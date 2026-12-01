@@ -4336,10 +4336,10 @@ impl AgentSession {
         reason: &str,
         will_retry: bool,
         abort: &AbortSignal,
-    ) -> CompactionExtensionDecision {
+    ) -> bool {
         let runner = self.runner();
         if !runner.has_handlers("session_before_compact") {
-            return CompactionExtensionDecision::None;
+            return false;
         }
         let mut event = ExtensionEvent::SessionBeforeCompact(SessionBeforeCompactEvent {
             preparation: preparation.clone(),
@@ -4350,8 +4350,8 @@ impl AgentSession {
             signal: Some(abort.clone()),
         });
         match runner.emit(&mut event).await {
-            EmitResult::SessionBeforeCompact(result) => compaction_extension_decision(result.cancel, None),
-            _ => CompactionExtensionDecision::None,
+            EmitResult::SessionBeforeCompact(result) => result.cancel == Some(true),
+            _ => false,
         }
     }
 
@@ -6808,8 +6808,7 @@ impl AgentSession {
         result
     }
 
-    /// Runs the `session_before_compact` preflight and the `compaction` provider
-    /// event; the latter overrides the former when both supply a result.
+    /// Runs the preflight before asking the `compaction` hook for a summary.
     async fn resolve_extension_compaction(
         &self,
         preparation: &crate::core::compaction::CompactionPreparation,
@@ -6819,17 +6818,13 @@ impl AgentSession {
         abort: &AbortSignal,
         controller_abort: &AbortController,
     ) -> Result<Option<crate::core::compaction::CompactionResult>, AgentSessionError> {
-        let mut extension_compaction = match self
+        let cancelled = self
             .emit_session_before_compact_event(preparation, path_entries, custom_instructions, reason, false, abort)
-            .await
-        {
-            CompactionExtensionDecision::Cancel => {
-                controller_abort.abort(None);
-                return Err(error("Compaction cancelled"));
-            }
-            CompactionExtensionDecision::None => None,
-            CompactionExtensionDecision::Compaction(compaction) => Some(*compaction),
-        };
+            .await;
+        if cancelled {
+            controller_abort.abort(None);
+            return Err(error("Compaction cancelled"));
+        }
         match emit_compaction_event(
             &self.runner(),
             preparation,
@@ -6843,12 +6838,11 @@ impl AgentSession {
         {
             CompactionExtensionDecision::Cancel => {
                 controller_abort.abort(None);
-                return Err(error("Compaction cancelled"));
+                Err(error("Compaction cancelled"))
             }
-            CompactionExtensionDecision::None => {}
-            CompactionExtensionDecision::Compaction(compaction) => extension_compaction = Some(*compaction),
+            CompactionExtensionDecision::None => Ok(None),
+            CompactionExtensionDecision::Compaction(compaction) => Ok(Some(*compaction)),
         }
-        Ok(extension_compaction)
     }
 
     async fn compact_with_settings(
@@ -7390,19 +7384,12 @@ impl AgentSession {
         let started_at = now_millis();
         let mut extension_compaction = cached.as_ref().and_then(|cache| cache.compaction.clone());
         let mut from_extension = cached.as_ref().is_some_and(|cache| cache.from_extension);
-        match self
+        let cancelled = self
             .emit_session_before_compact_event(&preparation, &path_entries, None, reason, will_retry, &abort)
-            .await
-        {
-            CompactionExtensionDecision::Cancel => {
-                self.cancel_auto_compaction(reason, &controller_abort);
-                return Ok(false);
-            }
-            CompactionExtensionDecision::None => {}
-            CompactionExtensionDecision::Compaction(compaction) => {
-                extension_compaction = Some(*compaction);
-                from_extension = true;
-            }
+            .await;
+        if cancelled {
+            self.cancel_auto_compaction(reason, &controller_abort);
+            return Ok(false);
         }
         if cached.is_none() {
             match emit_compaction_event(
