@@ -1,6 +1,5 @@
 use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::types::{ImageContent, Modality, Model, ModelCost, ProviderId};
-use pi_coding_agent::core::extensions::types::{ExtensionUiQuestion, ExtensionUiQuestionOption};
 use pi_coding_agent::core::source_info::{SourceInfo, SourceOrigin, SourceScope};
 use pi_coding_agent::modes::rpc::{
     ExtensionUiRequestTag, ExtensionUiResponseTag, NotifyType, QueueMode, RpcCommand, RpcCommandBody,
@@ -651,16 +650,12 @@ fn parses_new_rpc_commands_and_serializes_questions_ui_frames() {
         }
     );
 
-    let question = ExtensionUiQuestion {
-        question: "Pick one?".into(),
-        header: Some("Choice".into()),
-        options: Some(vec![ExtensionUiQuestionOption {
-            label: "yes".into(),
-            description: Some("Do it".into()),
-            preview: None,
-        }]),
-        multi_select: Some(false),
-    };
+    let question = pi_js_compat::js_json!({
+        "question":"Pick one?",
+        "header":"Choice",
+        "options":[{"label":"yes","description":"Do it"}],
+        "multiSelect":false
+    });
     let request = RpcExtensionUiRequest {
         kind: ExtensionUiRequestTag::ExtensionUiRequest,
         id: "dialog-1".into(),

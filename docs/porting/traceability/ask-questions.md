@@ -27,6 +27,10 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions.ts` at `258073c32`; n
 
 **VERIFIED (pinned source diff):** TUI Supervisor requests carry `inbox: true`; RPC-session requests do not. An RPC question remains the server-listed question when the Supervisor escalates it: the mode emits `extension_ui_update` with `review: escalated`, and the dialog stays open. Native mapping uses `ExtensionUiDialogOptions.escalated` to notify the RPC mode after the Supervisor toast. The actual-source `rpc_supervisor_escalation_updates_the_open_dialog_like_frozen` process differential checks the exact event and dialog ID. `local_answer_withdraws_the_supervisor_question_request` checks the TUI inbox marker; the server daemon test checks direct-answer delivery and request cancellation. VERIFIED (2026-11-30): the native ask-questions filter passes 18/18 (one ignored child probe), the question-queue differential passes 8/8 (one ignored child probe), and the full RPC differential filter passes 58/58. Logs: `/tmp/pi-rust-repin6/session/final-ask-questions.log`, `final-question-queue-differential.log`, `final-rpc-differential.log`.
 
+## 0da55c1d3 Supervisor setup failure
+
+VERIFIED: `nonblocking_supervisor_setup_failure_notifies_and_reaches_the_inbox` uses a persisted main session and a trailing comma in `memory/supervisor/projects.json`. Before the fix, the tool rejects the call. It now returns the queued result and sends the same `Questions failed (request bad-project): …` text to the correlated mailbox and the error notification, without opening a panel. Blocking requests still propagate setup errors.
+
 ## e731bb033 source-delta audit
 
 | Source commit | Changed tests | Native evidence |

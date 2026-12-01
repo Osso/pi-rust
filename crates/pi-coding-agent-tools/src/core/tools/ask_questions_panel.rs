@@ -85,7 +85,6 @@ pub struct QuestionPanel {
     context: ExtensionUiFactoryContext,
     done: ExtensionUiDone,
     race: Arc<QuestionRace>,
-    completion_sent: Cell<bool>,
     focused: Cell<bool>,
     state: RefCell<State>,
     action: Rc<RefCell<Option<InputAction>>>,
@@ -133,7 +132,6 @@ impl QuestionPanel {
             context,
             done,
             race,
-            completion_sent: Cell::new(false),
             focused: Cell::new(false),
             state: RefCell::new(state),
             action,
@@ -155,7 +153,7 @@ impl QuestionPanel {
         })
     }
     fn finish(&self, state: &mut State, cancelled: bool) {
-        if state.finished || self.completion_sent.get() {
+        if state.finished {
             return;
         }
         state.finished = true;
@@ -167,22 +165,14 @@ impl QuestionPanel {
                 answers.insert(question.question.clone(), Value::String(answer.format(question)));
             }
         }
-        self.race.settle(PanelResult {
+        let result = PanelResult {
             answers: Value::Object(answers),
             cancelled,
             answered_by: None,
-        });
-        self.complete_race();
-    }
-    fn complete_race(&self) {
-        if self.completion_sent.get() {
-            return;
-        }
-        let Some(result) = self.race.current() else {
-            return;
         };
-        self.completion_sent.set(true);
-        self.done.call(Some(panel_result_to_value(&result)));
+        if self.race.settle(result.clone()) {
+            self.done.call(Some(panel_result_to_value(&result)));
+        }
     }
     fn move_to_tab(&self, state: &mut State, next: usize) {
         state.tab = next.min(self.tab_count() - 1);
@@ -495,7 +485,6 @@ impl ExtensionUiComponent for QuestionPanel {
         self.context.tui.request_render();
     }
     fn render(&self, width: usize) -> Vec<JsString> {
-        self.complete_race();
         let mut state = self.state.borrow_mut();
         let rule = self.context.theme.fg(ThemeColor::Accent, "─".repeat(width.max(1)));
         let mut lines = vec![rule.clone()];
@@ -543,100 +532,7 @@ mod raw_answer_tests {
 #[cfg(test)]
 mod supervisor_race_tests {
     use super::*;
-    use crate::core::extensions::types::{
-        ExtensionUiDone, ExtensionUiOverlayHandle, ExtensionUiTui, ExtensionUiTuiBackend,
-    };
-    use crate::core::keybindings::KeybindingsManager;
-    use crate::modes::interactive::theme::{ColorMode, ColorValue, Theme};
-    use pi_js_compat::callback_error::CallbackError;
     use pi_js_compat::js_json as json;
-    use pi_js_compat::js_json::JsString;
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::sync::Arc;
-
-    struct TestBackend;
-    impl ExtensionUiTuiBackend for TestBackend {
-        fn create_fixed_cell(&self) -> Rc<dyn pi_tui::components::editor::EditorFixedCell> {
-            panic!("editor is not used by the question panel")
-        }
-        fn request_render(&self) {}
-        fn request_component_render(&self, _: usize) {}
-        fn request_render_force(&self) {}
-        fn stop(&self) -> Result<(), CallbackError> {
-            Ok(())
-        }
-        fn start(&self) -> Result<(), CallbackError> {
-            Ok(())
-        }
-        fn terminal_rows(&self) -> usize {
-            24
-        }
-        fn terminal_columns(&self) -> usize {
-            80
-        }
-        fn show_overlay(
-            &self,
-            _: Box<dyn ExtensionUiComponent>,
-            _: Option<crate::core::extensions::types::ExtensionUiOverlayOptions>,
-        ) -> Rc<dyn ExtensionUiOverlayHandle> {
-            panic!("overlays are not used by the question panel")
-        }
-    }
-
-    fn panel_context() -> ExtensionUiFactoryContext {
-        let foreground =
-            ["accent", "text", "muted", "dim"].map(|key| (key.into(), ColorValue::Text(JsString::default())));
-        let theme = Theme::new(
-            &foreground,
-            &[("selectedBg".into(), ColorValue::Text(JsString::default()))],
-            ColorMode::Truecolor,
-            None,
-            None,
-        )
-        .unwrap();
-        ExtensionUiFactoryContext {
-            tui: ExtensionUiTui::new(Arc::new(TestBackend)),
-            theme: Arc::new(theme),
-            keybindings: KeybindingsManager::new(pi_tui::keybindings::KeybindingsConfig::new(), None),
-        }
-    }
-
-    #[test]
-    fn supervisor_answer_wins_and_closes_the_panel_on_render() {
-        let completed = Rc::new(RefCell::new(None));
-        let callback_result = Rc::clone(&completed);
-        let done = ExtensionUiDone::new(Rc::new(move |result| *callback_result.borrow_mut() = result));
-        let race = Arc::new(QuestionRace::default());
-        let panel = QuestionPanel::with_race(
-            vec![Question {
-                question: "Question?".into(),
-                header: None,
-                options: None,
-                multi_select: None,
-            }],
-            panel_context(),
-            done,
-            Arc::clone(&race),
-        );
-
-        assert!(race.settle(PanelResult {
-            answers: json!({"Question?":"blue (Supervisor: evidence)"}),
-            cancelled: false,
-            answered_by: Some("supervisor".into()),
-        }));
-        assert!(!race.settle(PanelResult {
-            answers: json!({"Question?":"local"}),
-            cancelled: false,
-            answered_by: None,
-        }));
-        let _ = panel.render(80);
-
-        let result = completed.borrow().clone().expect("panel completed");
-        assert_eq!(result["answers"]["Question?"], json!("blue (Supervisor: evidence)"));
-        assert_eq!(result["answeredBy"], json!("supervisor"));
-        assert_eq!(result["cancelled"], json!(false));
-    }
 
     #[test]
     fn first_local_answer_rejects_a_later_supervisor_answer() {

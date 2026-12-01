@@ -212,27 +212,8 @@ pub enum ExtensionUiQuestionReview {
     Supervisor,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtensionUiQuestionOption {
-    pub label: JsString,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<JsString>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub preview: Option<JsString>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtensionUiQuestion {
-    pub question: JsString,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub header: Option<JsString>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub options: Option<Vec<ExtensionUiQuestionOption>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub multi_select: Option<bool>,
-}
+/// The original JSON question object, forwarded without rebuilding its fields.
+pub type ExtensionUiQuestion = JsValue;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -540,6 +521,8 @@ pub struct ExtensionUiCustomOptions {
     pub overlay: Option<bool>,
     pub overlay_options: Option<Arc<dyn Fn() -> ExtensionUiOverlayOptions + Send + Sync>>,
     pub on_handle: Option<ExtensionUiOnHandle>,
+    /// Close an inline custom dialog on the UI owner without a local result.
+    pub inline_dismissal: Option<AbortSignal>,
 }
 
 /// `onHandle` callback receiving the overlay handle.

@@ -1333,6 +1333,42 @@ fn rpc_questions_dialog_round_trips_answers_and_request_options() {
 }
 
 #[test]
+fn rpc_queued_questions_preserve_frozen_request_and_result_bytes() {
+    let (mut session, _root) = Session::start_with(&[
+        ("PI_HARNESS_TOOLS_JSON", r#"["ask_questions"]"#),
+        ("PI_HARNESS_TRANSCRIPT_MODEL", "faux-1"),
+    ]);
+    session.send_both(concat!(
+        r#"{"id":"ordered-questions","type":"call_tool","toolName":"ask_questions","params":{"blocking":false,"questions":["#,
+        r#"{"header":"Schedule","question":"Which day?"},"#,
+        r#"{"question":"Which city?","header":"Place","options":[{"description":"North","label":"York"},{"label":"Bath"}]}"#,
+        r#"],"metadata":{"z":1,"a":2}}}"#,
+    ));
+    let capture = |harness: &mut ModeHarness| {
+        let is_dialog = |line: &str| line.contains(r#""method":"questions""#);
+        let response = harness.wait_for_id("ordered-questions");
+        let dialog = harness
+            .collected
+            .iter()
+            .find(|line| is_dialog(line))
+            .cloned()
+            .unwrap_or_else(|| harness.wait_for(is_dialog));
+        let request: Value = serde_json::from_str(&dialog).unwrap();
+        assert_eq!(request["toolCallId"], "rpc-tool:ordered-questions");
+        harness.send(
+            &json!({"type":"extension_ui_response","id":request["id"],"answers":{"Which day?":"Monday","Which city?":"York"}})
+                .to_string(),
+        );
+        [session.normalizer.normalize(&dialog), response]
+    };
+    let source = capture(&mut session.ts);
+    let native = capture(&mut session.rust);
+    let source_response: Value = serde_json::from_str(&source[1]).unwrap();
+    assert_eq!(source_response["data"]["result"]["details"]["queued"], true);
+    assert_eq!(native, source, "RPC dialog request and queued result JSONL");
+}
+
+#[test]
 fn rpc_supervisor_question_review_matches_frozen_dialog_wire() {
     let (mut session, _root) = Session::start_with(&[(
         "PI_HARNESS_RPC_FIXTURE",
