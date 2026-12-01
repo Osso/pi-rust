@@ -10,6 +10,10 @@ Status: **done** (realistic-input user-observable parity). [Q3 proof and native 
 | machine/Pi heartbeats; backoff; reRegisterMachineAndPis/reRegisterPi | frozen fake-fetch and paused-time matrices: transient 500 backoff/reset, third 404 recovery, live-Pi coordinator update; no request before exact deadline |
 | re-registration failure, coordinator disappearance, ignored disconnect 404 | Owned-process actual-frozen five-case failure matrix: exact recovery console bytes, requests, deadlines, missing coordinator instance, disconnect404, and lazy jitter consumption. |
 
+## Parity fix at `0da55c1d3`
+
+- Pi disconnect retains the HTTP error class for the [unexpected-exit diagnostic](orchestrator-supervisor.md#parity-fix-at-0da55c1d3). Public disconnect errors remain message-only; HTTP 404 is still ignored.
+
 ## Explicit proof gaps
 - These branches now have exact request/console and paused-time behavioral proof in radius_failure_process.rs; its only ignored function is the parent-invoked child helper.
 

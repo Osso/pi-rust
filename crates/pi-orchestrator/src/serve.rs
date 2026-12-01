@@ -7,6 +7,7 @@ use crate::{
     storage::{Storage, remove_if_exists},
     supervisor::{OrchestratorSupervisor, SupervisorOptions},
 };
+use pi_coding_agent::utils::paths::node_dirname;
 use pi_js_compat::{
     js_format,
     js_json::{JsString, encode_node_utf8},
@@ -39,15 +40,17 @@ impl RunningOrchestrator {
         supervisor: Arc<OrchestratorSupervisor>,
         radius: Arc<RadiusPresence>,
     ) -> Result<Self, JsString> {
-        std::fs::create_dir_all(encode_node_utf8(&config.dir))
-            .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "mkdir", &config.dir))?;
-        let server = start_ipc_server(&config.socket_path(), Arc::new(OrchestratorHandler(supervisor.clone()))).await?;
+        let socket_path = config.socket_path();
+        let directory = node_dirname(&socket_path);
+        std::fs::create_dir_all(encode_node_utf8(&directory))
+            .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "mkdir", &directory))?;
+        let server = start_ipc_server(&socket_path, Arc::new(OrchestratorHandler(supervisor.clone()))).await?;
         let logs = initialize_presence(&config, &supervisor, &radius).await;
         let logs = match logs {
             Ok(logs) => logs,
             Err(error) => {
                 server.close().await;
-                remove_if_exists(&config.socket_path())?;
+                remove_if_exists(&socket_path)?;
                 return Err(error);
             }
         };

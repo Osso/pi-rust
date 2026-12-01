@@ -173,11 +173,15 @@ impl OrchestratorSupervisor {
         Self::clear_bindings(&live);
         live.lock().unwrap().process = None;
         if live.lock().unwrap().radius_id.is_some() {
-            match self.radius.disconnect_pi(&record).await {
+            match self.radius.disconnect_pi_with_status(&record).await {
                 Ok(()) => self.persist_updates(&live, json!({"radiusPiId":null}))?,
                 Err(error) => eprintln!(
                     "{}",
-                    encode_node_utf8(&js_format!("Failed to disconnect Radius Pi {}: Error: {}", id, error))
+                    encode_node_utf8(&js_format!(
+                        "Failed to disconnect Radius Pi {}: {}",
+                        id,
+                        error.format_exception()
+                    ))
                 ),
             }
         }

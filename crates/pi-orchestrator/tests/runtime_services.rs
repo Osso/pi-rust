@@ -14,9 +14,12 @@ use pi_orchestrator::{
     storage::Storage,
     supervisor::{OrchestratorSupervisor, SupervisorOptions},
 };
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
 struct ResponseBody(Option<Vec<u8>>);
@@ -176,6 +179,59 @@ async fn enabled_radius_serve_registers_serves_ipc_and_disconnects_in_order() {
     assert_eq!(registration["machineId"], json!("machine-id"));
     assert_eq!(registration["sessionId"], json!("session"));
     assert_eq!(registration["label"], json!("work"));
+}
+
+#[tokio::test]
+async fn parity_unexpected_exit_logs_radius_http_error_class() {
+    const TEST: &str = "parity_unexpected_exit_logs_radius_http_error_class";
+    const CHILD: &str = "PI_ORCHESTRATOR_TEST_UNEXPECTED_EXIT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        exit_worker_with_radius_disconnect_failure().await;
+        return;
+    }
+
+    let output = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, "1")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .expect("unexpected-exit test child timed out")
+    .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "Failed to disconnect Radius Pi instance: RadiusHttpError: Radius request failed: 503 offline\n"
+    );
+}
+
+async fn exit_worker_with_radius_disconnect_failure() {
+    let fixture = ServiceFixture::new();
+    let runtime = fixture.start().await;
+    let id = JsString::from("instance");
+    let worker = fixture
+        .supervisor
+        .spawn_instance(fixture.directory.path().to_str().unwrap().into(), None)
+        .await
+        .unwrap();
+    assert_eq!(worker["radiusPiId"], json!("pi-id"));
+    fixture.fetch.reject_pi_disconnect.store(true, Ordering::SeqCst);
+
+    let process = fixture.process.lock().unwrap().clone().unwrap();
+    assert!(process.send(json!({"type":"exit","id":"exit"})).await.is_err());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while fixture.supervisor.get_live_instance(&id).is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("supervisor did not remove the exited worker");
+    let stored = Storage(fixture.config.dir.clone()).get_instance(&id).unwrap().unwrap();
+    assert_eq!(stored["status"], json!("error"));
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]

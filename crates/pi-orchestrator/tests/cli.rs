@@ -87,6 +87,36 @@ async fn cli_text_and_exit_codes_match_frozen_entry() {
     }
 }
 #[tokio::test]
+async fn parity_unknown_command_prints_diagnostic_before_usage() {
+    use pi_orchestrator::{cli, config::Config};
+    use tokio::{
+        fs::File,
+        io::{AsyncWriteExt, BufWriter},
+    };
+
+    let merged = tempfile::NamedTempFile::new().unwrap();
+    // Like 2>&1, both streams write to the same open file.
+    let mut stdout = BufWriter::new(File::from_std(merged.as_file().try_clone().unwrap()));
+    let mut stderr = BufWriter::new(File::from_std(merged.as_file().try_clone().unwrap()));
+    let cwd: JsString = merged.path().parent().unwrap().to_str().unwrap().into();
+    let code = cli::run_cli(
+        &args(&["stats"]),
+        &cwd,
+        Config { dir: cwd.clone() },
+        tokio::io::empty(),
+        &mut stdout,
+        &mut stderr,
+    )
+    .await;
+    stdout.flush().await.unwrap();
+    stderr.flush().await.unwrap();
+
+    assert_eq!(code, 1);
+    let expected = format!("Unknown command: stats\n{}", encode_node_utf8(&cli::help()));
+    assert_eq!(std::fs::read_to_string(merged.path()).unwrap(), expected);
+}
+
+#[tokio::test]
 async fn cli_one_shot_request_outputs_match_frozen() {
     use pi_js_compat::js_json::{JsString, JsValue as Value};
     use pi_orchestrator::{

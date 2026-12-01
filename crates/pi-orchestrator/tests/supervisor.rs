@@ -11,9 +11,9 @@ use pi_orchestrator::{
     supervisor::*,
 };
 use std::sync::Arc;
-fn create(storage: Storage) -> Arc<OrchestratorSupervisor> {
-    let radius = RadiusPresence::new(
-        storage.clone(),
+fn disabled_radius(storage: Storage) -> Arc<RadiusPresence> {
+    RadiusPresence::new(
+        storage,
         pi_ai::http::default_fetch(),
         RadiusOptions {
             env: Arc::new(Default::default),
@@ -25,7 +25,11 @@ fn create(storage: Storage) -> Arc<OrchestratorSupervisor> {
             arch: "x64".into(),
             pid: 1,
         },
-    );
+    )
+}
+
+fn create(storage: Storage) -> Arc<OrchestratorSupervisor> {
+    let radius = disabled_radius(storage.clone());
     OrchestratorSupervisor::new(
         storage,
         radius,
@@ -265,6 +269,39 @@ async fn supervisor_routes_dialogs_to_latest_stream_and_restores_remaining_handl
     assert_eq!(*first_dialogs.lock().unwrap(), vec![dialog.clone()]);
     assert_eq!(*second_dialogs.lock().unwrap(), vec![dialog]);
     supervisor.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn parity_serve_creates_normalized_socket_parent() {
+    use pi_orchestrator::{config::Config, ipc::client::send_ipc_request, serve::RunningOrchestrator};
+
+    let directory = tempfile::tempdir().unwrap();
+    let base = directory.path().join("base");
+    let project = directory.path().join("elsewhere/project");
+    let other_state = directory.path().join("elsewhere/state");
+    std::fs::create_dir(&base).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir(&other_state).unwrap();
+    std::os::unix::fs::symlink(&project, base.join("link")).unwrap();
+    let config = Config {
+        dir: base.join("link/../state").to_str().unwrap().into(),
+    };
+    let storage = Storage(config.dir.clone());
+    let radius = disabled_radius(storage.clone());
+    let runtime = RunningOrchestrator::start(config, create(storage), radius)
+        .await
+        .unwrap();
+
+    let state = base.join("state");
+    let socket = state.join("orchestrator.sock");
+    let response = send_ipc_request(&socket.to_str().unwrap().into(), &json!({"type":"list"}))
+        .await
+        .unwrap();
+    assert_eq!(response, json!({"type":"list_result","ok":true,"instances":[]}));
+    assert_eq!(std::fs::read(state.join("instances.json")).unwrap(), b"[]");
+    assert_eq!(std::fs::read_dir(other_state).unwrap().count(), 0);
+    runtime.shutdown().await.unwrap();
+    assert!(!socket.exists());
 }
 
 #[tokio::test]

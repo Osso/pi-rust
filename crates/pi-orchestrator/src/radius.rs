@@ -130,13 +130,22 @@ pub struct RadiusPresence {
     state: Mutex<State>,
 }
 #[derive(Debug)]
-struct RadiusError {
+pub(crate) struct RadiusError {
     status: Option<u16>,
     message: JsString,
 }
 impl RadiusError {
     fn not_found(&self) -> bool {
         self.status == Some(404)
+    }
+
+    pub(crate) fn format_exception(&self) -> JsString {
+        let name = if self.status.is_some() {
+            "RadiusHttpError"
+        } else {
+            "Error"
+        };
+        js_format!("{}: {}", name, self.message)
     }
 }
 impl From<JsString> for RadiusError {
@@ -228,15 +237,16 @@ impl RadiusPresence {
                 "machines/{}/disconnect",
                 machine["id"].as_string().expect("registered Radius record id")
             ))
-            .await?;
+            .await
+            .map_err(|error| error.message)?;
         }
         Ok(())
     }
-    async fn disconnect(&self, path: &JsString) -> Result<(), JsString> {
+    async fn disconnect(&self, path: &JsString) -> Result<(), RadiusError> {
         match self.post(path, json!({}), false).await {
             Ok(_) => Ok(()),
-            Err(e) if e.not_found() => Ok(()),
-            Err(e) => Err(e.message),
+            Err(error) if error.not_found() => Ok(()),
+            Err(error) => Err(error),
         }
     }
     pub async fn register_pi(self: &Arc<Self>, instance: Value) -> Result<Value, JsString> {
@@ -277,6 +287,12 @@ impl RadiusPresence {
         Ok(instance)
     }
     pub async fn disconnect_pi(&self, instance: &Value) -> Result<(), JsString> {
+        self.disconnect_pi_with_status(instance)
+            .await
+            .map_err(|error| error.message)
+    }
+
+    pub(crate) async fn disconnect_pi_with_status(&self, instance: &Value) -> Result<(), RadiusError> {
         if let Some(mut heartbeat) = self
             .state
             .lock()
