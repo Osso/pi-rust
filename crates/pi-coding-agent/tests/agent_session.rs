@@ -2035,6 +2035,92 @@ async fn child_dispatch_prompt_queues_behind_a_running_turn_and_waits_for_idle()
     fixture.session.dispose();
 }
 
+#[tokio::test(start_paused = true)]
+async fn child_dispatch_prompt_waits_for_its_report_after_retry_backoff() {
+    use pi_ai::providers::faux::{FauxResponseStep, faux_text};
+    use pi_coding_agent::bundled_extensions::agents_core::child_response::read_current_child_assistant_text;
+    use pi_coding_agent::bundled_extensions::agents_core::session_factories::AgentSessionChildSession;
+    use pi_coding_agent::bundled_extensions::agents_core::shared::ChildAgentSession;
+    use tokio::sync::Notify;
+
+    const REPORT: &str = "Recovered assignment complete.";
+    let settings = serde_json::from_value(json!({
+        "retry": {"enabled": true, "maxRetries": 1, "baseDelayMs": WAIT_FOR_IDLE_RETRY_DELAY_MS,
+                  "maxBackoffMs": WAIT_FOR_IDLE_RETRY_DELAY_MS, "provider": {"maxRetries": 0}},
+        "compaction": {"enabled": false}
+    }))
+    .unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let first_request_started = Arc::new(Notify::new());
+    let release_first_request = Arc::new(Notify::new());
+    let retry_started = Arc::new(Notify::new());
+    let retry_notification = Arc::clone(&retry_started);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if matches!(event, AgentSessionEvent::AutoRetryStart(_)) {
+            retry_notification.notify_one();
+        }
+    }));
+    let initial_response = FauxResponseStep::Factory(Arc::new({
+        let started = Arc::clone(&first_request_started);
+        let release = Arc::clone(&release_first_request);
+        move |_, _, _, _| {
+            let started = Arc::clone(&started);
+            let release = Arc::clone(&release);
+            Box::pin(async move {
+                started.notify_one();
+                release.notified().await;
+                Ok(faux_assistant_message(
+                    "",
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(pi_ai::StopReason::Error),
+                        error_message: Some("overloaded_error".into()),
+                        ..Default::default()
+                    },
+                ))
+            })
+        }
+    }));
+    let mut dispatch_response = retry_completion_response();
+    dispatch_response.content.insert(0, faux_text(REPORT));
+    fixture.faux.set_responses(vec![
+        initial_response,
+        visible_retry_completion_response().into(),
+        dispatch_response.into(),
+    ]);
+
+    let session = fixture.session.clone();
+    let mailbox_turn = tokio::spawn(async move { session.prompt("mailbox turn", PromptOptions::default()).await });
+    wait_for_idle_test_event(&first_request_started).await;
+    let child = AgentSessionChildSession::new(fixture.session.clone());
+    let previous_messages = child.messages();
+    let mut dispatch = child.prompt("recovered assignment".into(), false);
+    assert!(futures_util::poll!(&mut dispatch).is_pending());
+    assert_eq!(fixture.session.get_follow_up_messages(), ["recovered assignment"]);
+
+    release_first_request.notify_one();
+    wait_for_idle_test_event(&retry_started).await;
+    assert!(
+        !fixture.session.is_streaming(),
+        "the lower-level run is idle in backoff"
+    );
+    assert!(
+        futures_util::poll!(&mut dispatch).is_pending(),
+        "child dispatch returned during retry backoff"
+    );
+
+    tokio::time::timeout(WAIT_FOR_IDLE_TEST_TIMEOUT, dispatch)
+        .await
+        .expect("child dispatch settles")
+        .expect("child dispatch succeeds");
+    assert_eq!(
+        read_current_child_assistant_text(&child.messages(), &previous_messages),
+        Ok(Some(REPORT.into()))
+    );
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 3);
+    mailbox_turn.await.unwrap().unwrap();
+    child.dispose().await.unwrap();
+}
+
 #[test]
 fn assistant_message_text_includes_signed_narration_like_frozen() {
     let mut message = faux_assistant_message("Before. ", Default::default());

@@ -352,7 +352,8 @@ impl MultiAgentPiRequestHandler {
                 let result =
                     super::spawn_attach_runtime::spawn_agent(super::spawn_attach_runtime::SpawnAgentRuntimeInput {
                         active_tool_call_id,
-                        signal: signal.clone(),
+                        // Aborting the Pyrun evaluation does not interrupt an in-flight spawn.
+                        signal: None,
                         create_child_session: self.runtime.options.create_child_session.clone(),
                         ctx: ctx.clone(),
                         desktop_notifier: Arc::clone(&self.runtime.desktop_notifier),
