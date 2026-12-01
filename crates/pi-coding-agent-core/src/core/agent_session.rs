@@ -4210,7 +4210,7 @@ impl AgentSession {
             model_id: model.id.clone(),
             model_api: model.api.clone(),
             thinking_level: self.thinking_level(),
-            system_prompt: self.inner.agent.state().system_prompt,
+            system_prompt: self.system_prompt(),
             runner: self.runner(),
             abort: AbortController::new(),
             compaction: None,
@@ -4432,7 +4432,7 @@ impl AgentSession {
             && cache.model_id == model.id
             && cache.model_api == model.api
             && cache.thinking_level == self.thinking_level()
-            && cache.system_prompt == self.inner.agent.state().system_prompt
+            && cache.system_prompt == self.system_prompt()
             && cache.runner.same_instance(&self.runner())
             && cache.settings.enabled == settings.enabled
             && cache.settings.reserve_tokens == settings.reserve_tokens
