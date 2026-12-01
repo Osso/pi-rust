@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use pi_agent_core::agent::types::{AgentEvent, AgentMessage};
+use pi_agent_core::harness::QueueMode;
 use pi_ai::auth::types::{AuthEvent, AuthInteraction, AuthPrompt, AuthPromptKind};
 use pi_ai::request::{CallbackError, Fetch, HttpRequest};
 use pi_ai::types::{AssistantMessage, ImageContent, Model};
@@ -47,7 +48,9 @@ use pi_tui::tui::{
 };
 
 use crate::bundled_extensions::agents_core::shared::ChildAgentSession;
-use crate::core::agent_session::{AgentSession, AgentSessionEvent, CycleDirection, PromptOptions, StreamingBehavior};
+use crate::core::agent_session::{
+    AgentSession, AgentSessionError, AgentSessionEvent, CycleDirection, PromptOptions, StreamingBehavior,
+};
 use crate::core::agent_session_runtime::AgentSessionRuntime;
 use crate::core::diagnostics::{ResourceDiagnostic, ResourceDiagnosticType};
 use crate::core::extensions::types::{
@@ -61,7 +64,9 @@ use crate::core::footer_data_provider::{ContextUsage, ExtensionStatus, FooterDat
 use crate::core::keybindings::KeybindingsManager;
 use crate::core::model_registry::ModelRegistry;
 use crate::core::model_resolver::{find_exact_model_reference_match, resolve_model_scope_from_models};
-use crate::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore, lifecycle_name};
+use crate::core::multi_agent_store::{
+    AgentCurrentActivity, AgentLifecycle, AgentSnapshot, MultiAgentStore, lifecycle_name,
+};
 use crate::core::permissions::presets::{SandboxProfileName, SandboxProfileScope};
 use crate::core::runtime_message_markers::{RuntimeMessageMarker, is_duplicate_turn_assistant_message};
 use crate::core::session_archive_storage::is_archived_session_file;
@@ -3756,24 +3761,19 @@ impl InteractiveMode {
         else {
             return "Working...".into();
         };
+        let started_at = match &activity {
+            AgentCurrentActivity::Thinking { started_at } | AgentCurrentActivity::Tool { started_at, .. } => started_at,
+        };
+        let started_at = pi_js_compat::date::date_parse_utf16(started_at.units());
+        if started_at.is_nan() {
+            return "Working...".into();
+        }
         match activity {
-            crate::core::multi_agent_store::AgentCurrentActivity::Thinking { started_at } => {
-                let started_at = pi_js_compat::date::date_parse_utf16(started_at.units());
-                if started_at.is_nan() {
-                    return "Working...".into();
-                }
-                js_format!(
-                    "Thinking... {}",
-                    format_elapsed_duration(self.now_millis() - started_at)
-                )
-            }
-            crate::core::multi_agent_store::AgentCurrentActivity::Tool {
-                started_at, tool_name, ..
-            } => {
-                let started_at = pi_js_compat::date::date_parse_utf16(started_at.units());
-                if started_at.is_nan() {
-                    return "Working...".into();
-                }
+            AgentCurrentActivity::Thinking { .. } => js_format!(
+                "Thinking... {}",
+                format_elapsed_duration(self.now_millis() - started_at)
+            ),
+            AgentCurrentActivity::Tool { tool_name, .. } => {
                 self.get_tool_waiting_message(&tool_name, Some(started_at), true)
             }
         }
@@ -6525,11 +6525,7 @@ impl InteractiveMode {
         let next_editor: Rc<RefCell<dyn EditorComponent>> = match factory {
             Some(factory) => {
                 let new_editor = factory(
-                    ExtensionUiTui::new(Arc::new(InteractiveUiTuiBackend {
-                        mode_id: self.ui_id.get(),
-                        shared: Arc::clone(&self.ui_shared),
-                        sender: self.ui_sender.clone(),
-                    })),
+                    self.new_extension_ui_tui(),
                     crate::modes::interactive::theme::get_editor_theme(),
                     self.keybindings.clone(),
                 );
@@ -8490,7 +8486,7 @@ impl InteractiveMode {
         self.add_submitted_text_to_history(&text)?;
         self.clear_editor()?;
         if session.is_streaming() {
-            match session
+            let result = session
                 .prompt(
                     &text,
                     PromptOptions {
@@ -8499,12 +8495,8 @@ impl InteractiveMode {
                         ..PromptOptions::default()
                     },
                 )
-                .await
-            {
-                Ok(()) if session.is_streaming() => self.defer_clipboard_temp_file_cleanup(&session, &text),
-                Ok(()) => self.clipboard_temp_files.borrow_mut().cleanup_referenced_in(&text),
-                Err(error) => self.show_error(error.message()),
-            }
+                .await;
+            self.cleanup_or_show_error(&session, &text, result);
             if self.remove_provisional_user_messages() {
                 self.ui.request_render();
             }
@@ -8517,6 +8509,15 @@ impl InteractiveMode {
         self.pending_user_inputs.borrow_mut().push_back(text);
         self.user_input_available.notify_one();
         Ok(())
+    }
+
+    fn cleanup_or_show_error(&self, session: &AgentSession, text: &JsString, result: Result<(), AgentSessionError>) {
+        // Frozen `cleanupReferencedIn(text, session)` after a successful submission.
+        match result {
+            Ok(()) if session.is_streaming() => self.defer_clipboard_temp_file_cleanup(session, text),
+            Ok(()) => self.clipboard_temp_files.borrow_mut().cleanup_referenced_in(text),
+            Err(error) => self.show_error(error.message()),
+        }
     }
 
     fn defer_clipboard_temp_file_cleanup(&self, session: &AgentSession, text: &JsString) {
@@ -8603,7 +8604,7 @@ impl InteractiveMode {
                 mode.render_prepared_user_message(message);
             }
         });
-        match session
+        let result = session
             .prompt(
                 text,
                 PromptOptions {
@@ -8612,12 +8613,8 @@ impl InteractiveMode {
                     ..PromptOptions::default()
                 },
             )
-            .await
-        {
-            Ok(()) if session.is_streaming() => self.defer_clipboard_temp_file_cleanup(&session, text),
-            Ok(()) => self.clipboard_temp_files.borrow_mut().cleanup_referenced_in(text),
-            Err(error) => self.show_error(error.message()),
-        }
+            .await;
+        self.cleanup_or_show_error(&session, text, result);
         if self.remove_provisional_user_messages() {
             self.ui.request_render();
         }
@@ -8729,17 +8726,17 @@ impl InteractiveMode {
         Ok(true)
     }
 
-    fn steering_mode(&self) -> SteeringMode {
-        match self.session().steering_mode() {
-            pi_agent_core::harness::QueueMode::All => SteeringMode::All,
-            pi_agent_core::harness::QueueMode::OneAtATime => SteeringMode::OneAtATime,
+    fn to_settings_queue_mode(mode: QueueMode) -> SteeringMode {
+        match mode {
+            QueueMode::All => SteeringMode::All,
+            QueueMode::OneAtATime => SteeringMode::OneAtATime,
         }
     }
 
-    fn follow_up_mode(&self) -> SteeringMode {
-        match self.session().follow_up_mode() {
-            pi_agent_core::harness::QueueMode::All => SteeringMode::All,
-            pi_agent_core::harness::QueueMode::OneAtATime => SteeringMode::OneAtATime,
+    fn to_harness_queue_mode(mode: SteeringMode) -> QueueMode {
+        match mode {
+            SteeringMode::All => QueueMode::All,
+            SteeringMode::OneAtATime => QueueMode::OneAtATime,
         }
     }
 
@@ -8762,8 +8759,8 @@ impl InteractiveMode {
             auto_resize_images: self.settings(|settings| settings.get_image_auto_resize()),
             block_images: self.settings(|settings| settings.get_block_images()),
             enable_skill_commands: self.settings(|settings| settings.get_enable_skill_commands()),
-            steering_mode: self.steering_mode(),
-            follow_up_mode: self.follow_up_mode(),
+            steering_mode: Self::to_settings_queue_mode(session.steering_mode()),
+            follow_up_mode: Self::to_settings_queue_mode(session.follow_up_mode()),
             transport: self.settings(|settings| settings.get_transport()),
             http_idle_timeout_ms: http_idle_timeout_ms as f64,
             thinking_level: session.thinking_level(),
@@ -8833,8 +8830,12 @@ impl InteractiveMode {
             on_auto_resize_images_change: setting!(set_image_auto_resize),
             on_block_images_change: setting!(set_block_images),
             on_enable_skill_commands_change: method!(apply_skill_commands_setting),
-            on_steering_mode_change: method!(apply_steering_mode_setting),
-            on_follow_up_mode_change: method!(apply_follow_up_mode_setting),
+            on_steering_mode_change: callback!(|mode: Rc<InteractiveMode>, value| {
+                mode.session().set_steering_mode(Self::to_harness_queue_mode(value));
+            }),
+            on_follow_up_mode_change: callback!(|mode: Rc<InteractiveMode>, value| {
+                mode.session().set_follow_up_mode(Self::to_harness_queue_mode(value));
+            }),
             on_transport_change: method!(apply_transport_setting),
             on_http_idle_timeout_ms_change: method!(apply_http_idle_timeout_setting),
             on_thinking_level_change: method!(apply_thinking_level_setting),
@@ -8910,20 +8911,6 @@ impl InteractiveMode {
     fn apply_skill_commands_setting(&self, enabled: bool) {
         self.settings_mut(|settings| settings.set_enable_skill_commands(enabled));
         self.setup_autocomplete_provider();
-    }
-
-    fn apply_steering_mode_setting(&self, steering: SteeringMode) {
-        self.session().set_steering_mode(match steering {
-            SteeringMode::All => pi_agent_core::harness::QueueMode::All,
-            SteeringMode::OneAtATime => pi_agent_core::harness::QueueMode::OneAtATime,
-        });
-    }
-
-    fn apply_follow_up_mode_setting(&self, follow_up: SteeringMode) {
-        self.session().set_follow_up_mode(match follow_up {
-            SteeringMode::All => pi_agent_core::harness::QueueMode::All,
-            SteeringMode::OneAtATime => pi_agent_core::harness::QueueMode::OneAtATime,
-        });
     }
 
     fn apply_transport_setting(&self, transport: pi_ai::types::Transport) {
@@ -9443,12 +9430,8 @@ impl InteractiveMode {
             streaming_behavior: Some(behavior),
             ..PromptOptions::default()
         };
-        // Frozen `cleanupReferencedIn(text, session)` after a successful submission.
-        match session.prompt(text, options).await {
-            Ok(()) if session.is_streaming() => self.defer_clipboard_temp_file_cleanup(&session, text),
-            Ok(()) => self.clipboard_temp_files.borrow_mut().cleanup_referenced_in(text),
-            Err(error) => self.show_error(error.message()),
-        }
+        let result = session.prompt(text, options).await;
+        self.cleanup_or_show_error(&session, text, result);
         self.update_pending_messages_display();
         self.ui.request_render();
         Ok(())
@@ -13075,13 +13058,17 @@ impl InteractiveMode {
         }
     }
 
+    fn new_extension_ui_tui(&self) -> ExtensionUiTui {
+        ExtensionUiTui::new(Arc::new(InteractiveUiTuiBackend {
+            mode_id: self.ui_id.get(),
+            shared: Arc::clone(&self.ui_shared),
+            sender: self.ui_sender.clone(),
+        }))
+    }
+
     fn build_footer_component(&self, factory: &ExtensionUiFooterFactory) -> ComponentRef {
         let context = crate::core::extensions::types::ExtensionUiFooterContext {
-            tui: ExtensionUiTui::new(Arc::new(InteractiveUiTuiBackend {
-                mode_id: self.ui_id.get(),
-                shared: Arc::clone(&self.ui_shared),
-                sender: self.ui_sender.clone(),
-            })),
+            tui: self.new_extension_ui_tui(),
             theme: crate::modes::interactive::theme::current_theme(),
             footer_data: (*self.footer_data_provider).clone(),
         };
@@ -13092,11 +13079,7 @@ impl InteractiveMode {
 
     fn extension_factory_context(&self) -> crate::core::extensions::types::ExtensionUiFactoryContext {
         crate::core::extensions::types::ExtensionUiFactoryContext {
-            tui: ExtensionUiTui::new(Arc::new(InteractiveUiTuiBackend {
-                mode_id: self.ui_id.get(),
-                shared: Arc::clone(&self.ui_shared),
-                sender: self.ui_sender.clone(),
-            })),
+            tui: self.new_extension_ui_tui(),
             theme: crate::modes::interactive::theme::current_theme(),
             keybindings: self.keybindings.clone(),
         }
