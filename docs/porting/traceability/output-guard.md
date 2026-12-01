@@ -30,3 +30,5 @@ The source replaces `process.stdout.write` so stray writes are rerouted to stder
 - When a chunk boundary would end on a high surrogate, the source moves the boundary back one UTF-16 unit. Rust now uses the same rule, so separately encoded chunks retain the complete UTF-8 character.
 
 Bug hunt 2026-11-30: the takeover flag lives in `pi-coding-agent-base::console`; `write_stdout`/`console_log` route to stderr while stdout is taken over, as the frozen replaced `process.stdout.write` does (e.g. the missing fd/rg hint during an RPC session). Raw stdout writes are unaffected. Proof: `console_writes_go_to_stderr_while_stdout_is_taken_over`.
+
+Bug hunt w81 (`0da55c1d3`): `select_session_for_process` sends the picker terminal's writes to stderr during takeover and to stdout otherwise. `resume_picker_uses_stderr_when_stdout_is_redirected` confirms that Escape exits 0, the saved session and terminal cleanup appear on stderr, and the redirected file stays empty. The config selector, CLI login, and package trust prompts run before takeover; runtime trust, first-time setup, and missing-session-directory prompts require interactive mode, when the guard is off.
