@@ -2864,6 +2864,16 @@ fn set_loader_message(loader: &ComponentRef, message: impl Into<JsString>) {
     }
 }
 
+fn stop_loader(loader: &ComponentRef) {
+    if let Some(loader) = loader
+        .borrow_mut()
+        .as_any_mut()
+        .and_then(|any| any.downcast_mut::<Loader>())
+    {
+        loader.stop();
+    }
+}
+
 /// `InteractiveMode`: TUI rendering and user interaction for the coding agent.
 /// Frozen core-target shape guard, expressed without optional capability methods.
 pub enum ResolvedMutationTarget {
@@ -3100,6 +3110,8 @@ impl ModeInteractionState {
     }
 }
 
+type PendingToolComponents = IndexMap<JsString, Rc<RefCell<ToolExecutionComponent>>>;
+
 pub struct InteractiveMode {
     runtime: AgentSessionRuntime,
     auto_trust_on_reload_cwd: RefCell<Option<JsString>>,
@@ -3149,7 +3161,7 @@ pub struct InteractiveMode {
     interaction: ModeInteractionState,
     tool_output_expanded: Cell<bool>,
     is_bash_mode: Cell<bool>,
-    pending_tools: RefCell<IndexMap<JsString, ComponentRef>>,
+    pending_tools: RefCell<PendingToolComponents>,
     extension_editor_dialogs: RefCell<Vec<ExtensionEditorDialog>>,
     on_input_callback: RefCell<Option<InputCallback>>,
     loading_animation: RefCell<Option<ComponentRef>>,
@@ -4067,13 +4079,7 @@ impl InteractiveMode {
         let Some(loader) = self.loading_animation.borrow_mut().take() else {
             return;
         };
-        if let Some(loader) = loader
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<Loader>())
-        {
-            loader.stop();
-        }
+        stop_loader(&loader);
         *self.interaction.working_loader_view.borrow_mut() = None;
         self.status_container.borrow_mut().remove_child(&loader);
     }
@@ -4092,13 +4098,7 @@ impl InteractiveMode {
         let Some(loader) = slot.borrow_mut().take() else {
             return;
         };
-        if let Some(loader) = loader
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<Loader>())
-        {
-            loader.stop();
-        }
+        stop_loader(&loader);
         self.status_container.borrow_mut().remove_child(&loader);
     }
 
@@ -4789,17 +4789,14 @@ impl InteractiveMode {
             return;
         };
         let tool_call_id = JsString::from(tool_call_id.clone());
-        let component_ref = self.pending_tools.borrow_mut().shift_remove(&tool_call_id);
-        let Some(component_ref) = component_ref else {
+        let tool = self.pending_tools.borrow_mut().shift_remove(&tool_call_id);
+        let Some(tool) = tool else {
             return;
         };
-        if let Some(component_value) = component_ref
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
         {
-            component_value.mark_execution_started(*started_at, ToolExecutionStartOptions::default());
-            component_value.update_result(
+            let mut tool = tool.borrow_mut();
+            tool.mark_execution_started(*started_at, ToolExecutionStartOptions::default());
+            tool.update_result(
                 ToolExecutionResult {
                     content: result.content.clone(),
                     details: result.details.clone(),
@@ -5721,7 +5718,7 @@ impl InteractiveMode {
         let session_id = self.session().session_manager().get_session_id().to_owned();
         let mut duplicate_turn_assistant_messages = self.interaction.duplicate_turn_assistant_messages.borrow().clone();
         let tool_cwd = source_cwd.cloned().unwrap_or_else(|| self.cwd());
-        let mut rendered_pending_tools: IndexMap<JsString, ComponentRef> = IndexMap::new();
+        let mut rendered_pending_tools = PendingToolComponents::new();
         for entry in entries {
             if let Some(KnownSessionEntry::Custom(custom)) = entry.known().as_deref() {
                 self.add_custom_entry_to_chat(custom);
@@ -5744,21 +5741,16 @@ impl InteractiveMode {
                 );
             }
         }
-        for (tool_call_id, component_ref) in rendered_pending_tools {
-            if let Some(started_at) = self.get_pending_tool_started_at(&tool_call_id)
-                && let Some(component_value) = component_ref
-                    .borrow_mut()
-                    .as_any_mut()
-                    .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-            {
-                component_value.mark_execution_started(
+        for (tool_call_id, tool) in rendered_pending_tools {
+            if let Some(started_at) = self.get_pending_tool_started_at(&tool_call_id) {
+                tool.borrow_mut().mark_execution_started(
                     started_at,
                     ToolExecutionStartOptions {
                         show_live_elapsed: true,
                     },
                 );
             }
-            self.pending_tools.borrow_mut().insert(tool_call_id, component_ref);
+            self.pending_tools.borrow_mut().insert(tool_call_id, tool);
         }
         self.ui.request_render();
     }
@@ -5784,8 +5776,8 @@ impl InteractiveMode {
     fn render_session_message(
         &self,
         message: AgentMessage,
-        rendered_pending_tools: &mut IndexMap<JsString, ComponentRef>,
-        live_pending_tools: &IndexMap<JsString, ComponentRef>,
+        rendered_pending_tools: &mut PendingToolComponents,
+        live_pending_tools: &PendingToolComponents,
         tool_cwd: &JsString,
         populate_history: bool,
     ) {
@@ -5797,7 +5789,7 @@ impl InteractiveMode {
                         continue;
                     };
                     let tool_call_id: JsString = call.id.clone().into();
-                    let component_ref = live_pending_tools.get(&tool_call_id).cloned().unwrap_or_else(|| {
+                    let tool = live_pending_tools.get(&tool_call_id).cloned().unwrap_or_else(|| {
                         self.create_tool_component(
                             &call.name,
                             &call.id,
@@ -5805,14 +5797,8 @@ impl InteractiveMode {
                             tool_cwd,
                         )
                     });
-                    if let Some(component_value) = component_ref
-                        .borrow_mut()
-                        .as_any_mut()
-                        .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                    {
-                        component_value.set_expanded(self.tool_output_expanded.get());
-                    }
-                    self.chat_container.borrow_mut().add_child(Rc::clone(&component_ref));
+                    tool.borrow_mut().set_expanded(self.tool_output_expanded.get());
+                    self.chat_container.borrow_mut().add_child(tool.clone());
                     if matches!(
                         assistant.stop_reason,
                         pi_ai::types::StopReason::Aborted | pi_ai::types::StopReason::Error
@@ -5826,30 +5812,24 @@ impl InteractiveMode {
                                 .filter(|error| !error.is_empty())
                                 .unwrap_or_else(|| JsString::from("Error"))
                         };
-                        if let Some(component_value) = component_ref
-                            .borrow_mut()
-                            .as_any_mut()
-                            .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                        {
-                            component_value.update_result(
-                                ToolExecutionResult {
-                                    content: vec![pi_ai::types::TextOrImageContent::Text(
-                                        pi_ai::types::TextContent::new(error_message),
-                                    )],
-                                    details: None,
-                                    is_error: true,
-                                },
-                                false,
-                                Some(assistant.timestamp),
-                            );
-                        }
+                        tool.borrow_mut().update_result(
+                            ToolExecutionResult {
+                                content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
+                                    error_message,
+                                ))],
+                                details: None,
+                                is_error: true,
+                            },
+                            false,
+                            Some(assistant.timestamp),
+                        );
                     } else {
-                        rendered_pending_tools.insert((call.id.clone()).into(), component_ref);
+                        rendered_pending_tools.insert(tool_call_id, tool);
                     }
                 }
             }
             AgentMessage::ToolResult(result) => {
-                let Some(component_ref) = rendered_pending_tools.shift_remove(&result.tool_call_id) else {
+                let Some(tool) = rendered_pending_tools.shift_remove(&result.tool_call_id) else {
                     return;
                 };
                 let timing = self
@@ -5858,24 +5838,19 @@ impl InteractiveMode {
                     .borrow()
                     .get(&result.tool_call_id)
                     .copied();
-                if let Some(component_value) = component_ref
-                    .borrow_mut()
-                    .as_any_mut()
-                    .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                {
-                    if let Some((started_at, _)) = timing {
-                        component_value.mark_execution_started(started_at, ToolExecutionStartOptions::default());
-                    }
-                    component_value.update_result(
-                        ToolExecutionResult {
-                            content: result.content.clone(),
-                            details: result.details.clone(),
-                            is_error: result.is_error,
-                        },
-                        false,
-                        Some(timing.map_or(result.timestamp, |(_, finished_at)| finished_at)),
-                    );
+                let mut tool = tool.borrow_mut();
+                if let Some((started_at, _)) = timing {
+                    tool.mark_execution_started(started_at, ToolExecutionStartOptions::default());
                 }
+                tool.update_result(
+                    ToolExecutionResult {
+                        content: result.content.clone(),
+                        details: result.details.clone(),
+                        is_error: result.is_error,
+                    },
+                    false,
+                    Some(timing.map_or(result.timestamp, |(_, finished_at)| finished_at)),
+                );
             }
             _ => self.add_message_to_chat(&message, populate_history),
         }
@@ -7106,13 +7081,7 @@ impl InteractiveMode {
             self.ui.terminal().borrow_mut().set_progress(false);
         }
         if let Some(loader) = self.loading_animation.borrow_mut().take() {
-            if let Some(loader) = loader
-                .borrow_mut()
-                .as_any_mut()
-                .and_then(|any| any.downcast_mut::<Loader>())
-            {
-                loader.stop();
-            }
+            stop_loader(&loader);
             *self.interaction.working_loader_view.borrow_mut() = None;
         }
         self.stop_child_activity_timer();
@@ -10274,13 +10243,8 @@ impl InteractiveMode {
     }
 
     fn clear_session_transition_status(&self) {
-        if let Some(loader) = self.loading_animation.borrow_mut().take()
-            && let Some(loader) = loader
-                .borrow_mut()
-                .as_any_mut()
-                .and_then(|view| view.downcast_mut::<Loader>())
-        {
-            loader.stop();
+        if let Some(loader) = self.loading_animation.borrow_mut().take() {
+            stop_loader(&loader);
         }
         self.status_container.borrow_mut().clear();
     }
@@ -10958,13 +10922,7 @@ impl InteractiveMode {
         }
 
         if let Some(loader) = summary_loader {
-            if let Some(loader) = loader
-                .borrow_mut()
-                .as_any_mut()
-                .and_then(|any| any.downcast_mut::<pi_tui::components::loader::Loader>())
-            {
-                loader.stop();
-            }
+            stop_loader(&loader);
             self.status_container.borrow_mut().remove_child(&loader);
             self.set_prompt_activity(PromptActivitySource::BranchSummary, false);
         }
@@ -11009,28 +10967,25 @@ impl InteractiveMode {
             with_mode(mode_id, |mode| mode.session().abort_branch_summary());
         }));
         self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
+        self.start_summary_loader(mode_id, "Summarizing branch...", PromptActivitySource::BranchSummary)
+    }
+
+    fn start_summary_loader(&self, mode_id: usize, message: &str, source: PromptActivitySource) -> ComponentRef {
         let request_render: Rc<dyn Fn()> = Rc::new(move || {
             with_mode(mode_id, |mode| mode.ui.request_render());
         });
-        let loader = component(pi_tui::components::loader::Loader::new(
+        let interrupt_key = crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt");
+        let mut loader = Loader::new(
             request_render,
             Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Accent, text))),
             Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
-            js_format!(
-                "Summarizing branch... ({} to cancel)",
-                crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
-            ),
+            js_format!("{} ({} to cancel)", message, interrupt_key),
             Some(hidden_loader_indicator()),
-        ));
-        if let Some(loader) = loader
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<pi_tui::components::loader::Loader>())
-        {
-            loader.start();
-        }
+        );
+        loader.start();
+        let loader = component(loader);
         self.status_container.borrow_mut().add_child(Rc::clone(&loader));
-        self.set_prompt_activity(PromptActivitySource::BranchSummary, true);
+        self.set_prompt_activity(source, true);
         self.ui.request_render();
         loader
     }
@@ -11077,29 +11032,11 @@ impl InteractiveMode {
             });
         }));
         self.status_container.borrow_mut().clear();
-        let request_render: Rc<dyn Fn()> = Rc::new(move || {
-            with_mode(mode_id, |mode| mode.ui.request_render());
-        });
-        let loader = component(pi_tui::components::loader::Loader::new(
-            request_render,
-            Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Accent, text))),
-            Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
-            js_format!(
-                "Loading compaction summary... ({} to cancel)",
-                crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
-            ),
-            Some(hidden_loader_indicator()),
-        ));
-        if let Some(loader) = loader
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<pi_tui::components::loader::Loader>())
-        {
-            loader.start();
-        }
-        self.status_container.borrow_mut().add_child(Rc::clone(&loader));
-        self.set_prompt_activity(PromptActivitySource::SummaryMaterialization, true);
-        self.ui.request_render();
+        let loader = self.start_summary_loader(
+            mode_id,
+            "Loading compaction summary...",
+            PromptActivitySource::SummaryMaterialization,
+        );
 
         let outcome = match self.session().materialize_compaction_summary(&entry.id).await {
             Ok(crate::core::compaction::MaterializeCompactionSummaryResult::Summary(summary)) => Ok(summary),
@@ -11108,13 +11045,7 @@ impl InteractiveMode {
             }
             Err(error) => Err(Some(error.message().to_owned())),
         };
-        if let Some(loader) = loader
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<pi_tui::components::loader::Loader>())
-        {
-            loader.stop();
-        }
+        stop_loader(&loader);
         self.status_container.borrow_mut().clear();
         self.set_prompt_activity(PromptActivitySource::SummaryMaterialization, false);
         self.default_editor.borrow_mut().on_escape = original_on_escape;
@@ -13587,24 +13518,18 @@ impl InteractiveMode {
                 .clone()
                 .filter(|error| !error.is_empty())
                 .unwrap_or_else(|| JsString::from("Error"));
-            for component in self.pending_tools.borrow().values() {
-                if let Some(component_value) = component
-                    .borrow_mut()
-                    .as_any_mut()
-                    .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                {
-                    component_value.update_result(
-                        ToolExecutionResult {
-                            content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
-                                error_message.clone(),
-                            ))],
-                            details: None,
-                            is_error: true,
-                        },
-                        false,
-                        None,
-                    );
-                }
+            for tool in self.pending_tools.borrow().values() {
+                tool.borrow_mut().update_result(
+                    ToolExecutionResult {
+                        content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
+                            error_message.clone(),
+                        ))],
+                        details: None,
+                        is_error: true,
+                    },
+                    false,
+                    None,
+                );
             }
             self.clear_pending_tool_components();
             self.interaction.executing_tool_names.borrow_mut().clear();
@@ -13616,14 +13541,8 @@ impl InteractiveMode {
                     self.ensure_tool_component(&call.name, &call.id, JsValue::Object(call.arguments.clone()));
                 }
             }
-            for component in self.pending_tools.borrow().values() {
-                if let Some(component_value) = component
-                    .borrow_mut()
-                    .as_any_mut()
-                    .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                {
-                    component_value.set_args_complete();
-                }
+            for tool in self.pending_tools.borrow().values() {
+                tool.borrow_mut().set_args_complete();
             }
         }
     }
@@ -13674,13 +13593,9 @@ impl InteractiveMode {
             .borrow_mut()
             .insert((tool_call_id.clone()).into(), started_at);
         self.ensure_tool_component(&tool_name, &tool_call_id, args);
-        if let Some(component_ref) = self.pending_tools.borrow().get(&tool_call_id).cloned()
-            && let Some(component_value) = component_ref
-                .borrow_mut()
-                .as_any_mut()
-                .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-        {
-            component_value.mark_execution_started(started_at, ToolExecutionStartOptions::default());
+        if let Some(tool) = self.pending_tools.borrow().get(&tool_call_id).cloned() {
+            tool.borrow_mut()
+                .mark_execution_started(started_at, ToolExecutionStartOptions::default());
         }
         self.start_tool_waiting_timer();
         self.set_working_message_for_active_tools();
@@ -13692,14 +13607,10 @@ impl InteractiveMode {
         tool_call_id: String,
         partial_result: pi_agent_core::agent::types::AgentToolResult,
     ) {
-        let component_ref = self.pending_tools.borrow().get(&tool_call_id).cloned();
-        if let Some(component_ref) = component_ref
-            && let Some(component_value) = component_ref
-                .borrow_mut()
-                .as_any_mut()
-                .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-        {
-            component_value.update_result(
+        let tool = self.pending_tools.borrow().get(&tool_call_id).cloned();
+        if let Some(tool) = tool {
+            let mut tool = tool.borrow_mut();
+            tool.update_result(
                 ToolExecutionResult {
                     content: partial_result.content.clone(),
                     details: partial_result.details.clone(),
@@ -13724,16 +13635,12 @@ impl InteractiveMode {
             .completed_tool_timings
             .borrow_mut()
             .insert((tool_call_id.clone()).into(), (started_at, finished_at));
-        let component_ref = self.pending_tools.borrow_mut().shift_remove(&tool_call_id);
-        let had_component = component_ref.is_some();
-        if let Some(component_ref) = component_ref
-            && let Some(component_value) = component_ref
-                .borrow_mut()
-                .as_any_mut()
-                .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-        {
-            component_value.mark_execution_started(started_at, ToolExecutionStartOptions::default());
-            component_value.update_result(
+        let tool = self.pending_tools.borrow_mut().shift_remove(&tool_call_id);
+        let had_component = tool.is_some();
+        if let Some(tool) = tool {
+            let mut tool = tool.borrow_mut();
+            tool.mark_execution_started(started_at, ToolExecutionStartOptions::default());
+            tool.update_result(
                 ToolExecutionResult {
                     content: result.content.clone(),
                     details: result.details.clone(),
@@ -13992,20 +13899,14 @@ impl InteractiveMode {
 
     fn ensure_tool_component(&self, tool_name: &str, tool_call_id: &str, args: JsValue) {
         if let Some(existing) = self.pending_tools.borrow().get(tool_call_id).cloned() {
-            if let Some(component_value) = existing
-                .borrow_mut()
-                .as_any_mut()
-                .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-            {
-                component_value.update_args(args);
-            }
+            existing.borrow_mut().update_args(args);
             return;
         }
-        let component_ref = self.create_tool_component(tool_name, tool_call_id, args, &self.cwd());
-        self.chat_container.borrow_mut().add_child(Rc::clone(&component_ref));
+        let tool = self.create_tool_component(tool_name, tool_call_id, args, &self.cwd());
+        self.chat_container.borrow_mut().add_child(tool.clone());
         self.pending_tools
             .borrow_mut()
-            .insert((tool_call_id.to_owned()).into(), component_ref);
+            .insert((tool_call_id.to_owned()).into(), tool);
     }
 
     /// Builds a tool execution component without mounting it.
@@ -14015,7 +13916,7 @@ impl InteractiveMode {
         tool_call_id: &str,
         args: JsValue,
         cwd: &JsString,
-    ) -> ComponentRef {
+    ) -> Rc<RefCell<ToolExecutionComponent>> {
         let request_render: Arc<dyn Fn() + Send + Sync> = {
             let sender = self.ui_sender.clone();
             Arc::new(move || {
@@ -26026,24 +25927,21 @@ mod ui_tests {
                     started_at: clock.0.get(),
                 }))
                 .await;
-                let component_ref = mode
+                let tool = mode
                     .pending_tools
                     .borrow()
                     .get(&JsString::from(call_id))
                     .cloned()
                     .expect("live tool component");
-                if let Some(component_value) = component_ref
-                    .borrow_mut()
-                    .as_any_mut()
-                    .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
                 {
-                    component_value.mark_execution_started(
+                    let mut tool = tool.borrow_mut();
+                    tool.mark_execution_started(
                         1_000_000.0,
                         ToolExecutionStartOptions {
                             show_live_elapsed: true,
                         },
                     );
-                    component_value.update_result(
+                    tool.update_result(
                         ToolExecutionResult {
                             content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
                                 "partial live output",
@@ -26730,9 +26628,12 @@ mod ui_tests {
                     Box::new(DisposingFooter(std::sync::Arc::clone(&footer_flag)))
                         as Box<dyn crate::core::extensions::types::ExtensionUiComponent>
                 })));
-                mode.pending_tools
-                    .borrow_mut()
-                    .insert(JsString::from("tool-1"), component(Text::new("pending", 0, 0)));
+                let args = JsValue::Object(JsObject::from_iter([(
+                    "command".into(),
+                    JsValue::String("echo pending".into()),
+                )]));
+                let tool = mode.create_tool_component("bash", "tool-1", args, &mode.cwd());
+                mode.pending_tools.borrow_mut().insert(JsString::from("tool-1"), tool);
                 let listener = mode.ui.add_input_listener(Rc::new(|_data: &JsString| {
                     pi_tui::tui::TuiInputListenerResult::default()
                 }));
