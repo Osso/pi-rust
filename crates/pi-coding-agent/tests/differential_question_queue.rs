@@ -318,7 +318,7 @@ async fn rpc_ask_questions_keeps_dialog_requests_fifo_per_ui() {
         .await
         .expect("first RPC question request")
         .expect("RPC UI channel remains open");
-    assert_eq!(first_request.questions[0].question, "First?");
+    assert_eq!(first_request.questions[0]["question"], json!("First?"));
     assert!(matches!(requests.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
     first_request.result.send(rpc_answers("First?", "one")).unwrap();
 
@@ -326,7 +326,7 @@ async fn rpc_ask_questions_keeps_dialog_requests_fifo_per_ui() {
         .await
         .expect("second RPC question request after first settlement")
         .expect("RPC UI channel remains open");
-    assert_eq!(second_request.questions[0].question, "Second?");
+    assert_eq!(second_request.questions[0]["question"], json!("Second?"));
     assert_eq!(
         second_request
             .options

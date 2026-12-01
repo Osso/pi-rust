@@ -12,6 +12,8 @@ Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/
 - [x] Serialize panels per UI through settlement even when agent-core abort drops the blocking caller; recover from panel rejection and enqueue nonblocking answers/cancellation correlated by requestId. An aborted or Supervisor-answered request queued behind another panel settles immediately, while the UI queue remains FIFO.
 - [x] When an eligible main session has a configured Supervisor, submit a routed, non-expiring question request and race its answer against the local panel. Mark the stored request `inbox: true` only for TUI sessions; an RPC dialog is listed by its dialog ID.
 - [x] Keep the first local or Supervisor answer; preserve `answeredBy` and Supervisor reason text; notify on escalation without closing the local panel.
+- [x] Close the inline panel on a Supervisor answer or blocking turn abort without waiting for it to render. Leave a covering dialog open.
+- [x] A nonblocking Supervisor setup error still returns a queued result. Send the correlated failure to the inbox and show it as an error notification.
 - [x] On local answer, cancellation, blocking abort, or panel failure, stop the reply watcher and withdraw the submitted question; nonblocking Supervisor answers use the Supervisor inbox title and are excluded from user-answer readers.
 - [x] Match frozen tab navigation, free text, Other, multi-select source-order formatting, partial cancellation, submission, and rendering. Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
 
@@ -19,7 +21,8 @@ Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/
 - [x] Pass the explicit SDK session to ask-questions notifications. Use its trimmed session name, or the cwd basename and first eight session-ID units when the name is empty; do not depend on the runtime provider.
 
 - [x] Render answers on the call row as results arrive. A retained result component is returned unchanged, including its existing text; incompatible retained call components fail with the frozen TypeError.
-- [x] In RPC mode, use `ExtensionUiContext.questions` when the UI supports it. Forward each question option, including optional `preview`, plus `blocking` and the tool-call ID. Preserve per-UI FIFO and let user abort or a winning Supervisor answer dismiss the active RPC dialog. Return the frozen unavailable error when the RPC UI does not support questions.
+- [x] In RPC mode, use `ExtensionUiContext.questions` when the UI supports it. Forward the original questions with their property order, including options and optional `preview`, plus `blocking` and the tool-call ID. Preserve per-UI FIFO and let user abort or a winning Supervisor answer dismiss the active RPC dialog. Return the frozen unavailable error when the RPC UI does not support questions.
+- [x] Emit queued result details in this order: `blocking`, `queued`, `requestId`, `questions`, `answers`, `cancelled`, then `metadata` when present.
 
 ## How it works
 
@@ -41,6 +44,8 @@ Paths above are relative to `crates/pi-coding-agent/`.
 
 - `crates/pi-coding-agent/tests/question_relay.rs`
 - `crates/pi-coding-agent/tests/ask_questions_tool.rs`
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::supervisor_answer_closes_visible_and_covered_questions_before_render`
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs::rpc_queued_questions_preserve_frozen_request_and_result_bytes`
 - `crates/pi-coding-agent/tests/differential_question_queue.rs` — RPC answer, FIFO, abort, nonblocking delivery, and Supervisor-win dialog dismissal.
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_panel.rs` (unit tests)
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_supervisor.rs` (unit tests)

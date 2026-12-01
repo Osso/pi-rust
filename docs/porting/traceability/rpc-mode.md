@@ -12,6 +12,10 @@
 
 `ExtensionUiDialogOptions.escalated` carries the signal that the open question dialog was escalated. `RpcUiContext.questions` emits `{type:"extension_ui_update", id, review:"escalated"}` only while that dialog is pending. `rpc_supervisor_escalation_updates_the_open_dialog_like_frozen` compares the actual pinned TypeScript and Rust process frames, then answers the still-open dialog. VERIFIED (2026-11-30): this regression passes 1/1 within the 58/58 current-pin RPC filter.
 
+## 0da55c1d3 question JSONL order
+
+VERIFIED: `rpc_queued_questions_preserve_frozen_request_and_result_bytes` sends the same `call_tool` input to both processes and compares the dialog request and queued reply as raw JSONL records. It covers header-first and question-first objects, a description-first option, and optional metadata. Only the generated dialog ID is normalized. The baseline differed in both records; the fix forwards the original JSON questions and builds queued details in source order.
+
 ## Re-pin 4d836f6c5: multi-agent event API
 
 **VERIFIED (pinned source diff):** `rpc-mode.ts` accepts optional agent controls and subscribes to store updates after session binding, emitting `{type: "agent_updated", agent}` records.

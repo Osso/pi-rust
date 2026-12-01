@@ -423,18 +423,12 @@ fn register_rpc_questions_probe(
                 let root = root.clone();
                 Box::pin(async move {
                     let ui = context.ui()?;
-                    let questions = [pi_coding_agent::core::extensions::types::ExtensionUiQuestion {
-                        question: "Favorite color?".into(),
-                        header: Some("Color".into()),
-                        options: Some(vec![
-                            pi_coding_agent::core::extensions::types::ExtensionUiQuestionOption {
-                                label: "Blue".into(),
-                                description: Some("Cool".into()),
-                                preview: Some("#0000ff".into()),
-                            },
-                        ]),
-                        multi_select: Some(false),
-                    }];
+                    let questions = [pi_js_compat::js_json!({
+                        "question":"Favorite color?",
+                        "header":"Color",
+                        "options":[{"label":"Blue","description":"Cool","preview":"#0000ff"}],
+                        "multiSelect":false
+                    })];
                     let escalated = if questions_escalate {
                         let signal = Arc::new(tokio::sync::Notify::new());
                         let notify = Arc::clone(&signal);

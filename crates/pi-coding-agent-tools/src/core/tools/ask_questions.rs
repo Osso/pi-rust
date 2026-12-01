@@ -8,7 +8,7 @@ use crate::core::desktop_notification::{
 use crate::core::extensions::types::ContextTool;
 use crate::core::extensions::types::{
     ExtensionContext, ExtensionMode, ExtensionUiContext, ExtensionUiCustomOptions, ExtensionUiDialogOptions,
-    ExtensionUiQuestion, ExtensionUiQuestionOption, HandlerError, NotifyType, ToolDefinition, ToolRenderContext,
+    ExtensionUiQuestion, ExtensionUiQuestionReview, HandlerError, NotifyType, ToolDefinition, ToolRenderContext,
     ToolRenderResultOptions,
 };
 use crate::core::readonly_session_manager::ReadonlySessionManager;
@@ -104,27 +104,6 @@ pub fn parse_params(params: &JsValue) -> Result<AskQuestionsParams, ToolError> {
     }
     pi_js_compat::js_json::from_value(params).map_err(|error| ToolError::new(error.to_string()))
 }
-fn extension_ui_questions(questions: &[Question]) -> Vec<ExtensionUiQuestion> {
-    questions
-        .iter()
-        .map(|question| ExtensionUiQuestion {
-            question: question.question.clone(),
-            header: question.header.clone(),
-            options: question.options.as_ref().map(|options| {
-                options
-                    .iter()
-                    .map(|option| ExtensionUiQuestionOption {
-                        label: option.label.clone(),
-                        description: option.description.clone(),
-                        preview: option.preview.clone(),
-                    })
-                    .collect()
-            }),
-            multi_select: question.multi_select,
-        })
-        .collect()
-}
-
 pub fn validate_questions(questions: &[Question]) -> Result<(), ToolError> {
     if questions.is_empty() || questions.len() > 4 {
         return Err(ToolError::new("ask_questions requires 1-4 questions"));
@@ -189,6 +168,26 @@ fn question_result_with_answerer(
     if let Some(answered_by) = answered_by.filter(|answerer| !answerer.is_empty()) {
         details["answeredBy"] = Value::String(answered_by.clone());
     }
+    question_result_with_metadata(params, text, details)
+}
+
+fn queued_question_result(params: &JsValue, request: &JsString) -> AgentToolResult {
+    let text = js_format!(
+        "Questions queued (request {}). Continue independent work; answers will arrive in your inbox.",
+        request
+    );
+    let details = json!({
+        "blocking":false,
+        "queued":true,
+        "requestId":request,
+        "questions":params["questions"],
+        "answers":{},
+        "cancelled":false
+    });
+    question_result_with_metadata(params, text, details)
+}
+
+fn question_result_with_metadata(params: &JsValue, text: impl Into<JsString>, mut details: Value) -> AgentToolResult {
     if let Some(metadata) = params.get("metadata") {
         details["metadata"] = metadata.clone();
     }
@@ -361,15 +360,31 @@ mod queued_answer_reader_tests {
     }
 }
 
+enum QuestionDialog {
+    Inline(Vec<Question>),
+    Rpc {
+        questions: Vec<ExtensionUiQuestion>,
+        options: ExtensionUiDialogOptions,
+    },
+}
+
+impl QuestionDialog {
+    fn question_count(&self) -> usize {
+        match self {
+            Self::Inline(questions) => questions.len(),
+            Self::Rpc { questions, .. } => questions.len(),
+        }
+    }
+}
+
 struct QuestionJob {
     // A pending panel owns its serialization boundary even if its caller is aborted.
     _queue: Arc<QuestionQueue>,
-    questions: Vec<Question>,
+    dialog: QuestionDialog,
     notification_session_manager: Result<ReadonlySessionManager, CallbackError>,
     race: Arc<QuestionRace>,
     supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
     _abort_subscription: Option<AbortSubscription>,
-    dialog_options: Option<ExtensionUiDialogOptions>,
     result: oneshot::Sender<Result<PanelResult, CallbackError>>,
 }
 impl QuestionJob {
@@ -397,7 +412,7 @@ impl QuestionJob {
                 let notifier = SystemDesktopNotifier {
                     session: desktop_notification_session_from_manager(session_manager),
                 };
-                notify_ask_questions_waiting(&notifier, self.questions.len())
+                notify_ask_questions_waiting(&notifier, self.dialog.question_count())
             }
             Err(error) => {
                 crate::core::desktop_notification::report_callback_error(
@@ -410,11 +425,10 @@ impl QuestionJob {
     }
 
     async fn open_panel(&self, ui: &dyn ExtensionUiContext) -> Result<PanelResult, CallbackError> {
-        let Some(options) = self.dialog_options.as_ref() else {
-            return self.open_custom_panel(ui).await;
+        let result = match &self.dialog {
+            QuestionDialog::Inline(questions) => return self.open_custom_panel(ui, questions).await,
+            QuestionDialog::Rpc { questions, options } => ui.questions(questions, Some(options)).await?,
         };
-        let questions = extension_ui_questions(&self.questions);
-        let result = ui.questions(&questions, Some(options)).await?;
         Ok(PanelResult {
             answers: Value::Object(result.answers),
             cancelled: result.cancelled,
@@ -422,8 +436,12 @@ impl QuestionJob {
         })
     }
 
-    async fn open_custom_panel(&self, ui: &dyn ExtensionUiContext) -> Result<PanelResult, CallbackError> {
-        let questions = self.questions.clone();
+    async fn open_custom_panel(
+        &self,
+        ui: &dyn ExtensionUiContext,
+        questions: &[Question],
+    ) -> Result<PanelResult, CallbackError> {
+        let questions = questions.to_vec();
         let race = Arc::clone(&self.race);
         let value = ui
             .custom(
@@ -469,11 +487,10 @@ type Queues = Mutex<HashMap<usize, Weak<QuestionQueue>>>;
 fn queue_questions(
     ui: Arc<dyn ExtensionUiContext>,
     notification_session_manager: Result<ReadonlySessionManager, CallbackError>,
-    questions: Vec<Question>,
+    dialog: QuestionDialog,
     race: Arc<QuestionRace>,
     supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
     abort_subscription: Option<AbortSubscription>,
-    dialog_options: Option<ExtensionUiDialogOptions>,
 ) -> (
     Arc<QuestionQueue>,
     oneshot::Receiver<Result<PanelResult, CallbackError>>,
@@ -492,12 +509,11 @@ fn queue_questions(
         .sender
         .send(QuestionJob {
             _queue: Arc::clone(&queue),
-            questions,
+            dialog,
             notification_session_manager,
             race,
             supervisor,
             _abort_subscription: abort_subscription,
-            dialog_options,
             result: sender,
         })
         .expect("question worker active");
@@ -570,11 +586,10 @@ pub async fn ask_questions_in_ui(
     let (queue, pending) = queue_questions(
         ui,
         notification_session_manager,
-        questions,
+        QuestionDialog::Inline(questions),
         Arc::clone(&race),
         None,
         abort_subscription,
-        None,
     );
     let result = wait_for_question_result(pending, &race).await?;
     drop(queue);
@@ -812,6 +827,7 @@ fn execute_questions(
         let started = start_question_request(&context, &ui, mode, &request, &params, parsed, signal.as_ref());
         let pending = async move { started?.await };
         if let Some(target) = target {
+            let result = queued_question_result(&params, &request);
             tokio::spawn(async move {
                 if let Err(error) = deliver_queued(ui, target, &request, pending).await {
                     crate::core::desktop_notification::report_callback_error(
@@ -820,17 +836,6 @@ fn execute_questions(
                     );
                 }
             });
-            let mut result = question_result(
-                &params,
-                format!(
-                    "Questions queued (request {tool_call_id}). Continue independent work; answers will arrive in your inbox."
-                ),
-                json!({}),
-                false,
-            );
-            let details = result.details.as_mut().unwrap();
-            details["queued"] = json!(true);
-            details["requestId"] = json!(tool_call_id);
             return Ok(result);
         }
         Ok(format_blocking_question_result(&params, pending.await?))
@@ -859,27 +864,34 @@ fn start_question_request(
         Arc::clone(&escalated),
         Arc::clone(ui),
     )?;
-    let dialog_options = (!from_tui_session).then(|| ExtensionUiDialogOptions {
-        signal: Some(race.dismissal.signal()),
-        blocking: Some(parsed.blocking),
-        tool_call_id: Some(request.clone()),
-        review: supervisor
-            .as_ref()
-            .map(|_| crate::core::extensions::types::ExtensionUiQuestionReview::Supervisor),
-        escalated: supervisor.as_ref().map(|_| escalated),
-        ..Default::default()
-    });
+    let dialog = if from_tui_session {
+        QuestionDialog::Inline(parsed.questions)
+    } else {
+        let questions = params["questions"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| CallbackError::new("ask_questions requires questions"))?;
+        let has_supervisor = supervisor.is_some();
+        let options = ExtensionUiDialogOptions {
+            signal: Some(race.dismissal.signal()),
+            blocking: Some(parsed.blocking),
+            tool_call_id: Some(request.clone()),
+            review: has_supervisor.then_some(ExtensionUiQuestionReview::Supervisor),
+            escalated: has_supervisor.then_some(escalated),
+            ..Default::default()
+        };
+        QuestionDialog::Rpc { questions, options }
+    };
     let notification_session_manager = context
         .session_manager()
         .map_err(|error| CallbackError::new(error.message));
     let (queue, pending) = queue_questions(
         Arc::clone(ui),
         notification_session_manager,
-        parsed.questions,
+        dialog,
         Arc::clone(&race),
         supervisor.clone(),
         abort_subscription,
-        dialog_options,
     );
     Ok(async move {
         let result = wait_for_question_result(pending, &race).await;
