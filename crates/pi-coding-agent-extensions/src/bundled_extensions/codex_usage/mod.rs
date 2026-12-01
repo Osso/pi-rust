@@ -96,7 +96,7 @@ pub struct CodexUsageOptions {
 
 impl CodexUsageOptions {
     fn fetch(&self) -> Arc<dyn Fetch> {
-        self.fetch.clone().unwrap_or_else(pi_ai::http::default_fetch)
+        self.fetch.clone().unwrap_or_else(pi_ai::http::global_fetch)
     }
 }
 

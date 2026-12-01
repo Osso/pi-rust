@@ -40,7 +40,7 @@ pub(super) struct UsageRuntime {
 impl Default for UsageRuntime {
     fn default() -> Self {
         Self {
-            fetch: pi_ai::http::default_fetch(),
+            fetch: pi_ai::http::global_fetch(),
             now: Arc::new(|| pi_ai::request::now_millis() as f64),
             random: Arc::new(|| {
                 let bits = getrandom::u64().map_err(|e| JsString::from(e.to_string()))? >> 11;

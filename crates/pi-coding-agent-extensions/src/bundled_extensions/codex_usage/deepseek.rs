@@ -508,17 +508,16 @@ async fn parse_usage_response(
     mode: FetchJsonMode,
 ) -> Result<JsValue, HandlerError> {
     let status = response.status;
-    let status_text = response.status_text.clone();
+    let ok = (200..300).contains(&status);
+    if !ok && mode == FetchJsonMode::CommandCode {
+        return Err(HandlerError::new(format!("{label} usage request failed ({status})")));
+    }
     let text = read_body_text(response.body).await.map_err(super::callback_error)?;
-    if !(200..300).contains(&status) {
-        let error = match mode {
-            FetchJsonMode::CommandCode => format!("{label} usage request failed ({status})"),
-            FetchJsonMode::Provider => {
-                let detail = if text.is_empty() { status_text } else { text };
-                format!("{label} usage request failed ({status}): {detail}")
-            }
-        };
-        return Err(HandlerError::new(error));
+    if !ok {
+        let detail = if text.is_empty() { response.status_text } else { text };
+        return Err(HandlerError::new(format!(
+            "{label} usage request failed ({status}): {detail}"
+        )));
     }
     if text.is_empty() && mode == FetchJsonMode::Provider {
         return Ok(JsValue::object(std::iter::empty::<(&str, JsValue)>()));

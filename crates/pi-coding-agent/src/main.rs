@@ -184,7 +184,7 @@ pub fn first_party_extension_factory(name: &str, factory: ExtensionFactory) -> I
 }
 
 /// `createFirstPartyExtensionFactories`. The shared store, runtime handles,
-/// fast-mode authority, and HTTP client are created by `main`.
+/// fast-mode authority, and global fetch handle are supplied by `main`.
 ///
 /// The factories are registered under their source ids and then emitted in
 /// `main.ts` order, so loading order matches the TypeScript list.
@@ -2007,7 +2007,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         return Ok(code);
     }
     let (mut parsed, handoff) = prepare_restart_handoff(args).await?;
-    let (orchestration, extension_factories) = build_main_extensions(&parsed, &options, &fetch, &agent_dir);
+    let (orchestration, extension_factories) = build_main_extensions(&parsed, &options, &agent_dir);
     if let Some(code) = handle_parsed_main_commands(&parsed, offline_mode, &fetch).await? {
         return Ok(Some(code));
     }
@@ -2210,7 +2210,6 @@ async fn prepare_restart_handoff(args: &[String]) -> Result<(Args, Option<SelfRe
 fn build_main_extensions(
     parsed: &Args,
     options: &MainOptions,
-    fetch: &Arc<dyn pi_ai::request::Fetch>,
     agent_dir: &JsString,
 ) -> (Option<FirstPartyOrchestration>, Vec<InlineExtension>) {
     let runtime_extension_factories: Arc<Mutex<Vec<InlineExtension>>> = Arc::new(Mutex::new(Vec::new()));
@@ -2222,7 +2221,7 @@ fn build_main_extensions(
     });
     let first_party_extension_factories = create_first_party_extension_factories(
         orchestration.clone(),
-        Arc::clone(fetch),
+        pi_ai::http::global_fetch(),
         agent_dir.clone(),
         Arc::new({
             let factories = Arc::clone(&runtime_extension_factories);
