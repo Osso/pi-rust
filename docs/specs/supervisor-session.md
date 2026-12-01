@@ -1,12 +1,14 @@
 # Session-bound Supervisor
 
-The `supervisor-session` extension serves Supervisor requests inside the session selected by `supervisor.sessionId`. The pinned source is `packages/coding-agent/extensions/supervisor-session/src/` at `4d836f6c5`. See [traceability](../porting/traceability/supervisor-session.md) for the source-to-Rust map.
+The `supervisor-session` extension serves Supervisor requests inside the session selected by `supervisor.sessionId`. See [traceability](../porting/traceability/supervisor-session.md) for the pinned source and Rust mapping.
 
 ## What it must do
 
 - [x] Start request serving only when the current session ID matches `supervisor.sessionId`; leave other sessions unrestricted.
 - [x] Add the Supervisor request policy only to the configured session and restrict its tools to the pinned allow-list.
 - [x] Serve durable requests between chat turns, allow `supervisor_response` only during a request turn, and resume a chat interrupted by a pending approval.
+- [x] Close the wake socket and stop taking requests on shutdown without waiting for the current evaluation to finish.
+- [x] Block chat calls to `supervisor_response` once the request turn settles, even if the separate instruction review is pending.
 - [x] Map each escalated-question answer to the original requester.
 - [x] Send escalated questions to the configured TUI panel and suppress the answer reply after cancellation (`escalated_question_opens_tui_panel_and_cancel_sends_no_reply`).
 - [x] Open and reopen panels only for recent question rows with `escalated` status; store the user's answer before sending its reply (`reopens_only_persisted_escalated_questions_at_startup`, `user_answer_completes_escalation_and_reaches_the_asking_mailbox`).
@@ -16,6 +18,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - [x] Register `/ask`. Direct mode must resolve one session-ID prefix and preserve the question text. Bare mode must select a target and ask for a question (`ask_command_stores_prefixed_question_and_queues_remote_delivery`, `ask_command_picks_a_local_session_and_reads_the_question`).
 - [x] Exclude the current session and configured Supervisor from local targets; include eligible local sessions and remote sessions found in stored agent or user questions. Do not store a question after cancelled or blank input (`ask_command_rejects_empty_ambiguous_unknown_and_invalid_targets`, `ask_command_finds_remote_targets_in_stored_user_questions`, `ask_command_does_nothing_when_target_selection_or_input_is_cancelled`).
 - [x] Reject a question store configured on another host. Store accepted questions, queue delivery with `answer_user_question` instructions, and report the `u<id>` reference (`ask_command_reports_when_question_store_is_on_a_remote_supervisor`, `ask_command_stores_prefixed_question_and_queues_remote_delivery`).
+- [x] Use the global Supervisor ID as the `/ask` mailbox sender, or `pi-questions` if no global ID is set, even in a trusted project.
 - [x] Route remote `inspect_session` calls through the relay and propagate cancellation (`inspect_session_tool_dispatches_remote_host_requests_through_the_relay`).
 - [x] Render request messages as readable summaries while hiding `objective` and `userMessages` from the display.
 - [x] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles. If one acknowledgement fails, keep only that reminder pending, report the error, and continue other acknowledgements and later due polls.

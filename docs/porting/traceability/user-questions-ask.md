@@ -1,6 +1,6 @@
 # User question delivery
 
-Pinned source: `packages/coding-agent/src/user-questions/ask.ts` at `e731bb033`. Native implementation: `crates/pi-coding-agent-tools/src/user_questions.rs`; caller: `questions::question_center::ask_agent`.
+Pinned source: `packages/coding-agent/src/user-questions/ask.ts` at [`0da55c1d3`](../source-lock.json). Native implementation: `crates/pi-coding-agent-tools/src/user_questions.rs`; callers: `questions::question_center::ask_agent` and the [Supervisor-session `/ask` command](supervisor-session.md).
 
 | Source behavior | Native mapping and proof |
 | --- | --- |
