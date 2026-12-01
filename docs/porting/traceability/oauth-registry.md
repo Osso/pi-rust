@@ -20,6 +20,12 @@ refreshOAuthToken looks up before calling and returns the provider result unchan
 
 Legacy Copilot refresh passes its stored enterpriseUrl directly, whereas the modern auth wrapper normalizes it; the bridge keeps these separate. Builtin protocol/callback behavior is owned by the [Anthropic](anthropic.md), [Copilot](auth-oauth-github-copilot.md) and [Codex](openai-codex.md) module audits, not inferred from builtin mappings.
 
+## Dispatcher selection at `0da55c1d3`
+
+The frozen Anthropic, Copilot, and Codex flows call global `fetch` when they send a request. Rust's registered providers keep their `OAuthRuntime`, but its system fetch uses the live [dispatcher handle](http-dispatcher.md). An explicit `OAuthRuntime::new` fetch still takes precedence.
+
+`builtin_oauth_refresh_uses_dispatcher_installed_after_registry_init` initializes the actual registry with one loopback proxy, installs a second dispatcher, then observes the Anthropic refresh's CONNECT request at the second proxy. The test uses no live endpoint and changes no OAuth request format.
+
 ## Proof and exclusions
 
 Current evidence: `public_oauth_types`, `oauth_registry`, `oauth_abort_wrapper`, `lossless_oauth_callbacks`, `auth_types_contract` and the 20 native `oauth_repin_edges` regressions; exact commands/revisions/results are in the [successor checkpoint](../ai-core-successor-proof.md). The public-export RED log is `/tmp/ai-successor-public-red.log`; optional-manual RED is `/tmp/ai-successor-manual-absent-red.log`. No live OAuth/provider calls, new frozen differential or new matrix.

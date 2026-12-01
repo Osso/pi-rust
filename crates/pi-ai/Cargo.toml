@@ -101,6 +101,10 @@ name = "oauth_registry"
 path = "tests/oauth_registry.rs"
 
 [[test]]
+name = "oauth_registry_dispatcher"
+path = "tests/oauth_registry_dispatcher.rs"
+
+[[test]]
 name = "openai_codex_responses"
 path = "tests/openai_codex_responses.rs"
 
