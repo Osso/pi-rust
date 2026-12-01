@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pi_agent_core::agent::{
-    AfterToolCallResult, AgentContext, AgentEvent, AgentLoopConfig, AgentMessage, AgentToolResult,
+    AfterToolCallResult, AgentContext, AgentEvent, AgentEventSink, AgentLoopConfig, AgentMessage, AgentToolResult,
 };
-use pi_agent_core::agent::{agent_loop, agent_loop_continue};
+use pi_agent_core::agent::{agent_loop, agent_loop_continue, run_agent_loop};
 use pi_agent_core::harness::BeforeToolCallResult;
 use pi_agent_core::harness::{ThinkingLevel, ToolExecutionMode};
 use pi_ai::types::{
@@ -631,6 +631,75 @@ async fn prepare_execution_errors_abort_the_run() {
     );
     let (_, failure) = collect_events_allowing_failure(stream).await;
     assert_eq!(failure.as_ref(), Some(&JsString::from("prepareExecution exploded")));
+}
+
+// Keep the burst on one worker so the original task scheduling is reproducible.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn burst_tool_updates_enter_sink_in_producer_order_before_end() {
+    let mut tool = TestTool::no_args("report", || text_result("done"));
+    tool.execute = Arc::new(|_id, _args, _signal, on_update| {
+        Box::pin(async move {
+            for phase in ["phase 1", "phase 2", "phase 3"] {
+                on_update(text_result(phase))?;
+            }
+            Ok(text_result("done"))
+        })
+    });
+
+    let observed = Arc::new(Mutex::new(Vec::<JsString>::new()));
+    let sink: AgentEventSink = {
+        let observed = Arc::clone(&observed);
+        let release_first = Arc::new(tokio::sync::Notify::new());
+        Arc::new(move |event| {
+            let observed = Arc::clone(&observed);
+            let release_first = Arc::clone(&release_first);
+            Box::pin(async move {
+                match event {
+                    AgentEvent::ToolExecutionUpdate { partial_result, .. } => {
+                        let [TextOrImageContent::Text(text)] = partial_result.content.as_slice() else {
+                            panic!("expected one text progress item");
+                        };
+                        observed.lock().unwrap().push(text.text.clone());
+                        if text.text == "phase 1" {
+                            release_first.notified().await;
+                            observed.lock().unwrap().push("phase 1 settled".into());
+                        } else if text.text == "phase 3" {
+                            release_first.notify_one();
+                        }
+                    }
+                    AgentEvent::ToolExecutionEnd { .. } => observed.lock().unwrap().push("end".into()),
+                    _ => {}
+                }
+                Ok(())
+            })
+        })
+    };
+    let mut cfg = config();
+    cfg.tool_execution = ToolExecutionMode::Sequential;
+    let run = run_agent_loop(
+        vec![agent_message(user("report progress"))],
+        context(Vec::new(), vec![Arc::new(tool)]),
+        cfg,
+        sink,
+        None,
+        Some(scripted_stream_fn(vec![
+            Script::message(tool_use(vec![AssistantContent::ToolCall(tool_call(
+                "tool-1",
+                "report",
+                json!({}),
+            ))])),
+            Script::message(text_assistant("done")),
+        ])),
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), run)
+        .await
+        .expect("later updates must enter the sink while the first is pending")
+        .unwrap();
+
+    assert_eq!(
+        *observed.lock().unwrap(),
+        ["phase 1", "phase 2", "phase 3", "phase 1 settled", "end"].map(JsString::from)
+    );
 }
 
 #[tokio::test]
