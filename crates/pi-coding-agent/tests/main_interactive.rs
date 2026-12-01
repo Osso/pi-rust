@@ -665,17 +665,10 @@ fn resume_picker_cancel_discards_later_archive_in_same_pty_write() {
     assert!(!text.contains("Session archived"), "stdout:\n{text}");
 }
 
-#[test]
-fn resume_picker_keeps_archive_before_cancel_in_same_pty_write() {
+fn assert_resume_picker_archived(fixture: &Fixture, session_file: &Path) {
     use pi_coding_agent::core::session_control_db::{get_control_db_path, list_session_metadata};
 
-    let fixture = fixture();
-    let session_file = write_resume_picker_fixture(&fixture);
     let archived_file = session_file.with_extension("jsonl.zst");
-    let mut child = spawn_resume_picker_with_visible_row(&fixture);
-
-    cancel_resume_picker_with_batch(&mut child, "\x01\x03"); // Ctrl+A, then Ctrl+C.
-
     assert!(!session_file.exists(), "active transcript must move to the archive");
     assert!(archived_file.is_file(), "archived transcript must exist");
     let db_path = get_control_db_path(fixture.state_dir.to_str().unwrap());
@@ -683,6 +676,30 @@ fn resume_picker_keeps_archive_before_cancel_in_same_pty_write() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].session_path, archived_file.to_str().unwrap());
     assert!(rows[0].archived_at.is_some());
+}
+
+#[test]
+fn resume_picker_keeps_archive_before_cancel_in_same_pty_write() {
+    let fixture = fixture();
+    let session_file = write_resume_picker_fixture(&fixture);
+    let mut child = spawn_resume_picker_with_visible_row(&fixture);
+
+    cancel_resume_picker_with_batch(&mut child, "\x01\x03"); // Ctrl+A, then Ctrl+C.
+
+    assert_resume_picker_archived(&fixture, &session_file);
+}
+
+#[test]
+fn resume_picker_reports_ordinary_archive_before_later_cancel() {
+    let fixture = fixture();
+    let session_file = write_resume_picker_fixture(&fixture);
+    let mut child = spawn_resume_picker_with_visible_row(&fixture);
+
+    child.write_input("\x01"); // Ctrl+A.
+    child.wait_for("Session archived", Duration::from_secs(20));
+    cancel_resume_picker_with_batch(&mut child, CTRL_C);
+
+    assert_resume_picker_archived(&fixture, &session_file);
 }
 
 #[test]
