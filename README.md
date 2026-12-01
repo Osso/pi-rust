@@ -27,17 +27,18 @@ fixtures from their original target lists. For merged targets, the runner lists
 what libtest discovers and selects the exact tests in the requested modules.
 It includes the edit fixtures moved from `pi-agent-core` into `pi-coding-agent`,
 and keeps `config_value_status` and `differential_config_value_references` as
-standalone binaries. Cargo builds each selected target once per invocation.
+standalone binaries. Each mode requests each selected Cargo target once.
 The old-only `auth_command`, `differential_auth_command`, `image`, `harness_tools`,
 and `differential_harness_tools` fixtures were retired, not replaced.
 
-Pass Cargo options before `--` and libtest options after it. Name filters can
-use the original names or qualify them with the module prefix shown by `--list`.
-For example:
+Pass Cargo options before `--` and libtest options after it. A Cargo `TESTNAME`
+or libtest name filters narrow the mode's selection. Use the original names or
+qualify them with the module prefix shown by `--list`. For example:
 
 ```text
 ./run-tests.sh focused --locked -- --list
 ./run-tests.sh differential -- --nocapture --test-threads 1
+python3 -B scripts/test_select_tests.py
 ```
 
 The workspace suite runs under `cargo-nextest`, which runs the ~400 test binaries
