@@ -839,6 +839,32 @@ fn cli_reports_disabled_explicit_models_as_not_found() {
 }
 
 #[test]
+fn cli_empty_provider_still_reports_a_disabled_prefixed_model() {
+    let mut runtime = stub(
+        vec![model("openrouter", "anthropic/claude-sonnet-4-6", "Gateway Sonnet")],
+        vec!["openrouter"],
+    );
+    runtime
+        .disabled_models
+        .push(("anthropic".to_owned(), "claude-sonnet-4-6".to_owned()));
+
+    let result = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_provider: Some(String::new()),
+            cli_model: Some("anthropic/claude-sonnet-4-6".into()),
+            ..Default::default()
+        },
+        &runtime,
+    )
+    .unwrap();
+    assert!(result.model.is_none());
+    assert_eq!(
+        result.error.unwrap(),
+        "Model \"anthropic/claude-sonnet-4-6\" not found. Use --list-models to see available models."
+    );
+}
+
+#[test]
 fn cli_reports_a_disabled_base_model_with_a_thinking_suffix_as_not_found() {
     let mut runtime = stub(
         vec![

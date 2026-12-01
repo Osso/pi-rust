@@ -613,6 +613,9 @@ fn find_disabled_explicit_cli_model(
         let provider = cli_model.slice(0, slash).to_utf8().ok()?;
         (provider, cli_model.slice(slash + 1, cli_model.len()))
     };
+    if provider.is_empty() {
+        return None;
+    }
     let model_id = model_id.to_utf8().ok()?;
     let disabled = registry.is_model_disabled(&provider, &model_id)
         || is_disabled_thinking_base_id(&provider, &JsString::from(&model_id), registry);
@@ -627,7 +630,9 @@ pub fn resolve_cli_model(
     let Some(cli_model) = options.cli_model.as_ref().filter(|model| !model.is_empty()) else {
         return Ok(ResolveCliModelResult::default());
     };
-    if let Some(display) = find_disabled_explicit_cli_model(options.cli_provider.as_deref(), cli_model, registry) {
+    // JS truthiness: an empty `--provider ''` counts as no provider everywhere below.
+    let cli_provider = options.cli_provider.as_deref().filter(|provider| !provider.is_empty());
+    if let Some(display) = find_disabled_explicit_cli_model(cli_provider, cli_model, registry) {
         return Ok(not_found_cli_model(display, None));
     }
     let available_models = registry.get_all();
@@ -638,7 +643,6 @@ pub fn resolve_cli_model(
         });
     }
 
-    let cli_provider = options.cli_provider.as_deref().filter(|provider| !provider.is_empty());
     let (mut provider, mut pattern, inferred_provider) =
         match resolve_cli_provider_pattern(cli_model, cli_provider, &available_models) {
             Ok(resolved) => resolved,
