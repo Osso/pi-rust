@@ -42,6 +42,27 @@ async fn switches_forks_ui_gating_and_dialog_errors_match_ts() {
     }
 }
 
+#[tokio::test]
+async fn reopened_history_prompts_before_resuming_another_session() {
+    let actual = harness::run(
+        harness::factory(example::confirm_destructive_extension),
+        &json!({
+            "savedMessages":[{"role":"user","content":"Save this request","timestamp":0}],
+            "dialogs":[false],
+            "steps":[{"op":"emit","event":{"type":"session_before_switch","reason":"resume"}}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        actual["trace"],
+        json!([
+            ["confirm", "Switch session?", "You have messages in the current session. Switch anyway?", null, false],
+            ["notify", "Switch cancelled", "info"],
+            ["result", {"cancel":true}]
+        ])
+    );
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;

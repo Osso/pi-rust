@@ -57,7 +57,12 @@ pub fn factory(register: fn(&ExtensionApi) -> Result<(), HandlerError>) -> Exten
 pub async fn compare(name: &str, factory: ExtensionFactory, request: Value) -> Value {
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path().to_str().unwrap();
-    setup(cwd, &request);
+    let actual = run(name, factory, &request, cwd).await;
+    compare_fixture_output(name, cwd, &request, actual)
+}
+
+pub async fn run(name: &str, factory: ExtensionFactory, request: &Value, cwd: &str) -> Value {
+    setup(cwd, request);
     let runtime = create_extension_runtime();
     let mut registry = ExtensionRegistry::new();
     registry.register(name, factory);
@@ -71,7 +76,7 @@ pub async fn compare(name: &str, factory: ExtensionFactory, request: Value) -> V
     .await
     .unwrap();
     let model_registry = ModelRegistry::in_memory(AuthStorage::in_memory(Map::new())).unwrap();
-    let manager = support::session_manager(cwd);
+    let (manager, _session_dir) = support::open_fixture_session(cwd, request.get("savedMessages"));
     let mut runner = ExtensionRunner::new(
         vec![extension.clone()],
         runtime.clone(),
@@ -81,7 +86,7 @@ pub async fn compare(name: &str, factory: ExtensionFactory, request: Value) -> V
         None,
     );
     let ui = Arc::new(Ui::default());
-    let (usage, calls) = bind_compaction_fixture(&mut runner, &request);
+    let (usage, calls) = bind_compaction_fixture(&mut runner, request);
     let errors = Arc::new(Mutex::new(Vec::<Value>::new()));
     let error_log = errors.clone();
     runner.on_error(Arc::new(move |error| {
@@ -121,8 +126,7 @@ pub async fn compare(name: &str, factory: ExtensionFactory, request: Value) -> V
         .iter()
         .map(|command| json!([command.name, command.description]))
         .collect::<Vec<_>>();
-    let actual = json!({"commands":commands,"cases":cases,"errors":errors.lock().unwrap().clone()});
-    compare_fixture_output(name, cwd, &request, actual)
+    json!({"commands":commands,"cases":cases,"errors":errors.lock().unwrap().clone()})
 }
 
 fn compare_fixture_output(name: &str, cwd: &str, request: &Value, actual: Value) -> Value {

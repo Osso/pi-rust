@@ -86,6 +86,25 @@ async fn default_label_uses_current_milliseconds_and_setter_errors_stop_notifica
     );
 }
 
+#[tokio::test]
+async fn reopened_history_bookmarks_the_saved_answer_not_the_leaf() {
+    let actual = harness::run(
+        harness::factory(example::bookmark_extension),
+        &json!({
+            "savedMessages":[assistant("Saved answer"),{"role":"user","content":"Later request","timestamp":1}],
+            "steps":[{"op":"command","name":"bookmark","args":"follow-up"}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        actual["trace"],
+        json!([
+            ["setLabel", 0, "follow-up"],
+            ["notify", "Bookmarked as: follow-up", "info"]
+        ])
+    );
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;

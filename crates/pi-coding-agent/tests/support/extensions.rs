@@ -34,6 +34,28 @@ pub fn session_manager(cwd: &str) -> SharedSessionManager {
     ))
 }
 
+/// Run a fixture against a reopened JSONL session when it supplies saved messages.
+pub fn open_fixture_session(
+    cwd: &str,
+    saved_messages: Option<&Value>,
+) -> (SharedSessionManager, Option<tempfile::TempDir>) {
+    let Some(saved_messages) = saved_messages else {
+        return (session_manager(cwd), None);
+    };
+    let dir = tempfile::tempdir().expect("temporary session directory");
+    let session_dir = JsString::from(dir.path().to_str().unwrap());
+    let mut writer = SessionManager::create(&cwd.into(), Some(&session_dir), None).expect("create session");
+    for message in saved_messages.as_array().expect("saved messages array") {
+        writer
+            .append_message(serde_json::from_value(message.clone()).expect("saved message"))
+            .expect("persist message");
+    }
+    let path = writer.get_session_file().expect("session file").clone();
+    drop(writer);
+    let reopened = SessionManager::open(&path, None, None).expect("reopen saved session");
+    (Arc::new(Mutex::new(reopened)), Some(dir))
+}
+
 pub fn actions() -> ExtensionActions {
     ExtensionActions {
         send_message: Arc::new(|_, _| Ok(())),

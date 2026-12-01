@@ -638,6 +638,35 @@ async fn manual_compaction_uses_the_compaction_hook_and_marks_from_hook() {
 }
 
 #[tokio::test]
+async fn reopened_history_supplies_the_first_matching_compaction_to_extensions() {
+    let env = env_with(
+        json!({"keepRecentMessages": 1}),
+        None,
+        Some(Arc::new(|event: &CompactionEvent| {
+            Some(CompactionEventResult {
+                cancel: None,
+                compaction: Some(extension_result("Repeated summary", &event.preparation)),
+            })
+        })),
+    )
+    .await;
+    env.session.compact(None).await.expect("first compaction");
+    let first_id = {
+        let mut manager = env.session.session_manager();
+        let id = manager.get_leaf_id().expect("first compaction ID").clone();
+        seed_compactable_session(&mut manager);
+        let path = manager.get_session_file().expect("saved session").clone();
+        manager.set_session_file(&path).expect("reopen session");
+        id
+    };
+
+    env.session.compact(None).await.expect("second compaction");
+    let saved = &env.captured.lock().unwrap().saved;
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[1].compaction_entry.id, first_id);
+}
+
+#[tokio::test]
 async fn manual_compaction_preflight_only_cancels_and_forwards_custom_instructions() {
     let env = env_with(
         json!({"enabled": false, "keepRecentMessages": 1}),

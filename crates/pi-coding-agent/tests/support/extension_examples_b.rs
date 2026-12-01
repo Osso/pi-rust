@@ -8,6 +8,7 @@ use futures_util::FutureExt;
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::extensions::*;
 use pi_coding_agent::core::model_registry::ModelRegistry;
+use pi_coding_agent::core::session_manager::KnownSessionEntry;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use serde_json::{Map, Value, json};
@@ -205,8 +206,20 @@ async fn drive_game_script(
 }
 
 pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) -> Value {
-    let reset_files = read_reset_files(&request);
-    install_case_keybindings(&request);
+    let actual = run(name, factory, &mut request).await;
+    let mut oracle = oracle::TsOracle::spawn_with_environment(
+        "extension-examples-b-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
+        &oracle_environment(&request),
+    );
+    let expected = oracle.request(&request);
+    assert_eq!(actual, expected, "example {name}");
+    actual
+}
+
+pub async fn run(name: &str, factory: ExtensionFactory, request: &mut Value) -> Value {
+    let reset_files = read_reset_files(request);
+    install_case_keybindings(request);
     let cwd = request["cwd"].as_str().unwrap_or("/fixture");
     let runtime = create_extension_runtime();
     let mut registry = ExtensionRegistry::new();
@@ -242,7 +255,7 @@ pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) 
     } else {
         None
     };
-    let core_session = fixture::session_manager(cwd);
+    let (core_session, _session_dir) = fixture::open_fixture_session(cwd, request.get("savedMessages"));
     let mut runner = ExtensionRunner::new(
         vec![extension],
         runtime,
@@ -252,7 +265,7 @@ pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) 
         None,
     );
     let effects = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let actions = fixture_effect_actions(&request, &core_session, &effects);
+    let actions = fixture_effect_actions(request, &core_session, &effects);
     let mut context = fixture::context_actions();
     if request["hasModel"].as_bool().unwrap_or(true) {
         context.get_model = Arc::new(move || model.clone().flatten());
@@ -273,12 +286,12 @@ pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) 
     *ui.custom_tools.lock().unwrap() = custom_tools;
     *ui.custom_context.lock().unwrap() = Some(runner.create_context());
     *ui.custom_before.lock().unwrap() = custom_before;
-    let (cases, _provider) = drive_fixture_cases(&mut runner, &ui, &core_session, &request, github, provider).await;
+    let (cases, _provider) = drive_fixture_cases(&mut runner, &ui, &core_session, request, github, provider).await;
     let mut actual = json!({"metadata":metadata,"cases":cases,"errors":errors.lock().unwrap().clone()});
     if request.get("allTools").is_some() || request["captureEffects"] == true {
         actual["effects"] = json!(effects.lock().unwrap().clone());
     }
-    record_model_calls(&mut actual, &mut request, &model_calls);
+    record_model_calls(&mut actual, request, &model_calls);
     restore_reset_files(reset_files);
     if github {
         actual["ui"] = json!(ui.calls.lock().unwrap().clone());
@@ -287,13 +300,6 @@ pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) 
             std::fs::remove_file(&receipt).unwrap();
         }
     }
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "extension-examples-b-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
-        &oracle_environment(&request),
-    );
-    let expected = oracle.request(&request);
-    assert_eq!(actual, expected, "example {name}");
     actual
 }
 
@@ -426,10 +432,8 @@ fn session_fixture_case(
                 .unwrap()
                 .get_entries()
                 .into_iter()
-                .filter_map(|entry| match entry {
-                    pi_coding_agent::core::session_manager::SessionEntry::Known(
-                        pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(entry),
-                    ) => Some(json!([entry.custom_type, entry.data])),
+                .filter_map(|entry| match entry.known().as_deref() {
+                    Some(KnownSessionEntry::Custom(entry)) => Some(json!([entry.custom_type, entry.data])),
                     _ => None,
                 })
                 .collect::<Vec<_>>();

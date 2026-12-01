@@ -29,14 +29,10 @@ Agent-session compaction exposes the frozen saved-entry event and controller lif
 
 - `crates/pi-coding-agent/tests/agent_session_compaction_events.rs`
 - `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests.rs::compaction_start_listener_can_cancel_auto_compaction_before_provider_request`
-- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs::manual_compaction_preflight_cancel_reports_cancelled`
+- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: manual preflight cancellation and first-matching-summary selection after reopening a session.
 - `crates/pi-coding-agent/tests/agent_session_manual_tool_compaction.rs`
 - `crates/pi-coding-agent/tests/agent_session_manual_compaction_queue.rs::manual_compaction_preserves_a_queued_follow_up_for_the_resumed_turn`
 - `oracle/agent-session-compaction-events.ts`: real frozen hooks with a settlement gate.
-
-## Known gaps (current cycle)
-
-The compaction event lifecycles, active-tool manual continuation, and queued follow-up preservation pass. Duplicate-summary selection follows the audited source lookup but is not in this runtime matrix.
 
 ## Out of scope
 

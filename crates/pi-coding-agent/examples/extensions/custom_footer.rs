@@ -2,7 +2,6 @@
 use pi_agent_core::AgentMessage;
 use pi_coding_agent::core::extensions::*;
 use pi_coding_agent::core::footer_data_provider::{BranchChangeSubscription, FooterDataProvider};
-use pi_coding_agent::core::session_manager::{KnownSessionEntry, SessionEntry};
 use pi_coding_agent::modes::interactive::theme::{Theme, ThemeColor};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
@@ -31,9 +30,7 @@ impl ExtensionUiComponent for CustomFooter {
         let branch = manager.get_branch(None);
         let (mut input, mut output, mut cost) = (0.0, 0.0, 0.0);
         for entry in branch {
-            if let SessionEntry::Known(KnownSessionEntry::Message(entry)) = entry
-                && let AgentMessage::Assistant(message) = *entry.message
-            {
+            if let Some(AgentMessage::Assistant(message)) = entry.message().as_deref() {
                 input += message.usage.input;
                 output += message.usage.output;
                 cost += message.usage.cost.total;

@@ -7,10 +7,7 @@ use pi_ai::{
         UserRole,
     },
 };
-use pi_coding_agent::core::{
-    extensions::*,
-    session_manager::{KnownSessionEntry, SessionEntry},
-};
+use pi_coding_agent::core::{extensions::*, session_manager::SessionEntry};
 use pi_coding_agent::modes::interactive::components::bordered_loader::{BorderedLoader, BorderedLoaderOptions};
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue as Value;
@@ -186,10 +183,8 @@ enum AssistantText {
 }
 fn find_assistant_text(branch: &[SessionEntry]) -> AssistantText {
     for entry in branch.iter().rev() {
-        let SessionEntry::Known(KnownSessionEntry::Message(entry)) = entry else {
-            continue;
-        };
-        let AgentMessage::Assistant(message) = entry.message.as_ref() else {
+        let message = entry.message();
+        let Some(AgentMessage::Assistant(message)) = message.as_deref() else {
             continue;
         };
         if message.stop_reason != StopReason::Stop {

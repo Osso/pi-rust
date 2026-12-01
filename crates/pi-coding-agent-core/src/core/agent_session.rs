@@ -6924,13 +6924,9 @@ impl AgentSession {
         let entry = lock(&self.inner.session_manager)
             .get_entries()
             .into_iter()
-            .find_map(|entry| match entry {
-                SessionEntry::Known(crate::core::session_manager::KnownSessionEntry::Compaction(entry))
-                    if &entry.summary == summary =>
-                {
-                    Some(entry)
-                }
-                _ => None,
+            .find_map(|entry| {
+                let compaction = entry.as_compaction()?;
+                (&compaction.summary == summary).then(|| compaction.into_owned())
             });
         let Some(compaction_entry) = entry else {
             return;

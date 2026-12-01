@@ -1,7 +1,7 @@
 //! Opt-in native `auto-commit-on-exit.ts`; stages every change in the host cwd.
 //! Enable deliberately: shutdown commits may include unrelated work.
 use pi_coding_agent::core::extensions::*;
-use pi_coding_agent::core::session_manager::{KnownSessionEntry, SessionEntry};
+use pi_coding_agent::core::session_manager::SessionEntry;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::string::{js_trim, utf16_len, utf16_slice_to_utf8};
 
@@ -50,16 +50,15 @@ pub fn auto_commit_on_exit_extension(pi: &ExtensionApi) -> Result<(), HandlerErr
 }
 
 fn last_assistant_text(entries: &[SessionEntry]) -> Result<String, HandlerError> {
-    let assistant = entries.iter().rev().find_map(|entry| match entry {
-        SessionEntry::Known(KnownSessionEntry::Message(entry)) if entry.message.role() == "assistant" => {
-            Some(&entry.message)
-        }
-        _ => None,
-    });
+    let assistant = entries
+        .iter()
+        .rev()
+        .filter_map(SessionEntry::message)
+        .find(|message| message.role() == "assistant");
     let Some(message) = assistant else {
         return Ok(String::new());
     };
-    let value = serde_json::to_value(message).map_err(|e| HandlerError::new(e.to_string()))?;
+    let value = serde_json::to_value(message.as_ref()).map_err(|e| HandlerError::new(e.to_string()))?;
     Ok(value["content"]
         .as_array()
         .map(|content| {
