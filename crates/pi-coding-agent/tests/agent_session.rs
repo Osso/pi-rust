@@ -7181,20 +7181,21 @@ fn create_terminal_outbox_session(
     (session, session_path)
 }
 
-async fn fixture_with_test_command() -> Fixture {
-    use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
-    use pi_coding_agent::core::extensions::{
-        ExtensionCommandContext, ExtensionFactory, HandlerError, create_extension_runtime, load_extension_from_factory,
-    };
-    let runtime = create_extension_runtime();
-    let factory: ExtensionFactory = Arc::new(|api| {
+async fn fixture_with_test_command() -> (Fixture, Arc<std::sync::Mutex<Vec<JsString>>>) {
+    let runtime = extension_support::runtime();
+    let received_args = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured_args = Arc::clone(&received_args);
+    let extension = extension_support::extension(&runtime, "/tmp", "/tmp/testcmd.ts", move |api| {
         api.register_command(
             "testcmd",
             Some("Test command".into()),
             None,
-            Arc::new(|_args: JsString, _ctx: ExtensionCommandContext| {
-                Box::pin(async { Ok(()) })
-                    as pi_coding_agent::core::extensions::BoxFuture<'static, Result<(), HandlerError>>
+            Arc::new(move |args, _ctx| {
+                let captured_args = Arc::clone(&captured_args);
+                Box::pin(async move {
+                    captured_args.lock().unwrap().push(args);
+                    Ok(())
+                })
             }),
         )
         .expect("register testcmd");
@@ -7202,23 +7203,16 @@ async fn fixture_with_test_command() -> Fixture {
             |_event: pi_coding_agent::core::extensions::TurnStartEvent,
              _ctx: pi_coding_agent::core::extensions::ExtensionContext| {
                 Box::pin(async { Ok(None) })
-                    as pi_coding_agent::core::extensions::BoxFuture<'static, Result<Option<()>, HandlerError>>
+                    as pi_coding_agent::core::extensions::BoxFuture<
+                        'static,
+                        Result<Option<()>, pi_coding_agent::core::extensions::HandlerError>,
+                    >
             },
         )
         .expect("register turn_start");
-        Box::pin(async { Ok(()) })
-    });
-    let event_bus: Arc<dyn EventBus> = Arc::new(EventBusController::new());
-    let extension = load_extension_from_factory(
-        factory,
-        &JsString::from("/tmp"),
-        event_bus,
-        runtime.clone(),
-        &JsString::from("/tmp/testcmd.ts"),
-    )
-    .await
-    .expect("extension factory succeeds");
-    fixture_with_multi_agent(
+    })
+    .await;
+    let fixture = fixture_with_multi_agent(
         Default::default(),
         Vec::new(),
         None,
@@ -7232,15 +7226,51 @@ async fn fixture_with_test_command() -> Fixture {
             ..Default::default()
         },
     )
-    .await
+    .await;
+    (fixture, received_args)
+}
+
+#[tokio::test]
+async fn prompt_dispatches_an_extension_command_at_js_whitespace() {
+    let (fixture, received_args) = fixture_with_test_command().await;
+    for text in ["/testcmd\nstatus", "/testcmd\t status", "/testcmd\u{feff}\nstatus"] {
+        fixture
+            .session
+            .prompt(text, PromptOptions::default())
+            .await
+            .unwrap_or_else(|error| panic!("could not dispatch {text:?}: {error}"));
+    }
+    let expected = ["status", " status", "\nstatus"].map(JsString::from);
+    assert_eq!(received_args.lock().unwrap().as_slice(), expected.as_slice());
+    assert!(fixture.session.messages().is_empty());
 }
 
 const QUEUED_EXTENSION_COMMAND_ERROR: &str =
     "Extension command \"/testcmd\" cannot be queued. Use prompt() or execute the command when not streaming.";
 
 #[tokio::test]
+async fn queue_rejects_an_extension_command_at_js_whitespace() {
+    let (fixture, received_args) = fixture_with_test_command().await;
+    let source = pi_ai::types::InputSource::Rpc;
+    let steer_error = fixture
+        .session
+        .steer_from("/testcmd\nstatus", &[], source)
+        .await
+        .expect_err("extension commands cannot be steered");
+    let follow_up_error = fixture
+        .session
+        .follow_up_from("/testcmd\tstatus", &[], source)
+        .await
+        .expect_err("extension commands cannot be queued as follow-ups");
+    assert_eq!(steer_error.message(), QUEUED_EXTENSION_COMMAND_ERROR);
+    assert_eq!(follow_up_error.message(), QUEUED_EXTENSION_COMMAND_ERROR);
+    assert_eq!(fixture.session.pending_message_count(), 0);
+    assert!(received_args.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn steer_rejects_a_registered_extension_command() {
-    let fixture = fixture_with_test_command().await;
+    let (fixture, _) = fixture_with_test_command().await;
     let error = fixture
         .session
         .steer("/testcmd queued", &[])
@@ -7252,7 +7282,7 @@ async fn steer_rejects_a_registered_extension_command() {
 
 #[tokio::test]
 async fn follow_up_rejects_a_registered_extension_command() {
-    let fixture = fixture_with_test_command().await;
+    let (fixture, _) = fixture_with_test_command().await;
     let error = fixture
         .session
         .follow_up("/testcmd", &[])
@@ -7264,7 +7294,7 @@ async fn follow_up_rejects_a_registered_extension_command() {
 
 #[tokio::test]
 async fn has_extension_handlers_reports_registered_event_handlers() {
-    let fixture = fixture_with_test_command().await;
+    let (fixture, _) = fixture_with_test_command().await;
     assert!(fixture.session.has_extension_handlers("turn_start"));
     assert!(!fixture.session.has_extension_handlers("turn_end"));
 }
