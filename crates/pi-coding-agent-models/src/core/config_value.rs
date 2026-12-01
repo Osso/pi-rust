@@ -1,13 +1,15 @@
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::utils::child_process::{ChildStdio, ChildStdioOptions, SpawnSyncOptions, SpawnSyncResult, spawn_sync};
+#[cfg(windows)]
 use crate::utils::shell::{CommandTransport, get_shell_config};
 use pi_js_compat::{
     js_format,
     js_json::{JsString, encode_node_utf8},
+    node_error::NativeNodeError,
 };
 
 enum TemplatePart {
@@ -156,6 +158,7 @@ fn environment_name_prefix_length(units: &[u16]) -> usize {
 // =============================================================================
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+const COMMAND_MAX_BUFFER_BYTES: usize = 1024 * 1024;
 
 /// Failure from [`resolve_config_value_or_throw`] and [`resolve_headers_or_throw`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,107 +356,87 @@ fn execute_command_uncached(command_config: &JsString, env: Option<&HashMap<Stri
     }
 }
 
-fn apply_scoped_environment(process: &mut std::process::Command, env: Option<&HashMap<String, JsString>>) {
-    if let Some(env) = env {
-        process.envs(env.iter().map(|(name, value)| (name.as_str(), encode_node_utf8(value))));
-    }
-}
-
 /// `execSync(command)`: `/bin/sh -c`, ten-second timeout, stdout only.
 fn execute_with_default_shell(command: &JsString, env: Option<&HashMap<String, JsString>>) -> Option<JsString> {
     #[cfg(windows)]
-    let mut process = {
-        let mut process = std::process::Command::new("cmd");
-        process.arg("/C").arg(encode_node_utf8(command));
-        process
-    };
+    let (shell, flag) = ("cmd", "/C");
     #[cfg(not(windows))]
-    let mut process = {
-        let mut process = std::process::Command::new("/bin/sh");
-        process.arg("-c").arg(encode_node_utf8(command));
-        process
-    };
-    apply_scoped_environment(&mut process, env);
-    process
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    let output = run_with_timeout(process)?;
-    // execSync throws on a non-zero exit status, so partial output is never a value.
-    if !output.status.success() {
-        return None;
-    }
-    let value = JsString::from(String::from_utf8_lossy(&output.stdout).into_owned()).trim();
-    (!value.is_empty()).then_some(value)
+    let (shell, flag) = ("/bin/sh", "-c");
+    let args = [flag.into(), command.clone()];
+    let output = spawn_config_command(&shell.into(), &args, env, None).ok()?;
+    trim_command_output(output)
 }
 
-/// The configured shell (stdin transport writes the command to stdin); `false` when it cannot start.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// The configured shell (stdin transport writes the command to stdin); `false` allows default-shell fallback.
+#[cfg(windows)]
 fn execute_with_configured_shell(
     command: &JsString,
     env: Option<&HashMap<String, JsString>>,
 ) -> (bool, Option<JsString>) {
-    let Ok(config) = get_shell_config(None) else {
+    let Ok(mut config) = get_shell_config(None) else {
         return (false, None);
     };
-    // Node encodes the shell path and argv to UTF-8 at the spawn boundary.
-    let mut process = std::process::Command::new(encode_node_utf8(&config.shell));
-    process.args(config.args.iter().map(encode_node_utf8));
-    let command_from_stdin = config.command_transport == CommandTransport::Stdin;
-    if !command_from_stdin {
-        process.arg(encode_node_utf8(command));
-    }
-    apply_scoped_environment(&mut process, env);
-    process
-        .stdin(if command_from_stdin {
-            std::process::Stdio::piped()
-        } else {
-            std::process::Stdio::null()
-        })
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    let mut child = match process.spawn() {
-        Ok(child) => child,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (false, None),
-        Err(_) => return (true, None),
+    let input = if config.command_transport == CommandTransport::Stdin {
+        Some(encode_node_utf8(command))
+    } else {
+        config.args.push(command.clone());
+        None
     };
-    if command_from_stdin && let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(encode_node_utf8(command).as_bytes());
-    }
-    let Some(output) = wait_with_timeout(child) else {
-        return (true, None);
+    let input = input.as_deref().map(str::as_bytes);
+    let Ok(output) = spawn_config_command(&config.shell, &config.args, env, input) else {
+        return (false, None);
     };
-    if !output.status.success() {
-        return (true, None);
+    if let Some(error) = output.error.as_ref() {
+        let error = error.value();
+        let code = error.get("code").and_then(|value| value.as_string());
+        let missing_shell = code.is_some_and(|code| code == "ENOENT");
+        return (!missing_shell, None);
     }
-    let value = JsString::from(String::from_utf8_lossy(&output.stdout).into_owned()).trim();
-    (true, (!value.is_empty()).then_some(value))
+    (true, trim_command_output(output))
 }
 
-fn run_with_timeout(mut process: std::process::Command) -> Option<std::process::Output> {
-    let child = process.spawn().ok()?;
-    wait_with_timeout(child)
+fn spawn_config_command(
+    shell: &JsString,
+    args: &[JsString],
+    env: Option<&HashMap<String, JsString>>,
+    input: Option<&[u8]>,
+) -> Result<SpawnSyncResult, Box<NativeNodeError>> {
+    let stdin = if input.is_some() {
+        ChildStdio::Pipe
+    } else {
+        ChildStdio::Ignore
+    };
+    spawn_sync(
+        shell,
+        args,
+        SpawnSyncOptions {
+            env_overrides: env,
+            timeout: Some(COMMAND_TIMEOUT),
+            max_buffer: Some(COMMAND_MAX_BUFFER_BYTES),
+            stdio: ChildStdioOptions {
+                stdin,
+                stdout: ChildStdio::Pipe,
+                stderr: ChildStdio::Ignore,
+            },
+            input,
+            ..Default::default()
+        },
+    )
 }
 
-fn wait_with_timeout(mut child: std::process::Child) -> Option<std::process::Output> {
-    let deadline = Instant::now() + COMMAND_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return child.wait_with_output().ok(),
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-            Err(_) => return None,
-        }
+fn trim_command_output(output: SpawnSyncResult) -> Option<JsString> {
+    // execSync throws on capture errors and non-zero exit statuses, even with partial output.
+    if output.error.is_some() || output.status != Some(0) {
+        return None;
     }
+    let stdout = output.stdout?;
+    let value = JsString::from(String::from_utf8_lossy(&stdout).as_ref()).trim();
+    (!value.is_empty()).then_some(value)
 }
 
 #[cfg(all(test, not(windows)))]
 mod default_shell_status_tests {
-    use super::execute_with_default_shell;
+    use super::{execute_with_default_shell, resolve_config_value_or_throw};
 
     #[test]
     fn failing_command_output_is_not_a_value() {
@@ -465,5 +448,19 @@ mod default_shell_status_tests {
             execute_with_default_shell(&"printf ' sk-test '".into(), None),
             Some("sk-test".into())
         );
+    }
+
+    #[test]
+    fn command_capture_accepts_the_exec_sync_limit_and_rejects_one_byte_more() {
+        const LIMIT: usize = 1024 * 1024;
+        let at_limit = format!("exec head -c {LIMIT} /dev/zero");
+        let value = execute_with_default_shell(&at_limit.into(), None).expect("1 MiB command output must resolve");
+        assert_eq!(value.len(), LIMIT);
+
+        let above_limit = format!("exec head -c {} /dev/zero", LIMIT + 1);
+        let error =
+            resolve_config_value_or_throw(&format!("!{above_limit}").into(), &"API key".into(), None).unwrap_err();
+        let expected = format!("Failed to resolve API key from shell command: {above_limit}");
+        assert_eq!(error.message(), &expected);
     }
 }
