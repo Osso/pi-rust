@@ -14,16 +14,17 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use pi_js_compat::abort::{AbortController, AbortReason, AbortSignal};
+use pi_js_compat::text_decoder::Utf8StreamDecoder;
 use serde_json::{Map, Value, json};
-use std::time::Duration;
 use url::Url;
 
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::simple_options::{build_base_options, model_thinking_level};
 use crate::api::transform_messages::transform_messages_with;
+use crate::http::with_response_header_timeout;
 use crate::models::{calculate_cost, clamp_thinking_level};
 use crate::request::{
-    CallbackError, Fetch, HttpRequest, HttpResponse, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
+    Fetch, HttpRequest, HttpResponse, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
 };
 use crate::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, CacheRetention, Context, ErrorReason, ImageContent,
@@ -522,52 +523,20 @@ async fn fetch_mistral_response(
             .map_err(format_mistral_request_rejection);
     };
 
-    let timeout_controller = AbortController::new();
-    let combined = crate::utils::abort_signals::combine_abort_signals(&[
-        Some(signal.token.clone()),
-        Some(timeout_controller.signal()),
-    ]);
-    let fetch_signal = combined.signal().cloned();
-    let future = fetch.fetch(request, fetch_signal);
-    tokio::pin!(future);
-    let delay_ms = pi_js_compat::node_timers::normalize_timeout_delay(timeout_ms);
-    let result = tokio::select! {
-        result = &mut future => result,
-        _ = tokio::time::sleep(Duration::from_secs_f64(delay_ms / 1000.0)) => {
-            timeout_controller.abort(None);
-            future.await
-        }
-    };
-    if let Some(error) = mistral_header_timeout_error(
-        &result,
-        &timeout_controller,
-        options.stream.request.signal.as_ref(),
+    with_response_header_timeout(
         timeout_ms,
-    ) {
-        return Err(error);
-    }
-    result.map_err(format_mistral_request_rejection)
-}
-
-fn mistral_header_timeout_error(
-    result: &Result<HttpResponse, CallbackError>,
-    timeout_controller: &AbortController,
-    caller_signal: Option<&AbortSignal>,
-    timeout_ms: f64,
-) -> Option<MistralError> {
-    if result.is_ok() {
-        return None;
-    }
-    if !timeout_controller.signal().aborted() {
-        return None;
-    }
-    if caller_signal.is_some_and(AbortSignal::aborted) {
-        return None;
-    }
-    Some(MistralError::message(format!(
-        "Mistral response headers timed out after {}ms",
-        js_number_to_string(timeout_ms)
-    )))
+        Some(signal.token.clone()),
+        options.stream.request.signal.as_ref(),
+        |fetch_signal| fetch.fetch(request, fetch_signal),
+        format_mistral_request_rejection,
+        || {
+            MistralError::message(format!(
+                "Mistral response headers timed out after {}ms",
+                js_number_to_string(timeout_ms)
+            ))
+        },
+    )
+    .await
 }
 
 fn chat_completions_url(model: &Model) -> Result<Url, MistralError> {
@@ -1084,7 +1053,7 @@ async fn consume_chat_stream(
             chunk = body.next_chunk() => chunk,
         };
         match chunk {
-            Some(Ok(bytes)) => buffer.push_str(&decoder.push(&bytes, false)),
+            Some(Ok(bytes)) => buffer.push_str(&decoder.decode(&bytes)),
             Some(Err(error)) => {
                 return Err(MistralError::message(if signal.aborted() {
                     signal.error_message()
@@ -1093,7 +1062,7 @@ async fn consume_chat_stream(
                 }));
             }
             None => {
-                buffer.push_str(&decoder.push(&[], true));
+                buffer.push_str(&decoder.finish());
                 finished = true;
             }
         }
@@ -1549,62 +1518,6 @@ fn apply_finish_reason(output: &mut AssistantMessage, choice: &JsValue) -> bool 
     true
 }
 
-struct Utf8StreamDecoder {
-    pending: Vec<u8>,
-    at_start: bool,
-}
-
-impl Utf8StreamDecoder {
-    fn new() -> Self {
-        Self {
-            pending: Vec::new(),
-            at_start: true,
-        }
-    }
-
-    fn push(&mut self, bytes: &[u8], final_chunk: bool) -> String {
-        self.pending.extend_from_slice(bytes);
-        let mut output = String::new();
-        loop {
-            match std::str::from_utf8(&self.pending) {
-                Ok(text) => {
-                    output.push_str(text);
-                    self.pending.clear();
-                    break;
-                }
-                Err(error) => {
-                    let valid_up_to = error.valid_up_to();
-                    if valid_up_to > 0 {
-                        output.push_str(
-                            std::str::from_utf8(&self.pending[..valid_up_to]).expect("valid_up_to marks valid UTF-8"),
-                        );
-                        self.pending.drain(..valid_up_to);
-                    }
-                    match error.error_len() {
-                        Some(length) => {
-                            output.push('\u{fffd}');
-                            self.pending.drain(..length.min(self.pending.len()));
-                        }
-                        None if final_chunk => {
-                            output.push_str(&String::from_utf8_lossy(&self.pending));
-                            self.pending.clear();
-                            break;
-                        }
-                        None => break,
-                    }
-                }
-            }
-        }
-        if self.at_start && !output.is_empty() {
-            self.at_start = false;
-            if let Some(text) = output.strip_prefix('\u{feff}') {
-                output = text.to_owned();
-            }
-        }
-        output
-    }
-}
-
 fn find_mistral_event_boundary(buffer: &str) -> Option<(usize, usize)> {
     const PATTERNS: [&str; 8] = [
         "\r\n\r\n", "\r\n\r", "\r\n\n", "\r\r\n", "\n\r\n", "\r\r", "\n\r", "\n\n",
@@ -1798,7 +1711,7 @@ async fn read_response_text(
             chunk = body.next_chunk() => chunk,
         };
         match chunk {
-            Some(Ok(bytes)) => text.push_str(&decoder.push(&bytes, false)),
+            Some(Ok(bytes)) => text.push_str(&decoder.decode(&bytes)),
             Some(Err(error)) => {
                 return Err(MistralError::message(if signal.aborted() {
                     signal.error_message()
@@ -1807,7 +1720,7 @@ async fn read_response_text(
                 }));
             }
             None => {
-                text.push_str(&decoder.push(&[], true));
+                text.push_str(&decoder.finish());
                 return Ok(text);
             }
         }

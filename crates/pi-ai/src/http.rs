@@ -4,11 +4,13 @@ use std::error::Error;
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
-use pi_js_compat::abort::{AbortReason, AbortSignal};
+use pi_js_compat::abort::{AbortController, AbortReason, AbortSignal};
+use pi_js_compat::node_timers::normalize_timeout_delay;
 
 use url::Url;
 
 use crate::request::{BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse, header_bytes};
+use crate::utils::abort_signals::combine_abort_signals;
 
 /// Message of the `AbortError` thrown by `fetch` when its signal aborts.
 pub const ABORT_ERROR_MESSAGE: &str = "This operation was aborted";
@@ -196,6 +198,40 @@ async fn until_aborted<T>(
         reason = signal.wait() => Err(abort_error(reason)),
         result = operation => result,
     }
+}
+
+/// Abort an attempt that exceeds the header deadline, then await its result.
+/// The original caller signal takes precedence when classifying a rejection.
+pub(crate) async fn with_response_header_timeout<T, E, O, Fut>(
+    timeout_ms: f64,
+    request_signal: Option<AbortSignal>,
+    caller_signal: Option<&AbortSignal>,
+    open: impl FnOnce(Option<AbortSignal>) -> Fut,
+    map_error: impl FnOnce(E) -> O,
+    timeout_error: impl FnOnce() -> O,
+) -> Result<T, O>
+where
+    Fut: Future<Output = Result<T, E>>,
+{
+    let timeout_controller = AbortController::new();
+    let combined = combine_abort_signals(&[request_signal, Some(timeout_controller.signal())]);
+    let future = open(combined.signal().cloned());
+    tokio::pin!(future);
+    let delay_ms = normalize_timeout_delay(timeout_ms);
+    let result = tokio::select! {
+        result = &mut future => result,
+        _ = tokio::time::sleep(Duration::from_secs_f64(delay_ms / 1000.0)) => {
+            timeout_controller.abort(None);
+            future.await
+        }
+    };
+    result.map_err(|error| {
+        if timeout_controller.signal().aborted() && !caller_signal.is_some_and(AbortSignal::aborted) {
+            timeout_error()
+        } else {
+            map_error(error)
+        }
+    })
 }
 
 fn body_abort_error(reason: AbortReason) -> CallbackError {
