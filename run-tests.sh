@@ -49,14 +49,12 @@ typecheck_oracle() {
 case "${1:-all}" in
 	focused)
 		shift
-		cargo test -p pi-coding-agent --test rpc_jsonl --test auth_command --test config_value_references --test config_value_status --test defaults --test session_tool_output_constants --test current_session_version --test format_size --test truncation_constants --test source_info --test cli_mode --test thinking_level_validator --test skill_block "$@"
-		exec cargo test -p pi-agent-core --test truncate --test sanitize_binary_output --test harness_errors --test compaction_errors --test file_info --test queue_mode --test tool_execution_mode --test thinking_level --test agent_tool_execution_context --test before_tool_call_result --test resources --test prompt_templates --test skill_formatting --test image --test edit_line_endings --test fuzzy_match_result --test edit_record --test applied_edits_result --test file_operations --test summary_markers --test bash_execution_message --test branch_summary_message --test compaction_settings --test context_usage_estimate --test compaction_details --test prompt_template_diagnostic --test summarization_system_prompt --test cut_point_result --test edit_diff_full --test harness_env --test harness_tools --test shell_output_capture --test messages_convert --test compaction_utils --test compaction --test branch_summarization "$@"
+		exec python3 scripts/select_tests.py focused "$@"
 		;;
 	differential)
 		shift
 		node oracle/session-name-reference.mjs
-		cargo test -p pi-coding-agent --test differential_rpc_jsonl --test differential_auth_command --test differential_config_value_references --test differential_skill_block --test differential_default_thinking_level --test differential_cli_mode --test differential_thinking_level_validator --test differential_tool_output_persistence_constants --test differential_current_session_version --test differential_source_info --test differential_format_size --test differential_truncation_constants "$@"
-		exec cargo test -p pi-agent-core --test differential_truncate --test differential_harness_tools --test differential_compaction "$@"
+		exec python3 scripts/select_tests.py differential "$@"
 		;;
 	oracle)
 		typecheck_oracle

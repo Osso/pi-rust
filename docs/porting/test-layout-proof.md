@@ -78,6 +78,48 @@ classification, and measurement stamps are saved in `/tmp/test-consolidate-proof
   failures). The fixed-port Anthropic OAuth fixture retains its own sandbox;
   one unchanged OAuth case remains FLAKY. No tests were serialized.
 
+## Focused and differential runner selection (2026-12-01)
+
+At `3539b3a45`, both modes failed before compilation with exit 101:
+
+```text
+error: no test target named `rpc_jsonl` in `pi-coding-agent` package
+error: no test target named `differential_rpc_jsonl` in `pi-coding-agent` package
+```
+
+The old selection lists match those in
+`09f10e9c0:run-tests.sh`, including five focused files renamed from
+`pi-agent-core` to `pi-coding-agent` in `fb37464ed`. That commit retired the
+`image`, `harness_tools` and `differential_harness_tools` fixtures;
+`b031bbe31` and `c8bcc7931` retired the two auth-command fixtures. The runner
+does not substitute other tests for these deleted fixtures.
+
+VERIFIED at `313833532`: the expected set resolves the surviving original
+fixture paths to Cargo targets/modules independently of the runner's selection.
+`scripts/cargo-runner.sh <binary> --list --format=terse --color=never` gives the
+actual libtest names without executing tests. The exact `(package, target, name)`
+sets match the outcomes printed by the two runner modes:
+
+| Mode | Original fixtures / surviving | Targets | Discovered in targets | Exact selected | Missing / extra | Pass / fail / ignored |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| focused | 49 / 46 | 10 | 1,900 | 300 | 0 / 0 | 299 / 0 / 1 |
+| differential | 15 / 13 | 8 | 1,522 | 17 | 0 / 0 | 15 / 0 / 2 |
+
+Both commands, `./run-tests.sh focused --locked -j6 --no-fail-fast -v` and the
+corresponding `differential` command, exit 0. The first differential attempt
+failed because the proof `TMPDIR` exceeded the Unix socket path limit for
+`tsx`; the successful retry uses `target/t` as `TMPDIR`, with no recompilation.
+Verbose logs record no repeated Rust artifact builds. No unrelated test bodies
+ran. The standalone `config_value_status` and
+`differential_config_value_references` binaries retain their ignored child
+probes. A real-binary regression and a cached filtered `--list` confirm
+original/qualified names, Cargo positional filter, `--exact`, `--skip`,
+`--ignored`, `--nocapture`, and `--test-threads` forwarding. Neither `all` nor
+`oracle` nor any profile or sandbox boundary changed.
+
+Local proof artifacts: `target/focused-suite-proof/` (pre/post logs, full raw
+libtest listings, historical mapping and intended/selected name ledgers).
+
 ## Build measurements
 
 Both measurements use `cargo test -j8 --workspace --no-run`, the same manifest
