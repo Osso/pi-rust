@@ -1,16 +1,17 @@
 //! Ported from `packages/coding-agent/src/modes/interactive/components/trust-selector.ts`.
 
 use pi_js_compat::{js_format, js_json::JsString};
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
 use pi_tui::keybindings::get_keybindings;
-use pi_tui::tui::{Component, ComponentRef, Container, component};
+use pi_tui::tui::{Component, Container, component};
 
 use super::super::theme::{ThemeColor, with_theme};
 use super::dynamic_border::dynamic_border;
 use super::keybinding_hints::{key_hint, raw_key_hint};
+use super::option_row::option_row;
 use crate::core::trust_manager::{
     ProjectTrustDecision, ProjectTrustOption, ProjectTrustStoreEntry, ProjectTrustUpdate, get_project_trust_options,
 };
@@ -47,13 +48,12 @@ fn format_decision(trust_path: Option<&JsString>, decision: Option<&ProjectTrust
 /// Project trust selector with a saved-decision summary.
 pub struct TrustSelectorComponent {
     selected_index: usize,
-    list_container: Container,
+    container: Container,
+    list_container: Rc<RefCell<Container>>,
     trust_options: Vec<ProjectTrustOption>,
     saved_decision: Option<ProjectTrustStoreEntry>,
     on_select: Rc<dyn Fn(TrustSelection)>,
     on_cancel: Rc<dyn Fn()>,
-    prefix_children: Vec<ComponentRef>,
-    suffix_children: Vec<ComponentRef>,
 }
 
 impl TrustSelectorComponent {
@@ -76,7 +76,8 @@ impl TrustSelectorComponent {
             }
         );
 
-        let prefix_children = vec![
+        let list_container = Rc::new(RefCell::new(Container::new()));
+        let container = Container::with_children(vec![
             component(dynamic_border()),
             component(Spacer::new(1)),
             component(Text::new(
@@ -101,8 +102,7 @@ impl TrustSelectorComponent {
                 0,
             )),
             component(Spacer::new(1)),
-        ];
-        let suffix_children = vec![
+            list_container.clone(),
             component(Spacer::new(1)),
             component(Text::new(
                 raw_key_hint("↑↓", "navigate")
@@ -115,17 +115,16 @@ impl TrustSelectorComponent {
             )),
             component(Spacer::new(1)),
             component(dynamic_border()),
-        ];
+        ]);
 
         let mut selector = Self {
             selected_index: 0,
-            list_container: Container::new(),
+            container,
+            list_container,
             trust_options,
             saved_decision,
             on_select: options.on_select,
             on_cancel: options.on_cancel,
-            prefix_children,
-            suffix_children,
         };
         selector.selected_index = selector
             .trust_options
@@ -152,45 +151,19 @@ impl TrustSelectorComponent {
     }
 
     fn update_list(&mut self) {
-        self.list_container.clear();
+        let mut list_container = self.list_container.borrow_mut();
+        list_container.clear();
         for (index, option) in self.trust_options.iter().enumerate() {
             let is_selected = index == self.selected_index;
             let is_current = self.is_saved_option(option);
-            let checkmark = if is_current {
-                with_theme(|theme| theme.fg(ThemeColor::Success, " ✓"))
-            } else {
-                JsString::default()
-            };
-            let prefix = if is_selected {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "))
-            } else {
-                JsString::from("  ")
-            };
-            let label = if is_selected {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, &option.label))
-            } else {
-                with_theme(|theme| theme.fg(ThemeColor::Text, &option.label))
-            };
-            self.list_container.add_child(component(Text::new(
-                js_format!("{}{}{}", prefix, label, checkmark),
-                1,
-                0,
-            )));
+            list_container.add_child(option_row(&option.label, is_selected, is_current));
         }
     }
 }
 
 impl Component for TrustSelectorComponent {
     fn render(&mut self, width: usize) -> Vec<JsString> {
-        let mut lines = Vec::new();
-        for child in &self.prefix_children {
-            lines.extend(child.borrow_mut().render(width));
-        }
-        lines.extend(self.list_container.render(width));
-        for child in &self.suffix_children {
-            lines.extend(child.borrow_mut().render(width));
-        }
-        lines
+        self.container.render(width)
     }
 
     fn handle_input(&mut self, key_data: &JsString) {
@@ -214,12 +187,6 @@ impl Component for TrustSelectorComponent {
     }
 
     fn invalidate(&mut self) {
-        for child in &self.prefix_children {
-            child.borrow_mut().invalidate();
-        }
-        self.list_container.invalidate();
-        for child in &self.suffix_children {
-            child.borrow_mut().invalidate();
-        }
+        self.container.invalidate();
     }
 }

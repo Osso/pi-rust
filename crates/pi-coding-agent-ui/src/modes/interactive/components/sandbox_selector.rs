@@ -15,6 +15,7 @@ use pi_tui::tui::{Component, ComponentRef, Container, component};
 use super::super::theme::{ThemeColor, with_theme};
 use super::dynamic_border::dynamic_border;
 use super::keybinding_hints::{key_hint, raw_key_hint};
+use super::option_row::option_row;
 use crate::core::permissions::presets::{SANDBOX_PROFILES, SandboxProfileName, is_sandbox_platform_supported};
 use crate::utils::pi_user_agent::node_platform_name;
 
@@ -199,26 +200,8 @@ impl SandboxSelectorComponent {
         };
         for (index, option) in self.options_for_scope().iter().enumerate() {
             let is_selected = index == self.selected_index;
-            let prefix = if is_selected {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "))
-            } else {
-                JsString::from("  ")
-            };
-            let label = if is_selected {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, &option.label))
-            } else {
-                with_theme(|theme| theme.fg(ThemeColor::Text, &option.label))
-            };
-            let checkmark = if option.profile == active_profile {
-                with_theme(|theme| theme.fg(ThemeColor::Success, " ✓"))
-            } else {
-                JsString::default()
-            };
-            list_container.add_child(component(Text::new(
-                js_format!("{}{}{}", prefix, label, checkmark),
-                1,
-                0,
-            )));
+            let is_current = option.profile == active_profile;
+            list_container.add_child(option_row(&option.label, is_selected, is_current));
         }
     }
 

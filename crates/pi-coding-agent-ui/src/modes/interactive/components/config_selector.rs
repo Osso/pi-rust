@@ -693,8 +693,8 @@ impl ResourceList {
         let pattern = self.get_package_resource_pattern(item);
         let package = &mut packages[package_index];
         let filter = Self::ensure_filter(package);
-        let current = Self::filter_array(filter, item.resource_type);
-        let updated = Self::update_patterns(&current, &pattern, enabled);
+        let current = Self::filter_array_ref(filter, item.resource_type).unwrap_or_default();
+        let updated = Self::update_patterns(current, &pattern, enabled);
         Self::set_filter_array(filter, item.resource_type, updated);
         if ResourceType::ALL
             .iter()
@@ -719,18 +719,12 @@ impl ResourceList {
         }
     }
 
-    fn filter_array(filter: &PackageFilter, resource_type: ResourceType) -> Vec<JsString> {
-        Self::filter_array_ref(filter, resource_type)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    fn filter_array_ref(filter: &PackageFilter, resource_type: ResourceType) -> Option<&Vec<JsString>> {
+    fn filter_array_ref(filter: &PackageFilter, resource_type: ResourceType) -> Option<&[JsString]> {
         match resource_type {
-            ResourceType::Extensions => filter.extensions.as_ref(),
-            ResourceType::Skills => filter.skills.as_ref(),
-            ResourceType::Prompts => filter.prompts.as_ref(),
-            ResourceType::Themes => filter.themes.as_ref(),
+            ResourceType::Extensions => filter.extensions.as_deref(),
+            ResourceType::Skills => filter.skills.as_deref(),
+            ResourceType::Prompts => filter.prompts.as_deref(),
+            ResourceType::Themes => filter.themes.as_deref(),
         }
     }
 

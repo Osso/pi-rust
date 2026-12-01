@@ -1,19 +1,16 @@
 //! Ported from `coding-agent/src/modes/interactive/components/user-message.ts`.
 
-use pi_js_compat::{js_format, js_json::JsString};
+use pi_js_compat::js_json::JsString;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::message_zones::mark_message_zones;
 use crate::core::settings_manager::MermaidRenderingMode;
 use crate::modes::interactive::theme::{ThemeBg, ThemeColor, get_markdown_theme, with_theme};
 use pi_tui::components::r#box::BoxComponent;
 use pi_tui::components::text::StyleFn;
 use pi_tui::tui::component;
 use pi_tui::{Component, Container, Markdown, MarkdownOptions, MarkdownTheme, Text};
-
-const OSC133_ZONE_START: &str = "\u{1b}]133;A\u{7}";
-const OSC133_ZONE_END: &str = "\u{1b}]133;B\u{7}";
-const OSC133_ZONE_FINAL: &str = "\u{1b}]133;C\u{7}";
 
 /// Renders a user message.
 pub struct UserMessageComponent {
@@ -109,13 +106,7 @@ impl Component for UserMessageComponent {
                 .set_mermaid_rendering(source() != MermaidRenderingMode::Off, false);
         }
         let mut lines = self.container.render(width);
-        if lines.is_empty() {
-            return lines;
-        }
-
-        lines[0] = js_format!("{}{}", OSC133_ZONE_START, &lines[0]);
-        let last = lines.len() - 1;
-        lines[last] = js_format!("{}{}{}", OSC133_ZONE_END, OSC133_ZONE_FINAL, &lines[last]);
+        mark_message_zones(&mut lines);
         lines
     }
 

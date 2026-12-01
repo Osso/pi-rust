@@ -1,9 +1,9 @@
 //! Ported from `coding-agent/src/modes/interactive/components/extension-input.ts`.
 
-use std::rc::Rc;
 use std::time::Instant;
+use std::{cell::RefCell, rc::Rc};
 
-use pi_js_compat::{js_format, js_json::JsString};
+use pi_js_compat::{js_format, js_json::JsString, number::js_number_to_string};
 
 use pi_tui::components::input::{Input, InputOptions};
 use pi_tui::components::spacer::Spacer;
@@ -28,7 +28,7 @@ pub struct ExtensionInputOptions {
 /// Simple text input component for extensions.
 pub struct ExtensionInputComponent {
     container: Container,
-    input: ComponentRef,
+    input: Rc<RefCell<Input>>,
     base_title: JsString,
     countdown: Option<CountdownTimer>,
     on_submit: Rc<dyn Fn(JsString)>,
@@ -48,37 +48,18 @@ impl ExtensionInputComponent {
         container.add_child(component(dynamic_border()));
         container.add_child(component(Spacer::new(1)));
 
-        let title_text = component(Text::new(with_theme(|theme| theme.fg(ThemeColor::Accent, title)), 1, 0));
-        container.add_child(Rc::clone(&title_text));
+        let (title_text, countdown) = create_timed_title(
+            title,
+            |text| with_theme(|theme| theme.fg(ThemeColor::Accent, text)),
+            options.timeout,
+            options.request_render.as_ref(),
+            &on_cancel,
+        );
+        container.add_child(title_text);
         container.add_child(component(Spacer::new(1)));
 
-        let mut countdown = None;
-        if let Some(timeout) = options.timeout.filter(|timeout| *timeout > 0)
-            && let Some(request_render) = options.request_render.clone()
-        {
-            let tick_title = Rc::clone(&title_text);
-            let base_title = title.to_owned();
-            let tick = Rc::new(move |seconds: f64| {
-                set_text(
-                    &tick_title,
-                    with_theme(|theme| {
-                        theme.fg(
-                            ThemeColor::Accent,
-                            js_format!(
-                                "{} ({}s)",
-                                base_title,
-                                pi_js_compat::number::js_number_to_string(seconds)
-                            ),
-                        )
-                    }),
-                );
-            });
-            let expire = Rc::clone(&on_cancel);
-            countdown = Some(CountdownTimer::new(timeout as f64, Some(request_render), tick, expire));
-        }
-
-        let input = component(Input::new(InputOptions { mask: options.secret }));
-        container.add_child(Rc::clone(&input));
+        let input = Rc::new(RefCell::new(Input::new(InputOptions { mask: options.secret })));
+        container.add_child(input.clone());
         container.add_child(component(Spacer::new(1)));
         container.add_child(component(Text::new(
             js_format!(
@@ -118,25 +99,27 @@ impl ExtensionInputComponent {
     pub fn base_title(&self) -> &JsString {
         &self.base_title
     }
-
-    fn input_value(&mut self) -> JsString {
-        self.input
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<Input>())
-            .map(|input| input.get_value().to_owned())
-            .unwrap_or_default()
-    }
 }
 
-pub(super) fn set_text(target: &ComponentRef, text: JsString) {
-    if let Some(text_component) = target
-        .borrow_mut()
-        .as_any_mut()
-        .and_then(|any| any.downcast_mut::<Text>())
-    {
-        text_component.set_text(text);
-    }
+pub(super) fn create_timed_title(
+    title: &JsString,
+    style: fn(JsString) -> JsString,
+    timeout: Option<u64>,
+    request_render: Option<&Rc<dyn Fn()>>,
+    on_cancel: &Rc<dyn Fn()>,
+) -> (ComponentRef, Option<CountdownTimer>) {
+    let title_text = Rc::new(RefCell::new(Text::new(style(title.clone()), 1, 0)));
+    let timing = timeout.filter(|timeout| *timeout > 0).zip(request_render);
+    let countdown = timing.map(|(timeout, request_render)| {
+        let tick_title = title_text.clone();
+        let base_title = title.clone();
+        let tick = Rc::new(move |seconds| {
+            let text = style(js_format!("{} ({}s)", base_title, js_number_to_string(seconds)));
+            tick_title.borrow_mut().set_text(text);
+        });
+        CountdownTimer::new(timeout as f64, Some(request_render.clone()), tick, on_cancel.clone())
+    });
+    (title_text, countdown)
 }
 
 impl Component for ExtensionInputComponent {
@@ -155,7 +138,7 @@ impl Component for ExtensionInputComponent {
     fn handle_input(&mut self, data: &JsString) {
         let keybindings = get_keybindings();
         if keybindings.matches(data, "tui.select.confirm") || data == "\n" {
-            let value = self.input_value();
+            let value = self.input.borrow().get_value().clone();
             (self.on_submit)(value);
         } else if keybindings.matches(data, "tui.select.cancel") {
             (self.on_cancel)();
@@ -180,13 +163,6 @@ impl Focusable for ExtensionInputComponent {
 
     fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
-        if let Some(input) = self
-            .input
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<Input>())
-        {
-            input.set_focused(focused);
-        }
+        self.input.borrow_mut().set_focused(focused);
     }
 }
