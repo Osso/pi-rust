@@ -6,9 +6,10 @@ import { installAssistantSnapshots } from "./assistant-snapshots.ts";
 type RequestId = string | number | null;
 
 interface FrameSpec {
-	kind: "event" | "exception";
+	kind: "event" | "exception" | "error";
 	type: string;
-	payload: unknown;
+	payload?: unknown;
+	errorMessage?: string;
 	rawPayload?: string;
 	corruptPrelude?: boolean;
 	corruptMessage?: boolean;
@@ -108,6 +109,18 @@ function encodeFrame(
 }
 
 function encodeFrameSpec(spec: FrameSpec): Uint8Array {
+	if (spec.kind === "error") {
+		return encodeFrame(
+			[
+				[":message-type", "error"],
+				[":error-code", spec.type],
+				[":error-message", spec.errorMessage ?? ""],
+			],
+			Buffer.alloc(0),
+			false,
+			false,
+		);
+	}
 	const headers: Array<[string, string]> = [
 		[":message-type", spec.kind === "event" ? "event" : "exception"],
 		[spec.kind === "event" ? ":event-type" : ":exception-type", spec.type],

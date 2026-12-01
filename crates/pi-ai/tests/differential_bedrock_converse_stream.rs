@@ -30,6 +30,10 @@ enum FrameSpec {
         exception_type: String,
         payload: Value,
     },
+    Error {
+        code: &'static str,
+        message: &'static str,
+    },
     RawEvent {
         event_type: String,
         payload: String,
@@ -78,6 +82,7 @@ impl FrameSpec {
                 "type": exception_type,
                 "payload": payload,
             }),
+            Self::Error { code, message } => json!({"kind": "error", "type": code, "errorMessage": message}),
         }
     }
 
@@ -105,6 +110,15 @@ impl FrameSpec {
                 let body = serde_json::to_string(payload).expect("payload");
                 encode_exception_frame(exception_type, body.as_bytes())
             }
+            Self::Error { code, message } => encode_frame(
+                &[
+                    (":message-type", "error"),
+                    (":error-code", code),
+                    (":error-message", message),
+                ],
+                b"",
+                false,
+            ),
         }
     }
 }
@@ -1668,6 +1682,86 @@ fn scripted_stream_scenario(name: &'static str, events: Vec<FrameSpec>) -> Scena
         capture_payload: false,
         simple: None,
     }
+}
+
+#[tokio::test]
+async fn bedrock_retries_first_stream_exception_before_on_response() {
+    let throttled = FrameSpec::exception("ThrottlingException", json!({"message": "Too many requests"}));
+    let transient = FrameSpec::exception("RequestTimeoutException", json!({"message": "Try again"}));
+    let timeout = ResponseSpec::eventstream(vec![transient]);
+    let mut success = ResponseSpec::eventstream(vec![
+        FrameSpec::event("messageStart", json!({"role": "assistant"})),
+        FrameSpec::event("messageStop", json!({"stopReason": "end_turn"})),
+    ]);
+    success.headers[1].1 = "req-success".to_owned();
+
+    let callbacks = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let capture = Arc::clone(&callbacks);
+    let on_response: pi_ai::request::OnResponse = Arc::new(move |response, _| {
+        capture
+            .lock()
+            .unwrap()
+            .push(response.headers["x-amzn-requestid"].clone());
+        Box::pin(async { Ok(()) })
+    });
+    let mut recovers = scripted_stream_scenario("first-frame-exception-retries", vec![throttled.clone()]);
+    recovers.script.extend([timeout.clone(), success.clone()]);
+    recovers.options.request.on_response = Some(Arc::clone(&on_response));
+
+    let mut exhausts = scripted_stream_scenario("first-frame-exception-attempt-limit", vec![throttled]);
+    exhausts.script.extend([timeout.clone(), timeout, success.clone()]);
+    exhausts.options.request.on_response = Some(Arc::clone(&on_response));
+
+    let mut validation = scripted_stream_scenario(
+        "first-frame-exception-not-retryable",
+        vec![FrameSpec::exception(
+            "ValidationException",
+            json!({"message": "Invalid input"}),
+        )],
+    );
+    validation.script.push(success);
+    validation.options.request.on_response = Some(on_response);
+
+    // Run the configured-limit case in its own process so that the rest of this suite keeps the default.
+    const CONFIGURED_LIMIT: &str = "2";
+    if std::env::var("AWS_MAX_ATTEMPTS").as_deref() == Ok(CONFIGURED_LIMIT) {
+        compare_bedrock_scenarios(vec![exhausts]).await;
+        assert!(callbacks.lock().unwrap().is_empty());
+        return;
+    }
+    compare_bedrock_scenarios(vec![recovers, exhausts, validation]).await;
+    assert_eq!(*callbacks.lock().unwrap(), ["req-success"]);
+
+    let test_name = format!(
+        "{}::bedrock_retries_first_stream_exception_before_on_response",
+        module_path!()
+    );
+    let test_name = test_name.split_once("::").unwrap().1;
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test_name, "--nocapture"])
+        .env("AWS_MAX_ATTEMPTS", CONFIGURED_LIMIT)
+        .status()
+        .unwrap();
+    assert!(status.success(), "configured retry limit test failed: {status}");
+}
+
+#[tokio::test]
+async fn bedrock_stream_error_frame_reports_header_message_and_partial_text() {
+    let scenario = scripted_stream_scenario(
+        "stream-error-header-with-empty-payload",
+        vec![
+            FrameSpec::event("messageStart", json!({"role": "assistant"})),
+            FrameSpec::event(
+                "contentBlockDelta",
+                json!({"contentBlockIndex": 0, "delta": {"text": "Partial answer"}}),
+            ),
+            FrameSpec::Error {
+                code: "InternalFailure",
+                message: "Upstream connection closed",
+            },
+        ],
+    );
+    compare_bedrock_scenarios(vec![scenario]).await;
 }
 
 #[tokio::test]

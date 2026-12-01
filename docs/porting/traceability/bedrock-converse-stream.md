@@ -43,3 +43,10 @@ The current pin replaces prefix-only tool-ID clipping with `truncateWithHash`; R
 VERIFIED: after commit `60114d859`, `cargo test -p pi-ai --test suite_core_1 bedrock_converse_stream` passed 31/31 (14 current-source differentials and 17 native tests), including redacted replay/flush, 30 real-Smithy abort combinations, service-error formatting, strict final tool parsing and missing-index handling. `cargo check -p pi-ai`, `cargo clippy -p pi-ai --all-targets -- -D warnings`, `cargo fmt --all -- --check`, source inventory, and `git diff --check` also passed. [Exact ledger](../ai-api-repin-proof.md).
 
 Bug hunt 2026-11-29: an HTTP error without `x-amzn-errortype` takes its modeled name from the body `code` (any case) or `__type`, sanitized like AWS SDK `loadRestJsonErrorCode`. Proof: differential scenarios `body-type-error`, `body-code-error`.
+
+## First-frame retries and protocol error frames (2026-12-01)
+
+| Pinned Smithy branch | Native proof |
+|---|---|
+| `deserializeEventStream` pulls its first event during `client.send`; standard retry classifies a first-frame exception before `onResponse` or `start`. The attempt limit is `AWS_MAX_ATTEMPTS`, then profile `max_attempts`, then 3, subject to the per-client retry quota. | `bedrock_retries_first_stream_exception_before_on_response` compares HTTP attempts, signed headers, and events against the pinned SDK for throttling, transient and validation exceptions. It covers exhaustion at the default limit and at `AWS_MAX_ATTEMPTS=2`, and checks that only the successful attempt invokes `onResponse`. Existing `mid-stream-exception` covers no retry after `start`. |
+| `getMessageUnmarshaller` uses `:error-message` for a protocol `error` frame and does not read its payload. | `bedrock_stream_error_frame_reports_header_message_and_partial_text` compares the terminal error and retained text on a frame with an empty payload. |

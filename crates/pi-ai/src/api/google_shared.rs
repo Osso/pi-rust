@@ -439,7 +439,7 @@ fn rewrite_const_value(schema: &mut Map<String, Value>, is_name_map: bool) {
         return;
     };
     let value = value.clone();
-    schema.remove("const");
+    schema.shift_remove("const");
     schema.insert("enum".to_owned(), Value::Array(vec![value]));
 }
 

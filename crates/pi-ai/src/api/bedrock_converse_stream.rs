@@ -14,8 +14,10 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::api::bedrock_credentials::{env_credentials, profile_credentials, profile_name, profile_region};
-use crate::api::bedrock_eventstream::EventStreamDecoder;
+use crate::api::bedrock_credentials::{
+    env_credentials, profile_credentials, profile_max_attempts, profile_name, profile_region,
+};
+use crate::api::bedrock_eventstream::{EventStreamDecoder, EventStreamMessage};
 use crate::api::bedrock_sigv4::{AwsCredentials, sign_request};
 use crate::api::simple_options::{
     adjust_max_tokens_for_thinking, build_base_options, clamp_max_tokens_to_context, clamp_reasoning,
@@ -43,7 +45,7 @@ use crate::utils::provider_env::{get_provider_env_value, resolve_cache_retention
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::base64;
 use pi_js_compat::date::date_parse;
-use pi_js_compat::number::{js_number_to_string, js_number_value, parse_number};
+use pi_js_compat::number::{js_number_to_string, js_number_value, parse_int, parse_number};
 
 const EMPTY_TEXT_PLACEHOLDER: &str = "<empty>";
 const REDACTED_THINKING_PLACEHOLDER: &str = "[Reasoning redacted]";
@@ -51,7 +53,12 @@ const BEDROCK_DATA_RETENTION_DOCS_URL: &str =
     "https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html";
 const MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS: usize = 200;
 const AWS_SDK_USER_AGENT: &str = "aws-sdk-js/3.1048.0";
-const MAX_ATTEMPTS: usize = 3;
+const DEFAULT_MAX_ATTEMPTS: f64 = 3.0;
+const INITIAL_RETRY_CAPACITY: u16 = 500;
+const MAX_RETRY_DELAY_MS: u64 = 20_000;
+const MAX_RETRY_AFTER_EXTENSION_MS: u64 = 5_000;
+const SMITHY_DESERIALIZATION_HINT: &str =
+    "\n  Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.";
 const SERVICE: &str = "bedrock";
 const BEDROCK_ONE_HOUR_CACHE_TTL: &str = "1h";
 
@@ -356,16 +363,46 @@ async fn drive(
     }
     let body = serde_json::to_vec(&body_value)
         .map_err(|error| BedrockError::other(format!("Failed to serialize Bedrock request: {error}")))?;
-    let response = execute_request(&config, &options, model, body).await?;
-    let request_id = response_request_id(&response);
+    let mut response = execute_request(&config, &options, model, body).await?;
+    let request_id = response.request_id.as_deref();
+    notify_bedrock_response(&options, model, response.status, request_id).await?;
+
+    let signal = options.signal();
+    let mut message_stopped = false;
+    let mut next = response.first_frame;
+    while let Some(message) = next {
+        let is_message_stop = message
+            .headers
+            .get(":event-type")
+            .is_some_and(|event_type| event_type == "messageStop");
+        handle_message(sender, model, output, &message, request_id, redacted_chunks)?;
+        message_stopped |= is_message_stop;
+        next = response
+            .events
+            .read_frame(signal.as_ref())
+            .await
+            .map_err(|error| error.with_request_id(request_id))?;
+    }
+    if signal.as_ref().is_some_and(AbortSignal::aborted) {
+        return Err(BedrockError::abort("Request was aborted"));
+    }
+    finish_bedrock_stream(sender, output, redacted_chunks, request_id, message_stopped)
+}
+
+async fn notify_bedrock_response(
+    options: &BedrockOptions,
+    model: &Model,
+    status: u16,
+    request_id: Option<&str>,
+) -> Result<(), BedrockError> {
     if let Some(on_response) = &options.stream.request.on_response {
         let mut headers = IndexMap::new();
-        if let Some(request_id) = &request_id {
-            headers.insert("x-amzn-requestid".to_owned(), request_id.clone());
+        if let Some(request_id) = request_id {
+            headers.insert("x-amzn-requestid".to_owned(), request_id.to_owned());
         }
         on_response(
             crate::types::ProviderResponse {
-                status: f64::from(response.status),
+                status: f64::from(status),
                 headers,
             },
             model.clone(),
@@ -374,38 +411,7 @@ async fn drive(
         .map_err(|error| BedrockError::other(error.message))?;
     }
 
-    let mut body = response.body;
-    let mut decoder = EventStreamDecoder::new();
-    let mut message_stopped = false;
-    loop {
-        let Some(chunk) = body.next_chunk().await else {
-            break;
-        };
-        let chunk = chunk.map_err(|error| {
-            if options.signal().as_ref().is_some_and(AbortSignal::aborted) {
-                BedrockError::abort("aborted")
-            } else {
-                BedrockError::abort_or_transport(error.message)
-            }
-        })?;
-        decoder.push(&chunk);
-        while let Some(message) = decoder
-            .next_message()
-            .map_err(|error| BedrockError::stream(error.message()).with_request_id(request_id.as_deref()))?
-        {
-            let is_message_stop = message
-                .headers
-                .get(":event-type")
-                .is_some_and(|event_type| event_type == "messageStop");
-            handle_message(sender, model, output, &message, request_id.as_deref(), redacted_chunks)?;
-            message_stopped |= is_message_stop;
-        }
-    }
-
-    if options.signal().as_ref().is_some_and(|signal| signal.aborted()) {
-        return Err(BedrockError::abort("Request was aborted"));
-    }
-    finish_bedrock_stream(sender, output, redacted_chunks, request_id.as_deref(), message_stopped)
+    Ok(())
 }
 
 fn finish_bedrock_stream(
@@ -1060,17 +1066,16 @@ fn handle_message(
     sender: &AssistantMessageEventSender,
     model: &Model,
     output: &mut AssistantMessage,
-    message: &crate::api::bedrock_eventstream::EventStreamMessage,
+    message: &EventStreamMessage,
     request_id: Option<&str>,
     redacted_chunks: &mut HashMap<usize, Vec<u8>>,
 ) -> Result<(), BedrockError> {
     let message_type = message.headers.get(":message-type").map(String::as_str);
-    if message_type == Some("exception") || message_type == Some("error") {
-        let name = message
-            .headers
-            .get(":exception-type")
-            .or_else(|| message.headers.get(":error-code"))
-            .cloned();
+    if message_type == Some("error") {
+        return Err(bedrock_protocol_error(message).with_request_id(request_id));
+    }
+    if message_type == Some("exception") {
+        let name = message.headers.get(":exception-type").cloned();
         let payload = parse_bedrock_payload(&message.payload)?;
         let message_text = pi_js_compat::js_json::stringify_lossless(&payload);
         return Err(BedrockError {
@@ -1124,6 +1129,54 @@ fn handle_message(
         _ => {}
     }
     Ok(())
+}
+
+fn bedrock_protocol_error(frame: &EventStreamMessage) -> BedrockError {
+    let message = frame.headers.get(":error-message").filter(|value| !value.is_empty());
+    let mut error = BedrockError::stream(message.map_or("UnknownError", String::as_str));
+    error.name = frame.headers.get(":error-code").cloned();
+    error
+}
+
+fn is_modeled_stream_exception(name: Option<&str>) -> bool {
+    matches!(
+        name,
+        Some(
+            "internalServerException"
+                | "modelStreamErrorException"
+                | "validationException"
+                | "throttlingException"
+                | "serviceUnavailableException"
+        )
+    )
+}
+
+fn decode_initial_exception(frame: &EventStreamMessage) -> BedrockError {
+    let name = frame.headers.get(":exception-type").cloned();
+    let message = if is_modeled_stream_exception(name.as_deref()) {
+        match read_modeled_exception_message(&frame.payload) {
+            Ok(message) => message,
+            Err(error) => return error,
+        }
+    } else {
+        // Smithy throws an Error named after an unknown union member, with the raw body as its message.
+        JsString::from(String::from_utf8_lossy(&frame.payload).as_ref())
+    };
+    let mut error = BedrockError::stream(message);
+    error.name = name;
+    error
+}
+
+fn read_modeled_exception_message(bytes: &[u8]) -> Result<JsString, BedrockError> {
+    if bytes.is_empty() {
+        return Ok("undefined".into());
+    }
+    let body = parse_bedrock_payload(bytes)?;
+    Ok(body
+        .get("message")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .unwrap_or_else(|| "undefined".into()))
 }
 
 fn parse_bedrock_payload(bytes: &[u8]) -> Result<JsValue, BedrockError> {
@@ -1456,6 +1509,7 @@ fn handle_metadata(usage: &JsValue, model: &Model, output: &mut AssistantMessage
 }
 
 struct RuntimeConfig {
+    profile: JsString,
     region: JsString,
     endpoint: JsString,
     credentials: Option<AwsCredentials>,
@@ -1540,6 +1594,7 @@ async fn load_runtime_config(model: &Model, options: &BedrockOptions) -> Result<
     };
 
     Ok(RuntimeConfig {
+        profile,
         region,
         endpoint,
         credentials,
@@ -1597,12 +1652,110 @@ fn default_endpoint(region: &JsString) -> JsString {
     JsString::from("https://bedrock-runtime.") + region + suffix
 }
 
+struct BedrockEventReader {
+    body: Box<dyn HttpBody>,
+    decoder: EventStreamDecoder,
+}
+
+impl BedrockEventReader {
+    async fn read_frame(&mut self, signal: Option<&AbortSignal>) -> Result<Option<EventStreamMessage>, BedrockError> {
+        loop {
+            if let Some(frame) = self
+                .decoder
+                .next_message()
+                .map_err(|error| BedrockError::stream(error.message()))?
+            {
+                return Ok(Some(frame));
+            }
+            let Some(chunk) = self.body.next_chunk().await else {
+                return Ok(None);
+            };
+            let chunk = chunk.map_err(|error| {
+                if signal.is_some_and(AbortSignal::aborted) {
+                    BedrockError::abort("aborted")
+                } else {
+                    BedrockError::abort_or_transport(error.message)
+                }
+            })?;
+            self.decoder.push(&chunk);
+        }
+    }
+
+    // Smithy awaits the unmarshalled iterator's first yield. Unknown events do not yield.
+    async fn read_initial_frame(
+        &mut self,
+        signal: Option<&AbortSignal>,
+    ) -> Result<Option<EventStreamMessage>, BedrockError> {
+        while let Some(frame) = self.read_frame(signal).await? {
+            let message_type = frame.headers.get(":message-type").map(String::as_str);
+            match message_type {
+                Some("exception") => return Err(decode_initial_exception(&frame)),
+                Some("error") => return Err(bedrock_protocol_error(&frame)),
+                Some("event") if is_converse_stream_event(frame.headers.get(":event-type").map(String::as_str)) => {
+                    return Ok(Some(frame));
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn is_converse_stream_event(name: Option<&str>) -> bool {
+    matches!(
+        name,
+        Some(
+            "initial-response"
+                | "messageStart"
+                | "contentBlockStart"
+                | "contentBlockDelta"
+                | "contentBlockStop"
+                | "messageStop"
+                | "metadata"
+        )
+    ) || is_modeled_stream_exception(name)
+}
+
+struct BedrockResponse {
+    status: u16,
+    request_id: Option<String>,
+    events: BedrockEventReader,
+    first_frame: Option<EventStreamMessage>,
+}
+
+async fn decode_bedrock_response(
+    response: HttpResponse,
+    signal: Option<&AbortSignal>,
+) -> Result<BedrockResponse, BedrockError> {
+    let status = response.status;
+    if !(200..300).contains(&status) {
+        let body = read_body(response.body).await?;
+        return Err(http_error(status, &response.headers, &body));
+    }
+    let request_id = response_request_id(&response);
+    let mut events = BedrockEventReader {
+        body: response.body,
+        decoder: EventStreamDecoder::new(),
+    };
+    let first_frame = events.read_initial_frame(signal).await.map_err(|mut error| {
+        error.status = Some(f64::from(status));
+        error.message = error.message + SMITHY_DESERIALIZATION_HINT;
+        error.with_request_id(request_id.as_deref())
+    })?;
+    Ok(BedrockResponse {
+        status,
+        request_id,
+        events,
+        first_frame,
+    })
+}
+
 async fn execute_request(
     config: &RuntimeConfig,
     options: &BedrockOptions,
     model: &Model,
     body: Vec<u8>,
-) -> Result<HttpResponse, BedrockError> {
+) -> Result<BedrockResponse, BedrockError> {
     let mut endpoint = config.endpoint.clone();
     while let Some(trimmed) = endpoint.strip_suffix('/') {
         endpoint = trimmed;
@@ -1610,80 +1763,94 @@ async fn execute_request(
     let url = endpoint + "/model/" + crate::api::bedrock_sigv4::aws_escape_uri(&model.id) + "/converse-stream";
     let url = request_url(&url).map_err(|error| BedrockError::other(error.message))?;
     let invocation_id = random_uuid_v4();
-    let mut headers = base_headers(&url, &body, &invocation_id, 1, &config.sdk_features);
+    let mut retries = load_bedrock_retry_budget(&config.profile);
+    let mut headers = base_headers(
+        &url,
+        &body,
+        &invocation_id,
+        &retries.attempt_header(1),
+        &config.sdk_features,
+    );
     apply_custom_headers(&mut headers, options.stream.request.headers.as_ref())
         .map_err(|error| BedrockError::other(error.message))?;
     let fetch = options.stream.request.fetch.clone().unwrap_or_else(default_fetch);
+    let signal = options.signal();
 
-    let mut attempt = 1usize;
+    let mut attempt = 1;
     loop {
-        super::bedrock_sigv4::set_header(
-            &mut headers,
-            "amz-sdk-request",
-            &format!("attempt={attempt}; max={MAX_ATTEMPTS}"),
-        );
-        if let Some(token) = &config.bearer_token {
-            let authorization = header_value(&(JsString::from("Bearer ") + token))
-                .map_err(|error| BedrockError::other(error.message))?;
-            set_header_exact(&mut headers, "Authorization", &authorization);
-        } else if let Some(credentials) = &config.credentials {
-            sign_request(
-                "POST",
-                &url,
-                &mut headers,
-                &body,
-                credentials,
-                (&config.region, SERVICE),
-                now_millis(),
-            )
-            .map_err(|error| BedrockError::other(error.message))?;
-        }
-
-        let request = HttpRequest {
-            method: "POST".to_owned(),
-            url: url.clone(),
-            headers: headers.clone(),
-            body: Some(body.clone()),
-        };
-        let response = match fetch.fetch(request, options.signal()).await {
-            Ok(response) => response,
+        let request = sign_bedrock_attempt(config, &url, &body, &mut headers, &retries.attempt_header(attempt))?;
+        let delay = match fetch.fetch(request, signal.clone()).await {
+            Ok(response) => {
+                let is_stream = (200..300).contains(&response.status);
+                let retry_hint = retry_after_ms(&response.headers);
+                let error = match decode_bedrock_response(response, signal.as_ref()).await {
+                    Ok(response) => return Ok(response),
+                    Err(error) => error,
+                };
+                let Some(class) = classify_bedrock_retry(&error) else {
+                    return Err(error);
+                };
+                if !retries.consume(attempt, class) {
+                    return Err(error);
+                }
+                if is_stream {
+                    retries.jittered_stream_delay(attempt, class, retry_hint)
+                } else {
+                    retry_delay(attempt, retry_hint)
+                }
+            }
             Err(error) => {
-                if let Some(signal) = options.signal().as_ref().filter(|signal| signal.aborted()) {
+                if let Some(signal) = signal.as_ref().filter(|signal| signal.aborted()) {
                     return Err(smithy_abort_error(signal));
                 }
-                if attempt < MAX_ATTEMPTS {
-                    let delay = retry_delay(attempt, None);
-                    sleep_or_abort(delay, options.signal()).await?;
-                    attempt += 1;
-                    continue;
+                if !retries.consume(attempt, BedrockRetryClass::Transient) {
+                    return Err(BedrockError::transport(error.message));
                 }
-                return Err(BedrockError::transport(error.message));
+                retry_delay(attempt, None)
             }
         };
-
-        if (200..300).contains(&response.status) {
-            return Ok(response);
-        }
-
-        let status = response.status;
-        let headers = response.headers;
-        let body = read_body(response.body).await?;
-        let error = http_error(status, &headers, &body);
-        if attempt < MAX_ATTEMPTS && is_retryable(&error) {
-            let delay = retry_delay(attempt, retry_after_ms(&headers));
-            sleep_or_abort(delay, options.signal()).await?;
-            attempt += 1;
-            continue;
-        }
-        return Err(error);
+        sleep_or_abort(delay, signal.clone()).await?;
+        attempt += 1;
     }
+}
+
+fn sign_bedrock_attempt(
+    config: &RuntimeConfig,
+    url: &str,
+    body: &[u8],
+    headers: &mut Vec<(String, String)>,
+    attempt_header: &str,
+) -> Result<HttpRequest, BedrockError> {
+    super::bedrock_sigv4::set_header(headers, "amz-sdk-request", attempt_header);
+    if let Some(token) = &config.bearer_token {
+        let authorization =
+            header_value(&(JsString::from("Bearer ") + token)).map_err(|error| BedrockError::other(error.message))?;
+        set_header_exact(headers, "Authorization", &authorization);
+    } else if let Some(credentials) = &config.credentials {
+        sign_request(
+            "POST",
+            url,
+            headers,
+            body,
+            credentials,
+            (&config.region, SERVICE),
+            now_millis(),
+        )
+        .map_err(|error| BedrockError::other(error.message))?;
+    }
+    Ok(HttpRequest {
+        method: "POST".to_owned(),
+        url: url.to_owned(),
+        headers: headers.clone(),
+        body: Some(body.to_vec()),
+    })
 }
 
 fn base_headers(
     url: &str,
     body: &[u8],
     invocation_id: &str,
-    attempt: usize,
+    attempt_header: &str,
     sdk_features: &str,
 ) -> Vec<(String, String)> {
     let host = url
@@ -1702,10 +1869,7 @@ fn base_headers(
         ),
         ("host".to_owned(), host.to_owned()),
         ("amz-sdk-invocation-id".to_owned(), invocation_id.to_owned()),
-        (
-            "amz-sdk-request".to_owned(),
-            format!("attempt={attempt}; max={MAX_ATTEMPTS}"),
-        ),
+        ("amz-sdk-request".to_owned(), attempt_header.to_owned()),
     ]
 }
 
@@ -1859,7 +2023,7 @@ fn retry_delay(attempt: usize, retry_after_ms: Option<f64>) -> std::time::Durati
     let base = 100u64;
     let exponential = base.saturating_mul(1u64 << (attempt.saturating_sub(1)).min(8));
     let jitter = random_u64() % base.max(1);
-    std::time::Duration::from_millis((exponential + jitter).min(20_000))
+    std::time::Duration::from_millis((exponential + jitter).min(MAX_RETRY_DELAY_MS))
 }
 
 fn random_u64() -> u64 {
@@ -1882,30 +2046,104 @@ async fn sleep_or_abort(
     }
 }
 
-fn is_retryable(error: &BedrockError) -> bool {
-    matches!(error.status, Some(429.0 | 500.0 | 502.0 | 503.0 | 504.0))
-        || error.name.as_deref().is_some_and(|name| {
-            matches!(
-                name,
-                "ThrottlingException"
-                    | "TooManyRequestsException"
-                    | "RequestLimitExceeded"
-                    | "RequestThrottled"
-                    | "RequestThrottledException"
-                    | "ThrottledException"
-                    | "Throttling"
-                    | "SlowDown"
-                    | "BandwidthLimitExceeded"
-                    | "LimitExceededException"
-                    | "PriorRequestNotComplete"
-                    | "ProvisionedThroughputExceededException"
-                    | "TransactionInProgressException"
-            )
-        })
-        || error
-            .name
-            .as_deref()
-            .is_some_and(|name| matches!(name, "TimeoutError" | "RequestTimeout" | "RequestTimeoutException"))
+#[derive(Clone, Copy)]
+enum BedrockRetryClass {
+    Throttling,
+    Transient,
+}
+
+fn classify_bedrock_retry(error: &BedrockError) -> Option<BedrockRetryClass> {
+    let name = error.name.as_deref();
+    let throttling_name = matches!(
+        name,
+        Some(
+            "BandwidthLimitExceeded"
+                | "EC2ThrottledException"
+                | "LimitExceededException"
+                | "PriorRequestNotComplete"
+                | "ProvisionedThroughputExceededException"
+                | "RequestLimitExceeded"
+                | "RequestThrottled"
+                | "RequestThrottledException"
+                | "SlowDown"
+                | "ThrottledException"
+                | "Throttling"
+                | "ThrottlingException"
+                | "TooManyRequestsException"
+                | "TransactionInProgressException"
+        )
+    );
+    if error.status == Some(429.0) || throttling_name {
+        return Some(BedrockRetryClass::Throttling);
+    }
+    let transient_status = matches!(error.status, Some(500.0 | 502.0 | 503.0 | 504.0));
+    let transient_name = matches!(
+        name,
+        Some("TimeoutError" | "RequestTimeout" | "RequestTimeoutException")
+    );
+    let expired_signature = name == Some("InvalidSignatureException") && error.message.contains("Signature expired");
+    (transient_status || transient_name || expired_signature).then_some(BedrockRetryClass::Transient)
+}
+
+struct BedrockRetryBudget {
+    max_attempts: f64,
+    capacity: u16,
+    use_2026_defaults: bool,
+}
+
+fn load_bedrock_retry_budget(profile: &JsString) -> BedrockRetryBudget {
+    let max_attempts = pi_js_compat::process_env::get_native("AWS_MAX_ATTEMPTS")
+        .and_then(parse_max_attempts)
+        .or_else(|| profile_max_attempts(profile).and_then(|value| parse_max_attempts(value.into())))
+        .unwrap_or(DEFAULT_MAX_ATTEMPTS);
+    BedrockRetryBudget {
+        max_attempts,
+        capacity: INITIAL_RETRY_CAPACITY,
+        use_2026_defaults: pi_js_compat::process_env::get("SMITHY_NEW_RETRIES_2026").as_deref() == Some("true"),
+    }
+}
+
+fn parse_max_attempts(value: JsString) -> Option<f64> {
+    let max_attempts = parse_int(value.units(), 0);
+    (!max_attempts.is_nan()).then_some(max_attempts)
+}
+
+impl BedrockRetryBudget {
+    fn attempt_header(&self, attempt: usize) -> String {
+        let max_attempts = js_number_to_string(self.max_attempts);
+        format!("attempt={attempt}; max={max_attempts}")
+    }
+
+    fn consume(&mut self, attempt: usize, class: BedrockRetryClass) -> bool {
+        let cost = match (self.use_2026_defaults, class) {
+            (_, BedrockRetryClass::Throttling) => 5,
+            (false, BedrockRetryClass::Transient) => 10,
+            (true, BedrockRetryClass::Transient) => 14,
+        };
+        if attempt as f64 >= self.max_attempts || self.capacity < cost {
+            return false;
+        }
+        self.capacity -= cost;
+        true
+    }
+
+    fn jittered_stream_delay(
+        &self,
+        attempt: usize,
+        class: BedrockRetryClass,
+        hint: Option<f64>,
+    ) -> std::time::Duration {
+        let base: u64 = match (self.use_2026_defaults, class) {
+            (false, BedrockRetryClass::Throttling) => 500,
+            (true, BedrockRetryClass::Throttling) => 1_000,
+            (false, BedrockRetryClass::Transient) => 100,
+            (true, BedrockRetryClass::Transient) => 50,
+        };
+        let max_delay = (base << (attempt - 1).min(9)).min(MAX_RETRY_DELAY_MS);
+        let jitter = random_u64() % max_delay;
+        let hinted_delay = (hint.unwrap_or(0.0) as u64).min(jitter + MAX_RETRY_AFTER_EXTENSION_MS);
+        std::time::Duration::from_millis(jitter.max(hinted_delay).min(MAX_RETRY_DELAY_MS))
+    }
 }
 
 fn http_error(status: u16, headers: &[(String, String)], body: &[u8]) -> BedrockError {
