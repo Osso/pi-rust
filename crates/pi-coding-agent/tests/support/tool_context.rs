@@ -19,7 +19,7 @@ use pi_coding_agent::core::extensions::{
 use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager, SharedSessionManager};
 use pi_coding_agent::core::settings_manager::SettingsManager;
-use pi_js_compat::js_json::{JsString, JsValue as Value};
+use pi_js_compat::js_json::JsString;
 
 pub fn in_memory_session(cwd: impl Into<JsString>, id: impl Into<JsString>) -> SharedSessionManager {
     let cwd = cwd.into();
