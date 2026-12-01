@@ -1,3 +1,188 @@
+#[derive(Debug, PartialEq)]
+enum StartupPromptEvent {
+    AgentStart,
+    User(pi_ai::types::UserContent),
+    SteeringQueued,
+    AgentEnd,
+}
+
+impl StartupPromptEvent {
+    fn from_session_event(event: &AgentSessionEvent) -> Option<Self> {
+        match event {
+            AgentSessionEvent::AgentEnd(_) => Some(Self::AgentEnd),
+            AgentSessionEvent::SteeringMessageQueued(_) => Some(Self::SteeringQueued),
+            _ => match agent_event(event) {
+                Some(AgentEvent::AgentStart) => Some(Self::AgentStart),
+                Some(AgentEvent::MessageStart {
+                    message: AgentMessage::User(user),
+                }) => Some(Self::User(user.content.clone())),
+                _ => None,
+            },
+        }
+    }
+}
+
+async fn build_startup_prompt_mode(
+    options: InteractiveModeOptions,
+) -> (
+    Rc<InteractiveMode>,
+    Rc<RefCell<CaptureTerminal>>,
+    Arc<pi_ai::providers::faux::FauxProviderHandle>,
+    tempfile::TempDir,
+) {
+    let mut settings = SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default());
+    settings.set_quiet_startup(true);
+    let setup = TestModeSetup {
+        interactive_options: options,
+        ..Default::default()
+    };
+    build_mode_with_extra_providers(
+        StaticResourceLoader::new(),
+        None,
+        settings,
+        Vec::new(),
+        serde_json::Map::new(),
+        false,
+        setup,
+    )
+    .await
+}
+
+async fn stop_startup_prompt_mode(mode: &InteractiveMode, run: tokio::task::JoinHandle<Result<(), CallbackError>>) {
+    mode.shutdown_requested.set(true);
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("interactive shutdown")
+        .expect("interactive task")
+        .expect("interactive result");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn startup_cli_prompts_open_separate_turns() {
+    use pi_ai::types::{TextContent, TextOrImageContent, UserContent};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let first = "Inspect the image";
+            let second = "Describe the top left";
+            let png =
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+            let image = ImageContent::new(png, "image/png");
+            let (mode, _, _, _temp) = build_startup_prompt_mode(InteractiveModeOptions {
+                initial_message: Some(first.into()),
+                initial_images: Some(vec![image.clone()]),
+                initial_messages: vec![second.into()],
+                ..Default::default()
+            })
+            .await;
+            let faux = faux_provider(RegisterFauxProviderOptions {
+                api: Some("faux".into()),
+                provider: Some("faux".into()),
+                tokens_per_second: Some(40.0),
+                ..Default::default()
+            });
+            faux.set_responses(vec![
+                faux_assistant_message("I can see a red pixel in the supplied image.", Default::default()).into(),
+                faux_assistant_message("Red.", Default::default()).into(),
+            ]);
+            mode.session()
+                .agent()
+                .set_stream_fn(Arc::new(move |model, context, options| {
+                    let stream = faux.provider.stream_simple(model, context, options);
+                    Box::pin(async move { stream.map_err(pi_agent_core::AgentError::from) })
+                }));
+
+            let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            mode.session().subscribe(Arc::new(move |event| {
+                if let Some(event) = StartupPromptEvent::from_session_event(event) {
+                    let _ = sender.send(event);
+                }
+            }));
+            let run = tokio::task::spawn_local(Rc::clone(&mode).run());
+            let observed = tokio::time::timeout(Duration::from_secs(5), async {
+                let mut observed = Vec::new();
+                let mut user_count = 0;
+                loop {
+                    let event = receiver.recv().await.expect("startup prompt event");
+                    user_count += usize::from(matches!(event, StartupPromptEvent::User(_)));
+                    let finished = user_count >= 2 && event == StartupPromptEvent::AgentEnd;
+                    observed.push(event);
+                    if finished {
+                        break observed;
+                    }
+                }
+            })
+            .await;
+            stop_startup_prompt_mode(&mode, run).await;
+            let first_content = UserContent::Blocks(vec![
+                TextOrImageContent::Text(TextContent::new(first)),
+                TextOrImageContent::Image(image),
+            ]);
+            let second_content = UserContent::Blocks(vec![TextOrImageContent::Text(TextContent::new(second))]);
+            assert_eq!(
+                observed.expect("both startup prompts reach agent_end"),
+                [
+                    StartupPromptEvent::AgentStart,
+                    StartupPromptEvent::User(first_content),
+                    StartupPromptEvent::AgentEnd,
+                    StartupPromptEvent::AgentStart,
+                    StartupPromptEvent::User(second_content),
+                    StartupPromptEvent::AgentEnd,
+                ]
+            );
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn startup_cli_prompts_display_rejections_and_continue() {
+    use crate::core::agent_session::WorkingDirectoryRecoveryHandlers;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, terminal, faux, _temp) = build_startup_prompt_mode(InteractiveModeOptions {
+                initial_message: Some("First request".into()),
+                initial_messages: vec!["/not-a-startup-command".into(), "Last request".into()],
+                ..Default::default()
+            })
+            .await;
+            let reject_first = AtomicBool::new(true);
+            mode.session()
+                .set_working_directory_recovery_handlers(WorkingDirectoryRecoveryHandlers {
+                    before_run: Arc::new(move || {
+                        let reject = reject_first.swap(false, Ordering::SeqCst);
+                        Box::pin(async move {
+                            if reject {
+                                return Err(CallbackError::from_rejection(AbortReason::Value(JsValue::String(
+                                    "non-Error rejection".into(),
+                                ))));
+                            }
+                            Ok(None)
+                        })
+                    }),
+                    after_turn: Arc::new(|| Box::pin(async { Ok(()) })),
+                });
+            let reply = "Reply to the last request";
+            faux.set_responses(vec![faux_assistant_message(reply, Default::default()).into()]);
+
+            let run = tokio::task::spawn_local(Rc::clone(&mode).run());
+            let replied = wait_for_terminal_text(&terminal, reply).await;
+            let chat = chat_text(&mode);
+            stop_startup_prompt_mode(&mode, run).await;
+            assert!(replied, "last startup request must still run: {chat:?}");
+            let unknown_error = chat.find("Error: Unknown error occurred").expect("non-Error rejection");
+            let unknown_command = chat
+                .find("Error: Unknown slash command: /not-a-startup-command")
+                .expect("Error.message from the rejected slash command");
+            let reply_start = chat.find(reply).expect("reply to the last request in chat");
+            assert!(
+                unknown_error < unknown_command && unknown_command < reply_start,
+                "{chat:?}"
+            );
+        })
+        .await;
+}
+
 #[test]
 fn startup_resources_provider_count_scope_and_restored_frames_match_frozen() {
     mod oracle {

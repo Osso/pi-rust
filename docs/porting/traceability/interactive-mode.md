@@ -126,6 +126,12 @@ VERIFIED: pinned hunks 40 and 111 refresh `outputPad` from the current settings 
 
 Frozen `interactive-mode.ts` at `0da55c1d3`:1133–1135 displays the supplied `modelFallbackMessage` before processing initial messages. The main CLI no longer emits a duplicate startup diagnostic (`9f50456b3`/`180e365a9`), so Rust `InteractiveMode::run` now renders its existing option through `show_warning`. `main_interactive::interactive_startup_shows_unrestorable_model_reason` reproduces the previously hidden message through a real PTY. VERIFIED (2026-11-30): RED and GREEN logs are `/tmp/pi-rust-repin6/session/{red,green}-interactive-model-warning.log`; the regression passes 1/1, and interactive/agent Clippy passes.
 
+## Pin 0da55c1d3: sequential CLI startup prompts
+
+Frozen `main.ts:1326–1329` passes the initial prompt and images separately from the remaining CLI prompts. `interactive-mode.ts:1142–1159` awaits each prompt, reports `Error.message` or `Unknown error occurred` for each rejection, and continues. Rust uses one ordered task so the TUI still processes events during streaming. The image stays on the first prompt; steering into an already active resumed run remains enabled.
+
+`startup_cli_prompts_open_separate_turns` runs the actual mode with a slow faux image reply and requires `agent_end` before the second `agent_start`, without a steering event. `startup_cli_prompts_display_rejections_and_continue` checks both error texts in order before the final reply. With the original source, the second prompt entered the steering queue and the non-Error message was absent. Proof logs: `/tmp/pi-rust-fix-startup-prompts-sequential-{red,green}.log`.
+
 ## Re-pin 258073c32: startup prompt steering
 
 VERIFIED: pinned hunks 32–33 and 35 pass `streamingBehavior: "steer"` for the initial message, startup message list, and control-DB message. Rust now routes all three through `prompt_startup_message`, which uses `StreamingBehavior::Steer` and preserves optional images. `native_audit_startup_prompt_steers_into_a_running_turn` blocks an active response, submits the startup message, and checks that it enters the steering queue; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/startup-steer-regression.log`.

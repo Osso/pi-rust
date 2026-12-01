@@ -8204,23 +8204,9 @@ impl InteractiveMode {
         self.schedule_anthropic_subscription_auth_warning(None);
         self.process_control_message().await?;
 
-        if let Some(message) = self.options.initial_message.clone() {
-            let mode = Rc::clone(&self);
-            let images = self.options.initial_images.clone();
-            tokio::task::spawn_local(async move {
-                if let Err(error) = mode.prompt_startup_message(&message, images).await {
-                    mode.show_error(error.message());
-                }
-            });
-        }
-        for message in self.options.initial_messages.clone() {
-            let mode = Rc::clone(&self);
-            tokio::task::spawn_local(async move {
-                if let Err(error) = mode.prompt_startup_message(&message, None).await {
-                    mode.show_error(error.message());
-                }
-            });
-        }
+        // Drive terminal events while one task awaits the startup prompts in order.
+        let mode = Rc::clone(&self);
+        tokio::task::spawn_local(async move { mode.submit_startup_prompts().await });
 
         loop {
             tokio::select! {
@@ -8254,6 +8240,25 @@ impl InteractiveMode {
 
         self.shutdown().await;
         Ok(())
+    }
+
+    async fn submit_startup_prompts(&self) {
+        let initial = self
+            .options
+            .initial_message
+            .as_ref()
+            .filter(|message| !message.is_empty())
+            .map(|message| (message, self.options.initial_images.clone()));
+        let remaining = self.options.initial_messages.iter().map(|message| (message, None));
+        for (message, images) in initial.into_iter().chain(remaining) {
+            if let Err(error) = self.prompt_startup_message(message, images).await {
+                let message = match CallbackError::from(error).thrown_value() {
+                    AbortReason::Error(error) | AbortReason::DomException(error) => error.message,
+                    AbortReason::Value(_) => "Unknown error occurred".into(),
+                };
+                self.show_error(message);
+            }
+        }
     }
 
     async fn prompt_startup_message(
