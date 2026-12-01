@@ -1663,6 +1663,34 @@ async fn google_prefixed_model_ids_use_the_frozen_unanchored_thinking_match() {
 }
 
 #[tokio::test]
+async fn google_tool_const_rewrite_preserves_frozen_wire_key_order() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let mut context = user_context("Choose an execution mode.");
+    context["tools"] = json!([{
+        "name": "run",
+        "description": "Run the task",
+        "parameters": {"type": "object", "properties": {
+            "mode": {"const": "fast", "type": "string", "description": "Execution mode"},
+            "limit": {"type": "number", "const": 5, "title": "Limit", "description": "Result limit"}
+        }}
+    }]);
+    let models = [
+        ("google-generative-ai", gemini_model("gemini-2.5-flash")),
+        ("google-vertex", vertex_model("gemini-2.5-flash")),
+    ];
+    let response = sse_events_response(&text_events("ok"));
+    for (index, (api, model)) in models.into_iter().enumerate() {
+        run_scenario(
+            &mut oracle,
+            Scenario::new(340 + index as u32, api, model)
+                .context(context.clone())
+                .responses(vec![response.clone()]),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn google_empty_supplied_tool_ids_are_generated_like_frozen() {
     let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
     let events = vec![

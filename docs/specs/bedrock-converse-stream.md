@@ -11,6 +11,8 @@ The Bedrock ConverseStream adapter converts shared chat messages, credentials, a
 ### Usage and stream errors
 - [x] Report one-hour cache-write tokens separately from ordinary cache-write tokens so model cost accounting can apply the one-hour rate.
 - [x] Include a non-success `messageStop.stopReason` in the reported provider error text.
+- [x] Retry a retryable first-frame exception within the SDK attempt limit, before invoking `onResponse` or emitting `start`. Do not retry an exception received after `start`.
+- [x] Use the `:error-message` header for a protocol error received after text. Retain the partial text and do not parse the error frame's payload.
 
 ## How it works
 - [Bedrock ConverseStream traceability](../porting/traceability/bedrock-converse-stream.md)

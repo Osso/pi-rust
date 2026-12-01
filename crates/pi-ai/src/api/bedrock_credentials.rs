@@ -69,6 +69,15 @@ pub fn profile_region(profile: &JsString, env: Option<&ProviderEnv>) -> Option<S
         .filter(|region| !region.is_empty())
 }
 
+/// The Smithy retry config loader prefers shared config over shared credentials.
+pub(super) fn profile_max_attempts(profile: &JsString) -> Option<String> {
+    let (config, credentials) = shared_file_paths(None);
+    let mut files = SharedFiles::default();
+    files.merge_credentials(&credentials);
+    files.merge_config(&config);
+    files.profile(profile)?.remove("max_attempts")
+}
+
 fn static_credentials(section: &BTreeMap<String, String>) -> Option<AwsCredentials> {
     let access_key_id = section.get("aws_access_key_id").filter(|value| !value.is_empty())?;
     let secret_access_key = section.get("aws_secret_access_key").filter(|value| !value.is_empty())?;
@@ -217,17 +226,21 @@ struct SharedFiles {
     sso_sessions: BTreeMap<String, BTreeMap<String, String>>,
 }
 
+fn shared_file_paths(env: Option<&ProviderEnv>) -> (PathBuf, PathBuf) {
+    let home = pi_js_compat::process_env::get("HOME").unwrap_or_default();
+    // Node encodes path strings as UTF-8 at the fs boundary.
+    let config_path = get_provider_env_value("AWS_CONFIG_FILE", env)
+        .map(|path| PathBuf::from(encode_node_utf8(&path)))
+        .unwrap_or_else(|| Path::new(&home).join(".aws").join("config"));
+    let credentials_path = get_provider_env_value("AWS_SHARED_CREDENTIALS_FILE", env)
+        .map(|path| PathBuf::from(encode_node_utf8(&path)))
+        .unwrap_or_else(|| Path::new(&home).join(".aws").join("credentials"));
+    (config_path, credentials_path)
+}
+
 impl SharedFiles {
     fn load(env: Option<&ProviderEnv>) -> Self {
-        let home = pi_js_compat::process_env::get("HOME").unwrap_or_default();
-        // Node encodes path strings as UTF-8 at the fs boundary.
-        let config_path = get_provider_env_value("AWS_CONFIG_FILE", env)
-            .map(|path| PathBuf::from(encode_node_utf8(&path)))
-            .unwrap_or_else(|| Path::new(&home).join(".aws").join("config"));
-        let credentials_path = get_provider_env_value("AWS_SHARED_CREDENTIALS_FILE", env)
-            .map(|path| PathBuf::from(encode_node_utf8(&path)))
-            .unwrap_or_else(|| Path::new(&home).join(".aws").join("credentials"));
-
+        let (config_path, credentials_path) = shared_file_paths(env);
         let mut files = Self::default();
         files.merge_config(&config_path);
         files.merge_credentials(&credentials_path);

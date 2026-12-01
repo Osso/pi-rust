@@ -25,6 +25,10 @@ The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHas
 
 VERIFIED: the current-source shared differential passed 8/8, including string/numeric `const` rewriting, unchanged boolean const, existing enum preservation, nested schemas, caller-input preservation, Gemini 3.6 helper classification, and Studio/Vertex call/result IDs. `suite_core_2 google_shared::` passed 27/27 after native expectations were updated for Gemini 3 IDs.
 
+## Tool-schema wire order (2026-12-01)
+
+`google_tool_const_rewrite_preserves_frozen_wire_key_order` compares the complete recorded request body on AI Studio and Vertex. Deleting a string or number `const` preserves every surviving key in place; `enum` is appended. The `pi-ai` request-builder audit found no other `serde_json::Map::remove` or `swap_remove` on an outgoing object.
+
 ## Explicit gaps
 
 - Pathological wrong-typed JSON, numeric extremes, OS/runtime fault shapes, unmatched units beyond existing opaque/schema carriers and JS reference aliasing use the project user-observable boundary. The shared [transform timestamp gap](transform-messages.md) is unchanged; no additional carrier/API is added.
