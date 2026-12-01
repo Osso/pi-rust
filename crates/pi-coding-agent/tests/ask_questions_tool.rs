@@ -716,8 +716,9 @@ async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
         .expect("Supervisor escalation notified the user");
     assert_eq!(
         ui.notifications.lock().unwrap().as_slice(),
-        &[JsString::from(
-            "The Supervisor asked the user to answer: Please choose locally"
+        &[(
+            JsString::from("The Supervisor asked the user to answer: Please choose locally"),
+            Some(NotifyType::Info),
         )]
     );
     let response = json!({"kind":"answer","answers":{"Question?":{"answer":"blue","reason":"evidence"}}});
@@ -925,6 +926,62 @@ async fn blocking_abort_withdraws_the_supervisor_request() {
 }
 
 #[tokio::test]
+async fn nonblocking_supervisor_setup_failure_notifies_and_reaches_the_inbox() {
+    const FAILURE: &str = "Questions failed (request bad-project): Expected double-quoted property name in JSON at position 14 (line 1 column 15)";
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str().unwrap();
+    let kb = dir.path().join("private-kb");
+    let config = kb.join("memory/supervisor/projects.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(config, r#"{"project":{},}"#).unwrap();
+    let _private_kb = PrivateKbEnv::set(&JsString::from(kb.to_str().unwrap())).await;
+    let db = get_control_db_path(root);
+    let session = JsString::from("main-session");
+    let ui = Arc::new(PendingUi::default());
+    let context = tool_context::TestContextBuilder::new(root, tool_context::persisted_session(root, root, &session))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .control_db_path(db.clone())
+        .settings_manager(supervisor_settings())
+        .build()
+        .await
+        .1;
+    let result = AskQuestionsTool::new()
+        .execute(
+            "bad-project".into(),
+            json!({"blocking":false,"questions":[{"question":"Which day?"}]}),
+            None,
+            None,
+            Some(context),
+            None,
+        )
+        .await
+        .expect("Supervisor setup failure must not reject the queued call");
+    assert_eq!(
+        js_json::to_value(&result.content).unwrap(),
+        json!([{"type":"text","text":"Questions queued (request bad-project). Continue independent work; answers will arrive in your inbox."}])
+    );
+    let details = result.details.unwrap();
+    assert_eq!(details["queued"], json!(true));
+    assert_eq!(details["requestId"], json!("bad-project"));
+
+    let message = wait_for_queued_reply(&db, "ask_questions:bad-project").await;
+    assert_eq!(message.body, FAILURE);
+    assert_eq!(
+        read_queued_question_request_id(&message, &session),
+        Some("bad-project".into())
+    );
+    assert_eq!(
+        ui.notifications.lock().unwrap().as_slice(),
+        &[(FAILURE.into(), Some(NotifyType::Error))]
+    );
+    assert!(
+        ui.panels.lock().unwrap().is_empty(),
+        "setup failed before opening the panel"
+    );
+}
+
+#[tokio::test]
 async fn nonblocking_supervisor_answer_uses_inbox_title_and_is_not_cancelled_by_turn_signal() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_str().expect("utf-8 test path");
@@ -969,20 +1026,7 @@ async fn nonblocking_supervisor_answer_uses_inbox_title_and_is_not_cancelled_by_
         .await
         .expect("Supervisor reply dismissed the panel");
 
-    let message = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            if let Some(message) = list_runtime_mailbox_messages(&db)
-                .unwrap()
-                .into_iter()
-                .find(|message| message.store_ref.message_id == "ask_questions:queued-supervisor")
-            {
-                return message;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("Supervisor answer delivered to inbox");
+    let message = wait_for_queued_reply(&db, "ask_questions:queued-supervisor").await;
     assert_eq!(
         message.body,
         "Supervisor answered questions (request queued-supervisor):\n- Question? → blue (Supervisor: evidence)"
@@ -996,6 +1040,26 @@ async fn nonblocking_supervisor_answer_uses_inbox_title_and_is_not_cancelled_by_
         read_supervisor_request(&db, request.id).unwrap().unwrap().status,
         SupervisorRequestStatus::Completed
     );
+}
+
+async fn wait_for_queued_reply(
+    db: &JsString,
+    message_id: &str,
+) -> pi_coding_agent::core::session_control_db::RuntimeMailboxMessage {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(message) = list_runtime_mailbox_messages(db)
+                .unwrap()
+                .into_iter()
+                .find(|message| message.store_ref.message_id == message_id)
+            {
+                return message;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("queued reply delivered to inbox")
 }
 
 #[derive(Default)]
@@ -1080,7 +1144,8 @@ struct PendingUi {
     panels: Mutex<Vec<tokio::sync::oneshot::Sender<Value>>>,
     entered: tokio::sync::Notify,
     dismissed: tokio::sync::Notify,
-    notifications: Mutex<Vec<JsString>>,
+    dismissal_gate: Option<tokio::sync::Semaphore>,
+    notifications: Mutex<Vec<(JsString, Option<NotifyType>)>>,
     notification_received: tokio::sync::Notify,
 }
 impl PendingUi {
@@ -1090,14 +1155,22 @@ impl PendingUi {
             .send(json!({"answers":{"Question?":"settled"},"cancelled":false}))
             .unwrap();
     }
+
+    async fn dismiss(&self) {
+        if let Some(gate) = &self.dismissal_gate {
+            gate.acquire().await.unwrap().forget();
+        }
+        self.panels.lock().unwrap().clear();
+        self.dismissed.notify_one();
+    }
 }
 impl ExtensionUiContext for PendingUi {
     fn notify(
         &self,
         message: &JsString,
-        _: Option<NotifyType>,
+        kind: Option<NotifyType>,
     ) -> Result<(), pi_js_compat::callback_error::CallbackError> {
-        self.notifications.lock().unwrap().push(message.clone());
+        self.notifications.lock().unwrap().push((message.clone(), kind));
         self.notification_received.notify_one();
         Ok(())
     }
@@ -1117,8 +1190,7 @@ impl ExtensionUiContext for PendingUi {
             tokio::select! {
                 result = receiver => Ok(Some(result.unwrap())),
                 _ = dismissal.wait() => {
-                    self.panels.lock().unwrap().clear();
-                    self.dismissed.notify_one();
+                    self.dismiss().await;
                     Ok(None)
                 }
             }
@@ -1182,7 +1254,11 @@ async fn agent_abort_keeps_pending_panel_fifo_until_settlement() {
     use pi_coding_agent::core::tools::{
         ask_questions::create_ask_questions_tool_definition, tool_definition_wrapper::wrap_definition,
     };
-    let ui = Arc::new(PendingUi::default());
+    let ui = Arc::new(PendingUi {
+        // Hold the first dismissal until the UI owner drains its queued action.
+        dismissal_gate: Some(tokio::sync::Semaphore::new(0)),
+        ..Default::default()
+    });
     let context = tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "session"))
         .mode(ExtensionMode::Tui)
         .ui(ui.clone())
@@ -1251,7 +1327,8 @@ async fn agent_abort_keeps_pending_panel_fifo_until_settlement() {
             .await
             .is_err()
     );
-    ui.settle();
+    ui.dismissal_gate.as_ref().unwrap().add_permits(1);
+    ui.dismissed.notified().await;
     ui.entered.notified().await;
     assert_eq!(ui.panels.lock().unwrap().len(), 1);
     ui.settle();

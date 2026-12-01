@@ -31,6 +31,7 @@ use pi_tui::tui::ComponentRef;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as SchemaValue;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -681,16 +682,11 @@ pub fn read_queued_question_answers(message: &RuntimeMailboxMessage, session_id:
 async fn deliver_queued(
     ui: Arc<dyn ExtensionUiContext>,
     target: InboxTarget,
-    request: JsString,
-    pending: oneshot::Receiver<Result<PanelResult, CallbackError>>,
-    race: Arc<QuestionRace>,
-    supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
-    _queue: Arc<QuestionQueue>,
-) -> Result<(), pi_js_compat::callback_error::CallbackError> {
-    let result = wait_for_question_result(pending, &race).await;
-    let result = finish_supervisor_question(supervisor, result).await;
-    let body = match result {
-        Ok(result) => format_queued_result(&request, &result),
+    request: &JsString,
+    pending: impl Future<Output = Result<PanelResult, CallbackError>>,
+) -> Result<(), CallbackError> {
+    let body = match pending.await {
+        Ok(result) => format_queued_result(request, &result),
         Err(error) => {
             let body = js_format!(
                 "Questions failed (request {}): {}",
@@ -806,57 +802,18 @@ fn execute_questions(
             Some(ui) => ui,
             None => context.ui().map_err(|error| CallbackError::new(error.message))?,
         };
-        let notification_session_manager = context
-            .session_manager()
-            .map_err(|error| CallbackError::new(error.message));
         let target = if parsed.blocking {
             None
         } else {
             Some(capture_inbox(&context).map_err(|error| CallbackError::new(error.message))?)
         };
-        let race = Arc::new(QuestionRace::default());
-        let abort_subscription = subscribe_question_abort(if parsed.blocking { signal.as_ref() } else { None }, &race);
-        let request: JsString = tool_call_id.clone().into();
-        let mut dialog_options = if mode == ExtensionMode::Tui {
-            None
-        } else {
-            Some(ExtensionUiDialogOptions {
-                signal: Some(race.dismissal.signal()),
-                blocking: Some(parsed.blocking),
-                tool_call_id: Some(request.clone()),
-                ..ExtensionUiDialogOptions::default()
-            })
-        };
-        let escalated = Arc::new(Notify::new());
-        let supervisor = super::ask_questions_supervisor::ask_supervisor_questions(
-            &context,
-            &request,
-            &params,
-            Arc::clone(&race),
-            mode == ExtensionMode::Tui,
-            Arc::clone(&escalated),
-            ui.clone(),
-        )?;
-        if supervisor.is_some()
-            && let Some(options) = dialog_options.as_mut()
-        {
-            options.review = Some(crate::core::extensions::types::ExtensionUiQuestionReview::Supervisor);
-            options.escalated = Some(escalated);
-        }
-        let (queue, pending) = queue_questions(
-            ui.clone(),
-            notification_session_manager,
-            parsed.questions,
-            Arc::clone(&race),
-            supervisor.clone(),
-            abort_subscription,
-            dialog_options,
-        );
+        let request = JsString::from(&tool_call_id);
+        // Start in call order, but make setup errors part of the pending result.
+        let started = start_question_request(&context, &ui, mode, &request, &params, parsed, signal.as_ref());
+        let pending = async move { started?.await };
         if let Some(target) = target {
             tokio::spawn(async move {
-                // Frozen ask-questions.ts:314-316 owns the outer delivery-handler catch.
-                if let Err(error) = deliver_queued(ui, target, request.clone(), pending, race, supervisor, queue).await
-                {
+                if let Err(error) = deliver_queued(ui, target, &request, pending).await {
                     crate::core::desktop_notification::report_callback_error(
                         js_format!("Failed question delivery handler (request {}):", request),
                         &error,
@@ -876,9 +833,59 @@ fn execute_questions(
             details["requestId"] = json!(tool_call_id);
             return Ok(result);
         }
-        let result = finish_supervisor_question(supervisor, wait_for_question_result(pending, &race).await).await?;
+        Ok(format_blocking_question_result(&params, pending.await?))
+    })
+}
+
+fn start_question_request(
+    context: &ExtensionContext,
+    ui: &Arc<dyn ExtensionUiContext>,
+    mode: ExtensionMode,
+    request: &JsString,
+    params: &JsValue,
+    parsed: AskQuestionsParams,
+    signal: Option<&AbortSignal>,
+) -> Result<impl Future<Output = Result<PanelResult, CallbackError>> + use<>, CallbackError> {
+    let race = Arc::new(QuestionRace::default());
+    let abort_subscription = subscribe_question_abort(signal.filter(|_| parsed.blocking), &race);
+    let escalated = Arc::new(Notify::new());
+    let from_tui_session = mode == ExtensionMode::Tui;
+    let supervisor = super::ask_questions_supervisor::ask_supervisor_questions(
+        context,
+        request,
+        params,
+        Arc::clone(&race),
+        from_tui_session,
+        Arc::clone(&escalated),
+        Arc::clone(ui),
+    )?;
+    let dialog_options = (!from_tui_session).then(|| ExtensionUiDialogOptions {
+        signal: Some(race.dismissal.signal()),
+        blocking: Some(parsed.blocking),
+        tool_call_id: Some(request.clone()),
+        review: supervisor
+            .as_ref()
+            .map(|_| crate::core::extensions::types::ExtensionUiQuestionReview::Supervisor),
+        escalated: supervisor.as_ref().map(|_| escalated),
+        ..Default::default()
+    });
+    let notification_session_manager = context
+        .session_manager()
+        .map_err(|error| CallbackError::new(error.message));
+    let (queue, pending) = queue_questions(
+        Arc::clone(ui),
+        notification_session_manager,
+        parsed.questions,
+        Arc::clone(&race),
+        supervisor.clone(),
+        abort_subscription,
+        dialog_options,
+    );
+    Ok(async move {
+        let result = wait_for_question_result(pending, &race).await;
+        let result = finish_supervisor_question(supervisor, result).await;
         drop(queue);
-        Ok(format_blocking_question_result(&params, result))
+        result
     })
 }
 
