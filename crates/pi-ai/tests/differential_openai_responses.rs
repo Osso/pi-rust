@@ -891,6 +891,25 @@ async fn sse_console_child() {
 }
 
 #[tokio::test]
+async fn sdk_sse_error_with_empty_message_uses_serialized_error() {
+    let expected = r#"{"code":"rate_limit_exceeded","message":""}"#;
+    let body = format!("data: {{\"error\":{expected}}}\n\n");
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[body.as_str()])]);
+    let options = stream_options(&json!({}), &json!({}), fetch, None);
+    let model = serde_json::from_value(base_model("openai", "gpt-5.5", false)).expect("model");
+    let context = serde_json::from_value(json!({"messages": [{"role": "user", "content": "hi", "timestamp": 1}]}))
+        .expect("context");
+    let (events, result) = collect_stream(stream(model, context, options)).await;
+
+    assert_eq!(result["stopReason"], "error");
+    assert_eq!(result["errorMessage"], expected);
+    assert_eq!(
+        events.last(),
+        Some(&json!({"type": "error", "reason": "error", "error": result}))
+    );
+}
+
+#[tokio::test]
 async fn sdk_sse_line_framing_comments_thread_events_and_eof_match_frozen() {
     let mut source = TsOracle::spawn("openai-responses-oracle.ts", "packages/ai/src/api/openai-responses.ts");
     let terminal = r#"{"type":"response.completed","response":{"status":"completed"}}"#;

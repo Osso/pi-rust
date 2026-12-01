@@ -11,6 +11,7 @@ Frozen: `packages/ai/src/api/openai-responses.ts` at [source lock](../source-loc
 | `resolveCacheRetention`, `getCompat`, `getPromptCacheRetention` | explicit retention / scoped env / short default; nullish compat defaults; conditional24h | existing none/long/Copilot/proxy/session cases; native lossless registry compat fixtures |
 | `createClient`: model→Copilot→nonempty session→caller headers | ordered header merge and shared SDK6.26 request path | exact requests in all source scenarios; empty session omission regression |
 | `stream`: output initialization, payload replacement, SDK request options, response callback, start, shared stream, abort/unknown-stop guards, done, catch scratch cleanup | async producer; original callback branding and raw JSON kept | exact events/results; open-tool success/error/incomplete/arguments.done five-case fixture; `differential_api_catches` |
+| SDK SSE error envelope with an empty `message` | The serialized error object is the message, with no extra provider prefix. | `sdk_sse_error_with_empty_message_uses_serialized_error` |
 | `streamSimple`: synchronous auth, base selection, model reasoning clamp, standard clamp | Result before stream acquisition; lazy wrapper owns async catch | common-pin direct missing/empty auth matrix; simple high scenario; shared base-option differential |
 | `getServiceTierCostMultiplier`, `applyServiceTierPricing`: flex0.5, priority/fast ×2 (gpt-5.5 ×2.5), default1; response tier wins | same cost arithmetic and native shared pricing callback | unit pricing table plus current-source request/response-tier differentials |
 | lazy factory | native `LazyApi` factory | [lazy EOF/acquisition/uncaught proof](api-lazy.md) |
@@ -34,6 +35,9 @@ These changes are frozen against the pinned TypeScript oracle. `docs/specs/opena
 
 - SDK runtime/OS-fault shapes, pathological wrong-typed JSON/numeric extremes, and unmatched units beyond existing opaque/schema carriers follow the one-line user-observable boundary; no new representation is claimed for them. Default SDK malformed-SSE diagnostics have bounded actual-source/native stderr proof, including raw heartbeat/event/data lines.
 - Event partials are immutable native push-time snapshots (approved); native callbacks use the existing typed contracts. Unset Rust-only fetch injection uses the default HTTP client.
+- Rust reads a retryable HTTP error body before it starts the retry delay; the frozen SDK cancels the body without waiting for it to finish.
+- Rust retains a leading UTF-8 BOM on an SSE stream and can drop the first `data:` line; the frozen SDK strips the BOM.
+- Rust ends the stream at `[DONE]`; the frozen SDK ignores more events but waits for HTTP EOF before the provider emits `done`.
 
 Proof commands and exact revisions/logs belong in [AI API re-pin proof](../ai-api-repin-proof.md). Historical narrow ingress/error proofs remain [linked](lossless-provider-ingress.md), [linked](lossless-provider-errors.md).
 
