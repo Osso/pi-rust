@@ -59,33 +59,28 @@ fn extract_frontmatter(normalized: &str) -> Option<(&str, String)> {
         return None;
     }
 
-    let content_start = opening_end + 1;
-    let mut line_start = content_start;
-    while line_start <= normalized.len() {
+    let yaml_start = opening_end + 1;
+    let mut line_start = yaml_start;
+    let mut immediate_closer_end = None;
+    let (yaml_end, closer_end) = loop {
         let line_end = normalized[line_start..]
             .find('\n')
             .map_or(normalized.len(), |offset| line_start + offset);
         if is_frontmatter_delimiter(&normalized[line_start..line_end]) {
-            let yaml_end = if line_start == content_start {
-                content_start
-            } else {
-                line_start - 1
-            };
-            let yaml = normalized.get(content_start..yaml_end)?;
-            let body_start = if line_end < normalized.len() {
-                line_end + 1
-            } else {
-                line_end
-            };
-            let body = normalized.get(body_start..)?.trim().to_owned();
-            return Some((yaml, body));
+            // The optional YAML group is tried first and needs its own trailing newline.
+            if line_start > yaml_start {
+                break (line_start - 1, line_end);
+            }
+            immediate_closer_end = Some(line_end);
         }
         if line_end == normalized.len() {
-            break;
+            break (yaml_start, immediate_closer_end?);
         }
         line_start = line_end + 1;
-    }
-    None
+    };
+    let yaml = normalized.get(yaml_start..yaml_end)?;
+    let body = normalized.get(closer_end..)?.trim().to_owned();
+    Some((yaml, body))
 }
 
 fn is_frontmatter_delimiter(line: &str) -> bool {
@@ -145,5 +140,40 @@ fn yaml_key(value: YamlValue) -> Result<String, FrontmatterError> {
         other => Err(FrontmatterError {
             message: format!("unsupported YAML mapping key: {other:?}"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_frontmatter;
+    use serde_json::json;
+
+    #[test]
+    fn prefers_a_later_delimiter_to_an_immediate_closer() {
+        let cases = [
+            (
+                "---\n---\n# Review\n---\nOutput findings.",
+                json!({}),
+                "Output findings.",
+            ),
+            (
+                "---\n---\nname: review\n---\nOutput findings.\n---\nKeep this.",
+                json!({"name": "review"}),
+                "Output findings.\n---\nKeep this.",
+            ),
+            (
+                "---\n--- \t\n\n  # Review\n----\nOutput findings.  \n",
+                json!({}),
+                "# Review\n----\nOutput findings.",
+            ),
+            ("---\n---", json!({}), ""),
+        ];
+        for (input, frontmatter, body) in cases {
+            let parsed = parse_frontmatter(input)
+                .map_err(|error| error.message().to_owned())
+                .expect("valid frontmatter");
+            assert_eq!(parsed.body, body, "{input:?}");
+            assert_eq!(parsed.frontmatter, frontmatter, "{input:?}");
+        }
     }
 }

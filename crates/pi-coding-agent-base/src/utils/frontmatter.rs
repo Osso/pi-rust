@@ -67,28 +67,24 @@ fn extract_frontmatter(normalized: &JsString) -> Option<(JsString, JsString)> {
 
     let yaml_start = opening_end + 1;
     let mut line_start = yaml_start;
-    loop {
+    let mut immediate_closer_end = None;
+    let (yaml_end, closer_end) = loop {
         let line_end = normalized.find_from('\n', line_start).unwrap_or(normalized.len());
         if is_frontmatter_delimiter(&normalized.slice(line_start, line_end)) {
-            let yaml_end = if line_start == yaml_start {
-                line_start
-            } else {
-                line_start - 1
-            };
-            let yaml_string = normalized.slice(yaml_start, yaml_end);
-            let body_start = if line_end < normalized.len() {
-                line_end + 1
-            } else {
-                line_end
-            };
-            let body = normalized.slice(body_start, normalized.len()).trim();
-            return Some((yaml_string, body));
+            // The optional YAML group is tried first and needs its own trailing newline.
+            if line_start > yaml_start {
+                break (line_start - 1, line_end);
+            }
+            immediate_closer_end = Some(line_end);
         }
         if line_end == normalized.len() {
-            return None;
+            break (yaml_start, immediate_closer_end?);
         }
         line_start = line_end + 1;
-    }
+    };
+    let yaml_string = normalized.slice(yaml_start, yaml_end);
+    let body = normalized.slice(closer_end, normalized.len()).trim();
+    Some((yaml_string, body))
 }
 
 fn is_frontmatter_delimiter(line: &JsString) -> bool {
