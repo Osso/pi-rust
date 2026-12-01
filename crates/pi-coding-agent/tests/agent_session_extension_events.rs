@@ -7,18 +7,22 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use pi_agent_core::AgentEvent;
-use pi_ai::providers::faux::faux_tool_call;
+use pi_ai::providers::faux::{FauxResponseStep, faux_tool_call};
 use pi_ai::request::BoxFuture;
-use pi_ai::types::{AssistantContent, StopReason, TextContent, TextOrImageContent};
+use pi_ai::types::{AssistantContent, Message, StopReason, TextContent, TextOrImageContent};
+use pi_coding_agent::bundled_extensions::claude_bash_hook::{ClaudeBashHookOptions, claude_bash_hook_extension};
+use pi_coding_agent::core::agent_session::get_assistant_message_text;
 use pi_coding_agent::core::extensions::types::{
     AgentEndEvent, ExtensionApi, ExtensionContext, HandlerError, LoadExtensionsResult, MessageEndEvent,
     MessageEndEventResult, ToolName, ToolResultEvent, ToolResultEventResult, TurnEndEvent,
 };
+use pi_coding_agent::core::runtime_message_markers::RuntimeMessageMarker;
 
 async fn bound_session(
     cwd: &Path,
     settings: serde_json::Value,
     active_tools: &[String],
+    bindings: ExtensionBindings,
     configure: impl FnOnce(&ExtensionApi) + Send + 'static,
 ) -> Fixture {
     let cwd = cwd.to_str().expect("test cwd");
@@ -40,11 +44,7 @@ async fn bound_session(
         },
     )
     .await;
-    fixture
-        .session
-        .bind_extensions(ExtensionBindings::default())
-        .await
-        .expect("bind extension");
+    fixture.session.bind_extensions(bindings).await.expect("bind extension");
     fixture
         .session
         .set_active_tools_by_name(active_tools)
@@ -71,6 +71,7 @@ async fn live_tool_hooks_classify_builtin_write() {
         cwd.path(),
         json!({"approvalPolicy": "on-request", "approvalPreset": "ask-me"}),
         &["write".to_owned()],
+        ExtensionBindings::default(),
         move |api| {
             protected_paths::protected_paths_extension(api).expect("register protected paths");
             api.on_tool_result(
@@ -179,7 +180,7 @@ async fn message_end_override_reaches_finalized_assistant_message() {
     let cwd = tempfile::tempdir().expect("test cwd");
     let costs = Arc::new(ObservedCosts::default());
     let extension_costs = Arc::clone(&costs);
-    let fixture = bound_session(cwd.path(), json!({}), &[], move |api| {
+    let fixture = bound_session(cwd.path(), json!({}), &[], ExtensionBindings::default(), move |api| {
         register_cost_override(api, extension_costs);
     })
     .await;
@@ -225,4 +226,159 @@ async fn message_end_override_reaches_finalized_assistant_message() {
         ],
     );
     fixture.session.dispose();
+}
+
+fn write_bash_rewrite_hook(cwd: &Path, output: &str) -> ClaudeBashHookOptions {
+    let path = cwd.join("claude-bash-hook");
+    let response = json!({"hookSpecificOutput": {
+        "permissionDecision": "allow",
+        "permissionDecisionReason": "safe",
+        "updatedInput": {"command": format!("printf {output}")},
+    }});
+    let script = format!(
+        "#!/usr/bin/env node\n\
+         const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));\n\
+         if (input.tool_name !== 'Bash') process.exit(3);\n\
+         console.log(JSON.stringify({response}));\n"
+    );
+    crate::shared_executable_script::write_executable_script(&path, &script);
+    ClaudeBashHookOptions {
+        command: Some(path.to_str().expect("hook path").to_owned()),
+        timeout_ms: None,
+    }
+}
+
+fn echo_bash_result() -> FauxResponseStep {
+    FauxResponseStep::Factory(Arc::new(|context, _, _, _| {
+        let text = context.messages.iter().find_map(|message| match message {
+            Message::ToolResult(result) => match result.content.as_slice() {
+                [TextOrImageContent::Text(text)] => Some(text.text.clone()),
+                _ => None,
+            },
+            _ => None,
+        });
+        Box::pin(async move { Ok(faux_assistant_message(text.unwrap_or_default(), Default::default())) })
+    }))
+}
+
+#[tokio::test]
+async fn bash_approval_replacement_reaches_execution_in_both_policies() {
+    let cases = [("on-request", "hook-approved"), ("auto-approve", "auto-rewritten")];
+    let mut observed = Vec::new();
+    for (policy, output) in cases {
+        let cwd = tempfile::tempdir().expect("test cwd");
+        let options = write_bash_rewrite_hook(cwd.path(), output);
+        let ui = Arc::new(ScriptedApprovalUi::default());
+        let fixture = bound_session(
+            cwd.path(),
+            json!({"approvalPolicy": policy, "approvalPreset": "ask-me"}),
+            &["bash".to_owned()],
+            ExtensionBindings {
+                ui_context: Some(ui.clone()),
+                mode: Some(ExtensionMode::Tui),
+                ..Default::default()
+            },
+            move |api| claude_bash_hook_extension(api, &options).expect("register claude-bash-hook"),
+        )
+        .await;
+        let arguments = pi_js_compat::js_json!({"command": "printf original"})
+            .into_object()
+            .expect("bash arguments");
+        fixture.faux.set_responses(vec![
+            faux_assistant_message(
+                faux_tool_call("bash", arguments, Some("call-1".to_owned())),
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(StopReason::ToolUse),
+                    ..Default::default()
+                },
+            )
+            .into(),
+            echo_bash_result(),
+        ]);
+        fixture.session.prompt("hi", Default::default()).await.expect("prompt");
+        observed.push((
+            policy,
+            fixture.session.get_last_assistant_text(),
+            ui.titles.lock().unwrap().len(),
+        ));
+        fixture.session.dispose();
+    }
+    assert_eq!(observed, cases.map(|(policy, output)| (policy, Some(output.into()), 0)));
+}
+
+#[tokio::test]
+async fn duplicate_message_end_replacement_keeps_suppression_marker() {
+    let cwd = tempfile::tempdir().expect("test cwd");
+    let fixture = bound_session(cwd.path(), json!({}), &[], ExtensionBindings::default(), |api| {
+        api.on_message_end(
+            |event: MessageEndEvent,
+             _ctx: ExtensionContext|
+             -> BoxFuture<'static, Result<Option<MessageEndEventResult>, HandlerError>> {
+                Box::pin(async move {
+                    let AgentMessage::Assistant(mut assistant) = event.message else {
+                        return Ok(None);
+                    };
+                    if assistant.response_id.take().is_none() {
+                        return Ok(None);
+                    }
+                    Ok(Some(MessageEndEventResult {
+                        message: Some(AgentMessage::Assistant(assistant)),
+                    }))
+                })
+            },
+        )
+        .expect("register message_end");
+    })
+    .await;
+    fixture.faux.set_responses(
+        [
+            ("same reply", Some("first")),
+            ("same reply", Some("second")),
+            ("done", None),
+        ]
+        .into_iter()
+        .map(|(text, response_id)| {
+            faux_assistant_message(
+                text,
+                FauxAssistantMessageOptions {
+                    response_id: response_id.map(str::to_owned),
+                    ..Default::default()
+                },
+            )
+            .into()
+        })
+        .collect(),
+    );
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&observed);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::Message(event) = event
+            && let AgentEvent::MessageEnd {
+                message: AgentMessage::Assistant(assistant),
+            } = &event.event
+        {
+            sink.lock().unwrap().push((
+                get_assistant_message_text(assistant),
+                assistant.response_id.clone(),
+                event.runtime_message_marker,
+            ));
+        }
+    }));
+
+    fixture.session.prompt("hi", Default::default()).await.expect("prompt");
+    fixture.session.continue_run().await.expect("continue");
+    fixture.session.dispose();
+
+    assert_eq!(
+        *observed.lock().unwrap(),
+        [
+            ("same reply".into(), None, None),
+            (
+                "same reply".into(),
+                None,
+                Some(RuntimeMessageMarker::DuplicateTurnAssistant)
+            ),
+            ("done".into(), None, None),
+        ],
+    );
 }

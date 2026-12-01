@@ -2329,7 +2329,7 @@ impl AgentSession {
         let policy = lock(&self.inner.settings_manager).get_approval_policy();
         if policy == ApprovalPolicy::AutoApprove
             && let Some(result) = self
-                .review_auto_approved_tool_call(&event, &runner, approval_required)
+                .review_auto_approved_tool_call(&mut event, &runner, approval_required, &context.args)
                 .await
                 .map_err(handler_error_to_agent_error)?
         {
@@ -2351,24 +2351,21 @@ impl AgentSession {
 
     async fn review_auto_approved_tool_call(
         &self,
-        event: &ToolCallEvent,
+        event: &mut ToolCallEvent,
         runner: &ExtensionRunner,
         approval_required: bool,
-    ) -> Result<Option<crate::core::extensions::types::ToolCallEventResult>, crate::core::extensions::types::HandlerError>
-    {
+        args: &Arc<Mutex<JsValue>>,
+    ) -> Result<Option<ToolCallEventResult>, HandlerError> {
         if !approval_required || !runner.has_approval_reviewers() {
             return Ok(None);
         }
-        let mut reviewed = event.clone();
-        match runner.emit_approval_reviewers(&mut reviewed).await? {
-            Some(crate::core::extensions::types::ApprovalReviewerResult::Deny { reason }) => {
-                Ok(Some(crate::core::extensions::types::ToolCallEventResult {
-                    block: Some(true),
-                    input: None,
-                    reason: Some(reason),
-                    terminate: None,
-                }))
-            }
+        match review_and_apply_tool_input(event, runner, args).await? {
+            Some(ApprovalReviewerResult::Deny { reason }) => Ok(Some(ToolCallEventResult {
+                block: Some(true),
+                input: None,
+                reason: Some(reason),
+                terminate: None,
+            })),
             _ => Ok(None),
         }
     }
@@ -2401,11 +2398,14 @@ impl AgentSession {
         Some(Arc::new(move || {
             let session = session.clone();
             let runner = runner.clone();
-            let event = event.clone();
+            let mut event = event.clone();
             let args = Arc::clone(&args);
             let permission_prompt_tool = permission_prompt_tool.clone();
             Box::pin(async move {
-                if let Some(result) = session.review_registered_approval_reviewers(&event, &runner).await? {
+                if let Some(result) = session
+                    .review_registered_approval_reviewers(&mut event, &runner, &args)
+                    .await?
+                {
                     return Ok(Some(result));
                 }
                 let tool_inner = Arc::downgrade(&session.inner);
@@ -2445,17 +2445,16 @@ impl AgentSession {
                         rule_store: Some(Arc::clone(&session.inner.permission_rule_store)),
                     },
                 );
-                let mut reviewed = event.clone();
-                if let Some(result) = handler(&mut reviewed).await? {
-                    write_back_tool_input(&args, &reviewed.input);
+                if let Some(result) = handler(&mut event).await? {
+                    write_back_tool_input(&args, &event.input);
                     return Ok(Some(result));
                 }
-                write_back_tool_input(&args, &reviewed.input);
+                write_back_tool_input(&args, &event.input);
                 if !runner.has_handlers("tool_call") {
                     return Ok(None);
                 }
-                let result = runner.emit_tool_call(&mut reviewed).await;
-                write_back_tool_input(&args, &reviewed.input);
+                let result = runner.emit_tool_call(&mut event).await;
+                write_back_tool_input(&args, &event.input);
                 result
             })
         }))
@@ -2463,47 +2462,40 @@ impl AgentSession {
 
     async fn review_registered_approval_reviewers(
         &self,
-        event: &ToolCallEvent,
+        event: &mut ToolCallEvent,
         runner: &ExtensionRunner,
-    ) -> Result<Option<crate::core::extensions::types::ToolCallEventResult>, crate::core::extensions::types::HandlerError>
-    {
+        args: &Arc<Mutex<JsValue>>,
+    ) -> Result<Option<ToolCallEventResult>, HandlerError> {
         if !runner.has_approval_reviewers() {
             return Ok(None);
         }
-        let mut reviewed = event.clone();
-        let Some(result) = runner.emit_approval_reviewers(&mut reviewed).await? else {
+        let Some(result) = review_and_apply_tool_input(event, runner, args).await? else {
             return Ok(None);
         };
         match result {
-            crate::core::extensions::types::ApprovalReviewerResult::Allow { .. } => {
-                Ok(Some(crate::core::extensions::types::ToolCallEventResult {
-                    block: Some(false),
-                    input: None,
-                    reason: None,
-                    terminate: None,
-                }))
-            }
-            crate::core::extensions::types::ApprovalReviewerResult::Deny { reason } => {
-                Ok(Some(crate::core::extensions::types::ToolCallEventResult {
-                    block: Some(true),
-                    input: None,
-                    reason: Some(reason),
-                    terminate: None,
-                }))
-            }
-            crate::core::extensions::types::ApprovalReviewerResult::Ask { reason } => {
+            ApprovalReviewerResult::Allow { .. } => Ok(Some(ToolCallEventResult {
+                block: Some(false),
+                input: None,
+                reason: None,
+                terminate: None,
+            })),
+            ApprovalReviewerResult::Deny { reason } => Ok(Some(ToolCallEventResult {
+                block: Some(true),
+                input: None,
+                reason: Some(reason),
+                terminate: None,
+            })),
+            ApprovalReviewerResult::Ask { reason } => {
                 let human = self.create_tool_approval_human_reviewer(event, runner, reason.clone(), false);
                 match human {
                     // Frozen `(await humanReviewer()) ?? { block: false }`: an approval ends the review.
-                    Some(human) => Ok(Some((human)().await?.unwrap_or_else(|| {
-                        crate::core::extensions::types::ToolCallEventResult {
-                            block: Some(false),
-                            input: None,
-                            reason: None,
-                            terminate: None,
-                        }
+                    Some(human) => Ok(Some((human)().await?.unwrap_or_else(|| ToolCallEventResult {
+                        block: Some(false),
+                        input: None,
+                        reason: None,
+                        terminate: None,
                     }))),
-                    None => Ok(Some(crate::core::extensions::types::ToolCallEventResult {
+                    None => Ok(Some(ToolCallEventResult {
                         block: Some(true),
                         input: None,
                         reason: Some(reason.unwrap_or_else(|| "Approval required".into())),
@@ -3861,8 +3853,8 @@ impl AgentSession {
         let replacement = self.emit_extension_event(&event, session_continuation).await;
         if let (Some(replacement), AgentEvent::MessageEnd { message }) = (replacement, &mut event) {
             self.inner.agent.replace_current_message_end(&replacement)?;
+            // The source replaces the message in place, so its marker stays attached.
             *message = replacement;
-            runtime_message_marker = None;
         }
         if let AgentEvent::MessageStart { message } = &event
             && is_duplicate_turn_guard_message(message)
@@ -6326,6 +6318,18 @@ fn duplicate_fingerprint(message: &AssistantMessage) -> String {
     pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json!({"text":text,"stopReason":message.stop_reason}))
 }
 
+async fn review_and_apply_tool_input(
+    event: &mut ToolCallEvent,
+    runner: &ExtensionRunner,
+    args: &Arc<Mutex<JsValue>>,
+) -> Result<Option<ApprovalReviewerResult>, HandlerError> {
+    let result = runner.emit_approval_reviewers(event).await?;
+    if let Some(ApprovalReviewerResult::Allow { updated_input: Some(_) }) = &result {
+        write_back_tool_input(args, &event.input);
+    }
+    Ok(result)
+}
+
 fn write_back_tool_input(args: &Arc<Mutex<JsValue>>, input: &JsObject) {
     *args.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = JsValue::Object(input.clone());
 }
@@ -8421,7 +8425,6 @@ use crate::core::extensions::runner::{
     BeforeAgentStartCombinedResult, EmitResult, ErrorSubscription, ExtensionErrorListener, ExtensionRunner,
     emit_session_shutdown_event,
 };
-use crate::core::extensions::types::ToolCallEvent;
 use crate::core::extensions::types::{
     AgentEndEvent as ExtensionAgentEndEvent, AgentStartEvent, CompactionEvent, CompactionReason, ExtensionActions,
     ExtensionCommandContext, ExtensionCommandContextActions, ExtensionContextActions, ExtensionEvent, ExtensionMode,
@@ -8432,6 +8435,7 @@ use crate::core::extensions::types::{
     ToolExecutionStartEvent, ToolExecutionUpdateEvent, ToolInfo as ExtensionToolInfo, TurnEndEvent, TurnStartEvent,
     UserMessageContent, UserMessageDelivery,
 };
+use crate::core::extensions::types::{ApprovalReviewerResult, ToolCallEvent, ToolCallEventResult};
 use crate::core::extensions::wrapper::{wrap_definition_tool, wrap_registered_tool};
 use crate::core::footer_data_provider::FooterDataProvider;
 use crate::core::slash_commands::SlashCommandInfo;

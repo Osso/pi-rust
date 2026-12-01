@@ -9,6 +9,10 @@
 
 **VERIFIED (reverted Rust source):** both tests fail on the original behavior. The protected write creates the file and the hooks report `Custom("write")`; the override reaches the session event and transcript but later Agent events and live state report `0.0`.
 
+## Duplicate reply replacement (`0da55c1d3`, w84)
+
+At `agent-session.ts:1221–1238,1646–1659,1706–1714`, TS marks the duplicate before `message_end` hooks and replaces the message in place. `AgentSession::handle_agent_event` retains the pre-hook marker when publishing the replacement. The interactive view discards the duplicate using this marker (`interactive_mode.rs::handle_message_end_display`). `extension_events::duplicate_message_end_replacement_keeps_suppression_marker` removes the response IDs from two identical replies and checks that the published replacement for only the second reply carries `DuplicateTurnAssistant`. RED: the replaced reply had no marker; GREEN: it has the marker.
+
 ## Re-pin 293fea626: remote calls and delegation (`0cc3331b7`, `7684706ef`)
 
 `AgentSession::call_active_tool` is public for RPC `call_tool`; its prefix and hook guard match [the tool-call delta](agent-session-tool-call.md). `rebuild_system_prompt` sets the child role from either a runtime agent ID or a required agent ID, preserving explore-only delegation guidance ([system prompt](coding-agent-system-prompt.md)).
