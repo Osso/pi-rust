@@ -28,6 +28,10 @@ Custom answers, submit actions, input events and every rendered row are `JsStrin
 
 Source `app.questions.next` defaults right/tab; previous left/shift-tab. Free text retains left/right editor navigation. Multiple questions or multi-select require a Submit tab; multi-select may submit an empty answer.
 
+## 0da55c1d3 external settlement
+
+VERIFIED: `supervisor_answer_closes_visible_and_covered_questions_before_render` sends a persisted Supervisor reply while the real TUI panel is mounted. The baseline panics during editor restoration (`RefCell already borrowed`). The fix closes the dialog by token on the UI request queue, without a render callback. The test also verifies that a covering input dialog keeps focus, accepts its answer, and leaves the editor and draft restored.
+
 ## Frozen discrepancy preserved
 
 A free-text question named `__proto__` can be completed in panel state but produces no own answer property when the frozen plain-object result receives the string assignment. The retained real-panel differential asserts the resulting `{}`. This records the existing source behavior, not a native semantic correction. Selected options serialize in source option order, not toggle order.

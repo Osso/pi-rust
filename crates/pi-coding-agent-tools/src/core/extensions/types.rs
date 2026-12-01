@@ -540,6 +540,8 @@ pub struct ExtensionUiCustomOptions {
     pub overlay: Option<bool>,
     pub overlay_options: Option<Arc<dyn Fn() -> ExtensionUiOverlayOptions + Send + Sync>>,
     pub on_handle: Option<ExtensionUiOnHandle>,
+    /// Close an inline custom dialog on the UI owner without a local result.
+    pub inline_dismissal: Option<AbortSignal>,
 }
 
 /// `onHandle` callback receiving the overlay handle.

@@ -722,10 +722,9 @@ async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
     );
     let response = json!({"kind":"answer","answers":{"Question?":{"answer":"blue","reason":"evidence"}}});
     answer_supervisor_question(&db, &request, &response);
-    tokio::time::timeout(std::time::Duration::from_secs(5), ui.render_requested.notified())
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.dismissed.notified())
         .await
-        .expect("Supervisor reply requested a UI render");
-    ui.settle();
+        .expect("Supervisor reply dismissed the panel");
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
         .await
@@ -905,10 +904,9 @@ async fn blocking_abort_withdraws_the_supervisor_request() {
         .expect("local panel opened");
     let request = wait_for_question_request(&db).await;
     controller.abort(None);
-    tokio::time::timeout(std::time::Duration::from_secs(5), ui.render_requested.notified())
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.dismissed.notified())
         .await
-        .expect("abort requested a UI render");
-    ui.settle();
+        .expect("abort dismissed the panel");
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
         .await
@@ -967,10 +965,9 @@ async fn nonblocking_supervisor_answer_uses_inbox_title_and_is_not_cancelled_by_
     assert_eq!(request.payload["blocking"], json!(false));
     let response = json!({"kind":"answer","answers":{"Question?":{"answer":"blue","reason":"evidence"}}});
     answer_supervisor_question(&db, &request, &response);
-    tokio::time::timeout(std::time::Duration::from_secs(5), ui.render_requested.notified())
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.dismissed.notified())
         .await
-        .expect("Supervisor reply requested a UI render");
-    ui.settle();
+        .expect("Supervisor reply dismissed the panel");
 
     let message = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
@@ -1082,7 +1079,7 @@ async fn failed_panel_does_not_strand_later_requests() {
 struct PendingUi {
     panels: Mutex<Vec<tokio::sync::oneshot::Sender<Value>>>,
     entered: tokio::sync::Notify,
-    render_requested: tokio::sync::Notify,
+    dismissed: tokio::sync::Notify,
     notifications: Mutex<Vec<JsString>>,
     notification_received: tokio::sync::Notify,
 }
@@ -1095,10 +1092,6 @@ impl PendingUi {
     }
 }
 impl ExtensionUiContext for PendingUi {
-    fn request_render(&self) {
-        self.render_requested.notify_one();
-    }
-
     fn notify(
         &self,
         message: &JsString,
@@ -1112,13 +1105,23 @@ impl ExtensionUiContext for PendingUi {
     fn custom<'a>(
         &'a self,
         _: ExtensionUiCustomFactory,
-        _: Option<ExtensionUiCustomOptions>,
+        options: Option<ExtensionUiCustomOptions>,
     ) -> BoxFuture<'a, Result<Option<Value>, pi_js_compat::callback_error::CallbackError>> {
         Box::pin(async move {
+            let dismissal = options
+                .and_then(|options| options.inline_dismissal)
+                .expect("question dismissal signal");
             let (sender, receiver) = tokio::sync::oneshot::channel();
             self.panels.lock().unwrap().push(sender);
             self.entered.notify_one();
-            Ok(Some(receiver.await.unwrap()))
+            tokio::select! {
+                result = receiver => Ok(Some(result.unwrap())),
+                _ = dismissal.wait() => {
+                    self.panels.lock().unwrap().clear();
+                    self.dismissed.notify_one();
+                    Ok(None)
+                }
+            }
         })
     }
 }

@@ -13156,7 +13156,7 @@ impl InteractiveMode {
                 let _ = respond.send(Ok(value));
             }
         }));
-        let pending = match factory(context, done) {
+        let pending = match factory(context, done.clone()) {
             Ok(pending) => pending,
             Err(error) => {
                 // A synchronous TS factory throw rejects before the chained
@@ -13175,7 +13175,7 @@ impl InteractiveMode {
             match result {
                 Ok(inner) => {
                     with_mode(mode, |mode| {
-                        mode.mount_extension_custom(inner.into(), options, dialog_token, overlay_handle_slot)
+                        mode.mount_extension_custom(inner.into(), options, dialog_token, overlay_handle_slot, done)
                     });
                 }
                 Err(error) => {
@@ -13202,6 +13202,7 @@ impl InteractiveMode {
         options: Option<ExtensionUiCustomOptions>,
         dialog_token: Arc<()>,
         overlay_handle_slot: Rc<RefCell<Option<OverlayHandle>>>,
+        done: ExtensionUiDone,
     ) {
         let overlay = options.as_ref().and_then(|options| options.overlay).unwrap_or(false);
         let overlay_options = if overlay {
@@ -13241,12 +13242,17 @@ impl InteractiveMode {
                 on_handle(handle);
             }
         } else {
-            let dispose_component = Rc::clone(&inner);
+            let signal = options.as_ref().and_then(|options| options.inline_dismissal.as_ref());
+            let dismiss: Rc<dyn Fn()> = Rc::new(move || done.call(None));
+            let Ok(abort) = self.subscribe_extension_dialog_abort(signal, &dialog_token, &dismiss) else {
+                dismiss();
+                return;
+            };
             self.open_extension_editor_dialog(ExtensionEditorDialog {
                 token: dialog_token,
                 component: component_ref,
-                dispose: Rc::new(move || dispose_component.dispose()),
-                abort: None,
+                dispose: Rc::new(move || inner.dispose()),
+                abort,
             });
         }
     }
@@ -19125,6 +19131,90 @@ mod ui_tests {
             .await;
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn supervisor_answer_closes_visible_and_covered_questions_before_render() {
+        use crate::core::extensions::types::ContextTool;
+        use crate::core::session_control_db::{
+            SupervisorReplyRoute, claim_next_supervisor_request, complete_supervisor_request,
+        };
+        use crate::core::tools::ask_questions::AskQuestionsTool;
+        use pi_coding_agent_core::supervisor::mail::send_supervisor_reply;
+        use pi_js_compat::js_json as json;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let settings = SettingsManager::in_memory(
+                    json!({"supervisor":{"sessionId":"test-supervisor"}}).into_object().unwrap(),
+                    SettingsManagerCreateOptions::default(),
+                );
+                let (mode, terminal, _faux, _temp) =
+                    build_mode_with_settings(StaticResourceLoader::new(), None, settings).await;
+                let mut events = start(&mode).await;
+                let editor = mode.ui.get_focused_component().unwrap();
+                mode.editor().borrow_mut().set_text(&"original draft".into()).unwrap();
+                let context = mode.session().extension_runner().create_context();
+                let db = context.control_db_path().unwrap().unwrap();
+                let ui = context.ui().unwrap();
+                let claim = JsString::from("test-supervisor-worker");
+
+                for (request_id, prompt, covered) in [
+                    ("visible", "Which color?", false),
+                    ("covered", "Which shade?", true),
+                ] {
+                    terminal.borrow_mut().writes.clear();
+                    let running = tokio::spawn(AskQuestionsTool::new().execute(
+                        request_id.into(),
+                        json!({"blocking":true,"questions":[{"question":prompt,"options":[{"label":"Blue"},{"label":"Red"}]}]}),
+                        None,
+                        None,
+                        Some(context.clone()),
+                        None,
+                    ));
+                    pump(&mode, &mut events, &terminal, |output| output.contains(prompt)).await;
+                    let request = claim_next_supervisor_request(&db, &claim).unwrap().unwrap();
+                    let route: SupervisorReplyRoute = json::from_value(request.reply_to.as_ref().unwrap()).unwrap();
+                    assert_eq!(route.request_id, request_id);
+
+                    let cover = covered.then(|| ui.input(&"Unrelated input".into(), None, None));
+                    mode.handle_ui_requests().await;
+                    let top = mode.ui.get_focused_component().unwrap();
+                    mode.ui.render_now().unwrap();
+                    if covered {
+                        assert!(terminal.borrow().output().contains("Unrelated input"));
+                    }
+
+                    let response = json!({"kind":"answer","answers":{(prompt):{"answer":"Blue","reason":"evidence"}}});
+                    complete_supervisor_request(&db, request.id, &claim, &response).unwrap();
+                    let reply = json!({"requestKind":"question","response":response}).into_object().unwrap();
+                    send_supervisor_reply(&db, &"test-supervisor".into(), &route, &reply).unwrap();
+                    let result = tokio::time::timeout(Duration::from_secs(5), running)
+                        .await
+                        .expect("Supervisor answer settled")
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(
+                        result.details.unwrap()["answers"],
+                        json!({(prompt):"Blue (Supervisor: evidence)"})
+                    );
+
+                    mode.handle_ui_requests().await;
+                    mode.ui.render_now().unwrap();
+                    if let Some(cover) = cover {
+                        assert!(Rc::ptr_eq(&top, &mode.ui.get_focused_component().unwrap()));
+                        terminal.borrow_mut().send_input("unrelated answer");
+                        terminal.borrow_mut().send_input("\r");
+                        mode.ui.process_events();
+                        assert_eq!(cover.await.unwrap(), Some("unrelated answer".into()));
+                        mode.ui.render_now().unwrap();
+                    }
+                    assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+                    assert_eq!(mode.editor().borrow().get_text().unwrap(), "original draft");
+                }
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
     fn signal_dialog_options(controller: &pi_js_compat::abort::AbortController) -> ExtensionUiDialogOptions {
         ExtensionUiDialogOptions {
             signal: Some(controller.signal()),
@@ -24700,6 +24790,7 @@ mod ui_tests {
                             overlay: Some(overlay),
                             overlay_options: Some(Arc::new(|| panic!("failed factory must not resolve options"))),
                             on_handle: Some(Arc::new(|_| panic!("failed factory must not mount"))),
+                            ..Default::default()
                         }),
                     );
                     mode.handle_ui_requests().await;

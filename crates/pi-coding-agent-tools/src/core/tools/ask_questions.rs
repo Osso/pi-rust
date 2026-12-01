@@ -7,8 +7,9 @@ use crate::core::desktop_notification::{
 };
 use crate::core::extensions::types::ContextTool;
 use crate::core::extensions::types::{
-    ExtensionContext, ExtensionMode, ExtensionUiContext, ExtensionUiDialogOptions, ExtensionUiQuestion,
-    ExtensionUiQuestionOption, HandlerError, NotifyType, ToolDefinition, ToolRenderContext, ToolRenderResultOptions,
+    ExtensionContext, ExtensionMode, ExtensionUiContext, ExtensionUiCustomOptions, ExtensionUiDialogOptions,
+    ExtensionUiQuestion, ExtensionUiQuestionOption, HandlerError, NotifyType, ToolDefinition, ToolRenderContext,
+    ToolRenderResultOptions,
 };
 use crate::core::readonly_session_manager::ReadonlySessionManager;
 use crate::core::session_control_db::{
@@ -221,15 +222,10 @@ pub(super) struct PanelResult {
 }
 
 #[derive(Default)]
-struct RpcQuestionDialogState {
-    controller: Option<AbortController>,
-}
-
-#[derive(Default)]
 pub(super) struct QuestionRace {
     result: OnceLock<PanelResult>,
     settlement_waiters: Mutex<Vec<oneshot::Sender<PanelResult>>>,
-    rpc_dialog: Mutex<RpcQuestionDialogState>,
+    dismissal: AbortController,
 }
 
 impl QuestionRace {
@@ -237,13 +233,7 @@ impl QuestionRace {
         if self.result.set(result.clone()).is_err() {
             return false;
         }
-        let dialog_controller = {
-            let mut dialog = self.rpc_dialog.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            dialog.controller.take()
-        };
-        if let Some(controller) = dialog_controller {
-            controller.abort(None);
-        }
+        self.dismissal.abort(None);
         let waiters = std::mem::take(&mut *self.settlement_waiters.lock().expect("question settlement waiters"));
         for waiter in waiters {
             let _ = waiter.send(result.clone());
@@ -253,21 +243,6 @@ impl QuestionRace {
 
     pub(super) fn current(&self) -> Option<PanelResult> {
         self.result.get().cloned()
-    }
-
-    fn set_rpc_dialog_controller(&self, controller: AbortController) {
-        let abort_now = {
-            let mut dialog = self.rpc_dialog.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if self.current().is_some() {
-                true
-            } else {
-                dialog.controller = Some(controller.clone());
-                false
-            }
-        };
-        if abort_now {
-            controller.abort(None);
-        }
     }
 
     fn subscribe_settlement(&self) -> oneshot::Receiver<PanelResult> {
@@ -461,9 +436,15 @@ impl QuestionJob {
                         ),
                     ))
                 }),
-                None,
+                Some(ExtensionUiCustomOptions {
+                    inline_dismissal: Some(self.race.dismissal.signal()),
+                    ..Default::default()
+                }),
             )
             .await?;
+        if let Some(result) = self.race.current() {
+            return Ok(result);
+        }
         pi_js_compat::js_json::from_value(&value.unwrap_or(Value::Null))
             .map_err(|error| CallbackError::new(error.to_string()))
     }
@@ -547,11 +528,7 @@ async fn finish_supervisor_question(
     }
 }
 
-fn subscribe_question_abort(
-    signal: Option<&AbortSignal>,
-    race: &Arc<QuestionRace>,
-    ui: &Arc<dyn ExtensionUiContext>,
-) -> Option<AbortSubscription> {
+fn subscribe_question_abort(signal: Option<&AbortSignal>, race: &Arc<QuestionRace>) -> Option<AbortSubscription> {
     let signal = signal?;
     let cancelled = PanelResult {
         answers: json!({}),
@@ -560,17 +537,12 @@ fn subscribe_question_abort(
     };
     let callback_cancelled = cancelled.clone();
     let callback_race = Arc::clone(race);
-    let callback_ui = Arc::clone(ui);
     match signal.subscribe(move |_| {
-        if callback_race.settle(callback_cancelled.clone()) {
-            callback_ui.request_render();
-        }
+        callback_race.settle(callback_cancelled.clone());
     }) {
         Ok(subscription) => Some(subscription),
         Err(_) => {
-            if race.settle(cancelled) {
-                ui.request_render();
-            }
+            race.settle(cancelled);
             None
         }
     }
@@ -593,7 +565,7 @@ pub async fn ask_questions_in_ui(
         .session_manager()
         .map_err(|error| CallbackError::new(error.message));
     let race = Arc::new(QuestionRace::default());
-    let abort_subscription = subscribe_question_abort(signal.as_ref(), &race, &ui);
+    let abort_subscription = subscribe_question_abort(signal.as_ref(), &race);
     let (queue, pending) = queue_questions(
         ui,
         notification_session_manager,
@@ -843,16 +815,13 @@ fn execute_questions(
             Some(capture_inbox(&context).map_err(|error| CallbackError::new(error.message))?)
         };
         let race = Arc::new(QuestionRace::default());
-        let abort_subscription =
-            subscribe_question_abort(if parsed.blocking { signal.as_ref() } else { None }, &race, &ui);
+        let abort_subscription = subscribe_question_abort(if parsed.blocking { signal.as_ref() } else { None }, &race);
         let request: JsString = tool_call_id.clone().into();
         let mut dialog_options = if mode == ExtensionMode::Tui {
             None
         } else {
-            let controller = AbortController::new();
-            race.set_rpc_dialog_controller(controller.clone());
             Some(ExtensionUiDialogOptions {
-                signal: Some(controller.signal()),
+                signal: Some(race.dismissal.signal()),
                 blocking: Some(parsed.blocking),
                 tool_call_id: Some(request.clone()),
                 ..ExtensionUiDialogOptions::default()
