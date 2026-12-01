@@ -21,7 +21,6 @@ const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const MAX_IDENTIFIER_LENGTH: usize = 128;
 
 type WarningSink = Arc<dyn Fn(&str) + Send + Sync>;
-type SessionRetryNotifier = Arc<dyn Fn(ProviderRetryEvent) + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) struct ProviderDiagnosticRequest {
@@ -165,16 +164,13 @@ pub(crate) fn wrap_on_retry(
     logger: Arc<ProviderDiagnosticsLogger>,
     context: ProviderDiagnosticContext,
     callback: Option<OnRetry>,
-    session_notifier: SessionRetryNotifier,
 ) -> OnRetry {
     Arc::new(move |event, model| {
         logger.append_retry(&event, model, &context);
-        let callback_result = match &callback {
-            Some(callback) => callback(event.clone(), model),
+        match &callback {
+            Some(callback) => callback(event, model),
             None => Ok(()),
-        };
-        session_notifier(event);
-        callback_result
+        }
     })
 }
 
@@ -805,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn retry_callback_runs_once_and_session_notifier_runs_after_a_callback_error() {
+    fn retry_callback_runs_once_after_logging_and_preserves_its_error() {
         let directory = tempfile::tempdir().expect("temporary agent directory should exist");
         let agent_dir = JsString::from(directory.path().to_str().expect("temporary path must be UTF-8"));
         let logger = Arc::new(ProviderDiagnosticsLogger::new(&agent_dir, |_| {}));
@@ -813,8 +809,6 @@ mod tests {
         let file = logger.file.clone();
         let callback_count = Arc::new(AtomicUsize::new(0));
         let callback_count_for_hook = Arc::clone(&callback_count);
-        let order = Arc::new(Mutex::new(Vec::new()));
-        let order_for_hook = Arc::clone(&order);
         let callback: OnRetry = Arc::new(move |event, callback_model| {
             callback_count_for_hook.fetch_add(1, Ordering::SeqCst);
             assert_eq!(callback_model.id, "callback-model");
@@ -823,33 +817,14 @@ mod tests {
                     .unwrap()
                     .contains("\"model\":\"callback-model\"")
             );
-            order_for_hook
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push("caller");
             assert_eq!(event.attempt, 3.0);
             Err(CallbackError::new("caller retry callback failed"))
         });
-        let notifier_count = Arc::new(AtomicUsize::new(0));
-        let notifier_count_for_hook = Arc::clone(&notifier_count);
-        let order_for_notifier = Arc::clone(&order);
-        let notifier = Arc::new(move |event: ProviderRetryEvent| {
-            notifier_count_for_hook.fetch_add(1, Ordering::SeqCst);
-            assert_eq!(event.attempt, 3.0);
-            order_for_notifier
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push("session");
-        });
-        let retry = wrap_on_retry(logger, context("session-42", 11), Some(callback), notifier);
+        let retry = wrap_on_retry(logger, context("session-42", 11), Some(callback));
 
-        assert!(retry(retry_event(), &model).is_err());
+        let error = retry(retry_event(), &model).expect_err("caller callback error");
+        assert_eq!(error.message(), "caller retry callback failed");
         assert_eq!(callback_count.load(Ordering::SeqCst), 1);
-        assert_eq!(notifier_count.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            *order.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
-            ["caller", "session"]
-        );
     }
 
     #[tokio::test]

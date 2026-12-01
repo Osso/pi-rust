@@ -31,8 +31,8 @@ Q18: convert-to-LLM callback propagates native AgentError from core conversion b
 - `SettingsManager::create` errors are returned (`?`) instead of panicking.
   Every reachable failure comes from the same path resolution that runs first,
   so the integration test exercises it through the `agentDir` error.
-- `streamFn` wires settings timeouts, provider retry, and the
-  provider-retry notifier; `convertToLlm` honors `images.blockImages`.
+- `streamFn` applies request timeouts and provider retry settings; `convertToLlm` honors
+  `images.blockImages`.
 - `websocketConnectTimeoutMs` follows `??`: an explicit request value wins,
   otherwise the setting is read and an invalid setting fails the stream with
   `Invalid websocketConnectTimeoutMs setting: <String(value)>` (frozen settings-manager.ts:204).
@@ -89,6 +89,20 @@ normalized native and pinned-SDK JSONL records through
 `oracle/sdk-provider-diagnostics-oracle.ts`. Both paths make two provider calls, emit
 `error → retry → error`, retain logical request `1` on the session retry, and preserve the final
 sensitive error while excluding it from diagnostics. See [provider diagnostics](provider-diagnostics.md).
+
+## Pin 0da55c1d3: provider retry notices for summary requests
+
+Frozen `sdk.ts:425–439, 496–498` logs provider retries before forwarding a request's `onRetry`,
+and attaches the session notifier to the Agent loop only. Compaction and checkpoint materialization
+(`compaction.ts:598–619, 687–709, 756–765, 1026–1031`) and branch summarization
+(`branch-summarization.ts:358–370`) call the stream directly without `onRetry`. Rust now uses the
+Agent's retry callback for session notices and still logs retries for direct requests.
+
+`sdk_provider_diagnostics_log_summary_retries_without_session_notices` checks the session events that
+feed chat and the diagnostic log after two prompts, failed manual compaction, and failed branch
+summarization. RED: notice counts `[2, 4, 1]`; expected `[2, 0, 0]`, with a retry record for each
+provider request. Logs: `/tmp/claude/compaction-retry-notice-red.log` and
+`/tmp/claude/compaction-retry-notice-green.log`.
 
 ## Re-pin e731bb033: configured pool retry-delay cap
 

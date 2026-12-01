@@ -874,6 +874,76 @@ async fn sdk_provider_diagnostics_record_provider_retry_without_its_reason() {
     assert_eq!(records[1]["logicalRequestNumber"], 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn sdk_provider_diagnostics_log_summary_retries_without_session_notices() {
+    use pi_coding_agent::core::agent_session::{AgentSessionEvent, NavigateTreeOptions};
+
+    let fixture = provider_diagnostics_fixture("openai-codex-responses", true, false, false).await;
+    let session = &fixture.session;
+    let settings = serde_json::from_value(json!({
+        "retry": {"enabled": false},
+        "compaction": {"keepRecentMessages": 1}
+    }))
+    .expect("test settings");
+    session.settings_manager().apply_overrides(&settings);
+
+    let notices = Arc::new(AtomicUsize::new(0));
+    let notices_for_listener = Arc::clone(&notices);
+    session.subscribe(Arc::new(move |event| {
+        if matches!(event, AgentSessionEvent::ProviderStreamRetry(_)) {
+            notices_for_listener.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    let take_notice_count = || notices.swap(0, Ordering::SeqCst);
+    for prompt in ["Identify the log files.", "List the errors found."] {
+        session.prompt(prompt, PromptOptions::default()).await.expect("prompt");
+    }
+    let prompt_notices = take_notice_count();
+    let first_message = session
+        .session_manager()
+        .get_branch(None)
+        .into_iter()
+        .find_map(|entry| entry.as_message().map(|message| message.id.clone()))
+        .expect("first prompt entry");
+
+    let provider_failure = JsString::from(format!(
+        "An error occurred. You can retry your request. {DIAGNOSTICS_SENSITIVE}"
+    ));
+    let compact_error = session.compact(None).await.expect_err("compaction provider error");
+    assert_eq!(
+        compact_error.message(),
+        &(JsString::from("Summarization failed: ") + &provider_failure)
+    );
+    let compaction_notices = take_notice_count();
+    let branch_error = session
+        .navigate_tree(
+            &first_message,
+            NavigateTreeOptions {
+                summarize: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("branch summary provider error");
+    assert_eq!(branch_error.message(), &provider_failure);
+    let branch_notices = take_notice_count();
+
+    let diagnostics = std::fs::read_to_string(&fixture.file).expect("diagnostics JSONL");
+    let retry_requests: Vec<_> = diagnostics
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("diagnostic record"))
+        .filter(|record| record["retryLayer"] == "provider")
+        .map(|record| record["logicalRequestNumber"].as_u64().expect("logical request number"))
+        .collect();
+    let request_count = fixture.calls.load(Ordering::SeqCst) as u64;
+    assert_eq!(retry_requests, (1..=request_count).collect::<Vec<_>>());
+    assert_eq!(
+        [prompt_notices, compaction_notices, branch_notices],
+        [2, 0, 0],
+        "retry notices from ordinary prompts, manual compaction, and branch summarization"
+    );
+}
+
 #[tokio::test]
 async fn sdk_provider_diagnostics_session_retry_matches_frozen_sdk() {
     let fixture = provider_diagnostics_fixture("openai-codex-responses", false, false, true).await;
