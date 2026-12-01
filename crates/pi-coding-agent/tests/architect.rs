@@ -370,6 +370,13 @@ fn project_spec_reads_only_markdown_inside_docs_specs() {
             .message,
         "Architect project spec path must reference a relative Markdown file inside docs/specs"
     );
+    std::fs::write(root.join("docs/specs/..notes.md"), "notes").unwrap();
+    assert_eq!(
+        futures_block(read_project_spec(&root_text, "..notes.md"))
+            .unwrap_err()
+            .message,
+        "Architect project spec path must reference a relative Markdown file inside docs/specs"
+    );
     assert_eq!(
         futures_block(read_project_spec(&root_text, "README.txt"))
             .unwrap_err()

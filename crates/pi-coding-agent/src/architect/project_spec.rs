@@ -9,6 +9,11 @@ use serde_json::json;
 
 use crate::core::extensions::types::{ExtensionApi, HandlerError, ToolDefinition};
 
+/// JS `relative(...).startsWith("..")`: a string prefix test, so `..notes.md` matches.
+fn starts_with_dot_dot(path: &Path) -> bool {
+    path.as_os_str().as_encoded_bytes().starts_with(b"..")
+}
+
 const SPEC_INDEX_PATH: [&str; 3] = ["docs", "specs", "README.md"];
 
 /// `readProjectSpec`: reads a Markdown spec under `<projectRoot>/docs/specs`.
@@ -16,7 +21,7 @@ pub async fn read_project_spec(project_cwd: &str, spec_path: &str) -> Result<Str
     let project_root = realpath(&find_project_root(project_cwd).await?).await?;
     let specs_root = realpath(&project_root.join(Path::new("docs").join("specs"))).await?;
     let specs_relative_path = relative_path(&project_root, &specs_root);
-    if specs_relative_path.starts_with("..") || specs_relative_path.is_absolute() {
+    if starts_with_dot_dot(&specs_relative_path) || specs_relative_path.is_absolute() {
         return Err(HandlerError::new(
             "Architect project specs directory must remain inside the project root",
         ));
@@ -24,7 +29,7 @@ pub async fn read_project_spec(project_cwd: &str, spec_path: &str) -> Result<Str
     let requested_path = resolve_path(&specs_root, spec_path);
     let lexical_relative_path = relative_path(&specs_root, &requested_path);
     if Path::new(spec_path).is_absolute()
-        || lexical_relative_path.starts_with("..")
+        || starts_with_dot_dot(&lexical_relative_path)
         || lexical_relative_path.is_absolute()
         || !requested_path.to_string_lossy().ends_with(".md")
     {
@@ -34,7 +39,7 @@ pub async fn read_project_spec(project_cwd: &str, spec_path: &str) -> Result<Str
     }
     let canonical_path = realpath(&requested_path).await?;
     let relative_path = relative_path(&specs_root, &canonical_path);
-    if relative_path.starts_with("..") || relative_path.is_absolute() {
+    if starts_with_dot_dot(&relative_path) || relative_path.is_absolute() {
         return Err(HandlerError::new(
             "Architect project spec path must remain inside docs/specs",
         ));
