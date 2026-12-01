@@ -139,39 +139,32 @@ pub(crate) async fn open_responses_stream<P: AsRef<str>>(
 ) -> Result<(JsValue, SdkResponse), ResponsesFailure> {
     let callback_failure =
         |error| ResponsesFailure::Message(format_callback_error(&error, Some(error_prefix().as_ref())));
-    if let Some(on_payload) = &request.on_payload
-        && let Some(replacement) = on_payload(params.clone(), model.clone())
+    if let Some(on_payload) = &request.on_payload {
+        let replacement = on_payload(params.clone(), model.clone())
             .await
-            .map_err(callback_failure)?
-    {
-        params = replacement;
+            .map_err(callback_failure)?;
+        params = replacement.unwrap_or(params);
     }
 
     let signal = request.signal.clone();
     let mut retry_count = 0;
-    let response = retry_provider_request(
-        || {
-            let client = client.for_retry(retry_count);
-            retry_count += 1;
-            let params = params.clone();
-            let signal = signal.clone();
-            async move { client.create_response_stream(params, signal).await }
-        },
-        ProviderRetryOptions::from_request(request),
-    )
-    .await
-    .map_err(|error| ResponsesFailure::Request(Box::new(error)))?;
+    let open_attempt = || {
+        let client = client.for_retry(retry_count);
+        retry_count += 1;
+        let params = params.clone();
+        let signal = signal.clone();
+        async move { client.create_response_stream(params, signal).await }
+    };
+    let response = retry_provider_request(open_attempt, ProviderRetryOptions::from_request(request))
+        .await
+        .map_err(|error| ResponsesFailure::Request(Box::new(error)))?;
 
     if let Some(on_response) = &request.on_response {
-        on_response(
-            ProviderResponse {
-                status: f64::from(response.status),
-                headers: headers_to_record(response.headers.clone()),
-            },
-            model.clone(),
-        )
-        .await
-        .map_err(callback_failure)?;
+        let metadata = ProviderResponse {
+            status: f64::from(response.status),
+            headers: headers_to_record(response.headers.clone()),
+        };
+        on_response(metadata, model.clone()).await.map_err(callback_failure)?;
     }
     Ok((params, response))
 }

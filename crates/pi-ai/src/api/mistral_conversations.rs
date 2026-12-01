@@ -24,7 +24,7 @@ use crate::api::transform_messages::transform_messages_with;
 use crate::http::with_response_header_timeout;
 use crate::models::{calculate_cost, clamp_thinking_level};
 use crate::request::{
-    Fetch, HttpRequest, HttpResponse, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
+    CallbackError, Fetch, HttpRequest, HttpResponse, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
 };
 use crate::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, CacheRetention, Context, ErrorReason, ImageContent,
