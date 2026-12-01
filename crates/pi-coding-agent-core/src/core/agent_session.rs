@@ -2296,7 +2296,7 @@ impl AgentSession {
         }
         let runner = self.runner();
         let mut event = ToolCallEvent {
-            tool_name: crate::core::extensions::types::ToolName::Custom(context.tool_call.name.clone()),
+            tool_name: crate::core::extensions::types::ToolName::parse(&context.tool_call.name),
             tool_call_id: context.tool_call.id.clone(),
             bypass_permissions: crate::core::permissions::presets::approval_preset_to_bypass_permissions(
                 lock(&self.inner.settings_manager).get_approval_preset(),
@@ -2680,7 +2680,7 @@ impl AgentSession {
         let runner = self.runner();
         let hook_result = if runner.has_handlers("tool_result") {
             let event = crate::core::extensions::types::ToolResultEvent {
-                tool_name: crate::core::extensions::types::ToolName::Custom(context.tool_call.name.clone()),
+                tool_name: crate::core::extensions::types::ToolName::parse(&context.tool_call.name),
                 tool_call_id: context.tool_call.id.clone(),
                 input: context.args.as_object().cloned().unwrap_or_default(),
                 content: context.result.content.clone(),
@@ -3858,8 +3858,9 @@ impl AgentSession {
             _ => None,
         };
         self.remove_started_message_from_queue(&event);
-        let replacement = self.emit_extension_event(&mut event, session_continuation).await;
+        let replacement = self.emit_extension_event(&event, session_continuation).await;
         if let (Some(replacement), AgentEvent::MessageEnd { message }) = (replacement, &mut event) {
+            self.inner.agent.replace_current_message_end(&replacement)?;
             *message = replacement;
             runtime_message_marker = None;
         }
@@ -8665,7 +8666,7 @@ impl AgentSession {
 
     async fn emit_extension_event(
         &self,
-        event: &mut AgentEvent,
+        event: &AgentEvent,
         session_continuation: Option<crate::core::extensions::types::AgentEndSessionContinuation>,
     ) -> Option<AgentMessage> {
         let runner = self.runner();

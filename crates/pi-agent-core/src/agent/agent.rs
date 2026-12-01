@@ -1,5 +1,6 @@
 //! Port of `packages/agent-core/src/agent.ts`.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -13,7 +14,8 @@ use pi_js_compat::js_json::JsString;
 use tokio::sync::Notify;
 
 use crate::agent::agent_loop::{
-    AgentEventSink, restored_pending_tool_message, run_agent_loop, run_agent_loop_continue,
+    FinalizingEventSink, emit_message_end, restored_pending_tool_message, run_agent_loop_continue_finalizing,
+    run_agent_loop_finalizing,
 };
 use crate::agent::steering_interruption::{has_tool_call, update_block_open};
 use crate::agent::stream_fn::default_stream_fn;
@@ -308,6 +310,11 @@ impl AgentStorage {
         self.message_tokens.push(token.clone());
         token
     }
+    fn replace_message(&mut self, identity: &AgentMessageIdentity, replacement: &AgentMessage) {
+        if let Some(index) = self.message_tokens.iter().rposition(|token| token == identity) {
+            self.state.messages[index] = replacement.clone();
+        }
+    }
     fn replace_messages(&mut self, messages: Vec<AgentMessage>) {
         self.message_tokens = messages.iter().map(|_| AgentMessageIdentity(Arc::new(()))).collect();
         self.state.messages = messages;
@@ -329,12 +336,13 @@ impl std::ops::DerefMut for AgentStorage {
     }
 }
 
-struct AgentEventIdentity {
+struct AgentEventScope {
     agent: Weak<AgentInner>,
     message: Option<AgentMessageIdentity>,
+    replacement: Cell<Option<AgentMessage>>,
 }
 tokio::task_local! {
-    static AGENT_EVENT_IDENTITY:AgentEventIdentity;
+    static AGENT_EVENT_SCOPE: AgentEventScope;
 }
 
 struct AgentInner {
@@ -724,7 +732,7 @@ impl Agent {
 
     /// Available only inside this Agent's awaited message-end listener dispatch.
     pub fn current_message_end_identity(&self) -> Result<AgentMessageIdentity, AgentError> {
-        let identity = AGENT_EVENT_IDENTITY.try_with(|scope| {
+        let identity = AGENT_EVENT_SCOPE.try_with(|scope| {
             if scope.agent.ptr_eq(&Arc::downgrade(&self.inner)) {
                 scope.message.clone()
             } else {
@@ -737,6 +745,15 @@ impl Agent {
                 "No message-end identity is active for this listener dispatch",
             )),
         }
+    }
+
+    /// Replaces the current message during its awaited message-end dispatch, keeping its identity.
+    /// If a listener already removed it from state, only the in-flight message changes.
+    pub fn replace_current_message_end(&self, replacement: &AgentMessage) -> Result<(), AgentError> {
+        let identity = self.current_message_end_identity()?;
+        self.state_lock().replace_message(&identity, replacement);
+        AGENT_EVENT_SCOPE.with(|scope| scope.replacement.set(Some(replacement.clone())));
+        Ok(())
     }
 
     pub fn is_streaming(&self) -> bool {
@@ -954,7 +971,7 @@ impl Agent {
         let config = self.create_loop_config(skip_initial_steering_poll);
         let context = self.create_context_snapshot();
         let signal = self.current_signal();
-        let result = run_agent_loop(
+        let result = run_agent_loop_finalizing(
             messages,
             context,
             config,
@@ -972,7 +989,7 @@ impl Agent {
             let config = self.create_loop_config(false);
             let context = self.create_context_snapshot();
             let signal = self.current_signal();
-            let result = run_agent_loop_continue(
+            let result = run_agent_loop_continue_finalizing(
                 context,
                 config,
                 self.event_sink(),
@@ -1041,20 +1058,16 @@ impl Agent {
             })
             .await?;
         }
-        for event in [
-            AgentEvent::MessageEnd {
-                message: failure.clone(),
-            },
-            AgentEvent::TurnEnd {
-                message: failure.clone(),
-                tool_results: Vec::new(),
-            },
-            AgentEvent::AgentEnd {
-                messages: vec![failure],
-            },
-        ] {
-            self.process_events(event).await?;
-        }
+        let failure = emit_message_end(&self.event_sink(), failure).await?;
+        self.process_events(AgentEvent::TurnEnd {
+            message: failure.clone(),
+            tool_results: Vec::new(),
+        })
+        .await?;
+        self.process_events(AgentEvent::AgentEnd {
+            messages: vec![failure],
+        })
+        .await?;
         Ok(())
     }
 
@@ -1223,7 +1236,7 @@ impl Agent {
         (get_steering_messages, get_follow_up_messages)
     }
 
-    fn event_sink(&self) -> AgentEventSink {
+    fn event_sink(&self) -> FinalizingEventSink {
         let agent = self.clone();
         Arc::new(move |event| {
             let agent = agent.clone();
@@ -1231,23 +1244,22 @@ impl Agent {
         })
     }
 
-    async fn process_events(&self, event: AgentEvent) -> Result<(), AgentError> {
+    async fn process_events(&self, event: AgentEvent) -> Result<Option<AgentMessage>, AgentError> {
         let request_end_is_aborted =
             matches!(&event, AgentEvent::ModelRequestEnd) && self.signal().is_some_and(|signal| signal.aborted());
         if request_end_is_aborted {
             let mut state = self.state_lock();
             if !state.response_ended {
                 state.pending_model_request_end = true;
-                return Ok(());
+                return Ok(None);
             }
         }
 
-        let flush_pending_request_end = matches!(
-            &event,
-            AgentEvent::MessageEnd { message }
-                if message.as_assistant().is_some_and(|assistant| assistant.stop_reason == StopReason::Aborted)
-        );
-        self.dispatch_event(event).await?;
+        let finalized = self.dispatch_event(event).await?;
+        let flush_pending_request_end = finalized
+            .as_ref()
+            .and_then(AgentMessage::as_assistant)
+            .is_some_and(|assistant| assistant.stop_reason == StopReason::Aborted);
         if flush_pending_request_end {
             let pending_request_end = {
                 let mut state = self.state_lock();
@@ -1257,61 +1269,73 @@ impl Agent {
                 self.dispatch_event(AgentEvent::ModelRequestEnd).await?;
             }
         }
-        Ok(())
+        Ok(finalized)
     }
 
-    async fn dispatch_event(&self, event: AgentEvent) -> Result<(), AgentError> {
-        let message_identity = {
-            let mut state = self.state_lock();
-            let mut message_identity = None;
-            match &event {
-                AgentEvent::ModelRequestStart => {
-                    state.is_model_request_active = true;
-                    state.response_ended = false;
-                }
-                AgentEvent::ModelRequestEnd => {
-                    state.is_model_request_active = false;
-                    state.block_open = false;
-                    state.interrupt_after_block = false;
-                }
-                AgentEvent::MessageStart { message } => state.streaming_message = Some(message.clone()),
-                AgentEvent::MessageUpdate {
-                    message,
-                    assistant_message_event,
-                } => {
-                    state.streaming_message = Some(message.clone());
-                    state.block_open = update_block_open(state.block_open, assistant_message_event);
-                }
-                AgentEvent::MessageEnd { message } => {
-                    state.streaming_message = None;
-                    message_identity = Some(state.append_message(message.clone()));
-                    if message.as_assistant().is_some() {
-                        state.response_ended = true;
-                    }
-                }
-                AgentEvent::ToolExecutionStart { tool_call_id, .. } => {
-                    state.pending_tool_calls.insert(tool_call_id.clone());
-                }
-                AgentEvent::ToolExecutionEnd { tool_call_id, .. } => {
-                    state.pending_tool_calls.shift_remove(tool_call_id);
-                }
-                AgentEvent::TurnStart => state.turn_open = true,
-                AgentEvent::TurnEnd { message, .. } => {
-                    state.turn_open = false;
-                    if let Some(assistant) = message.as_assistant()
-                        && let Some(error_message) = &assistant.error_message
-                        && !error_message.is_empty()
-                    {
-                        state.error_message = Some(error_message.clone());
-                    }
-                }
-                AgentEvent::AgentEnd { .. } => state.streaming_message = None,
-                _ => {}
-            }
-            message_identity
-        };
-
+    async fn dispatch_event(&self, event: AgentEvent) -> Result<Option<AgentMessage>, AgentError> {
+        let message = self.reduce_event(&event);
         let signal = self.signal().ok_or_else(AgentError::listener_outside_run)?;
+        let scope = AgentEventScope {
+            agent: Arc::downgrade(&self.inner),
+            message,
+            replacement: Cell::new(None),
+        };
+        Ok(AGENT_EVENT_SCOPE
+            .scope(scope, self.notify_listeners(event, signal))
+            .await)
+    }
+
+    fn reduce_event(&self, event: &AgentEvent) -> Option<AgentMessageIdentity> {
+        let mut state = self.state_lock();
+        let mut message_identity = None;
+        match event {
+            AgentEvent::ModelRequestStart => {
+                state.is_model_request_active = true;
+                state.response_ended = false;
+            }
+            AgentEvent::ModelRequestEnd => {
+                state.is_model_request_active = false;
+                state.block_open = false;
+                state.interrupt_after_block = false;
+            }
+            AgentEvent::MessageStart { message } => state.streaming_message = Some(message.clone()),
+            AgentEvent::MessageUpdate {
+                message,
+                assistant_message_event,
+            } => {
+                state.streaming_message = Some(message.clone());
+                state.block_open = update_block_open(state.block_open, assistant_message_event);
+            }
+            AgentEvent::MessageEnd { message } => {
+                state.streaming_message = None;
+                message_identity = Some(state.append_message(message.clone()));
+                if message.as_assistant().is_some() {
+                    state.response_ended = true;
+                }
+            }
+            AgentEvent::ToolExecutionStart { tool_call_id, .. } => {
+                state.pending_tool_calls.insert(tool_call_id.clone());
+            }
+            AgentEvent::ToolExecutionEnd { tool_call_id, .. } => {
+                state.pending_tool_calls.shift_remove(tool_call_id);
+            }
+            AgentEvent::TurnStart => state.turn_open = true,
+            AgentEvent::TurnEnd { message, .. } => {
+                state.turn_open = false;
+                if let Some(assistant) = message.as_assistant()
+                    && let Some(error_message) = &assistant.error_message
+                    && !error_message.is_empty()
+                {
+                    state.error_message = Some(error_message.clone());
+                }
+            }
+            AgentEvent::AgentEnd { .. } => state.streaming_message = None,
+            _ => {}
+        }
+        message_identity
+    }
+
+    async fn notify_listeners(&self, mut event: AgentEvent, signal: AbortSignal) -> Option<AgentMessage> {
         let mut last_id = 0;
         loop {
             let next = self
@@ -1326,20 +1350,21 @@ impl Agent {
                 break;
             };
             last_id = id;
-            let scope = AgentEventIdentity {
-                agent: Arc::downgrade(&self.inner),
-                message: message_identity.clone(),
-            };
-            if let Err(error) = AGENT_EVENT_IDENTITY
-                .scope(scope, async { listener(event.clone(), signal.clone()).await })
-                .await
-            {
+            if let Err(error) = listener(event.clone(), signal.clone()).await {
                 // Frozen `console.error(label, error)` inspects the Error as `Error: <message>`;
                 // the stack is omitted (approved deviation).
                 eprintln!("Agent event listener error ({}): Error: {error}", event.kind());
             }
+            if let AgentEvent::MessageEnd { message } = &mut event
+                && let Some(replacement) = AGENT_EVENT_SCOPE.with(|scope| scope.replacement.take())
+            {
+                *message = replacement;
+            }
         }
-        Ok(())
+        match event {
+            AgentEvent::MessageEnd { message } => Some(message),
+            _ => None,
+        }
     }
 
     fn state_lock(&self) -> MutexGuard<'_, AgentStorage> {

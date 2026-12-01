@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pi_ai::request::{CallbackError, SimpleStreamOptions};
+use pi_ai::request::{BoxFuture, CallbackError, SimpleStreamOptions};
 use pi_ai::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, Context, Message, StopReason, Tool, ToolCall,
     ToolResultMessage, UserMessage, UserRole,
@@ -25,8 +25,11 @@ use crate::agent::types::{
 };
 
 /// Event sink used by the low-level loop.
-pub type AgentEventSink =
-    Arc<dyn Fn(AgentEvent) -> pi_ai::request::BoxFuture<'static, Result<(), AgentError>> + Send + Sync>;
+pub type AgentEventSink = Arc<dyn Fn(AgentEvent) -> BoxFuture<'static, Result<(), AgentError>> + Send + Sync>;
+
+/// Like `AgentEventSink`, but returns the finalized message after `message_end` listeners.
+pub(super) type FinalizingEventSink =
+    Arc<dyn Fn(AgentEvent) -> BoxFuture<'static, Result<Option<AgentMessage>, AgentError>> + Send + Sync>;
 
 const END_TURN_CONTINUATION_INSTRUCTION: &str = "Your previous response was already delivered. Do not repeat it or infer a new user request. If the current request is fully handled, call `end_turn` with a concise reason; otherwise continue working on it.";
 
@@ -93,6 +96,13 @@ fn create_agent_stream() -> (
     )
 }
 
+fn observe_only(emit: AgentEventSink) -> FinalizingEventSink {
+    Arc::new(move |event| {
+        let notified = emit(event);
+        Box::pin(async move { notified.await.map(|()| None) })
+    })
+}
+
 /// Runs the loop for a new prompt batch and returns the messages produced.
 pub async fn run_agent_loop(
     prompts: Vec<AgentMessage>,
@@ -102,17 +112,21 @@ pub async fn run_agent_loop(
     signal: Option<AbortSignal>,
     stream_fn: Option<StreamFn>,
 ) -> Result<Vec<AgentMessage>, AgentError> {
-    let new_messages = prompts.clone();
-    let mut current_context = AgentContext {
-        system_prompt: context.system_prompt,
-        messages: context.messages,
-        tools: context.tools,
-    };
-    current_context.messages.extend(prompts.iter().cloned());
+    run_agent_loop_finalizing(prompts, context, config, observe_only(emit), signal, stream_fn).await
+}
 
+pub(super) async fn run_agent_loop_finalizing(
+    prompts: Vec<AgentMessage>,
+    mut context: AgentContext,
+    config: AgentLoopConfig,
+    emit: FinalizingEventSink,
+    signal: Option<AbortSignal>,
+    stream_fn: Option<StreamFn>,
+) -> Result<Vec<AgentMessage>, AgentError> {
+    let mut new_messages = Vec::with_capacity(prompts.len());
     emit_event(&emit, AgentEvent::AgentStart).await?;
     emit_event(&emit, AgentEvent::TurnStart).await?;
-    for prompt in &prompts {
+    for prompt in prompts {
         emit_event(
             &emit,
             AgentEvent::MessageStart {
@@ -120,17 +134,13 @@ pub async fn run_agent_loop(
             },
         )
         .await?;
-        emit_event(
-            &emit,
-            AgentEvent::MessageEnd {
-                message: prompt.clone(),
-            },
-        )
-        .await?;
+        let prompt = emit_message_end(&emit, prompt).await?;
+        context.messages.push(prompt.clone());
+        new_messages.push(prompt);
     }
 
     let stream_fn = resolve_stream_fn(stream_fn);
-    run_loop(current_context, new_messages, config, signal, &emit, stream_fn).await
+    run_loop(context, new_messages, config, signal, &emit, stream_fn).await
 }
 
 /// Continues from an existing context and returns only newly produced messages.
@@ -138,6 +148,16 @@ pub async fn run_agent_loop_continue(
     context: AgentContext,
     config: AgentLoopConfig,
     emit: AgentEventSink,
+    signal: Option<AbortSignal>,
+    stream_fn: Option<StreamFn>,
+) -> Result<Vec<AgentMessage>, AgentError> {
+    run_agent_loop_continue_finalizing(context, config, observe_only(emit), signal, stream_fn).await
+}
+
+pub(super) async fn run_agent_loop_continue_finalizing(
+    context: AgentContext,
+    config: AgentLoopConfig,
+    emit: FinalizingEventSink,
     signal: Option<AbortSignal>,
     stream_fn: Option<StreamFn>,
 ) -> Result<Vec<AgentMessage>, AgentError> {
@@ -187,7 +207,7 @@ async fn resume_pending_tool_batch(
     new_messages: &mut Vec<AgentMessage>,
     config: &mut AgentLoopConfig,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<ResumeOutcome, AgentError> {
     let Some(pending_tool_message) = restored_pending_tool_message(&current_context.messages) else {
         return Ok(ResumeOutcome::Continue);
@@ -298,7 +318,7 @@ async fn run_loop(
     new_messages: Vec<AgentMessage>,
     initial_config: AgentLoopConfig,
     signal: Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
     stream_fn: StreamFn,
 ) -> Result<Vec<AgentMessage>, AgentError> {
     let mut state = LoopState {
@@ -357,7 +377,10 @@ async fn run_loop(
     finish_agent(state.new_messages, emit).await
 }
 
-async fn finish_agent(messages: Vec<AgentMessage>, emit: &AgentEventSink) -> Result<Vec<AgentMessage>, AgentError> {
+async fn finish_agent(
+    messages: Vec<AgentMessage>,
+    emit: &FinalizingEventSink,
+) -> Result<Vec<AgentMessage>, AgentError> {
     emit_event(
         emit,
         AgentEvent::AgentEnd {
@@ -368,7 +391,7 @@ async fn finish_agent(messages: Vec<AgentMessage>, emit: &AgentEventSink) -> Res
     Ok(messages)
 }
 
-async fn start_turn(state: &mut LoopState, emit: &AgentEventSink) -> Result<(), AgentError> {
+async fn start_turn(state: &mut LoopState, emit: &FinalizingEventSink) -> Result<(), AgentError> {
     if state.first_turn {
         state.first_turn = false;
         return Ok(());
@@ -379,7 +402,7 @@ async fn start_turn(state: &mut LoopState, emit: &AgentEventSink) -> Result<(), 
 async fn inject_pending_messages(
     state: &mut LoopState,
     pending_messages: &mut Vec<AgentMessage>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<(), AgentError> {
     if !pending_messages.is_empty() {
         state.continuation_instruction_pending = false;
@@ -392,13 +415,7 @@ async fn inject_pending_messages(
             },
         )
         .await?;
-        emit_event(
-            emit,
-            AgentEvent::MessageEnd {
-                message: message.clone(),
-            },
-        )
-        .await?;
+        let message = emit_message_end(emit, message).await?;
         state.current_context.messages.push(message.clone());
         state.new_messages.push(message);
     }
@@ -408,7 +425,7 @@ async fn inject_pending_messages(
 async fn request_assistant_message(
     state: &mut LoopState,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
     stream_fn: &StreamFn,
 ) -> Result<AssistantMessage, AgentError> {
     let runtime_continuation_message = state.continuation_instruction_pending.then(|| UserMessage {
@@ -439,7 +456,7 @@ async fn run_turn_tools(
     message: &AssistantMessage,
     config: &AgentLoopConfig,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<TurnToolOutcome, AgentError> {
     if tool_calls_of(message).is_empty() {
         let has_end_turn = has_end_turn_tool(context);
@@ -470,7 +487,7 @@ async fn finish_turn(
     message: &AssistantMessage,
     tool_results: &[ToolResultMessage],
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<Option<Vec<AgentMessage>>, AgentError> {
     emit_event(
         emit,
@@ -571,7 +588,7 @@ async fn stream_assistant_response(
     context: &mut AgentContext,
     config: &AgentLoopConfig,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
     stream_fn: &StreamFn,
     runtime_continuation_message: Option<UserMessage>,
 ) -> Result<AssistantMessage, AgentError> {
@@ -668,7 +685,7 @@ struct StreamedAssistant {
 async fn handle_stream_start(
     context: &mut AgentContext,
     partial: &AssistantMessage,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<(), AgentError> {
     context.messages.push(partial.clone().into());
     emit_event(
@@ -684,7 +701,7 @@ async fn handle_stream_update(
     context: &mut AgentContext,
     partial: &AssistantMessage,
     event: &AssistantMessageEvent,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<(), AgentError> {
     if let Some(last) = context.messages.last_mut() {
         *last = partial.clone().into();
@@ -720,7 +737,7 @@ async fn consume_assistant_stream(
     signal: &Option<AbortSignal>,
     request_controller: &AbortController,
     should_interrupt_after_block: &Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
     should_close: &mut bool,
 ) -> Result<StreamedAssistant, AgentError> {
     let mut partial_message: Option<AssistantMessage> = None;
@@ -795,33 +812,35 @@ async fn consume_assistant_stream(
 async fn finish_assistant_message(
     context: &mut AgentContext,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
     provider_message: AssistantMessage,
     added_partial: bool,
 ) -> Result<AssistantMessage, AgentError> {
-    let final_message = prepare_assistant_tool_executions(provider_message, context.tools.as_deref(), signal).await?;
-    if added_partial {
-        if let Some(last) = context.messages.last_mut() {
-            *last = final_message.clone().into();
-        }
-    } else {
-        context.messages.push(final_message.clone().into());
+    let message = prepare_assistant_tool_executions(provider_message, context.tools.as_deref(), signal).await?;
+    if !added_partial {
         emit_event(
             emit,
             AgentEvent::MessageStart {
-                message: final_message.clone().into(),
+                message: message.clone().into(),
             },
         )
         .await?;
     }
-    emit_event(
-        emit,
-        AgentEvent::MessageEnd {
-            message: final_message.clone().into(),
-        },
-    )
-    .await?;
-    Ok(final_message)
+    let finalized = emit_message_end(emit, message.into()).await?;
+    let AgentMessage::Assistant(assistant) = finalized else {
+        return Err(AgentError::new(
+            "message_end handlers must return a message with the same role",
+        ));
+    };
+    let message = AgentMessage::Assistant(assistant.clone());
+    if added_partial {
+        if let Some(last) = context.messages.last_mut() {
+            *last = message;
+        }
+    } else {
+        context.messages.push(message);
+    }
+    Ok(*assistant)
 }
 
 async fn prepare_assistant_tool_executions(
@@ -954,7 +973,7 @@ async fn execute_tool_calls(
     assistant_message: &AssistantMessage,
     config: &AgentLoopConfig,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let tool_calls = tool_calls_of(assistant_message);
     let has_sequential_tool_call = tool_calls.iter().any(|tool_call| {
@@ -975,7 +994,7 @@ async fn execute_tool_calls_sequential(
     tool_calls: &[ToolCall],
     config: &AgentLoopConfig,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let mut finalized_calls: Vec<FinalizedToolCallOutcome> = Vec::new();
     let mut messages: Vec<ToolResultMessage> = Vec::new();
@@ -1007,9 +1026,8 @@ async fn execute_tool_calls_sequential(
         let finalized = cap_finalized_tool_call_outcome(finalized);
         emit_tool_execution_end(&finalized, started_at, emit).await?;
         let tool_result_message = create_tool_result_message(&finalized);
-        emit_tool_result_message(&tool_result_message, emit).await?;
+        messages.push(emit_tool_result_message(tool_result_message, emit).await?);
         finalized_calls.push(finalized);
-        messages.push(tool_result_message);
     }
 
     Ok(ExecutedToolCallBatch {
@@ -1024,7 +1042,7 @@ async fn execute_tool_calls_parallel(
     tool_calls: &[ToolCall],
     config: &AgentLoopConfig,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let mut entries: Vec<FinalizedEntry> = Vec::new();
 
@@ -1036,8 +1054,7 @@ async fn execute_tool_calls_parallel(
     let mut messages: Vec<ToolResultMessage> = Vec::new();
     for finalized in &ordered_finalized_calls {
         let tool_result_message = create_tool_result_message(finalized);
-        emit_tool_result_message(&tool_result_message, emit).await?;
-        messages.push(tool_result_message);
+        messages.push(emit_tool_result_message(tool_result_message, emit).await?);
     }
 
     Ok(ExecutedToolCallBatch {
@@ -1052,7 +1069,7 @@ async fn build_parallel_entry(
     tool_call: &ToolCall,
     config: &AgentLoopConfig,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<FinalizedEntry, AgentError> {
     let preparation = prepare_tool_call(current_context, assistant_message, tool_call, config, signal).await;
     let started_at = now_ms_f64();
@@ -1265,7 +1282,7 @@ type UpdateTasks = Arc<Mutex<Vec<tokio::task::JoinHandle<Result<(), AgentError>>
 async fn execute_prepared_tool_call(
     prepared: PreparedToolCall,
     signal: &Option<AbortSignal>,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
     started_at: f64,
 ) -> Result<ExecutedToolCallOutcome, AgentError> {
     let accepting_updates = Arc::new(AtomicBool::new(true));
@@ -1280,7 +1297,7 @@ async fn execute_prepared_tool_call(
 
 fn tool_update_callback(
     prepared: &PreparedToolCall,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
     accepting_updates: &Arc<AtomicBool>,
     update_tasks: &UpdateTasks,
 ) -> AgentToolUpdateCallback {
@@ -1301,7 +1318,7 @@ fn tool_update_callback(
             partial_result: cap_tool_result(partial_result),
         };
         let emit = Arc::clone(&emit);
-        let task = tokio::spawn(async move { emit(event).await });
+        let task = tokio::spawn(async move { emit_event(&emit, event).await });
         update_tasks
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -1488,7 +1505,7 @@ async fn emit_tool_execution_start(
     tool_call: &ToolCall,
     preparation: &Preparation,
     started_at: f64,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<(), AgentError> {
     emit_event(
         emit,
@@ -1505,7 +1522,7 @@ async fn emit_tool_execution_start(
 async fn emit_tool_execution_end(
     finalized: &FinalizedToolCallOutcome,
     started_at: f64,
-    emit: &AgentEventSink,
+    emit: &FinalizingEventSink,
 ) -> Result<(), AgentError> {
     emit_event(
         emit,
@@ -1534,9 +1551,9 @@ fn create_tool_result_message(finalized: &FinalizedToolCallOutcome) -> ToolResul
 }
 
 async fn emit_tool_result_message(
-    tool_result_message: &ToolResultMessage,
-    emit: &AgentEventSink,
-) -> Result<(), AgentError> {
+    tool_result_message: ToolResultMessage,
+    emit: &FinalizingEventSink,
+) -> Result<ToolResultMessage, AgentError> {
     emit_event(
         emit,
         AgentEvent::MessageStart {
@@ -1544,17 +1561,29 @@ async fn emit_tool_result_message(
         },
     )
     .await?;
-    emit_event(
-        emit,
-        AgentEvent::MessageEnd {
-            message: tool_result_message.clone().into(),
-        },
-    )
-    .await
+    let finalized = emit_message_end(emit, tool_result_message.into()).await?;
+    let AgentMessage::ToolResult(result) = finalized else {
+        return Err(AgentError::new(
+            "message_end handlers must return a message with the same role",
+        ));
+    };
+    Ok(result)
 }
 
-async fn emit_event(emit: &AgentEventSink, event: AgentEvent) -> Result<(), AgentError> {
-    emit(event).await
+pub(super) async fn emit_message_end(
+    emit: &FinalizingEventSink,
+    message: AgentMessage,
+) -> Result<AgentMessage, AgentError> {
+    let finalized = emit(AgentEvent::MessageEnd {
+        message: message.clone(),
+    })
+    .await?;
+    Ok(finalized.unwrap_or(message))
+}
+
+async fn emit_event(emit: &FinalizingEventSink, event: AgentEvent) -> Result<(), AgentError> {
+    emit(event).await?;
+    Ok(())
 }
 
 fn is_aborted(signal: &Option<AbortSignal>) -> bool {

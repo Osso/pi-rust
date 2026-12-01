@@ -27,6 +27,10 @@ Frozen agent-loop.ts:488–494 does not stringify acquisition throws. Default Ag
 
 The removed process-global get/setDefaultStreamFn API has no frozen counterpart. Default streaming calls pi-ai/compat directly. Rust support types (PromptInput, ContinueOptions, AgentInitialState, listener/hook aliases) express TS overloads/inline structural types; they do not add old runtime behavior.
 
+## Message-end replacements (`0da55c1d3`)
+
+`agent.ts::dispatchEvent` stores the message before awaiting listeners. A session handler's explicit replacement updates the stored message by its existing identity, not the last array index. Later listeners and the loop receive the replacement even if an earlier listener removed the stored message. `emit_run_failure` also reuses its finalized message for the two ending events. The [cost override regression](agent-session.md#live-extension-event-payloads-0da55c1d3-w82) checks listener order and live state. No event or persistence schema changes.
+
 ## Frozen reference identity
 
 Contract: [spec](../../specs/agent-reference-identity.md). Frozen `agent.ts:82–103` copies top-level arrays without cloning their objects; processEvents581–583 stores event.message itself before awaited listener dispatch. Coding-agent `agent-session.ts:2810–2824` compares model/message references, not values.

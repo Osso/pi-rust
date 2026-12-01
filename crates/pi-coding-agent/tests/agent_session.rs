@@ -8,6 +8,8 @@ mod before_agent_start;
 mod effort_prefix;
 #[path = "support/env_probe.rs"]
 mod env_probe;
+#[path = "agent_session_extension_events.rs"]
+mod extension_events;
 #[path = "agent_session_extension_sends.rs"]
 mod extension_sends;
 #[path = "agent_session_headless_lifecycle.rs"]
