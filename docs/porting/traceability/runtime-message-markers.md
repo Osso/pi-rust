@@ -20,7 +20,7 @@ when emitting events:
 - Duplicate assistant messages: `AgentSession::mark_duplicate_assistant_message_for_presentation`
   recomputes the source fingerprint check at `message_end` and sets
   `AgentMessageEvent.runtime_message_marker`, which is the source's
-  `addRuntimeMessageMarker` read.
+  `addRuntimeMessageMarker` read. See [duplicate reply replacement](agent-session.md#duplicate-reply-replacement-0da55c1d3-w84) for proof that a `message_end` replacement retains this marker.
 - Guard messages: `AgentSession` created the message itself, so
   `stored_runtime_message_marker` recognizes the exact content and
   `inputSource: "extension"` it wrote and feeds it to

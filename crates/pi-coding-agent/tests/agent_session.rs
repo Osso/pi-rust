@@ -9239,6 +9239,8 @@ async fn restriction_discards_late_validation_without_overwriting_new_tool_selec
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/image_fixtures.rs"]
 pub mod shared_image_fixtures;
 #[path = "support/oracle.rs"]
