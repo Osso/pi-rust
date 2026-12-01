@@ -6,7 +6,10 @@
 //! `ApiError`-shaped HTTP failures, and ADC service-account/authorized-user
 //! access-token exchange.
 
-use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{
+    JsObject, JsString, JsValue, encode_node_utf8, is_truthy, object_entries_lossless, stringify_lossless, to_js_string,
+};
+use std::io::Write;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -124,9 +127,11 @@ struct HeaderList {
 }
 
 impl HeaderList {
-    fn from_entries(entries: Vec<(String, JsString)>) -> Result<Self, GoogleRequestError> {
+    fn from_record(entries: &JsObject) -> Result<Self, GoogleRequestError> {
         let mut list = Self::default();
-        for (name, value) in entries {
+        for (name, value) in object_entries_lossless(entries) {
+            let name = header_value(name).map_err(|error| GoogleRequestError::new(error.message, None))?;
+            let value = to_js_string(value).map_err(|error| GoogleRequestError::new(error, None))?;
             list.append(&name, &value)?;
         }
         Ok(list)
@@ -139,7 +144,8 @@ impl HeaderList {
         let value = value.trim_matches(|character| matches!(character, ' ' | '\t' | '\n' | '\r'));
         match self.entries.iter_mut().find(|(existing, _)| existing == &name) {
             Some((_, existing)) => {
-                existing.push_str(", ");
+                let separator = if name == "cookie" { "; " } else { ", " };
+                existing.push_str(separator);
                 existing.push_str(value);
             }
             None => self.entries.push((name, value.to_owned())),
@@ -162,10 +168,39 @@ impl HeaderList {
 struct Endpoint {
     vertexai: bool,
     base_url: JsString,
-    api_version: String,
+    api_version: JsString,
     collection_scope: bool,
     project: Option<JsString>,
     location: Option<JsString>,
+}
+
+/// The SDK reads these overrides from `GenerateContentParameters.config.httpOptions`.
+#[derive(Default)]
+struct RequestHttpOptions<'a> {
+    base_url: Option<&'a JsString>,
+    api_version: Option<&'a JsString>,
+    collection_scope: Option<bool>,
+    headers: Option<&'a JsObject>,
+    extra_body: Option<&'a JsObject>,
+}
+
+impl<'a> RequestHttpOptions<'a> {
+    fn from_params(params: &'a JsValue) -> Self {
+        let Some(options) = params.get("config").and_then(|config| config.get("httpOptions")) else {
+            return Self::default();
+        };
+        let text = |name| options.get(name).and_then(JsValue::as_string);
+        let object = |name| options.get(name).and_then(JsValue::as_object);
+        Self {
+            base_url: text("baseUrl"),
+            api_version: text("apiVersion"),
+            collection_scope: options
+                .get("baseUrlResourceScope")
+                .map(|scope| scope.as_string().is_some_and(|value| value == "COLLECTION")),
+            headers: object("headers"),
+            extra_body: object("extraBody"),
+        }
+    }
 }
 
 /// ADC credentials accepted by the adapter.
@@ -187,7 +222,7 @@ pub struct GoogleClient {
     api_key: Option<JsString>,
     key_filename: Option<JsString>,
     endpoint: Endpoint,
-    headers: Vec<(String, JsString)>,
+    headers: JsObject,
     token: Mutex<Option<(String, f64)>>,
 }
 
@@ -203,14 +238,11 @@ impl GoogleClient {
     /// Gemini API client (`new GoogleGenAI({apiKey, httpOptions})`).
     pub fn generative_ai(model: &Model, api_key: &JsString, option_headers: Option<&ProviderHeaders>) -> Self {
         let (base_url, api_version) = if !model.base_url.is_empty() {
-            (model.base_url.clone(), String::new())
+            (model.base_url.clone(), JsString::default())
         } else if let Some(base_url) = read_process_env_value("GOOGLE_GEMINI_BASE_URL") {
-            (base_url.into(), GOOGLE_AI_DEFAULT_API_VERSION.to_owned())
+            (base_url.into(), GOOGLE_AI_DEFAULT_API_VERSION.into())
         } else {
-            (
-                GOOGLE_AI_DEFAULT_BASE_URL.into(),
-                GOOGLE_AI_DEFAULT_API_VERSION.to_owned(),
-            )
+            (GOOGLE_AI_DEFAULT_BASE_URL.into(), GOOGLE_AI_DEFAULT_API_VERSION.into())
         };
         Self {
             api_key: Some(api_key.clone()),
@@ -223,7 +255,7 @@ impl GoogleClient {
                 project: None,
                 location: None,
             },
-            headers: merge_headers(model, option_headers),
+            headers: client_headers(model, option_headers),
             token: Mutex::new(None),
         }
     }
@@ -235,15 +267,15 @@ impl GoogleClient {
             Some(base_url) => (
                 base_url.clone(),
                 if base_url_includes_api_version(base_url) {
-                    String::new()
+                    JsString::default()
                 } else {
-                    "v1".to_owned()
+                    "v1".into()
                 },
             ),
             None => (
                 read_process_env_value("GOOGLE_VERTEX_BASE_URL")
                     .map_or_else(|| "https://aiplatform.googleapis.com/".into(), JsString::from),
-                "v1".to_owned(),
+                "v1".into(),
             ),
         };
         Self {
@@ -257,7 +289,7 @@ impl GoogleClient {
                 project: None,
                 location: None,
             },
-            headers: merge_headers(model, option_headers),
+            headers: client_headers(model, option_headers),
             token: Mutex::new(None),
         }
     }
@@ -275,15 +307,15 @@ impl GoogleClient {
             Some(base_url) => (
                 base_url.clone(),
                 if base_url_includes_api_version(base_url) {
-                    String::new()
+                    JsString::default()
                 } else {
-                    "v1".to_owned()
+                    "v1".into()
                 },
             ),
             None => (
                 read_process_env_value("GOOGLE_VERTEX_BASE_URL")
                     .map_or_else(|| vertex_default_base_url(location), JsString::from),
-                "v1".to_owned(),
+                "v1".into(),
             ),
         };
         let key_filename = get_provider_env_value("GOOGLE_APPLICATION_CREDENTIALS", env);
@@ -298,7 +330,7 @@ impl GoogleClient {
                 project: Some(project.clone()),
                 location: Some(location.clone()),
             },
-            headers: merge_headers(model, option_headers),
+            headers: client_headers(model, option_headers),
             token: Mutex::new(None),
         })
     }
@@ -317,16 +349,16 @@ impl GoogleClient {
             .transpose()
             .map_err(|_| GoogleRequestError::new("URI malformed", None))?
             .unwrap_or_default();
-        let url = self.request_url(&model)?;
-        let body = request_body(self.endpoint.vertexai, params);
-        let body = pi_js_compat::js_json::stringify_lossless(&body);
+        let options = RequestHttpOptions::from_params(params);
+        let url = self.request_url(&model, &options)?;
         let request_signal = google_request_signal(signal);
-        let headers = self.request_headers(fetch, signal).await?;
+        let body = encode_request_body(self.endpoint.vertexai, params, options.extra_body);
+        let headers = self.request_headers(options.headers, fetch, signal).await?;
         let request = HttpRequest {
             method: "POST".to_owned(),
             url,
             headers: headers.into_pairs(),
-            body: Some(body.into_bytes()),
+            body: Some(body),
         };
         let response = fetch
             .fetch(request, request_signal)
@@ -345,14 +377,17 @@ impl GoogleClient {
 
     /// The SDK hands the URL string to `new URL()`, a USVString: the Node
     /// UTF-8 view of the base and path is the exact parser input.
-    fn request_url(&self, model: &str) -> Result<String, GoogleRequestError> {
+    fn request_url(&self, model: &str, options: &RequestHttpOptions<'_>) -> Result<String, GoogleRequestError> {
         let model = transform_model_name(self.endpoint.vertexai, model)?;
-        let path = self.stream_request_path(&model);
-        let base = encode_node_utf8(&self.endpoint.base_url);
-        let mut base = base.strip_suffix('/').unwrap_or(&base).to_owned();
-        if !self.endpoint.api_version.is_empty() {
+        let base_url = options.base_url.unwrap_or(&self.endpoint.base_url);
+        let api_version = options.api_version.unwrap_or(&self.endpoint.api_version);
+        let collection_scope = options.collection_scope.unwrap_or(self.endpoint.collection_scope);
+        let path = self.stream_request_path(&model, !base_url.is_empty() && collection_scope);
+        let base_url = encode_node_utf8(base_url);
+        let mut base = base_url.strip_suffix('/').unwrap_or(&base_url).to_owned();
+        if !api_version.is_empty() {
             base.push('/');
-            base.push_str(&self.endpoint.api_version);
+            base.push_str(&encode_node_utf8(api_version));
         }
         let raw_url = format!("{base}/{}", encode_node_utf8(&path));
         let mut url = url::Url::parse(&raw_url).map_err(|_| GoogleRequestError::new("Invalid URL", None))?;
@@ -360,10 +395,10 @@ impl GoogleClient {
         Ok(url.into())
     }
 
-    fn stream_request_path(&self, model: &str) -> JsString {
+    fn stream_request_path(&self, model: &str, collection_scope: bool) -> JsString {
         let path = JsString::from(format!("{model}:streamGenerateContent?alt=sse"));
         let uses_adc = self.endpoint.vertexai && self.api_key.is_none();
-        let skip_project_prefix = self.endpoint.collection_scope || model.starts_with("projects/");
+        let skip_project_prefix = collection_scope || model.starts_with("projects/");
         if uses_adc && !skip_project_prefix {
             let empty = JsString::default();
             JsString::from("projects/")
@@ -379,28 +414,26 @@ impl GoogleClient {
 
     async fn request_headers(
         &self,
+        overrides: Option<&JsObject>,
         fetch: &dyn Fetch,
         signal: Option<&AbortSignal>,
     ) -> Result<HeaderList, GoogleRequestError> {
-        let mut entries: Vec<(String, JsString)> = vec![
-            ("User-Agent".to_owned(), SDK_USER_AGENT.into()),
-            ("x-goog-api-client".to_owned(), SDK_USER_AGENT.into()),
-            ("Content-Type".to_owned(), "application/json".into()),
-        ];
-        for (name, value) in &self.headers {
-            match entries.iter_mut().find(|(existing, _)| existing == name) {
-                Some((_, existing)) => *existing = value.clone(),
-                None => entries.push((name.clone(), value.clone())),
-            }
+        // patchHttpOptions merges the record by exact key before Headers.append folds casing.
+        let mut entries = self.headers.clone();
+        if let Some(overrides) = overrides {
+            entries.extend(overrides.iter().map(|(name, value)| (name.clone(), value.clone())));
         }
-        let mut headers = HeaderList::from_entries(entries)?;
+        let mut headers = HeaderList::from_record(&entries)?;
         if let Some(api_key) = &self.api_key {
             if !headers.contains("x-goog-api-key") {
                 headers.append("x-goog-api-key", api_key)?;
             }
-        } else if !headers.contains("authorization") {
+        } else {
+            // NodeAuth resolves ADC before it checks for an existing authorization header.
             let token = self.fetch_access_token(fetch, signal).await?;
-            headers.append("authorization", &JsString::from(format!("Bearer {token}")))?;
+            if !headers.contains("authorization") {
+                headers.append("authorization", &JsString::from(format!("Bearer {token}")))?;
+            }
         }
         Ok(headers)
     }
@@ -621,16 +654,26 @@ async fn read_body_text(mut body: Box<dyn HttpBody>) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn merge_headers(model: &Model, option_headers: Option<&ProviderHeaders>) -> Vec<(String, JsString)> {
+fn client_headers(model: &Model, option_headers: Option<&ProviderHeaders>) -> JsObject {
     let model_headers: ProviderHeaders = model
         .headers
         .iter()
         .flatten()
         .map(|(name, value)| (name.clone(), Some(value.clone())))
         .collect();
-    provider_headers_to_record([Some(&model_headers), option_headers])
-        .map(|record| record.into_iter().collect())
-        .unwrap_or_default()
+    let mut headers = JsObject::from([
+        ("User-Agent".into(), JsValue::String(SDK_USER_AGENT.into())),
+        ("x-goog-api-client".into(), JsValue::String(SDK_USER_AGENT.into())),
+        ("Content-Type".into(), JsValue::String("application/json".into())),
+    ]);
+    if let Some(configured) = provider_headers_to_record([Some(&model_headers), option_headers]) {
+        headers.extend(
+            configured
+                .into_iter()
+                .map(|(name, value)| (name.into(), JsValue::String(value))),
+        );
+    }
+    headers
 }
 
 /// `getEnv()`: trimmed process environment value, empty values are absent.
@@ -733,8 +776,53 @@ fn set_alt_to_sse(url: &mut url::Url) {
     url.query_pairs_mut().clear().extend_pairs(pairs);
 }
 
+fn encode_request_body(vertexai: bool, params: &JsValue, extra_body: Option<&JsObject>) -> Vec<u8> {
+    let mut body = request_body(vertexai, params);
+    if let Some(extra_body) = extra_body {
+        merge_extra_body(&mut body, extra_body);
+    }
+    stringify_lossless(&JsValue::Object(body)).into_bytes()
+}
+
+/// The SDK merges objects recursively and replaces arrays, scalars and nulls.
+fn merge_extra_body(target: &mut JsObject, source: &JsObject) {
+    for (key, source_value) in object_entries_lossless(source) {
+        let target_value = target.entry(key.clone()).or_default();
+        if let (Some(target), Some(source)) = (target_value.as_object_mut(), source_value.as_object()) {
+            merge_extra_body(target, source);
+        } else {
+            warn_on_extra_body_type_change(key, target_value, source_value);
+            *target_value = source_value.clone();
+        }
+    }
+}
+
+fn warn_on_extra_body_type_change(key: &JsString, old: &JsValue, new: &JsValue) {
+    if !is_truthy(old) || !is_truthy(new) {
+        return;
+    }
+    let old_type = json_typeof(old);
+    let new_type = json_typeof(new);
+    if old_type != new_type {
+        let key = encode_node_utf8(key);
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "includeExtraBodyToRequestInit:deepMerge: Type mismatch for key \"{key}\". Original type: {old_type}, New type: {new_type}. Overwriting."
+        );
+    }
+}
+
+fn json_typeof(value: &JsValue) -> &'static str {
+    match value {
+        JsValue::Bool(_) => "boolean",
+        JsValue::Number(_) => "number",
+        JsValue::String(_) => "string",
+        JsValue::Null | JsValue::Array(_) | JsValue::Object(_) => "object",
+    }
+}
+
 /// Transform `GenerateContentParameters` into the wire body.
-fn request_body(vertexai: bool, params: &JsValue) -> JsValue {
+fn request_body(vertexai: bool, params: &JsValue) -> JsObject {
     let mut body = JsObject::new();
     if let Some(contents) = params.get("contents").and_then(JsValue::as_array) {
         body.insert(
@@ -747,7 +835,9 @@ fn request_body(vertexai: bool, params: &JsValue) -> JsValue {
             ),
         );
     }
-    let config = params.get("config").cloned().unwrap_or(JsValue::Null);
+    let Some(config) = params.get("config").filter(|config| config.is_object()) else {
+        return body;
+    };
     if let Some(system_instruction) = config.get("systemInstruction") {
         body.insert(
             "systemInstruction".into(),
@@ -763,10 +853,8 @@ fn request_body(vertexai: bool, params: &JsValue) -> JsValue {
     if let Some(tool_config) = config.get("toolConfig") {
         body.insert("toolConfig".into(), transform_tool_config(vertexai, tool_config));
     }
-    if config.is_object() {
-        body.insert("generationConfig".into(), generation_config(vertexai, &config));
-    }
-    JsValue::Object(body)
+    body.insert("generationConfig".into(), generation_config(vertexai, config));
+    body
 }
 
 /// SDK `generateContentConfigTo{Mldev,Vertex}` pass-through generation fields, in SDK order.
