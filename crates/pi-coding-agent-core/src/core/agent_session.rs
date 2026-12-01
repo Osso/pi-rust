@@ -1434,7 +1434,7 @@ fn is_runtime_mailbox_message_due(
     }
 }
 
-fn runtime_mailbox_user_message(
+fn create_user_message(
     text: impl Into<JsString>,
     images: &[ImageContent],
     source: Option<InputSource>,
@@ -3056,7 +3056,7 @@ impl AgentSession {
             InputSource::Extension
         };
         if mode == MailboxDeliveryMode::Steer {
-            let message = runtime_mailbox_user_message(&prompt, &[], Some(source));
+            let message = create_user_message(&prompt, &[], Some(source));
             self.steer_agent(message.clone());
             self.accept_runtime_mailbox_messages(&prompt_messages, Some(&message))?;
             return Ok(true);
@@ -5129,7 +5129,7 @@ impl AgentSession {
         }
         let images = images.unwrap_or_default();
         if let Some(batch) = mailbox_messages {
-            let message = runtime_mailbox_user_message(text, images, options.source.or(Some(InputSource::Extension)));
+            let message = create_user_message(text, images, options.source.or(Some(InputSource::Extension)));
             self.steer_agent(message.clone());
             self.accept_runtime_mailbox_messages(batch, Some(&message))?;
             return Ok(true);
@@ -5165,21 +5165,7 @@ impl AgentSession {
         images: Option<&[ImageContent]>,
         options: &PromptOptions,
     ) -> Vec<AgentMessage> {
-        let mut content = vec![TextOrImageContent::Text(TextContent::new(text))];
-        content.extend(
-            images
-                .unwrap_or_default()
-                .iter()
-                .cloned()
-                .map(TextOrImageContent::Image),
-        );
-        let user_message = AgentMessage::User(UserMessage {
-            role: UserRole::Tag,
-            content: UserContent::Blocks(content),
-            input_source: options.source,
-            provider_native: None,
-            timestamp: pi_js_compat::date::js_now_millis(),
-        });
+        let user_message = create_user_message(text, images.unwrap_or_default(), options.source);
         if let Some(callback) = &options.on_user_message_prepared {
             callback(&user_message);
         }
@@ -5417,15 +5403,7 @@ impl AgentSession {
             custom_type: None,
         });
         self.emit_queue_update();
-        let mut content = vec![TextOrImageContent::Text(TextContent::new(text))];
-        content.extend(images.iter().cloned().map(TextOrImageContent::Image));
-        self.steer_agent(AgentMessage::User(UserMessage {
-            role: UserRole::Tag,
-            content: UserContent::Blocks(content),
-            input_source: source,
-            provider_native: None,
-            timestamp: pi_js_compat::date::js_now_millis(),
-        }));
+        self.steer_agent(create_user_message(text, images, source));
         self.emit(AgentSessionEvent::SteeringMessageQueued(SteeringMessageQueuedEvent {
             event_type: "steering_message_queued",
         }));
@@ -5438,15 +5416,7 @@ impl AgentSession {
             custom_type: None,
         });
         self.emit_queue_update();
-        let mut content = vec![TextOrImageContent::Text(TextContent::new(text))];
-        content.extend(images.iter().cloned().map(TextOrImageContent::Image));
-        self.inner.agent.follow_up(AgentMessage::User(UserMessage {
-            role: UserRole::Tag,
-            content: UserContent::Blocks(content),
-            input_source: source,
-            provider_native: None,
-            timestamp: pi_js_compat::date::js_now_millis(),
-        }));
+        self.inner.agent.follow_up(create_user_message(text, images, source));
     }
 
     /// Sends a custom message to the session.
