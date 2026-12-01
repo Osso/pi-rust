@@ -165,11 +165,13 @@ impl SdkClient {
         signal: Option<AbortSignal>,
     ) -> Result<SdkResponse, ProviderRequestError<CallbackError>> {
         let response = self.send_raw(path, &params, signal.clone()).await?;
+        // Fetch exposes a null body for these success statuses, not an empty stream.
+        let body = (!matches!(response.status, 204 | 205)).then_some(response.body);
         let headers = response.headers.clone();
         Ok(SdkResponse {
             status: response.status,
             headers: response.headers,
-            stream: SseJsonStream::new(response.body, signal, headers),
+            stream: SseJsonStream::new(body, signal, headers),
         })
     }
 
@@ -388,43 +390,29 @@ async fn read_http_error(response: HttpResponse, signal: Option<AbortSignal>) ->
             Some(Err(_)) | None => break,
         }
     }
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    let parsed = pi_js_compat::js_json::parse_lossless(text.as_str());
-    let inner_error = match &parsed {
-        Ok(value) => value.get("error").cloned(),
-        Err(_) => None,
-    };
-    let message = error_message(response.status, inner_error.as_ref(), &text, parsed.is_ok());
-    let body = inner_error
-        .as_ref()
-        .filter(|error| is_plain_non_empty_object(error))
-        .map(|error| pi_js_compat::js_json::stringify_lossless(error).into());
-    let mut headers = ProviderErrorHeaders::new();
-    for (name, value) in &response.headers {
-        headers.insert(name, value);
+    let text = String::from_utf8_lossy(&bytes);
+    let mut error = provider_error_from_body(response.status, &text);
+    for (name, value) in response.headers {
+        error.headers.insert(name, value);
     }
-    ProviderError {
-        message,
-        status: Some(f64::from(response.status)),
-        headers,
-        body,
-        inner_error: inner_error.map(Box::new),
-    }
+    error
 }
 
 fn is_plain_non_empty_object(value: &JsValue) -> bool {
     matches!(value, JsValue::Object(object) if !object.is_empty())
 }
 
-fn error_message(status: u16, inner_error: Option<&JsValue>, raw_text: &str, parsed: bool) -> JsString {
-    let message = match inner_error {
-        Some(error) => Some(api_error_detail(error)),
-        None if parsed => None,
-        None => Some(JsString::from(raw_text)),
-    };
-    match message {
-        Some(message) if !message.is_empty() => JsString::join([format!("{status} ").into(), message], ""),
-        _ => format!("{status} status code (no body)").into(),
+fn make_api_error_message(status: Option<u16>, error: Option<&JsValue>, raw_message: Option<&str>) -> JsString {
+    let message = error
+        .filter(|error| is_truthy_ingress(error))
+        .map(api_error_detail)
+        .or_else(|| raw_message.map(JsString::from))
+        .filter(|message| !message.is_empty());
+    match (status.filter(|status| *status != 0), message) {
+        (Some(status), Some(message)) => JsString::join([format!("{status} ").into(), message], ""),
+        (Some(status), None) => format!("{status} status code (no body)").into(),
+        (None, Some(message)) => message,
+        (None, None) => "(no status code or body)".into(),
     }
 }
 
@@ -438,7 +426,7 @@ fn api_error_detail(error: &JsValue) -> JsString {
 
 /// Decoded SSE events plus the SDK error mapping.
 pub struct SseJsonStream {
-    body: Box<dyn HttpBody>,
+    body: Option<Box<dyn HttpBody>>,
     buffer: Vec<u8>,
     eof: bool,
     done: bool,
@@ -462,7 +450,7 @@ struct SseDecoder {
 }
 
 impl SseJsonStream {
-    fn new(body: Box<dyn HttpBody>, signal: Option<AbortSignal>, headers: Vec<(String, String)>) -> Self {
+    fn new(body: Option<Box<dyn HttpBody>>, signal: Option<AbortSignal>, headers: Vec<(String, String)>) -> Self {
         Self {
             body,
             buffer: Vec::new(),
@@ -501,7 +489,7 @@ impl SseJsonStream {
             return Ok(Some(pi_js_compat::js_json!({"event":event,"data":value})));
         }
         if let Some(error) = value.get("error").filter(|error| is_truthy_ingress(error)) {
-            let message = api_error_detail(error);
+            let message = make_api_error_message(None, Some(error), None);
             let mut headers = ProviderErrorHeaders::new();
             for (name, value) in &self.headers {
                 headers.insert(name, value);
@@ -518,6 +506,11 @@ impl SseJsonStream {
     }
 
     async fn fill_events(&mut self) -> Result<(), SdkError> {
+        let Some(body) = self.body.as_mut() else {
+            return Err(SdkError::Message(
+                "Attempted to iterate over a response with no body".into(),
+            ));
+        };
         loop {
             if let Some(segment) = take_sse_segment(&mut self.buffer) {
                 self.pending
@@ -540,7 +533,7 @@ impl SseJsonStream {
                 self.eof = true;
                 continue;
             }
-            match self.body.next_chunk().await {
+            match body.next_chunk().await {
                 Some(Ok(chunk)) => self.buffer.extend_from_slice(&chunk),
                 Some(Err(_)) if self.signal.as_ref().is_some_and(AbortSignal::aborted) => {
                     // The SDK swallows abort errors while iterating a stream.
@@ -770,22 +763,20 @@ fn normalized_provider_error(error: &ProviderError) -> crate::utils::error_body:
     }
 }
 
-/// Parse a raw JSON object body into an SDK-shaped error (used for tests).
+/// Build the SDK's API error from the HTTP status and response text.
 pub fn provider_error_from_body(status: u16, body: &str) -> ProviderError {
-    let parsed = pi_js_compat::js_json::parse_lossless(body);
-    let inner = match &parsed {
-        Ok(value) => value.get("error").cloned(),
-        Err(_) => None,
-    };
+    let parsed = pi_js_compat::js_json::parse_lossless(body).ok();
+    let inner = parsed.as_ref().and_then(|value| value.get("error"));
+    let has_truthy_json = parsed.as_ref().is_some_and(is_truthy_ingress);
+    let raw_message = (!has_truthy_json).then_some(body);
     ProviderError {
-        message: error_message(status, inner.as_ref(), body, parsed.is_ok()),
+        message: make_api_error_message(Some(status), inner, raw_message),
         status: Some(f64::from(status)),
         headers: ProviderErrorHeaders::new(),
         body: inner
-            .as_ref()
             .filter(|error| is_plain_non_empty_object(error))
             .map(|error| pi_js_compat::js_json::stringify_lossless(error).into()),
-        inner_error: inner.map(Box::new),
+        inner_error: inner.cloned().map(Box::new),
     }
 }
 

@@ -35,13 +35,16 @@ Tests: covered indirectly by `crates/pi-ai/tests/differential_openai_responses.r
 | `Authorization: Bearer` / Azure `api-key` | `build_headers` | responses/completions vs azure |
 | JSON body encoding (`FallbackEncoder`) | `send` (`serde_json::to_vec`) | request body in all scenarios |
 | Non-streaming `create(..., { stream: false })` JSON response | `SdkClient::create_chat_completion` (`send_json`) | `differential_openrouter_images` |
-| `APIError.generate` status/body message | `error_message`, `api_error_detail` | responses 12-13, completions 22-23 |
+| `client.ts:722–738` and `APIError.makeMessage` (`core/error.ts:38–56`): raw text, message, serialized inner error, and no body | `provider_error_from_body`, `make_api_error_message` | responses 12-13, completions 22-23, `sdk_http_error_message_matches_frozen` |
+| `_iterSSEMessages` (`core/streaming.ts:219–234`): null body fails on iteration; an empty HTTP 200 stream still reaches EOF | `SdkClient::send`, `SseJsonStream::fill_events` | `sdk_no_content_response_has_no_body_message` covers 204, 205, and 200 |
 | SSE chunk splitting and line decoding | `find_sse_separator`, `SseDecoder::decode_segment` | all stream scenarios (7-char chunk splits) |
 | `[DONE]` handling | `SseJsonStream::next_event` | all stream scenarios |
 | `data.error` stream error | `next_event` | covered by error fixtures |
 | HTTP retry policy (SDK `maxRetries: 0`, provider retry wrapper) | `utils::provider_retry` | responses 14, completions 23 |
 | Abort swallows stream errors | `fill_events` | responses 15, azure 8, completions 24 |
 | Error formatting | `format_sdk_error`, `format_request_error` | HTTP error scenarios |
+
+W117, pin `0da55c1d3`: `48b40068d` already covers blank-message SSE errors in Chat Completions. The pinned provider returns `429 Ellipsis` for plain text and keeps the colon when `formatProviderError` substitutes a structured body for a nonempty SDK message. A falsy inner `error` does not supply a message; a falsy top-level JSON value leaves the raw response text in use. `sdk_http_error_message_matches_frozen` asserts the final `errorMessage` for these cases.
 
 ## Gaps
 - SDK log events, `tee()`, pagination, multipart/binary bodies, websocket transport, and `thread.*` event synthesis are not used by these modules.
