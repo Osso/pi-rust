@@ -10,6 +10,10 @@ drives the real TypeScript runner through 14 scripted scenarios (`dispatch`,
 `providers`, `mailbox`, `session_events`, `mutations`, `context_live`,
 `provider_request`).
 
+## Sandbox profile settings drain (`0da55c1d3`)
+
+`persist_sandbox_profile` uses the [settings mutation guard](settings-manager.md) for configured scopes. It reads the effective profile before releasing the guard; release schedules the queued file write as frozen `SettingsManager.enqueueWrite` does. The session scope still writes the session database and sets the in-memory override. `extension_session_read_view::command_sandbox_save_persists_both_scopes_without_flush` checks exact bytes in both settings files without a later settings access or flush. The raw-guard audit found no other production mutex saves that enqueue a write without scheduling or flushing it.
+
 ## Re-pin 258073c32 audit (2026-11-25)
 
 - Built-in and extension shortcut keys use `canonical_key_id`, so modifier order and aliases such as `return` collide exactly. `extensions.rs::repin_shortcut_conflicts_use_canonical_key_ids` ports the pinned regression.

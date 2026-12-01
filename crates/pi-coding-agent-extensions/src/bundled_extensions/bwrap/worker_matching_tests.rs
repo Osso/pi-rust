@@ -207,12 +207,43 @@ fn empty_directory_still_rejects_invalid_regex_before_scanning() {
     let result = run_operation_json("grep", &payload);
     std::fs::remove_dir_all(directory).unwrap();
     assert_eq!(
-        result.err().map(|error| error.message),
+        result
+            .err()
+            .map(|error| crate::utils::uncaught::format_uncaught(&error)),
         Some(
             JsString::from("SyntaxError: Invalid regular expression: /")
                 + raw(&[91, 0xd800])
                 + "/: Unterminated character class"
         )
+    );
+}
+
+#[test]
+fn grep_resolves_parent_components_before_accessing_the_filesystem() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = directory.path().to_str().unwrap();
+    std::fs::create_dir(directory.path().join("src")).unwrap();
+    std::fs::write(directory.path().join("src/main.txt"), "TODO\n").unwrap();
+
+    for path in ["build/../src".to_owned(), format!("{workspace}/build/../src")] {
+        let payload = json!({"workspace": workspace, "path": path, "pattern": "TODO"});
+        assert_eq!(
+            run_operation_json("grep", &payload).unwrap(),
+            json!({"text": "main.txt:1: TODO", "details": {}})
+        );
+    }
+}
+
+#[test]
+fn grep_treats_an_empty_glob_as_no_filter() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = directory.path().to_str().unwrap();
+    std::fs::write(directory.path().join("notes.txt"), "TODO\n").unwrap();
+    let payload = json!({"workspace": workspace, "glob": "", "pattern": "TODO"});
+
+    assert_eq!(
+        run_operation_json("grep", &payload).unwrap(),
+        json!({"text": "notes.txt:1: TODO", "details": {}})
     );
 }
 

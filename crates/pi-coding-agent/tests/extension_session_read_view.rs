@@ -137,6 +137,63 @@ async fn command_sandbox_setter_uses_constructor_settings_without_command_bindin
 }
 
 #[tokio::test]
+async fn command_sandbox_save_persists_both_scopes_without_flush() {
+    use pi_coding_agent::core::{
+        permissions::presets::{SandboxProfileName, SandboxProfileScope},
+        settings_manager::{SettingsManager, SettingsManagerCreateOptions},
+    };
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap();
+    let agent_dir = directory.path().join("agent");
+    let targets = [
+        (SandboxProfileScope::Global, agent_dir.join("settings.json")),
+        (SandboxProfileScope::Project, directory.path().join(".pi/settings.json")),
+    ];
+    for (_, path) in &targets {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, r#"{"sandboxProfile":"full-access"}"#).unwrap();
+    }
+    let settings = SettingsManager::create(
+        &cwd.into(),
+        Some(&agent_dir.to_str().unwrap().into()),
+        SettingsManagerCreateOptions {
+            project_trusted: Some(true),
+        },
+    )
+    .unwrap();
+    pi_coding_agent::modes::interactive::theme::init_theme(Some(&"dark".into()), false).unwrap();
+    let runner = ExtensionRunner::new(
+        Vec::new(),
+        support::runtime(),
+        cwd,
+        support::session_manager(cwd),
+        support::model_registry().await,
+        Some(Arc::new(Mutex::new(settings))),
+    );
+    let expected = "{\n  \"sandboxProfile\": \"read-only\"\n}";
+    for (scope, path) in targets {
+        runner
+            .set_sandbox_profile(Some(SandboxProfileName::ReadOnly), scope)
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !std::fs::read_to_string(&path).is_ok_and(|text| text == expected) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "{scope:?} settings were not saved: {:?}",
+                std::fs::read_to_string(&path)
+            )
+        });
+    }
+}
+
+#[tokio::test]
 async fn context_model_captures_the_bound_getter_but_reads_its_current_value_like_frozen() {
     use pi_ai::types::Model;
     use pi_coding_agent::core::extensions::types::ExtensionContextActions;
