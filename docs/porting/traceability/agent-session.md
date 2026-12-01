@@ -93,9 +93,17 @@ Pinned commit `59eb4a249` keeps the captured channel snapshot when a later page 
 
 Pinned commit `9ad25df7d` makes an `after_tool_result` steer due at an idle drain after a turn ends without a tool result. **VERIFIED (pinned source test):** `runtime-mailbox.test.ts::delivers after-tool-result steering at the idle drain once the turn ended without a tool result` passes 1/1 on Node v26.13.0 (84 skipped); log `/tmp/pi-rust-repin3/core-session/idle-after-tool-result-source.log`. Rust now treats `trigger_if_idle` as due for this checkpoint; `drain_runtime_mailbox_messages` only uses that path when the session is idle. **VERIFIED (Rust integration):** `idle_drain_delivers_after_tool_result_steer_when_turn_ended_without_tool_result` passes 1/1. Before the fix, the same test failed with no delivered prompt; logs: `/tmp/pi-rust-repin3/core-session/idle-after-tool-result-red.log`, `/tmp/pi-rust-repin3/core-session/idle-after-tool-result-rust-green.log`.
 
-## Pin 0da55c1d3: tree summary without a model
+## Pin 0da55c1d3: live placeholder model
 
-Frozen `agent-session.ts:4938–4957` returns a no-op for the current leaf, then rejects a requested summary without a model before looking up the target, collecting entries, or emitting `session_before_tree`. `navigate_tree_summary_without_a_model_rejects_before_the_hook` reopens a two-turn transcript after removing its provider credentials. It checks the exact error `No model available for summarization`, no hook or leaf change on rejection, and preservation of current-leaf no-op and navigation without summarization. RED: the hook ran and the error gave API key guidance (`/tmp/pi-rust-fix-tree-fork-red-tree-baseline.log`).
+Frozen `agent.ts:50–62,85–88` installs `unknown/unknown` when SDK model resolution fails. `agent-session.ts:1826–1828` returns that live model. Its `!this.model` checks do not reject the placeholder; Rust's `has_model()` does.
+
+| Frozen control flow | Native regression |
+| --- | --- |
+| `agent-session.ts:884–897,3554–3572`: read the branch, resolve best-effort SDK compaction auth, then prepare the transcript. An empty branch reports `Nothing to compact (session too small)`. | `compact_with_placeholder_model_reports_empty_transcript` |
+| `agent-session.ts:4938–5019`: keep the current-leaf no-op, look up the target, then run `session_before_tree`. Require auth only if the built-in summarizer must run. | `navigate_tree_with_placeholder_model_checks_entry_and_runs_hook_before_auth` checks lookup before dispatch, the auth error without a hook summary, and the saved extension summary. |
+| `agent-session.ts:2196–2213,2410,2608` and `auth-guidance.ts:22–24`: interactive prompt and idle steer validate the live model's auth. `unknown` gives `No API key found for the selected model.` plus login help. | `prompt_and_idle_steer_with_placeholder_model_report_auth_guidance` checks both full messages. |
+
+The two session callers of `format_no_model_selected_message` used the placeholder as an absent model. The formatter stays exact. The `No model selected` notifications in `qna`, `handoff`, and `effort` still have matching TypeScript checks for absent extension context models. The RPC state and `prompt` startup error checks still use the unresolved-model result, not session auth; print/JSON startup and `model_select` are unchanged. RED uses the original Rust gates (`/tmp/pi-rust-fix-placeholder-model-gates-red.log`).
 
 ## Re-pin branch-summary abort during `session_before_tree` (e731bb033)
 

@@ -4891,9 +4891,6 @@ impl AgentSession {
 
     /// Validates that the active model has configured auth.
     pub async fn validate_model_authentication(&self) -> Result<(), AgentSessionError> {
-        if !self.has_model() {
-            return Err(error(crate::core::auth_guidance::format_no_model_selected_message()?));
-        }
         let model = self.inner.agent.model();
         let has_configured_auth = self.inner.model_registry.has_configured_auth(&model)?;
         if has_configured_auth {
@@ -6488,7 +6485,7 @@ impl AgentSession {
         self.inner.agent.model()
     }
 
-    /// Frozen `session.model !== undefined`: the agent's `unknown` placeholder stands for no model.
+    /// Returns false for the agent's `unknown` placeholder, which is still the live `model()`.
     pub fn has_model(&self) -> bool {
         let model = self.model();
         !(model.provider == "unknown" && model.id == "unknown" && model.api == "unknown")
@@ -6823,9 +6820,7 @@ impl AgentSession {
         started_at: i64,
         reason: &str,
     ) -> Result<(crate::core::compaction::CompactionResult, bool), AgentSessionError> {
-        if !self.has_model() {
-            return Err(error(crate::core::auth_guidance::format_no_model_selected_message()?));
-        }
+        let path_entries = lock(&self.inner.session_manager).get_branch(None);
         let model = self.inner.agent.model();
         let settings = compaction_settings(&self.inner.settings_manager)?;
         let auth = if settings.enabled {
@@ -6833,7 +6828,6 @@ impl AgentSession {
         } else {
             None
         };
-        let path_entries = lock(&self.inner.session_manager).get_branch(None);
         let preparation = crate::core::compaction::prepare_compaction(&path_entries, settings)
             .map_err(|failure| error(failure.message().clone()))?;
         let Some(preparation) = preparation else {
@@ -7937,9 +7931,6 @@ impl AgentSession {
             let old_leaf_id = manager.get_leaf_id().cloned();
             if old_leaf_id.as_ref() == Some(target_id) {
                 return Ok(None);
-            }
-            if user_wants_summary && !self.has_model() {
-                return Err(error("No model available for summarization"));
             }
             let target_entry = manager
                 .get_entry(target_id)

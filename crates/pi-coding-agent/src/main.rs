@@ -608,7 +608,7 @@ async fn create_runtime(
     bind_main_runtime_mutation_target(&result.session, options.orchestration.clone());
 
     let cli_thinking_override = parsed.thinking.is_some() || cli_thinking_from_model;
-    if result.session.has_model() && cli_thinking_override {
+    if cli_thinking_override {
         // set_thinking_level saves only on change; the session already started at this level.
         let level = result.session.thinking_level();
         result

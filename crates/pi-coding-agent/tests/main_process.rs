@@ -1551,20 +1551,40 @@ fn cli_model_thinking_suffix_is_saved_to_the_session() {
 }
 
 #[test]
-fn cli_thinking_without_a_model_is_not_saved_to_the_session() {
+fn cli_thinking_with_placeholder_model_is_saved_as_off() {
     use pi_coding_agent::core::session_control_db::{get_control_db_path, list_session_metadata};
-    use pi_js_compat::js_json::JsString;
 
     let lock = source_lock();
-    let fixture = fixture(&lock);
-    let output = run_rust(&fixture, &["-ne", "--print", "--thinking", "high", "hello"]);
-    let control_db = get_control_db_path(JsString::from(fixture.state_dir.to_str().expect("state dir")));
-    let levels: Vec<_> = list_session_metadata(control_db)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|session| session.thinking_level)
-        .collect();
-    assert!(levels.iter().all(Option::is_none), "{levels:?} {}", output.stderr);
+    verify_source_head(&lock);
+    let saved_level = |fixture: &Fixture, run: &dyn Fn(&Fixture, &[&str]) -> ProcessOutput| {
+        // RPC removes empty sessions on exit. Resume a nonempty transcript so the metadata survives.
+        let (session_dir, session_id) = seed_unrestorable_model_session(fixture);
+        let output = run(
+            fixture,
+            &[
+                "-ne",
+                "--mode",
+                "rpc",
+                "--thinking",
+                "high",
+                "--session-dir",
+                session_dir.to_str().expect("session directory"),
+                "--session",
+                &session_id,
+            ],
+        );
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let control_db = get_control_db_path(fixture.state_dir.to_str().expect("state dir"));
+        list_session_metadata(control_db)
+            .expect("session metadata")
+            .into_iter()
+            .find(|session| session.id == session_id)
+            .expect("metadata for the resumed session")
+            .thinking_level
+    };
+    let frozen_level = saved_level(&fixture(&lock), &|fixture, args| run_typescript(&lock, fixture, args));
+    assert_eq!(frozen_level.as_deref(), Some("off"));
+    assert_eq!(saved_level(&fixture(&lock), &run_rust), frozen_level);
 }
 
 #[tokio::test]

@@ -2377,10 +2377,13 @@ async fn navigate_tree_empty_extension_summary_and_label_match_frozen() {
 }
 
 #[tokio::test]
-async fn navigate_tree_summary_without_a_model_rejects_before_the_hook() {
-    use pi_coding_agent::core::extensions::types::{HandlerError, LoadExtensionsResult, SessionBeforeTreeResult};
+async fn navigate_tree_with_placeholder_model_checks_entry_and_runs_hook_before_auth() {
+    use pi_coding_agent::core::extensions::types::{
+        HandlerError, LoadExtensionsResult, SessionBeforeTreeEvent, SessionBeforeTreeResult, SessionTreeSummary,
+    };
     use pi_coding_agent::core::resource_loader::StaticResourceLoader;
     use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+    use pi_coding_agent::core::session_manager::{KnownSessionEntry, SessionEntry};
 
     let temp_dir = tempfile::tempdir().expect("temp dir");
     let temp_path = temp_dir.path().to_str().expect("UTF-8 temp path");
@@ -2408,13 +2411,24 @@ async fn navigate_tree_summary_without_a_model_rejects_before_the_hook() {
     drop(manager);
     auth.remove("anthropic").expect("remove saved key");
 
-    let before_tree_emitted = Arc::new(AtomicBool::new(false));
-    let hook_emitted = Arc::clone(&before_tree_emitted);
+    let tree_hook_calls = Arc::new(AtomicUsize::new(0));
+    let hook_calls = Arc::clone(&tree_hook_calls);
     let runtime = extension_support::runtime();
     let extension = extension_support::extension(&runtime, temp_path, "/tmp/observe-tree", move |api| {
-        api.on_session_before_tree(move |_, _| {
-            hook_emitted.store(true, Ordering::SeqCst);
-            Box::pin(async { Ok(None) })
+        api.on_session_before_tree(move |event: SessionBeforeTreeEvent, _| {
+            hook_calls.fetch_add(1, Ordering::SeqCst);
+            let result = event
+                .preparation
+                .custom_instructions
+                .map(|summary| SessionBeforeTreeResult {
+                    summary: Some(SessionTreeSummary {
+                        summary,
+                        details: None,
+                        usage: None,
+                    }),
+                    ..Default::default()
+                });
+            Box::pin(async move { Ok(result) })
                 as pi_ai::request::BoxFuture<'static, Result<Option<SessionBeforeTreeResult>, HandlerError>>
         })
         .expect("register tree hook");
@@ -2439,34 +2453,49 @@ async fn navigate_tree_summary_without_a_model_rejects_before_the_hook() {
     .await
     .expect("restore session without credentials")
     .session;
-    assert!(!session.has_model());
+    assert_eq!(session.model().id, "unknown");
 
     let summarize = NavigateTreeOptions {
         summarize: Some(true),
         ..Default::default()
     };
-    let error = session
-        .navigate_tree(&target, summarize.clone())
-        .await
-        .expect_err("summarization without a model must fail");
-    assert_eq!(
-        (error.message().clone(), before_tree_emitted.load(Ordering::SeqCst)),
-        (JsString::from("No model available for summarization"), false)
-    );
-    assert_eq!(session.session_manager().get_leaf_id(), Some(&old_leaf));
     let current_leaf = session
-        .navigate_tree(&old_leaf, summarize)
+        .navigate_tree(&old_leaf, summarize.clone())
         .await
         .expect("current-leaf no-op");
     assert!(!current_leaf.cancelled);
-    assert!(!before_tree_emitted.load(Ordering::SeqCst));
+    let missing = session
+        .navigate_tree(&"missing-id".into(), summarize.clone())
+        .await
+        .expect_err("missing target entry");
+    assert_eq!(missing.message(), "Entry missing-id not found");
+    assert_eq!(tree_hook_calls.load(Ordering::SeqCst), 0);
+
+    let error = session
+        .navigate_tree(&target, summarize.clone())
+        .await
+        .expect_err("built-in summary requires auth");
+    let expected = pi_coding_agent::core::auth_guidance::format_no_api_key_found_message("unknown").unwrap();
+    assert_eq!(error.message(), &expected);
+    assert_eq!(tree_hook_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(session.session_manager().get_leaf_id(), Some(&old_leaf));
 
     let navigation = session
-        .navigate_tree(&target, NavigateTreeOptions::default())
+        .navigate_tree(
+            &target,
+            NavigateTreeOptions {
+                custom_instructions: Some("Summary from the extension".into()),
+                ..summarize
+            },
+        )
         .await
-        .expect("navigate without summarizing");
-    assert!(!navigation.cancelled);
-    assert!(before_tree_emitted.load(Ordering::SeqCst));
+        .expect("extension summary does not require model auth");
+    let Some(SessionEntry::Known(KnownSessionEntry::BranchSummary(summary))) = navigation.summary_entry else {
+        panic!("expected the extension's branch summary");
+    };
+    assert_eq!(summary.summary, "Summary from the extension");
+    assert_eq!(summary.from_hook, Some(true));
+    assert_eq!(session.session_manager().get_leaf_id(), Some(&summary.id));
     session.dispose();
 }
 
