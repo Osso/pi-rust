@@ -214,7 +214,11 @@ async fn list_with_operations(
     let (dir_path, entries) = read_ls_directory(operations, cwd, path).await?;
     let (results, entry_limit_reached) =
         stat_and_limit_ls_entries(operations, &dir_path, &entries, effective_limit).await;
-    Ok(format_ls_listing(results, effective_limit, entry_limit_reached))
+    if results.is_empty() {
+        return Ok(text_result("(empty directory)".to_owned(), None));
+    }
+    let raw_output = JsString::join(&results, "\n");
+    Ok(format_ls_listing(&raw_output, effective_limit, entry_limit_reached))
 }
 
 async fn read_ls_directory(
@@ -272,13 +276,9 @@ async fn stat_and_limit_ls_entries(
     (results, entry_limit_reached)
 }
 
-fn format_ls_listing(results: Vec<JsString>, effective_limit: f64, entry_limit_reached: bool) -> AgentToolResult {
-    if results.is_empty() {
-        return text_result("(empty directory)".to_owned(), None);
-    }
-    let raw_output = JsString::join(&results, "\n");
+fn format_ls_listing(raw_output: &JsString, effective_limit: f64, entry_limit_reached: bool) -> AgentToolResult {
     let truncation = truncate_head(
-        &raw_output,
+        raw_output,
         TruncationOptions {
             max_lines: MAX_SAFE_INTEGER as f64,
             max_bytes: DEFAULT_MAX_BYTES as f64,
@@ -450,35 +450,7 @@ fn format_rtk_ls_output(stdout: &str, effective_limit: f64) -> AgentToolResult {
     } else {
         limited_lines.join("\n")
     });
-    let truncation = truncate_head(
-        &raw_output,
-        TruncationOptions {
-            max_lines: MAX_SAFE_INTEGER as f64,
-            max_bytes: DEFAULT_MAX_BYTES as f64,
-        },
-    );
-    let mut details = Map::new();
-    let mut notices = Vec::new();
-    if entry_limit_reached {
-        notices.push(entry_limit_notice(effective_limit));
-        details.insert("entryLimitReached".into(), json!(effective_limit));
-    }
-    if truncation.truncated {
-        notices.push(format!("{} limit reached", format_size(DEFAULT_MAX_BYTES as f64)));
-        details.insert(
-            "truncation".into(),
-            pi_js_compat::js_json::to_value(&truncation).expect("truncation metadata must serialize"),
-        );
-    }
-    let notice_text = if notices.is_empty() {
-        String::new()
-    } else {
-        format!("\n\n[{}]", notices.join(". "))
-    };
-    text_result(
-        truncation.content.clone() + notice_text,
-        (!details.is_empty()).then_some(Value::Object(details)),
-    )
+    format_ls_listing(&raw_output, effective_limit, entry_limit_reached)
 }
 
 // ============================================================================

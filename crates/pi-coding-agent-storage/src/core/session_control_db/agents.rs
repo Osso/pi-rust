@@ -2429,25 +2429,34 @@ fn read_registered_supervisor_session_authority(
     }
 }
 
+type SupervisorListenerRow = (Option<String>, Option<String>, Option<String>);
+
+fn query_supervisor_listener_row(
+    db: &Connection,
+    supervisor: &SupervisorRuntimeOwnership,
+) -> rusqlite::Result<Option<SupervisorListenerRow>> {
+    db.query_row(
+        "SELECT runtime_instance_id, session_path, session_path_asserted_at
+			 FROM runtime_mailbox_listeners
+			 WHERE recipient_session_id = ? AND recipient_agent_id_key = ? AND pid = ?",
+        params![
+            supervisor.session_id,
+            runtime_mailbox_agent_id_key(supervisor.agent_id.as_ref()),
+            supervisor.process_identity.pid
+        ],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .optional()
+}
+
 fn read_persisted_supervisor_session_authority(
     db: &Connection,
     session_path: &JsString,
     supervisor: &SupervisorRuntimeOwnership,
 ) -> Result<Option<SupervisorSessionAuthoritySnapshot>, ControlDbError> {
-    let listener: Option<(Option<String>, Option<String>, Option<String>)> = db
-        .query_row(
-            "SELECT runtime_instance_id, session_path, session_path_asserted_at
-			 FROM runtime_mailbox_listeners
-			 WHERE recipient_session_id = ? AND recipient_agent_id_key = ? AND pid = ?",
-            params![
-                supervisor.session_id,
-                runtime_mailbox_agent_id_key(supervisor.agent_id.as_ref()),
-                supervisor.process_identity.pid
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((runtime_instance_id, listener_session_path, asserted_at)) = listener else {
+    let Some((runtime_instance_id, listener_session_path, asserted_at)) =
+        query_supervisor_listener_row(db, supervisor)?
+    else {
         return Ok(None);
     };
     let Some(runtime_instance_id) = runtime_instance_id else {
@@ -2497,20 +2506,9 @@ fn supervisor_session_authority_is_current(
     supervisor: &SupervisorRuntimeOwnership,
     expected: &SupervisorSessionAuthoritySnapshot,
 ) -> Result<bool, ControlDbError> {
-    let listener: Option<(Option<String>, Option<String>, Option<String>)> = db
-        .query_row(
-            "SELECT runtime_instance_id, session_path, session_path_asserted_at
-			 FROM runtime_mailbox_listeners
-			 WHERE recipient_session_id = ? AND recipient_agent_id_key = ? AND pid = ?",
-            params![
-                supervisor.session_id,
-                runtime_mailbox_agent_id_key(supervisor.agent_id.as_ref()),
-                supervisor.process_identity.pid
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((runtime_instance_id, listener_session_path, asserted_at)) = listener else {
+    let Some((runtime_instance_id, listener_session_path, asserted_at)) =
+        query_supervisor_listener_row(db, supervisor)?
+    else {
         return Ok(false);
     };
     if runtime_instance_id.as_deref() != Some(expected.runtime_instance_id.as_str())

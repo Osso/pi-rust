@@ -55,6 +55,12 @@ pub fn str_value(value: Option<&JsValue>) -> Option<JsString> {
     }
 }
 
+/// Frozen `str(args?.file_path ?? args?.path)` for tool renderers.
+pub(super) fn render_args_path(args: &JsValue) -> Option<JsString> {
+    let path = args.get("file_path").filter(|value| !value.is_null());
+    str_value(path.or_else(|| args.get("path")))
+}
+
 /// `replaceTabs`: replace every tab with three spaces.
 pub fn replace_tabs(text: &JsString) -> JsString {
     text.replace("\t", "   ")

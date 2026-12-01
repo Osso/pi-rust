@@ -52,7 +52,7 @@ use std::sync::Arc;
 use indexmap::IndexSet;
 use pi_agent_core::agent::AgentTool;
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
 use crate::core::extensions::types::ToolDefinition;
 use crate::core::tools::tool_definition_wrapper::wrap_definition;
@@ -383,6 +383,13 @@ pub fn create_read_only_tools(cwd: &JsString, options: ToolsOptions) -> Vec<Arc<
     .collect()
 }
 
+async fn read_local_file(absolute_path: &JsString) -> std::io::Result<Vec<u8>> {
+    node_fs::validate_node_path(absolute_path)?;
+    tokio::fs::read(&encode_node_utf8(absolute_path))
+        .await
+        .map_err(|error| node_fs::operation_error(node_fs::node_promises_read_error(&error, absolute_path)))
+}
+
 /// Built-in tools reject an already-aborted signal with the frozen `Operation aborted` error.
 pub(crate) fn check_aborted(
     signal: Option<&pi_js_compat::abort::AbortSignal>,
@@ -391,6 +398,15 @@ pub(crate) fn check_aborted(
         return Err(pi_agent_core::agent::ToolError::new("Operation aborted"));
     }
     Ok(())
+}
+
+async fn wait_for_abort(signal: Option<&pi_js_compat::abort::AbortSignal>) {
+    match signal {
+        Some(signal) => {
+            signal.wait().await;
+        }
+        None => std::future::pending().await,
+    }
 }
 
 /// A tool result with one text block.

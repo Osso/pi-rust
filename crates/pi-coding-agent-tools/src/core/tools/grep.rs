@@ -584,7 +584,7 @@ async fn drain_rg_child(
             }
             result = &mut stderr_read, if stderr.is_none() => stderr = Some(result.unwrap_or_else(|error| throw_rg_pipe_error(error))),
             result = child.wait(), if status.is_none() => status = Some(result.map_err(|error| ToolError::new(error.to_string()))?),
-            () = cancellation(signal) => {
+            () = super::wait_for_abort(signal) => {
                 signal = None;
                 stop_rg_child(child, &mut stop_requested)?;
             }
@@ -663,15 +663,6 @@ fn throw_rg_pipe_error(error: io::Error) -> ! {
     crate::utils::uncaught::throw_native_uncaught(NativeNodeError::from(
         pi_js_compat::node_fs::node_stream_error_record(&error, "read"),
     ))
-}
-
-async fn cancellation(signal: Option<&AbortSignal>) {
-    match signal {
-        Some(signal) => {
-            signal.wait().await;
-        }
-        None => std::future::pending().await,
-    }
 }
 
 async fn read_cached_file_lines(

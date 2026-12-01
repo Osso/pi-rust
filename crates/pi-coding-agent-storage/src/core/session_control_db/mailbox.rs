@@ -13,7 +13,7 @@ use super::{
     MultiAgentRuntimeOwnershipRow, RUNTIME_MAILBOX_REGISTRATION_MAX_ATTEMPTS, RUNTIME_MAILBOX_ROUTING_MAX_ATTEMPTS,
     RuntimeMailboxAcceptanceCheck, RuntimeMailboxAddress, RuntimeMailboxListener, RuntimeMailboxListenerRow,
     RuntimeMailboxMessage, RuntimeMailboxMessageStatus, RuntimeMailboxRegistrationOptions, RuntimeMailboxRow,
-    compare_and_write_serialized_canonical_mailbox_payload, get_runtime_process_instance_id,
+    compare_and_write_serialized_canonical_mailbox_payload, get_runtime_process_instance_id, mailbox_row_from_row,
     multi_agent_runtime_ownership_rows_equal, parse_canonical_mailbox_payload, parse_process_identity,
     parse_stored_json_object_lossless, process_identity_is_alive, read_canonical_mailbox_row_by_id,
     read_canonical_mailbox_row_by_store_ref, read_multi_agent_runtime_ownership_row, read_runtime_mailbox_listener_row,
@@ -922,15 +922,7 @@ fn read_canonical_mailbox_rows_for_recipient(
                 recipient.agent_id.as_ref(),
                 limit
             ],
-            |row| {
-                Ok(RuntimeMailboxRow {
-                    id: row.get(0)?,
-                    session_path: row.get(1)?,
-                    message_id: row.get(2)?,
-                    data: row.get(3)?,
-                    updated_at: row.get(4)?,
-                })
-            },
+            mailbox_row_from_row,
         )?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
@@ -1620,15 +1612,7 @@ fn list_runtime_mailbox_messages_by_session_path(
         let rows = statement
             .query_map(
                 params![session_path, session_path, super::retention::mailbox_cutoff_ms()],
-                |row| {
-                    Ok(RuntimeMailboxRow {
-                        id: row.get(0)?,
-                        session_path: row.get(1)?,
-                        message_id: row.get(2)?,
-                        data: row.get(3)?,
-                        updated_at: row.get(4)?,
-                    })
-                },
+                mailbox_row_from_row,
             )?
             .collect::<Result<Vec<_>, _>>()?;
         let mut messages = Vec::with_capacity(rows.len());
@@ -1688,6 +1672,11 @@ pub(crate) fn is_lifecycle_notification_payload(message: &Map) -> bool {
         })
 }
 
+pub(super) const SESSION_HEALTH_SELECT: &str =
+    "SELECT session_id, agent_generation, pid, last_active_at, last_checked_at,
+            check_status, checked_generation, check_latency_ms, updated_at
+     FROM session_health";
+
 type SessionHealthRow = (
     JsString,
     u64,
@@ -1704,39 +1693,28 @@ pub(crate) fn read_session_health_row(
     db: &Connection,
     session_id: &JsString,
 ) -> Result<Option<SessionHealthRecord>, ControlDbError> {
-    let row: Option<SessionHealthRow> = db
+    let row = db
         .query_row(
-            "
-			SELECT
-				session_id,
-				agent_generation,
-				pid,
-				last_active_at,
-				last_checked_at,
-				check_status,
-				checked_generation,
-				check_latency_ms,
-				updated_at
-			FROM session_health
-			WHERE session_id = ?
-			",
+            &format!("{SESSION_HEALTH_SELECT} WHERE session_id = ?"),
             params![session_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                    row.get(8)?,
-                ))
-            },
+            decode_session_health_row,
         )
         .optional()?;
     Ok(row.map(session_health_from_row))
+}
+
+pub(super) fn decode_session_health_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionHealthRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+    ))
 }
 
 pub(crate) fn session_health_from_row(row: SessionHealthRow) -> SessionHealthRecord {
