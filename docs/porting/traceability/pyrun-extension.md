@@ -81,6 +81,7 @@ Proof: `/tmp/pi-rust-repin2/ext-b/pyrun-detached-evaluation-tests.log`.
 | --- | --- |
 | artifact paths, canonical parameters, manifest/tool-call correlation, collisions | native real-artifact tests and lossless parameter regressions |
 | complete-line replay, terminal/error/lost runtime, multiple terminal rejection, truncation skip | replay tests, `repin_replays_capped_artifacts_without_treating_truncation_as_terminal` |
+| `0da55c1d3`: Synthesized terminal error details serialize as `error`, `type`, `console`. Lost-runner details serialize as `error`, `executed`, `type`, `console`, `outputPath`. Raw runner results keep their original key order. | `replays_a_complete_terminal_error_with_preceding_console_output` and `ignores_an_incomplete_trailing_record_when_reporting_a_lost_runtime` compare the complete serialized details after durable artifact replay. |
 | cancelling/legacy cancelling settlement and missing activation snapshot | three real control-DB settlement tests |
 | restored/live `.runner-error`, trimming/empty default, failure marker, child termination | `repin_restored_runner_error_writes_failure_before_lost_runtime`, `repin_observed_runner_error_wakes_and_keeps_the_original_diagnostic` |
 | 1 MiB bounded seek/read cursor, partial fragments, unread-byte status and immediate drain | `fragmented_artifact_lines_keep_unpaired_units`; live >1 MiB source-oracle test; foreground runner observation |

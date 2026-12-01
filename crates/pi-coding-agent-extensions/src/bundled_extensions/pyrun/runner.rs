@@ -103,8 +103,6 @@ struct CanonicalPyrunEvalResultRef<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     approval: &'a Option<CanonicalPyrunApprovalRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    console: &'a Option<Vec<CanonicalPyrunConsoleEntry>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     error: &'a Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
     executed: &'a Option<JsString>,
@@ -112,6 +110,9 @@ struct CanonicalPyrunEvalResultRef<'a> {
     result_type: &'a JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     value: &'a Option<Value>,
+    // Replay appends console to synthesized results; runner objects keep their raw order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    console: &'a Option<Vec<CanonicalPyrunConsoleEntry>>,
 }
 
 #[derive(Deserialize)]
@@ -140,11 +141,11 @@ impl Serialize for CanonicalPyrunEvalResult {
         }
         CanonicalPyrunEvalResultRef {
             approval: &self.approval,
-            console: &self.console,
             error: &self.error,
             executed: &self.executed,
             result_type: &self.result_type,
             value: &self.value,
+            console: &self.console,
         }
         .serialize(serializer)
     }
