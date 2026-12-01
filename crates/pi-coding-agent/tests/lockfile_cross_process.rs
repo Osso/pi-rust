@@ -118,6 +118,7 @@ fn a_stale_typescript_lock_is_reclaimed_by_rust() {
     let root = source_root();
     let dir = temp_dir("stale");
     let target = dir.join("trust.json");
+    std::fs::write(&target, "{}").unwrap();
     let mut holder = spawn_peer(&root, "hold", &target, Some("1500"));
     assert_eq!(read_line(&mut holder), "LOCKED");
 

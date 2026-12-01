@@ -1,12 +1,25 @@
 # lockfile traceability (support module)
 
 Rust: `crates/pi-coding-agent-base/src/utils/lockfile.rs`.
-Source contract: `proper-lockfile` 4.1.2 (`lib/lockfile.js`, `lib/mtime-precision.js`, `lib/adapter.js`)
-as used by `core/auth-storage.ts`, `core/trust-manager.ts`, and `core/models-store.ts`.
+Source contract: `proper-lockfile` 4.1.2 (`lib/lockfile.js`, `lib/mtime-precision.js`, `lib/adapter.js`).
 
 The TypeScript and Rust runtimes must share one agent directory, so the on-disk protocol is the
 contract: a directory named `<file>.lock` (or `options.lockfilePath`), its mtime as the liveness
 signal, and `stale`/`retries` rules.
+
+## Common-pin defaults — `0da55c1d3`
+
+Finding w75-1: derived Rust defaults made `stale_ms = 0` (clamped to 2,000 ms) and disabled realpath. `LockOptions::default()` now uses the frozen defaults from `lib/lockfile.js:204–221`: 10,000 ms stale, no explicit update interval (half the effective stale window), zero retries, and realpath enabled.
+
+| Frozen caller | Stale / update interval | Retries and path overrides |
+|---|---|---|
+| `settings-manager.ts` | 10 s / 5 s | No library retries; manager makes 10 sync attempts, 20 ms apart on `ELOCKED`. `realpath: false`. |
+| `trust-manager.ts` | 10 s / 5 s | No library retries; trust store retries outside the library. `realpath: false` and explicit `<trust.json>.lock` path. |
+| `auth-storage.ts` sync | 30 s / 15 s | No library retries; auth store retries outside the library. Realpath enabled. |
+| `auth-storage.ts` async | 30 s / 15 s | Auth store supplies the frozen 10 jittered retries (100 ms minimum, factor 2, 10 s cap) and compromise handler. Realpath enabled. |
+| `idle-session-archive.ts` | 10 s / 5 s | Zero retries and realpath enabled; the caller supplies only a compromise handler. |
+
+The options audit includes native and cross-process fixtures: use existing targets when realpath is enabled, or opt out for the trust-style custom path test. No test stale interval or assertion was weakened. The [settings regression](settings-manager.md#common-pin-lock-staleness--0da55c1d3) checks the default window at the save boundary.
 
 ## Common-pin auth dependency revalidation
 

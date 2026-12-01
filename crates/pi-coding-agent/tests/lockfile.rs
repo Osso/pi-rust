@@ -68,6 +68,7 @@ fn lock_directory_failure_reports_the_node_fs_error() {
 fn a_held_lock_reports_elocked_and_keeps_the_directory() {
     let dir = temp_dir("held");
     let target = dir.join("trust.json");
+    fs::write(&target, "{}").unwrap();
     let guard = acquire_sync(&target, &LockOptions::default()).unwrap();
 
     let error = acquire_sync(&target, &LockOptions::default()).expect_err("second lock must fail");
@@ -84,6 +85,7 @@ fn a_held_lock_reports_elocked_and_keeps_the_directory() {
 fn a_stale_lock_directory_is_removed_and_reacquired() {
     let dir = temp_dir("stale");
     let target = dir.join("settings.json");
+    fs::write(&target, "{}").unwrap();
     let lock = lock_path(&target);
     fs::create_dir_all(&lock).unwrap();
     let old = SystemTime::now() - Duration::from_secs(5);
@@ -107,6 +109,7 @@ fn retries_wait_for_the_holder_to_release() {
     runtime.block_on(async {
         let dir = temp_dir("retry");
         let target = dir.join("models-store.json");
+        fs::write(&target, "{}").unwrap();
         let holder = acquire_sync(&target, &LockOptions::default()).unwrap();
         let release_holder = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
@@ -136,6 +139,7 @@ fn custom_lockfile_path_and_check_report_lock_state() {
     let custom = dir.join("custom.lock");
     let options = LockOptions {
         lockfile_path: Some(custom.clone()),
+        realpath: false,
         ..LockOptions::default()
     };
 
@@ -170,6 +174,7 @@ fn async_acquisition_keeps_the_mtime_fresh_and_reports_compromise() {
     runtime.block_on(async {
         let dir = temp_dir("refresh");
         let target = dir.join("auth.json");
+        fs::write(&target, "{}").unwrap();
         let options = LockOptions {
             stale_ms: 1_000,
             update_ms: Some(1_000),
