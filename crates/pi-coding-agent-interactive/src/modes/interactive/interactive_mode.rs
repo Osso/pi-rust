@@ -10751,11 +10751,8 @@ impl InteractiveMode {
         let mode_id = self.ui_id.get();
         let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |entry_id: JsString| {
             with_mode(mode_id, |mode| {
-                mode.restore_editor();
                 tokio::task::spawn_local(async move {
-                    mode.fork_from_entry(&entry_id)
-                        .await
-                        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+                    mode.fork_from_entry(&entry_id).await;
                 });
             });
         });
@@ -10770,27 +10767,28 @@ impl InteractiveMode {
         self.show_selector_with_focus(component(selector), focus);
     }
 
-    async fn fork_from_entry(&self, entry_id: &JsString) -> Result<(), CallbackError> {
-        let runtime = self.runtime.clone();
-        match runtime
+    async fn fork_from_entry(&self, entry_id: &JsString) {
+        let status = self
+            .runtime
             .fork(entry_id, crate::core::agent_session_runtime::ForkPosition::Before, None)
             .await
-        {
-            Ok(result) if !result.cancelled => {
+            .and_then(|result| {
+                if result.cancelled {
+                    return Ok(None);
+                }
                 self.pending_compaction_summary_edit_id.borrow_mut().take();
                 self.live_compaction_display.borrow_mut().take();
                 self.editor()
                     .borrow_mut()
                     .set_text(&result.selected_text.unwrap_or_default())?;
-                self.show_status("Forked to new session");
-            }
-            Ok(_) => {
-                drop(runtime);
-                self.ui.request_render();
-            }
+                Ok(Some("Forked to new session"))
+            });
+        self.restore_editor();
+        match status {
+            Ok(Some(message)) => self.show_status(message),
+            Ok(None) => {}
             Err(error) => self.show_error(&error.message),
         }
-        Ok(())
     }
 
     fn show_tree_selector(&self, initial_selected_id: Option<JsString>, filter_mode: Option<TreeFilterMode>) {
@@ -21265,6 +21263,94 @@ mod ui_tests {
                 assert!(output.contains("Forked to new session"));
                 assert_eq!(mode.editor().borrow().get_text().unwrap(), "hi");
                 assert!(mode.session().messages().is_empty());
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn fork_selector_keeps_focus_while_before_fork_is_pending() {
+        use crate::core::extensions::types::SessionBeforeForkResult;
+        use crate::core::extensions::{
+            ExtensionFactory, LoadExtensionsResult, create_extension_runtime, load_extension_from_factory,
+        };
+
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let handler_entered = Arc::clone(&entered);
+        let handler_release = Arc::clone(&release);
+        let factory: ExtensionFactory = Arc::new(move |api| {
+            let entered = Arc::clone(&handler_entered);
+            let release = Arc::clone(&handler_release);
+            let registered = api.on_session_before_fork(move |_, _| {
+                let entered = Arc::clone(&entered);
+                let release = Arc::clone(&release);
+                Box::pin(async move {
+                    entered.notify_one();
+                    release.notified().await;
+                    Ok(None)
+                }) as BoxFuture<'static, Result<Option<SessionBeforeForkResult>, HandlerError>>
+            });
+            Box::pin(async move { registered.map_err(HandlerError::new) })
+        });
+        let runtime = create_extension_runtime();
+        let extension = load_extension_from_factory(
+            factory,
+            &"/tmp".into(),
+            Arc::new(crate::core::event_bus::EventBusController::new()),
+            runtime.clone(),
+            &"/tmp/held-before-fork".into(),
+        )
+        .await
+        .expect("load fork hook");
+        let loader = Arc::new(StaticResourceLoader {
+            extensions: Some(LoadExtensionsResult {
+                extensions: vec![extension],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        });
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
+                let mut events = start(&mode).await;
+                terminal.borrow_mut().send_read(b"draft to fork\r");
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("hello from faux")
+                })
+                .await;
+                terminal.borrow_mut().send_read(b"/fork\r");
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Fork from Message")
+                })
+                .await;
+
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("session_before_fork must start");
+                terminal.borrow_mut().send_input("early draft");
+                mode.ui.process_events();
+                let draft_while_pending = mode.editor().borrow().get_text().unwrap();
+                let slot_while_pending = JsString::join(mode.editor_container.borrow_mut().render(80), "\n");
+
+                release.notify_one();
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Forked to new session")
+                })
+                .await;
+                assert_eq!(
+                    draft_while_pending, "",
+                    "editor accepted input during session_before_fork"
+                );
+                assert!(slot_while_pending.contains("Fork from Message"));
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "draft to fork");
+                terminal.borrow_mut().send_input("!");
+                mode.ui.process_events();
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "draft to fork!");
+                mode.stop().unwrap();
             })
             .await;
     }
