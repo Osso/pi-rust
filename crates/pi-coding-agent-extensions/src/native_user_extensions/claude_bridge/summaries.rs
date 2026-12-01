@@ -277,18 +277,22 @@ async fn consume_query(
                 }
             }
             "result" => {
+                process.end_input();
+                let rejection = rejection.take();
                 error = result_error(&frame);
                 quota = error
                     .as_ref()
                     .and_then(|error| quota_rejection(error, rejection.as_ref()));
                 if let (Some(failure), Some(rejection)) = (&error, &rejection) {
                     error = Some(super::rate_limit::label(rejection, failure));
-                    retry_after_ms = super::rate_limit::retry_after_ms_from_rejection(rejection)?;
+                    if let Some(delay) = super::rate_limit::retry_after_ms_from_rejection(rejection)? {
+                        retry_after_ms = Some(delay);
+                    }
                 }
                 if error.is_none() {
-                    final_text = string(&frame, "result");
+                    let result = string(&frame, "result");
+                    final_text = if result.is_empty() { assistant.clone() } else { result };
                 }
-                break;
             }
             _ => {}
         }
@@ -379,25 +383,15 @@ async fn run_summary(
                     .map(|n| format!("retrying on {n}"))
                     .unwrap_or_else(|| "no account left".into())
             ))?;
-            let next = match next {
-                Some(next) => next,
-                None => {
-                    *terminal_logged = true;
-                    bridge.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
-                        "compact summary: error {}",
-                        super::account_state::ACCOUNTS_EXHAUSTED
-                    ))?;
-                    return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED).into());
-                }
-            };
-            launch = bridge.launch_options_for_profile(
-                model,
-                &unprojected,
-                options,
-                cwd.clone(),
-                Some(&next),
-                "compact-summary",
-            )?;
+            if next.is_none() {
+                *terminal_logged = true;
+                bridge.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
+                    "compact summary: error {}",
+                    super::account_state::ACCOUNTS_EXHAUSTED
+                ))?;
+                return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED).into());
+            }
+            launch = bridge.launch_options(model, &unprojected, options, cwd.clone(), "compact-summary")?;
             launch.executable = executable.clone();
             continue;
         }

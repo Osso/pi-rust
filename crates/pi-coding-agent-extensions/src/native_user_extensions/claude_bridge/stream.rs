@@ -260,19 +260,9 @@ impl StreamDecoder {
                 AssistantContent::Thinking(thinking)
             }
             "tool_use" => {
-                let name = scalar(block, "name")?;
-                let Some(name) = self.names.get(&name).or_else(|| self.names.get(&name.to_lowercase())) else {
+                let Some(mut call) = self.decode_tool_call(block)? else {
                     return Ok(());
                 };
-                let mut call = ToolCall::new(
-                    scalar(block, "id")?,
-                    name,
-                    block
-                        .get("input")
-                        .and_then(JsValue::as_object)
-                        .cloned()
-                        .unwrap_or_default(),
-                );
                 call.index = index;
                 call.partial_json = Some(JsString::default());
                 AssistantContent::ToolCall(call)
@@ -289,6 +279,19 @@ impl StreamDecoder {
             _ => AssistantMessageEvent::ToolCallStart { content_index, partial },
         });
         Ok(())
+    }
+
+    fn decode_tool_call(&self, block: &JsValue) -> Result<Option<ToolCall>, CallbackError> {
+        let name = scalar(block, "name")?;
+        let Some(name) = self.names.get(&name).or_else(|| self.names.get(&name.to_lowercase())) else {
+            return Ok(None);
+        };
+        let args = block
+            .get("input")
+            .and_then(JsValue::as_object)
+            .cloned()
+            .unwrap_or_default();
+        Ok(Some(ToolCall::new(scalar(block, "id")?, name, args)))
     }
 
     fn block_index(&self, event: &JsValue) -> Option<usize> {
@@ -450,23 +453,16 @@ impl StreamDecoder {
         block: &JsValue,
         events: &mut Vec<AssistantMessageEvent>,
     ) -> Result<(), CallbackError> {
-        let fake_event = JsValue::object([("index", JsValue::Number(-1.0))]);
-        let count = self.output.content.len();
-        self.start_block(&fake_event, block, events, false)?;
-        if count == self.output.content.len() {
-            return Ok(());
-        }
         let kind = scalar(block, "type")?;
         let (delta_type, key) = match kind.as_str() {
             "thinking" => ("thinking_delta", "thinking"),
             "text" => ("text_delta", "text"),
-            _ => ("input_json_delta", "partial_json"),
+            "tool_use" => return self.append_complete_tool_call(block, events),
+            _ => return Ok(()),
         };
-        let text = if kind == "tool_use" {
-            js_json::stringify_lossless(block.get("input").unwrap_or(&JsValue::Object(JsObject::new()))).into()
-        } else {
-            string(block, key)
-        };
+        let fake_event = JsValue::object([("index", JsValue::Number(-1.0))]);
+        self.start_block(&fake_event, block, events, false)?;
+        let text = string(block, key);
         let delta = JsValue::object([
             ("index", JsValue::Number(-1.0)),
             (
@@ -484,6 +480,31 @@ impl StreamDecoder {
             v.thinking_signature = Some(scalar(block, "signature")?);
         }
         self.end_block(&fake_event, events);
+        Ok(())
+    }
+
+    fn append_complete_tool_call(
+        &mut self,
+        block: &JsValue,
+        events: &mut Vec<AssistantMessageEvent>,
+    ) -> Result<(), CallbackError> {
+        let Some(mut call) = self.decode_tool_call(block)? else {
+            return Ok(());
+        };
+        call.arguments = map_tool_args(&call.name, &call.arguments);
+        self.start(events);
+        let content_index = self.output.content.len();
+        self.output.content.push(AssistantContent::ToolCall(call.clone()));
+        let partial = self.output.clone();
+        events.push(AssistantMessageEvent::ToolCallStart {
+            content_index,
+            partial: partial.clone(),
+        });
+        events.push(AssistantMessageEvent::ToolCallEnd {
+            content_index,
+            tool_call: Box::new(call),
+            partial,
+        });
         Ok(())
     }
 

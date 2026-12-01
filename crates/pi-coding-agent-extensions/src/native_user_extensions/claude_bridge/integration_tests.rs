@@ -82,6 +82,23 @@ pub(super) fn model(config: &ProviderConfig) -> pi_ai::types::Model {
     model
 }
 
+fn fixture_account_provider(dir: &tempfile::TempDir, ordered: &[&str], logged_in: &[&str]) -> provider::BridgeProvider {
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    for name in ordered {
+        let credentials = if logged_in.contains(name) {
+            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#
+        } else {
+            "{}"
+        };
+        std::fs::write(home.join(format!(".claude/{name}.credentials.json")), credentials).unwrap();
+    }
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let profiles = ordered.iter().map(|name| (*name).into()).collect();
+    *bridge.accounts.lock().unwrap() = Ok(Some(account_state::AccountManager::new(home, profiles).unwrap()));
+    bridge
+}
+
 #[tokio::test]
 async fn claude_bridge_rejects_duplicate_account_profiles_before_launch() {
     let (dir, config, _) = setup().await;
@@ -173,6 +190,24 @@ async fn claude_bridge_profile_quota_rejection_replays_same_request_and_keeps_se
     );
     let mut peer = account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap();
     assert_eq!(peer.selected_profile().unwrap().as_deref(), Some("b"));
+}
+
+#[tokio::test]
+async fn claude_bridge_nonzero_exit_keeps_the_structured_result_error() {
+    let (dir, config, _) = setup().await;
+    let bridge = fixture_account_provider(&dir, &["a"], &["a"]);
+    let output = bridge
+        .stream(
+            model(&config),
+            context("account-quota-nonzero-exit"),
+            Some(options(&dir)),
+        )
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(output.stop_reason, StopReason::Error);
+    assert_eq!(output.error_message.unwrap(), account_state::ACCOUNTS_EXHAUSTED);
 }
 
 #[tokio::test]
@@ -444,6 +479,25 @@ async fn claude_bridge_one_off_summary_rotates_after_nonzero_exit_after_quota_re
     assert_eq!(text.text, "Claude: summary-quota");
     let mut peer = account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap();
     assert_eq!(peer.selected_profile().unwrap().as_deref(), Some("b"));
+}
+
+#[tokio::test]
+async fn claude_bridge_summary_rotation_skips_a_logged_out_account() {
+    let (dir, config, _) = setup().await;
+    let bridge = fixture_account_provider(&dir, &["a", "b", "c"], &["a", "c"]);
+    let mut opts = options(&dir);
+    opts.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    let output = bridge
+        .stream(model(&config), context("summary-skip-invalid-account"), Some(opts))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
+    let [AssistantContent::Text(text)] = output.content.as_slice() else {
+        panic!("expected summary text: {:?}", output.content);
+    };
+    assert_eq!(text.text, "Claude: summary-skip-invalid-account");
 }
 
 #[tokio::test]
@@ -798,6 +852,48 @@ async fn claude_bridge_cancellation_during_initialize_ends_the_stream_and_reaps_
     })
     .await
     .expect("Claude child must exit and be reaped");
+}
+
+#[tokio::test]
+async fn claude_bridge_abort_before_init_rotates_the_existing_mirror() {
+    let (dir, config, _) = setup().await;
+    let stream = config.stream_simple.as_ref().unwrap();
+    let model = model(&config);
+    let opts = options(&dir);
+    let mut history = context("hello");
+    let first = stream(model.clone(), history.clone(), Some(opts.clone()))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(first.stop_reason, StopReason::Stop);
+    history.messages.push(Message::Assistant(Box::new(first)));
+
+    std::fs::remove_file(dir.path().join(".fixture-pid")).unwrap();
+    let stall = dir.path().join(".fixture-stall-initialize");
+    std::fs::write(&stall, "").unwrap();
+    let mut interrupted = history.clone();
+    interrupted.messages.extend(context("interrupted").messages);
+    let controller = pi_js_compat::abort::AbortController::new();
+    let mut abortable = opts.clone();
+    abortable.stream.request.signal = Some(controller.signal());
+    let pending = stream(model.clone(), interrupted, Some(abortable)).unwrap();
+    wait_for_fixture_pid(&dir).await;
+    controller.abort(None);
+    let aborted = tokio::time::timeout(std::time::Duration::from_secs(5), pending.result())
+        .await
+        .expect("the resumed query must settle on abort")
+        .unwrap();
+    assert_eq!(aborted.stop_reason, StopReason::Aborted);
+    std::fs::remove_file(stall).unwrap();
+
+    history.messages.extend(context("assert-session-cleared").messages);
+    let rebuilt = stream(model, history, Some(opts)).unwrap().result().await.unwrap();
+    assert_eq!(rebuilt.stop_reason, StopReason::Stop, "{:?}", rebuilt.error_message);
+    let [AssistantContent::Text(text)] = rebuilt.content.as_slice() else {
+        panic!("expected rebuild confirmation: {:?}", rebuilt.content);
+    };
+    assert_eq!(text.text, "rebuilt");
 }
 
 async fn wait_for_failed_query(dir: &tempfile::TempDir) -> String {
@@ -2074,6 +2170,124 @@ fn claude_bridge_record_stream_appends_only_sdk_yielded_messages() {
     assert_eq!(types.last().map(String::as_str), Some("result"), "{types:?}");
     assert!(types.iter().any(|kind| kind == "stream_event"), "{types:?}");
     assert!(!types.iter().any(|kind| kind.starts_with("control_")), "{types:?}");
+}
+
+pub(super) fn rerun_fixture_test(module: &str, name: &str) -> std::process::Command {
+    let (_, module) = module.split_once("::").unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", &format!("{module}::{name}"), "--nocapture"]);
+    command
+}
+
+#[tokio::test]
+async fn claude_bridge_drains_stdout_after_result() {
+    const RECORD: &str = "CLAUDE_BRIDGE_RECORD_STREAM";
+    if std::env::var_os(RECORD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = rerun_fixture_test(module_path!(), "claude_bridge_drains_stdout_after_result")
+            .env(RECORD, dir.path().join("stream.jsonl"))
+            .output()
+            .unwrap();
+        assert!(output.stdout.starts_with(b"\nrunning 1 test\n"), "{output:?}");
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+
+    let (dir, config, _) = setup().await;
+    let run = |options| async {
+        let stream =
+            config.stream_simple.as_ref().unwrap()(model(&config), context("output-after-result"), Some(options))
+                .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), stream.result())
+            .await
+            .expect("the query must close stdin and drain stdout")
+            .unwrap()
+    };
+    let provider = run(options(&dir)).await;
+    assert_eq!(provider.stop_reason, StopReason::Error);
+    assert_eq!(provider.error_message.unwrap(), "fixture result error");
+    let path = std::env::var_os(RECORD).unwrap();
+    let recording = std::fs::read_to_string(&path).unwrap();
+    let tail = recording.lines().last().expect("recorded SDK output");
+    assert_eq!(
+        tail,
+        r#"{"type":"user","message":{"role":"user","content":"late SDK message"}}"#,
+    );
+
+    let mut summary = options(&dir);
+    summary.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    let summary = run(summary).await;
+    assert_eq!(summary.stop_reason, StopReason::Stop, "{:?}", summary.error_message);
+    let [AssistantContent::Text(text)] = summary.content.as_slice() else {
+        panic!("expected summary text: {:?}", summary.content);
+    };
+    assert_eq!(text.text, "late summary text");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), recording);
+}
+
+#[tokio::test]
+async fn claude_bridge_skips_non_json_lines_from_the_configured_cli() {
+    let (dir, config, _) = setup().await;
+    std::fs::write(dir.path().join(".fixture-stdout-banner"), "").unwrap();
+    for retention in [None, Some(pi_ai::types::CacheRetention::None)] {
+        let mut opts = options(&dir);
+        opts.stream.cache_retention = retention;
+        let output = config.stream_simple.as_ref().unwrap()(model(&config), context("hello"), Some(opts))
+            .unwrap()
+            .result()
+            .await
+            .unwrap();
+        assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
+        let [AssistantContent::Text(text)] = output.content.as_slice() else {
+            panic!("expected answer: {:?}", output.content);
+        };
+        assert_eq!(text.text, "Claude: hello");
+    }
+}
+
+#[tokio::test]
+async fn claude_bridge_complete_tool_call_emits_mapped_start_and_end_without_delta() {
+    use pi_ai::types::{AssistantMessageEvent, DoneReason};
+    let (dir, config, _) = setup().await;
+    let mut stream =
+        config.stream_simple.as_ref().unwrap()(model(&config), read_context("complete-read-tool"), Some(options(&dir)))
+            .unwrap();
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(event.unwrap());
+    }
+    let [
+        AssistantMessageEvent::Start { .. },
+        AssistantMessageEvent::ToolCallStart {
+            content_index: 0,
+            partial: start,
+        },
+        AssistantMessageEvent::ToolCallEnd {
+            content_index: 0,
+            tool_call,
+            partial: end,
+        },
+        AssistantMessageEvent::Done {
+            reason: DoneReason::ToolUse,
+            message,
+        },
+    ] = events.as_slice()
+    else {
+        panic!("expected exactly start, toolcall_start, toolcall_end, done: {events:?}");
+    };
+    let args = js_json::parse_lossless(r#"{"path":"README.md"}"#)
+        .unwrap()
+        .into_object()
+        .unwrap();
+    for output in [start, end, message] {
+        let [AssistantContent::ToolCall(call)] = output.content.as_slice() else {
+            panic!("expected one completed tool call: {:?}", output.content);
+        };
+        assert_eq!(call.id, "tool-complete-read");
+        assert_eq!(call.name, "read");
+        assert_eq!(call.arguments, args);
+    }
+    assert_eq!(tool_call.arguments, args);
 }
 
 #[tokio::test]

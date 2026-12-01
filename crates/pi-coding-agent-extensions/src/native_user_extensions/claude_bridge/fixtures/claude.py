@@ -77,10 +77,16 @@ with open(".fixture-pid", "w", encoding="ascii") as pid_file:
 if os.path.exists(".fixture-stall-initialize"):
     import time
     time.sleep(300)
+banner = os.path.exists(".fixture-stdout-banner")
+if banner:
+    print("\nStarting Claude", flush=True)
 init = read()
 assert init["type"] == "control_request"
 assert init["request"]["subtype"] == "initialize"
 send({"type": "control_response", "response": {"subtype": "success", "request_id": init["request_id"], "response": {}}})
+if banner:
+    sys.stdout.buffer.write(b" \t\r\nWrapper banner: \xff\r")
+    sys.stdout.buffer.flush()
 send({"type": "system", "subtype": "init", "session_id": "11111111-1111-4111-8111-111111111111"})
 user = read()
 with open(".fixture-first-user.json", "w", encoding="utf-8") as record:
@@ -109,7 +115,7 @@ if "--max-turns" in args:
         send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": resets_at}})
         send({"type": "result", "subtype": "success", "is_error": True, "result": "Rate limited"})
         sys.exit(1)
-    elif "summary-quota" in text:
+    elif "summary-quota" in text or text == "summary-skip-invalid-account":
         root = os.environ["CLAUDE_CONFIG_DIR"]
         profile = os.path.basename(root)
         if profile == "a":
@@ -119,8 +125,11 @@ if "--max-turns" in args:
             if os.path.exists(".fixture-summary-quota-throws"):
                 sys.exit(1)
         else:
-            assert profile == "b", root
+            expected = "c" if text == "summary-skip-invalid-account" else "b"
+            assert profile == expected, root
             answer("Claude: " + text, "summary-msg")
+    elif text == "output-after-result":
+        send({"type": "result", "subtype": "success", "is_error": False, "result": ""})
     elif "summary-error" in text:
         send({"type": "result", "subtype": "success", "is_error": True, "result": "summary failed \udfff"})
     elif "summary-empty" in text:
@@ -151,7 +160,7 @@ elif text in ["assert-lifecycle-rebuild", "assert-session-cleared"]:
     assert records[0]["message"]["content"] == "hello", records
     assert records[1]["message"]["content"][0]["text"] == "Claude: hello", records
     answer("rebuilt", "rebuild-msg")
-elif text in ["account-quota", "account-quota-after-output"]:
+elif text in ["account-quota", "account-quota-after-output", "account-quota-nonzero-exit"]:
     root = os.environ["CLAUDE_CONFIG_DIR"]
     name = os.path.basename(root)
     if name == "a":
@@ -165,6 +174,9 @@ elif text in ["account-quota", "account-quota-after-output"]:
         import time
         send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": time.time() + 3600}})
         send({"type": "result", "subtype": "success", "is_error": True, "result": "Rate limited"})
+        if text == "account-quota-nonzero-exit":
+            print("fixture exit diagnostic", file=sys.stderr, flush=True)
+            sys.exit(1)
     else:
         assert name == "b", root
         with open(os.path.join(root, ".credentials.json"), "w", encoding="utf-8") as saved:
@@ -387,6 +399,13 @@ elif text == "error-wait":
     time.sleep(300)
 elif text == "error":
     send({"type": "result", "subtype": "success", "is_error": True, "result": "Quota \udfff"})
+elif text == "output-after-result":
+    send({"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": ["fixture result error"]})
+elif text == "complete-read-tool":
+    send({"type": "assistant", "message": {"model": "claude-opus-5-5", "stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "name": "mcp__custom-tools__read", "id": "tool-complete-read", "input": {"file_path": "README.md"}},
+    ]}})
+    send({"type": "result", "subtype": "success", "is_error": False, "result": ""})
 elif text == "blocked-control-write":
     send({"type": "control_request", "request_id": "blocked", "request": {"subtype": "mcp_message", "server_name": "custom-tools", "message": {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}}})
     with open(".fixture-control-blocked", "w", encoding="ascii") as marker:
@@ -410,3 +429,10 @@ else:
 # Like the real CLI in stream-json input mode: exit only once the host closes stdin.
 while sys.stdin.readline():
     pass
+
+if text == "output-after-result":
+    if "--max-turns" in args:
+        send({"type": "assistant", "message": {"content": [{"type": "text", "text": "late summary text"}]}})
+    else:
+        send({"type": "user", "message": {"role": "user", "content": "late SDK message"}})
+        send({"type": "system", "subtype": "session_state_changed", "state": "idle", "sdk_host_only": True})
