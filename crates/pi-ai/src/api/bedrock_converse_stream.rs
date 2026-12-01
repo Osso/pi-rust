@@ -38,7 +38,7 @@ use crate::utils::event_stream::{
 };
 use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::provider_headers_to_record;
-use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
+use crate::utils::json_parse::{parse_streaming_tool_arguments, parse_tool_call_argument_parts};
 use crate::utils::provider_env::{get_provider_env_value, resolve_cache_retention};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::base64;
@@ -310,19 +310,15 @@ fn strip_bedrock_output_scratch(output: &mut AssistantMessage, redacted_chunks: 
     }
 }
 
-fn finalize_bedrock_terminal_output(
-    output: &mut AssistantMessage,
-    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
-) -> Result<(), BedrockError> {
+fn finalize_bedrock_terminal_output(output: &mut AssistantMessage, redacted_chunks: &mut HashMap<usize, Vec<u8>>) {
     for block in &mut output.content {
         if let AssistantContent::ToolCall(tool_call) = block
             && tool_call.partial_json.is_some()
         {
-            finalize_bedrock_tool_call_arguments(tool_call).map_err(BedrockError::stream)?;
+            finalize_bedrock_tool_call_arguments(tool_call);
         }
     }
     strip_bedrock_output_scratch(output, redacted_chunks);
-    Ok(())
 }
 
 async fn drive(
@@ -431,7 +427,7 @@ fn finish_bedrock_stream(
             if !message_stopped {
                 return Err(BedrockError::stream("Bedrock stream ended before messageStop"));
             }
-            finalize_bedrock_terminal_output(output, redacted_chunks)?;
+            finalize_bedrock_terminal_output(output, redacted_chunks);
             let done_reason = match reason {
                 StopReason::Stop => DoneReason::Stop,
                 StopReason::Length => DoneReason::Length,
@@ -1108,7 +1104,7 @@ fn handle_message(
         }
         "contentBlockStart" => start_tool_block(sender, output, &payload),
         "contentBlockDelta" => handle_content_block_delta(sender, output, &payload, redacted_chunks),
-        "contentBlockStop" => handle_content_block_stop(sender, output, &payload, redacted_chunks)?,
+        "contentBlockStop" => handle_content_block_stop(sender, output, &payload, redacted_chunks),
         "messageStop" => {
             let reason = payload
                 .get("stopReason")
@@ -1257,10 +1253,7 @@ fn append_tool_delta(
     };
     let partial_json = block.partial_json.get_or_insert_default();
     partial_json.push_str(input);
-    block.arguments = parse_streaming_json(Some(partial_json))
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    block.arguments = parse_streaming_tool_arguments(Some(partial_json));
     sender.push(AssistantMessageEvent::ToolCallDelta {
         content_index: index,
         delta: input.clone(),
@@ -1371,18 +1364,10 @@ fn append_redacted_thinking_chunk(
     redacted_chunks.entry(content_index).or_default().extend(chunk);
 }
 
-fn finalize_bedrock_tool_call_arguments(block: &mut ToolCall) -> Result<(), JsString> {
-    let parsed = parse_tool_call_arguments(block.partial_json.as_ref());
-    let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
-        return Err("parseToolCallArguments did not return object arguments".into());
-    };
-    block.arguments = arguments.clone();
-    block.arguments_error = parsed
-        .get("argumentsError")
-        .and_then(JsValue::as_string)
-        .cloned()
-        .map(Box::new);
-    Ok(())
+fn finalize_bedrock_tool_call_arguments(block: &mut ToolCall) {
+    let (arguments, error) = parse_tool_call_argument_parts(block.partial_json.as_ref());
+    block.arguments = arguments;
+    block.arguments_error = error.map(Box::new);
 }
 
 fn handle_content_block_stop(
@@ -1390,17 +1375,17 @@ fn handle_content_block_stop(
     output: &mut AssistantMessage,
     payload: &JsValue,
     redacted_chunks: &mut HashMap<usize, Vec<u8>>,
-) -> Result<(), BedrockError> {
+) {
     let provider_index = payload.get("contentBlockIndex").and_then(JsValue::as_f64);
     let Some(index) = output
         .content
         .iter()
         .position(|block| stream_block_index(block) == provider_index)
     else {
-        return Ok(());
+        return;
     };
     if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-        finalize_bedrock_tool_call_arguments(block).map_err(BedrockError::stream)?;
+        finalize_bedrock_tool_call_arguments(block);
     }
     flush_redacted_content(&mut output.content[index], index, redacted_chunks);
     strip_bedrock_stream_scratch(&mut output.content[index]);
@@ -1422,7 +1407,6 @@ fn handle_content_block_stop(
         },
     };
     sender.push(event);
-    Ok(())
 }
 
 fn one_hour_cache_write_tokens(usage: &JsValue) -> Option<f64> {

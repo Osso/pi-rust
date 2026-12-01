@@ -5,18 +5,18 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use indexmap::IndexMap;
 use pi_js_compat::abort::AbortSignal;
 use serde_json::Value;
 
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::api::openai_responses_shared::{
-    OpenAIResponsesStreamOptions, convert_responses_messages, convert_responses_tools, process_responses_stream,
-    push_responses_done,
+    OpenAIResponsesStreamOptions, append_reasoning_params, convert_responses_messages, convert_responses_tools,
+    process_responses_stream, push_responses_done,
 };
 use crate::api::openai_sdk::{
     AzureClientConfig, SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error,
+    overlay_request_headers, seed_default_headers,
 };
 use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
 use crate::models::clamp_thinking_level;
@@ -26,7 +26,7 @@ use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_m
 use crate::utils::headers::headers_to_record;
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
-use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
+use crate::utils::retry_after::{get_retry_after_ms_from_text, provider_request_retry_after_ms};
 use pi_js_compat::number::js_number_value;
 
 const DEFAULT_AZURE_API_VERSION: &str = "v1";
@@ -161,7 +161,6 @@ fn resolve_azure_config(
     Ok((normalize_azure_base_url(&resolved_base_url)?, api_version))
 }
 
-// Frozen288-290: explicit null disables; absent off defaults to "none".
 pub fn build_params(
     model: &Model,
     context: &Context,
@@ -204,48 +203,15 @@ pub fn build_params(
         params.insert("tools".into(), convert_responses_tools(tools, None));
     }
 
-    if model.reasoning {
-        if options.reasoning_effort.is_some() || options.reasoning_summary.is_some() {
-            let effort = options
-                .reasoning_effort
-                .as_deref()
-                .map(|effort| crate::api::openai_responses_shared::mapped_effort(model, effort))
-                .unwrap_or_else(|| "medium".into());
-            let summary = options.reasoning_summary.clone().unwrap_or_else(|| "auto".into());
-            params.insert(
-                "reasoning".into(),
-                JsValue::object(vec![
-                    ("effort", JsValue::String(effort)),
-                    ("summary", JsValue::String(summary.into())),
-                ]),
-            );
-            params.insert(
-                "include".into(),
-                JsValue::Array(vec![JsValue::String("reasoning.encrypted_content".into())]),
-            );
-        } else if let Some(effort) = super::openai_responses_shared::off_effort(model) {
-            params.insert(
-                "reasoning".into(),
-                JsValue::object(vec![("effort", JsValue::String(effort))]),
-            );
-        }
-    }
+    append_reasoning_params(
+        &mut params,
+        model,
+        options.reasoning_effort.as_deref(),
+        options.reasoning_summary.as_deref(),
+        true, // Azure sends the off effort even for Copilot models.
+    );
 
     Ok(JsValue::Object(params))
-}
-
-fn merge_headers(
-    model_headers: Option<&IndexMap<String, JsString>>,
-    options_headers: Option<&crate::types::ProviderHeaders>,
-) -> IndexMap<String, Option<JsString>> {
-    let mut headers: IndexMap<String, Option<JsString>> = IndexMap::new();
-    for (name, value) in model_headers.into_iter().flatten() {
-        headers.insert(name.clone(), Some(value.clone()));
-    }
-    for (name, value) in options_headers.into_iter().flatten() {
-        headers.insert(name.clone(), value.clone());
-    }
-    headers
 }
 
 fn create_client(
@@ -255,10 +221,12 @@ fn create_client(
     stream_options: &StreamOptions,
 ) -> Result<SdkClient, JsString> {
     let (base_url, api_version) = resolve_azure_config(model, options, stream_options)?;
+    let mut headers = seed_default_headers(model, None);
+    overlay_request_headers(&mut headers, stream_options.request.headers.as_ref());
     Ok(SdkClient::new(SdkClientConfig {
         api_key: api_key.to_owned(),
         base_url,
-        default_headers: merge_headers(model.headers.as_ref(), stream_options.request.headers.as_ref()),
+        default_headers: headers,
         timeout_ms: stream_options.request.timeout_ms,
         fetch: stream_options.request.fetch.clone(),
         azure: Some(AzureClientConfig { api_version }),
@@ -282,22 +250,9 @@ impl Failure {
 
     fn retry_after_ms(&self) -> Option<f64> {
         match self {
-            Self::Sdk(SdkError::Provider(error)) => {
-                get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
-            }
-            Self::Sdk(SdkError::Message(message)) | Self::Message(message) => {
-                get_error_retry_after_ms(None, Some(message))
-            }
-            Self::Request(error) => match error.as_ref() {
-                ProviderRequestError::Provider(error) => {
-                    get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
-                }
-                ProviderRequestError::RetryDelayLimit(error) => {
-                    let message = error.message();
-                    get_error_retry_after_ms(None, Some(&message))
-                }
-                ProviderRequestError::Other(_) | ProviderRequestError::Abort(_) => None,
-            },
+            Self::Sdk(error) => error.retry_after_ms(),
+            Self::Message(message) => get_retry_after_ms_from_text(Some(message)),
+            Self::Request(error) => provider_request_retry_after_ms(error.as_ref()),
         }
     }
 }

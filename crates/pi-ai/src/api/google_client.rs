@@ -567,18 +567,9 @@ impl Utf8Decoder {
 }
 
 fn take_sse_event(buffer: &mut String) -> Option<String> {
-    const DELIMITERS: [&str; 3] = ["\n\n", "\r\r", "\r\n\r\n"];
-    let mut best: Option<(usize, usize)> = None;
-    for delimiter in DELIMITERS {
-        if let Some(index) = buffer.find(delimiter)
-            && best.is_none_or(|(best_index, _)| index < best_index)
-        {
-            best = Some((index, delimiter.len()));
-        }
-    }
-    let (index, length) = best?;
-    let event = buffer[..index].to_owned();
-    buffer.drain(..index + length);
+    let separator = super::find_sse_separator(buffer.as_bytes())?;
+    let event = buffer[..separator.start].to_owned();
+    buffer.drain(..separator.end);
     Some(event)
 }
 

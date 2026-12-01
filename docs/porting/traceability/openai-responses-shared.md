@@ -27,7 +27,7 @@ The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHas
 
 The stream deltas are also ported in `process_responses_stream`:
 
-- Complete function-call items use `parse_tool_call_arguments`, retain malformed received text in `arguments_error`, and remove `partial_json`. Items with `status: "incomplete"` remain unfinished.
+- Complete function-call items use `parse_tool_call_argument_parts`, retain malformed received text in `arguments_error`, and remove `partial_json`. Items with `status: "incomplete"` remain unfinished.
 - A failed image-generation item clears any streamed preview.
 - `response.incomplete` finalizes response ID, usage, and cost, then forces `StopReason::Length` before a non-`max_output_tokens` error. It also forces `Length` when the response status is absent.
 - After a successful terminal event, unfinished calls are removed only for `Length`; otherwise the stream returns the frozen error naming the tool and call ID. The source-only `openai-responses-unfinished-call.ts` helper maps to this behavior in the existing Rust shared module.

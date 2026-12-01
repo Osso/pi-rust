@@ -1,5 +1,8 @@
 //! Shared observable fetchWithTimeout/castToError behavior of the pinned Stainless SDKs.
 use crate::request::{CallbackError, Fetch, HttpRequest, HttpResponse};
+use crate::utils::abort::AbortError;
+use crate::utils::error_body::{provider_error_cause_from_abort_reason, with_cause_detail};
+use crate::utils::provider_retry::{ProviderError, ProviderErrorHeaders, ProviderRequestError};
 use pi_js_compat::abort::{AbortController, AbortReason, AbortSignal};
 use pi_js_compat::js_json::{JsString, JsValue};
 use std::sync::Arc;
@@ -30,6 +33,37 @@ pub(crate) async fn fetch_with_timeout(
     }
 }
 
+pub(super) fn classify_fetch_error(
+    error: &CallbackError,
+    caller: Option<&AbortSignal>,
+) -> ProviderRequestError<CallbackError> {
+    if caller.is_some_and(AbortSignal::aborted) {
+        return ProviderRequestError::Abort(AbortError::new());
+    }
+    let message = match is_connection_timeout(error) {
+        Ok(true) => "Request timed out.",
+        Ok(false) => "Connection error.",
+        Err(error) => return ProviderRequestError::Other(error),
+    };
+    ProviderRequestError::Provider(ProviderError {
+        message: append_callback_cause(&message.into(), error),
+        status: None,
+        headers: ProviderErrorHeaders::new(),
+        body: None,
+        inner_error: None,
+    })
+}
+
+pub(super) fn append_callback_cause(message: &JsString, error: &CallbackError) -> JsString {
+    let cause = match error.thrown_value() {
+        AbortReason::Error(error) | AbortReason::DomException(error) => {
+            error.cause().and_then(provider_error_cause_from_abort_reason)
+        }
+        AbortReason::Value(_) => None,
+    };
+    with_cause_detail(message, cause.as_deref())
+}
+
 fn cast_to_error(error: &CallbackError) -> pi_js_compat::node_error::NativeNodeError {
     match error.thrown_value() {
         AbortReason::Error(error) | AbortReason::DomException(error) => error,
@@ -43,7 +77,7 @@ fn cast_to_error(error: &CallbackError) -> pi_js_compat::node_error::NativeNodeE
     }
 }
 
-pub(crate) fn is_connection_timeout(error: &CallbackError) -> Result<bool, CallbackError> {
+fn is_connection_timeout(error: &CallbackError) -> Result<bool, CallbackError> {
     let error = cast_to_error(error);
     if error.name == "AbortError" || error.message.contains("FetchRequestCanceledException") {
         return Ok(true);

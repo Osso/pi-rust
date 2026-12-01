@@ -1,21 +1,16 @@
 //! Port of `packages/ai/src/api/openai-completions.ts` (+ `.lazy.ts`).
 
-use crate::api::openai_sdk::ingress_metadata_text;
-use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
 use pi_js_compat::js_json::JsString;
-use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{JsObject, JsValue};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use indexmap::IndexMap;
-use pi_js_compat::abort::AbortSignal;
-use serde_json::{Map, Value};
-
-use crate::api::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
-use crate::api::openai_sdk::{SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error};
+use crate::api::openai_sdk::{
+    SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error, ingress_metadata_text,
+    overlay_request_headers, seed_default_headers,
+};
 use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
 use crate::api::transform_messages::transform_messages_with;
 use crate::models::{calculate_cost, clamp_thinking_level};
@@ -29,12 +24,15 @@ use crate::types::{
 use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
 use crate::utils::hash::{sanitize_and_truncate_tool_call_id, truncate_with_hash};
 use crate::utils::headers::headers_to_record;
-use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
+use crate::utils::json_parse::{parse_streaming_tool_arguments, parse_tool_call_argument_parts};
 use crate::utils::openrouter_cost::apply_openrouter_reported_cost;
 use crate::utils::provider_env::resolve_cache_retention;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
+use crate::utils::retry_after::{get_retry_after_ms_from_text, provider_request_retry_after_ms};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
+use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::number::js_number_value;
+use serde_json::{Map, Value};
 
 /// `OpenAICompletionsOptions`.
 #[derive(Debug, Clone, Default)]
@@ -1097,20 +1095,6 @@ fn insert_chat_routing_params(params: &mut JsObject, model: &Model) {
 // Client
 // =============================================================================
 
-fn merge_headers(
-    model_headers: Option<&IndexMap<String, JsString>>,
-    dynamic: Option<IndexMap<String, String>>,
-) -> IndexMap<String, Option<JsString>> {
-    let mut headers: IndexMap<String, Option<JsString>> = IndexMap::new();
-    for (name, value) in model_headers.into_iter().flatten() {
-        headers.insert(name.clone(), Some(value.clone()));
-    }
-    for (name, value) in dynamic.into_iter().flatten() {
-        headers.insert(name, Some(value.into()));
-    }
-    headers
-}
-
 fn create_client(
     model: &Model,
     context: &Context,
@@ -1119,11 +1103,7 @@ fn create_client(
     session_id: Option<&JsString>,
     compat: &ResolvedOpenAICompletionsCompat,
 ) -> SdkClient {
-    let dynamic = (model.provider == "github-copilot").then(|| {
-        let has_images = has_copilot_vision_input(&context.messages);
-        build_copilot_dynamic_headers(&context.messages, has_images)
-    });
-    let mut headers = merge_headers(model.headers.as_ref(), dynamic);
+    let mut headers = seed_default_headers(model, Some(context));
     if let Some(session_id) = session_id
         && compat.send_session_affinity_headers
     {
@@ -1131,9 +1111,7 @@ fn create_client(
         headers.insert("x-client-request-id".to_owned(), Some(session_id.clone()));
         headers.insert("x-session-affinity".to_owned(), Some(session_id.clone()));
     }
-    for (name, value) in stream_options.request.headers.iter().flatten() {
-        headers.insert(name.clone(), value.clone());
-    }
+    overlay_request_headers(&mut headers, stream_options.request.headers.as_ref());
     SdkClient::new(SdkClientConfig {
         api_key: api_key.to_owned(),
         base_url: model.base_url.clone(),
@@ -1169,19 +1147,9 @@ impl CompletionsFailure {
     /// Frozen `getErrorRetryAfterMs(error)`; the caller falls back to the formatted message text.
     fn retry_after_ms(&self) -> Option<f64> {
         match self {
-            Self::Sdk(SdkError::Provider(error)) => {
-                get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
-            }
-            Self::Sdk(SdkError::Message(message)) | Self::Message(message) => {
-                get_error_retry_after_ms(None, Some(message))
-            }
-            Self::Request(error) => match error.as_ref() {
-                ProviderRequestError::Provider(error) => {
-                    get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
-                }
-                ProviderRequestError::RetryDelayLimit(error) => get_error_retry_after_ms(None, Some(&error.message())),
-                ProviderRequestError::Other(_) | ProviderRequestError::Abort(_) => None,
-            },
+            Self::Sdk(error) => error.retry_after_ms(),
+            Self::Message(message) => get_retry_after_ms_from_text(Some(message)),
+            Self::Request(error) => provider_request_retry_after_ms(error.as_ref()),
             Self::Callback(_) => None,
         }
     }
@@ -1239,27 +1207,6 @@ fn finish_block(
             partial: output.clone(),
         }),
     }
-}
-
-fn parse_arguments(partial_args: Option<&pi_js_compat::js_json::JsString>) -> JsObject {
-    match parse_streaming_json(partial_args).into_parts() {
-        JsValueParts::Object(map) => map,
-        _ => JsObject::new(),
-    }
-}
-
-fn finalize_tool_call_arguments(block: &mut ToolCall) -> Result<(), JsString> {
-    let parsed = parse_tool_call_arguments(block.partial_args.as_deref());
-    let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
-        return Err("parseToolCallArguments did not return object arguments".into());
-    };
-    block.arguments = arguments.clone();
-    block.arguments_error = parsed
-        .get("argumentsError")
-        .and_then(JsValue::as_string)
-        .cloned()
-        .map(Box::new);
-    Ok(())
 }
 
 /// A detail queued before its call arrives is keyed by the delta's id, which can be a later alias of the block.
@@ -1431,7 +1378,9 @@ pub async fn process_completions_stream(
 
     for index in 0..output.content.len() {
         if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-            finalize_tool_call_arguments(block).map_err(CompletionsFailure::Message)?;
+            let (arguments, error) = parse_tool_call_argument_parts(block.partial_args.as_deref());
+            block.arguments = arguments;
+            block.arguments_error = error.map(Box::new);
             block.partial_args = None;
             block.stream_index = None;
         }
@@ -1571,7 +1520,7 @@ fn append_chat_tool_deltas(
                 if let AssistantContent::ToolCall(block) = &mut output.content[index] {
                     let partial = block.partial_args.get_or_insert_default();
                     partial.push_str(arguments);
-                    block.arguments = parse_arguments(Some(partial.as_ref()));
+                    block.arguments = parse_streaming_tool_arguments(Some(partial.as_ref()));
                 }
             }
             sender.push(AssistantMessageEvent::ToolCallDelta {
