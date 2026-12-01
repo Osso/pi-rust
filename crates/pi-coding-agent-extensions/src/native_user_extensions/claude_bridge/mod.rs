@@ -33,9 +33,12 @@ pub mod stream;
 mod summaries;
 mod usage;
 
-use crate::core::extensions::{
-    ExtensionRegistry,
-    types::{ExtensionApi, HandlerError, ProviderConfig},
+use crate::core::{
+    extensions::{
+        ExtensionRegistry,
+        types::{ExtensionApi, HandlerError, ProviderConfig},
+    },
+    model_registry::ProviderModelInput,
 };
 use pi_js_compat::js_json::JsValue;
 use std::path::PathBuf;
@@ -114,10 +117,19 @@ fn activate_with_paths(
         models: Some(
             models
                 .into_iter()
-                .map(|model| {
-                    let mut input: crate::core::model_registry::ProviderModelInput = model.into();
-                    input.api = Some("claude-bridge".into());
-                    input
+                .map(|model| ProviderModelInput {
+                    id: model.id,
+                    name: model.name,
+                    reasoning: model.reasoning,
+                    input: model.input,
+                    context_window: model.context_window,
+                    max_tokens: model.max_tokens,
+                    thinking_level_map: model.thinking_level_map,
+                    cost: model.cost,
+                    api: None,
+                    base_url: None,
+                    headers: None,
+                    compat: None,
                 })
                 .collect(),
         ),

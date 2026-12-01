@@ -123,6 +123,33 @@ async fn claude_bridge_later_instances_defer_provider_registration_without_repla
 }
 
 #[tokio::test]
+async fn claude_bridge_available_models_use_bridge_url_without_upstream_compat() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(dir.path().to_str().unwrap());
+    let mut registry = ExtensionRegistry::new();
+    register(&mut registry);
+    let loaded = registry
+        .load_extensions(&["<native:pi-claude-bridge>".into()], &cwd, None, None)
+        .await
+        .unwrap();
+    assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+    let runner = lifecycle_tests::runner(dir.path(), loaded, None);
+    let registry = runner.create_context().model_registry().unwrap();
+    let available = registry.get_available().unwrap();
+
+    let actual = ["claude-fable-5-2", "claude-sonnet-4-6"].map(|id| {
+        let model = available
+            .iter()
+            .find(|model| model.provider == "claude-bridge" && model.id == id)
+            .expect("bridge model must be available");
+        let wire = pi_js_compat::js_json::to_value(model).unwrap();
+        (wire.get("baseUrl").cloned(), wire.get("compat").cloned())
+    });
+    let expected = (Some(JsValue::String("claude-bridge".into())), None);
+    assert_eq!(actual, [expected.clone(), expected]);
+}
+
+#[tokio::test]
 async fn claude_bridge_settings_package_loads_hidden_native_factory_and_registers_models() {
     let dir = tempfile::tempdir().unwrap();
     let agent = dir.path().join("pi/agent");

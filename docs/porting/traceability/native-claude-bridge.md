@@ -52,7 +52,7 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | `isolated-summary.ts` | `summaries.rs::{extract_prompt, load_summary_executable, consume, run_summary}`, `process.rs`; `integration_tests.rs::{claude_bridge_one_off_summary_uses_executable_from_summary_cwd_config, claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch_session_mirrors, claude_bridge_summary_abort_reaps_its_child_before_terminal_output}` | Full pin audit: current-cwd merged executable config is reloaded per summary and the selected path is retained across quota retries; text prompt, raw system prompt, success/error/empty output, abort/reaping and no mirror writes have offline proof. The frozen path is text-only; it does not call `extractUserPromptBlocks`. None found in the current pin |
 | `log-paths.ts` | `logging.rs::debug_path`, `logging.rs::diag`; dynamic path and diagnostic fan-out tests | None found |
 | `mcp-server.ts` | `provider.rs::control`, `mcp_result`, `mcp_response_frame`; object-schema validation before launch | `claude_bridge_mcp_wire_round_trips_with_frozen_typescript` proves initialize, tools/list, tools/call, unknown-tool, missing-ID and schema-error values against the pinned SDK in both directions; fake-process tool round trip and cancellation tests remain |
-| `models.ts` | `models.rs`; Fable 5.2 addition/upstream override, context gates, zero cost, locale ordering and `1M` word-boundary tests | None found |
+| `models.ts` | `models.rs`; Fable 5.2 addition/upstream override, context gates, zero cost, locale ordering and `1M` word-boundary tests; [model registration projection](#model-registration-projection) | None found |
 | `native-prefix.ts` | `native_prefix.rs`, `session_records.rs`, `sessions.rs`; frozen bidirectional prefix/attachment proof, torn-file and atomic-association tests | None found |
 | `pi-cwd-api.d.ts` | Native extension cwd and stream cwd fields | Declaration-only; no runtime code |
 | `prompt-capture.ts` | `prompt_capture.rs`, `provider.rs`, `mod.rs`; exact capture/inheritance, UTF-16, explicit error, diagnostic callback, preamble/billing-trigger rejection, LRU revival and inherited-skill dedup tests | None found in the current pin |
@@ -67,6 +67,12 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | Historical `transcript.ts` (not in frozen 258073c32 bridge source or ext-a lane) | No current extension module; provider accepts the host's typed `Context` directly | No separate transcript parser/ingress delta in the active pin; see proof below |
 | `usage.ts` | `stream.rs::update_usage`; partial-frame, reasoning and caller-supplied nonzero-cost model behavior tested | None identified in cost accounting |
 | `ui-state.ts` | `provider.rs::SharedUi`, `lifecycle.rs`; session-start binding and fake-process notification tests | None found |
+
+## Model registration projection
+
+At the [common pin](../source-lock.json) `0da55c1d3`, `models.ts::buildModels` supplies only `id`, `name`, `reasoning`, `input`, `contextWindow`, `maxTokens`, `thinkingLevelMap`, and zero `cost`. `mod.rs::activate_with_paths` now projects those fields explicitly. The registry inherits `api` and `baseUrl` from the bridge provider and leaves model-level `headers` and `compat` absent.
+
+`claude_bridge_available_models_use_bridge_url_without_upstream_compat` loads the native bridge and checks the serialized available-model metadata for Fable 5.2 and Sonnet 4.6. The old path exposed the Anthropic URL on both and `forceAdaptiveThinking` on Sonnet 4.6. Proof: `/tmp/pi-rust-fix-native-key-order-logs/{red,green}-bridge.log`.
 
 ## Utility and rebuild proof (2026-11-24)
 
