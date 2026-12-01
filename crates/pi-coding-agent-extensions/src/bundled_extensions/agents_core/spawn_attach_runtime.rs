@@ -762,7 +762,7 @@ pub async fn attach_session_agent(input: &AttachSessionAgentRuntimeInput) -> Res
     if is_child_agent_runtime(&input.ctx)? {
         return Ok(attach_error(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, None));
     }
-    let resolution = load_attach_session_target(&input.params, &input.ctx)?;
+    let resolution = load_attach_session_target(&input.params, &input.ctx).await?;
     let target = match resolution {
         Ok(target) => target,
         Err(message) => return Ok(attach_error(&message, None)),
@@ -921,7 +921,7 @@ fn build_attached_session_permission(store: &MultiAgentStore, parent_id: Option<
     }
 }
 
-fn load_attach_session_target(
+async fn load_attach_session_target(
     params: &AttachSessionAgentParams,
     ctx: &ExtensionContext,
 ) -> Result<Result<AttachSessionTarget, JsString>, HandlerError> {
@@ -988,7 +988,12 @@ fn load_attach_session_target(
     }
     let control_db_path = ctx.control_db_path()?;
     let sessions = if let Some(session_id) = selectors.2.as_ref() {
-        find_attach_sessions_by_id(session_id, Some(&session_dir), control_db_path.as_ref())?
+        let session_id = session_id.clone();
+        tokio::task::spawn_blocking(move || {
+            find_attach_sessions_by_id(&session_id, Some(&session_dir), control_db_path.as_ref())
+        })
+        .await
+        .map_err(|error| HandlerError::new(error.to_string()))??
     } else {
         let local_sessions = SessionManager::list(&ctx.cwd()?, Some(&session_dir), None, control_db_path.as_ref())
             .map_err(|error| HandlerError::new(error.to_string()))?;

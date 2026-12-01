@@ -21,7 +21,9 @@ use crate::core::extensions::types::{
     ExtensionContext, ToolDefinition, ToolRenderContext, ToolRenderResultOptions, infallible_render_call,
     infallible_render_result,
 };
-use crate::core::readonly_session_manager::ReadonlySessionManager;
+use crate::core::session_history::{
+    SessionFileHistoryReverse, SessionHistoryReverse, read_session_file_history_reverse, read_session_history_reverse,
+};
 use crate::core::session_manager::SessionEntry;
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 
@@ -113,8 +115,8 @@ impl SearchSourceKind {
 }
 
 enum HistorySession {
-    Current(ReadonlySessionManager),
-    Parent(JsString),
+    Current(SessionHistoryReverse),
+    Parent(SessionFileHistoryReverse),
 }
 
 struct HistorySearchSource {
@@ -571,19 +573,20 @@ fn resolve_current_history_source(context: &ExtensionContext) -> Result<HistoryS
     let session = context
         .session_manager()
         .map_err(|error| ToolError::new(error.message))?;
-    if session.get_session_file().is_none_or(|path| path.is_empty()) {
+    let Some(path) = session.get_session_file().filter(|path| !path.is_empty()) else {
         return Err(ToolError::new(
             "search_current_session_history requires a persisted current session",
         ));
-    }
+    };
     let context_entry_ids = session
         .build_context_entries()
         .iter()
         .filter_map(|entry| entry.id().cloned())
         .collect();
+    let history = read_session_history_reverse(session.get_branch(None), Some(path));
     Ok(HistorySearchSource {
         kind: SearchSourceKind::CurrentSession,
-        session: HistorySession::Current(session),
+        session: HistorySession::Current(history),
         context_entry_ids: Some(context_entry_ids),
     })
 }
@@ -607,7 +610,7 @@ fn resolve_parent_history_source(context: &ExtensionContext) -> Result<HistorySe
         .ok_or_else(|| ToolError::new("search_parent_session_history requires a persisted parent session"))?;
     Ok(HistorySearchSource {
         kind: SearchSourceKind::ParentSession,
-        session: HistorySession::Parent(parent_session_path),
+        session: HistorySession::Parent(read_session_file_history_reverse(parent_session_path)),
         context_entry_ids: None,
     })
 }
@@ -629,20 +632,12 @@ fn resolve_history_source(
 }
 
 impl HistorySearchSource {
-    fn read_history_reverse(&self) -> Result<Vec<SessionEntry>, ToolError> {
-        match &self.session {
-            HistorySession::Current(manager) => crate::core::session_history::read_session_history_reverse(
-                manager.get_branch(None),
-                manager.get_session_file(),
-            )
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|cause| ToolError::new(cause.message())),
-            HistorySession::Parent(path) => {
-                crate::core::session_history::read_session_file_history_reverse(path.clone())
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|cause| ToolError::new(cause.message()))
-            }
+    fn read_history_reverse(&mut self) -> Result<Vec<SessionEntry>, ToolError> {
+        match &mut self.session {
+            HistorySession::Current(history) => history.collect::<Result<_, _>>(),
+            HistorySession::Parent(history) => history.collect::<Result<_, _>>(),
         }
+        .map_err(|cause| ToolError::new(cause.message()))
     }
 }
 
@@ -657,7 +652,7 @@ fn encode_bounded_cursor(options: &HistorySearchOptions, remaining_matches: usiz
 }
 
 fn read_searchable_entries(
-    source: &HistorySearchSource,
+    source: &mut HistorySearchSource,
     options: &HistorySearchOptions,
 ) -> Result<Vec<SearchableSessionEntry>, ToolError> {
     let history = source.read_history_reverse()?;
@@ -767,7 +762,7 @@ fn build_search_result(
 }
 
 fn execute_search(
-    source: HistorySearchSource,
+    mut source: HistorySearchSource,
     params: SearchCurrentSessionHistoryParams,
 ) -> Result<AgentToolResult, ToolError> {
     let query = params.query.trim();
@@ -778,7 +773,7 @@ fn execute_search(
         )));
     }
     let options = parse_search_options(source.kind.name(), &params)?;
-    let searchable_entries = read_searchable_entries(&source, &options)?;
+    let searchable_entries = read_searchable_entries(&mut source, &options)?;
     let match_indexes = find_match_indexes(&searchable_entries, &options.normalized_query);
     let page = select_page(&match_indexes, &options, params.cursor.is_some());
     let entries = select_page_entries(&source, &searchable_entries, &options, &page);
@@ -827,7 +822,9 @@ impl ContextTool<Option<ExtensionContext>> for SearchCurrentSessionHistoryTool {
             let source = resolve_history_source(source_kind, context.as_ref())?;
             let params: SearchCurrentSessionHistoryParams =
                 pi_js_compat::js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;
-            execute_search(source, params)
+            tokio::task::spawn_blocking(move || execute_search(source, params))
+                .await
+                .map_err(|error| ToolError::new(error.to_string()))?
         })
     }
 }

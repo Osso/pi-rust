@@ -50,3 +50,7 @@ The old proof above describes the `4f9e6f8a4` contract. It does not establish th
 - VERIFIED: `agents_core_session_factories::factory_options_match_frozen_parent_registry_tools_and_settings` passes 1/1 after the merged child-tool registration; the full factory target passes 25/25. The separate `spawned_and_attached_children_register_parent_history_search` test covers both session factories and both explore/browser profiles.
 
 Do not treat earlier `4f9e6f8a4` history-search evidence as proof for this delta.
+
+## Runtime progress at `0da55c1d3`
+
+The frozen tools await transcript I/O. Both Rust history tools now run the reverse scan and search on the blocking pool. Current-session search captures the branch, file path, and context IDs before the handoff. `blocking_session_scans::history_scan_allows_runtime_progress` blocks opening a compacted transcript with a Linux file lease. It checks that another task on the same runtime can release the reader before the tool returns the compacted match.

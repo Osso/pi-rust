@@ -8,6 +8,9 @@ pub mod approved_transcript_delta;
 pub mod auth_storage;
 #[path = "auth_storage_cross_process.rs"]
 pub mod auth_storage_cross_process;
+#[cfg(target_os = "linux")]
+#[path = "blocking_session_scans.rs"]
+pub mod blocking_session_scans;
 #[path = "codex_restriction_context.rs"]
 pub mod codex_restriction_context;
 #[path = "compaction.rs"]
