@@ -22,6 +22,24 @@ cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
 
+`focused` and `differential` use Cargo and libtest to run only the surviving
+fixtures from their original target lists. For merged targets, the runner lists
+what libtest discovers and selects the exact tests in the requested modules.
+It includes the edit fixtures moved from `pi-agent-core` into `pi-coding-agent`,
+and keeps `config_value_status` and `differential_config_value_references` as
+standalone binaries. Cargo builds each selected target once per invocation.
+The old-only `auth_command`, `differential_auth_command`, `image`, `harness_tools`,
+and `differential_harness_tools` fixtures were retired, not replaced.
+
+Pass Cargo options before `--` and libtest options after it. Name filters can
+use the original names or qualify them with the module prefix shown by `--list`.
+For example:
+
+```text
+./run-tests.sh focused --locked -- --list
+./run-tests.sh differential -- --nocapture --test-threads 1
+```
+
 The workspace suite runs under `cargo-nextest`, which runs the ~400 test binaries
 in parallel (serial `cargo test` spends ~48 min of wall time in test execution alone).
 The `harness = false` targets answer nextest's `--list` through
