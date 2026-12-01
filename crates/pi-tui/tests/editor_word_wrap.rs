@@ -69,6 +69,13 @@ fn preserves_multiple_spaces_within_words_on_same_line() {
 }
 
 #[test]
+fn cjk_wrap_opportunity_matches_any_scalar_in_the_grapheme() {
+    // cjkBreakRegex is unanchored: a dotted circle with U+3099 is a CJK break.
+    let rendered = chunks("xxxxxxxxxxxxxxxx\u{25CC}\u{3099}abcd", 19);
+    assert_eq!(rendered, vec!["xxxxxxxxxxxxxxxx\u{25CC}\u{3099}", "abcd"]);
+}
+
+#[test]
 fn handles_empty_string() {
     let rendered = chunks("", 40);
     assert_eq!(rendered, vec![String::new()]);

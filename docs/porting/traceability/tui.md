@@ -72,3 +72,5 @@ The pin adds an `exit` listener that calls `restoreOnExit`. Rust covers Pi-contr
 
 Behavioral proof: `differential_tui` 7/7; `tui_focus` 6/6; `overlay_options` 26/26; focus-order hide regression 1/1; fixed-cell and render-region focus-report regressions 1/1 each; and `tui_render` includes same-size viewport and multi-row Kitty-image repaint cases.
 - Bug-hunt fix (w37): mounted-focus traversal walks `render_region_children`, so children of shared-handle container adapters count as mounted. Test `children_of_shared_container_adapters_count_as_mounted`. Gap: render requests are driver-flushed (agent events, 50 ms idle poll); the frozen 16 ms elapsed-time throttle is not reproduced.
+
+- Editor word wrap: the CJK wrap opportunity tests every scalar in a grapheme, as the unanchored `cjkBreakRegex.test` does (editor.ts:202-203); `suite_interactive editor_word_wrap::cjk_wrap_opportunity_matches_any_scalar_in_the_grapheme`.

@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use crate::editor_columns::max_cursor_column;
 use crate::grapheme_boundary::grapheme_start_at;
 use crate::paste_control_keys::{decode_pasted_control_keys, is_terminal_control_unit};
-use crate::text_units::{clear, grapheme_indices, graphemes, remove_first, repeat};
+use crate::text_units::{clear, grapheme_indices, graphemes, remove_first, repeat, scalar_values};
 use crate::typed_text::decode_typed_text;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_regex::{JsCaptures, JsRegex as Regex};
@@ -2839,8 +2839,8 @@ pub fn word_wrap_line(line: &JsString, max_width: usize, pre_segmented: Option<&
             if is_whitespace && (is_paste_marker(&next.text) || !next_is_whitespace) {
                 wrap_opportunity = Some((next.index, current_width));
             } else if !is_whitespace && !next_is_whitespace {
-                let is_cjk = !is_paste_marker(grapheme) && first_scalar(grapheme).is_some_and(is_cjk_break);
-                let next_is_cjk = !is_paste_marker(&next.text) && first_scalar(&next.text).is_some_and(is_cjk_break);
+                let is_cjk = !is_paste_marker(grapheme) && scalar_values(grapheme).any(is_cjk_break);
+                let next_is_cjk = !is_paste_marker(&next.text) && scalar_values(&next.text).any(is_cjk_break);
                 if is_cjk || next_is_cjk {
                     wrap_opportunity = Some((next.index, current_width));
                 }
@@ -2865,8 +2865,4 @@ impl Default for EditorState {
 fn parse_capture_number<T: std::str::FromStr>(captures: &JsCaptures, index: usize) -> Option<T> {
     let digits = captures.get(index)?.text();
     crate::text_units::ascii_protocol(&digits)?.parse().ok()
-}
-
-fn first_scalar(text: &JsString) -> Option<char> {
-    char::decode_utf16(text.units().iter().copied()).next()?.ok()
 }
