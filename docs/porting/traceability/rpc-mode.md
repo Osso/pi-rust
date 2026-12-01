@@ -109,7 +109,7 @@ dialog broker.
 | `handleInputLine` unknown command | For string tags, echo the raw tag/id and string error subject. Non-string tags fail the JSONL command-shape check before dispatch. | `input::handle_command` and raw wire response; `rpc_unknown_command_retains_raw_type_and_error_text`, raw UTF16 and raw id tests; `rpc_external_non_string_command_types_are_rejected_at_ingress` |
 | `extension_ui_response` routing | Resolve the pending request and emit nothing | `route_extension_ui_response`; unit test |
 | `shutdownHandler`, `checkShutdownRequested`, `shutdown` | Schedule checks; defer while commands are in flight or the session is streaming; repeated requests do not interrupt active disposal | `shutdown_wake`, `commands_in_flight`, `check_shutdown_requested`, `shutdown`; `rpc_extension_shutdown_request_exits_after_prompt_finishes` proves prompt-completion exit, and `session_delete_process::rpc_delete_closes_pending_child_deletes_transcripts_and_exits_process` proves /delete cleanup before exit |
-| Input end | `shutdown(0)` | channel close → `shutdown`; differential exit code |
+| Input end (`rpc-input.ts:21–36`, `rpc-mode.ts:795–798`) | Start the handler for every delivered record, including a final record without LF, before EOF starts `shutdown(0)`. EOF does not join pending command handlers. | `dispatch_input_line` polls each handler once before receiving the next record or channel close. Pending handlers continue on the `LocalSet`. `main_process::rpc_replies_to_final_state_query_at_stdin_eof` requires one successful state reply and exit 0 for 20 launches per line ending; pre-fix Rust exited 0 with empty stdout. |
 | `consumeResumeContinuationRequest` / `shouldContinueInterruptedSession` | Continue a restored session, logging failures to stderr | `resume_interrupted_session`; differential scenario `rpc_mode_continues_an_interrupted_restored_session`, plus 6 predicate tests in `tests/session_continuation.rs` |
 
 ## Fixed while porting
@@ -130,8 +130,8 @@ dialog broker.
 ## Exclusions and deviations
 
 - Superseded old typed-command parsing exclusion: external server ingress now uses literal JsValue dispatch. The 2026-10-24 per-field conversion/rejection ruling and complete field matrix below govern native core boundaries; client DTOs remain typed.
-- Input lines are handled on a `LocalSet` (one spawned task per line) because `export_to_html`
-  holds a non-`Send` `Rc` renderer. Ordering of responses/events matches the differential.
+- Input handlers start in receive order on a `LocalSet` because `export_to_html` holds a non-`Send`
+  `Rc` renderer. Only handlers that suspend need a spawned task.
 - `get_available_thinking_levels` returning an unknown-command error is a preserved source bug.
 - No other source bug found.
 
