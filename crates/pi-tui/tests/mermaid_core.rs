@@ -24,20 +24,24 @@ fn normal_diagrams_match_locked_js() {
     compare_with_oracle(&diagrams);
 }
 
+fn render_with_locked_js(diagrams: &[&str]) -> Vec<Value> {
+    let script = r#"
+import {render} from '/home/osso/.worktrees/pi-rust-source-532f7d12/node_modules/grok-mermaid/dist/index.js';
+console.log(JSON.stringify(JSON.parse(process.argv[1]).map(diagram => render(diagram))));
+"#;
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", script])
+        .arg(serde_json::to_string(diagrams).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 fn compare_with_oracle(diagrams: &[&str]) {
-    let oracle = "/home/osso/.worktrees/pi-rust-source-532f7d12/node_modules/grok-mermaid/dist/index.js";
-    for &diagram in diagrams {
-        let output = Command::new("node")
-            .args([
-                "--input-type=module",
-                "-e",
-                &format!("import {{render}} from {oracle:?}; console.log(JSON.stringify(render(process.argv[1])))"),
-                diagram,
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let expected = render_with_locked_js(diagrams);
+    assert_eq!(diagrams.len(), expected.len());
+    for (&diagram, expected) in diagrams.iter().zip(expected) {
         let actual = mermaid::render(diagram).unwrap();
         assert_eq!(serde_json::json!(actual.plain_lines), expected["plain"], "{diagram}");
         assert_eq!(actual.width, expected["width"], "{diagram}");

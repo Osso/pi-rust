@@ -179,10 +179,12 @@ fn mermaid_styles_semantic_spans_inside_code_style() {
     assert!(output.contains("\x1b[35m"));
 }
 
+const HISTORICAL_MERMAID_SOURCE: &str = "/home/osso/.worktrees/pi-rust-source-532f7d12";
+
 fn assert_historical_oracle_pin() {
     let output = std::process::Command::new("git")
         .args(["rev-parse", "HEAD"])
-        .current_dir("/home/osso/.worktrees/pi-rust-source-532f7d12")
+        .current_dir(HISTORICAL_MERMAID_SOURCE)
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -192,10 +194,19 @@ fn assert_historical_oracle_pin() {
     );
 }
 
+fn run_historical_markdown_oracle<T: serde::de::DeserializeOwned>(script: &str, input: &str) -> T {
+    assert_historical_oracle_pin();
+    let output = std::process::Command::new("node")
+        .args(["--import", "tsx", "--input-type=module", "-e", script, input])
+        .current_dir(HISTORICAL_MERMAID_SOURCE)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 #[test]
 fn mermaid_styling_matches_historical_oracle() {
-    use std::process::Command;
-    assert_historical_oracle_pin();
     let text = "```mermaid\nflowchart LR\n A[Start] --> B[Done]\n```";
     let script = r#"
 import {createMermaidMarkdownTransformer} from './packages/coding-agent/src/modes/interactive/components/mermaid.ts';
@@ -209,13 +220,7 @@ const transformer = createMermaidMarkdownTransformer({getMode: () => 'streaming'
 const text = transformer(process.argv[1], {availableWidth: 80, isStreaming: false, messageType: 'assistant'});
 console.log(JSON.stringify(new Markdown(text, 0, 0, theme).render(80).map(line => line.trimEnd())));
 "#;
-    let output = Command::new("node")
-        .args(["--import", "tsx", "--input-type=module", "-e", script, text])
-        .current_dir("/home/osso/.worktrees/pi-rust-source-532f7d12")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let expected: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+    let expected: Vec<String> = run_historical_markdown_oracle(script, text);
     let mut md = Markdown::new(text, 0, 0, Box::new(MermaidTheme), None, MarkdownOptions::default());
     md.set_mermaid_rendering(true, false);
     let actual: Vec<String> = md
@@ -253,8 +258,6 @@ fn mermaid_preserves_non_scalar_code() {
 
 #[test]
 fn mermaid_matches_historical_markdown_oracle() {
-    use std::process::Command;
-    assert_historical_oracle_pin();
     let cases = [
         ("```mermaid\nflowchart LR\n A[Start] --> B[Done]\n```", 80, true, false),
         ("```mermaid\nflowchart LR\n A[👩‍💻] --> B[e\u{301}]\n```", 80, true, false),
@@ -302,21 +305,18 @@ fn mermaid_matches_historical_markdown_oracle() {
     let script = r#"
 import {createMermaidMarkdownTransformer} from './packages/coding-agent/src/modes/interactive/components/mermaid.ts';
 import {Markdown} from './packages/tui/src/components/markdown.ts';
-const [text, width, enabled, streaming] = JSON.parse(process.argv[1]);
-const transformed = createMermaidMarkdownTransformer({getMode: () => enabled ? 'streaming' : 'off'})(text, {availableWidth: width, isStreaming: streaming, messageType: 'assistant'});
 const identity = text => text;
 const theme = new Proxy({}, {get: (_, key) => key === 'codeBlockIndent' ? '  ' : key === 'highlightCode' ? undefined : identity});
-console.log(JSON.stringify(new Markdown(transformed, 0, 0, theme).render(width).map(line => line.trimEnd())));
+function renderCase([text, width, enabled, streaming]) {
+    const transform = createMermaidMarkdownTransformer({getMode: () => enabled ? 'streaming' : 'off'});
+    const transformed = transform(text, {availableWidth: width, isStreaming: streaming, messageType: 'assistant'});
+    return new Markdown(transformed, 0, 0, theme).render(width).map(line => line.trimEnd());
+}
+console.log(JSON.stringify(JSON.parse(process.argv[1]).map(renderCase)));
 "#;
-    for (text, width, enabled, streaming) in cases {
-        let input = serde_json::json!([text, width, enabled, streaming]).to_string();
-        let output = Command::new("node")
-            .args(["--import", "tsx", "--input-type=module", "-e", script, &input])
-            .current_dir("/home/osso/.worktrees/pi-rust-source-532f7d12")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let expected: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+    let expected: Vec<Vec<String>> = run_historical_markdown_oracle(script, &serde_json::to_string(&cases).unwrap());
+    assert_eq!(cases.len(), expected.len());
+    for ((text, width, enabled, streaming), expected) in cases.into_iter().zip(expected) {
         let mut md = markdown(text);
         md.set_mermaid_rendering(enabled, streaming);
         let actual: Vec<String> = plain(&mut md, width)
