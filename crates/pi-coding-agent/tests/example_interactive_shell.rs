@@ -74,7 +74,7 @@ impl ExtensionUiContext for Ui {
             let component = factory(
                 ExtensionUiFactoryContext {
                     tui: ExtensionUiTui::new(Arc::new(Backend(self.0.clone()))),
-                    theme: self.theme().unwrap(),
+                    theme: self.theme().unwrap().into(),
                     keybindings: pi_coding_agent::core::keybindings::KeybindingsManager::new(Vec::new(), None),
                 },
                 ExtensionUiDone::new(Rc::new(move |v| {

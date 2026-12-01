@@ -26,6 +26,8 @@ The source diff has no changed agents-status TypeScript test file. Rust behavior
 
 ## Widget host integration
 
+At `0da55c1d3`, the widget retains the [live factory theme handle](extensions-types.md#live-themes-for-component-factories-at-0da55c1d3) and reads it in `render`, as the frozen widget does with the passed proxy. The update subscription and timer stay on the same component.
+
 `ExtensionUiTui` carries the component identity through `InteractiveUiTuiBackend`/`UiRequest` to the actual `ExtensionComponentAdapter`. The UI thread calls existing `TUI.request_component_render` on that same ComponentRef, preserving its own unmapped-region behavior. A real capture-terminal/mapped-region test updates the target text without rendering an unrelated widget. This is not a full-render approximation.
 
 The host previously never called widget dispose on replacement/clear and constructed the new widget first. Real UI RED observed constructed/constructed instead of constructed/disposed/constructed. The host now disposes before the replacement factory, and disposes all widgets before clear. Native test covers the exact observable order. Frozen authority: interactive-mode.ts:2562–2612.

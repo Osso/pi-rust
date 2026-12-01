@@ -35,6 +35,10 @@ Source: `packages/coding-agent/extensions/default-footer/src/index.ts`. Rust:
 | `dispose` unsubscribes branch listener and stops pull-request polling | `DefaultFooterComponent::dispose`, `PullRequestStatus::dispose` | subscription and polling disposal tests |
 | `getExecutableName` present/absent | `FooterDataProvider::get_executable_name` formatting branch | behavioral `shows_configured_executable_name` (child process with `PI_EXECUTABLE_NAME`) |
 
+## Live palette at `0da55c1d3`
+
+The footer keeps the [factory theme handle](extensions-types.md#live-themes-for-component-factories-at-0da55c1d3) and reads its palette for each render. The `mounted_default_footer_uses_new_theme_colors` test renders the same mounted footer on both sides of a dark-to-light switch and compares the exact ANSI cwd line (`102;102;102` → `118;118;118`).
+
 ## Discrepancies / gaps
 
 - `FooterDataProvider` is a Rust type rather than a TypeScript structural

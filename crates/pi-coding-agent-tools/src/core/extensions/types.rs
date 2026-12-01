@@ -44,7 +44,7 @@ pub use crate::core::slash_commands::{SlashCommandInfo, SlashCommandSource};
 pub use crate::core::source_info::SourceInfo;
 pub use crate::core::system_prompt::BuildSystemPromptOptions;
 use crate::core::tool_detach_registry::ToolDetachRegistry;
-use crate::modes::interactive::theme::Theme;
+use crate::modes::interactive::theme::{Theme, current_theme};
 
 use super::extension_runtime::ExtensionRuntime;
 
@@ -380,11 +380,36 @@ impl pi_tui::components::editor::EditorHost for ExtensionUiTui {
     }
 }
 
+/// Theme source passed to extension components, like the TypeScript theme proxy.
+#[derive(Clone)]
+pub enum ExtensionUiTheme {
+    /// Read the active theme on the owning UI thread.
+    Active,
+    /// Use a theme supplied explicitly by the host.
+    Fixed(Arc<Theme>),
+}
+
+impl ExtensionUiTheme {
+    /// Read the palette for the current render.
+    pub fn read(&self) -> Arc<Theme> {
+        match self {
+            Self::Active => current_theme(),
+            Self::Fixed(theme) => Arc::clone(theme),
+        }
+    }
+}
+
+impl From<Arc<Theme>> for ExtensionUiTheme {
+    fn from(theme: Arc<Theme>) -> Self {
+        Self::Fixed(theme)
+    }
+}
+
 /// Arguments passed to `setWidget`/`setHeader`/`custom` component factories.
 #[derive(Clone)]
 pub struct ExtensionUiFactoryContext {
     pub tui: ExtensionUiTui,
-    pub theme: Arc<Theme>,
+    pub theme: ExtensionUiTheme,
     pub keybindings: crate::core::keybindings::KeybindingsManager,
 }
 
@@ -392,7 +417,7 @@ pub struct ExtensionUiFactoryContext {
 #[derive(Clone)]
 pub struct ExtensionUiFooterContext {
     pub tui: ExtensionUiTui,
-    pub theme: Arc<Theme>,
+    pub theme: ExtensionUiTheme,
     pub footer_data: FooterDataProvider,
 }
 

@@ -87,7 +87,7 @@ struct Summary {
 }
 impl ExtensionUiComponent for Summary {
     fn render(&self, width: usize) -> Vec<pi_js_compat::js_json::JsString> {
-        let theme = self.context.theme.clone();
+        let theme = self.context.theme.read();
         let border = || {
             let theme = theme.clone();
             DynamicBorder::new(Rc::new(move |s| theme.fg(ThemeColor::Accent, s))).render(width)

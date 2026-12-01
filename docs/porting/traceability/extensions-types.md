@@ -9,6 +9,10 @@ Rust: `crates/pi-coding-agent-tools/src/core/extensions/types.rs`.
 Approved deviation: TypeScript extension files are not loaded (AGENTS.md). The
 event/API contracts are Rust-native; factories receive `ExtensionApi`.
 
+## Live themes for component factories at `0da55c1d3`
+
+The frozen interactive host passes the exported `theme` proxy to footer, widget, header, and custom factories. Its property getter reads the active theme. Rust passes `ExtensionUiTheme::Active` through both component factory contexts; `read()` uses the existing UI-thread theme lookup. Explicitly supplied palettes remain fixed. Theme changes invalidate mounted components and request a redraw, without invoking their factories again. The [default footer regression](default-footer.md#live-palette-at-0da55c1d3) exercises the real host.
+
 ## Re-pin 4d836f6c5: RPC question dialogs
 
 **VERIFIED (pinned source diff):** `ui-dialogs.ts` defines `blocking` and `toolCallId` dialog options plus `ExtensionUIQuestion` and `ExtensionUIQuestionsResult`; `ExtensionUIContext.questions` is optional for RPC-capable UIs.

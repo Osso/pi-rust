@@ -91,7 +91,7 @@ impl ExtensionUiContext for Ui {
         let component = factory(
             ExtensionUiFactoryContext {
                 tui: ExtensionUiTui::new(Arc::new(Backend(self.render_requests.clone()))),
-                theme: self.theme.clone(),
+                theme: self.theme.clone().into(),
                 keybindings: KeybindingsManager::new(Vec::new(), None),
             },
             ExtensionUiDone::new(Rc::new(move |value| *captured.borrow_mut() = Some(value))),

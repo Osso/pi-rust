@@ -67,7 +67,7 @@ impl ExtensionUiContext for CaptureUi {
                 factory,
                 ExtensionUiFooterContext {
                     tui: ExtensionUiTui::new(Arc::new(Terminal(self.trace.clone()))),
-                    theme: self.theme.clone(),
+                    theme: self.theme.clone().into(),
                     footer_data: self.footer_data.clone().unwrap(),
                 },
             )

@@ -46,7 +46,7 @@ impl ExtensionUiContext for Ui {
                 let component = factory(
                     ExtensionUiFactoryContext {
                         tui: ExtensionUiTui::new(Arc::new(FixtureTui)),
-                        theme: fixture_theme(),
+                        theme: fixture_theme().into(),
                         keybindings: pi_coding_agent::core::keybindings::KeybindingsManager::new(
                             Default::default(),
                             None,

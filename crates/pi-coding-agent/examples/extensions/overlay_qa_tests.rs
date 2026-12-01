@@ -342,7 +342,7 @@ impl Model {
         let model = Rc::new(Self {
             demo,
             index,
-            theme: ctx.theme,
+            theme: ctx.theme.read(),
             tui: ctx.tui,
             done,
             state: RefCell::new(State {

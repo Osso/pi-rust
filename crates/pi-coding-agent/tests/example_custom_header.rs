@@ -67,7 +67,7 @@ impl ExtensionUiContext for CaptureUi {
         };
         let component = factory(ExtensionUiFactoryContext {
             tui: ExtensionUiTui::new(Arc::new(Terminal)),
-            theme: Arc::clone(&self.theme),
+            theme: Arc::clone(&self.theme).into(),
             keybindings: KeybindingsManager::new(Vec::new(), None),
         })?
         .component;

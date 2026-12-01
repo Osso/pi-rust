@@ -94,7 +94,7 @@ pub fn todo_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                         Arc::new(move |context, done| {
                             pi_coding_agent::core::extensions::ready_custom_component(Box::new(TodoList {
                                 todos: todos.clone(),
-                                theme: context.theme,
+                                theme: context.theme.read(),
                                 done,
                             }))
                         }),

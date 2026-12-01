@@ -1,7 +1,7 @@
 //! Frozen tabbed `ask-questions-panel.ts`; UI-local state, no session/global IO.
 use super::ask_questions::{PanelResult, Question, QuestionRace, panel_result_to_value};
 use crate::core::extensions::types::{ExtensionUiComponent, ExtensionUiDone, ExtensionUiFactoryContext};
-use crate::modes::interactive::theme::{ThemeBg, ThemeColor};
+use crate::modes::interactive::theme::{Theme, ThemeBg, ThemeColor};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
 use pi_js_compat::string::is_js_whitespace_unit;
@@ -279,8 +279,7 @@ impl QuestionPanel {
             self.activate_row(state);
         }
     }
-    fn render_tab_bar(&self, state: &State, width: usize) -> JsString {
-        let theme = &self.context.theme;
+    fn render_tab_bar(&self, state: &State, width: usize, theme: &Theme) -> JsString {
         let mut labels = self
             .questions
             .iter()
@@ -328,13 +327,12 @@ impl QuestionPanel {
             width,
         )
     }
-    fn render_options(&self, state: &State, width: usize) -> Vec<JsString> {
+    fn render_options(&self, state: &State, width: usize, theme: &Theme) -> Vec<JsString> {
         let question = &self.questions[state.tab];
         let Some(options) = &question.options else {
             return Vec::new();
         };
         let answer = &state.answers[state.tab];
-        let theme = &self.context.theme;
         let mut rows = options
             .iter()
             .map(|option| {
@@ -385,8 +383,7 @@ impl QuestionPanel {
             })
             .collect()
     }
-    fn render_body(&self, state: &mut State, width: usize) -> Vec<JsString> {
-        let theme = &self.context.theme;
+    fn render_body(&self, state: &mut State, width: usize, theme: &Theme) -> Vec<JsString> {
         if self.is_submit(state) {
             let mut lines = self
                 .questions
@@ -428,7 +425,7 @@ impl QuestionPanel {
         .map(|line| js_format!(" {}", line))
         .collect::<Vec<_>>();
         lines.push(JsString::default());
-        lines.extend(self.render_options(state, width));
+        lines.extend(self.render_options(state, width, theme));
         if state.editing {
             let input = &mut state.inputs[state.tab];
             input.set_focused(self.focused.get());
@@ -485,17 +482,15 @@ impl ExtensionUiComponent for QuestionPanel {
         self.context.tui.request_render();
     }
     fn render(&self, width: usize) -> Vec<JsString> {
+        let theme = self.context.theme.read();
         let mut state = self.state.borrow_mut();
-        let rule = self.context.theme.fg(ThemeColor::Accent, "─".repeat(width.max(1)));
+        let rule = theme.fg(ThemeColor::Accent, "─".repeat(width.max(1)));
         let mut lines = vec![rule.clone()];
         if self.tab_count() > 1 {
-            lines.extend([self.render_tab_bar(&state, width), JsString::default()]);
+            lines.extend([self.render_tab_bar(&state, width, &theme), JsString::default()]);
         }
-        lines.extend(self.render_body(&mut state, width));
-        let help = truncate_to_width(
-            &js_format!(" {}", self.context.theme.fg(ThemeColor::Dim, self.help(&state))),
-            width,
-        );
+        lines.extend(self.render_body(&mut state, width, &theme));
+        let help = truncate_to_width(&js_format!(" {}", theme.fg(ThemeColor::Dim, self.help(&state))), width);
         lines.extend([JsString::default(), help, rule]);
         lines
     }

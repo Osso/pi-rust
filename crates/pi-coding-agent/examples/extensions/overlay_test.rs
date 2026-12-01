@@ -198,7 +198,7 @@ pub fn overlay_test_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                     .custom(
                         Arc::new(|context, done| {
                             pi_coding_agent::core::extensions::ready_custom_component(Box::new(OverlayTest::new(
-                                context.theme,
+                                context.theme.read(),
                                 done,
                             )))
                         }),

@@ -65,7 +65,7 @@ pub fn tools_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                                 enabled: enabled.clone(),
                                 api: api.clone(),
                                 cursor: Mutex::default(),
-                                theme: context.theme,
+                                theme: context.theme.read(),
                                 tui: context.tui,
                                 done,
                                 error: failure.clone(),

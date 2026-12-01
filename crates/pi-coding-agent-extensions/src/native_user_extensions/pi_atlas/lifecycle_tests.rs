@@ -117,7 +117,7 @@ async fn mount(request: Request) -> Box<dyn ExtensionUiComponent> {
     (request.factory)(
         ExtensionUiFactoryContext {
             tui: ExtensionUiTui::new(Arc::new(Terminal(std::sync::atomic::AtomicUsize::new(50)))),
-            theme: theme(),
+            theme: theme().into(),
             keybindings: crate::core::keybindings::KeybindingsManager::new(Default::default(), None),
         },
         done,
@@ -234,7 +234,7 @@ async fn scroll_ranges_and_resize_match_source_frames() {
             let dashboard = Dashboard {
                 summaries,
                 update: None,
-                theme: theme(),
+                theme: theme().into(),
                 tui: ExtensionUiTui::new(backend.clone()),
                 done: ExtensionUiDone::new(Rc::new(|_| {})),
                 state: RefCell::new(DashboardState::new(15)),
