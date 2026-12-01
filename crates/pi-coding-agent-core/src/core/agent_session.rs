@@ -6105,9 +6105,8 @@ impl AgentSession {
         self.inner.agent.abort();
     }
 
-    /// Surfaces a provider-internal retry as a session event.
-    /// Provider retry notifier for the SDK stream function, which the session's own agent owns;
-    /// it holds the session weakly so the agent-owned closure does not keep the session alive.
+    /// Surfaces a provider retry from the Agent loop as a session event.
+    /// The closure holds the session weakly so the Agent does not keep it alive.
     pub fn provider_retry_notifier(&self) -> Arc<dyn Fn(ProviderRetryEvent) + Send + Sync> {
         let weak = Arc::downgrade(&self.inner);
         Arc::new(move |retry| {

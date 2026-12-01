@@ -63,8 +63,6 @@ pub enum NoTools {
     Builtin,
 }
 
-/// Provider retry notifier captured by the stream wrapper.
-type RetryNotifier = Arc<dyn Fn(pi_ai::types::ProviderRetryEvent) + Send + Sync>;
 type SdkStreamModel = Arc<
     dyn Fn(
             Model,
@@ -570,7 +568,6 @@ struct SdkProviderRuntime {
     model_registry: ModelRegistry,
     cwd: JsString,
     session_manager: Arc<Mutex<SessionManager>>,
-    session_ref: Arc<Mutex<Option<RetryNotifier>>>,
     extension_runner_ref: Arc<Mutex<Option<ExtensionRunner>>>,
     provider_diagnostics: Arc<ProviderDiagnosticsLogger>,
     logical_request_number: AtomicU64,
@@ -590,7 +587,6 @@ impl SdkProviderRuntime {
             model_registry,
             cwd,
             session_manager,
-            session_ref: Arc::new(Mutex::new(None)),
             extension_runner_ref: Arc::new(Mutex::new(None)),
             provider_diagnostics: Arc::new(ProviderDiagnosticsLogger::new(agent_dir, |warning| {
                 eprintln!("{warning}")
@@ -645,18 +641,10 @@ impl SdkProviderRuntime {
         options.stream.cwd = Some(self.cwd.clone());
         self.apply_request_timeouts(&mut options)?;
         self.bind_provider_events(&mut options);
-        let session_for_retry = Arc::clone(&self.session_ref);
-        let session_notifier: RetryNotifier = Arc::new(move |event| {
-            let notifier = lock(&session_for_retry).clone();
-            if let Some(notifier) = notifier {
-                notifier(event);
-            }
-        });
         options.stream.on_retry = Some(wrap_on_retry(
             Arc::clone(&self.provider_diagnostics),
             diagnostic_context,
             options.stream.on_retry.take(),
-            session_notifier,
         ));
         pi_ai::compat::stream_simple(model, context, options)
     }
@@ -780,7 +768,11 @@ impl SdkProviderRuntime {
             };
             session_diagnostics.append_session_retry(&request, retry.attempt, retry.max_attempts, retry.delay_ms);
         }));
-        *lock(&self.session_ref) = Some(session.provider_retry_notifier());
+        let notify_provider_retry = session.provider_retry_notifier();
+        session.agent().set_on_retry(Some(Arc::new(move |event, _model| {
+            notify_provider_retry(event);
+            Ok(())
+        })));
     }
 }
 

@@ -35,8 +35,9 @@ Native: `crates/pi-coding-agent-core/src/core/provider_diagnostics.rs`.
   `permission_denied_destination_warns_once_without_leaking_paths`, and
   `unsupported_apis_create_no_directory_or_file` prove contained failures and the fixed warning.
 - `wrap_on_diagnostic` logs before invoking the caller callback and preserves both synchronous
-  errors and the returned future result. `wrap_on_retry` logs before invoking the caller callback,
-  preserves its result, and retains the existing session retry notifier.
+  errors and the returned future result. `wrap_on_retry` logs before invoking the optional caller
+  callback and preserves its result. The Agent loop supplies the session notifier; see the
+  [SDK trace](sdk.md#pin-0da55c1d3-provider-retry-notices-for-summary-requests).
 - SDK tests in `crates/pi-coding-agent/tests/sdk.rs` prove two logical request numbers, callback
   preservation, provider-retry metadata without its reason, other-API omission, and unchanged
   provider errors when the log destination is blocked. The tests serialize access to the
