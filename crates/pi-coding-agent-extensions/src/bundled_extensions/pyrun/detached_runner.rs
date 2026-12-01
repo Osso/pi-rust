@@ -82,12 +82,7 @@ pub struct DetachedPyrunLaunchManifest {
     pub checksum: JsString,
 }
 
-fn fsync_file(path: &JsString) -> Result<(), JsString> {
-    let file = std::fs::File::open(encode_node_utf8(path)).map_err(|error| JsString::from(error.to_string()))?;
-    file.sync_all().map_err(|error| JsString::from(error.to_string()))
-}
-
-fn fsync_directory(path: &JsString) -> Result<(), JsString> {
+fn sync_path(path: &JsString) -> Result<(), JsString> {
     let file = std::fs::File::open(encode_node_utf8(path)).map_err(|error| JsString::from(error.to_string()))?;
     file.sync_all().map_err(|error| JsString::from(error.to_string()))
 }
@@ -107,17 +102,21 @@ pub fn write_detached_pyrun_launch_manifest(
     );
     let checksum = hash_json(&Value::Object(object.clone()));
     object.insert("checksum".into(), Value::String(checksum.into()));
-    let temporary_path = js_format!("{}.tmp", path);
     let serialized = format!("{}\n", js_json::stringify_lossless(&unsigned));
-    write_private(&temporary_path, &serialized)?;
-    fsync_file(&temporary_path)?;
+    write_record_atomically(path, serialized.as_bytes())
+}
+
+fn write_record_atomically(path: &JsString, content: &[u8]) -> Result<(), JsString> {
+    let temporary_path = js_format!("{}.tmp", path);
+    write_private(&temporary_path, content)?;
+    sync_path(&temporary_path)?;
     std::fs::rename(encode_node_utf8(&temporary_path), encode_node_utf8(path))
         .map_err(|error| JsString::from(error.to_string()))?;
     let directory = node_dirname(path);
-    fsync_directory(&directory)
+    sync_path(&directory)
 }
 
-fn write_private(path: &JsString, content: &str) -> Result<(), JsString> {
+fn write_private(path: &JsString, content: &[u8]) -> Result<(), JsString> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -129,7 +128,7 @@ fn write_private(path: &JsString, content: &str) -> Result<(), JsString> {
     let mut file = options
         .open(encode_node_utf8(path))
         .map_err(|error| JsString::from(error.to_string()))?;
-    file.write_all(content.as_bytes())
+    file.write_all(content)
         .map_err(|error| JsString::from(error.to_string()))
 }
 
@@ -138,17 +137,11 @@ pub fn write_detached_pyrun_activation(
     path: &JsString,
     identity: &DetachedJobOwnershipIdentity,
 ) -> Result<(), JsString> {
-    let temporary_path = js_format!("{}.tmp", path);
     let serialized = format!(
         "{}\n",
         js_json::stringify_lossless(&js_json::to_value(identity).map_err(|error| JsString::from(error.to_string()))?)
     );
-    write_private(&temporary_path, &serialized)?;
-    fsync_file(&temporary_path)?;
-    std::fs::rename(encode_node_utf8(&temporary_path), encode_node_utf8(path))
-        .map_err(|error| JsString::from(error.to_string()))?;
-    let directory = node_dirname(path);
-    fsync_directory(&directory)
+    write_record_atomically(path, serialized.as_bytes())
 }
 
 fn is_manifest_string(value: Option<&Value>) -> bool {

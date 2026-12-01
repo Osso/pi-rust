@@ -33,6 +33,7 @@ use crate::core::runtime_process::ProcessIdentity;
 use super::runner::{
     CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate, PiRequest,
     PyrunAsyncProgressCallback, PyrunPiRequestHandler, PyrunRunnerClient, PyrunRunnerError, PyrunRunnerOptions,
+    is_final_result,
 };
 
 pub const PYRUN_SESSION_PROXY_MODE: &str = "--internal-pyrun-session-proxy";
@@ -807,7 +808,7 @@ async fn read_pyrun_session_until_final(
             .await?
             .ok_or_else(|| JsString::from("Pyrun session proxy closed the connection"))?;
         let message: Value = js_json::parse_lossless(&line).map_err(|error| error.into_message())?;
-        if is_final_pyrun_session_reply(&message) {
+        if is_final_result(&message) {
             if let Some(error) = failure.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
                 return Err(error);
             }
@@ -877,13 +878,6 @@ fn start_pyrun_session_pi_reply(
         }
     });
     Ok(())
-}
-
-fn is_final_pyrun_session_reply(message: &Value) -> bool {
-    matches!(
-        message.get("type").and_then(Value::as_string),
-        Some(kind) if kind == "completed" || kind == "error" || kind == "needs_approval"
-    )
 }
 
 #[cfg(test)]

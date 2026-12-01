@@ -464,18 +464,20 @@ impl EditOperations for SandboxEditOperations {
     }
 }
 
+async fn sandbox_path_exists(params: &SandboxParams, absolute_path: &JsString) -> std::io::Result<bool> {
+    let value = run_sandbox_operation(params, "exists", path_payload(absolute_path), None)
+        .await
+        .map_err(crate::core::tools::node_fs::operation_error)?;
+    Ok(value.get("exists").and_then(Value::as_bool).unwrap_or(false))
+}
+
 struct SandboxLsOperations {
     params: SandboxParams,
 }
 
 impl LsOperations for SandboxLsOperations {
     fn exists<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
-        Box::pin(async move {
-            let value = run_sandbox_operation(&self.params, "exists", path_payload(absolute_path), None)
-                .await
-                .map_err(crate::core::tools::node_fs::operation_error)?;
-            Ok(value.get("exists").and_then(Value::as_bool).unwrap_or(false))
-        })
+        Box::pin(sandbox_path_exists(&self.params, absolute_path))
     }
 
     fn is_directory<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
@@ -507,12 +509,7 @@ struct SandboxFindOperations {
 
 impl FindOperations for SandboxFindOperations {
     fn exists<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
-        Box::pin(async move {
-            let value = run_sandbox_operation(&self.params, "exists", path_payload(absolute_path), None)
-                .await
-                .map_err(crate::core::tools::node_fs::operation_error)?;
-            Ok(value.get("exists").and_then(Value::as_bool).unwrap_or(false))
-        })
+        Box::pin(sandbox_path_exists(&self.params, absolute_path))
     }
 
     fn supports_glob(&self) -> bool {

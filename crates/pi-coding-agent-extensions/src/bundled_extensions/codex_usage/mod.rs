@@ -511,11 +511,6 @@ async fn read_json_response(response: pi_ai::request::HttpResponse) -> Result<Va
     js_json::parse_lossless(&text).map_err(|error| HandlerError::new(error.into_message()))
 }
 
-async fn read_codex_usage(ctx: &ExtensionCommandContext, fetch: &dyn Fetch) -> Result<CodexUsage, HandlerError> {
-    let provider_id = resolve_codex_provider_id(ctx)?;
-    read_codex_usage_for_provider(ctx, fetch, &provider_id).await
-}
-
 async fn read_codex_usage_for_provider(
     ctx: &ExtensionCommandContext,
     fetch: &dyn Fetch,
@@ -610,7 +605,8 @@ async fn read_and_send_codex_usage(
     pi: &ExtensionApi,
     fetch: &dyn Fetch,
 ) -> Result<(), HandlerError> {
-    let usage = read_codex_usage(ctx, fetch).await?;
+    let provider_id = resolve_codex_provider_id(ctx)?;
+    let usage = read_codex_usage_for_provider(ctx, fetch, &provider_id).await?;
     send_codex_usage_message(ctx, pi, format_codex_usage(&usage))
 }
 

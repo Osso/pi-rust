@@ -651,19 +651,7 @@ fn finalize_child_session_result(
         duration_ms: None,
         tool_call_id: None,
     });
-    let current = input
-        .store
-        .get_agent(&input.running_agent.id)
-        .unwrap_or_else(|| input.running_agent.clone());
-    finalize_reserved_runtime(FinalizeReservedRuntimeInput {
-        agent: current,
-        expected_restore_generation: Some(restore_generation),
-        error: None,
-        result,
-        reserved_runtime: Arc::clone(&input.reserved_runtime),
-        store: Arc::clone(&input.store),
-        terminal_lifecycle: "completed",
-    })
+    finalize_latest_child_snapshot(input, restore_generation, "completed", result, None)
 }
 
 async fn drain_pending_steering(
@@ -702,6 +690,16 @@ async fn fail_child_session(
     )? {
         return Ok(cancelled);
     }
+    finalize_latest_child_snapshot(input, restore_generation, "failed", None, Some(error))
+}
+
+fn finalize_latest_child_snapshot(
+    input: &RunAgentSessionInput,
+    restore_generation: u64,
+    terminal_lifecycle: &'static str,
+    result: Option<AgentResult>,
+    error: Option<&JsString>,
+) -> Result<AgentSnapshot, JsString> {
     let current = input
         .store
         .get_agent(&input.running_agent.id)
@@ -709,14 +707,14 @@ async fn fail_child_session(
     finalize_reserved_runtime(FinalizeReservedRuntimeInput {
         agent: current,
         expected_restore_generation: Some(restore_generation),
-        error: Some(AgentError {
+        error: error.map(|error| AgentError {
             message: error.to_owned(),
             code: None,
         }),
-        result: None,
+        result,
         reserved_runtime: Arc::clone(&input.reserved_runtime),
         store: Arc::clone(&input.store),
-        terminal_lifecycle: "failed",
+        terminal_lifecycle,
     })
 }
 

@@ -345,7 +345,7 @@ impl SupervisorSessionServer {
         if signal.aborted() {
             return Err("Supervisor request aborted".into());
         }
-        let previous_leaf_id = context.session_manager().map_err(handler_error_text)?.get_leaf_id();
+        let previous_leaf_id = context.session_manager().map_err(|error| error.message)?.get_leaf_id();
         let (sender, receiver) = oneshot::channel();
         lock(&self.turn_end_waiters).push(sender);
         self.serving_request.store(true, Ordering::Release);
@@ -364,7 +364,7 @@ impl SupervisorSessionServer {
             let wait_result = tokio::select! {
                 biased;
                 _ = signal.wait() => {
-                    context.abort().map_err(handler_error_text)?;
+                    context.abort().map_err(|error| error.message)?;
                     self.release_turn_waiters();
                     Err(JsString::from("Supervisor request aborted"))
                 }
@@ -375,7 +375,10 @@ impl SupervisorSessionServer {
                 return Err("Supervisor request aborted".into());
             }
 
-            let branch = context.session_manager().map_err(handler_error_text)?.get_branch(None);
+            let branch = context
+                .session_manager()
+                .map_err(|error| error.message)?
+                .get_branch(None);
             let response = read_supervisor_response_after(&branch, previous_leaf_id.as_ref())?;
             let send_feedback: SupervisorFeedbackSender = {
                 let pi = self.pi.clone();
@@ -418,8 +421,8 @@ impl SupervisorSessionServer {
             return Ok(Arc::clone(reviewer));
         }
         let agent_dir = get_agent_dir().map_err(|error| error.message().clone())?;
-        let model_registry = context.model_registry().map_err(handler_error_text)?;
-        let cwd = context.cwd().map_err(handler_error_text)?;
+        let model_registry = context.model_registry().map_err(|error| error.message)?;
+        let cwd = context.cwd().map_err(|error| error.message)?;
         let evaluator = create_supervisor_instruction_evaluator(model_registry, agent_dir, cwd)?;
         let reviewer = create_supervisor_instruction_reviewer(evaluator);
         *cached = Some(Arc::clone(&reviewer));
@@ -688,10 +691,6 @@ fn notify_ui_error(ui: &dyn crate::core::extensions::types::ExtensionUiContext, 
 
 fn control_db_error(error: ControlDbError) -> HandlerError {
     HandlerError::new(error.message().clone())
-}
-
-fn handler_error_text(error: HandlerError) -> JsString {
-    error.message
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
