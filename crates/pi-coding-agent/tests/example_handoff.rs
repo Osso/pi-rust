@@ -5,6 +5,7 @@ mod harness;
 use serde_json::json;
 #[tokio::test]
 async fn every_handoff_command_branch_and_replacement_ui_matches() {
+    let mut oracle = harness::spawn_oracle("handoff");
     for request in [
         json!({"mode":"json"}),
         json!({"noModel":true}),
@@ -21,7 +22,7 @@ async fn every_handoff_command_branch_and_replacement_ui_matches() {
         json!({"args":"next","rich":true,"editor":"draft","compaction":2}),
         json!({"args":"next","rich":true,"editor":"draft","compaction":99}),
     ] {
-        harness::compare("handoff", example::handoff_extension, request).await;
+        harness::compare(&mut oracle, "handoff", example::handoff_extension, request).await;
     }
 }
 
