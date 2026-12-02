@@ -1,4 +1,4 @@
-//! Hub requests and the restricted move-session frames carried by spoke links.
+//! Hub requests and the restricted move and grant delivery frames carried by spoke links.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -11,7 +11,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use tokio::sync::oneshot;
 
-use crate::cli::server_command::{Client, ClientSend, ServerState, SharedClient, Subscription};
+use crate::cli::server_command::{Client, ClientSend, CommandContext, ServerState, SharedClient, Subscription};
 use crate::cli::server_command_handlers::handle_command;
 use crate::cli::server_hub::HubClient;
 
@@ -203,14 +203,15 @@ impl LinkRequester {
     }
 }
 
-/// Receives the only command allowed from a spoke link: the target side of a session move.
+/// Receives session moves and deliveries from the registered grantor spoke.
 pub struct LinkRequestHandler {
     state: Arc<ServerState>,
     client: SharedClient,
+    spoke_host_id: JsString,
 }
 
 impl LinkRequestHandler {
-    pub fn new(state: &Arc<ServerState>, writer: ClientSend) -> Option<Self> {
+    pub fn new(state: &Arc<ServerState>, spoke_host_id: JsString, writer: ClientSend) -> Option<Self> {
         let send: ClientSend = Arc::new(move |frame| {
             writer(JsValue::object([
                 ("type", JsValue::String("link_reply".into())),
@@ -233,6 +234,7 @@ impl LinkRequestHandler {
                 hub_client: Some(hub_client),
                 via_hub_link: false,
             })),
+            spoke_host_id,
         })
     }
 
@@ -240,44 +242,38 @@ impl LinkRequestHandler {
         let Some(frame) = request.get("frame").and_then(JsValue::as_object).cloned() else {
             return;
         };
-        if frame.get("type").and_then(JsValue::as_string) != Some(&JsString::from("move_session_receive")) {
-            let mut response = JsObject::new();
-            response.insert("type".into(), JsValue::String("response".into()));
-            if let Some(id) = frame.get("id") {
-                response.insert("id".into(), id.clone());
-            }
-            if let Some(command) = frame.get("type") {
-                response.insert("command".into(), command.clone());
-            }
-            response.insert("success".into(), JsValue::Bool(false));
-            let command = frame
-                .get("type")
-                .and_then(JsValue::as_string)
-                .cloned()
-                .unwrap_or_else(|| "undefined".into());
-            response.insert(
-                "error".into(),
-                JsValue::object([
-                    ("code", JsValue::String("not_allowed".into())),
-                    (
-                        "message",
-                        JsValue::String(js_format!("A spoke link cannot send {}", command)),
-                    ),
-                ]),
-            );
-            let send = Arc::clone(
-                &self
-                    .client
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .send,
-            );
-            send(JsValue::Object(response));
+        if !self.allows(&frame) {
+            self.deny(&frame);
             return;
         }
         let state = Arc::clone(&self.state);
         let client = Arc::clone(&self.client);
         tokio::spawn(async move { handle_command(frame, client, &state).await });
+    }
+
+    fn allows(&self, frame: &JsObject) -> bool {
+        let Some(command) = frame.get("type").and_then(JsValue::as_string) else {
+            return false;
+        };
+        if command == "move_session_receive" {
+            return true;
+        }
+        let grantor = frame.get("grantorHostId").and_then(JsValue::as_string);
+        command == "store_remote_grant" && grantor == Some(&self.spoke_host_id)
+    }
+
+    fn deny(&self, frame: &JsObject) {
+        let context = CommandContext {
+            frame,
+            client: &self.client,
+            state: &self.state,
+        };
+        let command = frame.get("type").and_then(JsValue::as_string);
+        let message = match command {
+            Some(command) => js_format!("A spoke link cannot send {}", command),
+            None => "A spoke link cannot send undefined".into(),
+        };
+        context.fail("not_allowed", message);
     }
 
     pub fn close(&self) {

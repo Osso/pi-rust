@@ -30,9 +30,11 @@ const POLLED_SESSION_PROMPT: &str = "Ask, then stop the source worker.";
 
 #[path = "../support/custom_harness.rs"]
 mod custom_harness;
+mod grant_delivery;
 
 fn main() {
     if custom_harness::answer_list_request("server_worker_lifecycle") {
+        custom_harness::answer_list_request(grant_delivery::TEST_NAME);
         return;
     }
     let arguments = std::env::args().collect::<Vec<_>>();
@@ -56,13 +58,18 @@ fn main() {
             .expect("daemon command is handled");
         std::process::exit(status);
     }
-    if arguments
+    if arguments.iter().any(|arg| arg == grant_delivery::TEST_NAME) {
+        runtime.block_on(grant_delivery::run());
+    } else if arguments
         .iter()
         .any(|argument| argument == "worker_start_failure_and_daemon_shutdown_send_sigterm")
     {
         runtime.block_on(worker_start_failure_and_daemon_shutdown_send_sigterm());
     } else {
         runtime.block_on(run_test());
+        if !arguments.iter().any(|arg| arg == "server_worker_lifecycle") {
+            runtime.block_on(grant_delivery::run());
+        }
     }
 }
 

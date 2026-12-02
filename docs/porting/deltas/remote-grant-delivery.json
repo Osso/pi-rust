@@ -1,0 +1,24 @@
+{
+  "delta": "77cc3aa7991052cf2c65bff8a839d1aff8e12991",
+  "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+  "reference": "../delta-lock.json",
+  "modules": [
+    "packages/coding-agent/src/cli/server-command.ts",
+    "packages/coding-agent/src/cli/server-daemon.ts",
+    "packages/coding-agent/src/cli/server-hub-requests.ts",
+    "packages/coding-agent/src/cli/server-remote-grant-commands.ts"
+  ],
+  "ported": [
+    "Local grant_remote_execution before host routing; authenticated link origin and managed-worker delivery checks.",
+    "Acknowledgment before operator success, failure forwarding and not_managed translation, and rollback of only the unaccepted issuance."
+  ],
+  "excluded": [
+    "Grant enforcement, remote tool or child dispatch, grant inheritance, and worker-lifecycle grant changes. The native refusal path is unchanged."
+  ],
+  "proof": {
+    "command": "cargo test --offline -p pi-coding-agent --test server_worker_lifecycle server_grant_delivery",
+    "wire": "Native hub / locked TypeScript spoke and locked TypeScript hub / native spoke. Both pairs exercise hub-to-spoke and spoke-to-hub delivery over a private Unix bridge and compare the raw request, acknowledgment and operator-response bytes.",
+    "fixtures": "Throwaway directories, inert worker replies, no provider or real credentials. Issued and held files stay private; random token bytes are not printed.",
+    "red": "The unchanged Rust daemon returned unknown_command instead of invalid_request for grant_remote_execution."
+  }
+}

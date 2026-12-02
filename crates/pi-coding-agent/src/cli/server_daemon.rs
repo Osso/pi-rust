@@ -780,10 +780,10 @@ fn accept_socket_link(
     };
     release_protocol_client(client, state, clients);
     link.token = Some(token);
-    match start_link_relay(RelayRole::Hub, peer, queue_frame_sender(output)) {
+    match start_link_relay(RelayRole::Hub, peer.clone(), queue_frame_sender(output)) {
         Ok(relay) => {
             link.relay = Some(relay);
-            link.requests = LinkRequestHandler::new(state, queue_frame_sender(output));
+            link.requests = LinkRequestHandler::new(state, peer, queue_frame_sender(output));
             ControlFlow::Continue(())
         }
         Err(error) => {

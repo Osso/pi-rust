@@ -49,8 +49,15 @@ Pi server provides a local session host and an optional hub for remote machines.
 ### Local grant administration
 - [x] `list_remote_grants` returns `{ grants: [{ hostId, sessionId, createdAt }] }` from the grantor's [issued store](server-remote-grant-storage.md). Include duplicate entries and return an empty array when there are no records. Do not return tokens, hashes, or extra record fields.
 - [x] `revoke_remote_execution` requires nonempty string `hostId` and `sessionId` without trimming either. Reject invalid input with `invalid_request` and `revoke_remote_execution needs hostId and sessionId`. Remove all grants for that exact pair and return `{}` even when the pair does not exist.
-- [x] Run both commands on the local connection before host routing. `hostId` is the grantee, not a destination. On a hub link, return `not_allowed` and `<command> requires a local connection to the grantor` before validation or storage access. On a spoke `link_request`, return `not_allowed` and `A spoke link cannot send <command>` in the `link_reply` envelope.
+- [x] Run local grant administration commands on the local connection before host routing. `hostId` is the grantee, not a destination. On a hub link, return `not_allowed` and `<command> requires a local connection to the grantor` before validation or storage access. On a spoke `link_request`, return `not_allowed` and `A spoke link cannot send <command>` in the `link_reply` envelope.
 - [x] Report corrupt issued records as `server_error` without the record's path or contents.
+
+### Grant issuance and delivery
+- [ ] `grant_remote_execution` requires nonempty string `hostId` and `sessionId`. Reject the local host and require a configured hub before issuance.
+- [ ] Deliver `store_remote_grant` through the hub. On a spoke's `link_request`, require the `grantorHostId` to match the registered link host before routing. The recipient requires string `sessionId`, `grantorHostId`, and a nonempty string `token`.
+- [ ] Store the token only for a session in the recipient's managed-worker map. The recipient returns `{}` after storage. The operator receives `{}` only after the recipient acknowledges success. Do not include a token or its hash in either success response.
+- [ ] After a failed delivery, remove only the new issuance before replying. Keep earlier issuances and return the delivery error. For `not_managed`, return `Session <sessionId> on <hostId> is not a running server worker. Start it first.`.
+- [ ] A held or issued grant does not change whether the native server refuses remote tools or sub-agents.
 
 ## How it works
 - [Server wire trace](../porting/traceability/server-wire.md)
@@ -80,7 +87,8 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/src/cli/server_question_utils.rs`: host selection, question-store access, and question summaries.
 - `crates/pi-coding-agent/src/cli/server_question_handlers.rs`: answer validation and delivery.
 - `crates/pi-coding-agent/src/cli/server_session_admin.rs`: session rename and archive commands.
-- `crates/pi-coding-agent/src/cli/server_remote_grant_commands.rs`: local grant listing and revocation.
+- `crates/pi-coding-agent/src/cli/server_remote_grant_commands.rs`: local grant administration, issuance, acknowledgment, and managed-session storage.
+- `crates/pi-coding-agent/src/cli/server_hub_requests.rs`: hub request correlation and spoke link origin checks.
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
@@ -95,6 +103,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
 - `crates/pi-coding-agent/tests/server_remote.rs` and `crates/pi-coding-agent/tests/server_remote/turn_activity.rs` — bidirectional live TS/Rust turn-summary wire, start/attach/stop, publication and goal continuation.
 - `crates/pi-coding-agent/tests/server_remote/grant_admin.rs` — bidirectional live TS/Rust list, revoke, and link denial wire; native redaction.
+- `crates/pi-coding-agent/tests/bin/grant_delivery.rs` — mixed TS/Rust issuance, delivery replies, denial, rollback, and native refusal; uses inert workers.
 
 ## Known gaps (current cycle)
 - Linux procfs load sampling is not implemented on non-Linux platforms.
@@ -104,7 +113,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 ## Out of scope
 - SQLite implementation details in `sqlite.ts`; tracked in the misc lane.
 - `pi server --help`; the frozen server contract does not support it.
-- Remote grant issuance, delivery, and use to authorize execution. Listing or revoking a grant does not change execution refusal.
+- Grant enforcement, remote tool or sub-agent grant dispatch, grant inheritance, and worker-lifecycle grant changes.
 
 Server frame boundaries are LF only; U+2028 and U+2029 can occur in JSON strings and must remain intact in worker snapshots and events. Long frames are read in time linear in their length.
 
