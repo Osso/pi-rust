@@ -15,6 +15,12 @@ Windows-only socket/process behavior, scheduling races between abort and settlem
 
 **Verified after server and relay integration:** `server_remote` passes 6/6: both hub/spoke tool-call directions, tool-session restart exclusion, both remote-child restart directions, and local-host sub-agent listing/restart, `server_worker` passes 3/3, and `default_hub_command_matches_frozen_server_wire` passes. Re-pin `fd7eed296`: the local-host spawn and remote-host validation cases pass, and the registration differential confirms the updated schema description. See [remote verification](../remote-successor-proof.md).
 
+## Frozen connector startup under CPU contention (gate `b7678e082`)
+
+At pin `a2aa64529`, each test and one active CPU competitor shared one logical CPU during the reverse call. The native spoke's `call_tool` had to start both a frozen stdio connector and a frozen RPC worker before it could reply. With the full CLI as connector, the reverse Bash call (`fixture-4`) failed at 30.003 s and the grant roundtrip's `spawn_agent` failed at 30.002 s. Both returned the production worker deadline error; neither hit the fixture's 40 s watchdog. The original grant gate log did not record its failing tool or error body; the `spawn_agent` identification is from the reproduction.
+
+Only the frozen connector now enters the pinned `handleServerCommand(["server", "--link"])` directly, rather than loading `main.ts` first. Daemons and workers still start through their real CLIs. Under the same contention, the Bash and spawn RPCs returned successfully at 17.599 s and 17.112 s respectively, and both complete scenarios passed. `frozen_link_handler_matches_cli_on_the_wire` checks request and response bytes and socket-EOF exit against the full frozen CLI, with stdin still open. No product timeout, tool call, or grant check changed. These measurements are not an upper bound under arbitrary load. Separate observation: both passing grant reproductions logged an EOF assertion in the background fixture HTTP reader (`read_model_request`); the required grant/child assertions completed. That EOF is not the reproduced RPC deadline.
+
 ## Delta `77cc3aa79` — held grants on fresh tool starts
 
 | Frozen operation | Rust mapping | Proof |
