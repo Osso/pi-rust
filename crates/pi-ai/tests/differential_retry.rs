@@ -203,6 +203,8 @@ fn classification_messages() -> Vec<Value> {
         r#"{"type":"error","error":{"type":"api_error","message":"Unable to complete this request right now. Please try again."}}"#,
         "Provider finish_reason: error",
         "Provider returned an empty response",
+        "upstream_error: upstream SSE stream failed",
+        "upstream_error: invalid model",
         "Upstream error from Relace: The model stopped before completing the response.",
         "The provider ended the response before it was complete.",
         "The connection to the provider was reset. Retry shortly.",
