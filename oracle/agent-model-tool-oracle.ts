@@ -1,4 +1,5 @@
 // Fixture-only execution of the frozen tool factory and public store/DB APIs.
+import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -51,8 +52,11 @@ async function main(): Promise<void> {
         if (request.op === "manifest") {
             const { createHash } = await import("node:crypto");
             const { readFileSync } = await import("node:fs");
+            const sourceRevision = execFileSync("git", ["-C", dirname(source), "rev-parse", "HEAD"], {
+                encoding: "utf8",
+            }).trim();
             return {
-                sourceRevision: "4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d",
+                sourceRevision,
                 generator: "oracle/agent-model-tool-oracle.ts",
                 sourceSha256: createHash("sha256").update(readFileSync(source)).digest("hex"),
                 capturedAt: new Date().toISOString(),
