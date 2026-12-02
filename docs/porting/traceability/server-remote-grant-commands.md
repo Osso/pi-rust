@@ -18,9 +18,11 @@ Source: `packages/coding-agent/src/cli/server-remote-grant-commands.ts` at `77cc
 
 | Lifecycle path | Observable test coverage |
 | --- | --- |
-| Local operator issue and revoke | An ungranted managed hub session is refused at `start_session`. A spoke-local issue delivers a held value that matches the sole issued record. The same managed session gets the mock result from the spoke. Local revoke removes the issuance, not the held copy. The next identical tool call is refused at `session_rpc`, not at a new `start_session`. |
-| Automatic child grant and cleanup | With opt-in, the spoke parent starts a managed hub child that receives a value matching the sole issuance. The child and its fresh local descendant each get the spoke's mock result. Completion removes the issuance without an operator revoke. A later start on the spoke presents the same held value and is refused. |
+| Local operator issue and revoke | A tool start from an ungranted managed hub session is refused. A spoke-local issue delivers a held value that matches the sole issued record. The same managed session gets the mock result from the spoke. Local revoke removes the issuance, not the held copy. The next identical tool call is refused at `session_rpc`, not at a new `start_session`. |
+| Automatic child grant and cleanup | With opt-in, the spoke parent starts a managed hub child that receives a value matching the sole issuance. The child and its fresh local descendant each get the spoke's mock result. Completion removes the issuance without an operator revoke while the parent is still live. A later start on the spoke presents the same held value and is refused. |
 
-This test does not run a real browser or a remote shell command. It does not cover cancellation, reattach, other private store formats, or isolated-worker authorization cases such as in-flight RPC and read-only access. Those cases are not inferred from this proof.
+**VERIFIED:** Both cases passed with `cargo test -p pi-coding-agent --test server_remote grant_roundtrip:: -- --test-threads=1` after integration with forwarding commit `2edd485f7`.
+
+This test does not run a real browser or a remote shell command. It does not cover cancellation, reattach, exact store serialization, or isolated-worker cases such as in-flight RPC and read-only access.
 
 The command type is a string on the wire; coercing exotic JSON values to command names remains an excluded malformed-input case. Corrupt or unexpected disk records use the same `server_error` envelope, but keep the native store's redacted diagnostics and field projection instead of exposing Node error paths or record contents. Malformed delivery error bodies return a redacted `server_error` after rollback instead of JavaScript field-access or coercion behavior.
