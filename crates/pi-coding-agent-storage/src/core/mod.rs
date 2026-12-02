@@ -16,6 +16,7 @@ pub mod runtime_message_markers;
 pub mod runtime_process;
 pub mod runtime_process_identity;
 pub mod self_restart;
+pub mod server_remote_grants;
 pub mod session_archive_storage;
 pub mod session_control_db;
 pub mod session_cwd;
