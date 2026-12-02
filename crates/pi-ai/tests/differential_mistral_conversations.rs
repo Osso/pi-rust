@@ -684,6 +684,24 @@ async fn mistral_valid_sdk_events_preserve_full_native_snapshots() {
 }
 
 #[test]
+fn oracle_drop_closes_worker_stderr() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "stderr-lifecycle-oracle.mjs",
+        "packages/ai/src/api/mistral-conversations.ts",
+    );
+    let response = oracle.request(&json!({}));
+    let pid = response["pid"].as_u64().unwrap();
+    let stderr = format!("/proc/{pid}/fd/2");
+    assert!(std::fs::read_link(&stderr).is_ok(), "worker owns stderr");
+    drop(oracle);
+    let remaining = std::fs::read_link(stderr);
+    assert!(
+        matches!(remaining, Err(ref error) if error.kind() == std::io::ErrorKind::NotFound),
+        "worker still owns stderr after oracle drop: {remaining:?}",
+    );
+}
+
+#[test]
 fn mistral_sdk_chunk_header_validation_matches_frozen_errors() {
     let mut oracle = oracle::TsOracle::spawn(
         "mistral-conversations-oracle.ts",

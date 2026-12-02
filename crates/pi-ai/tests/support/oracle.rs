@@ -1,8 +1,9 @@
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::thread::{self, JoinHandle};
 
 use serde_json::Value;
 
@@ -21,6 +22,7 @@ pub(crate) struct TsOracle {
     child: Child,
     stdin: BufWriter<ChildStdin>,
     stdout: BufReader<ChildStdout>,
+    stderr_relay: Option<JoinHandle<io::Result<u64>>>,
 }
 
 impl TsOracle {
@@ -38,8 +40,15 @@ impl TsOracle {
         let mut child = spawn_oracle_process(&source_lock, oracle_filename, source_module, env_pairs);
         let stdin = BufWriter::new(child.stdin.take().expect("oracle stdin must be piped"));
         let stdout = BufReader::new(child.stdout.take().expect("oracle stdout must be piped"));
+        let mut stderr = child.stderr.take().expect("oracle stderr must be piped");
+        let stderr_relay = thread::spawn(move || io::copy(&mut stderr, &mut io::stderr()));
 
-        Self { child, stdin, stdout }
+        Self {
+            child,
+            stdin,
+            stdout,
+            stderr_relay: Some(stderr_relay),
+        }
     }
 
     /// One request path for scalar `Value` and native `JsValue` callers.
@@ -100,6 +109,14 @@ impl Drop for TsOracle {
         let _ = self.stdin.flush();
         kill_oracle_process_group(&mut self.child);
         let _ = self.child.wait();
+        // Reaping tsx does not reap its Node worker. Wait for every inherited
+        // stderr writer to close before the test releases its capture pipe.
+        self.stderr_relay
+            .take()
+            .expect("oracle stderr relay exists")
+            .join()
+            .expect("oracle stderr relay must not panic")
+            .expect("oracle stderr must forward to the test");
     }
 }
 
@@ -161,7 +178,7 @@ fn spawn_oracle_process(
         .arg(source_lock.worktree.join(source_module))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .process_group(0);
     for (name, value) in env_pairs {
         command.env(name, value);

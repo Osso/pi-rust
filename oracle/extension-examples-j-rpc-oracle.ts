@@ -10,8 +10,9 @@ async function child() {
 		packages = resolve(dirname(source), "../../..");
 	const load = (path: string) =>
 		import(pathToFileURL(resolve(packages, path)).href);
+	// Reject an invalid extension before starting the independent SDK imports.
+	const { default: factory } = await import(pathToFileURL(source).href);
 	const [
-		{ default: factory },
 		loader,
 		events,
 		sdk,
@@ -22,7 +23,6 @@ async function child() {
 		runtimeModule,
 		rpc,
 	] = await Promise.all([
-		import(pathToFileURL(source).href),
 		load("coding-agent/src/core/extensions/loader.ts"),
 		load("coding-agent/src/core/event-bus.ts"),
 		load("coding-agent/src/core/sdk.ts"),
