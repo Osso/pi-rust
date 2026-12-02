@@ -57,6 +57,20 @@ VERIFIED (2026-11-26): Rust commit `daf70b774` implements the same branches and 
 
 `rust-code-analysis-cli` is unavailable. Manual audit found no new deep nesting, complex conditions, or warning suppressions. `load_skill_from_file` exceeds the 30-line guideline but remains a linear read/parse/filter/validate/build pipeline; I did not add pass-through helpers for this narrow behavior change.
 
+## Retained metadata (`e5bbab1cd` at `a2aa64529`)
+
+VERIFIED by source inspection: TypeScript copies the UTF-16 code units of `name` and `description` before returning the skill. Rust `load_skill_from_file` already clones the two YAML scalar `JsString` values (or computes a missing name from the directory). `JsString` owns a `Vec<u16>`; `parse_frontmatter` parses the header separately and returns the body in `ParsedFrontmatter.body`. Neither the body nor the file byte buffer enters `Skill`. Both drop before the caller receives the result. File and directory paths come from discovery, not from the body. No production change is needed.
+
+The Linux regression `cargo test -p pi-coding-agent-tools --test skill_metadata_memory -- --nocapture` holds 24 independent loads of one private `SKILL.md` with a 270,000-byte body. It checks each name, description, and path and bounds anonymous resident memory growth after warm-up. This measures retained results, not peak parsing memory or exact allocator usage.
+
+VERIFIED on the same private file: all 24 Rust results equalled the `a2aa64529` TypeScript `loadSkillsFromDir` result as JSON, including absolute `filePath`, `baseDir`, source metadata, invocation flag, and empty diagnostics. The name was `retained-skill-metadata`; the description was `Description for the retained skill metadata test.`
+
+| Measurement (24 loads, 6,480,000 body bytes total) | Observed bytes | Interpretation |
+| --- | ---: | --- |
+| TypeScript `heapUsed + external`, held minus released after three GCs per sample (Node 26.13.0) | +6,181,917 before the fix; −29,739 at `a2aa64529` | The pre-fix `skills.ts` blob at `b7678e082` is identical to the parent of `e5bbab1cd`. Only the pre-fix reading exceeds the upstream 3,240,000-byte limit. The negative reading is measurement noise, not negative allocation. |
+| Rust global allocator, live requested bytes above warm baseline | +42,720 | Dropping the 24 results freed exactly 42,720 bytes. Holding 24 actual file buffers instead used 6,483,000 bytes including headers and vector storage. |
+| Linux regression, anonymous resident bytes above warm baseline | +327,680 normally; +6,516,736 in a retention control | The native test passed (1/1). A test-only copy that also held one file buffer per result failed the same 3,240,000-byte bound. |
+
 ## Approved YAML gap (2026-10-22)
 
 User decision: **Record gap**. Keep `serde_yaml_ng`; frontmatter YAML containing

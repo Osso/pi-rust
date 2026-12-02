@@ -20,6 +20,8 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ### Skills
 
+- [x] Keeping discovery results alive across repeated loads preserves the skill name, description, and paths without keeping the `SKILL.md` bodies in memory.
+
 - [x] Treat non-string YAML `name` and `description` values as missing. Use the skill directory name when `name` is missing; emit the required-description warning and skip the skill when `description` is missing or non-string.
 - [x] Apply nested `.gitignore` rules within the subtree that contains the file. Preserve basename matching (`drafts/` matches at any depth), leading-slash anchoring (`/drafts/` matches only direct children), path-qualified rules, negation, and escaped literal `!`/`#` names.
 - [x] Treat `SKILL.md` as a declared skill. Load other Markdown files only when frontmatter has a non-empty string description; ignore their parse and missing-description diagnostics, but still report read errors.
@@ -58,6 +60,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 - `crates/pi-coding-agent/tests/resource_loader.rs`, including `reload_replaces_extension_event_listeners_and_preserves_host_listeners`
 - `crates/pi-coding-agent/tests/skills.rs`
+- `crates/pi-coding-agent/tests/skill_metadata_memory.rs` — retained metadata and memory across repeated loads.
 - `crates/pi-coding-agent/tests/package_manager.rs`
 - `crates/pi-coding-agent-tools/src/core/extensions/native_identity_tests.rs`
 - `crates/pi-coding-agent/tests/native_user_extensions_process.rs`
