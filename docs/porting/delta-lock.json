@@ -159,7 +159,15 @@
       "commit": "77cc3aa7991052cf2c65bff8a839d1aff8e12991",
       "checkout": "/home/osso/.worktrees/pi-delta-77cc3aa79",
       "modules": {
-        "packages/coding-agent/src/cli/server-remote-grants.ts": "95edf73c6c86f117c05db546b9991fc67fc2f1d12ca6bdd6fb46b556ccd587ac"
+        "packages/coding-agent/src/cli.ts": "908fa7ef8b9a4d5423f6e90a1676548bbd5c4529434a1bf224be1a05336166ec",
+        "packages/coding-agent/src/cli/server-command.ts": "db65021084360e6d768162f51e66837ceb87c567ae9ff3fb532398eedd0edcef",
+        "packages/coding-agent/src/cli/server-daemon.ts": "1171869372dbcc1255d408f50fb610a34452bbf5be083ceb5b0d5493ef53f042",
+        "packages/coding-agent/src/cli/server-hub.ts": "02ab3396e6891defd9e6d5dec7d85394965696da2c3bdf7681fec4a8ed27d46e",
+        "packages/coding-agent/src/cli/server-hub-requests.ts": "22a3c950609ab06446ee94a9556277ed3573e353ff237f125a61fb863a289803",
+        "packages/coding-agent/src/cli/server-remote-grant-commands.ts": "14b927a310397edd2f82ba1418bc7aea6c63bf861b56b763a2159ca6942cba65",
+        "packages/coding-agent/src/cli/server-remote-grants.ts": "95edf73c6c86f117c05db546b9991fc67fc2f1d12ca6bdd6fb46b556ccd587ac",
+        "packages/coding-agent/src/cli/server-spoke-link.ts": "85ed4d64cc49f5ea738657842c5cb132d9814b16302c72b950dd0afa57fc31f1",
+        "packages/coding-agent/src/cli/server-wire.ts": "31a9a369e3256e4fc7819740ef25f2472d7fcc9e71484ac738609680a2ed9224"
       }
     }
   ]

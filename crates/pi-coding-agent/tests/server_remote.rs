@@ -2,6 +2,8 @@
 
 //! Real isolated server workers and the frozen peer, in both transport directions.
 
+#[path = "server_remote/grant_admin.rs"]
+mod grant_admin;
 #[path = "support/oracle.rs"]
 mod oracle;
 
@@ -23,6 +25,7 @@ enum Engine {
     Frozen,
     FrozenSummaryModel,
     FrozenTurnActivity,
+    FrozenGrantAdmin,
 }
 
 impl Engine {
@@ -35,6 +38,7 @@ impl Engine {
             }
             Self::FrozenSummaryModel => delta_argv("ee7af85b0a32464f8dde08dcd52445cdb6729435"),
             Self::FrozenTurnActivity => delta_argv("4f65f903487a5c2a262838188881d698e95980a7"),
+            Self::FrozenGrantAdmin => delta_argv("77cc3aa7991052cf2c65bff8a839d1aff8e12991"),
         }
     }
 }
@@ -90,7 +94,7 @@ impl Machine {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
         }
         let server = match hub {
-            Some(hub) => json!({"hub":hub.host,"hubCommand":hub.connector_argv()}),
+            Some(hub) => json!({"hub":hub.host,"hubCommand":hub.connector_argv(&hub.path("run"))}),
             None => json!({"hub":host}),
         };
         let settings = json!({
@@ -124,11 +128,8 @@ impl Machine {
         self.move_full_copy_max_bytes = Some(limit.to_owned());
     }
 
-    fn connector_argv(&self) -> Vec<String> {
-        let mut args = vec![
-            "env".to_owned(),
-            format!("XDG_RUNTIME_DIR={}", path_text(&self.path("run"))),
-        ];
+    fn connector_argv(&self, runtime_dir: &Path) -> Vec<String> {
+        let mut args = vec!["env".to_owned(), format!("XDG_RUNTIME_DIR={}", path_text(runtime_dir))];
         args.extend(self.engine.argv());
         args.extend(["server".to_owned(), "--link".to_owned()]);
         args
@@ -267,7 +268,7 @@ impl Daemon {
             match self.engine {
                 Engine::Native => rustix::process::kill_process(pid, signal),
                 // tsx launches the actual TypeScript CLI in its own child process.
-                Engine::Frozen | Engine::FrozenSummaryModel | Engine::FrozenTurnActivity => {
+                Engine::Frozen | Engine::FrozenSummaryModel | Engine::FrozenTurnActivity | Engine::FrozenGrantAdmin => {
                     rustix::process::kill_process_group(pid, signal)
                 }
             }
@@ -860,7 +861,9 @@ async fn a_running_turn_is_not_moved() {
         let hub_machine = Machine::new(hub_engine, "hub-id", model.endpoint, None);
         let spoke_engine = match hub_engine {
             Engine::Native => Engine::Frozen,
-            Engine::Frozen | Engine::FrozenSummaryModel | Engine::FrozenTurnActivity => Engine::Native,
+            Engine::Frozen | Engine::FrozenSummaryModel | Engine::FrozenTurnActivity | Engine::FrozenGrantAdmin => {
+                Engine::Native
+            }
         };
         let spoke_machine = Machine::new(spoke_engine, "spoke-id", model.endpoint, Some(&hub_machine));
         let (hub, mut hub_client) = hub_machine.start_daemon().await;
