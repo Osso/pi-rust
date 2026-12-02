@@ -60,6 +60,8 @@ pub mod rpc_client_frozen_server;
 pub mod rpc_jsonl;
 #[path = "rpc_jsonl_errors.rs"]
 pub mod rpc_jsonl_errors;
+#[path = "rpc_persisted_branch.rs"]
+mod rpc_persisted_branch;
 #[path = "rpc_types.rs"]
 pub mod rpc_types;
 #[path = "supervisor_client.rs"]

@@ -102,7 +102,7 @@ impl ModeHarness {
         Self::spawn(command)
     }
 
-    fn spawn(mut command: Command) -> Self {
+    pub(crate) fn spawn(mut command: Command) -> Self {
         let paused = command
             .get_envs()
             .any(|(name, value)| name == "PI_HARNESS_PAUSE_STDOUT" && value == Some(std::ffi::OsStr::new("1")));
