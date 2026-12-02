@@ -2,7 +2,7 @@
 
 ## Active reference (2026-12-02)
 
-[Source lock](source-lock.json): `ca9ba92c48d03076d76e603d41c170fc814e9c91`, tree `b273d5687746d256c483f3f84f884b8abb8c942d`, read-only `/home/osso/.worktrees/pi-rust-source-ca9ba92c4`. Common runtime and type fixtures use this unmodified source and the dependencies under that checkout. The catalog is tracked at `packages/ai/src/models.generated.ts`; no supplement or network refresh is part of preflight. The [re-pin proof inventory](repin-ca9ba92c4-proof.md) distinguishes historical proof from current work.
+[Source lock](source-lock.json): `7c6278248f5a997c54d8743adc965a7bd2f542af`, tree `c2510e63bdad2d8f723615bb233ba80ca05e8cdd`, read-only `/home/osso/.worktrees/pi-rust-source-7c6278248`. Common runtime and type fixtures use this unmodified source and its own root and package-local dependency directories. The catalog is tracked at `packages/ai/src/models.generated.ts`; no supplement or network refresh is part of preflight. The [active re-pin proof inventory](repin-7c6278248-proof.md) distinguishes historical proof from current work.
 
 VERIFIED (pinned commit `0da55c1d3a5d58f978f4f185bf70775ba9f84a61`, `/home/osso/.worktrees/pi-rust-source-0da55c1d3/packages/coding-agent/src/core/tools/edit-diff.ts:63,306-310`): `AppliedEditsResult` has required `affectedLineGroups: AffectedLineGroup[]`, whose elements have `startLine: number`, `endLine: number` and `editedContent: string`; `/home/osso/.worktrees/pi-rust-repin2-oracle-gate/oracle/edit-record-typecheck.mjs` asserts this exact shape.
 
@@ -10,7 +10,7 @@ VERIFIED (pinned commit `0da55c1d3a5d58f978f4f185bf70775ba9f84a61`, `/home/osso/
 
 ## Retired patch and need assessment
 
-The historic re-pin's read-only `git apply --check` of the two-file type-only [patch](patches/oracle-typecheck-532f7d12.patch) returned exit 1:
+The active re-pin's read-only `git apply --check` of the retired two-file type-only [patch](patches/oracle-typecheck-532f7d12.patch) still returned exit 1:
 
 ```text
 error: patch failed: packages/ai/src/providers/cloudflare-ai-gateway.ts:6
@@ -19,7 +19,7 @@ error: patch failed: packages/ai/src/providers/opencode-go.ts:2
 error: packages/ai/src/providers/opencode-go.ts: patch does not apply
 ```
 
-No replacement patch or semantic source edit was attempted. A targeted strict no-emit compiler probe using `buildSourceTsconfig` on that coding-agent public index plus its tracked `utils/highlight-js-lib-index.d.ts` passed, exit 0. The old provider errors TS2353/TS2322 are absent. Therefore an equivalent patched reference is not needed for that compiler boundary. The first index-only probe exposed TS7016 because its temporary config omitted the source's ambient declaration; the shared builder now includes source `packages/*/src/**/*.d.ts`, without suppressing diagnostics or changing declarations.
+No replacement patch or semantic source edit was attempted. In the historical re-pin, a targeted strict no-emit compiler probe using `buildSourceTsconfig` on that coding-agent public index plus its tracked `utils/highlight-js-lib-index.d.ts` passed, exit 0. The old provider errors TS2353/TS2322 are absent. Therefore an equivalent patched reference is not needed for that compiler boundary. The first index-only probe exposed TS7016 because its temporary config omitted the source's ambient declaration; the shared builder now includes source `packages/*/src/**/*.d.ts`, without suppressing diagnostics or changing declarations.
 
 Probe commands/file sets and full outputs: `/tmp/pi-rust-repin-infra/typecheck-new-pin-{probe,with-declarations}.log`; detailed command ledger: `/tmp/pi-rust-repin-infra/ledger.md`. Reproducible regression: `oracle/typecheck-reference.test.mjs` compiles the public index with the same builder, then proves a concrete invalid fixture still yields exactly TS2322. Fixture mutation tests reject wrong HEAD, dirty catalog and absent compiler. `oracle/repin-infra.test.mjs` proves lock-selected type-import resolution with a real compiler and rejects a string-to-number mutation.
 
@@ -41,9 +41,9 @@ The last command is a gate, not part of this slice's focused proof. Existing pub
 
 Cargo runs outside the runtime namespace; compiled tests enter the mandatory runner guard. Never put Cargo itself inside the read-only guard. The guard hides host HOME/config/state/providers, supplies private state and loopback-only networking, and mounts only this checkout, common source, explicitly locked delta checkouts and required runtime inputs. It does not inject `PI_OFFLINE`; offline proofs set it explicitly. Existing private-devpts, capability-drop, parent-watchdog and nested-guard behavior is unchanged.
 
-## Phase 0 proof boundary
+## Active re-pin proof boundary
 
-Focused infrastructure regressions pass; no acceptance, broad discovery, clippy or readability claim is made. Main owns one discovery after merge: `cargo nextest run --workspace --all-targets --no-fail-fast` through the configured Cargo runner. [Coverage](coverage.md) retains pending proof labels and product deltas. Runtime path/import blockers are recorded in [re-pin infrastructure](repin-infra.md), not repaired through product semantic changes.
+The [active proof inventory](repin-7c6278248-proof.md) records focused infrastructure test results; no acceptance, broad discovery, Clippy or readability claim follows from those tests. Main owns the integrated gate. [Coverage](coverage.md) retains pending proof labels for the three source deltas. The previous [ca9ba92c4 gate](repin-ca9ba92c4-proof.md#final-integration-gate) and [Phase 0 infrastructure](repin-infra.md) are historical records.
 
 
 ## Locked delta and historical references
@@ -84,7 +84,7 @@ missing module bytes, read-only delta visibility, private state/network isolatio
 required search/Python tools and nested device entropy. This is not the workspace
 acceptance gate. The prior ad-hoc resident `/opt` alias wrapper is retired.
 
-The archive-list, summary-model, turn-activity, grant-admin, and grant-roundtrip fixtures use the common pin `ca9ba92c4`. The mock oracles import the command, worker, and DB modules from that checkout. The mixed tests launch the common TS CLI on one side and the native binary on the other, in both directions. The turn test checks both live owners in one hub list, including JSON key order, and checks omission after stop.
+The archive-list, summary-model, turn-activity, grant-admin, and grant-roundtrip fixtures select the active common pin `7c6278248`. The mock oracles import the command, worker, and DB modules from that checkout. Their module bytes did not change from the previous common pin `ca9ba92c4`; that pin's recorded runs remain historical. The mixed tests launch the common TS CLI on one side and the native binary on the other, in both directions. The turn test checks both live owners in one hub list, including JSON key order, and checks omission after stop.
 
 The [archive-list](deltas/archive-list.json), [summary-model](deltas/session-summary-model.json), [turn-activity](deltas/turn-activity.json), and [grant-admin](deltas/remote-grant-admin.json) manifests record the previous proof at `06688e713`, `ee7af85b0`, `4f65f9034`, and `77cc3aa79` respectively. The historical lock entries remain unchanged.
 

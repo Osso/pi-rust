@@ -1,8 +1,10 @@
-# Common-pin re-pin proof inventory: `ca9ba92c4`
+# Historical common-pin re-pin proof inventory: `ca9ba92c4`
+
+This record covers the previous pin only. Its classification and final coverage matrix are preserved at Rust `c363d10fa` under `docs/porting/repin-classification.json` and `docs/porting/coverage.md`. See the [active re-pin proof inventory](repin-7c6278248-proof.md) for the successor.
 
 VERIFIED (Git): `0da55c1d3a5d58f978f4f185bf70775ba9f84a61` is an ancestor of `ca9ba92c48d03076d76e603d41c170fc814e9c91` by 23 commits. The new checkout has tree `b273d5687746d256c483f3f84f884b8abb8c942d`. All 2,357 tracked blobs and modes match: 2,355 raw, plus the Git `eol=crlf` conversion for `pi-test.bat` and `pi-test.ps1`. The historical checkout also matches all 2,346 tracked blobs and modes. Both worktrees are clean; neither was edited by this slice.
 
-VERIFIED (classification): 52 paths changed. Under `packages/`, 24 source files changed and two were added, 16 tests changed or were added, and six documentation files changed. Outside `packages/`, only `docs/specs/{session-archive,session-cli-lookup,session-control-db}.md` and `scripts/file-size-baseline.json` changed. No paths were removed or renamed. The [inventory](inventory.md) defines the source selection; the [classification](repin-classification.json) records all package paths.
+VERIFIED (classification): 52 paths changed. Under `packages/`, 24 source files changed and two were added, 16 tests changed or were added, and six documentation files changed. Outside `packages/`, only `docs/specs/{session-archive,session-cli-lookup,session-control-db}.md` and `scripts/file-size-baseline.json` changed. No paths were removed or renamed. The source-selection rules remain in [inventory](inventory.md); the previous classification records all package paths at the Rust revision above.
 
 ## Final integration gate
 
@@ -60,7 +62,7 @@ The separate TypeScript-only run at exact `ca9ba92c4` (`/tmp/pi-gate-ca9ba92c4/t
 
 ## Historical infrastructure checkpoint: changed source modules
 
-Every row below is `todo` in the [coverage matrix](coverage.md) at this checkpoint. **Historical** means the named proof used an earlier checkout, including when the module bytes match the new pin. **Pending** means this slice did not close the row with proof at `ca9ba92c4`. **Missing** identifies a concrete difference in Rust at base `2edd485f7`; it also needs a fix. No new behavioral gap is approved by this inventory.
+Every row below is `todo` in the coverage matrix at the historical checkpoint `16e254264`. **Historical** means the named proof used an earlier checkout, including when the module bytes match the new pin. **Pending** means this slice did not close the row with proof at `ca9ba92c4`. **Missing** identifies a concrete difference in Rust at base `2edd485f7`; it also needs a fix. No new behavioral gap is approved by this inventory.
 
 | Path under `packages/` | VERIFIED source change | Rust base evidence and work still due |
 |---|---|---|
