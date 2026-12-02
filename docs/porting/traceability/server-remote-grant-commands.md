@@ -1,13 +1,15 @@
 # `server-remote-grant-commands.ts`
 
-Source: `packages/coding-agent/src/cli/server-remote-grant-commands.ts` at the [approved `77cc3aa79` admin delta](../deltas/remote-grant-admin.json). Rust: `crates/pi-coding-agent/src/cli/server_remote_grant_commands.rs`. The [private store](server-remote-grants.md) is unchanged.
+Source: `packages/coding-agent/src/cli/server-remote-grant-commands.ts` at `77cc3aa79`: [admin slice](../deltas/remote-grant-admin.json) and [delivery slice](../deltas/remote-grant-delivery.json). Rust: `crates/pi-coding-agent/src/cli/server_remote_grant_commands.rs`. The [private store](server-remote-grants.md) is unchanged.
 
 | Frozen behavior | Native mapping and proof |
 | --- | --- |
 | `listRemoteGrants` | `list_remote_grants` returns only `hostId`, `sessionId`, and `createdAt`, in that order. Both mixed pairs compare exact empty and duplicate-containing JSONL lists. The native redaction test verifies omission of foreign fields. |
 | `revokeRemoteExecution` | `revoke_remote_execution` rejects missing, empty or non-string IDs with the frozen error. Both mixed pairs verify literal, nonempty IDs, `{}` for a missing pair, removal of both duplicate issuances, preservation of both one-field neighbors, and a successful repeat. |
 | Local entries of `localRemoteGrantCommands` and the pre-routing check in `handleCommand` | `dispatch_local_grant_admin` runs before host routing. On each real link, both mixed pairs exercise a local operator with the peer's `hostId` and deny hub-link requests with `client` correlation. Malformed request fields and a corrupt issued record distinguish link denial from validation or a storage error. |
-| Hub `createLinkRequestHandler` denial | Existing `LinkRequestHandler` is unchanged. Both mixed pairs compare the exact spoke-to-hub `link_reply` denial. |
-| `grantRemoteExecution`, `issueAndDeliverRemoteGrant`, `handleStoreRemoteGrant` | Out of scope. No issuance, delivery, or execution-related path is wired by this slice. |
+| `grantRemoteExecution` | `grant_remote_execution` validates both IDs, rejects the local host, and requires a hub request path. `server_grant_delivery` compares these errors and pre-routing link denials. |
+| `issueAndDeliverRemoteGrant` | `issue_and_deliver_remote_grant` records the new hash before sending and succeeds only on `success: true`. `server_grant_delivery` checks operator and peer bytes, pending delivery, `not_managed` translation, link-close errors, and per-token rollback. |
+| `handleStoreRemoteGrant` | `store_remote_grant` validates the delivery and stores only for a managed worker. Both mixed pairs check exact acknowledgments, held bytes before success is forwarded, and rejection for a stopped worker. |
+| Hub `createLinkRequestHandler` denial | The [link request handler](server-hub-requests.md) checks the grantor against the registered spoke. Both mixed pairs compare the exact `link_reply` denial for a mismatched grantor and local administration. |
 
-The command type is a string on the wire; coercing exotic JSON values to command names remains an excluded malformed-input case. Corrupt or unexpected disk records use the same `server_error` envelope, but keep the native store's redacted diagnostics and field projection instead of exposing Node error paths or record contents.
+The command type is a string on the wire; coercing exotic JSON values to command names remains an excluded malformed-input case. Corrupt or unexpected disk records use the same `server_error` envelope, but keep the native store's redacted diagnostics and field projection instead of exposing Node error paths or record contents. Malformed delivery error bodies return a redacted `server_error` after rollback instead of JavaScript field-access or coercion behavior.

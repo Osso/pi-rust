@@ -67,3 +67,6 @@ Local list/revoke dispatch and link denials are covered by the [admin trace](ser
 | Read-only RPCs and work already dispatched are not revoked. | The existing read allowlist is shared with observer policy. The fixture holds an inert RPC after worker receipt, revokes its grant, checks the next write is refused, then releases the first RPC and compares its reply and a later read. Non-tool workers, local RPCs, and non-RPC commands keep their existing paths. |
 
 The pinned frame carries a bearer token, not a verified source host or session. The pair in the [issued record](server-remote-grants.md) scopes revocation; `parent` describes child linkage and does not authenticate its author. The receiver does not infer an identity or add wire fields. Token validity here is existence of the issued digest record, as in the pinned source, not a second parse of its metadata. [Delta proof](../deltas/remote-grant-worker-checks.json).
+## Approved `77cc3aa79` — local grant administration and delivery
+
+`handle_command` dispatches local list/revoke/issue before host routing. `dispatch_local` receives `store_remote_grant` after host routing. See the [grant command trace and wire proof](server-remote-grant-commands.md). The `start_session` refusal and `session_rpc` policy are unchanged.
