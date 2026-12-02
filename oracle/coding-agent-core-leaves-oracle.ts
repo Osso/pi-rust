@@ -1,7 +1,10 @@
 // Differential oracle for coding-agent core leaf modules.
 // argv[2] is the pinned `packages/coding-agent/src` directory; each request names
 // the module (relative to it) and an operation handled below.
+import { unlinkSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 type Api = Record<string, (...args: unknown[]) => unknown> & Record<string, unknown>;
@@ -15,6 +18,30 @@ function errorOf(error: unknown): { name: string; message: string } {
 function cases(request: Request): unknown[] {
 	if (!Array.isArray(request.cases)) throw new Error(`${request.operation} requires cases`);
 	return request.cases;
+}
+
+function reconcileBeforeRetry(api: Api, request: Request) {
+	const Coordinator = api.LifecycleCoordinator as unknown as {
+		reconcileDeadDetachedRuntimes(db: string, now: string): number;
+	};
+	const db = request.db as string;
+	const writer = new DatabaseSync(db);
+	try {
+		writer.exec("BEGIN IMMEDIATE");
+		const contended = Coordinator.reconcileDeadDetachedRuntimes(db, new Date().toISOString());
+		writer.exec("ROLLBACK");
+		const manual = Coordinator.reconcileDeadDetachedRuntimes(db, new Date().toISOString());
+		const state = writer.prepare(`
+			SELECT json_extract(agents.data, '$.lifecycle') AS lifecycle, owners.process_identity AS processIdentity
+			FROM multi_agent_agents AS agents
+			JOIN multi_agent_runtime_owners AS owners
+				ON owners.session_path = agents.session_path AND owners.agent_id = agents.agent_id
+			WHERE agents.session_path = ? AND agents.agent_id = ?
+		`).get(request.sessionPath as string, request.agentId as string);
+		return { contended, manual, state };
+	} finally {
+		writer.close();
+	}
 }
 
 const handlers: Record<string, Handler> = {
@@ -135,6 +162,13 @@ const handlers: Record<string, Handler> = {
 			reconcileDeadDetachedRuntimes(db: unknown, now: unknown, artifactRoot: unknown): unknown;
 		};
 		return Coordinator.reconcileDeadDetachedRuntimes(request.db, request.now, request.artifactRoot ?? undefined);
+	},
+	lifecycleRetryCancellation: async (api, request) => {
+		// Do not yield until the manual reconciliation has cancelled the retry and the DB is gone.
+		const output = reconcileBeforeRetry(api, request);
+		unlinkSync(request.db as string);
+		await delay(500);
+		return output;
 	},
 	lifecycleDetachedCancellation: (api, request) => {
 		const Coordinator = api.LifecycleCoordinator as unknown as new (options: unknown) => {
