@@ -186,7 +186,7 @@ async fn cli_one_shot_request_outputs_match_frozen() {
 }
 
 #[tokio::test]
-async fn rpc_stream_only_forwards_complete_jsonl_stdin_lines() {
+async fn rpc_stream_reports_malformed_final_stdin_record_and_receives_replies() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let dir = tempfile::tempdir().unwrap();
     let config = pi_orchestrator::config::Config {
@@ -226,7 +226,7 @@ async fn rpc_stream_only_forwards_complete_jsonl_stdin_lines() {
         }
         all_requests
     });
-    let input = "\u{feff}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\n[]\n\u{feff}{\"type\":\"abort\",\"id\":\"complete\"}\u{feff}\n{\"type\":\"get_state\",\"id\":\"incomplete\"}".as_bytes();
+    let input = "\u{feff}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\n[]\n\u{feff}{\"type\":\"abort\",\"id\":\"complete\"}\u{feff}\n{\"type\":\"get_state\",\"id\":".as_bytes();
     let mut stdout = vec![];
     let mut stderr = vec![];
     assert_eq!(
@@ -262,6 +262,7 @@ async fn rpc_stream_only_forwards_complete_jsonl_stdin_lines() {
     assert!(output.status.success());
     assert_eq!(stdout, output.stdout);
     assert_eq!(stderr, output.stderr);
+    assert!(String::from_utf8(stderr).unwrap().contains("Invalid RPC command JSON:"));
     let expected = vec![json!({"type":"abort","id":"complete"})];
     assert_eq!(task.await.unwrap(), vec![expected.clone(), expected]);
 }
@@ -353,6 +354,40 @@ mod rpc_stream_socket {
         .await;
     }
 
+    const FIRST: &str = "{\"type\":\"get_state\",\"id\":\"first\"}\n";
+    const LAST: &str = "{\"type\":\"get_messages\",\"id\":\"中\u{2028}文\"}";
+    const FIRST_REPLY: &str = "{\"type\":\"response\",\"id\":\"first\",\"command\":\"get_state\",\"success\":true}\n";
+    const LAST_REPLY: &str =
+        "{\"type\":\"response\",\"id\":\"中\u{2028}文\",\"command\":\"get_messages\",\"success\":true}\n";
+
+    #[tokio::test]
+    async fn forwards_final_command_once_and_accepts_the_late_reply_in_both_directions() {
+        timeout(Duration::from_secs(20), async {
+            let dir = tempfile::tempdir().unwrap();
+            let config = Config {
+                dir: dir.path().to_str().unwrap().into(),
+            };
+            let path = encode_node_utf8(&config.socket_path());
+            let listener = UnixListener::bind(&path).unwrap();
+            let mut child = spawn_reference(&config);
+            let drive = write_commands_through_eof(child.stdin.take().unwrap(), child.stdout.take().unwrap());
+            let (stdout, ()) = tokio::join!(drive, reply_to_ts_commands(listener));
+            let reference = collect_output(child, stdout).await;
+            assert_eq!(
+                reference,
+                CliOutput {
+                    stdout: format!("{FIRST_REPLY}{LAST_REPLY}"),
+                    stderr: CONNECTED.into(),
+                    code: 0
+                }
+            );
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(run_native_with_ts_peer(&config).await, reference);
+        })
+        .await
+        .expect("timed out driving EOF through the pipe and socket");
+    }
+
     #[tokio::test]
     async fn reports_read_error_without_flushing_utf8_tail() {
         assert_stream_output(
@@ -388,7 +423,13 @@ mod rpc_stream_socket {
     }
 
     async fn run_reference(listener: &UnixListener, config: &Config, end: &SocketEnd) -> CliOutput {
-        let mut child = Command::new("node")
+        let mut child = spawn_reference(config);
+        let stdout = drive_socket(listener, child.stdin.take().unwrap(), child.stdout.take().unwrap(), end).await;
+        collect_output(child, stdout).await
+    }
+
+    fn spawn_reference(config: &Config) -> tokio::process::Child {
+        Command::new("node")
             .args(["--import", "tsx", "packages/orchestrator/src/cli.ts", "rpc-stream", "i"])
             .current_dir(reference_checkout())
             .env("PI_ORCHESTRATOR_DIR", encode_node_utf8(&config.dir))
@@ -397,15 +438,97 @@ mod rpc_stream_socket {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let stdout = drive_socket(listener, stdin, stdout, end).await;
+            .unwrap()
+    }
+
+    async fn collect_output(child: tokio::process::Child, stdout: String) -> CliOutput {
         let output = child.wait_with_output().await.unwrap();
         CliOutput {
             stdout,
             stderr: String::from_utf8(output.stderr).unwrap(),
             code: output.status.code().unwrap(),
+        }
+    }
+
+    async fn reply_to_ts_commands(listener: UnixListener) {
+        use pi_orchestrator::ipc::protocol::{encode_message, parse_rpc_client_message};
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut opening = [0; OPEN_REQUEST.len()];
+        socket.read_exact(&mut opening).await.unwrap();
+        assert_eq!(opening, OPEN_REQUEST);
+        for command in [FIRST.to_owned(), format!("{LAST}\n")] {
+            let mut wire = vec![0; command.len()];
+            socket.read_exact(&mut wire).await.unwrap();
+            assert_eq!(wire, command.as_bytes());
+            let parsed = parse_rpc_client_message(&String::from_utf8(wire).unwrap().into()).unwrap();
+            let reply =
+                pi_js_compat::js_json!({"type":"response","id":parsed["id"],"command":parsed["type"],"success":true});
+            socket
+                .write_all(encode_node_utf8(&encode_message(&reply)).as_bytes())
+                .await
+                .unwrap();
+        }
+        socket.shutdown().await.unwrap();
+        let mut extra = Vec::new();
+        socket.read_to_end(&mut extra).await.unwrap();
+        assert!(extra.is_empty());
+    }
+
+    async fn write_commands_through_eof(
+        mut stdin: impl AsyncWrite + Unpin,
+        mut stdout: impl AsyncRead + Unpin,
+    ) -> String {
+        let split = LAST.find('中').unwrap() + 1;
+        stdin
+            .write_all(&[FIRST.as_bytes(), &LAST.as_bytes()[..split]].concat())
+            .await
+            .unwrap();
+        let mut output = vec![0; FIRST_REPLY.len()];
+        stdout.read_exact(&mut output).await.unwrap();
+        assert_eq!(output, FIRST_REPLY.as_bytes());
+        stdin.write_all(&LAST.as_bytes()[split..]).await.unwrap();
+        drop(stdin);
+        stdout.read_to_end(&mut output).await.unwrap();
+        String::from_utf8(output).unwrap()
+    }
+
+    async fn run_native_with_ts_peer(config: &Config) -> CliOutput {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let source = reference_checkout();
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../oracle/orchestrator-eof-peer.mjs");
+        let mut peer = Command::new("node")
+            .args(["--import", "tsx"])
+            .arg(script)
+            .arg(&source)
+            .arg(encode_node_utf8(&config.socket_path()))
+            .current_dir(&source)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut errors = BufReader::new(peer.stderr.take().unwrap());
+        let mut banner = String::new();
+        errors.read_line(&mut banner).await.unwrap();
+        assert_eq!(banner, "ready\n");
+        let (to_cli, stdin) = tokio::net::unix::pipe::pipe().unwrap();
+        let (stdout, from_cli) = tokio::net::unix::pipe::pipe().unwrap();
+        let mut stderr = Vec::new();
+        let command = args(&["rpc-stream", "i"]);
+        let (stdout, code) = tokio::join!(
+            write_commands_through_eof(to_cli, from_cli),
+            run_cli(&command, &config.dir, config.clone(), stdin, stdout, &mut stderr)
+        );
+        let output = peer.wait_with_output().await.unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            output.stdout,
+            [OPEN_REQUEST, FIRST.as_bytes(), LAST.as_bytes(), b"\n"].concat()
+        );
+        CliOutput {
+            stdout,
+            stderr: String::from_utf8(stderr).unwrap(),
+            code,
         }
     }
 

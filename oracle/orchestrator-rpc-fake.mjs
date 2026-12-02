@@ -9,6 +9,10 @@ for await (const line of readline.createInterface({input:process.stdin})) {
   continue;
  }
  if(command.type === "unterminated") {process.stdout.write(JSON.stringify({type:"response",success:true,id:command.id,command:command.type}));process.exit(0);}
+ if (command.type === "malformed_final") {
+  process.stdout.end('{"type":"response","id":"frame"', () => process.exit(0));
+  break;
+ }
  if(command.type === "invalid_utf8") {process.stdout.write(Buffer.concat([Buffer.from(`{"type":"response","success":true,"id":"${command.id}","command":"invalid_utf8","data":{"label":"`),Buffer.from([255]),Buffer.from('"}}\n')]));process.exit(0);}
  if(command.type === "stderr_utf8") {const bytes=Buffer.from("中");process.stderr.write(bytes.subarray(0,1));await new Promise(resolve=>setTimeout(resolve,20));process.stderr.write(bytes.subarray(1));process.exit(7);}
  if(command.type === "malformed") {

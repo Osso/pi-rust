@@ -20,7 +20,18 @@ The pinned source now ignores malformed JSON and parsed non-object/array child f
 
 Proof is bounded to the listed representable runtime/serialization cases; no exhaustive platform or mutation-coverage percentage is claimed.
 
-## Verifier correction (2026-10-21)
+## EOF and close — `440651182`
+
+| Phase | Source and native proof |
+|---|---|
+| Child exits; descendant still owns the pipes | `inherited_pipes_deliver_final_reply_before_close`: new sends fail with only the UTF-8 stderr prefix decoded so far. Existing requests and exit listeners remain live. |
+| Stdout ends before stderr | The same fixture splits a final reply across writes and omits LF. Both process wrappers resolve that reply before releasing the stderr gate. See the [line-reader trace](orchestrator-rpc-lines.md). |
+| Both pipes close | The missing request and exit listener receive the same code, signal and final stderr, including the completed split scalar. A child-process error uses the immediate finish path instead. |
+| Explicit disposal | `disposal_waits_for_exit_but_not_for_inherited_pipe_eof` holds the pipes past SIGTERM; `dispose` returns before the exit listener runs. |
+
+RED against the new pin: Rust rejected the final reply at exit. A second RED exposed a premature U+FFFD in the post-exit send error. The native wrapper now separates exit from close and reports only decoded stderr until EOF.
+
+## Historical verifier correction (2026-10-21; exit timing superseded by `440651182`)
 
 `child_exit_is_not_delayed_until_inherited_pipes_close` now notifies in 20ms vs frozen 19ms with a 900ms descendant holding both descriptors. `frame_whitespace.rs` proves 31 child-output padding cases vs Node trim+JSON.parse. Current actual-source fixtures prove inherited-pipe pending rejection/disposal and live event/exit callback mutation; no callback-snapshot gap remains for these APIs.
 

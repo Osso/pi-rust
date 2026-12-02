@@ -9,6 +9,7 @@ pub mod cli;
 pub mod handler;
 pub mod index;
 pub mod radius;
+mod rpc_lines;
 pub mod rpc_process;
 pub mod serve;
 pub mod supervisor;

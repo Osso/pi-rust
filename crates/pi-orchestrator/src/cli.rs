@@ -1,4 +1,5 @@
 //! Library CLI entry, preserving frozen text/commands without registering a new bin.
+use crate::rpc_lines::complete_utf8_prefix_len;
 use crate::{
     config::{Config, VERSION},
     ipc::{
@@ -10,7 +11,7 @@ use pi_js_compat::{
     js_format, js_json as json,
     js_json::{JsString, JsValue as Value, encode_node_utf8},
 };
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 #[derive(Debug, PartialEq)]
 pub enum CliAction {
     Output {
@@ -170,8 +171,7 @@ async fn rpc_stream<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite +
     stderr: &mut E,
 ) -> Result<(), JsString> {
     let mut socket = connect_rpc_stream(path, id, stderr).await?;
-    let mut stdin = BufReader::new(stdin);
-    let mut input_line = Vec::new();
+    let mut stdin = crate::rpc_lines::RpcLines::new(stdin);
     let mut ended = false;
     let mut bytes = [0; 8192];
     let mut pending = 0;
@@ -189,26 +189,14 @@ async fn rpc_stream<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite +
                 bytes.copy_within(complete..buffered, 0);
                 pending = buffered - complete;
             },
-            result = stdin.read_until(b'\n', &mut input_line), if !ended => {
-                result.map_err(|error| pi_js_compat::node_fs::node_stream_error_record(&error, "read").message)?;
-                ended = forward_complete_line(&mut socket, &input_line, stderr).await?;
-                input_line.clear();
+            line = stdin.next(), if !ended => {
+                match line? {
+                    Some(line) => forward_line(&mut socket, &line, stderr).await?,
+                    None => ended = true,
+                }
             }
         }
     }
-}
-
-fn complete_utf8_prefix_len(bytes: &[u8]) -> usize {
-    // An incomplete UTF-8 scalar can only start in the final three bytes.
-    const MAX_PENDING: usize = 3;
-    for start in bytes.len().saturating_sub(MAX_PENDING)..bytes.len() {
-        if let Err(error) = std::str::from_utf8(&bytes[start..])
-            && error.error_len().is_none()
-        {
-            return start + error.valid_up_to();
-        }
-    }
-    bytes.len()
 }
 
 async fn connect_rpc_stream<E: AsyncWrite + Unpin>(
@@ -235,33 +223,21 @@ async fn connect_rpc_stream<E: AsyncWrite + Unpin>(
     Ok(socket)
 }
 
-async fn forward_complete_line<E: AsyncWrite + Unpin>(
+async fn forward_line<E: AsyncWrite + Unpin>(
     socket: &mut tokio::net::UnixStream,
-    bytes: &[u8],
+    line: &JsString,
     stderr: &mut E,
-) -> Result<bool, JsString> {
-    if bytes.last() != Some(&b'\n') {
-        return Ok(true);
-    }
-    let text = String::from_utf8_lossy(bytes);
-    let line = pi_js_compat::string::js_trim(&text);
-    if !line.is_empty() {
-        let request = match parse_rpc_client_message(&JsString::from(line)) {
-            Ok(request) => request,
-            Err(error) => {
-                stderr
-                    .write_all(encode_node_utf8(&js_format!("{}\n", error)).as_bytes())
-                    .await
-                    .map_err(|write_error| JsString::from(write_error.to_string()))?;
-                return Ok(false);
-            }
-        };
-        socket
+) -> Result<(), JsString> {
+    match parse_rpc_client_message(line) {
+        Ok(request) => socket
             .write_all(encode_node_utf8(&encode_message(&request)).as_bytes())
             .await
-            .map_err(|error| pi_js_compat::node_fs::node_pipe_write_error_record(&error).message)?;
+            .map_err(|error| pi_js_compat::node_fs::node_pipe_write_error_record(&error).message),
+        Err(error) => stderr
+            .write_all(encode_node_utf8(&js_format!("{}\n", error)).as_bytes())
+            .await
+            .map_err(|error| JsString::from(error.to_string())),
     }
-    Ok(false)
 }
 
 async fn run_serve<W: AsyncWrite + Unpin>(

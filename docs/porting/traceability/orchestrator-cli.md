@@ -7,7 +7,7 @@ Status: **done** for the pinned CLI contract. Prior-pin proof: [Q3 proof and nat
 | --- | --- |
 | printHelp; pinned package version `1.0.0`; no args/help/version/unknown/usage | actual frozen subprocess stdout/stderr/exit codes compared byte-for-byte: cli |
 | getFlagValue; list/spawn/status/stop/rpc; printResponse | first-flag semantics, default cwd and JSON request/pretty response bytes compared to frozen: cli |
-| rpcStream stdin | frozen/native complete JSONL stdin, blank lines, ignored unterminated stdin tail, stdout/stderr and exit 0: cli |
+| rpcStream stdin | [Shared LF/EOF reader](orchestrator-rpc-lines.md); cross-language socket and pipe test checks both ordered commands, exactly one LF per command, replies after stdin EOF, output bytes and exit 0: `cli::rpc_stream_socket::forwards_final_command_once_and_accepts_the_late_reply_in_both_directions` |
 | rpcStream socket UTF-8 (`77953a261`) | real Unix socket and exact TypeScript/Rust stdout, stderr and exit code on clean EOF and Linux `ECONNRESET`: `tests/cli.rs::rpc_stream_socket` |
 | main serve and native propagated errors | Approved library run entry returns code rather than exiting; owned native/frozen subprocesses prove normal SIGINT/SIGTERM, live IPC, socket removal, and exact startup-error message/exit1. |
 
@@ -28,7 +28,7 @@ The [delta lock](../delta-lock.json) selects the unchanged CLI and upstream regr
 ## Explicit proof gaps
 - Process-global CLI serve and error behavior is now proved in cli_serve_process.rs; the only ignored function is its parent-invoked child helper.
 
-`rpc_stream_only_forwards_complete_jsonl_stdin_lines` additionally compares BOM-padded commands and whitespace-only frames (ECMAScript non-ASCII whitespace set) against the frozen CLI. Replacing JS trim with Rust trim is killed. Negative CLI Unicode frames are not separately proved.
+`rpc_stream_reports_malformed_final_stdin_record_and_receives_replies` additionally compares BOM-padded commands and whitespace-only frames (ECMAScript non-ASCII whitespace set) against the frozen CLI. Replacing JS trim with Rust trim is killed. Negative CLI Unicode frames are not separately proved.
 
 Native UTF-16 integration: [lossless orchestrator proof](lossless-orchestrator.md).
 
