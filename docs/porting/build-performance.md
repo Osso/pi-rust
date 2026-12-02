@@ -2,6 +2,12 @@
 
 Contract: [crate layers](../specs/coding-agent-crate-layers.md). Parent: `09f10e9c`. Artifacts: `/tmp/pi-build-perf-proof/` on the development host. Measurements use Cargo's own Finished lines and `-j4`; uptime is recorded per touch. Main reassigned linker and test-consolidation work to parallel lanes and replaced the full baseline with representative before/after probes.
 
+## Warm integration-test edit at `641b9cabf`
+
+With warm incremental caches, `-j4`, and no dependency rebuilds, a one-literal edit in `pi-tui`'s `suite_core` took 3.417 s with `cargo test --no-run`. The GCC → LLD link driver took 0.228 s of that time (6.7%). The other time inside `rustc` was not broken down by phase. `cargo check -p pi-tui --test suite_core` took 0.874 s for the same edit after separately warming its cache (13.77 s). Host load was 42.6–47.3 on 32 logical CPUs.
+
+Use the targeted check for repeated type-only feedback. When a behavior test is needed, run it directly instead of checking first. This single warm edit does not establish a cold-build speedup or justify a linker change.
+
 ## Incremental compilation
 
 Checkpoint `b5d47697a` changes only `.cargo/config.toml`, enabling incremental compilation for both development and tests. Test consolidation in the parallel lane bounds test cache duplication; this checkpoint does not change test discovery or the runner.
