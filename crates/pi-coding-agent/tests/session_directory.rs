@@ -518,3 +518,40 @@ fn exact_directory_entry_reconciles_target_and_competing_pid_only() {
             .any(|row| row.session_id == "unrelated")
     );
 }
+
+#[test]
+fn exact_directory_entry_retires_dead_main_but_ignores_child_only_listener() {
+    let fixture = Fixture::new();
+    let db = JsString::from(&fixture.control_db_path);
+    fixture.write_session(
+        "child",
+        SessionOverrides {
+            is_subagent: Some(true),
+            ..Default::default()
+        },
+    );
+    fixture.write_session("dead", SessionOverrides::default());
+    let child = RuntimeMailboxAddress {
+        session_id: "child".into(),
+        agent_id: Some("agent-1".into()),
+    };
+    register_runtime_mailbox_listener(&db, &child, std::process::id(), None, Default::default()).unwrap();
+    fixture.register_listener("dead", 2_147_483_647, None);
+    let mut opts = options(fixed_now());
+    opts.is_runtime_process_alive = Some(never_alive());
+    let read = |id: &str| {
+        let rows = list_active_session_metadata_by_id(&db, &id.into()).unwrap();
+        read_session_directory_entry(&db, &rows[0], &opts).unwrap()
+    };
+    let entry = read("child");
+    assert_eq!(entry.status, SessionLiveStatus::Ended);
+    assert_eq!(entry.check_status, SessionCheckStatus::Never);
+    assert!(!entry.eligible_to_receive);
+    let dead = read("dead");
+    assert_eq!(dead.check_status, SessionCheckStatus::Dead);
+    assert!(!dead.eligible_to_receive);
+    let remaining = list_runtime_mailbox_listeners(&db).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].session_id, child.session_id);
+    assert_eq!(remaining[0].agent_id, child.agent_id);
+}
