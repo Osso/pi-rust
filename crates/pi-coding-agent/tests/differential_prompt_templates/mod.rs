@@ -194,7 +194,7 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
     let cwd = temp.path().join("project");
     let global_prompts = agent_dir.join("prompts");
     let project_prompts = cwd.join(".pi").join("prompts");
-    let explicit = temp.path().join("explicit");
+    let explicit = temp.path().join("explicit prompts");
     let diagnostic_prompts = temp.path().join("diagnostics");
     let typed_frontmatter = temp.path().join("typed-frontmatter");
 
@@ -220,6 +220,7 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
     );
     write_template(&explicit, "no-frontmatter", "First line description.\n\nBody text.");
     write_template(&explicit, "long-first-line", &format!("{}\n", "x".repeat(70)));
+    write_template(&explicit, "two words", "Not a command.");
     fs::write(explicit.join("notes.txt"), "not markdown").unwrap();
     let explicit_file = explicit.join("single.md");
     fs::write(
@@ -244,6 +245,7 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
         (vec![explicit.to_string_lossy().into_owned()], false),
         (
             vec![
+                explicit.join("two words.md").to_string_lossy().into_owned(),
                 explicit_file.to_string_lossy().into_owned(),
                 temp.path().join("missing").to_string_lossy().into_owned(),
                 explicit.join("notes.txt").to_string_lossy().into_owned(),

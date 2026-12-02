@@ -1,5 +1,6 @@
 use pi_coding_agent::core::prompt_templates::{
-    PromptTemplate, expand_prompt_template, parse_command_args, substitute_args,
+    LoadPromptTemplatesOptions, PromptTemplate, expand_prompt_template, load_prompt_templates, parse_command_args,
+    substitute_args,
 };
 use pi_js_compat::js_json::JsString;
 
@@ -99,6 +100,68 @@ fn expands_matching_templates_and_leaves_others_untouched() {
     );
     assert_eq!(expand_prompt_template("/missing arg", &templates), "/missing arg");
     assert_eq!(expand_prompt_template("plain text", &templates), "plain text");
+}
+
+#[test]
+fn discovers_templates_with_filename_warnings_in_input_order() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("parent with spaces");
+    std::fs::create_dir(&dir).unwrap();
+    for name in [
+        ".md",
+        "good-name.md",
+        "tab\tname.md",
+        "two\u{a0}words.md",
+        "z bad.md",
+        "not markdown.txt",
+    ] {
+        std::fs::write(dir.join(name), "Valid content.").unwrap();
+    }
+    std::fs::write(dir.join("a bad.md"), "---\ndescription: Broken: colon\n---\nBody").unwrap();
+
+    let files = [
+        "z bad.md",
+        "two\u{a0}words.md",
+        "good-name.md",
+        "not markdown.txt",
+        "a bad.md",
+    ];
+    for (paths, names, warnings) in [
+        (
+            vec![dir.clone()],
+            vec![".md", "good-name", "tab\tname", "two\u{a0}words"],
+            ["a bad.md", "z bad.md"],
+        ),
+        (
+            files.map(|file| dir.join(file)).to_vec(),
+            vec!["two\u{a0}words", "good-name"],
+            ["z bad.md", "a bad.md"],
+        ),
+    ] {
+        let result = load_prompt_templates(&LoadPromptTemplatesOptions {
+            cwd: root.path().to_str().unwrap().into(),
+            agent_dir: root.path().to_str().unwrap().into(),
+            prompt_paths: paths.iter().map(|path| path.to_str().unwrap().into()).collect(),
+            include_defaults: false,
+        })
+        .unwrap();
+        let expected = warnings.map(|file| {
+            serde_json::json!({
+                "type": "warning",
+                "message": "Prompt template filenames must not contain spaces.",
+                "path": dir.join(file),
+            })
+        });
+        assert_eq!(serde_json::json!(result.diagnostics), serde_json::json!(expected));
+        assert_eq!(result.templates.into_iter().map(|t| t.name).collect::<Vec<_>>(), names);
+    }
+}
+
+#[test]
+fn expands_programmatic_template_without_checking_its_filename() {
+    let mut supplied = template("two words", "Expanded.");
+    supplied.name = "alias".into();
+    assert_eq!(expand_prompt_template("/alias", &[supplied]), "Expanded.");
 }
 
 #[test]
