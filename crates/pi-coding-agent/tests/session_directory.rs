@@ -555,3 +555,22 @@ fn exact_directory_entry_retires_dead_main_but_ignores_child_only_listener() {
     assert_eq!(remaining[0].session_id, child.session_id);
     assert_eq!(remaining[0].agent_id, child.agent_id);
 }
+
+#[test]
+fn exact_directory_retirement_only_reserves_a_pid_after_successful_probe() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let fixture = Fixture::new();
+    fixture.write_session("older", SessionOverrides::default());
+    let pid = std::process::id();
+    fixture.register_listener("current", pid, None);
+    let conn = rusqlite::Connection::open(&fixture.control_db_path).unwrap();
+    conn.execute("INSERT INTO runtime_mailbox_listeners (recipient_session_id, recipient_agent_id_key, pid, updated_at) VALUES ('older', '', ?, '2025-12-31T23:59:00.000Z')", [pid]).unwrap();
+    let db = JsString::from(&fixture.control_db_path);
+    let metadata = list_active_session_metadata_by_id(&db, &"older".into()).unwrap();
+    let calls = AtomicUsize::new(0);
+    let mut opts = options(fixed_now());
+    opts.is_runtime_process_alive = Some(Arc::new(move |_| calls.fetch_add(1, Ordering::Relaxed) != 0));
+    let entry = read_session_directory_entry(&db, &metadata[0], &opts).unwrap();
+    assert_eq!(entry.pid, Some(pid));
+    assert_eq!(entry.check_status, SessionCheckStatus::Timeout);
+}

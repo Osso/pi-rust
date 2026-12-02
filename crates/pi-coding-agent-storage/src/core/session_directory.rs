@@ -104,7 +104,7 @@ fn reconcile_current_main_session_bindings(
     let mut bindings = HashMap::new();
     for listener in listeners {
         let heartbeat_fresh = binding_heartbeat_is_fresh(&listener.updated_at, now_ms);
-        let is_superseded = !seen_pids.insert(listener.pid);
+        let is_superseded = seen_pids.contains(&listener.pid);
         let process_unavailable = !is_runtime_process_alive(listener.pid);
         if is_superseded || process_unavailable {
             retire_runtime_mailbox_listener(
@@ -117,6 +117,7 @@ fn reconcile_current_main_session_bindings(
             )?;
             continue;
         }
+        seen_pids.insert(listener.pid);
         bindings.insert(
             listener.session_id,
             CurrentMainSessionBinding {
