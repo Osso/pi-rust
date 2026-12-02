@@ -1,0 +1,21 @@
+{
+  "delta": "77cc3aa7991052cf2c65bff8a839d1aff8e12991",
+  "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+  "reference": "../delta-lock.json",
+  "source": "packages/coding-agent/src/cli/server-remote-grant-commands.ts",
+  "ported": [
+    "Local list_remote_grants and revoke_remote_execution before host routing, using the existing issued store.",
+    "Exact validation, metadata-only duplicate listing, and idempotent exact-pair revocation.",
+    "Hub-link denial before request validation or storage; unchanged spoke link_request denial."
+  ],
+  "excluded": [
+    "Grant issuance, delivery, tool or child execution, and changes to remote execution refusal."
+  ],
+  "proof": {
+    "command": "cargo test --offline -p pi-coding-agent --test server_remote grant_admin::",
+    "wire": "Real native hub / locked TypeScript spoke, then locked TypeScript hub / native spoke. The private bridge passes the real link handshake and supplies denied requests directly on each link direction. Both daemons must emit the same exact JSONL for local and denied commands, including reply wrapping and client correlation.",
+    "fixtures": "Separate private agent directories with static issued metadata and synthetic digest-shaped filenames; no tokens minted and no workers started.",
+    "red": "Native listing returned unknown_command. Native revoke routed to its peer and returned machine_offline instead of the local storage failure.",
+    "green": "Three tests passed: both mixed wire directions and native redaction of foreign fields and corrupt record errors."
+  }
+}

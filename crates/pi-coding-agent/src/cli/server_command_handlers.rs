@@ -17,6 +17,7 @@ use crate::cli::server_move_source::handle_move_session;
 use crate::cli::server_move_target::handle_move_session_receive;
 use crate::cli::server_question_handlers::handle_answer_question;
 use crate::cli::server_question_utils::{WorkerQuestionView, question_store_host, question_summaries};
+use crate::cli::server_remote_grant_commands::dispatch_local_grant_admin;
 use crate::cli::server_restore::{
     forget_owned_session, owned_sessions_path, read_owned_sessions, remember_owned_session,
 };
@@ -48,6 +49,9 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
         client: &client,
         state,
     };
+    if dispatch_local_grant_admin(&context) {
+        return;
+    }
     let local_host = {
         let hub = context.state.hub.lock().expect("server hub lock");
         hub.as_ref()

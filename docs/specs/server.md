@@ -46,6 +46,12 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Keep last-known spoke snapshots while offline, mark their entries stale, and request a refresh after reconnection.
 - [x] Reject invalid and duplicate live host links, retry outbound links, and fail forwarded requests when a spoke disconnects.
 
+### Local grant administration
+- [x] `list_remote_grants` returns `{ grants: [{ hostId, sessionId, createdAt }] }` from the grantor's [issued store](server-remote-grant-storage.md). Include duplicate entries and return an empty array when there are no records. Do not return tokens, hashes, or extra record fields.
+- [x] `revoke_remote_execution` requires nonempty string `hostId` and `sessionId` without trimming either. Reject invalid input with `invalid_request` and `revoke_remote_execution needs hostId and sessionId`. Remove all grants for that exact pair and return `{}` even when the pair does not exist.
+- [x] Run both commands on the local connection before host routing. `hostId` is the grantee, not a destination. On a hub link, return `not_allowed` and `<command> requires a local connection to the grantor` before validation or storage access. On a spoke `link_request`, return `not_allowed` and `A spoke link cannot send <command>` in the `link_reply` envelope.
+- [x] Report corrupt issued records as `server_error` without the record's path or contents.
+
 ## How it works
 - [Server wire trace](../porting/traceability/server-wire.md)
 - [Server launch trace](../porting/traceability/server-launch.md)
@@ -56,6 +62,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [Server command trace](../porting/traceability/server-command.md)
 - [Server question-handler trace](../porting/traceability/server-question-handlers.md)
 - [Server session-admin trace](../porting/traceability/server-session-admin.md)
+- [Local grant command trace](../porting/traceability/server-remote-grant-commands.md)
 - [Server restore trace](../porting/traceability/server-restore.md)
 - [Server question utilities trace](../porting/traceability/server-question-utils.md)
 - [Server daemon trace](../porting/traceability/server-daemon.md)
@@ -73,6 +80,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/src/cli/server_question_utils.rs`: host selection, question-store access, and question summaries.
 - `crates/pi-coding-agent/src/cli/server_question_handlers.rs`: answer validation and delivery.
 - `crates/pi-coding-agent/src/cli/server_session_admin.rs`: session rename and archive commands.
+- `crates/pi-coding-agent/src/cli/server_remote_grant_commands.rs`: local grant listing and revocation.
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
@@ -86,6 +94,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/tests/server_load.rs`
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
 - `crates/pi-coding-agent/tests/server_remote.rs` and `crates/pi-coding-agent/tests/server_remote/turn_activity.rs` — bidirectional live TS/Rust turn-summary wire, start/attach/stop, publication and goal continuation.
+- `crates/pi-coding-agent/tests/server_remote/grant_admin.rs` — bidirectional live TS/Rust list, revoke, and link denial wire; native redaction.
 
 ## Known gaps (current cycle)
 - Linux procfs load sampling is not implemented on non-Linux platforms.
@@ -95,6 +104,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 ## Out of scope
 - SQLite implementation details in `sqlite.ts`; tracked in the misc lane.
 - `pi server --help`; the frozen server contract does not support it.
+- Remote grant issuance, delivery, and use to authorize execution. Listing or revoking a grant does not change execution refusal.
 
 Server frame boundaries are LF only; U+2028 and U+2029 can occur in JSON strings and must remain intact in worker snapshots and events. Long frames are read in time linear in their length.
 
