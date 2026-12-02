@@ -1,6 +1,7 @@
 """Behavioral fixtures for re-pin selection, statuses and validation."""
 import importlib.util
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 spec = importlib.util.spec_from_file_location("inventory", Path(__file__).with_name("source-inventory.py"))
@@ -21,6 +22,37 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(excluded["test"], 2)
         with self.assertRaisesRegex(ValueError, "Unclassified"):
             inventory.select_sources({"packages/a/foo.xyz": b"x"})
+
+    def test_checkout_and_classification_require_exact_git_inputs(self):
+        with TemporaryDirectory() as directory:
+            repo = Path(directory)
+            inventory.git(repo, "init", "-q")
+            module = repo / "packages/a/src/source.ts"
+            module.parent.mkdir(parents=True)
+            other = repo / "README.md"
+            other.write_text("old documentation\n")
+
+            def commit_source(value):
+                module.write_text(value)
+                inventory.git(repo, "add", "packages", "README.md")
+                inventory.git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                              "commit", "-qm", "fixture")
+                return inventory.git(repo, "rev-parse", "HEAD").decode().strip()
+
+            previous = commit_source("export const value = 1;\n")
+            pinned = commit_source("export const value = 2;\n")
+            tree = inventory.git(repo, "rev-parse", "HEAD^{tree}").decode().strip()
+            lock = {"commit": pinned, "tree": tree}
+            changes = [["M", ["packages/a/src/source.ts"]]]
+            inventory.verify_checkout(repo, lock)
+            inventory.verify_classification(repo, previous, pinned, changes)
+            with self.assertRaisesRegex(AssertionError, "Classification differs"):
+                inventory.verify_classification(repo, previous, pinned, [])
+            with self.assertRaisesRegex(AssertionError, "tree mismatch"):
+                inventory.verify_checkout(repo, {**lock, "tree": "0" * len(tree)})
+            other.write_text("mutated outside packages\n")
+            with self.assertRaisesRegex(AssertionError, "not clean"):
+                inventory.verify_checkout(repo, lock)
 
     def test_repin_preserves_only_unchanged_and_records_removed(self):
         old = {name: [name, "1", "0", "done", "`crates/a.rs`", "proof"]
