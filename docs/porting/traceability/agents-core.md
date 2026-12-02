@@ -10,6 +10,13 @@
 
 Behavioral proof: `suite_core_1::agents_core_runtime::spawn_agent_uses_local_factory_for_local_host_with_cwd_and_inherit_context` confirms the local factory receives the requested cwd and inherited context and the result has no remote-host placement; `spawn_agent_validates_remote_host_cwd_and_context` retains the other-host rejection. `differential_agents_core_deterministic::registration_metadata_matches_the_pinned_typescript_registration` verifies the changed schema description. `server_remote::local_host_spawn_stays_a_subagent_across_daemon_restart` proves the local child stays out of main-session listings and retains its ID/transcript after a daemon restart; the full `server_remote` target passes 6/6.
 
+## Delta `77cc3aa79` — optional child grants
+
+| Frozen path | Rust mapping and proof |
+|---|---|
+| `contracts.ts`, `dispatch.ts`: optional boolean `grantHostAccess`; `true` requires a different host after trimming and local-host resolution. | `spawn_agent_schema`, `validate_grant_host_access`, and remote factory selection in `validate_spawn_input`. The registration differential checks the exact delta schema; `remote_child_grants_reject_unapproved_placement` checks the frozen errors before child admission. The [inert lifecycle proof](remote-child-session.md#grant-lifecycle-at-77cc3aa7991052cf2c65bff8a839d1aff8e12991) executes both dispatchers. |
+| `session-factories.ts`: copy all held grants into each new local child's session before it starts, including with `context: "fresh"`. | `create_child_session_manager` calls the shared store after selecting the new or forked session manager. `remote_child_grants_are_copied_to_local_descendants_before_session_creation` observes both held values at session creation. Rust seeds the frozen parent map and reads the frozen child's map back. |
+
 ## Re-pin `50383689c` — remote sub-agent identity
 
 A remote `spawn_agent` request sends `{hostId, sessionId, agentId}` in `start_session.parent`. The target encodes that parent as `pi-host://<hostId>/<sessionId>/<agentId>`, sets sub-agent metadata and its display name, and hides the child from default server and resume listings. `sessionSummaryForId` includes sub-agent rows so direct resume, attach, RPC, stop, and server restoration still work. A parent reference is rejected for a resumed session.

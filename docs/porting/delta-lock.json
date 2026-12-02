@@ -159,6 +159,11 @@
       "commit": "77cc3aa7991052cf2c65bff8a839d1aff8e12991",
       "checkout": "/home/osso/.worktrees/pi-delta-77cc3aa79",
       "modules": {
+        "packages/coding-agent/extensions/agents-core/src/contracts.ts": "9f0589490ff802c597c5fa5d2601628b0d1405602fffdb82e2c252abd5e73ab8",
+        "packages/coding-agent/extensions/agents-core/src/dispatch.ts": "3ef70706cae47bc1405abc16948194c1a7cb79232a84f513197e57d1691f51da",
+        "packages/coding-agent/extensions/agents-core/src/remote-child-session.ts": "dc6f7ebbd6d2323c7f8167ef67039c9ffa5b271875bc6d44d09cbb959b4a8a5b",
+        "packages/coding-agent/extensions/agents-core/src/remote-host.ts": "60dc7515e9c13a68632aec5e29bb76fb69285585b781ef48d52556f1746b5ba4",
+        "packages/coding-agent/extensions/agents-core/src/session-factories.ts": "c9778ea43d8a4978ab9c0cceea6ab02d81cbc2eb782a0f243e9681c6fbd81fa3",
         "packages/coding-agent/src/cli.ts": "908fa7ef8b9a4d5423f6e90a1676548bbd5c4529434a1bf224be1a05336166ec",
         "packages/coding-agent/src/cli/server-command.ts": "db65021084360e6d768162f51e66837ceb87c567ae9ff3fb532398eedd0edcef",
         "packages/coding-agent/src/cli/server-daemon.ts": "1171869372dbcc1255d408f50fb610a34452bbf5be083ceb5b0d5493ef53f042",
