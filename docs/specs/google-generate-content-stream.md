@@ -1,11 +1,13 @@
 # Google GenerateContent streams
 
-The Google Generative AI and Google Vertex adapters consume `GenerateContentResponse` streams and apply provider-specific stream options. Frozen sources are `packages/ai/src/api/google-generative-ai.ts` and `packages/ai/src/api/google-vertex.ts` at the [source lock](../porting/source-lock.json). [Traceability](../porting/traceability/google-client.md) records the shared SDK boundary.
+The Google Generative AI and Google Vertex adapters build GenerateContent requests, consume `GenerateContentResponse` streams and apply provider-specific stream options. Frozen sources are `packages/ai/src/api/google-shared.ts`, `packages/ai/src/api/google-generative-ai.ts` and `packages/ai/src/api/google-vertex.ts` at the [source lock](../porting/source-lock.json). [Traceability](../porting/traceability/google-client.md) records the shared SDK boundary.
 
 ## What it must do
 
 - [x] Keep each text/thinking part in one response chunk as a separate content block. Merge continuation parts across chunks when their kind stays the same.
 - [x] Treat a part with no text, a nonempty `thoughtSignature`, and no `functionCall` as an empty text part. The `thought` flag selects text or thinking, and the signature stays on that block. A function-call part must not create an extra empty text block.
+- [x] Replay text, thinking and function-call signatures only for the same provider, API and model. Accept one or more ASCII characters in `[A-Za-z0-9+/_-]` followed by zero, one or two `=` characters, with total length divisible by four. Preserve accepted strings unchanged; do not decode or normalize them. Never treat `skip_thought_signature_validator` as a real signature.
+- [x] Keep empty or whitespace-only text and thinking parts on replay only when they have a valid signature. For a function call without a usable signature, emit `skip_thought_signature_validator` only on AI Studio when the model has reasoning enabled or its ID contains `gemini-3` or `gemini-2.5` (case-insensitive). Vertex and other AI Studio models omit the signature.
 - [x] Mark the stream finished only for a truthy `finishReason`. Convert tool calls to `toolUse` only when the mapped reason is `stop`; preserve `length` and error reasons. If the stream ends first, close the current block and then fail with `Google stream ended without finishReason`.
 - [x] Apply chunk usage before reporting a truthy `promptFeedback.blockReason` as `Prompt blocked: ...`; retain usage and exact UTF-16 reason text in the error result. An empty block reason does not block the response.
 - [x] Merge model headers before caller headers. Caller values replace matching names case-insensitively, and a caller `null` value removes an earlier header.
@@ -21,16 +23,19 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 - [Google Generative AI traceability](../porting/traceability/google-generative-ai.md)
 - [Google Vertex traceability](../porting/traceability/google-vertex.md)
 - [Shared Google client](../porting/traceability/google-client.md)
+- [Shared request conversion](../porting/traceability/google-shared.md)
 - [Google function-result conversion](google-function-results.md)
 
 ## Implementation inventory
 
+- `crates/pi-ai/src/api/google_shared.rs` — history conversion, signature validation and replay.
 - `crates/pi-ai/src/api/google_client.rs` — Google stream chunk decoding, part reduction, finish handling, prompt feedback, and header merging.
 - `crates/pi-ai/src/api/google_generative_ai.rs` — Google Generative AI stream completion.
 - `crates/pi-ai/src/api/google_vertex.rs` — Google Vertex stream completion.
 
 ## Tests asserting this spec
 
+- `crates/pi-ai/tests/differential_google_api/signature_replay.rs` — actual-source Studio and Vertex request bodies for signature alphabets, length, padding, sentinel, signed blank parts and model/provider switches; includes a non-thinking Studio control.
 - `crates/pi-ai/tests/differential_google_api.rs::google_stream_repin_cases_match_frozen_for_both_adapters` — actual-source Studio and Vertex scenarios for part handling, terminal reasons, prompt blocking, and header merge behavior.
 - `crates/pi-ai/tests/differential_google_api.rs::google_prompt_block_reason_preserves_unpaired_utf16_for_both_adapters` — lossless actual-source comparison for unmatched UTF-16 block-reason text.
 - `crates/pi-ai/tests/differential_google_api.rs::google_thinking_level_maps_match_frozen_for_both_apis` — actual-source request comparison for Gemini 3 maps and Studio Gemma 4.

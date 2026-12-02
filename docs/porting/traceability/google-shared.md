@@ -1,6 +1,6 @@
 # Google shared API traceability
 
-Frozen: `packages/ai/src/api/google-shared.ts` at [source lock](../source-lock.json), 376 lines. Native: `crates/pi-ai/src/api/google_shared.rs`.
+Frozen: `packages/ai/src/api/google-shared.ts` at [source lock](../source-lock.json), 457 lines. Native: `crates/pi-ai/src/api/google_shared.rs`.
 
 ## Whole-module audit (2026-11-23)
 
@@ -8,7 +8,7 @@ Frozen: `packages/ai/src/api/google-shared.ts` at [source lock](../source-lock.j
 |---|---|
 | `GOOGLE_MAX_OUTPUT_TOKENS`, `clampGoogleMaxOutputTokens`, `usesServerManagedThinking` | actual-source helper matrix covers below/at/above65535 and exact case-insensitive latest alias; both owning API request builders exercise omission of explicit thinking |
 | `GoogleThinkingLevel`, `mapGoogleThinkingLevel`, `isThinkingPart`, `retainThoughtSignature` | enum serialization; eighteen helper cases include thought true/false/absent, signature-only parts and absent/empty/new incoming signatures; current-pin API matrix checks no-map fallback and HIGH/lowercase-medium mappings for both adapters plus Studio Gemma 4 |
-| base64 validation, same-provider/model signature resolution, Gemini unsigned-call sentinel | direct message fixtures and existing native signature/replay tests; only Studio Gemini thinking calls receive the sentinel; Vertex does not |
+| base64 validation, same-provider/model signature resolution, Gemini unsigned-call sentinel | direct message fixtures, native signature/replay tests and the [11413358f request differential](#re-pin-11413358f--thought-signature-replay); the sentinel is not a real signature and only Studio thinking-model calls receive it as a fallback |
 | `requiresToolCallId`, private Gemini-version/multimodal helpers | case-sensitive Claude/gpt-oss prefixes and case-insensitive Gemini major parsing for version3+; per-UTF-16-unit replacement and hash-suffix truncation to64 units; current frozen request differential checks Gemini 3 call/result ID pairing on Studio and Vertex; Gemini2/live3/non-Gemini image routing |
 | `convertMessages`: string/block users, assistant text/thinking/function calls, empty-turn suppression | direct actual-source/native serialized values including exact role→parts order; signed empty text/thinking blocks are retained only for the same provider/model when their signatures are valid, matching frozen body. |
 | tool results: text/error/empty/image placeholder, optional ID, supported nested images vs separate image turn, merge only into a user turn already containing functionResponse | VERIFIED — actual-source/native cases cover BOM-only text with no image, whitespace-only text with image, and preservation of surrounding whitespace on nonblank text; existing tests cover error keys and nested/separate images. |
@@ -29,8 +29,16 @@ VERIFIED: the current-source shared differential passed 8/8, including string/nu
 
 `google_tool_const_rewrite_preserves_frozen_wire_key_order` compares the complete recorded request body on AI Studio and Vertex. Deleting a string or number `const` preserves every surviving key in place; `enum` is appended. The `pi-ai` request-builder audit found no other `serde_json::Map::remove` or `swap_remove` on an outgoing object.
 
+## Re-pin 11413358f — thought-signature replay
+
+The source accepts `[A-Za-z0-9+/_-]+={0,2}` with total length divisible by four, and explicitly excludes `skip_thought_signature_validator`. Acceptance is lexical, not a strict Base64 decode; accepted strings are unchanged. The same-provider/model check, blank-part retention, and Studio-only thinking-model fallback remain unchanged. [GenerateContent stream contract](../../specs/google-generate-content-stream.md).
+
+`crates/pi-ai/tests/differential_google_api/signature_replay.rs` sends synthetic histories through the native and frozen adapters with recorded fetches. It compares complete request-body strings, then checks the replayed text, thinking and function-call parts directly, including signed blank parts, missing/invalid signatures and cross-provider/model history.
+
+VERIFIED: RED on the first `-_8A` request for all three model cases (Studio Gemini 3, Vertex Gemini 3, non-thinking Studio); GREEN for all 78 request scenarios. `cargo test -p pi-ai --test suite_core_1 differential_google_` passed 36 tests with 2 isolated child entries ignored; `cargo test -p pi-ai --test suite_core_2 google_` passed 41 tests. No live provider requests.
+
 ## Explicit gaps
 
 - Pathological wrong-typed JSON, numeric extremes, OS/runtime fault shapes, unmatched units beyond existing opaque/schema carriers and JS reference aliasing use the project user-observable boundary. The shared [transform timestamp gap](transform-messages.md) is unchanged; no additional carrier/API is added.
 
-Current proof: `cargo test -p pi-ai --test suite_core_1 differential_google_shared::` passed 8/8; `cargo test -p pi-ai --test suite_core_2 google_shared::` passed 27/27. `cargo check -p pi-ai`, `cargo clippy -p pi-ai --all-targets -- -D warnings`, `cargo fmt --all -- --check`, and `python3 scripts/source-inventory.py` passed; inventory reports 866 files, 205,667 lines, and 655 done / 26 gap / 185 todo. Exact command logs and revisions are in the [AI API ledger](../ai-api-repin-proof.md).
+Prior shared-module proof: `cargo test -p pi-ai --test suite_core_1 differential_google_shared::` passed 8/8; `cargo test -p pi-ai --test suite_core_2 google_shared::` passed 27/27. `cargo check -p pi-ai`, `cargo clippy -p pi-ai --all-targets -- -D warnings`, `cargo fmt --all -- --check`, and `python3 scripts/source-inventory.py` passed; inventory reports 866 files, 205,667 lines, and 655 done / 26 gap / 185 todo. Exact command logs and revisions are in the [AI API ledger](../ai-api-repin-proof.md).

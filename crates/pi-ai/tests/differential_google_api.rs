@@ -4,6 +4,8 @@ pub use crate::shared_provider_normalize as provider_normalize;
 mod google_fetch;
 #[path = "differential_google_api/payload_http_options.rs"]
 mod payload_http_options;
+#[path = "differential_google_api/signature_replay.rs"]
+mod signature_replay;
 use crate::shared_json_compare as json_compare;
 use crate::shared_oracle as oracle;
 
