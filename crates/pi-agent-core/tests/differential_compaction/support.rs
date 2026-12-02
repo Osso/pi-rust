@@ -1,7 +1,10 @@
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::thread::{self, JoinHandle};
 
+use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::Value;
 
 const SOURCE_LOCK: &str = include_str!(concat!(
@@ -19,17 +22,29 @@ pub(crate) struct TsOracle {
     child: Child,
     stdin: BufWriter<ChildStdin>,
     stdout: BufReader<ChildStdout>,
+    stderr_relay: Option<JoinHandle<io::Result<u64>>>,
 }
 
 impl TsOracle {
     pub(crate) fn spawn(source_modules: &[&str]) -> Self {
+        Self::spawn_script("compaction-oracle.ts", source_modules)
+    }
+
+    fn spawn_script(script: &str, source_modules: &[&str]) -> Self {
         let source_lock = read_source_lock();
         verify_source_head(&source_lock);
-        let mut child = spawn_oracle_process(&source_lock, source_modules);
+        let mut child = spawn_oracle_process(&source_lock, script, source_modules);
         let stdin = BufWriter::new(child.stdin.take().expect("oracle stdin must be piped"));
         let stdout = BufReader::new(child.stdout.take().expect("oracle stdout must be piped"));
 
-        Self { child, stdin, stdout }
+        let mut stderr = child.stderr.take().expect("oracle stderr must be piped");
+        let stderr_relay = thread::spawn(move || io::copy(&mut stderr, &mut io::stderr()));
+        Self {
+            child,
+            stdin,
+            stdout,
+            stderr_relay: Some(stderr_relay),
+        }
     }
 
     pub(crate) fn request(&mut self, request: &Value) -> Value {
@@ -52,9 +67,36 @@ impl TsOracle {
 impl Drop for TsOracle {
     fn drop(&mut self) {
         let _ = self.stdin.flush();
-        let _ = self.child.kill();
+        let group = Pid::from_child(&self.child);
+        let _ = kill_process_group(group, Signal::KILL);
         let _ = self.child.wait();
+        // Reaping tsx does not close the Node worker's or esbuild's stderr.
+        self.stderr_relay
+            .take()
+            .expect("oracle stderr relay exists")
+            .join()
+            .expect("oracle stderr relay must not panic")
+            .expect("oracle stderr must forward to the test");
     }
+}
+
+#[test]
+fn dropping_oracle_closes_worker_stderr() {
+    use std::os::fd::AsFd;
+
+    let mut oracle = TsOracle::spawn_script("stderr-lifecycle-oracle.mjs", &[]);
+    let response = oracle.request(&serde_json::json!({}));
+    let pid = response["pid"].as_u64().expect("tsx worker PID");
+    let fd = format!("/proc/{pid}/fd/2");
+    let pipe = std::fs::read_link(&fd).expect("worker must own stderr before drop");
+    // Keep the worker from exiting just because the request pipe reaches EOF.
+    let _writer = oracle.stdin.get_ref().as_fd().try_clone_to_owned().unwrap();
+    drop(oracle);
+    let remaining = std::fs::read_link(fd);
+    assert!(
+        matches!(remaining, Err(ref e) if e.kind() == std::io::ErrorKind::NotFound),
+        "worker {pid} still owns stderr {pipe:?} after drop: {remaining:?}"
+    );
 }
 
 fn read_source_lock() -> SourceLock {
@@ -70,10 +112,12 @@ fn read_source_lock() -> SourceLock {
     SourceLock { worktree, commit }
 }
 
-fn spawn_oracle_process(source_lock: &SourceLock, source_modules: &[&str]) -> Child {
+fn spawn_oracle_process(source_lock: &SourceLock, script: &str, source_modules: &[&str]) -> Child {
     let tsx = source_lock.worktree.join("node_modules/.bin/tsx");
     let tsconfig = source_lock.worktree.join("tsconfig.json");
-    let oracle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../oracle/compaction-oracle.ts");
+    let oracle = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../oracle")
+        .join(script);
 
     let mut command = Command::new(&tsx);
     command.arg("--tsconfig").arg(tsconfig).arg(oracle);
@@ -83,7 +127,8 @@ fn spawn_oracle_process(source_lock: &SourceLock, source_modules: &[&str]) -> Ch
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .expect("worktree-local tsx must start the TypeScript compaction oracle")
 }
