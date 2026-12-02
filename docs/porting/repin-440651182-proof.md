@@ -19,3 +19,7 @@ VERIFIED (complete Git diff under `packages/orchestrator/`): one file was added 
 | `CHANGELOG.md`, `README.md` | Excluded: documentation | Describe the RPC stream change. |
 
 VERIFIED (`scripts/source-inventory.py`): 905 rows, 210,648 lines; 873 done, 29 gap, 0 partial, 3 todo. The base matrix is `eba4c1c1a`; its [closed TUI rows](repin-59bd7eefb-proof.md#implementation-closure) and removed-row appendix carry forward.
+
+## Infrastructure preflight
+
+VERIFIED (protected `typecheck-reference.mjs check` and `session-name-reference.mjs`): both selected `/home/osso/.worktrees/pi-rust-source-440651182`. All 45 infrastructure tests passed: 26 Node oracle tests, 3 Python inventory tests and 16 Python sandbox tests. This verifies the re-pin infrastructure, not Rust RPC behavior or the workspace gate.
