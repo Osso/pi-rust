@@ -88,9 +88,12 @@ async fn mixed_pair(hub_engine: Engine, spoke_engine: Engine) {
     drop(spoke.client);
     spoke_daemon.stop().await;
     hub_daemon.stop().await;
+    let (hub_listener, spoke_listener) = tokio::join!(hub.model.finish(), spoke.model.finish());
     if let Err(failure) = result {
         resume_unwind(failure);
     }
+    hub_listener.expect("hub model listener failed");
+    spoke_listener.expect("spoke model listener failed");
 }
 
 fn install_noop_browser(machine: &Machine) {
