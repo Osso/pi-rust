@@ -20,3 +20,17 @@ Pending direct summaries use `review:"supervisor"` when the RPC dialog was also 
 ## Re-pin 2e79847ce — one listed question ID
 
 Stored question summaries include only agent entries whose request payload has `inbox: true`; direct RPC dialogs remain listed separately. `stored_and_direct_question_updates_match_frozen_source` seeds both marked and unmarked escalations, plus direct `supervisor` and `escalated` dialogs, and compares the complete update and pending arrays with the pinned module. VERIFIED (2026-11-30): all three server-question utility differentials pass (`/tmp/pi-rust-repin6/session/final-escalated-worker-projection.log`).
+
+## Answered user history in the local question poll
+
+The server reads the same ordered columns over the same control DB connection. Valid answered user rows need no owned question or entry. Other rows still use the full decoder; `answered_user_history_stays_hidden_but_still_reports_invalid_rows` compares its errors at the poll boundary. General question listing and the no-client poll timer are unchanged.
+
+VERIFIED against release `7650507de` (Linux, 2026-12-02): private Unix-socket daemons with three pending inbox questions returned the same ordered snapshots, changes and cancellation (revisions 1–8), including changes with no client. Expired user and agent rows were removed. Eight malformed-row cases, a missing column and an unopenable database gave identical error frames; repair resumed publication without advancing the revision for a transient question hidden by the failed polls.
+
+| Answered rows | Baseline daemon CPU seconds | Candidate daemon CPU seconds | DB opens / closes, each |
+| ---: | ---: | ---: | ---: |
+| 0, before history | 0.459 | 0.466 | 360 / 360 |
+| 1,000 | 0.613 | 0.461 | 360 / 360 |
+| 0, after history | 0.368 | 0.375 | 360 / 360 |
+
+Same logical CPU, separate release processes and private databases, 30 seconds per window, no clients, 500 ms polling. History spanned 33 hours with short answers. CPU is Linux process CPU time, not elapsed time; inotify counted opens and closes on each database file. A separate four-poll probe saw 24 alternating open/close pairs per binary and no DB descriptor between polls. Two separate unpinned, reverse-order comparisons at 1,000 rows saved 0.08 and 0.16 CPU seconds per 30 seconds. No speedup is established at zero rows.

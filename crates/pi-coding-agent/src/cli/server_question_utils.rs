@@ -4,10 +4,11 @@ use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::config::{get_agent_dir, get_user_state_root};
-use crate::core::session_control_db::{ControlDbError, get_control_db_path};
+use crate::core::session_control_db::{ControlDbError, get_control_db_path, list_user_questions_for_poll};
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use crate::questions::question_center::{
-    AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, list_question_entries, open_question_center,
+    AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, list_question_entries_with_users,
+    open_question_center,
 };
 
 use crate::cli::server_command::{AnsweredDirectQuestion, DirectQuestion, Worker};
@@ -107,7 +108,7 @@ fn stored_question_summaries(center: Option<&QuestionCenter>) -> Result<Vec<JsOb
     let Some(center) = center else {
         return Ok(Vec::new());
     };
-    Ok(list_question_entries(center)?
+    Ok(list_question_entries_with_users(center, list_user_questions_for_poll)?
         .into_iter()
         .filter_map(|entry| match entry {
             QuestionEntry::Agent(entry) if entry.inbox && entry.state != AgentQuestionState::Supervisor => {
