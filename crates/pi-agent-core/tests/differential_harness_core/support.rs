@@ -1,6 +1,10 @@
-use std::io::{BufRead, BufReader, BufWriter, Write};
+#[path = "../../../../oracle/worker.rs"]
+mod worker;
+use worker::OracleWorker;
+
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::Command;
 
 use serde_json::Value;
 
@@ -15,43 +19,34 @@ struct SourceLock {
 }
 
 pub(crate) struct TsOracle {
-    child: Child,
-    stdin: BufWriter<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
+    worker: OracleWorker,
 }
 
 impl TsOracle {
     pub(crate) fn spawn(source_modules: &[&str]) -> Self {
         let source_lock = read_source_lock();
         verify_source_head(&source_lock);
-        let mut child = spawn_oracle_process(&source_lock, source_modules);
-        let stdin = BufWriter::new(child.stdin.take().expect("oracle stdin must be piped"));
-        let stdout = BufReader::new(child.stdout.take().expect("oracle stdout must be piped"));
-        Self { child, stdin, stdout }
+        Self {
+            worker: spawn_oracle_process(&source_lock, source_modules),
+        }
     }
 
     pub(crate) fn request(&mut self, request: &Value) -> Value {
-        serde_json::to_writer(&mut self.stdin, request).expect("oracle request must serialize");
-        self.stdin
+        serde_json::to_writer(&mut self.worker.stdin, request).expect("oracle request must serialize");
+        self.worker
+            .stdin
             .write_all(b"\n")
             .expect("oracle request must be newline-delimited");
-        self.stdin.flush().expect("oracle stdin must flush");
+        self.worker.stdin.flush().expect("oracle stdin must flush");
 
         let mut line = String::new();
         let bytes_read = self
+            .worker
             .stdout
             .read_line(&mut line)
             .expect("oracle response must be readable");
         assert_ne!(bytes_read, 0, "oracle must return one response per request");
         serde_json::from_str(&line).expect("oracle response must be valid JSON")
-    }
-}
-
-impl Drop for TsOracle {
-    fn drop(&mut self) {
-        let _ = self.stdin.flush();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
@@ -69,7 +64,7 @@ fn read_source_lock() -> SourceLock {
     }
 }
 
-fn spawn_oracle_process(source_lock: &SourceLock, source_modules: &[&str]) -> Child {
+fn spawn_oracle_process(source_lock: &SourceLock, source_modules: &[&str]) -> OracleWorker {
     let tsx = source_lock.worktree.join("node_modules/.bin/tsx");
     let tsconfig = source_lock.worktree.join("tsconfig.json");
     let oracle = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -81,12 +76,7 @@ fn spawn_oracle_process(source_lock: &SourceLock, source_modules: &[&str]) -> Ch
     for module in source_modules {
         command.arg(source_lock.worktree.join(module));
     }
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("worktree-local tsx must start the TypeScript oracle")
+    OracleWorker::spawn(&mut command).expect("worktree-local tsx must start the TypeScript oracle")
 }
 
 fn verify_source_head(source_lock: &SourceLock) {

@@ -3,6 +3,21 @@ use pi_js_compat::{base64::buffer_from_base64, js_json::JsString};
 use serde_json::json;
 
 #[test]
+fn dropping_ts_oracle_closes_worker_stderr() {
+    let mut oracle = oracle::TsOracle::spawn("stderr-lifecycle-oracle.mjs", "packages/tui/src");
+    let response = oracle.request(&json!({}));
+    let pid = response["pid"].as_u64().expect("tsx worker PID");
+    let fd = format!("/proc/{pid}/fd/2");
+    let pipe = std::fs::read_link(&fd).expect("worker owns stderr before drop");
+    drop(oracle);
+    let remaining = std::fs::read_link(fd);
+    assert!(
+        matches!(remaining, Err(ref e) if e.kind() == std::io::ErrorKind::NotFound),
+        "worker {pid} still owns stderr {pipe:?} after drop: {remaining:?}"
+    );
+}
+
+#[test]
 fn buffer_base64_observes_utf16_units_instead_of_reencoded_utf8() {
     let mut oracle = oracle::TsOracle::spawn("raw-base64-oracle.mjs", "packages/tui/src");
     let text = "QQ😀QQ";

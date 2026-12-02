@@ -1,10 +1,5 @@
 use super::*;
-mod oracle {
-    include!(concat!(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
-        "/../pi-js-compat/tests/support/oracle.rs"
-    ));
-}
+use crate::test_oracle as oracle;
 
 fn raw(units: &[u16]) -> JsString {
     JsString::from_utf16(units.to_vec())
