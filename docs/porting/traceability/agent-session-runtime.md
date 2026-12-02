@@ -4,7 +4,7 @@ Rust: `crates/pi-coding-agent-core/src/core/agent_session_runtime.rs`.
 
 ## Approved post-pin delta ebf931b92 (2026-12-01)
 
-VERIFIED: the [exact delta lock](../delta-lock.json) selects `ebf931b92c83729b08212c7bebbbff271c5b7a9d`, not a new common pin. The [delta proof](../deltas/reopen-session-cwd.json) records prerequisites and exclusions. `74e6bea00` supplies metadata-aware `SessionManager.open`; Rust ports its constructor/restore ordering, not the reverse-scan optimization, `openReadOnly`/`continueRecent`, or later startup picker reuse. `e00158e30` only refactors the relevant load path.
+VERIFIED: the [exact delta lock](../delta-lock.json) selects `ebf931b92c83729b08212c7bebbbff271c5b7a9d`, not a new common pin. The [delta proof](../deltas/reopen-session-cwd.json) records prerequisites and exclusions. `74e6bea00` supplies metadata-aware `SessionManager.open`; this runtime delta ported its constructor/restore ordering. The reverse-scan optimization and `openReadOnly`/`continueRecent` are now covered by the [indexed restore delta](../deltas/indexed-session-restore.json); picker reuse has its own [startup delta](../deltas/startup-session-reuse.json). `e00158e30` only refactors the relevant load path.
 
 | Changed source path | Native mapping and observed behavior | Proof |
 |---|---|---|

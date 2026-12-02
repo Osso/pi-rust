@@ -49,6 +49,9 @@ pub mod differential_session_search_surface;
 pub mod empty_session_cleanup;
 #[path = "external_session_importer.rs"]
 pub mod external_session_importer;
+#[cfg(target_os = "linux")]
+#[path = "indexed_restore.rs"]
+pub mod indexed_restore;
 #[path = "lossless_runtime_mailbox.rs"]
 pub mod lossless_runtime_mailbox;
 #[path = "lossless_session.rs"]

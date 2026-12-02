@@ -1,0 +1,33 @@
+{
+  "delta": "74e6bea002714113f2ca87677b13263a56e99725",
+  "testDelta": "fd5a8c9aa654b2d88fef67b19732d366f339d03e",
+  "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+  "reference": "../delta-lock.json",
+  "fixture": "oracle/indexed-restore-oracle.mts explicitly selects fd5a8c9aa with PI_APPROVED_DELTA=1 and imports the sibling control-store modules. The five locked runtime files have no diff between 74e6bea00 and fd5a8c9aa. Earlier module selectors and all common-pin bytes remain unchanged.",
+  "scope": {
+    "alreadyPorted": "Construct writable open with supplied DB before restoring persisted metadata, then apply nonempty cwd override (ebf931b92 and b9f0a260e prerequisites).",
+    "completed": "Stop reverse scan at first kept entry when a metadata cwd exists; read-only explicit DB lookup; continueRecent forwards selected control DB for existing and new sessions. Missing row or omitted DB retains preceding-cwd search/header fallback. Legacy v2 loads all entries; indexed cwd remains authoritative and without it the explicit-open header is authoritative.",
+    "excluded": "Later e00158e30 load-helper refactoring; other session/CLI deltas. No new format, lossless carrier or dependency. The read-only two-argument wrapper keeps the no-DB path."
+  },
+  "sourceProof": {
+    "test": "packages/coding-agent/test/session-manager/active-slice-load.test.ts",
+    "invocation": "python3 scripts/test-sandbox.py -- node /home/osso/.worktrees/pi-delta-fd5a8c9aa/node_modules/vitest/vitest.mjs run --root /home/osso/.worktrees/pi-delta-fd5a8c9aa/packages/coding-agent --config /home/osso/.worktrees/pi-delta-fd5a8c9aa/packages/coding-agent/vitest.config.ts --configLoader runner --no-cache --maxWorkers=1 test/session-manager/active-slice-load.test.ts -t 'uses indexed cwd to stop scanning|keeps legacy cwd metadata authoritative'",
+    "result": "2 passed; 21 unrelated tests excluded by the filter. Source checkout unchanged."
+  },
+  "nativeProof": {
+    "invocation": "cargo test -j4 -p pi-coding-agent --test suite_session_1 indexed_restore:: -- --nocapture --test-threads=1",
+    "red": "red.log: 2/4 fail before production changes: unbounded indexed writable reads and missing continue DB binding. Legacy writable migration and unindexed fallback already pass. red-readonly.log: after adding only the explicit read-only signature, 5/7 fail; read-only still reads the prefix and legacy read-only yields the header cwd instead of indexed cwd; continued sessions still lack the DB. The other two tests remain green.",
+    "green": "green.log: 7/7 pass. Fixture opens compare exact serialized headers/entries, cwd, DB binding, name and persisted flag against the live TS oracle. Indexed writable open with a distinct explicit override also leaves the indexed row unchanged.",
+    "readMeasurement": "Linux /proc/thread-self/io rchar before/after each native manager open measures actual synchronous read and pread return bytes, including cached bytes, headers, DB reads and the counter overhead; other threads do not contribute. Source counts returned fs.readSync bytes only, as in the upstream test. Both must read less than half of an approximately 8 MiB plain transcript when indexed; missing-row/no-DB cases must read at least half and return the preceding or header cwd. No timer or internal scan-counter assertion.",
+    "observedBytes": [
+      {"case": "indexed writable", "transcript": 8389389, "nativeRed": 8512566, "nativeGreen": 1229199, "source": 1056768},
+      {"case": "indexed writable with explicit cwd override", "transcript": 8389389, "nativeGreen": 1229214, "source": 1056768},
+      {"case": "indexed read-only", "transcript": 8389824, "nativeRed": 8394032, "nativeGreen": 1110228, "source": 1052672},
+      {"case": "indexed continue-recent", "transcript": 8389824, "nativeGreen": 1286687, "source": 1056768},
+      {"case": "missing-row continue-recent", "transcript": 8389824, "nativeGreen": 8611507, "source": 8398016}
+    ],
+    "fallback": "Eight current-version writable/read-only opens cover preceding-cwd and header fallback with either a missing metadata row or no DB supplied despite a row. Native reads 8393602–8558178 bytes (one 8393602-byte read and all others at comparable full-transcript size, see green.log); source reads 8393485–8398016. Continue without a row preserves the preceding cwd and DB binding, and failed selection produces a new, not-yet-written manager with the same DB.",
+    "persistence": "TS constructs actual JSONL and writes indexed SQLite rows; Rust opens them (including raw UTF-16 in retained records), then appends a user message containing an unpaired UTF-16 unit. The persisted prefix remains byte-identical. The exact delta opens the native-appended transcript and its updated metadata; count is 4, firstMessage remains old, cwd remains indexed. Legacy v2 writable opens with/without DB reproduce exact TS-migrated bytes and retain cwd_changed; the source reads native-migrated files. Legacy and current read-only opens preserve transcript bytes and metadata rows; the read-only manager does not bind the DB or restore its name."
+  },
+  "logs": "target/indexed-restore-proof/ (untracked proof output in this worktree)"
+}
