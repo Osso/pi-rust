@@ -12,11 +12,11 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 ## Re-pin reconciliation (verified: 2026-12-02)
 
-VERIFIED (Git): the requested target is `40fe130bedddb5e5b43db7e43492199f5573acef`, tree `329118a937ae16b7a9708844816723e8ee175620`, a descendant of `6490d9fac`. The previous matrix is Rust commit `b46c34f2b` (903 rows, 210,629 lines), after the [integrated module closure](repin-6490d9fac-proof.md#integrated-changed-module-closure).
+VERIFIED (Git): the requested target is `b7678e082366a65c28560592c469ce71c43abce6`, tree `b526f72966e348eb154cffd642d0a3cc5b371a4d`, a direct child of `40fe130be`. The previous matrix is Rust commit `9f29ace7d` (903 rows, 210,627 lines), after the [integrated tree-selector closure](repin-40fe130be-proof.md#integrated-changed-module-closure).
 
-VERIFIED (inventory): the matrix has **903 unique files / 210,627 lines**: `done` 874, `gap` 29, `partial` 0, `todo` 0. The sole row reset at regeneration (tree-selector) is now closed using the integrated implementation and its proof receipt; unchanged rows retain their status and proof. See the [active re-pin proof inventory](repin-40fe130be-proof.md); the [6490d9fac proof inventory](repin-6490d9fac-proof.md) is historical.
+VERIFIED (inventory): the matrix has **903 unique files / 210,628 lines**: `done` 873, `gap` 29, `partial` 0, `todo` 1. Only `ai/src/utils/retry.ts` resets to `todo`. See the [active re-pin proof inventory](repin-b7678e082-proof.md).
 
-VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% 6490d9fac 40fe130be -- packages`: two modified, one added test, no renames or deletions. Source selection retains the modified tree-selector module and excludes the changelog and added test. The previous classification remains at `b46c34f2b:docs/porting/repin-classification.json`.
+VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% 40fe130be b7678e082 -- packages`: three modifications, no additions, renames or deletions. Source selection includes the classifier and excludes the changelog and test. The previous classification remains at `9f29ace7d:docs/porting/repin-classification.json`.
 
 ## Repeatable validation
 

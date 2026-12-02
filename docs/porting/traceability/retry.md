@@ -4,6 +4,10 @@ Q18 human-error representation and bounded proof: [lossless provider errors](los
 
 Frozen authority: `packages/ai/src/utils/retry.ts`, commit `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d` ([lock](../source-lock.json)); Rust `crates/pi-ai/src/utils/retry.rs`; [contract](../../specs/retry.md).
 
+## `b7678e082` re-pin: pending
+
+The TypeScript classifier adds the word-bounded phrase `upstream SSE stream failed` to the case-insensitive transient pattern. The changed test uses `upstream_error: upstream SSE stream failed`. Earlier proof does not cover this change; the Rust row remains `todo`. See the [re-pin record](../repin-b7678e082-proof.md).
+
 ## Integration provenance and verification handoff
 
 Slice `ca785e2c2fcc21f35ceb8ce07497adcd5df7bb5c` merged as `999496ceff17f2302ba187d6ce7112e85efaf567`; bounded docs audit base is `b85d01795f614ca85893371c0aef2081c4b43f23`. Evidence below is retained slice development proof, not a fresh integrated gate. Independent verifier 68 completed bounded verification at `b85d0179` (`/tmp/pi-rust-repin-ai-utilities-verify`): 43 focused tests, focused clippy `-D warnings` and fmt passed. This is not a fresh whole-module gate. Historical proof only; current closure is below.
