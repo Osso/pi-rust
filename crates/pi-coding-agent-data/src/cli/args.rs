@@ -439,40 +439,29 @@ fn parse_output_and_resource_flags(arg: &str, next: Option<&str>, index: &mut us
             result.export = next.map(str::to_owned);
             *index += 1;
         }
-        "--extension" | "-e" if next.is_some() => {
-            result
-                .extensions
-                .get_or_insert_with(Vec::new)
-                .push(next.expect("guarded").to_owned());
-            *index += 1;
-        }
         "--no-extensions" | "-ne" => result.no_extensions = Some(true),
-        "--skill" if next.is_some() => {
-            result
-                .skills
-                .get_or_insert_with(Vec::new)
-                .push(next.expect("guarded").to_owned());
-            *index += 1;
-        }
-        "--prompt-template" if next.is_some() => {
-            result
-                .prompt_templates
-                .get_or_insert_with(Vec::new)
-                .push(next.expect("guarded").to_owned());
-            *index += 1;
-        }
-        "--theme" if next.is_some() => {
-            result
-                .themes
-                .get_or_insert_with(Vec::new)
-                .push(next.expect("guarded").to_owned());
-            *index += 1;
-        }
         "--no-skills" | "-ns" => result.no_skills = Some(true),
         "--no-prompt-templates" | "-np" => result.no_prompt_templates = Some(true),
         "--no-themes" => result.no_themes = Some(true),
         "--no-context-files" | "-nc" => result.no_context_files = Some(true),
+        _ => return parse_resource_path(arg, next, index, result),
+    }
+    true
+}
+
+fn parse_resource_path(arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {
+    let paths = match arg {
+        "--extension" | "-e" => &mut result.extensions,
+        "--skill" => &mut result.skills,
+        "--prompt-template" => &mut result.prompt_templates,
+        "--theme" => &mut result.themes,
         _ => return false,
+    };
+    if let Some(path) = next {
+        paths.get_or_insert_default().push(path.to_owned());
+        *index += 1;
+    } else {
+        result.diagnostics.push(error(format!("{arg} requires a path")));
     }
     true
 }
