@@ -33,4 +33,9 @@ if case == "combined":
 if case == "closed":
     os.close(1)
     os.close(2)
+    marker.with_suffix(".ready").touch()
+    # Only the timeout handler should exit successfully. Bound the child lifetime
+    # even if the parent never sends SIGTERM.
+    time.sleep(10)
+    sys.exit(1)
 time.sleep(2)
