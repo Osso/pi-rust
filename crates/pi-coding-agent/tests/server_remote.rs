@@ -4,6 +4,8 @@
 
 #[path = "server_remote/grant_admin.rs"]
 mod grant_admin;
+#[path = "server_remote/grant_roundtrip.rs"]
+mod grant_roundtrip;
 #[path = "support/oracle.rs"]
 mod oracle;
 #[path = "server_remote/tool_session_grants.rs"]
