@@ -29,6 +29,28 @@ struct Case {
 const CASES: &[Case] = &[
     Case {
         mask: false,
+        focused: true,
+        steps: &[
+            Step::SetValue("son"),
+            Step::Render(12),
+            Step::Key("n"),
+            Step::Key("e"),
+            Step::Key("t"),
+            Step::Value,
+            Step::Key("\x7f"),
+            Step::Value,
+            Step::Key("\x1f"),
+            Step::Value,
+            Step::Key("\x1f"),
+            Step::Value,
+            Step::Key("\x1f"),
+            Step::Value,
+            Step::Key("\r"),
+            Step::Key("\x1b"),
+        ],
+    },
+    Case {
+        mask: false,
         focused: false,
         steps: &[
             Step::Key("h"),
@@ -49,6 +71,8 @@ const CASES: &[Case] = &[
         steps: &[
             Step::SetValue("가나다라마바사아자차카타파하"),
             Step::Render(20),
+            Step::Key("\x01"),
+            Step::Render(20),
             Step::Key("\x1b[C"),
             Step::Key("\x1b[C"),
             Step::Key("\x1b[C"),
@@ -65,6 +89,7 @@ const CASES: &[Case] = &[
         steps: &[
             Step::SetValue("s3cr3t"),
             Step::Render(20),
+            Step::Key("\x01"),
             Step::Key("\x1b[C"),
             Step::Key("x"),
             Step::Render(12),

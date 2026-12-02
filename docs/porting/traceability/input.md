@@ -11,11 +11,11 @@ The 465-line frozen `input.ts` maps options, callbacks, focus, value changes, in
 Focused proof: `suite_core input::` (including the raw-input oracle) passes 43 tests; `differential_input` passes 1/1 against the frozen source. The raw fixture covers input edits, paste, kill/yank, undo, submit, and serialized output. Logs: `/tmp/pi-rust-repin2/tui/postcommit-input.log`, `/tmp/pi-rust-repin2/tui/postcommit-input-differential.log`.
 
 
-Source: `packages/tui/src/components/input.ts` (465 lines). Rust:
+Source: `packages/tui/src/components/input.ts` (467 lines at `7c6278248`). Rust:
 `crates/pi-tui/src/components/input.rs`.
 
 Tests: `crates/pi-tui/tests/input.rs` (every listed TS test ported),
-`crates/pi-tui/tests/differential_input.rs` (13 scripted edit/render scenarios
+`crates/pi-tui/tests/differential_input.rs` (14 scripted edit/render scenarios
 against the pinned TypeScript component).
 
 ## Final-gate fixture isolation (2026-10-25)
@@ -32,7 +32,7 @@ Consolidation `e60b2edbe` moved this differential into `suite_core` with termina
 | `onSubmit` / `onEscape` | public `Option<InputSubmitFn>` / `Option<InputEscapeFn>` | submit/escape paths, differential |
 | `focused` | `Focusable::focused` / `set_focused` | CJK/mask render tests |
 | `getValue` | `get_value` | all |
-| `setValue` | `set_value` | all |
+| `setValue` | `set_value` | `prefilled_input_appends_text_and_undo_stops_at_the_prefill`, `set_value_clears_undo_from_previous_edits`, `raw_utf16`, differential |
 | `handleInput` | `Component::handle_input` | all |
 | `invalidate` | `Component::invalidate` (no-op) | source has no cached state |
 | `render(width)` | `Component::render` | render tests, differential |
@@ -64,7 +64,7 @@ Consolidation `e60b2edbe` moved this differential into `suite_core` with termina
 
 ## Behavioral notes
 
-- Text, cursor positions, and key payloads use `JsString` UTF-16 units. Edits and value replacement snap the cursor to a grapheme start; the pinned raw-input fixture checks the resulting text, cursor, undo, and rendering.
+- Text, cursor positions, and key payloads use `JsString` UTF-16 units. Since `7c6278248`, `setValue` loads text with the cursor at its UTF-16 end. Internal edit replacement and insertion still snap the cursor to a grapheme start when edits join graphemes; the pinned raw-input fixture checks the resulting text, cursor, undo, and rendering.
 - The masked display maps each grapheme to `•` (3 UTF-8 bytes) but cursor
   columns are recomputed through `slice_by_column`, matching the source's
   one-cell-per-bullet behavior.
@@ -80,4 +80,19 @@ The historical F1 byte-offset discrepancy is closed by the `JsString` cursor mig
 
 ## Re-pin e731bb033 delta (2026-11-26)
 
-`Input.setValue` also clears `lastAction`. Rust `Input::set_value` now breaks kill-ring accumulation while retaining the existing kill-ring contents. `tests/input.rs::set_value_breaks_kill_accumulation_before_forward_delete` observes this through the next yank. Verification is pending.
+`Input.setValue` also clears `lastAction`. Rust `Input::set_value` breaks kill-ring accumulation while retaining the existing kill-ring contents. The new-pin regression `tests/input.rs::set_value_breaks_kill_accumulation_before_backward_delete` observes this through yank and yank-pop without cursor movement between replacement and deletion.
+
+## Re-pin `7c6278248` (2026-12-02)
+
+`Input.setValue` assigns the value, sets the cursor to `value.length`, clears undo history and resets `lastAction`. It does not change the kill ring, focus, paste state or callbacks. `replaceValue` still clamps and snaps the edit cursor. Rendering tests that need the start or middle now reposition explicitly.
+
+| Behavior | Proof |
+|---|---|
+| Prefill `son`, type `net`, backspace, undo to (not past) `son` | `input::prefilled_input_appends_text_and_undo_stops_at_the_prefill` (RED: `netson`); `differential_input` |
+| Prefill replacement after a middle cursor; UTF-16 end and subsequent edits | `raw_utf16::input_replacement_places_cursor_after_utf16_surrogate_pair`, `raw_input` differential |
+| Tree label append, rename append and model filter append/select | `interactive_components_c::{tree_selector_appends_to_prefilled_label_and_submits,session_selector_rename_appends_to_prefilled_name_and_submits}`, `differential_model_selector::model_selector_appends_to_prefilled_query_and_selects_match` |
+| Submit/escape handlers, including configured submit after rename | `differential_input`, `session_selector_mutations::configured_input_submit_key_selects_and_saves_renames_in_selectors` |
+
+The selectors already delegate to the same single-line `Input`; no consumer algorithm needs to change. The question panel and RPC UI example likewise load prefilled `Input` values; other built-in callers clear the value.
+
+VERIFIED against the common `7c6278248` reference after infrastructure commit `35b3c37a9`: `suite_core` filtered by `input` passes 65 tests (including 126 raw UTF-16 scenarios); standalone `differential_input` passes all 14 histories. The three native prefill selector regressions pass, as do the existing model/session/tree selector differentials and session mutation/submit-key tests (17 more tests; four child-only probes run through their wrappers). Targeted Clippy with `-D warnings`, formatting, and the 903-row source inventory pass. Implementation: `28959d45d`.

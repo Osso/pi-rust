@@ -25,6 +25,26 @@ fn submits_value_including_backslash_on_enter() {
 }
 
 #[test]
+fn prefilled_input_appends_text_and_undo_stops_at_the_prefill() {
+    let mut input = input();
+    input.set_value("son");
+
+    for character in ["n", "e", "t"] {
+        input.handle_input(character);
+    }
+    assert_eq!(input.get_value(), "sonnet");
+
+    input.handle_input("\x7f");
+    assert_eq!(input.get_value(), "sonne");
+    input.handle_input("\x1f");
+    assert_eq!(input.get_value(), "sonnet");
+    input.handle_input("\x1f");
+    assert_eq!(input.get_value(), "son");
+    input.handle_input("\x1f");
+    assert_eq!(input.get_value(), "son");
+}
+
+#[test]
 fn inserts_backslash_as_regular_character() {
     let mut input = input();
     input.handle_input(pi_js_compat::js_json::JsString::from("\\"));
@@ -48,12 +68,13 @@ fn does_not_overflow_with_wide_cjk_and_fullwidth_text() {
             input.set_focused(true);
             match position {
                 1 => {
+                    input.handle_input("\x01");
                     for _ in 0..10 {
-                        input.handle_input(pi_js_compat::js_json::JsString::from("\x1b[C"));
+                        input.handle_input("\x1b[C");
                     }
                 }
-                2 => input.handle_input(pi_js_compat::js_json::JsString::from("\x05")),
-                _ => {}
+                2 => input.handle_input("\x05"),
+                _ => input.handle_input("\x01"),
             }
 
             let lines = input.render(width);
@@ -235,17 +256,17 @@ fn consecutive_ctrl_w_accumulates_into_one_kill_ring_entry() {
 }
 
 #[test]
-fn set_value_breaks_kill_accumulation_before_forward_delete() {
+fn set_value_breaks_kill_accumulation_before_backward_delete() {
     let mut input = input();
     input.set_value("first");
-    input.handle_input(pi_js_compat::js_json::JsString::from("\x05"));
-    input.handle_input(pi_js_compat::js_json::JsString::from("\x15"));
+    input.handle_input("\x15");
     input.set_value("second");
 
-    input.handle_input(pi_js_compat::js_json::JsString::from("\x1bd"));
-    input.handle_input(pi_js_compat::js_json::JsString::from("\x19"));
-
+    input.handle_input("\x15");
+    input.handle_input("\x19");
     assert_eq!(input.get_value(), "second");
+    input.handle_input("\x1by");
+    assert_eq!(input.get_value(), "first");
 }
 
 #[test]
@@ -568,19 +589,13 @@ fn keeps_cursor_out_of_graphemes_joined_by_edits_and_insertions() {
 }
 
 #[test]
-fn set_value_clears_undo_and_snaps_cursor_to_a_grapheme_boundary() {
+fn set_value_clears_undo_from_previous_edits() {
     let mut input = input();
     input.set_value("Alpha");
-    input.handle_input(JsString::from("X"));
+    input.handle_input("X");
     input.set_value("Beta");
-    input.handle_input(JsString::from("\x1f"));
+    input.handle_input("\x1f");
     assert_eq!(input.get_value(), "Beta");
-
-    let mut snap_input = Input::new(InputOptions::default());
-    snap_input.handle_input(JsString::from("x"));
-    snap_input.set_value("🙂");
-    snap_input.handle_input(JsString::from("a"));
-    assert_eq!(snap_input.get_value(), "a🙂");
 }
 
 #[test]

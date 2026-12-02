@@ -257,8 +257,7 @@ async fn submit_key_probe() {
     selector.handle_input(&JsString::from("\x1b[17~"));
     selector.run_pending_action().await;
     assert_eq!(renamed.borrow().len(), 1);
-    // The rename input starts with the current name and the cursor at its start.
-    assert_eq!(renamed.borrow()[0].1, Some(JsString::from("renamedroot")));
+    assert_eq!(renamed.borrow()[0].1, Some(JsString::from("rootrenamed")));
 
     use pi_coding_agent::modes::interactive::components::oauth_selector::{
         AuthSelectorMode, AuthSelectorProvider, OAuthSelectorComponent,

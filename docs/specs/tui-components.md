@@ -21,6 +21,11 @@ Tests: `crates/pi-tui/tests/differential_autocomplete.rs`, `editor_history.rs`, 
 
 - [x] Allocate Kitty image IDs in the signed 32-bit range `[1, 0x7fffffff]`; see `terminal_image::allocate_image_id_stays_in_signed_32_bit_range` and the [terminal-image traceability](../porting/traceability/terminal-image.md).
 
+## `7c6278248` input re-pin requirements
+
+- [x] Loading a value with `Input.setValue` places the cursor after the complete UTF-16 value, regardless of its previous position. Typing and backspace edit the end by default; undo cannot go back past the prefill. Explicit cursor movement and submit/cancel callbacks retain their behavior.
+- [x] Prefilled tree labels, session names and model queries append typed text. Confirm saves the updated label/name or selects the filtered model. See [input traceability](../porting/traceability/input.md).
+
 ## Approved Rio terminal delta `d3e64b6bf`
 
 - [x] An exact, case-insensitive `TERM_PROGRAM=rio` enables Kitty graphics, true color, and OSC 8 hyperlinks. `TERM` and `TERMINAL_EMULATOR` alone do not identify Rio.

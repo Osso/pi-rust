@@ -9,12 +9,15 @@ fn ansi_offsets_are_native_utf16_units() {
 }
 
 #[test]
-fn input_replacement_clamps_cursor_to_grapheme_start() {
+fn input_replacement_places_cursor_after_utf16_surrogate_pair() {
     let mut input = Input::new(InputOptions::default());
-    input.handle_input("a");
-    input.set_value("😀");
-    assert_eq!(input.cursor(), 0);
-    input.handle_input("x");
-    assert_eq!(input.get_value().units(), &[u16::from(b'x'), 0xd83d, 0xde00]);
+    input.set_value("hello");
+    input.handle_input("\x01");
+    input.handle_input("\x1b[C");
     assert_eq!(input.cursor(), 1);
+    input.set_value("😀");
+    assert_eq!(input.cursor(), 2);
+    input.handle_input("x");
+    assert_eq!(input.get_value().units(), &[0xd83d, 0xde00, u16::from(b'x')]);
+    assert_eq!(input.cursor(), 3);
 }

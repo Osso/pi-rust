@@ -78,8 +78,10 @@ impl Input {
         &self.value
     }
 
+    /// Loads a new value with the cursor at the end; undo cannot go past it.
     pub fn set_value(&mut self, value: impl Into<JsString>) {
-        self.replace_value(value.into());
+        self.value = value.into();
+        self.cursor = self.value.len();
         self.undo_stack.clear();
         self.last_action = None;
     }
