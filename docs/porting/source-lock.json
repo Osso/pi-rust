@@ -1,17 +1,18 @@
 {
-  "worktree": "/home/osso/.worktrees/pi-rust-source-0da55c1d3",
-  "commit": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+  "worktree": "/home/osso/.worktrees/pi-rust-source-ca9ba92c4",
+  "commit": "ca9ba92c48d03076d76e603d41c170fc814e9c91",
+  "tree": "b273d5687746d256c483f3f84f884b8abb8c942d",
   "sourcePackage": "@earendil-works/pi-coding-agent",
   "sourceVersion": "1.0.0",
-  "lockedOn": "2026-11-30",
+  "lockedOn": "2026-12-02",
   "modelCatalog": {
     "path": "packages/ai/src/models.generated.ts",
     "origin": "Tracked in the pinned TypeScript Git tree; no network generation or supplements. Rust provider JSON is regenerated from the pinned literal export through the native catalog materializer and proved by exact entry/order/provenance tests."
   },
   "typecheckReference": {
     "status": "unmodified",
-    "baseCommit": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+    "baseCommit": "ca9ba92c48d03076d76e603d41c170fc814e9c91",
     "note": "Unmodified source; type and runtime proofs use the worktree above."
   },
-  "note": "Re-pinned 2026-11-30 from 293fea626 (user decision: port the latest changes): Osso/pi origin/master 0da55c1d3. Later master commits are tracked as explicit deltas."
+  "note": "User-selected re-pin from 0da55c1d3 to exact Osso/pi commit ca9ba92c4. Historical fixture references remain separate."
 }

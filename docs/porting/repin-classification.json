@@ -14,55 +14,19 @@
   [
     "M",
     [
-      "packages/coding-agent/docs/models.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/docs/rpc.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/docs/sdk.md"
-    ]
-  ],
-  [
-    "M",
-    [
       "packages/coding-agent/docs/server.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/docs/session-format.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/docs/settings.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/docs/usage.md"
+      "packages/coding-agent/docs/sessions.md"
     ]
   ],
   [
     "M",
     [
       "packages/coding-agent/extensions/agents-core/src/contracts.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/agents-core/src/control.ts"
     ]
   ],
   [
@@ -86,7 +50,13 @@
   [
     "M",
     [
-      "packages/coding-agent/src/cli/args.ts"
+      "packages/coding-agent/extensions/agents-core/src/session-factories.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/cli/open-session.ts"
     ]
   ],
   [
@@ -102,63 +72,21 @@
     ]
   ],
   [
-    "A",
+    "M",
     [
       "packages/coding-agent/src/cli/server-hub-requests.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/cli/server-hub.ts"
+      "packages/coding-agent/src/cli/server-remote-grant-commands.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/src/cli/server-list-directory.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/cli/server-load.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/cli/server-move-folder.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/cli/server-move-source.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/cli/server-move-tail.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/cli/server-move-target.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/server-question-handlers.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/server-question-utils.ts"
+      "packages/coding-agent/src/cli/server-remote-grants.ts"
     ]
   ],
   [
@@ -170,13 +98,19 @@
   [
     "M",
     [
-      "packages/coding-agent/src/cli/server-spoke-link.ts"
+      "packages/coding-agent/src/cli/server-worker.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/cli/server-worker.ts"
+      "packages/coding-agent/src/cli/session-picker.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/agent-session-runtime.ts"
     ]
   ],
   [
@@ -188,91 +122,43 @@
   [
     "M",
     [
-      "packages/coding-agent/src/core/extensions/ui-dialogs.ts"
+      "packages/coding-agent/src/core/session-control-db.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/lifecycle-coordinator.ts"
+      "packages/coding-agent/src/core/session-control-db/session-metadata.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/model-resolver.ts"
+      "packages/coding-agent/src/core/session-cwd.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/multi-agent-types.ts"
+      "packages/coding-agent/src/core/session-manager.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/runtime-coordination-format.ts"
+      "packages/coding-agent/src/core/session-reverse-scan.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/runtime-mailbox-delivery.ts"
+      "packages/coding-agent/src/core/tools/grep.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/sdk.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db/codecs.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db/multi-agent-steering.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db/runtime-mailbox-status.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db/types.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-directory.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/settings-manager.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/ask-questions-supervisor.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/ask-questions.ts"
+      "packages/coding-agent/src/core/tools/read.ts"
     ]
   ],
   [
@@ -282,121 +168,85 @@
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/modes/rpc/rpc-mode.ts"
+      "packages/coding-agent/test/grep-single-file-glob.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/src/modes/rpc/rpc-session-state.ts"
+      "packages/coding-agent/test/read-head-eof.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/modes/rpc/rpc-types.ts"
+      "packages/coding-agent/test/session-cwd.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/questions/question-center.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/agent-session-reload-models-json.test.ts"
+      "packages/coding-agent/test/session-manager/active-slice-load.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/model-resolver.test.ts"
+      "packages/coding-agent/test/session-picker-selection.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/runtime-mailbox-large-transcript.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/local-host-spawn-agent.test.ts"
+      "packages/coding-agent/test/suite/headless-codex-restriction-recovery.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/suite/regressions/12234-model-fallback-switch-session.test.ts"
+      "packages/coding-agent/test/suite/regressions/goal-single-continuation.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/resume-model-from-transcript.test.ts"
+      "packages/coding-agent/test/suite/regressions/reopen-archived-session-cwd-restart.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/server-attach-pending-dialogs.test.ts"
+      "packages/coding-agent/test/suite/regressions/reopen-session-control-db.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/suite/regressions/resume-missing-transcript.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/suite/server-remote-grant.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/suite/server-session-model.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/suite/server-session-turn.test.ts"
     ]
   ],
   [
     "M",
-    [
-      "packages/coding-agent/test/suite/remote-spawn-agent.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/rpc-agents.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/server-daemon-fixture.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/server-machine-home.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/server-machine-load.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/server-process.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/server-remote-execution-refused.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/server-session-move.test.ts"
-    ]
-  ],
-  [
-    "A",
     [
       "packages/coding-agent/test/suite/server-unarchive.test.ts"
     ]
@@ -404,13 +254,37 @@
   [
     "M",
     [
-      "packages/coding-agent/test/suite/supervisor-questions.test.ts"
+      "packages/orchestrator/CHANGELOG.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/worktree-startup.test.ts"
+      "packages/orchestrator/README.md"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/orchestrator/src/cli.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/orchestrator/test/rpc-stream-cli.test.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/tui/src/terminal-image.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/tui/test/terminal-image.test.ts"
     ]
   ]
 ]
