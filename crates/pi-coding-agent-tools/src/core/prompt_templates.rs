@@ -289,6 +289,15 @@ fn load_template_from_file(
     file_path: &JsString,
     source_info: &SourceInfo,
 ) -> (Option<PromptTemplate>, Vec<ResourceDiagnostic>) {
+    let basename = node_basename(file_path);
+    if basename.contains(' ') {
+        let warning = prompt_warning("Prompt template filenames must not contain spaces.".into(), file_path);
+        return (None, vec![warning]);
+    }
+    let name = basename
+        .strip_suffix(".md")
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or(basename);
     let bytes = match fs::read(encode_node_utf8(file_path)) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -297,7 +306,7 @@ fn load_template_from_file(
         }
     };
     let raw_content = JsString::from(String::from_utf8_lossy(&bytes).as_ref());
-    match parse_prompt_template(&raw_content, file_path, source_info) {
+    match parse_prompt_template(&raw_content, name, file_path, source_info) {
         Ok(template) => (Some(template), Vec::new()),
         Err(message) => (None, vec![prompt_warning(message, file_path)]),
     }
@@ -305,12 +314,11 @@ fn load_template_from_file(
 
 fn parse_prompt_template(
     raw_content: &JsString,
+    name: JsString,
     file_path: &JsString,
     source_info: &SourceInfo,
 ) -> Result<PromptTemplate, JsString> {
     let parsed = parse_frontmatter(raw_content).map_err(|error| error.message().clone())?;
-    let name = node_basename(file_path);
-    let name = name.strip_suffix(".md").unwrap_or(name);
     let mut description = parsed
         .frontmatter
         .get("description")

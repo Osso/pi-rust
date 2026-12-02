@@ -28,6 +28,16 @@ Source baseline: `packages/coding-agent/src/core/prompt-templates.ts` at `4f9e6f
 - Substitution never re-scans replacement text, matching the single-pass `String.replace` callback.
 - `[0-9]` replaces JavaScript `\d`; `is_js_whitespace` matches the ECMAScript whitespace set.
 
+## Re-pin `6610f7afd`
+
+`loadTemplateFromFile` checks `basename(filePath, ".md")` for U+0020 before reading or parsing. Both discovery paths use `load_template_from_file`; `expand_prompt_template` does not inspect filenames.
+
+| Case | TS/Rust behavior | Proof |
+| --- | --- | --- |
+| Spaced parent; `.md`, `good-name.md`, tab or NBSP in basename | Load all four; the suffix-only basename stays `.md`. | `discovers_templates_with_filename_warnings_in_input_order`; same inputs run through the pinned TS adapter |
+| Two spaced `.md` names, one with invalid YAML; spaced `.txt` | Warn only for the `.md` files, with the exact filename warning and resolved path. Directory scan and reverse explicit arguments give opposite warning order. | Same native test and TS adapter; differential `load` also compares the full result for a directory and explicit file |
+| Supplied `/alias` template with spaced `filePath` | Expand normally without file discovery. | `expands_programmatic_template_without_checking_its_filename`; TS adapter `expand` |
+
 ## Re-pin 258073c32
 
 - Rust now matches quoted-empty, escaped-quote, apostrophe, and unmatched-quote behavior, plus defaults for `$@` and `$ARGUMENTS`.
