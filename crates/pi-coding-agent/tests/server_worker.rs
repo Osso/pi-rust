@@ -437,6 +437,7 @@ async fn session_summaries_and_direct_lookup_match_frozen_source() {
     );
     workers.values().next().unwrap().lock().unwrap().tool_session = true;
     assert_tool_session_is_hidden(&mut source, &workers);
+    assert_duplicate_summary_selection(&control_db_path, &mut source, &workers);
     assert!(actual_summaries.iter().any(|summary| {
         summary["sessionId"] == "s-supervisor" && summary["name"] == "Supervisor" && summary["supervisor"] == true
     }));
@@ -846,6 +847,36 @@ fn parse_worker_dialog_fixture(worker: &mut Worker) -> (Vec<Value>, Vec<Value>) 
     parse_worker_line(worker, r#"{"type":"extension_ui_dismiss","id":"dialog-1"}"#);
     parse_worker_line(worker, "{bad frame");
     (direct_questions_after_request, pending_dialogs_after_request)
+}
+
+fn assert_duplicate_summary_selection(
+    db: &JsString,
+    source: &mut oracle::TsOracle,
+    workers: &IndexMap<JsString, SharedWorker>,
+) {
+    let date = "2026-01-01T00:00:00.000Z";
+    for (id, path, prompt) in [
+        ("duplicate", "/sessions/a", "oldest"),
+        ("duplicate", "/sessions/z", "newest"),
+        ("s-subagent", "/sessions/a-main", "main prompt"),
+    ] {
+        write_metadata(db, id, path, prompt, 1, date);
+    }
+    for (id, path, prompt) in [
+        ("duplicate", "/sessions/z", "oldest"),
+        ("s-subagent", "/sessions/subagent.jsonl", "main prompt"),
+    ] {
+        let summary = session_summary_for_id(workers, &id.into()).unwrap().unwrap();
+        assert_eq!(summary["sessionPath"], JsValue::String(path.into()));
+        assert_eq!(summary["firstMessage"], JsValue::String(prompt.into()));
+        let expected: JsValue =
+            source.request(&pi_js_compat::js_json!({"id": 9, "operation": "summaryForId", "sessionId": id}));
+        assert_eq!(
+            stringify_lossless(&JsValue::Object(summary)),
+            stringify_lossless(&expected["result"])
+        );
+    }
+    assert!(session_summary_for_id(workers, &"dup".into()).unwrap().is_none());
 }
 
 fn seed_summary_metadata(control_db_path: &JsString) {
