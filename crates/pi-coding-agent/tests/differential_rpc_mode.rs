@@ -2342,20 +2342,39 @@ fn compare_rpc_static_commands(session: &mut Session) {
 
 // AGENTS.md approved2026-10-23: async faux-factory abort microtasks need not reproduce
 // the input/cacheRead allocation. This comparator is used only by this one RPC case.
-fn assert_async_factory_timeout_line(normalizer: &Normalizer, source: &str, native: &str) {
+fn assert_async_factory_timeout_lines(normalizer: &Normalizer, source: &[String], native: &[String]) {
+    assert_eq!(source.len(), native.len(), "RPC stdout line count (frozen vs native)");
+    for (index, (source, native)) in source.iter().zip(native).enumerate() {
+        let location = format!("RPC stdout line {} $", index + 1);
+        assert_async_factory_timeout_line(normalizer, source, native, &location);
+    }
+}
+
+fn assert_async_factory_timeout_line(normalizer: &Normalizer, source: &str, native: &str, location: &str) {
     // Existing duration normalization uses a non-JSON marker; quote that marker for parsing.
     let normalized = |line: &str| normalizer.normalize(line).replace(":<duration>", ":\"<duration>\"");
     let source: Value = serde_json::from_str(&normalized(source)).unwrap();
     let native: Value = serde_json::from_str(&normalized(native)).unwrap();
-    assert_async_factory_timeout_value(&source, &native, "$");
+    assert!(
+        source.get("type") == native.get("type"),
+        "{location}: RPC frame types differ"
+    );
+    assert_async_factory_timeout_value(&source, &native, location);
 }
 
 fn assert_async_factory_timeout_value(source: &Value, native: &Value, path: &str) {
     match (source, native) {
         (Value::Object(source), Value::Object(native)) => {
             // rpc-jsonl.md explicitly permits Rust serializer object-key order.
-            assert_eq!(source.len(), native.len());
-            assert!(source.keys().all(|key| native.contains_key(key)));
+            assert_eq!(
+                source.len(),
+                native.len(),
+                "{path}: JSON object field count (frozen vs native)"
+            );
+            assert!(
+                source.keys().all(|key| native.contains_key(key)),
+                "{path}: JSON object fields differ"
+            );
             for (key, value) in source {
                 if key == "usage" && source.get("role").and_then(Value::as_str) == Some("assistant") {
                     assert_async_factory_usage(value, &native[key]);
@@ -2365,12 +2384,16 @@ fn assert_async_factory_timeout_value(source: &Value, native: &Value, path: &str
             }
         }
         (Value::Array(source), Value::Array(native)) => {
-            assert_eq!(source.len(), native.len());
+            assert_eq!(
+                source.len(),
+                native.len(),
+                "{path}: JSON array length (frozen vs native)"
+            );
             for (index, (source, native)) in source.iter().zip(native).enumerate() {
                 assert_async_factory_timeout_value(source, native, &format!("{path}[{index}]"));
             }
         }
-        _ => assert_eq!(source, native, "{path}"),
+        _ => assert!(source == native, "{path}: JSON values differ"),
     }
 }
 
@@ -2442,8 +2465,14 @@ fn thinking_timeout_recovery_matches_frozen_rpc() {
     let native = session.rust.wait_for(retry_end);
     session.assert_same(&source, &native);
     assert!(source.contains("\"success\":true"));
+    // The retry result precedes dispatch settlement, which can race the query response.
+    let settled = |line: &str| serde_json::from_str::<Value>(line).is_ok_and(|frame| frame["type"] == "agent_settled");
+    session.ts.wait_for(settled);
+    session.rust.wait_for(settled);
+    assert_async_factory_timeout_lines(&session.normalizer, &session.ts.collected, &session.rust.collected);
+
     let (source, native) = session.command(json!({"id":"messages","type":"get_messages"}));
-    assert_async_factory_timeout_line(&session.normalizer, &source, &native);
+    assert_async_factory_timeout_line(&session.normalizer, &source, &native, "get_messages response $");
     let messages: Value = serde_json::from_str(&source).unwrap();
     assert_eq!(
         messages["data"]["messages"]
@@ -2462,10 +2491,7 @@ fn thinking_timeout_recovery_matches_frozen_rpc() {
         normalizer.normalize(&source_stderr),
         normalizer.normalize(&native_stderr)
     );
-    assert_eq!(source.len(), native.len());
-    for (source, native) in source.iter().zip(&native) {
-        assert_async_factory_timeout_line(&normalizer, source, native);
-    }
+    assert_async_factory_timeout_lines(&normalizer, &source, &native);
     // AGENTS.md:40 permits native AssistantMessage key order, not different values/presence.
     let source_record = read_aborted_session_line(root.path(), "ts");
     let native_record = read_aborted_session_line(root.path(), "rust");
