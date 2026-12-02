@@ -23,3 +23,17 @@ VERIFIED (`scripts/source-inventory.py`): 905 rows, 210,648 lines; 873 done, 29 
 ## Infrastructure preflight
 
 VERIFIED (protected `typecheck-reference.mjs check` and `session-name-reference.mjs`): both selected `/home/osso/.worktrees/pi-rust-source-440651182`. All 45 infrastructure tests passed: 26 Node oracle tests, 3 Python inventory tests and 16 Python sandbox tests. This verifies the re-pin infrastructure, not Rust RPC behavior or the workspace gate.
+
+## Implementation closure
+
+VERIFIED (canonical Git ancestry and source diff): `962f33142` is integrated and its orchestrator source and tests remain unchanged at `97c2c683e`. The implementation handoff reports 43 passing focused tests, including mixed TypeScript/Rust wire comparisons. The closure uses that existing test evidence; the tests were not rerun for this documentation checkpoint.
+
+| Source | Status | Proof scope |
+|---|---|---|
+| `src/rpc-lines.ts` | done | [Line-reader trace](traceability/orchestrator-rpc-lines.md): split UTF-8, LF-only framing, ECMAScript whitespace, clean EOF and malformed final records. |
+| `src/cli.ts` | done | [CLI trace](traceability/orchestrator-cli.md): actual pinned CLI/native stream peers in both directions; exact command bytes, one final LF, late replies after stdin EOF and process output. |
+| `src/rpc-process.ts` | done | [Process trace](traceability/orchestrator-rpc-process.md): inherited pipes, final reply before close, pending rejection and final stderr at close, and disposal before pipe EOF. |
+
+The existing OS pipe-fault and scheduling gaps remain. No workspace-wide test or parity claim follows from these three rows.
+
+Post-closure matrix: 905 rows, 210,648 lines; 876 done, 29 gap, 0 partial, 0 todo.
