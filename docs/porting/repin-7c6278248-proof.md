@@ -14,8 +14,16 @@ All three rows stay `todo` until main receives the module-lane proof. The other 
 | `tui/src/components/input.ts` | `setValue` places the cursor at the end of the new value (UTF-16 length), then clears undo/history action state. | `crates/pi-tui/src/components/input.rs`; [prior proof](traceability/input.md). |
 | `tui/src/components/markdown.ts` | Reapplies the enclosing style prefix after a list marker, including inside quoted lists. | `crates/pi-tui/src/components/markdown/`; [prior proof](traceability/markdown.md). |
 
-## Infrastructure proof boundary
+## Infrastructure proof receipts
 
-- VERIFIED: the retired `532f7d12` type-only patch still fails `git apply --check` at both provider modules. The common source remains unmodified.
-- Type preflight, startup selection, and existing historical fixture replay: pending focused run; no product gate is claimed.
-- Existing [delta locks](delta-lock.json) and explicit historical selectors are unchanged. The active positive fixtures use `7c6278248`; historical comparisons continue to select their specified commits, including `0da55c1d3` for the old startup/reopen behavior. No new historical checkout is needed for these unchanged fixture modules.
+VERIFIED at Rust `35b3c37a9` (protected runs unless stated otherwise):
+
+| Scope | Result |
+|---|---|
+| `source-inventory.py --write` and validation; `cargo fmt --check` | 903 rows, 210,566 lines; 871 done, 29 gap, 3 todo; format passes. The retired `532f7d12` patch still fails `git apply --check` at both providers. |
+| `typecheck-reference.mjs check`, `session-name-reference.mjs`, all five existing `oracle/*.test.mjs` files | Both preflights resolve the new checkout, 25 Node tests pass. Includes strict public-index compilation and the exact TS2322 negative case, type resolution, lock mutations and process lifecycle. |
+| `test_source_inventory.py`, `test_test_sandbox.py` | 3/3 and 16/16 pass; the guard verifies all locked delta HEADs and hashes. |
+| Startup source selection and `session-picker-selection.test.ts` | Default common, opt-in rejection, implicit module-only `b9f0a260e` and explicit `0da55c1d3`/`ebf931b92`/`fd5a8c9aa` selections pass. The unchanged picker test passes 4/4 at `b9f0a260e` and 4/4 at `7c6278248`. |
+| Source-only replay through existing `startup-session-reuse`, `reopen-session-cwd`, `self-restart-state` and `tui-leaves` oracles | Startup path/ID returns the indexed cwd/name/DB at common and approved pins; old startup returns header cwd and null DB/name. Old import rejects the stale header, common and approved retain the indexed cwd/DB. Old restart reports the detached call as an error; common resolves it to the first job. Old Rio detection is negative; common and `d3e64b6bf` agree on six environments. |
+
+Existing [delta locks](delta-lock.json) and selectors are unchanged. The source-only replays exercise the historical and common fixture dependencies, not the native half of the Rust differentials. No workspace or module-lane gate is claimed. The initial inline Rio driver assumed batch response order; a one-request/response replay matching the existing fixture protocol passed without source or oracle changes.
