@@ -33,31 +33,33 @@ impl Engine {
     fn argv(self) -> Vec<String> {
         match self {
             Self::Native => vec![env!("CARGO_BIN_EXE_pi").to_owned()],
-            Self::Frozen => frozen_argv(),
+            Self::Frozen => frozen_argv(FrozenEntry::Cli),
         }
     }
 }
 
-fn frozen_argv() -> Vec<String> {
-    let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/source-lock.json")).unwrap();
-    let root = Path::new(lock["worktree"].as_str().unwrap());
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap().trim(),
-        lock["commit"].as_str().unwrap()
-    );
-    vec![
+enum FrozenEntry {
+    Cli,
+    LinkHandler,
+}
+
+fn frozen_argv(entry: FrozenEntry) -> Vec<String> {
+    let lock = oracle::read_source_lock();
+    oracle::verify_source_head(&lock);
+    let root = lock.worktree;
+    let mut argv = vec![
         path_text(&root.join("node_modules/.bin/tsx")),
         "--tsconfig".to_owned(),
         path_text(&root.join("tsconfig.json")),
-        path_text(&root.join("packages/coding-agent/src/cli.ts")),
-    ]
+    ];
+    match entry {
+        FrozenEntry::Cli => argv.push(path_text(&root.join("packages/coding-agent/src/cli.ts"))),
+        FrozenEntry::LinkHandler => argv.extend([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../oracle/server-link-fixture.mts").to_owned(),
+            path_text(&root.join("packages/coding-agent/src/cli/server-daemon.ts")),
+        ]),
+    }
+    argv
 }
 
 fn path_text(path: &Path) -> String {
@@ -115,7 +117,10 @@ impl Machine {
 
     fn connector_argv(&self, runtime_dir: &Path) -> Vec<String> {
         let mut args = vec!["env".to_owned(), format!("XDG_RUNTIME_DIR={}", path_text(runtime_dir))];
-        args.extend(self.engine.argv());
+        args.extend(match self.engine {
+            Engine::Frozen => frozen_argv(FrozenEntry::LinkHandler),
+            Engine::Native => self.engine.argv(),
+        });
         args.extend(["server".to_owned(), "--link".to_owned()]);
         args
     }
@@ -236,6 +241,43 @@ impl Machine {
             .filter(|entry| entry.status != pi_coding_agent::core::session_health::SessionLiveStatus::Ended)
             .map(|entry| json!(entry.session_id))
             .collect()
+    }
+}
+
+/// Both frozen entry points must forward bytes and exit on peer EOF with client stdin still open.
+#[tokio::test]
+async fn frozen_link_handler_matches_cli_on_the_wire() {
+    let runtime = tempfile::tempdir().unwrap();
+    std::fs::create_dir(runtime.path().join("pi")).unwrap();
+    let listener = tokio::net::UnixListener::bind(runtime.path().join("pi/server.sock")).unwrap();
+    let request = b"{\"type\":\"hello\",\"version\":1}\n";
+    let response = b"{\"type\":\"response\",\"success\":true}\n";
+    for entry in [FrozenEntry::Cli, FrozenEntry::LinkHandler] {
+        let argv = frozen_argv(entry);
+        let mut child = Command::new(&argv[0])
+            .args(&argv[1..])
+            .args(["server", "--link"])
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        tokio::time::timeout(TIMEOUT, async {
+            input.write_all(request).await.unwrap();
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let mut received = vec![0; request.len()];
+            peer.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, request);
+            peer.write_all(response).await.unwrap();
+            drop(peer);
+            let output = child.wait_with_output().await.unwrap();
+            assert!(output.status.success(), "connector exit: {}", output.status);
+            assert_eq!(output.stdout, response);
+        })
+        .await
+        .expect("frozen link must relay the frames and exit when the socket closes");
     }
 }
 
