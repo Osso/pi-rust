@@ -1,41 +1,44 @@
 use std::mem::MaybeUninit;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
 use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use pi_js_compat::js_json::encode_node_utf8;
 use rustix::fs::{Mode, inotify};
 use rustix::io::Errno;
-use rustix::process::umask;
+use rustix::process::{getppid, umask};
 
-use super::bind_server_listener;
+use super::{SOCKET_BIND_WORKER_PATH, bind_inherited_server_socket, bind_private_server_socket};
 
 const CHILD: &str = "PI_TEST_DAEMON_SOCKET_CREATION_CHILD";
+const PARENT_UMASK: &str = "PI_TEST_DAEMON_SOCKET_PARENT_UMASK";
 const SOCKET_NAME: &str = "server.sock";
+const TEST_NAME: &str = "cli::server_daemon::socket_tests::private_socket_creation_and_umask_restoration";
 
 #[tokio::test]
 async fn private_socket_creation_and_umask_restoration() {
+    if let Some(path) = std::env::var_os(SOCKET_BIND_WORKER_PATH) {
+        run_socket_probe_worker(Path::new(&path));
+    }
     if std::env::var_os(CHILD).is_none() {
         run_socket_probe_in_subprocess().await;
         return;
     }
 
-    let inherited = Mode::from_raw_mode(0o027);
-    umask(inherited);
-    let directory = tempfile::tempdir().unwrap();
-    let restricted_directory = tempfile::tempdir().unwrap();
-    check_umask_after_bind_error(directory.path(), inherited).await;
-    check_private_socket_creation(directory.path(), inherited, 0o600).await;
-
-    let owner_read_masked = Mode::from_raw_mode(0o427);
-    umask(owner_read_masked);
-    check_private_socket_creation(restricted_directory.path(), owner_read_masked, 0o200).await;
+    let masks = [0o027, 0o427, 0o627];
+    umask(Mode::from_raw_mode(masks[0]));
+    let directories = masks.map(|_| tempfile::tempdir().unwrap());
+    for (inherited, directory) in masks.into_iter().zip(directories) {
+        umask(Mode::from_raw_mode(inherited));
+        check_umask_after_bind_error(directory.path(), inherited);
+        check_private_socket_creation(directory.path(), inherited);
+    }
 }
 
 async fn run_socket_probe_in_subprocess() {
-    let test_name = "cli::server_daemon::socket_tests::private_socket_creation_and_umask_restoration";
     let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
-    child.args(["--exact", test_name]).env(CHILD, "1").kill_on_drop(true);
+    child.args(["--exact", TEST_NAME]).env(CHILD, "1").kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(10), child.output())
         .await
         .expect("socket creation probe exits")
@@ -48,18 +51,37 @@ async fn run_socket_probe_in_subprocess() {
     );
 }
 
-async fn check_umask_after_bind_error(directory: &Path, inherited: Mode) {
+fn run_socket_probe_worker(path: &Path) -> ! {
+    let code = bind_inherited_server_socket(path);
+    // The daemon-side test is still waiting for this process to exit.
+    let expected_parent_mask = std::env::var(PARENT_UMASK).unwrap();
+    let parent = getppid().unwrap().as_raw_nonzero();
+    let parent_status = format!("/proc/{parent}/status");
+    assert_eq!(read_umask(&parent_status), expected_parent_mask, "parent during bind");
+    assert_eq!(read_umask("/proc/thread-self/status"), "0177", "bind worker");
+    std::process::exit(code);
+}
+
+fn socket_probe_worker(inherited: u32) -> Command {
+    let mut worker = Command::new(std::env::current_exe().unwrap());
+    worker
+        .args(["--exact", TEST_NAME, "--nocapture"])
+        .env(PARENT_UMASK, format!("{inherited:04o}"));
+    worker
+}
+
+fn check_umask_after_bind_error(directory: &Path, inherited: u32) {
     let path = directory.join("occupied.sock");
     symlink("missing", &path).unwrap();
-    let error = bind_server_listener(&path).await.unwrap_err();
-    assert_eq!(umask(inherited), inherited, "umask after a failed bind");
+    let error = bind_private_server_socket(&path, socket_probe_worker(inherited)).unwrap_err();
+    assert_unchanged_umask(inherited, "after a failed bind");
     assert_eq!(
         encode_node_utf8(&error),
         format!("listen EADDRINUSE: address already in use {}", path.display()),
     );
 }
 
-async fn check_private_socket_creation(directory: &Path, inherited: Mode, expected_mode: u32) {
+fn check_private_socket_creation(directory: &Path, inherited: u32) {
     let watch = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
     inotify::add_watch(
         &watch,
@@ -68,11 +90,11 @@ async fn check_private_socket_creation(directory: &Path, inherited: Mode, expect
     )
     .unwrap();
     let path = directory.join(SOCKET_NAME);
-    let _listener = bind_server_listener(&path).await.unwrap();
-    assert_eq!(umask(inherited), inherited, "umask after a successful bind");
+    let _listener = bind_private_server_socket(&path, socket_probe_worker(inherited)).unwrap();
+    assert_unchanged_umask(inherited, "after a successful bind");
     let metadata = std::fs::symlink_metadata(&path).unwrap();
     assert!(metadata.file_type().is_socket());
-    assert_eq!(metadata.permissions().mode() & 0o777, expected_mode);
+    assert_eq!(metadata.permissions().mode() & 0o7777, 0o600, "umask {inherited:04o}");
 
     // Read queued metadata events after bind returns. Do not connect or sample a timing window.
     let mut buffer = [MaybeUninit::uninit(); 512];
@@ -93,4 +115,22 @@ async fn check_private_socket_creation(directory: &Path, inherited: Mode, expect
         [inotify::ReadFlags::CREATE],
         "socket mode changed after creation"
     );
+}
+
+fn assert_unchanged_umask(expected: u32, operation: &str) {
+    assert_eq!(
+        read_umask("/proc/thread-self/status"),
+        format!("{expected:04o}"),
+        "umask {operation}"
+    );
+}
+
+fn read_umask(status_file: &str) -> String {
+    let status = std::fs::read_to_string(status_file).unwrap();
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Umask:"))
+        .unwrap()
+        .trim()
+        .to_owned()
 }
