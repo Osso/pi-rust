@@ -1,6 +1,6 @@
 //! Session/model-specific seams atop A/B's real registry/runner fixtures.
 use crate::shared_extensions as support;
-use crate::shared_oracle as oracle;
+use crate::shared_oracle::TsOracle;
 use crate::shared_ui_thread as ui_thread;
 use futures_util::FutureExt;
 use pi_ai::providers::faux::{
@@ -156,7 +156,20 @@ fn rich_summary_messages() -> Value {
     ])
 }
 
-pub async fn compare(name: &str, register: fn(&ExtensionApi) -> Result<(), HandlerError>, mut request: Value) {
+pub fn spawn_oracle(name: &str) -> TsOracle {
+    TsOracle::spawn_with_environment(
+        "extension-examples-i-session-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
+        &[("COLORTERM", "truecolor".into())],
+    )
+}
+
+pub async fn compare(
+    oracle: &mut TsOracle,
+    name: &str,
+    register: fn(&ExtensionApi) -> Result<(), HandlerError>,
+    mut request: Value,
+) {
     if request["rich"] == true {
         request["messages"] = rich_summary_messages();
     }
@@ -244,11 +257,6 @@ pub async fn compare(name: &str, register: fn(&ExtensionApi) -> Result<(), Handl
     .await;
     faux.unregister();
     let actual = json!({"metadata":metadata,"trace":trace.lock().unwrap().clone(),"calls":calls.lock().unwrap().clone(),"errors":errors.lock().unwrap().clone(),"result":result.err().map(|e|e.message),"transitions":transitions.lock().unwrap().clone(),"replacementUi":replacements.lock().unwrap().clone()});
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "extension-examples-i-session-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
-        &[("COLORTERM", "truecolor".into())],
-    );
     let expected = oracle.request(&request);
     assert_eq!(actual, expected, "{name}: {request}");
 }

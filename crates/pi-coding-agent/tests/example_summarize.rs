@@ -5,6 +5,7 @@ mod harness;
 use serde_json::json;
 #[tokio::test]
 async fn every_summary_command_branch_and_ui_matches() {
+    let mut oracle = harness::spawn_oracle("summarize");
     for request in [
         json!({}),
         json!({"messages":[{"role":"user","content":" \n ","timestamp":0}]}),
@@ -17,7 +18,7 @@ async fn every_summary_command_branch_and_ui_matches() {
         json!({"messages":[{"role":"user","content":"goal","timestamp":0}],"key":"\u{1b}"}),
         json!({"rich":true}),
     ] {
-        harness::compare("summarize", example::summarize_extension, request).await;
+        harness::compare(&mut oracle, "summarize", example::summarize_extension, request).await;
     }
 }
 
