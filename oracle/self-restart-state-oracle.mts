@@ -1,10 +1,16 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { selectApprovedModule } from "./approved-delta.mjs";
 
-const source = process.argv[2];
-if (!source) throw new Error("coding-agent source root required");
+const pinned = process.argv[2];
+if (!pinned) throw new Error("coding-agent source root required");
+const runtimeModule = selectApprovedModule(
+	`${pinned}/core/agent-session-runtime.ts`,
+	"packages/coding-agent/src/core/agent-session-runtime.ts",
+);
+const source = dirname(dirname(runtimeModule));
 const {
 	applySelfRestartRequest,
 	consumeSelfRestartRequest,

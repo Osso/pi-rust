@@ -13,6 +13,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - [x] If relocation moves a transcript with an incomplete final line, move the tail-repair marker too so the next append repairs the destination file.
 - [x] Migrate legacy files in frozen mutation/write order; read-only inspection does not rewrite them. Retain the approved v1 generated-ID collision-set fix. Reject custom IDs that end in `.jsonl` or `.jsonl.zst` because those suffixes identify transcript paths.
 - [x] Match the verified resume/list/session-info branches: plain-only resume discovery, progress counts, rounded filesystem mtime dates, metadata-authoritative names and settings, archive-aware cross-session goals, and source-visible errors. Relocation preserves bytes and file mode; errors retain their original path/destination fields.
+- [x] Open a persisted session using the supplied metadata DB before restoring persisted metadata; a nonempty explicit cwd override then wins in memory without rewriting that row until a metadata setter writes it. No supplied DB retains the common-pin behavior. [Approved reopen prerequisite](../porting/deltas/reopen-session-cwd.json).
 - [x] Session-info scans require the first transcript header to contain a string `id`.
 - [x] For an active slice, seed message count, first message, and activity time from indexed whole-session metadata; when no row exists, scan the full transcript before appending or writing metadata. Rebuild this accumulator after loading full branch history.
 - [x] Resolve relative session-directory inputs against process CWD for create, open, continue, fork, list, recent lookup, archive/listAll, and indexed path-prefix filtering. For continue selection, use indexed cwd when present, fall back to header cwd without a row, and read metadata only when a cwd filter and nonempty control DB path are present.
@@ -41,6 +42,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - `crates/pi-coding-agent/tests/session_manager.rs` and `differential_session_manager.rs` — traversal, metadata, settings, caps, writes and source comparisons.
 - `crates/pi-coding-agent/tests/session_manager_truthiness.rs`, `lossless_session_manager_io.rs` and `repin_session_storage.rs` — truthiness, raw UTF-16, archive/stream/inactive-history boundaries, and native index-backfill proofs.
 - `record_identity_tests` in the manager module — locked v1 collision delta versus frozen discrepancy.
+- `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — explicit DB open and reciprocal persisted cwd against the approved delta.
 
 ## Known gaps (current cycle)
 

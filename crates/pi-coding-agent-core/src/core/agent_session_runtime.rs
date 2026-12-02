@@ -27,7 +27,7 @@ use crate::core::sdk::CreateAgentSessionResult;
 use crate::core::session_control_db::assert_main_session_runtime_available;
 use crate::core::session_cwd::{assert_session_cwd_exists, find_nearest_existing_cwd};
 pub use crate::core::session_errors::SessionImportFileNotFoundError;
-use crate::core::session_manager::{SessionManager, SharedSessionManager};
+use crate::core::session_manager::{SessionManager, SetMetadataControlDbPathOptions, SharedSessionManager};
 use crate::utils::paths::{
     PathInputOptions, node_basename, node_extname, node_join, node_resolve, process_cwd, resolve_path,
 };
@@ -640,10 +640,21 @@ impl AgentSessionRuntime {
         let restored_path =
             crate::core::session_archive_storage::restore_archived_session(&control_db_path, session_path)
                 .map_err(CallbackError::from)?;
-        let mut session_manager =
-            SessionManager::open(&restored_path, None, options.cwd_override.as_ref()).map_err(CallbackError::from)?;
+        let mut session_manager = SessionManager::open_with_control_db(
+            &restored_path,
+            None,
+            options.cwd_override.as_ref(),
+            Some(&control_db_path),
+        )
+        .map_err(CallbackError::from)?;
         session_manager
-            .set_metadata_control_db_path(Some(&control_db_path), Default::default())
+            .set_metadata_control_db_path(
+                Some(&control_db_path),
+                SetMetadataControlDbPathOptions {
+                    cwd_override: options.cwd_override.clone(),
+                    ..Default::default()
+                },
+            )
             .map_err(CallbackError::from)?;
         assert_session_cwd_exists(&session_manager, &self.cwd())?;
         assert_main_session_runtime_available(&control_db_path, session_manager.get_session_id())
@@ -859,12 +870,17 @@ impl AgentSessionRuntime {
         }
 
         let session_manager = if is_persisted && let Some(file) = current_session_file.as_ref() {
-            let (dir, cwd) = {
+            let (dir, cwd, control_db_path) = {
                 let session = self.session();
                 let manager = session.session_manager();
-                (manager.get_session_dir().to_owned(), manager.get_cwd().to_owned())
+                (
+                    manager.get_session_dir().to_owned(),
+                    manager.get_cwd().to_owned(),
+                    manager.get_metadata_control_db_path().cloned(),
+                )
             };
-            SessionManager::open(file, Some(&dir), Some(&cwd)).map_err(CallbackError::from)?
+            SessionManager::open_with_control_db(file, Some(&dir), Some(&cwd), control_db_path.as_ref())
+                .map_err(CallbackError::from)?
         } else {
             self.session().session_manager().clone()
         };
@@ -1121,8 +1137,14 @@ impl AgentSessionRuntime {
                 selected_text,
             });
         };
-        let mut session_manager =
-            SessionManager::open(&current_session_file, Some(&session_dir), Some(&cwd)).map_err(CallbackError::from)?;
+        let control_db_path = self.session().session_manager().get_metadata_control_db_path().cloned();
+        let mut session_manager = SessionManager::open_with_control_db(
+            &current_session_file,
+            Some(&session_dir),
+            Some(&cwd),
+            control_db_path.as_ref(),
+        )
+        .map_err(CallbackError::from)?;
         let forked_session_path = session_manager
             .create_branched_session(&target_leaf_id)
             .map_err(CallbackError::from)?;
@@ -1175,8 +1197,14 @@ impl AgentSessionRuntime {
         )
         .map_err(CallbackError::from)?;
         self.copy_imported_session(&resolved, &destination_path, &resolved_destination)?;
-        let session_manager =
-            SessionManager::open(&destination_path, Some(&session_dir), cwd_override).map_err(CallbackError::from)?;
+        let control_db_path = self.session().session_manager().get_metadata_control_db_path().cloned();
+        let session_manager = SessionManager::open_with_control_db(
+            &destination_path,
+            Some(&session_dir),
+            cwd_override,
+            control_db_path.as_ref(),
+        )
+        .map_err(CallbackError::from)?;
         if let Err(error) = assert_session_cwd_exists(&session_manager, &self.cwd()) {
             remove_failed_import_copy(&resolved, &destination_path, &resolved_destination)?;
             return Err(error);

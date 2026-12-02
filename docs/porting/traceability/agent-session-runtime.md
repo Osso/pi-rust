@@ -2,6 +2,22 @@
 
 Rust: `crates/pi-coding-agent-core/src/core/agent_session_runtime.rs`.
 
+## Approved post-pin delta ebf931b92 (2026-12-01)
+
+VERIFIED: the [exact delta lock](../delta-lock.json) selects `ebf931b92c83729b08212c7bebbbff271c5b7a9d`, not a new common pin. The [delta proof](../deltas/reopen-session-cwd.json) records prerequisites and exclusions. `74e6bea00` supplies metadata-aware `SessionManager.open`; Rust ports its constructor/restore ordering, not the reverse-scan optimization, `openReadOnly`/`continueRecent`, or later startup picker reuse. `e00158e30` only refactors the relevant load path.
+
+| Changed source path | Native mapping and observed behavior | Proof |
+|---|---|---|
+| `switchSessionUnlocked`: restore archive, `open(...,controlDbPath)`, setter with `cwdOverride` | `switch_session_unlocked`: explicit selected cwd wins over the stale indexed cwd, persisted in the same DB before cwd/availability checks; original header stays unchanged. | Native RED→GREEN archived resume; exact pin `MissingSessionCwdError` vs approved success. |
+| `restartUnlocked`: persisted reopen | `restart_unlocked`: old manager's DB and cwd survive the reopen before pending-call resolution and factory. In-memory/process-only restart unchanged. | Native restart/fork factory RED→GREEN; pin loses DB, approved retains it; [detached-job result](self-restart.md). |
+| `forkUnlocked`: persisted `targetLeafId` reopen | `fork_persisted`: same explicit DB at factory, live cwd in the new branch; root fork and in-memory fork unchanged. | Native restart/fork factory RED→GREEN; exact factory snapshot from both source revisions. |
+| `importFromJsonlUnlocked`: open destination with DB | `import_from_jsonl_unlocked`: in-place import with a missing header cwd but an existing indexed cwd succeeds; copied-import metadata cleanup unchanged. | Native import RED→GREEN; exact pin error vs approved success. |
+| `reopenSessionWithCwd` | [Session cwd](session-cwd.md), same explicit DB and selected cwd. | Native persisted conflict test and exact approved fixture. |
+
+VERIFIED: `runtime_reopen_cwd::exact_delta_reopens_persisted_cwd_and_control_db_bidirectionally` runs the actual pin and the immutable later source. It compares concrete manager/factory/runtime/row cwd and DB paths, exact failure records, and original header cwd. Rust opens the approved source-written JSONL/SQLite state, updates the cwd, and the same approved source reads it back for all five paths. The source fixture replaces only the outer factory/shutdown/UI shell; all session reopening/metadata/storage and lifecycle transitions are the actual source modules. The native tests drive the real runtime factory and session replacements. Pre-port RED: 3 of 4 failed; all four native tests and both exact-delta tests pass. The common-pin `self_restart` discrepancy is superseded only for the specified reopened restart path.
+
+Proof commands (Node 26.11.1, mandatory Cargo runner): `cargo test -p pi-coding-agent --test agent_session_runtime runtime_reopen_cwd::` (5/5) and filter `restart_resolves_pending_calls_like_the_actual_frozen_session_manager` (1/1). The isolated task worktree records native RED and GREEN, live fixture and restart output in `target/reopen-proof/{red,final-reopen,delta-restart}.log`.
+
 ## Pinned reload guard (2026-11-23)
 
 Frozen commit `8ef833020` rejects direct runtime reload while a response or compaction runs; RPC and print-mode reload bypass the interactive `/reload` checks. Rust checks `AgentSession::is_streaming()` and `is_compacting()` inside the serialized `reload_unlocked` transition and returns the exact source messages. `reload_rejects_while_a_response_is_streaming` and `reload_rejects_while_compaction_is_running` reproduce RED before the guard, then pass 2/2 in `/tmp/pi-rust-repin2/session-runtime2/reload-guard-green-final.log`; both tests keep the active operation running until it completes.
@@ -145,7 +161,7 @@ Frozen createAgentSessionRuntime :699 starts [idle archival](idle-session-archiv
 - Frozen runtime:438 detaches all registered tools before either restart path. Source registry+AgentSession wrapper+runtime prototype and actual native runtime match insertion order with failed/successful detach handles (`restart-detach-all-{red,runtime-green,registry-green}.log`, implementationd6f01524).
 - Frozen runtime:426-433 persists active model and thinking before beforeProcessRestart. Genuine `runtime-persist-red.log`: source hook observes faux/faux-1/off; native observed null/null/null. Native helper now saves both before persistForRecovery; GREEN at a99021d3 (`runtime-persist-green.log`).
 - Frozen runtime:509-517 sets metadataControlDbPath on a new SessionManager before factory. Genuine `runtime-new-db-red-2.log`: source factory inherits DB, native lacked it. Native now copies the outgoing DB before optional parent setup and factory; GREEN at a99021d3 (`runtime-new-db-green.log`). Initial source fixture omitted services.cwd and was corrected before RED classification.
-- [Self-restart module](self-restart.md) records notice/Args/resolver proofs and frozen lost-DB-on-persisted-restart discrepancy. No DB transfer added to restart; new-session transfer is a separate explicit frozen branch.
+- [Self-restart module](self-restart.md) records notice/Args/resolver proofs and the historical frozen lost-DB-on-persisted-restart discrepancy. The latter is superseded by the [approved post-pin delta](#approved-post-pin-delta-ebf931b92-2026-12-01); new-session transfer remains its separate common-pin branch.
 
 - Frozen switchSession:313-325 reads truthy outgoing manager metadata DB, restores archive before open, binds DB on the new manager, then validates cwd/availability before teardown/factory. Actual source switch prototype vs native runtime REDs: archived open prevented the native factory (`runtime-switch-archive-red.log`); missing-manager-DB returned the wrong archive-open error (`runtime-switch-missing-db-red.log`). Native now preserves exact ordering and manager authority rather than session.config DB. Source/native assert restored plain/archive presence and DB binding at factory boundary; GREEN at b5fe75de (`runtime-switch-{archive,missing-db}-green.log`).
 

@@ -101,6 +101,8 @@ use crate::shared_executable_script as executable_script;
 mod runtime_callback_failures;
 #[path = "support/runtime_initial_event.rs"]
 mod runtime_initial_event;
+#[path = "support/runtime_reopen_cwd.rs"]
+mod runtime_reopen_cwd;
 #[path = "support/runtime_restart.rs"]
 mod runtime_restart;
 
