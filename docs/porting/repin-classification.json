@@ -8,61 +8,13 @@
   [
     "M",
     [
-      "packages/ai/src/utils/overflow.ts"
+      "packages/ai/src/api/google-shared.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/ai/test/overflow.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-selector-rename.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/7209-model-selector-filter-resets-selection.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/tree-selector.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/CHANGELOG.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/components/input.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/components/markdown.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/input.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/tui/test/markdown-quoted-list.test.ts"
+      "packages/ai/test/google-shared-gemini3-unsigned-tool-call.test.ts"
     ]
   ]
 ]

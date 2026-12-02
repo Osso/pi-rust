@@ -1,6 +1,6 @@
 # Historical common-pin re-pin proof inventory: `ca9ba92c4`
 
-This record covers the previous pin only. Its classification and final coverage matrix are preserved at Rust `c363d10fa` under `docs/porting/repin-classification.json` and `docs/porting/coverage.md`. See the [active re-pin proof inventory](repin-7c6278248-proof.md) for the successor.
+This record covers the previous pin only. Its classification and final coverage matrix are preserved at Rust `c363d10fa` under `docs/porting/repin-classification.json` and `docs/porting/coverage.md`. See the [7c6278248 proof inventory](repin-7c6278248-proof.md) for its immediate successor.
 
 VERIFIED (Git): `0da55c1d3a5d58f978f4f185bf70775ba9f84a61` is an ancestor of `ca9ba92c48d03076d76e603d41c170fc814e9c91` by 23 commits. The new checkout has tree `b273d5687746d256c483f3f84f884b8abb8c942d`. All 2,357 tracked blobs and modes match: 2,355 raw, plus the Git `eol=crlf` conversion for `pi-test.bat` and `pi-test.ps1`. The historical checkout also matches all 2,346 tracked blobs and modes. Both worktrees are clean; neither was edited by this slice.
 

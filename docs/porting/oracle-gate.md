@@ -2,7 +2,7 @@
 
 ## Active reference (2026-12-02)
 
-[Source lock](source-lock.json): `7c6278248f5a997c54d8743adc965a7bd2f542af`, tree `c2510e63bdad2d8f723615bb233ba80ca05e8cdd`, read-only `/home/osso/.worktrees/pi-rust-source-7c6278248`. Common runtime and type fixtures use this unmodified source and its own root and package-local dependency directories. The catalog is tracked at `packages/ai/src/models.generated.ts`; no supplement or network refresh is part of preflight. The [active re-pin proof inventory](repin-7c6278248-proof.md) distinguishes historical proof from current work.
+[Source lock](source-lock.json): `11413358f6163979877c5a3484796c2823553c84`, tree `009fe94f803a8599de110336d6d43c23f7d8e5a7`, read-only `/home/osso/.worktrees/pi-rust-source-11413358f`. Common runtime and type fixtures use this unmodified source and its own root and package-local dependency directories. The catalog is tracked at `packages/ai/src/models.generated.ts`; no supplement or network refresh is part of preflight. The [active re-pin proof inventory](repin-11413358f-proof.md) distinguishes historical proof from current work.
 
 VERIFIED (pinned commit `0da55c1d3a5d58f978f4f185bf70775ba9f84a61`, `/home/osso/.worktrees/pi-rust-source-0da55c1d3/packages/coding-agent/src/core/tools/edit-diff.ts:63,306-310`): `AppliedEditsResult` has required `affectedLineGroups: AffectedLineGroup[]`, whose elements have `startLine: number`, `endLine: number` and `editedContent: string`; `/home/osso/.worktrees/pi-rust-repin2-oracle-gate/oracle/edit-record-typecheck.mjs` asserts this exact shape.
 
@@ -43,7 +43,7 @@ Cargo runs outside the runtime namespace; compiled tests enter the mandatory run
 
 ## Active re-pin proof boundary
 
-The [active proof inventory](repin-7c6278248-proof.md) records focused infrastructure test results; no acceptance, broad discovery, Clippy or readability claim follows from those tests. Main owns the integrated gate. [Coverage](coverage.md) retains pending proof labels for the three source deltas. The previous [ca9ba92c4 gate](repin-ca9ba92c4-proof.md#final-integration-gate) and [Phase 0 infrastructure](repin-infra.md) are historical records.
+The [active proof inventory](repin-11413358f-proof.md) tracks focused infrastructure verification; the changed Google shared row remains pending in [coverage](coverage.md). Main owns the integrated gate. The [7c6278248 module closure](repin-7c6278248-proof.md#integrated-module-closure-2026-12-02), [ca9ba92c4 gate](repin-ca9ba92c4-proof.md#final-integration-gate), and [Phase 0 infrastructure](repin-infra.md) are historical records.
 
 
 ## Locked delta and historical references
