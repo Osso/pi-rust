@@ -32,7 +32,7 @@ type FixtureRequest = {
 	valueUnits?: number[];
 };
 
-async function main() {
+async function loadRegisteredProvider(factory: unknown) {
 	const load = (p: string) =>
 		import(pathToFileURL(resolve(root, "packages/coding-agent/src", p)).href);
 	const [
@@ -42,6 +42,18 @@ async function main() {
 		load("core/extensions/loader.ts"),
 		load("core/event-bus.ts"),
 	]);
+	const runtime = createExtensionRuntime();
+	await loadExtensionFromFactory(
+		factory,
+		"/fixture",
+		createEventBus(),
+		runtime,
+		"<example:gitlab>",
+	);
+	return runtime.pendingProviderRegistrations[0].config;
+}
+
+async function main() {
 	for await (const line of createInterface({ input: process.stdin })) {
 		const r = JSON.parse(line) as FixtureRequest;
 		const calls: unknown[] = [],
@@ -90,6 +102,13 @@ async function main() {
 				})();
 			},
 		});
+		const observedStream =
+			r.kind === "uncaught"
+				? { push: console.log, end: () => console.log("end") }
+				: {
+						push: (event: unknown) => current.push(event),
+						end: () => finish(),
+					};
 		const sandbox = {
 			exports: {} as Record<string, unknown>,
 			Error,
@@ -139,24 +158,23 @@ async function main() {
 					return {
 						anthropicMessagesApi: () => backend("anthropic"),
 						openAIResponsesApi: () => backend("openai"),
-						createAssistantMessageEventStream: () => ({
-							push: (event: unknown) => current.push(event),
-							end: () => finish(),
-						}),
+						createAssistantMessageEventStream: () => observedStream,
 					};
 				throw Error(`Unexpected import ${name}`);
 			},
 		};
 		vm.runInNewContext(js, sandbox, { filename: file });
-		const runtime = createExtensionRuntime();
-		await loadExtensionFromFactory(
-			sandbox.exports.default,
-			"/fixture",
-			createEventBus(),
-			runtime,
-			"<example:gitlab>",
-		);
-		const config = runtime.pendingProviderRegistrations[0].config;
+		if (r.kind === "uncaught") {
+			// Exercise the exported stream, not the extension loader, inside the death-test deadline.
+			const { streamGitLabDuo, MODELS } = sandbox.exports;
+			if (typeof streamGitLabDuo !== "function" || !Array.isArray(MODELS)) {
+				throw new Error("Missing GitLab stream or models export");
+			}
+			streamGitLabDuo(MODELS[0], { messages: [] }, { apiKey: "FAKE-gitlab" });
+			console.error("GitLab stream returned");
+			continue;
+		}
+		const config = await loadRegisteredProvider(sandbox.exports.default);
 		if (r.kind === "metadata") {
 			console.log(
 				JSON.stringify({

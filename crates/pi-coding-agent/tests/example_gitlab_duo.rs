@@ -444,18 +444,18 @@ fn catch_conversion_rejection_is_process_uncaught_like_frozen() {
         .stdin
         .take()
         .unwrap()
-        .write_all(
-            b"{\"kind\":\"streams\",\"indices\":[0],\"backendThrow\":\"conversion\",\"valueUnits\":[66,55296]}\n",
-        )
+        .write_all(b"{\"kind\":\"uncaught\",\"backendThrow\":\"conversion\",\"valueUnits\":[66,55296]}\n")
         .unwrap();
     let source = wait_fixture_output(source);
     assert_eq!(source.status.code(), Some(1), "{source:?}");
     assert!(source.stdout.is_empty(), "no error event/completion may be invented");
+    let stderr = std::str::from_utf8(&source.stderr).expect("Node stderr UTF8");
+    let (_, after_return) = stderr
+        .split_once("GitLab stream returned\n")
+        .expect("stream must return before rejection");
     assert!(
-        std::str::from_utf8(&source.stderr)
-            .expect("Node stderr UTF8")
-            .contains("TypeError: Cannot convert object to primitive value"),
-        "{source:?}"
+        after_return.contains("TypeError: Cannot convert object to primitive value"),
+        "{stderr}"
     );
     let native = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "gitlab_conversion_child", "--ignored", "--nocapture"])
