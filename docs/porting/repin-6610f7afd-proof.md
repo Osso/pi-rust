@@ -8,9 +8,15 @@ VERIFIED (source diff, resolved paths and package manifests): no manifest, lockf
 
 ## Changed row
 
-VERIFIED (Git diff): `coding-agent/src/core/prompt-templates.ts` checks the basename before reading the file. If it contains an ASCII space, the loader returns no template and emits a warning with the file path and message `Prompt template filenames must not contain spaces.` The Rust row is **todo**. The other three paths in the [classification](repin-classification.json) are two documents and one upstream test file.
+VERIFIED (Git diff): `coding-agent/src/core/prompt-templates.ts` checks the basename before reading the file. If it contains an ASCII space, the loader returns no template and emits a warning with the file path and message `Prompt template filenames must not contain spaces.` The Rust row is **done** at `ca0f11799`. The other three paths in the [classification](repin-classification.json) are two documents and one upstream test file.
 
-VERIFIED (`scripts/source-inventory.py`): 905 rows, 210,656 lines; 875 done, 29 gap, 0 partial, 1 todo. The [orchestrator closure](repin-440651182-proof.md#implementation-closure) carries forward unchanged from the base matrix at `c6b28edb1`.
+VERIFIED (`scripts/source-inventory.py`): 905 rows, 210,656 lines; 876 done, 29 gap, 0 partial, 0 todo. The [orchestrator closure](repin-440651182-proof.md#implementation-closure) carries forward unchanged from the base matrix at `c6b28edb1`.
+
+## Implementation closure
+
+VERIFIED (commit `ca0f11799`, native test assertions and [module trace](traceability/prompt-templates.md#re-pin-6610f7afd)): `discovers_templates_with_filename_warnings_in_input_order` covers directory discovery and reverse explicit-file order, exact warning type/message/path, spaced parent directories, `.md`, hyphen, tab and NBSP basenames, ignored `.txt`, and filename-warning precedence over invalid YAML. `expands_programmatic_template_without_checking_its_filename` covers expansion of a supplied alias with a spaced filename.
+
+VERIFIED (committed differential fixture and module trace): the same discovery and expansion cases were compared with the pinned TS adapter; `differential_prompt_templates::prompt_templates_match_the_pinned_typescript_source` adds `two words.md` under `explicit prompts` and compares the full load result for directory and explicit file discovery. No new gap was introduced; the existing YAML gaps remain. This is module-level evidence only; no new test execution is claimed by this documentation checkpoint.
 
 ## Verification boundary
 
