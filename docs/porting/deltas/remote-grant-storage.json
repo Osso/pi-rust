@@ -1,0 +1,22 @@
+{
+  "delta": "77cc3aa7991052cf2c65bff8a839d1aff8e12991",
+  "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+  "parent": "458ccee28dc608d916d7de0ee8c5c05b62fbaac7",
+  "reference": "../delta-lock.json",
+  "module": "packages/coding-agent/src/cli/server-remote-grants.ts",
+  "ported": [
+    "Final held map and one-file-per-issued-digest persistence, private writes and rename, held reads and copy.",
+    "Metadata-only listing, token/hash membership, single-issuance rollback, and revocation of all issuances for an exact host/session pair."
+  ],
+  "excluded": [
+    "Server/CLI/admin commands, hub/network delivery, remote execution and refusal changes, child dispatch and lifecycle wiring.",
+    "Earlier aggregate issued file format and any migration or fallback."
+  ],
+  "proof": {
+    "oracle": "oracle/remote-grant-storage-oracle.mts selects exactly the locked final module; tokens shared between writers stay in private held files.",
+    "target": "pi-coding-agent --lib",
+    "filter": "cli::server_remote_grants::tests::",
+    "red": "Five behavior tests failed with the no-op storage scaffold; the legacy and scratch exclusion already passed.",
+    "green": "All six storage tests pass under the mandatory runner with private fixtures."
+  }
+}

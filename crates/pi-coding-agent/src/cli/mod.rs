@@ -30,6 +30,7 @@ pub mod server_move_target;
 pub mod server_question_handlers;
 pub mod server_question_utils;
 pub mod server_relay;
+pub mod server_remote_grants;
 pub mod server_restore;
 pub mod server_session_admin;
 pub mod server_session_agents;
