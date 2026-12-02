@@ -93,4 +93,6 @@ The historical F1 byte-offset discrepancy is closed by the `JsString` cursor mig
 | Tree label append, rename append and model filter append/select | `interactive_components_c::{tree_selector_appends_to_prefilled_label_and_submits,session_selector_rename_appends_to_prefilled_name_and_submits}`, `differential_model_selector::model_selector_appends_to_prefilled_query_and_selects_match` |
 | Submit/escape handlers, including configured submit after rename | `differential_input`, `session_selector_mutations::configured_input_submit_key_selects_and_saves_renames_in_selectors` |
 
-The selectors already delegate to the same single-line `Input`; no consumer algorithm needs to change.
+The selectors already delegate to the same single-line `Input`; no consumer algorithm needs to change. The question panel and RPC UI example likewise load prefilled `Input` values; other built-in callers clear the value.
+
+VERIFIED against the common `7c6278248` reference after infrastructure commit `35b3c37a9`: `suite_core` filtered by `input` passes 65 tests (including 126 raw UTF-16 scenarios); standalone `differential_input` passes all 14 histories. The three native prefill selector regressions pass, as do the existing model/session/tree selector differentials and session mutation/submit-key tests (17 more tests; four child-only probes run through their wrappers). Targeted Clippy with `-D warnings`, formatting, and the 903-row source inventory pass. Implementation: `28959d45d`.

@@ -23,8 +23,8 @@ Tests: `crates/pi-tui/tests/differential_autocomplete.rs`, `editor_history.rs`, 
 
 ## `7c6278248` input re-pin requirements
 
-- [ ] Loading a value with `Input.setValue` places the cursor after the complete UTF-16 value, regardless of its previous position. Typing and backspace edit the end by default; undo cannot go back past the prefill. Explicit cursor movement and submit/cancel callbacks retain their behavior.
-- [ ] Prefilled tree labels, session names and model queries append typed text. Confirm saves the updated label/name or selects the filtered model. See [input traceability](../porting/traceability/input.md).
+- [x] Loading a value with `Input.setValue` places the cursor after the complete UTF-16 value, regardless of its previous position. Typing and backspace edit the end by default; undo cannot go back past the prefill. Explicit cursor movement and submit/cancel callbacks retain their behavior.
+- [x] Prefilled tree labels, session names and model queries append typed text. Confirm saves the updated label/name or selects the filtered model. See [input traceability](../porting/traceability/input.md).
 
 ## Approved Rio terminal delta `d3e64b6bf`
 
