@@ -1258,6 +1258,81 @@ fn renders_list_content_inside_blockquotes() {
     assert!(quoted.iter().any(|line| line.contains("- nested bullet")), "{quoted:?}");
 }
 
+struct QuotedListTheme;
+
+impl MarkdownTheme for QuotedListTheme {
+    fn heading(&self, text: &JsString) -> JsString {
+        ChalkTheme.heading(text)
+    }
+    fn link(&self, text: &JsString) -> JsString {
+        ChalkTheme.link(text)
+    }
+    fn link_url(&self, text: &JsString) -> JsString {
+        ChalkTheme.link_url(text)
+    }
+    fn code(&self, text: &JsString) -> JsString {
+        ChalkTheme.code(text)
+    }
+    fn code_block(&self, text: &JsString) -> JsString {
+        ChalkTheme.code_block(text)
+    }
+    fn code_block_border(&self, text: &JsString) -> JsString {
+        ChalkTheme.code_block_border(text)
+    }
+    fn quote(&self, text: &JsString) -> JsString {
+        JsString::from("\x1b[38;5;42m") + text + "\x1b[39m"
+    }
+    fn quote_border(&self, text: &JsString) -> JsString {
+        ChalkTheme.quote_border(text)
+    }
+    fn hr(&self, text: &JsString) -> JsString {
+        ChalkTheme.hr(text)
+    }
+    fn list_bullet(&self, text: &JsString) -> JsString {
+        JsString::from("\x1b[38;5;33m") + text + "\x1b[39m"
+    }
+    fn bold(&self, text: &JsString) -> JsString {
+        ChalkTheme.bold(text)
+    }
+    fn italic(&self, text: &JsString) -> JsString {
+        ChalkTheme.italic(text)
+    }
+    fn strikethrough(&self, text: &JsString) -> JsString {
+        ChalkTheme.strikethrough(text)
+    }
+    fn underline(&self, text: &JsString) -> JsString {
+        ChalkTheme.underline(text)
+    }
+}
+
+#[test]
+fn keeps_marker_and_text_colors_distinct_in_quoted_lists() {
+    let _guard = lock();
+    let mut md = Markdown::new(
+        "> - alpha beta gamma delta epsilon\n> 1. one two",
+        0,
+        0,
+        Box::new(QuotedListTheme),
+        None,
+        MarkdownOptions::default(),
+    );
+    // Exact lines from the pinned TS renderer: marker color 33, quote text color 42.
+    assert_eq!(
+        render(&mut md, 22),
+        vec![
+            concat!(
+                "\x1b[2m│ \x1b[22m\x1b[38;5;42m\x1b[3m",
+                "\x1b[38;5;33m- \x1b[39m\x1b[38;5;42m\x1b[3malpha beta gamma\x1b[23m\x1b[39m  "
+            ),
+            "\x1b[2m│ \x1b[22m\x1b[38;5;42m\x1b[3m  delta epsilon\x1b[23m\x1b[39m     ",
+            concat!(
+                "\x1b[2m│ \x1b[22m\x1b[38;5;42m\x1b[3m",
+                "\x1b[38;5;33m1. \x1b[39m\x1b[38;5;42m\x1b[3mone two\x1b[23m\x1b[39m          "
+            ),
+        ]
+    );
+}
+
 #[test]
 fn wraps_long_blockquote_lines_and_adds_border_to_each() {
     let _guard = lock();

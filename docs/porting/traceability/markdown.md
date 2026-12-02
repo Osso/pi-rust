@@ -59,3 +59,9 @@ HTML rendering now removes every `<!-- ... -->` comment while keeping visible te
 |---|---|---|
 | A loose task item keeps its checkbox and label on the same line | Block `text` creates the inline token array; `resolve_inline` appends the label tokens after the checkbox | `loose-task-list` compares the exact three rendered lines for two tasks separated by a blank line |
 | A reference uses the destination unescaped at its definition | `def` unescapes the definition; `output_link` uses it unchanged, and `link` unescapes inline destinations before calling `output_link` | `reference-link-backslash` compares exact OSC 8 output, including the backslash before the dot |
+
+## Re-pin 7c6278248: quoted-list colors (`accfe2884`)
+
+`packages/tui/src/components/markdown.ts:623` restores the enclosing inline style prefix after the independently styled list marker. Rust `render_list` does the same when a style context is present. Continuation indentation and list prefixes outside that context are unchanged.
+
+`markdown::keeps_marker_and_text_colors_distinct_in_quoted_lists` asserts all three rendered ANSI lines captured from TS at `7c6278248f5a997c54d8743adc965a7bd2f542af`: palette color 33 for unordered and ordered markers and palette color 42 for their text, including the wrapped continuation. The pinned `markdown-quoted-list.test.ts` passes in xterm. RED: both first-line labels lacked the quote style after the marker reset. GREEN: the native Markdown target passes 94/94.
