@@ -29,4 +29,14 @@ VERIFIED (inventory at regeneration): 903 rows, 210,629 lines; 873 done, 29 gap,
 
 ## Infrastructure verification
 
-Targeted preflights are pending at the infrastructure commit; record results separately. No integrated gate or production closure is claimed.
+VERIFIED (2026-12-02, infrastructure commit `a0403ebb9`; protected commands via `scripts/test-sandbox.py` unless indicated):
+
+| Scope | Result |
+|---|---|
+| `source-inventory.py --write` (unguarded), protected inventory validation | Pass; 902 unchanged rows and the removed appendix match the previous matrix exactly. Only `server-command.ts` resets to todo. |
+| `typecheck-reference.mjs check`, `session-name-reference.mjs` | Both resolve the new prepared source checkout. |
+| All five `oracle/*.test.mjs` files | 25/25 pass, including strict public-index compilation, negative diagnostics, source import resolution and RPC lifecycle. |
+| `test_source_inventory.py`, `test_test_sandbox.py` | 3/3 and 16/16 pass. |
+| `cargo fmt --check` (unguarded), `git diff --check` | Pass before infrastructure commit. |
+
+The prepared source remained clean after the preflights. No integrated gate, frozen server-process regression run or production closure is claimed.
