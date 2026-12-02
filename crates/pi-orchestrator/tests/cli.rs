@@ -322,7 +322,6 @@ mod rpc_stream_socket {
         time::timeout,
     };
 
-    const REFERENCE_COMMIT: &str = "ca9ba92c48d03076d76e603d41c170fc814e9c91";
     const OPEN_REQUEST: &[u8] = b"{\"type\":\"rpc_stream\",\"instanceId\":\"i\"}\n";
     const STDOUT_PREFIX: &str =
         "\u{feff}{\"type\":\"rpc_ready\",\"ok\":true,\"instance\":{\"id\":\"i\",\"label\":\"caf";
@@ -375,7 +374,7 @@ mod rpc_stream_socket {
             };
             let listener = UnixListener::bind(encode_node_utf8(&config.socket_path())).unwrap();
             let reference = run_reference(&listener, &config, &end).await;
-            assert_eq!(reference, expected, "TypeScript at {REFERENCE_COMMIT}");
+            assert_eq!(reference, expected, "common-pin TypeScript CLI");
             assert_eq!(run_native(&listener, &config, &end).await, reference, "Rust CLI");
         })
         .await
@@ -384,14 +383,8 @@ mod rpc_stream_socket {
 
     fn reference_checkout() -> PathBuf {
         let lock: serde_json::Value =
-            serde_json::from_str(include_str!("../../../docs/porting/delta-lock.json")).unwrap();
-        let entry = lock["deltas"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["commit"] == REFERENCE_COMMIT)
-            .expect("rpc-stream reference must be locked");
-        entry["checkout"].as_str().unwrap().into()
+            serde_json::from_str(include_str!("../../../docs/porting/source-lock.json")).unwrap();
+        lock["worktree"].as_str().unwrap().into()
     }
 
     async fn run_reference(listener: &UnixListener, config: &Config, end: &SocketEnd) -> CliOutput {

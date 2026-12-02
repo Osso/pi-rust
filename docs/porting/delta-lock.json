@@ -191,16 +191,6 @@
         "packages/coding-agent/src/core/session-reverse-scan.ts": "25689b17dd06d38430cac08f2f41bf3df03e011bbb23155cc64f0acf28a6e1df",
         "packages/tui/src/terminal-image.ts": "76054dc7753b6271cf03a0058691e19b9a257c8700f27adccb02805e9d48f382"
       }
-    },
-    {
-      "approved": "2026-12-02",
-      "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
-      "commit": "ca9ba92c48d03076d76e603d41c170fc814e9c91",
-      "checkout": "/home/osso/.worktrees/pi-rust-source-ca9ba92c4",
-      "modules": {
-        "packages/orchestrator/src/cli.ts": "fb6dac4ceaa6974376b3be3ecf32beaf841c548113965eafa58452dc0bbf2345",
-        "packages/orchestrator/test/rpc-stream-cli.test.ts": "c59e28f29f20f962eb4fc97837630387bf4bee1b7d777b59814d77d97229e8ed"
-      }
     }
   ]
 }
