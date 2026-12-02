@@ -9104,6 +9104,35 @@ async fn fixture_with_restriction_requester(requester: SupervisorDecisionRequest
     fixture
 }
 
+async fn persisted_restriction_fixture(
+    started: Arc<tokio::sync::Notify>,
+    released: Arc<tokio::sync::Notify>,
+) -> Fixture {
+    let fixture = fixture_with_multi_agent(
+        serde_json::from_value(json!({"retry":{"enabled":true,"maxRetries":3,"baseDelayMs":1}})).unwrap(),
+        vec![Arc::new(EchoTool)],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            persist_session: true,
+            faux_api: Some("openai-codex-responses".to_owned()),
+            supervisor_decision_requester: Some(Arc::new(move |_| {
+                let started = started.clone();
+                let released = released.clone();
+                Box::pin(async move {
+                    started.notify_one();
+                    released.notified().await;
+                    Ok(restriction_advisory_reply())
+                })
+            })),
+            ..Default::default()
+        },
+    )
+    .await;
+    fixture.session.set_active_tools_by_name(&["echo".to_owned()]).unwrap();
+    fixture
+}
+
 #[tokio::test]
 async fn summary_model_delta_restriction_baseline_is_taken_after_first_answer() {
     use pi_ai::providers::faux::{FauxResponseStep, faux_tool_call};
@@ -9112,30 +9141,7 @@ async fn summary_model_delta_restriction_baseline_is_taken_after_first_answer() 
     for tool_first in [true, false] {
         let advisory_started = Arc::new(tokio::sync::Notify::new());
         let advisory_release = Arc::new(tokio::sync::Notify::new());
-        let started = advisory_started.clone();
-        let released = advisory_release.clone();
-        let fixture = fixture_with_multi_agent(
-            serde_json::from_value(json!({"retry":{"enabled":true,"maxRetries":3,"baseDelayMs":1}})).unwrap(),
-            vec![Arc::new(EchoTool)],
-            Some(vec!["echo".to_owned()]),
-            None,
-            FixtureOverrides {
-                persist_session: true,
-                faux_api: Some("openai-codex-responses".to_owned()),
-                supervisor_decision_requester: Some(Arc::new(move |_| {
-                    let started = started.clone();
-                    let released = released.clone();
-                    Box::pin(async move {
-                        started.notify_one();
-                        released.notified().await;
-                        Ok(restriction_advisory_reply())
-                    })
-                })),
-                ..Default::default()
-            },
-        )
-        .await;
-        fixture.session.set_active_tools_by_name(&["echo".to_owned()]).unwrap();
+        let fixture = persisted_restriction_fixture(advisory_started.clone(), advisory_release.clone()).await;
         let read_settings = || {
             fixture
                 .session
