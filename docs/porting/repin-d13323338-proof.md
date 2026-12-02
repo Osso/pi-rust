@@ -39,4 +39,10 @@ VERIFIED (2026-12-02, infrastructure commit `a0403ebb9`; protected commands via 
 | `test_source_inventory.py`, `test_test_sandbox.py` | 3/3 and 16/16 pass. |
 | `cargo fmt --check` (unguarded), `git diff --check` | Pass before infrastructure commit. |
 
-The prepared source remained clean after the preflights. No integrated gate, frozen server-process regression run or production closure is claimed.
+The prepared source remained clean after these infrastructure preflights. No integrated gate or frozen server-process regression run is claimed for that checkpoint.
+
+## Integrated changed-module closure
+
+VERIFIED (Git and test definitions, 2026-12-02): Rust `58f3eb9f4`, integrated in `51b20f0d7`, assigns a nonempty requested session ID in `reserve_starting_worker` before insertion, leaving the actual worker ID check in `verify_worker_start` unchanged. The real-daemon regression `daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session` blocks model loading through a FIFO at restart, checks ownership and attachment before releasing the worker, then verifies continuation and runtime identity. `daemon_restore_rejects_a_worker_reporting_a_different_session_id` verifies the mismatch warning, forgotten ownership and absence of a server-owned row. The [server restore trace](traceability/server-restore.md) records the RED ownership mismatch and passing native restart proof; this closure uses that integrated proof and does not rerun it. The changed assertion is now covered at the real process boundary. Unchanged branches retain their earlier module proof.
+
+Coverage at closure: 903 rows, 210,629 lines; 874 done, 29 gap, 0 partial, 0 todo. No new broad gate is claimed.

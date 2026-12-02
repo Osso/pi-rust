@@ -2,43 +2,37 @@
   [
     "M",
     [
-      "packages/coding-agent/CHANGELOG.md"
+      "packages/coding-agent/docs/keybindings.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/docs/server.md"
+      "packages/coding-agent/docs/skills.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/install-lock/package-lock.json"
+      "packages/tui/CHANGELOG.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/npm-shrinkwrap.json"
+      "packages/tui/src/components/editor.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/package.json"
+      "packages/tui/src/keybindings.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/cli/server-command.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/server-process.test.ts"
+      "packages/tui/test/shifted-delete.test.ts"
     ]
   ]
 ]
