@@ -63,3 +63,7 @@ The pinned TypeScript source replaces its inline `HOME || USERPROFILE` prefix ch
 Delta audit 2026-11-29: /tree search decodes Kitty/modifyOtherKeys printable keys via `decode_typed_text` (4f0f349c7); `update_node_label` reapplies the filter (4910fc9ce). Proof: `tree_label_edit_refilters_and_kitty_search_keys_match_frozen`.
 
 Bug hunt 2026-11-29: each flat row keeps its node without children. The old full `node.clone()` copied every subtree per row: quadratic memory, and the recursive derived `Clone` overflowed the stack on a 3,000-entry linear session. Proof: `tree_selector_opens_a_long_linear_session_without_copying_subtrees`.
+
+## Re-pin 40fe130be: grapheme-safe search deletion pending
+
+`tree-selector.ts:54,1062–1067` uses an `Intl.Segmenter` with grapheme granularity. The shared backward deletion action removes the entire final grapheme, clears folded nodes and reapplies the filter only if a grapheme exists. The new `tree-query-backspace.test.ts` covers a combining accent and a ZWJ emoji after a retained prefix under Backspace, Kitty Shift+Backspace and modifyOtherKeys Shift+Backspace (six cases). The native tree-selector delta and its behavioral proof remain pending; prior proof is historical.

@@ -2,37 +2,19 @@
   [
     "M",
     [
-      "packages/coding-agent/docs/keybindings.md"
+      "packages/coding-agent/CHANGELOG.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/docs/skills.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/CHANGELOG.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/components/editor.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/keybindings.ts"
+      "packages/coding-agent/src/modes/interactive/components/tree-selector.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/tui/test/shifted-delete.test.ts"
+      "packages/coding-agent/test/tree-query-backspace.test.ts"
     ]
   ]
 ]
