@@ -13,7 +13,7 @@
     "Acknowledgment before operator success, failure forwarding and not_managed translation, and rollback of only the unaccepted issuance."
   ],
   "excluded": [
-    "Grant enforcement, remote tool or child dispatch, grant inheritance, and worker-lifecycle grant changes. The native refusal path is unchanged."
+    "Receiver authorization for valid grants, sender-side grants, inheritance, and child lifecycle have separate proof (see ../coverage.md). The delivery proof covers denial for a token from the wrong issuer only."
   ],
   "proof": {
     "command": "cargo test --offline -p pi-coding-agent --test server_worker_lifecycle server_grant_delivery",

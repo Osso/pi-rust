@@ -1,6 +1,6 @@
 # Remote grant storage
 
-The standalone grant store in `crates/pi-coding-agent/src/cli/server_remote_grants.rs` reads and writes the final TypeScript format at `77cc3aa79`. The caller supplies Pi's agent directory. Storage does not authorize or dispatch a request.
+The standalone grant store in `crates/pi-coding-agent-storage/src/core/server_remote_grants.rs` reads and writes the final TypeScript format at `77cc3aa79`. The caller supplies Pi's agent directory. Storage does not authorize or dispatch a request.
 
 ## What it must do
 
@@ -14,7 +14,7 @@ The standalone grant store in `crates/pi-coding-agent/src/cli/server_remote_gran
 ### Revocation
 
 - [x] Rollback removes only the record for the supplied token. Pair revocation removes every issued record whose `hostId` and `sessionId` both match. Neither operation deletes held files or affects a different pair.
-- [x] Do not add an expiry or an issuance-kind field. A manual grant ordinarily remains until revoked. **Exception:** when later tracked-child cleanup uses pair revocation, it also removes any manual grant for that same host and session. The storage slice does not wire or run that cleanup.
+- [x] Do not add an expiry or an issuance-kind field. A manual grant ordinarily remains until revoked. [Tracked-child cleanup](agents-core-runtime.md#remote-child-grants-77cc3aa79) uses pair revocation, so it also removes manual grants for that same host and session.
 
 ## How it works
 
@@ -23,7 +23,7 @@ The standalone grant store in `crates/pi-coding-agent/src/cli/server_remote_gran
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent/src/cli/server_remote_grants.rs` — local storage, lookup, listing, and revocation.
+- `crates/pi-coding-agent-storage/src/core/server_remote_grants.rs` — local storage, lookup, listing, and revocation.
 
 ## Tests asserting this spec
 
@@ -35,4 +35,4 @@ None for the final on-disk formats. The [traceability record](../porting/traceab
 
 ## Out of scope
 
-Network and remote execution, authorization policy, admin commands, grant delivery, child dispatch and lifecycle integration. The existing refusal path is unchanged.
+The [server](server.md) and [agents-core](agents-core-runtime.md) specs cover authorization, grant commands, delivery, and child lifecycle. The storage tests do not exercise those integrations.

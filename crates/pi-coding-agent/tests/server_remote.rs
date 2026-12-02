@@ -6,6 +6,8 @@
 mod grant_admin;
 #[path = "support/oracle.rs"]
 mod oracle;
+#[path = "server_remote/tool_session_grants.rs"]
+mod tool_session_grants;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

@@ -9,10 +9,12 @@ use futures_util::FutureExt;
 use futures_util::future::{Shared, join_all};
 use pi_agent_core::AgentToolResult;
 use pi_ai::request::BoxFuture;
+use pi_coding_agent_base::config::get_agent_dir;
 pub use pi_coding_agent_base::server_wire::server_host_id;
 use pi_coding_agent_base::server_wire::{
     DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, default_hub_command, socket_path,
 };
+use pi_coding_agent_storage::core::server_remote_grants::RemoteGrantStore;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, to_js_string};
@@ -365,17 +367,25 @@ struct RemoteToolSession {
     runtime_instance_id: JsString,
 }
 
+fn read_tool_session_grant(ctx: &ExtensionContext, host: &JsString) -> Result<Option<JsString>, JsString> {
+    let session_id = ctx.session_manager().map_err(|error| error.message)?.get_session_id();
+    let agent_dir = get_agent_dir().map_err(|error| error.message().clone())?;
+    RemoteGrantStore::new(encode_node_utf8(&agent_dir))
+        .read_held_remote_grant(&encode_node_utf8(&session_id), host)
+        .map_err(|error| error.to_string().into())
+}
+
 async fn start_remote_tool_session(
     hub: &HubConnection,
+    ctx: &ExtensionContext,
     host: &JsString,
     cwd: &JsString,
 ) -> Result<RemoteToolSession, JsString> {
-    let started = hub
-        .request(
-            "start_session",
-            pi_js_compat::js_json!({"hostId":host,"cwd":cwd,"toolSession":true}),
-        )
-        .await?;
+    let mut fields = pi_js_compat::js_json!({"hostId":host,"cwd":cwd,"toolSession":true});
+    if let Some(grant) = read_tool_session_grant(ctx, host)? {
+        fields["grant"] = JsValue::String(grant);
+    }
+    let started = hub.request("start_session", fields).await?;
     let session = started.get("session");
     let session_id = session
         .and_then(|value| value.get("sessionId"))
@@ -497,7 +507,7 @@ async fn open_cached_remote_tool_session(
     cwd: JsString,
 ) -> Result<Arc<CachedRemoteToolSession>, JsString> {
     let hub = HubConnection::open(&ctx).await?;
-    match start_remote_tool_session(&hub, &host, &cwd).await {
+    match start_remote_tool_session(&hub, &ctx, &host, &cwd).await {
         Ok(session) => Ok(Arc::new(CachedRemoteToolSession { hub, host, session })),
         Err(error) => {
             hub.close();

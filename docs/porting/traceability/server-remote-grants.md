@@ -1,6 +1,6 @@
 # `server-remote-grants.ts`
 
-Source: `packages/coding-agent/src/cli/server-remote-grants.ts` at the exact [`77cc3aa79` delta](../deltas/remote-grant-storage.json). Rust: `crates/pi-coding-agent/src/cli/server_remote_grants.rs`. The Rust `RemoteGrantStore::new` takes an explicit agent directory. The TS oracle uses the pinned module's default `getAgentDir()` with `PI_CODING_AGENT_DIR` set to that same private directory.
+Source: `packages/coding-agent/src/cli/server-remote-grants.ts` at the exact [`77cc3aa79` delta](../deltas/remote-grant-storage.json). Rust: `crates/pi-coding-agent-storage/src/core/server_remote_grants.rs`, re-exported by the CLI. The Rust `RemoteGrantStore::new` takes an explicit agent directory. The TS oracle uses the pinned module's default `getAgentDir()` with `PI_CODING_AGENT_DIR` set to that same private directory.
 
 | Frozen export or shared behavior | Native mapping and proof |
 | --- | --- |
@@ -18,4 +18,4 @@ Source: `packages/coding-agent/src/cli/server-remote-grants.ts` at the exact [`7
 - Scratch names are not part of the final format. The native writer uses a fresh private sibling and removes it on write or rename failure. The pinned writer uses a PID suffix and can leave a scratch file on failure. Both replace the final file in one rename.
 - The typed store does not reproduce wrong-typed JavaScript inputs, inherited object members, non-digest hash lookup arguments, Windows permission behavior, or incidental OS/Node error text for filesystem faults.
 
-The storage oracle does not import the grant command, server, hub, or child runtime. [Local list/revoke](server-remote-grant-commands.md) and [receiver authorization](server-command.md#approved-77cc3aa79--remote-grant-receiver) call this store without changing its formats.
+The storage oracle does not import the grant command, server, hub, or child runtime. The integration proofs for [grant commands](server-remote-grant-commands.md), [receiver authorization](server-command.md#approved-77cc3aa79--remote-grant-receiver), [child lifecycle](remote-child-session.md#grant-lifecycle-at-77cc3aa7991052cf2c65bff8a839d1aff8e12991), and [remote tool starts](remote-host.md#delta-77cc3aa79--held-grants-on-fresh-tool-starts) use this store without changing its formats.

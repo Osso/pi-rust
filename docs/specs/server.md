@@ -39,10 +39,12 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Route commands and events between hub clients and linked spokes.
 - [x] Report each machine's `home` in `hello`, `list_machines`, and `machine_updated`; a spoke includes its home in `link_hello`, and the hub keeps that value while the spoke is offline.
 - [x] `list_directory { hostId?, path }` lists one absolute directory level on the selected machine, includes hidden entries, sorts by UTF-16 code units, follows directory symlinks, and returns at most 500 entries. Missing paths use `not_found`; non-directories use `not_a_directory`; relative paths use `invalid_request`.
-- [x] `server.allowRemoteExecution` defaults to true. When false on a spoke, reject hub-link `start_session` requests with `toolSession: true` or a `parent` field using `remote_execution_refused` and `<hostId> refuses remote tools and sub-agents (server.allowRemoteExecution is false)`. Local tool sessions and normal remote sessions remain allowed.
+- [x] `server.allowRemoteExecution` defaults to true. When false on a spoke, a hub-link `start_session` with `toolSession: true` or a `parent` field requires a grant that matches an issued record. Otherwise return `remote_execution_refused` with `<hostId> refuses remote tools and sub-agents (server.allowRemoteExecution is false)`. Local tool sessions and normal remote sessions do not require a grant.
+- [x] For a tool worker admitted by a grant, recheck the issued record before each new non-read-only hub-link `session_rpc`. Revocation blocks those RPCs, not reads or work already dispatched.
 - [x] On Linux, report whole-percent CPU and memory load in machine entries, send spoke `link_load` frames on link acceptance and every five seconds, and omit load for offline spokes.
 - [x] Remote child workers start, attach, accept one prompt, report `agent_settled`, and stop when complete. Parent restart reattaches a live worker without sending a second prompt.
 - [x] Remote tool workers use `start_session` with `toolSession: true`, control attachment and `session_rpc` `call_tool`. Cache them by caller session/agent, host and cwd. Main shutdown or an aborted/failed remote request closes them. They do not appear in ordinary session summaries or updates, and are not reopened after a daemon restart. Start, attach and stop replies retain their worker summaries; cwd `~` resolves to the target's home.
+- [x] For a fresh remote tool start, include the held `grant` for the caller session and target host. Omit the field if there is no held value. Reusing an attachment does not read the held store or resend a grant.
 - [x] Keep last-known spoke snapshots while offline, mark their entries stale, and request a refresh after reconnection.
 - [x] Reject invalid and duplicate live host links, retry outbound links, and fail forwarded requests when a spoke disconnects.
 
@@ -57,7 +59,6 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Deliver `store_remote_grant` through the hub. On a spoke's `link_request`, require `grantorHostId` to match the registered link host before routing. The recipient requires string `sessionId`, `grantorHostId`, and a nonempty string `token`.
 - [x] Store the token only for a session in the recipient's managed-worker map. The recipient returns `{}` after storage. The operator receives `{}` only after the recipient acknowledges success. Do not include a token or its hash in either success response.
 - [x] After a failed delivery, remove only the new issuance before replying. Keep earlier issuances and return the delivery error. For `not_managed`, the message is `Session <sessionId> on <hostId> is not a running server worker. Start it first.`
-- [x] A held or issued grant does not change whether the native server refuses remote tools or sub-agents.
 
 ## How it works
 - [Server wire trace](../porting/traceability/server-wire.md)
@@ -70,6 +71,8 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [Server question-handler trace](../porting/traceability/server-question-handlers.md)
 - [Server session-admin trace](../porting/traceability/server-session-admin.md)
 - [Local grant command trace](../porting/traceability/server-remote-grant-commands.md)
+- [Remote tool sender trace](../porting/traceability/remote-host.md)
+- [Remote child grant lifecycle and inheritance](agents-core-runtime.md#remote-child-grants-77cc3aa79)
 - [Server restore trace](../porting/traceability/server-restore.md)
 - [Server question utilities trace](../porting/traceability/server-question-utils.md)
 - [Server daemon trace](../porting/traceability/server-daemon.md)
@@ -89,6 +92,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/src/cli/server_session_admin.rs`: session rename and archive commands.
 - `crates/pi-coding-agent/src/cli/server_remote_grant_commands.rs`: local grant administration, issuance, acknowledgment, and managed-session storage.
 - `crates/pi-coding-agent/src/cli/server_hub_requests.rs`: hub request correlation and spoke link origin checks.
+- `crates/pi-coding-agent-tools/src/core/remote_host.rs`: remote tool starts and cached attachments.
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
@@ -103,7 +107,9 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
 - `crates/pi-coding-agent/tests/server_remote.rs` and `crates/pi-coding-agent/tests/server_remote/turn_activity.rs` — bidirectional live TS/Rust turn-summary wire, start/attach/stop, publication and goal continuation.
 - `crates/pi-coding-agent/tests/server_remote/grant_admin.rs` — bidirectional live TS/Rust list, revoke, and link denial wire; native redaction.
-- `crates/pi-coding-agent/tests/bin/grant_delivery.rs` — mixed TS/Rust issuance, delivery replies, denial, rollback, and native refusal; uses inert workers.
+- `crates/pi-coding-agent/tests/bin/grant_delivery.rs` — mixed TS/Rust issuance, delivery replies, rollback, and wrong-issuer denial; uses inert workers.
+- `crates/pi-coding-agent/tests/bin/server_worker_grants.rs` — protected starts and revocation checks on cached workers; uses inert workers.
+- `crates/pi-coding-agent/tests/server_remote/tool_session_grants.rs` — frozen/native start and cached RPC frames in both directions; uses inert replies only.
 
 ## Known gaps (current cycle)
 - Linux procfs load sampling is not implemented on non-Linux platforms.
@@ -113,7 +119,6 @@ Pi server provides a local session host and an optional hub for remote machines.
 ## Out of scope
 - SQLite implementation details in `sqlite.ts`; tracked in the misc lane.
 - `pi server --help`; the frozen server contract does not support it.
-- Grant enforcement, remote tool or sub-agent grant dispatch, grant inheritance, and worker-lifecycle grant changes.
 
 Server frame boundaries are LF only; U+2028 and U+2029 can occur in JSON strings and must remain intact in worker snapshots and events. Long frames are read in time linear in their length.
 
