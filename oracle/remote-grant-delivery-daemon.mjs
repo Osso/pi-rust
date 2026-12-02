@@ -2,11 +2,13 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { selectApprovedModule } from "./approved-delta.mjs";
 
+const workerReads = new Set(["get_state", "get_messages", "get_agents"]);
+
 async function runInertWorker() {
 	for await (const line of createInterface({ input: process.stdin })) {
 		const { id, type } = JSON.parse(line);
-		if (type !== "get_state") throw new Error("Grant fixture worker only accepts get_state");
-		const data = { sessionId: process.env.PI_SERVER_WORKER_TEST_SESSION_ID };
+		if (!workerReads.has(type)) throw new Error("Unexpected command to the grant fixture worker");
+		const data = type === "get_state" ? { sessionId: process.env.PI_SERVER_WORKER_TEST_SESSION_ID } : {};
 		console.log(JSON.stringify({ type: "response", id, command: type, success: true, data }));
 	}
 }

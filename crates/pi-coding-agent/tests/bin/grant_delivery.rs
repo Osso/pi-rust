@@ -465,9 +465,27 @@ async fn expect_issuance_reply(client: &mut DaemonClient, expected: Value) {
 }
 
 async fn stop_worker(client: &mut DaemonClient) {
-    send(client, json!({"id":"stop","type":"stop_session","sessionId":SESSION})).await;
-    let response = receive(client, |frame| frame["id"] == "stop").await;
-    assert_eq!(response.frame["success"], true);
+    send(
+        client,
+        json!({"id":"observe","type":"attach_session","sessionId":SESSION,"mode":"observe"}),
+    )
+    .await;
+    let attached = receive(client, |frame| frame["id"] == "observe").await;
+    let runtime_id = attached.frame["data"]["runtimeInstanceId"]
+        .as_str()
+        .expect("observer can read the fixture's runtime ID");
+    // The fake worker has no indexed transcript. The stop removes it before checking the directory.
+    exchange(
+        client,
+        json!({"id":"stop","type":"stop_session","sessionId":SESSION,"runtimeInstanceId":runtime_id}),
+        failure(
+            "stop",
+            "stop_session",
+            "not_found",
+            "Stopped session is not in the session directory",
+        ),
+    )
+    .await;
 }
 
 async fn confirm_native_refusal(link: &mut DaemonClient, token: &str) {
