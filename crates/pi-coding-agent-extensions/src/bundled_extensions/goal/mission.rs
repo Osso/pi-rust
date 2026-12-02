@@ -24,6 +24,7 @@ use pi_js_compat::string::split_js_whitespace;
 
 const MISSION_ENTRY_TYPE: &str = "mission";
 const MISSION_PAUSE_REASON: &str = "Mission paused by user.";
+const IMPROVEMENT_OBJECTIVE: &str = "Continuously improve this repository. Fix bugs, improve readability, and refactor without separate approval. Preserve intended behavior. Before adding a feature or changing intended behavior, use ask_questions to get user approval.";
 pub const MISSION_GOAL_COMPLETION_REJECTED: &str = "Mission goals are continuous; only the user stops a mission.";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -400,7 +401,12 @@ impl MissionController {
         let cwd = ctx.cwd()?;
         let session = ctx.session_manager()?;
         let before = load_or_migrate_goal(&cwd, &session)?;
-        self.dispatch_command(args, ctx, pi, goal_work)?;
+        let mission_args = if args.trim() == "improve" {
+            JsString::from("set ") + &JsString::from(IMPROVEMENT_OBJECTIVE)
+        } else {
+            args.clone()
+        };
+        self.dispatch_command(&mission_args, ctx, pi, goal_work)?;
         let after = load_or_migrate_goal(&cwd, &session)?;
         if before != after {
             clear_goal_schedules(&session.get_session_id());
@@ -418,7 +424,7 @@ impl MissionController {
         let api = pi.clone();
         pi.register_command(
             "mission",
-            Some("Set, view, pause, resume, or clear the user-owned continuous mission (/mission set <objective> | /mission | /mission pause | /mission resume | /mission clear)".into()),
+            Some("Set, view, pause, resume, or clear the user-owned continuous mission (/mission set <objective> | /mission improve | /mission | /mission pause | /mission resume | /mission clear)".into()),
             None,
             Arc::new(move |args, ctx| {
                 let controller = controller.clone();
