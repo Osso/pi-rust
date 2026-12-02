@@ -30,7 +30,7 @@
   },
   "nativeProof": {
     "red": "main-red-assertions.log: all three targeted startup tests fail before production edits. Existing path/ID/session-id all return header cwd and null DB/name; new explicit path and archive opens return no DB.",
-    "green": "focused-green.log: all 32 selected native tests pass (12 main, 2 concurrency, 1 scripted startup UI, 2 core-process, 8 interactive, 7 loader cases).",
+    "green": "focused-green.log: all 32 selected native tests pass (12 main, 2 concurrency, 1 scripted startup UI, 2 core-process, 8 interactive, 7 loader cases). The terminal-stop assertion extraction is re-tested in startup-ui-post-lint.log (1/1).",
     "tests": [
       "main::startup_session_paths_and_existing_ids_restore_explicit_db_like_delta",
       "main::session_argument_for_new_file_uses_resolved_startup_cwd",
@@ -47,8 +47,9 @@
   },
   "gates": {
     "clippy": "cargo clippy -j4 -p pi-coding-agent --lib --bin pi --test main --test startup_ui --test session_picker_concurrency --test suite_interactive --test suite_core_3 --test suite_session_1 -- -D warnings; targeted-clippy.log",
-    "format": "cargo fmt --all --check; fmt-check.log (exit 0)",
-    "inventory": "python3 scripts/source-inventory.py; source-inventory.log (901 rows, 210192 lines, 872 done, 29 gap, no mismatches)"
+    "initialClippy": "targeted-clippy-red.log reports the expanded scripted test exceeded the length limit (103/100). Extracted terminal-stop assertions without changing cases or suppressing the lint.",
+    "format": "cargo fmt --all --check; fmt-check-post-lint.log (exit 0)",
+    "inventory": "python3 scripts/source-inventory.py; source-inventory-post-lint.log (901 rows, 210192 lines, 872 done, 29 gap, no mismatches)"
   },
   "logs": "/tmp/pi-rust-port-startup-reuse/"
 }

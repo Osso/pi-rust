@@ -385,21 +385,25 @@ fn session_picker_ui_probe_child() {
             attempts.load(std::sync::atomic::Ordering::SeqCst),
             pi_js_compat::js_json::encode_node_utf8(&JsString::join(terminal.borrow().output.iter(), ""))
         );
-        assert!(!terminal.borrow().active);
-        let output = JsString::join(terminal.borrow().output.iter(), "").to_utf8_lossy();
-        // Frozen picker stops without clearing or drawing again after the last frame.
         let frame_text = if expected_attempts > 0 {
             "Selection blocked once"
         } else {
             "Selectable session"
         };
-        let (_, frame_tail) = output.rsplit_once(frame_text).expect("last visible picker frame");
-        let (_, stop_output) = frame_tail.split_once("\x1b[?2026l").expect("end of picker frame");
-        assert!(!stop_output.contains("\x1b[2K"), "{stop_output:?}");
-        assert!(!stop_output.contains("\x1b[?2026h"), "{stop_output:?}");
+        assert_picker_stops_on_frame(&terminal.borrow(), frame_text);
         assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), expected_attempts);
     }
     println!("PICKER_UI_PROOF:ok");
+}
+
+/// Frozen picker stops without clearing or drawing again after the last frame.
+fn assert_picker_stops_on_frame(terminal: &ScriptedTerminal, frame_text: &str) {
+    assert!(!terminal.active);
+    let output = JsString::join(terminal.output.iter(), "").to_utf8_lossy();
+    let (_, frame_tail) = output.rsplit_once(frame_text).expect("last visible picker frame");
+    let (_, stop_output) = frame_tail.split_once("\x1b[?2026l").expect("end of picker frame");
+    assert!(!stop_output.contains("\x1b[2K"), "{stop_output:?}");
+    assert!(!stop_output.contains("\x1b[?2026h"), "{stop_output:?}");
 }
 
 fn run_selector_probe(key: &str) -> String {
