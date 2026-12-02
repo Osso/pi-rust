@@ -215,12 +215,11 @@ async fn handle_archive(
     dependencies.refresh_metadata(&control_db_path).await?;
     let cutoff = dependencies.now_millis() as f64 - days * MILLISECONDS_PER_DAY;
     let archived = dependencies.archive_older_than(&control_db_path, &format_iso_millis(cutoff.trunc() as i64))?;
-    let session_suffix = if archived.len() == 1 { "" } else { "s" };
     let day_suffix = if days == 1.0 { "" } else { "s" };
     dependencies.stdout(&js_format!(
         "Archived {} session{} older than {} day{}.\n",
         archived.len(),
-        session_suffix,
+        plural_suffix(archived.len()),
         pi_js_compat::number::js_number_to_string(days),
         day_suffix
     ));
