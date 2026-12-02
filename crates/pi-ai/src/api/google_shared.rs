@@ -18,6 +18,8 @@ use crate::types::{
 use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 
+const SKIP_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
+
 /// Frozen Google API response-token ceiling, exclusive of 65536.
 pub const GOOGLE_MAX_OUTPUT_TOKENS: f64 = 65535.0;
 
@@ -261,7 +263,7 @@ fn convert_tool_call_block(model: &Model, same_provider_and_model: bool, call: &
     let model_id = model.id.to_lowercase();
     let thinking_model = model.reasoning || model_id.contains("gemini-3") || model_id.contains("gemini-2.5");
     let requires_sentinel = model.api == "google-generative-ai" && thinking_model;
-    let signature = signature.or_else(|| requires_sentinel.then(|| "skip_thought_signature_validator".to_owned()));
+    let signature = signature.or_else(|| requires_sentinel.then(|| SKIP_THOUGHT_SIGNATURE.to_owned()));
     let mut function_call = JsObject::new();
     function_call.insert("name".into(), JsValue::String(call.name.clone().into()));
     function_call.insert("args".into(), JsValue::Object(call.arguments.clone()));
@@ -379,7 +381,7 @@ fn is_valid_thought_signature(signature: Option<&str>) -> bool {
     let Some(signature) = signature else {
         return false;
     };
-    if signature.is_empty() || signature.len() % 4 != 0 {
+    if signature.is_empty() || signature == SKIP_THOUGHT_SIGNATURE || signature.len() % 4 != 0 {
         return false;
     }
     let unpadded = signature.trim_end_matches('=');
@@ -388,7 +390,7 @@ fn is_valid_thought_signature(signature: Option<&str>) -> bool {
         && !unpadded.is_empty()
         && unpadded
             .bytes()
-            .all(|byte| matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'+' | b'/'))
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'_' | b'-'))
 }
 
 fn resolve_thought_signature(same_provider_and_model: bool, signature: Option<&str>) -> Option<String> {
