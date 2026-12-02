@@ -310,3 +310,163 @@ async fn one_shot_rpc_validation_errors_match_frozen_cli() {
         assert_eq!(code, expected.status.code().unwrap(), "{command}");
     }
 }
+
+mod rpc_stream_socket {
+    use super::{args, encode_node_utf8};
+    use pi_orchestrator::{cli::run_cli, config::Config};
+    use std::{path::PathBuf, process::Stdio, time::Duration};
+    use tokio::{
+        io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+        net::UnixListener,
+        process::Command,
+        time::timeout,
+    };
+
+    const REFERENCE_COMMIT: &str = "ca9ba92c48d03076d76e603d41c170fc814e9c91";
+    const OPEN_REQUEST: &[u8] = b"{\"type\":\"rpc_stream\",\"instanceId\":\"i\"}\n";
+    const STDOUT_PREFIX: &str =
+        "\u{feff}{\"type\":\"rpc_ready\",\"ok\":true,\"instance\":{\"id\":\"i\",\"label\":\"caf";
+    const STDOUT_SUFFIX: &str = "é\"}}\n{\"message\":\"";
+    const CONNECTED: &str = "connected to rpc stream i; send JSONL RpcCommand or extension_ui_response on stdin\n";
+
+    enum SocketEnd {
+        Eof,
+        Reset,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct CliOutput {
+        stdout: String,
+        stderr: String,
+        code: i32,
+    }
+
+    #[tokio::test]
+    async fn preserves_split_utf8_and_replaces_eof_tail() {
+        assert_stream_output(
+            SocketEnd::Eof,
+            CliOutput {
+                stdout: format!("{STDOUT_PREFIX}{STDOUT_SUFFIX}\u{fffd}"),
+                stderr: CONNECTED.into(),
+                code: 0,
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn reports_read_error_without_flushing_utf8_tail() {
+        assert_stream_output(
+            SocketEnd::Reset,
+            CliOutput {
+                stdout: format!("{STDOUT_PREFIX}{STDOUT_SUFFIX}"),
+                stderr: format!("{CONNECTED}read ECONNRESET\n"),
+                code: 1,
+            },
+        )
+        .await;
+    }
+
+    async fn assert_stream_output(end: SocketEnd, expected: CliOutput) {
+        timeout(Duration::from_secs(15), async {
+            let dir = tempfile::tempdir().unwrap();
+            let config = Config {
+                dir: dir.path().to_str().unwrap().into(),
+            };
+            let listener = UnixListener::bind(encode_node_utf8(&config.socket_path())).unwrap();
+            let reference = run_reference(&listener, &config, &end).await;
+            assert_eq!(reference, expected, "TypeScript at {REFERENCE_COMMIT}");
+            assert_eq!(run_native(&listener, &config, &end).await, reference, "Rust CLI");
+        })
+        .await
+        .expect("timed out driving rpc-stream over the Unix socket");
+    }
+
+    fn reference_checkout() -> PathBuf {
+        let lock: serde_json::Value =
+            serde_json::from_str(include_str!("../../../docs/porting/delta-lock.json")).unwrap();
+        let entry = lock["deltas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["commit"] == REFERENCE_COMMIT)
+            .expect("rpc-stream reference must be locked");
+        entry["checkout"].as_str().unwrap().into()
+    }
+
+    async fn run_reference(listener: &UnixListener, config: &Config, end: &SocketEnd) -> CliOutput {
+        let mut child = Command::new("node")
+            .args(["--import", "tsx", "packages/orchestrator/src/cli.ts", "rpc-stream", "i"])
+            .current_dir(reference_checkout())
+            .env("PI_ORCHESTRATOR_DIR", encode_node_utf8(&config.dir))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let stdout = drive_socket(listener, stdin, stdout, end).await;
+        let output = child.wait_with_output().await.unwrap();
+        CliOutput {
+            stdout,
+            stderr: String::from_utf8(output.stderr).unwrap(),
+            code: output.status.code().unwrap(),
+        }
+    }
+
+    async fn run_native(listener: &UnixListener, config: &Config, end: &SocketEnd) -> CliOutput {
+        let (to_cli, stdin) = tokio::io::duplex(256);
+        let (stdout, from_cli) = tokio::io::duplex(256);
+        let mut stderr = Vec::new();
+        let command = args(&["rpc-stream", "i"]);
+        let (stdout, code) = tokio::join!(
+            drive_socket(listener, to_cli, from_cli, end),
+            run_cli(&command, &config.dir, config.clone(), stdin, stdout, &mut stderr),
+        );
+        CliOutput {
+            stdout,
+            stderr: String::from_utf8(stderr).unwrap(),
+            code,
+        }
+    }
+
+    async fn drive_socket(
+        listener: &UnixListener,
+        mut stdin: impl AsyncWrite + Unpin,
+        mut stdout: impl AsyncRead + Unpin,
+        end: &SocketEnd,
+    ) -> String {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0; OPEN_REQUEST.len()];
+        socket.read_exact(&mut request).await.unwrap();
+        assert_eq!(request.as_slice(), OPEN_REQUEST);
+
+        socket
+            .write_all(&[STDOUT_PREFIX.as_bytes(), b"\xc3"].concat())
+            .await
+            .unwrap();
+        let mut output = vec![0; STDOUT_PREFIX.len()];
+        // Wait for stdout before sending the UTF-8 continuation byte.
+        stdout.read_exact(&mut output).await.unwrap();
+        socket
+            .write_all(b"\xa9\"}}\n{\"message\":\"\xf0\x9f\x92")
+            .await
+            .unwrap();
+        output.resize(STDOUT_PREFIX.len() + STDOUT_SUFFIX.len(), 0);
+        stdout.read_exact(&mut output[STDOUT_PREFIX.len()..]).await.unwrap();
+
+        match end {
+            SocketEnd::Eof => socket.shutdown().await.unwrap(),
+            SocketEnd::Reset => {
+                stdin.write_all(b"{\"type\":\"get_state\"}\n").await.unwrap();
+                // Closing a Linux Unix socket with unread input resets its peer.
+                assert_eq!(socket.read_u8().await.unwrap(), b'{');
+            }
+        }
+        drop(socket);
+        stdout.read_to_end(&mut output).await.unwrap();
+        String::from_utf8(output).unwrap()
+    }
+}
