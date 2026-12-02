@@ -33,6 +33,8 @@ Setup-failure proofs therefore use actual chmod111 errors and real inotify deliv
 
 The source fixtures replace only child-process backend functions to control git completion/output for watcher-ordering scenarios. Separate fake-git process tests exercise the real source and native process backends and exact OS argv/stdin/stdout/stderr/cap behavior.
 
+2026-12-01 fixture correction: the `67f040b01` and `02ad46c0a` nextest gates failed `footer_git_process` when the native synchronous lookup observed a successful fake-git exit before overflow termination. The `stdout_limit` writer still writes exactly 1,048,577 bytes (1 MiB + 1) but waits for termination, with a 10-second alarm that records expiry and exits successfully. The test requires no watchdog expiry and explicitly requires `detached` for both synchronous and asynchronous results from both backends, in addition to the unchanged seven-case differential equality. The stderr case and production behavior are unchanged.
+
 ## Native process argument boundary
 
 Node `process.argv[1]` is the script path. In Rust, `args_os().nth(1)` is the first user argument, so it is not the source script-path equivalent. The native resolver uses `args_os().next()` (invocation path) followed by `current_exe()` and retains `PI_EXECUTABLE_NAME` precedence. `footer_executable_name_ignores_the_first_user_argument` launches the probe with `/tmp/pi-preview.ts` and confirms that user input does not select a footer executable name.
