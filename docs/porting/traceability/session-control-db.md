@@ -2,6 +2,16 @@
 
 Pinned source: `packages/coding-agent/src/core/session-control-db.ts` at `e731bb033` (234 lines). Rust parent: `crates/pi-coding-agent-storage/src/core/session_control_db/mod.rs`.
 
+## Re-pin bf0730a4e exact session queries
+
+| Source module / operation | Rust mapping | Proof |
+|---|---|---|
+| `session-control-db.ts`: `listActiveSessionMetadataById` re-export | `mod.rs::list_active_session_metadata_by_id` | Compiles via public API in native and reciprocal tests. |
+| `session-metadata.ts`: `listActiveSessionMetadataById` | `sessions.rs::list_active_session_metadata_by_id` | `repin_control_exports::exact_session_queries_match_current_source_both_ways` (bf0730a4e): source-written and Rust-written DBs agree on duplicate paths, child rows, exclusion of archives, prefixes and name collisions, and missing IDs. |
+| `runtime-mailbox-listeners.ts`: `listRuntimeMailboxListeners(controlDbPath, mainSessionId?)` | `mailbox.rs::list_runtime_mailbox_listeners` (unscoped) and `list_runtime_mailbox_listeners_for_main_session` (scoped) | Same reciprocal test checks both DB writer origins, competing main PID rows, unrelated PID, child-only and missing targets. Existing list proof covers the unscoped API. |
+
+No schema or persisted field changes. Both queries reuse the existing row decoders; exact metadata uses the existing ID index and directory ordering. Scoped listener selection uses the main listener's PID and excludes child listeners. RED: missing exports; GREEN: `suite_core_4` filter `exact_` 6/6 at the new pin, including the reciprocal test.
+
 ## Re-pin e731bb033 facade exports
 
 VERIFIED: the pin adds re-exports only; the parent file still contains no database implementation or runtime branches. Each added symbol maps to an existing Rust API or typed error classification.

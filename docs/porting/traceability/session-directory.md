@@ -24,6 +24,17 @@ Notes:
 - Multi-agent lifecycle rows are never read or written here, so the source tests asserting
   “does not rewrite historical duplicate lifecycle rows” hold trivially (no call sites).
 
+## Re-pin bf0730a4e: exact directory entry
+
+| Source behavior | Rust mapping | Native behavioral proof |
+|---|---|---|
+| `readSessionDirectoryEntry` reads selected metadata and health, ignores unrelated sessions, syncs a fresh binding and marks a stale live binding timeout | `read_session_directory_entry` | `exact_directory_entry_reconciles_target_and_competing_pid_only` checks target generation, fresh/stale status, older duplicate retirement and unchanged unrelated health/listener. |
+| Scoped `reconcileCurrentMainSessionBindings` ignores child-only bindings, retires dead main listeners | `reconcile_current_main_session_bindings` with `main_session_id` | `exact_directory_entry_retires_dead_main_but_ignores_child_only_listener` |
+| Insert PID in the seen set only after a successful liveness probe | same helper | `exact_directory_retirement_only_reserves_a_pid_after_successful_probe`; RED previously lost the older binding despite a successful second probe. |
+| Exact metadata list includes child paths but not archive, prefix or name matches | `list_active_session_metadata_by_id` | `exact_directory_metadata_ignores_name_prefix_and_archived_collisions` and [reciprocal control DB proof](session-control-db.md#re-pin-bf0730a4e-exact-session-queries). |
+
+The existing unscoped directory path still lists and reconciles all sessions. The new read uses the same heartbeat, health-retirement and entry-projection helpers; it does not filter by `includeEnded` or `includeSubagents`. The scoped query does not sync competing sessions' health except for the existing listener retirement side effect. No persistence schema change; worker summary projection and resume selection are outside this module.
+
 ## Current-pin delta: remove broadcast directory API (2026-11-24)
 
 **VERIFIED:** Pinned source commit `f0e146cf8` removes `BroadcastSessionFilters`, `BroadcastSessionsInput`, `SessionBroadcastResult`, `broadcastToSessions`, and the private filtering/delivery path. The current source spec places the built-in tool out of scope and retains direct messaging or `channel_post`.
