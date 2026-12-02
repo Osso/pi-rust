@@ -20597,7 +20597,8 @@ mod ui_tests {
             "selector" => {
                 select_resume_test_session(&mode, &mut events, &terminal, &target, retry).await;
                 if retry {
-                    confirm_resume_test_cwd(&mode, &mut events, &terminal, Some(&target)).await;
+                    wait_for_resume_test_cwd_prompt(&mode, &mut events, &terminal).await;
+                    terminal.borrow_mut().send_input("\r");
                 }
                 pump(&mode, &mut events, &terminal, |_| {
                     chat_text(&mode).contains("Error: No API key found for faux.")
@@ -20605,22 +20606,28 @@ mod ui_tests {
                 .await;
             }
             "switch-error" => {
-                use crate::core::session_cwd::{SessionCwdIssue, format_missing_session_cwd_error};
+                let initial_file = mode.session().session_file();
                 let transition = invoke_resume_test_context(&mode, &target, "extension");
-                confirm_resume_test_cwd(&mode, &mut events, &terminal, None).await;
+                wait_for_resume_test_cwd_prompt(&mode, &mut events, &terminal).await;
+                // A missing file opens as a new session; non-session JSONL rejects the retry.
+                std::fs::write(
+                    encode_node_utf8(&target),
+                    "{\"type\":\"event\",\"data\":\"not a session\"}\n",
+                )
+                .unwrap();
+                terminal.borrow_mut().send_input("\r");
                 pump(&mode, &mut events, &terminal, |_| transition.is_finished()).await;
-                let expected = format_missing_session_cwd_error(&SessionCwdIssue {
-                    session_file: Some(target.clone()),
-                    session_cwd: target_cwd,
-                    fallback_cwd: initial_cwd,
-                });
+                let expected = js_format!("Session file is not a valid pi session: {}", target);
                 assert_eq!(transition.await.unwrap(), Err(expected));
                 assert_eq!(mode.session().session_id(), initial_id);
+                assert_eq!(mode.session().session_file(), initial_file);
+                assert_eq!(mode.cwd(), initial_cwd);
             }
             _ => {
                 let transition = invoke_resume_test_context(&mode, &target, entry);
                 if retry {
-                    confirm_resume_test_cwd(&mode, &mut events, &terminal, Some(&target)).await;
+                    wait_for_resume_test_cwd_prompt(&mode, &mut events, &terminal).await;
+                    terminal.borrow_mut().send_input("\r");
                 }
                 pump(&mode, &mut events, &terminal, |_| transition.is_finished()).await;
                 let result = transition.await.unwrap();
@@ -20667,38 +20674,15 @@ mod ui_tests {
         terminal.borrow_mut().send_input("\r");
     }
 
-    async fn confirm_resume_test_cwd(
+    async fn wait_for_resume_test_cwd_prompt(
         mode: &Rc<InteractiveMode>,
         events: &mut tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent>,
         terminal: &Rc<RefCell<CaptureTerminal>>,
-        corrected_target: Option<&JsString>,
     ) {
         pump(mode, events, terminal, |output| {
             output.contains("Session cwd not found")
         })
         .await;
-        if let Some(target) = corrected_target {
-            // The frozen switch restores persisted cwd metadata even when given an override.
-            // Correct it while the dialog is open so this case reaches the automatic continuation.
-            let control_db = mode
-                .session()
-                .session_manager()
-                .get_metadata_control_db_path()
-                .unwrap()
-                .clone();
-            let cwd = mode.cwd();
-            let mut manager = SessionManager::open(target, None, Some(&cwd)).unwrap();
-            manager
-                .set_metadata_control_db_path(
-                    Some(&control_db),
-                    crate::core::session_manager::SetMetadataControlDbPathOptions {
-                        cwd_override: Some(cwd),
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-        }
-        terminal.borrow_mut().send_input("\r");
     }
 
     fn invoke_resume_test_context(
