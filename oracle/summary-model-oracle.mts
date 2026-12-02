@@ -1,10 +1,8 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
-// Select the unique agent-session entry; server-worker.ts also exists in the archive delta.
-const source = pathToFileURL(selectApprovedModule(process.argv[2], "packages/coding-agent/src/core/agent-session.ts"));
-const db = await import(new URL("./session-control-db.ts", source).href);
+const source = pathToFileURL(process.argv[2]);
+const db = await import(source.href);
 const { sessionSummaries, sessionSummaryForId } = await import(new URL("../cli/server-worker.ts", source).href);
 
 type Request =
@@ -13,7 +11,12 @@ type Request =
 	| { op: "summaries" }
 	| { op: "summaryForId"; sessionId: string };
 
-const workers = new Map([["s-owned", { sessionId: "s-owned", runtimeInstanceId: "r-owned" }]]);
+const worker = {
+	sessionId: "s-owned",
+	runtimeInstanceId: "r-owned",
+	turn: { busy: false, since: "2026-01-01T00:00:00.000Z" },
+};
+const workers = new Map([[worker.sessionId, worker]]);
 
 function probe(request: Request) {
 	switch (request.op) {

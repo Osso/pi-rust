@@ -1,8 +1,8 @@
 //! Ordered turn summaries across real daemon/worker processes and mixed links.
 
 use super::{
-    Client, Engine, Machine, Model, ModelRequest, Session, TIMEOUT, listed_session_summary, path_text, wait_online,
-    wait_session_summary_event,
+    Client, Engine, Machine, Model, ModelRequest, Session, TIMEOUT, find_listed_session, listed_session_summary,
+    path_text, wait_online, wait_session_summary_event,
 };
 use pi_coding_agent::core::session_control_db::{
     SupervisorReplyRoute, SupervisorRequestKind, claim_next_supervisor_request, complete_supervisor_request,
@@ -19,12 +19,12 @@ use tokio::process::Child;
 
 #[tokio::test]
 async fn turn_activity_delta_native_spoke_publishes_to_source_hub() {
-    mixed_turn_activity(Engine::FrozenTurnActivity, Engine::Native).await;
+    mixed_turn_activity(Engine::Frozen, Engine::Native).await;
 }
 
 #[tokio::test]
 async fn turn_activity_delta_source_spoke_publishes_to_native_hub() {
-    mixed_turn_activity(Engine::Native, Engine::FrozenTurnActivity).await;
+    mixed_turn_activity(Engine::Native, Engine::Frozen).await;
 }
 
 async fn mixed_turn_activity(hub_engine: Engine, spoke_engine: Engine) {
@@ -40,6 +40,8 @@ async fn mixed_turn_activity(hub_engine: Engine, spoke_engine: Engine) {
     wait_external(&mut dashboard, "external-fixture").await;
     let mut local_events = Client::new(UnixStream::connect(spoke_machine.socket_path()).await.unwrap());
     local_events.checked("list_sessions", json!({})).await;
+    let hub_started_at = now_millis();
+    let hub_session = Session::start(&mut dashboard, json!(hub_machine.path("work")), false).await;
 
     let started_at = now_millis();
     let started = client
@@ -62,6 +64,10 @@ async fn mixed_turn_activity(hub_engine: Engine, spoke_engine: Engine) {
         listed_session_summary(&mut client, &attached.id).await["turn"],
         *initial
     );
+    let live = dashboard.checked("list_sessions", json!({"includeEnded":true})).await;
+    let hub_turn = checked_turn(find_listed_session(&live, &hub_session.id), false, hub_started_at);
+    let spoke_turn = checked_turn(find_listed_session(&live, &attached.id), false, started_at);
+    assert_eq!(spoke_turn, initial);
 
     let prompted_at = now_millis();
     attached
@@ -93,7 +99,13 @@ async fn mixed_turn_activity(hub_engine: Engine, spoke_engine: Engine) {
     assert_ended(&ended["session"]);
     assert_forwarded_summary(&ended, &remote);
     assert_ended(&listed_session_summary(&mut client, &attached.id).await);
-    assert_ended(&listed_session_summary(&mut dashboard, &attached.id).await);
+    let listed = dashboard.checked("list_sessions", json!({"includeEnded":true})).await;
+    assert_ended(find_listed_session(&listed, &attached.id));
+    assert_eq!(
+        checked_turn(find_listed_session(&listed, &hub_session.id), false, hub_started_at),
+        hub_turn
+    );
+    stop_and_assert_turn_omitted(&mut dashboard, &hub_session.id, &hub_session.runtime).await;
     assert_empty_stop_omits_turn(&spoke_machine, &mut client).await;
 
     stop_external_worker(&mut external).await;

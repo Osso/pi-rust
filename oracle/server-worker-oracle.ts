@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 type Worker = {
 	sessionId: string;
 	runtimeInstanceId: string;
+	turn: { busy: boolean; since: string };
 	sequence: number;
 	requestNumber: number;
 	pending: Map<string, (response: unknown) => void>;
@@ -25,6 +26,7 @@ type ServerWorkerApi = {
 };
 type Request = { id: number; operation: string; sessionId?: string; toolSession?: boolean };
 
+const IDLE_TURN = { busy: false, since: "2026-01-01T00:00:00.000Z" };
 const RealDate = Date;
 const FrozenDate = class extends RealDate {
 	constructor(...args: ConstructorParameters<typeof Date>) {
@@ -47,6 +49,7 @@ function runParse(api: ServerWorkerApi): Record<string, unknown> {
 	const worker: Worker = {
 		sessionId: "session-1",
 		runtimeInstanceId: "runtime-1",
+		turn: { ...IDLE_TURN },
 		sequence: 0,
 		requestNumber: 0,
 		pending: new Map([["server-1", (response) => responses.push(response)]]),
@@ -110,6 +113,7 @@ async function runRpc(api: ServerWorkerApi): Promise<Record<string, unknown>> {
 	const worker = {
 		sessionId: "session-1",
 		runtimeInstanceId: "runtime-1",
+		turn: { ...IDLE_TURN },
 		sequence: 0,
 		requestNumber: 0,
 		pending: new Map<string, (response: unknown) => void>(),
@@ -146,6 +150,7 @@ function summaryWorkerMap(request: Request): Map<string, Worker> {
 	const worker = {
 		sessionId: "s-owned",
 		runtimeInstanceId: "r-owned",
+		turn: { ...IDLE_TURN },
 		toolSession: request.toolSession ?? false,
 	} as Worker;
 	return new Map([[worker.sessionId, worker]]);
