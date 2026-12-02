@@ -1,44 +1,6 @@
 [
-  [
-    "M",
-    [
-      "packages/orchestrator/CHANGELOG.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/orchestrator/README.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/orchestrator/src/cli.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/orchestrator/src/rpc-lines.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/orchestrator/src/rpc-process.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/orchestrator/test/rpc-process.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/orchestrator/test/rpc-stream-cli.test.ts"
-    ]
-  ]
+  ["M", ["packages/coding-agent/CHANGELOG.md"]],
+  ["M", ["packages/coding-agent/docs/prompt-templates.md"]],
+  ["M", ["packages/coding-agent/src/core/prompt-templates.ts"]],
+  ["M", ["packages/coding-agent/test/prompt-templates.test.ts"]]
 ]
