@@ -120,7 +120,7 @@ async fn run_cases() {
         ),
         json!({"mode":"completion-directory","command":r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed"; sleep .2"#}),
         json!({"mode":"completion-invalid-utf8","command":r#"printf '\377' > "$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed"; sleep .2"#}),
-        json!({"mode":"output-directory","command":r#"rm "$BASH_TEST_ROOT/detached-jobs/session/bash_1/output.log"; mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/output.log"; sleep .2"#}),
+        json!({"mode":"output-directory","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done"#,"timeout":10}),
         json!({"mode":"runner-error","command":r#"printf '\357\273\277runner error\357\273\277' > "$BASH_TEST_ROOT/detached-jobs/session/bash_1/launch.json.runner-error"; kill -KILL "$PPID"; sleep .1"#}),
         json!({"mode":"runner-error-directory","command":r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/launch.json.runner-error"; kill -KILL "$PPID"; sleep .1"#}),
         json!({"mode":"detach-activation-error","command":r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/activation.json.tmp"; printf ready; sleep .2"#}),
@@ -150,6 +150,11 @@ async fn run_cases() {
         expected["output"][0]["result"]["value"]["content"][0]["text"],
         json!("foreground"),
         "source real runner must execute, not fail startup: {expected:?}"
+    );
+    assert_eq!(
+        expected["output"][12]["result"],
+        json!({"ok":false,"error":"EISDIR: illegal operation on a directory, read"}),
+        "source output-directory fixture must reject the directory read"
     );
     assert_eq!(
         expected["output"][cases.len() - 2]["synchronous"][0],
@@ -225,6 +230,10 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
         Ok(value) => json!({"ok":true,"value":js_json::to_value(&value).unwrap()}),
         Err(error) => json!({"ok":false,"error":error.message}),
     };
+    if input["mode"] == json!("output-directory") {
+        std::fs::write(root.join("release"), "release").unwrap();
+        wait_for_bash_completion_marker(&root.join("detached-jobs/session/bash_1/foreground-completed"));
+    }
     let mut actual = json!({"result":result,"synchronous":synchronous.lock().unwrap().clone(),"updates":updates.lock().unwrap().clone(),"hasRunningAfter":registry.has_running()});
     if let Some(job) = result["value"]["details"]["backgroundJobId"].as_string() {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -264,6 +273,7 @@ fn bash_lifecycle_update_callback(
 ) -> pi_agent_core::agent::types::AgentToolUpdateCallback {
     let activation = root.join("detached-jobs/session/bash_1/activation.json");
     let release_path = root.join("release");
+    let output_path = root.join("detached-jobs/session/bash_1/output.log");
     let completion_path = root.join("detached-jobs/session/bash_1/foreground-completed");
     let fired = AtomicBool::new(false);
     Arc::new(move |update: pi_agent_core::agent::AgentToolResult| {
@@ -291,6 +301,11 @@ fn bash_lifecycle_update_callback(
         };
         if !trigger_update || fired.swap(true, Ordering::SeqCst) {
             return Ok(());
+        }
+        if mode == "output-directory" {
+            // The observer has finished reading ready; no poll can see the removal gap.
+            std::fs::remove_file(&output_path).unwrap();
+            std::fs::create_dir(&output_path).unwrap();
         }
         if mode == "detach-from-update" {
             std::fs::write(&release_path, "release").unwrap();

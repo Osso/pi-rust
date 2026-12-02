@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -114,6 +114,11 @@ void runOracle(async (module, request) => {
 						const triggerText = input.mode === "detach-from-update" ? "start-of-output" : "ready";
 						if (fired || !update.content.some((entry) => entry.text?.includes(triggerText))) return;
 						fired = true;
+						if (input.mode === "output-directory") {
+							const outputPath = join(root, "detached-jobs/session/bash_1/output.log");
+							unlinkSync(outputPath);
+							mkdirSync(outputPath);
+						}
 						if (input.mode === "detach-from-update") {
 							writeFileSync(join(root, "release"), "release");
 							waitForBashCompletionMarker(join(root, "detached-jobs/session/bash_1/foreground-completed"));
@@ -153,6 +158,10 @@ void runOracle(async (module, request) => {
 		} catch (error) {
 			if (!(error instanceof Error)) throw error;
 			result = { ok: false, error: error.message };
+		}
+		if (input.mode === "output-directory") {
+			writeFileSync(join(root, "release"), "release");
+			waitForBashCompletionMarker(join(root, "detached-jobs/session/bash_1/foreground-completed"));
 		}
 		const valueResult = result as {
 			value?: { details?: { backgroundJobId?: string } };
