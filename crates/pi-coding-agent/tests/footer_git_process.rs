@@ -99,18 +99,22 @@ elif case=='failure': os.write(1,b'ignored');sys.exit(7)
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let native = parse_lossless(std::fs::read_to_string(output_path).unwrap()).unwrap();
         if case == "stdout_limit" {
-            assert!(
-                !watchdog_expired.try_exists().unwrap(),
-                "stdout_limit writer exited via its watchdog instead of overflow termination"
-            );
-            let rejected = js_json!({"sync":"detached","async":"detached"});
-            assert_eq!(value, rejected, "frozen must reject stdout over maxBuffer");
-            assert_eq!(native, rejected, "native must reject stdout over maxBuffer");
+            assert_stdout_limit_rejected(&watchdog_expired, &value, &native);
         }
         expected.push(js_json!({"case":case,"result":value}));
         actual.push(js_json!({"case":case,"result":native}));
     }
     assert_eq!(JsValue::Array(actual), JsValue::Array(expected));
+}
+
+fn assert_stdout_limit_rejected(watchdog_expired: &std::path::Path, frozen: &JsValue, native: &JsValue) {
+    assert!(
+        !watchdog_expired.try_exists().unwrap(),
+        "stdout_limit writer exited via its watchdog instead of overflow termination"
+    );
+    let rejected = js_json!({"sync":"detached","async":"detached"});
+    assert_eq!(frozen, &rejected, "frozen must reject stdout over maxBuffer");
+    assert_eq!(native, &rejected, "native must reject stdout over maxBuffer");
 }
 
 // Shared support is compiled once per integration target.
