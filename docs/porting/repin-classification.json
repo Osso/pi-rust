@@ -2,19 +2,19 @@
   [
     "M",
     [
-      "packages/coding-agent/CHANGELOG.md"
+      "packages/ai/CHANGELOG.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/modes/interactive/components/tree-selector.ts"
+      "packages/ai/src/utils/retry.ts"
     ]
   ],
   [
-    "A",
+    "M",
     [
-      "packages/coding-agent/test/tree-query-backspace.test.ts"
+      "packages/ai/test/retry.test.ts"
     ]
   ]
 ]
