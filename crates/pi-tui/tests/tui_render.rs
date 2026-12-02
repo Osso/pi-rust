@@ -765,6 +765,36 @@ fn skips_full_rerender_on_height_changes_in_termux() {
 }
 
 #[test]
+fn draws_kitty_image_when_empty_termux_frame_grows() {
+    let (terminal, handle) = concrete(40, 10);
+    let tui = TUI::new(handle);
+    tui.set_termux_session(true);
+    tui.start().unwrap();
+    wait(&tui, &terminal);
+    terminal.borrow_mut().clear_writes();
+
+    let image = kitty(2, 2, Some(42));
+    let (child, state) = test_component(&[]);
+    set_lines_owned(&state, vec![image.clone(), JsString::default()]);
+    tui.add_child(child);
+    terminal.borrow_mut().resize(40, 12);
+    wait(&tui, &terminal);
+
+    let writes = terminal.borrow().writes();
+    let placement = JsString::from("\x1b[2K\r\n\x1b[2K\x1b[1A") + &image + "\x1b[1B";
+    assert!(
+        writes.contains(&placement),
+        "expected two-row Kitty placement: {writes:?}"
+    );
+    assert!(!writes.contains("\x1b_Ga=d,"), "no old image to delete: {writes:?}");
+    assert!(
+        !writes.contains("\x1b[2J"),
+        "Termux height change cleared the screen: {writes:?}"
+    );
+    tui.stop().unwrap();
+}
+
+#[test]
 fn triggers_full_render_when_terminal_width_changes() {
     let (terminal, handle) = concrete(40, 10);
     let tui = TUI::new(handle);

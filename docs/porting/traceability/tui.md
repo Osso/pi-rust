@@ -64,6 +64,12 @@ Other observable deltas are covered: same-size resize events repaint only the li
 
 Appending a Kitty image that extends below the viewport now scrolls reserved rows into view and stays on the differential-render path when its height fits the terminal. A full-render fallback remains when the image is taller than the screen. `tui_render::appended_kitty_image_scrolls_without_a_full_redraw` checks scroll bytes, viewport content, no full clear, and later differential output; `falls_back_to_full_redraw_when_kitty_image_is_taller_than_the_screen` checks the height limit; the full-redraw reservation test checks explicit forced rendering.
 
+## Empty prior frame on Termux resize
+
+The Rust deletion scan treated row 0 as present in an empty frame. Like the pinned TypeScript loop, it now skips the scan when the changed range has no old rows.
+
+Native RED/GREEN: `tui_render::draws_kitty_image_when_empty_termux_frame_grows` reproduced the slice panic at 40×10 → 40×12. It now checks both reserved row clears and the Kitty placement bytes, with no image deletion or screen clear. `tui_render::deletes_changed_image_ids_before_drawing_moved_placements` still proves that the old placement is deleted before the replacement is drawn.
+
 ## Re-pin e731bb033 (2026-11-26)
 
 `RootCompositor.children` exposes flow entries followed by bottom entries. `isComponentMounted` traverses both `Container` and `RootCompositor` descendants, so focus movement between mounted compositor children does not restore focus to an overlay. Rust uses the existing component downcast hook and returns the compositor's entry handles. `tui_focus::root_compositor_children_remain_mounted_during_focus_changes` mirrors the pinned root-compositor focus regression. Proof: the filtered `suite_interactive` test passes; `pi-tui` check and Clippy (`--all-targets -- -D warnings`), fmt check, `git diff --check`, and source inventory pass.

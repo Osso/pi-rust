@@ -2395,11 +2395,11 @@ fn expand_changed_range_for_kitty_images(
 }
 
 fn delete_changed_kitty_images(first_changed: usize, last_changed: usize, previous_lines: &[JsString]) -> JsString {
-    if last_changed < first_changed {
+    if last_changed < first_changed || first_changed >= previous_lines.len() {
         return JsString::default();
     }
     let mut ids = Vec::new();
-    let max_line = last_changed.min(previous_lines.len().saturating_sub(1));
+    let max_line = last_changed.min(previous_lines.len() - 1);
     for line in &previous_lines[first_changed..=max_line] {
         for id in extract_kitty_image_ids(line) {
             if !ids.contains(&id) {
