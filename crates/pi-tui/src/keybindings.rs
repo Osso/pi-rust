@@ -93,11 +93,11 @@ pub fn tui_keybindings() -> Vec<(JsString, KeybindingDefinition)> {
         ("tui.editor.pageDown", definition(&["pageDown"], "Page down")),
         (
             "tui.editor.deleteCharBackward",
-            definition(&["backspace"], "Delete character backward"),
+            definition(&["backspace", "shift+backspace"], "Delete character backward"),
         ),
         (
             "tui.editor.deleteCharForward",
-            definition(&["delete", "ctrl+d"], "Delete character forward"),
+            definition(&["delete", "shift+delete", "ctrl+d"], "Delete character forward"),
         ),
         (
             "tui.editor.deleteWordBackward",

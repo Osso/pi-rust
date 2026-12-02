@@ -2266,11 +2266,11 @@ impl Editor {
             self.delete_word_forward();
             return true;
         }
-        if keybindings.matches(data, "tui.editor.deleteCharBackward") || matches_key(data, "shift+backspace") {
+        if keybindings.matches(data, "tui.editor.deleteCharBackward") {
             self.handle_backspace();
             return true;
         }
-        if keybindings.matches(data, "tui.editor.deleteCharForward") || matches_key(data, "shift+delete") {
+        if keybindings.matches(data, "tui.editor.deleteCharForward") {
             self.handle_forward_delete();
             return true;
         }

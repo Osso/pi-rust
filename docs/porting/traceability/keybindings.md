@@ -35,6 +35,8 @@ GAP (typed-input exclusion): a malformed JavaScript key array with one `undefine
 
 Proof: 13 keybinding unit tests, the source resolved/conflict differential, and the global-manager identity differential. Status at that pin: done.
 
-## Re-pin 6490d9fac delta (pending)
+## Re-pin 6490d9fac: shared deletion defaults
 
-The backward character deletion defaults are now `backspace`, `shift+backspace`; forward defaults are `delete`, `shift+delete`, `ctrl+d`, in order. The added source regression covers shifted terminal encodings in single-line `Input` and replacement bindings in `Editor`. The changed row remains `todo` until native behavior and existing differential proof are verified. See [re-pin classification](../repin-6490d9fac-proof.md#changed-path-classification).
+`keybindings.ts:93–100` adds `shift+backspace` after `backspace` and `shift+delete` between `delete` and `ctrl+d`. Native `tui_keybindings` matches these ordered defaults. `Input` and `Editor` use the same configurable actions; a user override replaces the complete default list.
+
+Proof: `differential_keybindings` 2/2 compares the complete resolved registry and global manager behavior directly against the unmodified `6490d9fac` pin. `shifted_delete` 2/2 proves default and replaced bindings through real Input and Editor edits; see [editor RED/GREEN](editor.md#re-pin-6490d9fac-shared-character-deletion).
