@@ -8,8 +8,8 @@
 //!
 //! - `SIGKILL` of the holder (no Rust `Drop` runs) — the watchdog sees the
 //!   recorded test PID vanish.
-//! - normal holder exit — `Drop` kills the tsx wrapper and the watchdog sees
-//!   its parent change.
+//! - normal holder exit — `Drop` kills the oracle process group and waits for
+//!   its stderr writers to close.
 
 use std::io::Write;
 use std::path::Path;
@@ -199,4 +199,40 @@ fn oracle_process_tree_exits_when_the_test_process_is_killed() {
 #[test]
 fn oracle_process_tree_exits_when_the_holder_drops_the_oracle() {
     assert_oracle_tree_exits("drop", false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn oracle_drop_waits_for_the_last_stderr_writer() {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+
+    let oracle = oracle::TsOracle::spawn("lifecycle-oracle.ts", "packages/coding-agent/src");
+    let wrapper_pid = oracle.pid();
+    let wrapper = Pid::from_raw(i32::try_from(wrapper_pid).unwrap()).unwrap();
+    let wrapper_fd = pidfd_open(wrapper, PidfdFlags::empty()).expect("oracle wrapper pidfd");
+    // Keep a real stderr writer alive after the wrapper exits, without relying on scheduler timing.
+    let late_writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(format!("/proc/{wrapper_pid}/fd/2"))
+        .expect("duplicate the oracle stderr writer");
+
+    let (finished, completion) = channel();
+    let dropper = std::thread::spawn(move || {
+        drop(oracle);
+        finished.send(()).expect("report oracle cleanup completion");
+    });
+    let mut descriptors = [PollFd::new(&wrapper_fd, PollFlags::IN)];
+    let timeout = Timespec::try_from(SHUTDOWN_TIMEOUT).unwrap();
+    assert_eq!(poll(&mut descriptors, Some(&timeout)).unwrap(), 1, "wrapper must exit");
+
+    let result_before_eof = completion.recv_timeout(Duration::from_millis(100));
+    drop(late_writer);
+    dropper.join().expect("cleanup must finish after stderr closes");
+    assert_eq!(
+        result_before_eof,
+        Err(RecvTimeoutError::Timeout),
+        "oracle cleanup returned while stderr still had a writer"
+    );
 }
