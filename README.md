@@ -67,7 +67,8 @@ For a bounded CLI startup proof, use the same boundary explicitly:
 
 ```text
 python3 scripts/test-sandbox.py -- /absolute/path/to/pi
-python3 scripts/test-isolation-test.py /absolute/path/to/built/pi
+cargo build --locked --target-dir target -p pi-coding-agent --bin pi
+python3 scripts/test-isolation-test.py target/debug/pi
 ```
 
 The launcher masks `/home/osso/.cargo/bin/claude-memory` with a child-only,
@@ -107,7 +108,10 @@ a nested user/mount namespace creates private `/dev` and devpts/ptmx; no host
 PTY allocator or device permissions are changed. Local HTTP/oracle fixtures, PTY descriptors, process
 groups and parent watchdogs remain usable. The bounded regression uses an outer
 namespace with a forbidden fake at the absolute helper path, real default Pi
-startup/double-Ctrl+C shutdown, and real loopback HTTP across nested guards. A separate nested-runner probe
+startup/double-Ctrl+C shutdown, and real loopback HTTP across nested guards.
+Build the CLI in this checkout so its executable remains visible inside the guard.
+Empty startup does not index a transcript; a second PTY resumes a private fixture
+and verifies the exact shutdown hook arguments. A separate nested-runner probe
 allocates a private PTY, checks dropped capabilities, helper masking and denied
 external routes without inheriting the startup probe's private devices. It
 never uses the installed helper, even against the old runner.
