@@ -16,8 +16,8 @@ VERIFIED (Git diff): five modified paths and one added test, all under `packages
 
 | Source/path | Verified change | Classification |
 |---|---|---|
-| `packages/tui/src/components/editor.ts` | Character deletion branches no longer independently match `shift+backspace` or `shift+delete`; only the shared configurable binding decides. | `todo`; [editor trace](traceability/editor.md#re-pin-6490d9fac-shared-character-deletion-pending) |
-| `packages/tui/src/keybindings.ts` | Default backward keys are `backspace`, `shift+backspace`; forward keys are `delete`, `shift+delete`, `ctrl+d`. | `todo`; [keybindings trace](traceability/keybindings.md#re-pin-6490d9fac-delta-pending) |
+| `packages/tui/src/components/editor.ts` | Character deletion branches no longer independently match `shift+backspace` or `shift+delete`; only the shared configurable binding decides. | `todo`; [editor trace](traceability/editor.md#re-pin-6490d9fac-shared-character-deletion) |
+| `packages/tui/src/keybindings.ts` | Default backward keys are `backspace`, `shift+backspace`; forward keys are `delete`, `shift+delete`, `ctrl+d`. | `todo`; [keybindings trace](traceability/keybindings.md#re-pin-6490d9fac-shared-deletion-defaults) |
 | `packages/tui/test/shifted-delete.test.ts` | Adds nine cases: seven single-line default deletion cases (including Kitty, modifyOtherKeys, CSI and legacy shifted encodings) and two multiline editor custom override cases. The override inhibits the old shifted aliases. | Added test, excluded from source rows; native proof pending. |
 | `packages/coding-agent/docs/keybindings.md`, `packages/tui/CHANGELOG.md` | Document shared character deletion bindings for the editor and single-line input. | Documentation, excluded from source rows. |
 | `packages/coding-agent/docs/skills.md` (`c519a4947`) | Clarifies that Pi ignores the experimental `allowed-tools` field and that it does not grant approval. No code, test or dependency change. | Docs-only commit; no source row reset. |
@@ -39,3 +39,18 @@ VERIFIED (2026-12-02; protected commands via `scripts/test-sandbox.py` unless in
 | `cargo fmt --check`, `git diff --check` (unguarded) | Pass. |
 
 The prepared source remained clean after all preflights. These are focused infrastructure checks, not proof of the TUI changes or a full workspace gate.
+
+## Integrated changed-module closure
+
+VERIFIED (Git, 2026-12-02): Rust `1015177fc` is integrated in `a25f6a61e`. The keybindings registry adds the shifted deletion defaults in source order; the editor removes its independent shifted aliases, so a custom binding replaces the complete default list. Input uses the same registry without a code change. The [editor](traceability/editor.md#re-pin-6490d9fac-shared-character-deletion), [keybindings](traceability/keybindings.md#re-pin-6490d9fac-shared-deletion-defaults) and [input](traceability/input.md#re-pin-6490d9fac-shared-deletion-defaults) traces record the changed behavior and proof.
+
+Integrated test evidence supplied at handoff (not rerun for this documentation checkpoint):
+
+| Scope | Result |
+|---|---|
+| `shifted_delete` | RED 2/2, GREEN 2/2; both components honor default and overridden deletion, including shifted terminal encodings and grapheme boundaries. |
+| `differential_keybindings` | 2/2 pass against the unmodified common pin. |
+| `differential_input` | 1/1 pass against the unmodified common pin. |
+| Editor/input regression targets | 309 passed. |
+
+Coverage at closure: 903 rows, 210,629 lines; 874 done, 29 gap, 0 partial, 0 todo. No new broad gate is claimed.
