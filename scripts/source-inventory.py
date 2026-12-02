@@ -11,7 +11,7 @@ SOURCE_EXTENSIONS = {".ts", ".js", ".mjs", ".cjs", ".c", ".sh", ".sql", ".css", 
 OTHER_EXTENSIONS = {".md", ".json", ".jsonl", ".service", "", ".png", ".node", ".wasm"}
 STATUSES = {"todo", "partial", "done", "gap"}
 REMOVED = "## Removed by re-pin (old pin only)"
-REPIN_BASE = "52dff9fcf4baba723c017796acc4eac3f69432ba"  # closed matrix at 11413358f before the 73438708a re-pin
+REPIN_BASE = "d28f0cc28bf41570ef989a8ecbbf2cc98b70af15"  # closed matrix at 73438708a before the bf0730a4e re-pin
 
 
 def git(root, *args):

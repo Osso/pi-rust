@@ -2,19 +2,43 @@
   [
     "M",
     [
-      "packages/coding-agent/CHANGELOG.md"
+      "packages/coding-agent/docs/server.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/extensions/goal/src/mission.ts"
+      "packages/coding-agent/src/cli/server-worker.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/goal-mission.test.ts"
+      "packages/coding-agent/src/core/session-control-db.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/session-control-db/runtime-mailbox-listeners.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/session-control-db/session-metadata.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/session-directory.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/server-session-summary.test.ts"
     ]
   ]
 ]

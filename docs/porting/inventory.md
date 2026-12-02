@@ -12,11 +12,11 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 ## Re-pin reconciliation (verified: 2026-12-02)
 
-VERIFIED (Git): the requested target is `73438708afe5c2ac410d6ef168461988a4d054ff`, tree `3ec311a4d52b3fe5bacfc337c19e705d521c03c4`, a descendant of `11413358f`. The previous matrix is Rust commit `52dff9fcf` (903 rows, 210,566 lines), after the [integrated module closure](repin-11413358f-proof.md#integrated-module-closure-2026-12-02).
+VERIFIED (Git): the requested target is `bf0730a4e1b198457d92165df7311687ace8b27b`, tree `ebbb0d9eddf5c900294e8ce6f240e9ddeb9120bf`, a descendant of `73438708a`. The previous matrix is Rust commit `d28f0cc28` (903 rows, 210,569 lines), after the [integrated module closure](repin-73438708a-proof.md#integrated-changed-module-2026-12-02).
 
-VERIFIED (inventory): at regeneration the matrix has **903 unique files / 210,569 lines**: `done` 873, `gap` 29, `partial` 0, `todo` 1. Byte-identical rows retain their status and proof. The one modified source row, `coding-agent/extensions/goal/src/mission.ts`, resets to `todo`. See the [active re-pin proof inventory](repin-73438708a-proof.md); the [11413358f proof inventory](repin-11413358f-proof.md) is historical.
+VERIFIED (inventory): at regeneration the matrix has **903 unique files / 210,628 lines**: `done` 869, `gap` 29, `partial` 0, `todo` 5. Byte-identical rows retain their status and proof. The five changed source rows reset to `todo`. See the [active re-pin proof inventory](repin-bf0730a4e-proof.md); the [73438708a proof inventory](repin-73438708a-proof.md) is historical.
 
-VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% 11413358f 73438708a -- packages`: three modified, no additions, renames or deletions. Source selection retains one modified module; it excludes one test and one changelog. The previous classification remains at `52dff9fcf:docs/porting/repin-classification.json`.
+VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% 73438708a bf0730a4e -- packages`: six modified, one added, no renames or deletions. Source selection retains five modified modules; it excludes one added test and one modified server document. The previous classification remains at `d28f0cc28:docs/porting/repin-classification.json`.
 
 ## Repeatable validation
 
