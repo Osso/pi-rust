@@ -59,6 +59,19 @@
         "packages/coding-agent/src/core/session-reverse-scan.ts": "58117daa00ef6e48765ab39b94485299d760b4a0b1e8bff4261026ac9e72bb5c",
         "packages/coding-agent/test/session-cwd.test.ts": "95f2b1c524595053fb8c7e8c05d328c197ac3a7c6bbaa30d03ec4b0c9bf9b2c2"
       }
+    },
+    {
+      "approved": "2026-12-01",
+      "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+      "commit": "b9f0a260e30b53a55cc942501f4eb9b3bae52b13",
+      "checkout": "/home/osso/.worktrees/pi-delta-b9f0a260e",
+      "modules": {
+        "packages/coding-agent/src/cli/open-session.ts": "4443b00a264de9eb6bf48e8750e9efe1a04fff32acb55d79bf99ddf034fa1f1f",
+        "packages/coding-agent/src/cli/session-picker.ts": "69e3a545fa26c479a6bd50fec14cd7850b2cfa1f6017c15df724510d8929e4b0",
+        "packages/coding-agent/src/main.ts": "e06c6fe49a7838df8597c7dfe440d25e48c99c80398c45285f5d76ccb5082ee2",
+        "packages/coding-agent/src/core/session-manager.ts": "2b74524d3061b40539b2614b45a97a7606005eab2c6c3d076721b39181ec7693",
+        "packages/coding-agent/test/session-picker-selection.test.ts": "ea4fdf37b1ff65a1fc171dbe9042117878b7f69a044c3794adc2a2000f987385"
+      }
     }
   ]
 }

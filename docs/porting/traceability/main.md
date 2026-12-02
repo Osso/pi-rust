@@ -5,6 +5,18 @@ Native: `crates/pi-coding-agent/src/main.rs`, binary `src/bin/pi.rs`.
 
 **Baseline audit:** parity with `4f9e6f8a4` was established on 2026-10-25. [Contracts](../../specs/main-startup.md), [session cwd](../../specs/session-cwd.md), [HTTP authority](http-dispatcher.md).
 
+## Approved post-pin delta b9f0a260e (2026-12-01)
+
+[Exact delta and evidence](../deltas/startup-session-reuse.json). The common pin remains unchanged. Native `open_with_control_db` from the earlier cwd delta supplies all required constructor support.
+
+| Source branch | Native mapping | Behavioral proof |
+|---|---|---|
+| `cli/open-session.ts::openSessionOrExit` | `open_session_or_exit` opens with explicit DB after the existing transcript guard, archive restoration and new-path cwd decision. | RED/GREEN `startup_session_paths_and_existing_ids_restore_explicit_db_like_delta`, `session_argument_for_new_file_uses_resolved_startup_cwd`, `session_argument_restores_archive_before_open`; indexed missing-file failure remains covered by the actual CLI. |
+| `createSessionManager` `--resume` | `open_picker_selection` restores, opens with explicit DB, checks runtime availability if supplied and returns the manager. `select_session_for_process` returns that owned value; `create_session_manager` returns it directly, stops the theme watcher, and does not restore/open again. | [Picker terminal proof](session-picker.md#approved-post-pin-delta-b9f0a260e-2026-12-01), real `resume_flag_selects_a_session_and_starts_interactive_mode` and queued cancellation/archive PTY tests. |
+| `createSessionManager` existing `--session-id` | The exact local-ID branch opens with explicit DB. New ID creation is unchanged. | `startup_session_paths_and_existing_ids_restore_explicit_db_like_delta` compares the actual list/ID/open source calls and checks the native startup branch. The source reads back a native name update. |
+
+VERIFIED: 32 focused native tests and 4 exact-delta picker tests pass; the three startup binding tests failed before production edits. Logs and source invocation are in the delta evidence. Reverse-scan, read-only and continue behavior are outside this slice.
+
 ## Re-pin 4d836f6c5: RPC orchestration controls and server dispatch
 
 **VERIFIED (pinned source diff):** `main.ts` passes the first-party orchestration store and steering callback to RPC mode when orchestration exists. The shared controls read `runtime.session.sessionId` when steering or cancellation runs, not only at startup.

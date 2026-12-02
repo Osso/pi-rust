@@ -5,7 +5,7 @@ Rust: `crates/pi-coding-agent/src/cli/session_picker.rs`.
 
 | Symbol / branch | Rust | Proof |
 |---|---|---|
-| `selectSession`, validation/cancel/selection | `select_session`, `SelectSessionOutcome` | existing `main_interactive` PTY picker cases |
+| `selectSession`, validation/cancel/selection | `select_session`, `SelectSessionOutcome<T>` | existing `main_interactive` PTY picker cases; [approved startup delta](../deltas/startup-session-reuse.json) |
 | `loadSessions`, archive filtering and progress | `load_sessions` | `filters_by_archive_flag_and_forwards_progress` |
 | Names come from each loaded `SessionInfo.name`, no duplicate name lookup | `is_named` | `metadata_names_order_named_sessions_first_then_by_modification_time` |
 | Blank names are unnamed (JS trim) | `is_named` | `blank_names_do_not_count_as_named` |
@@ -29,12 +29,18 @@ Source `loadSessions` is private; no source rewriting or test-only export is int
 
 ## Native terminal-boundary proof
 
-`startup_ui::session_picker_validation_retry_and_cancel_reach_the_terminal_boundary` runs real select_session with a scripted terminal in a fresh process: explicit dark theme prevents probe input consumption, and input waits for the rendered validation error before retry. It asserts the selected path, visible error text, terminal stopped state, and Escape/Ctrl+C cancellation. No production timing changes were made. Frozen `SessionList.handleInput` never invokes onExit; that keyboard path is unreachable (parent-confirmed 2026-10-25), not a missing native keyboard feature.
+`startup_ui::session_picker_validation_retry_and_cancel_reach_the_terminal_boundary` runs real select_session with a scripted terminal in a fresh process: explicit dark theme prevents probe input consumption, and input waits for the rendered validation error before retry. It originally asserted the selected path, visible error text, terminal stopped state, and Escape/Ctrl+C cancellation; the delta below extends this to the validator result. No production timing changes were made. Frozen `SessionList.handleInput` never invokes onExit; that keyboard path is unreachable (parent-confirmed 2026-10-25), not a missing native keyboard feature.
 
 GREEN: df6a73a6e: /tmp/settings-models-picker-green.log (7 loaders);9ad0f9f28: /tmp/settings-models-picker-ui-green.log (visible validation retry and both cancel keys). Targeted warning-mode clippy at69513786b: `/tmp/settings-models-checkpoint-clippy.log`, exit0; existing warnings at control_command.rs:55 and sessions_command.rs:136 are unchanged conversions, none on changed lines. Changed Rust/TS manually audited for readability; no in-scope violations.
 - Recorded gap (w28): the loader runs the synchronous `SessionManager::list` on the UI thread, so a first-time scan (no metadata index) blocks Escape/progress until it returns; frozen async fs scans yield. Indexed listings are unaffected.
 - Bug-hunt fix (w46): the startup picker stops without a clearing frame, so its last screen stays (frozen `ui.stop()` only). Test `session_picker_validation_retry_and_cancel_reach_the_terminal_boundary`.
 - Bug-hunt fix (w52): the startup selector host delegates focus to the list and drains its callbacks per key, so an uncached scope clears its rows before the next queued key (frozen `session-selector.ts:563–569,1042–1064`); `queued_picker_keys_cannot_act_on_the_previous_scope` covers Tab+Enter and a three-Tab cycle in one input batch.
+
+## Approved post-pin delta b9f0a260e (2026-12-01)
+
+The callback result is now the successful selection: `ValidateSelection<T>` returns `Result<T, JsString>`, the event carries the owned `T`, and `SelectSessionOutcome<T>::Selected` delivers it after stopping the UI. Path-only callers use an identity validator (the equivalent of the TS no-validator overload). A validation error still displays its message and keeps the selector open; cancel and exit outcomes are unchanged. The per-input-event termination rule below is retained.
+
+VERIFIED: the exact later source's `session-picker-selection.test.ts` passes all four tests. Native `startup_ui::session_picker_validation_retry_and_cancel_reach_the_terminal_boundary` now checks the distinct validator-produced value, one failed and one successful call, cancellation after a failed call, zero calls on immediate Escape/Ctrl+C, terminal stop and no final clear/redraw. The path-only concurrency tests and lossless validation error/path test also pass. The startup caller returns the owned `SessionManager` without reopening. [Branch and proof ledger](../deltas/startup-session-reuse.json).
 
 ## Cancellation with queued terminal input
 

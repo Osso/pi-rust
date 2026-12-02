@@ -66,6 +66,8 @@ The user-approved Mermaid reference at `532f7d12` is a separate historical linea
 
 The `ebf931b92` reopened-session reference is a detached checkout at the exact later commit. Its root `node_modules` and package-local dependency directories (`packages/{coding-agent,agent-core,ai}/node_modules`) link to the corresponding read-only common-pin directories. Only the reopened-session and persisted-restart delta fixtures select its runtime; their sibling imports use the same later checkout. The [delta proof](deltas/reopen-session-cwd.json) limits native changes to the specified behavior and required constructor support.
 
+The `b9f0a260e` startup-session reference is another immutable checkout. The startup oracle selects its unique `cli/open-session.ts` entry and uses the sibling manager/control-store modules there, not the session-manager entry of another delta. The original picker-selection test also runs from this checkout under the mandatory runner without changing source or writing its config/result cache. [Startup delta proof](deltas/startup-session-reuse.json).
+
 Exposure is not selection. Individual differential tests may select a locked
 module; other oracles import the common `source-lock.json` source. Resident-session
 proof now uses the common re-pin only; its former separate 8f8 module selector

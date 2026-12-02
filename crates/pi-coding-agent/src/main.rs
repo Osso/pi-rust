@@ -1437,7 +1437,8 @@ fn open_session_or_exit(
     };
     let transcript_path = crate::core::session_transcript::read_session_transcript_path(&restored);
     let cwd_override = (!exists_sync(&transcript_path)).then_some(cwd);
-    SessionManager::open(&restored, session_dir, cwd_override).map_err(|error| report_session_error(&error))
+    SessionManager::open_with_control_db(&restored, session_dir, cwd_override, control_db_path)
+        .map_err(|error| report_session_error(&error))
 }
 
 fn fork_session_or_exit(
@@ -1497,13 +1498,32 @@ impl crate::cli::session_picker::SessionLoader for MainSessionsLoader {
     }
 }
 
+fn open_picker_selection(
+    path: &JsString,
+    session_dir: Option<&JsString>,
+    control_db_path: Option<&JsString>,
+) -> Result<SessionManager, JsString> {
+    let restored = match control_db_path {
+        Some(db) => crate::core::session_archive_storage::restore_archived_session(db, path)
+            .map_err(|error| error.message().clone())?,
+        None => path.clone(),
+    };
+    let session = SessionManager::open_with_control_db(&restored, session_dir, None, control_db_path)
+        .map_err(|error| error.message().clone())?;
+    if let Some(db) = control_db_path {
+        crate::core::session_control_db::assert_main_session_runtime_available(db, session.get_session_id())
+            .map_err(|error| error.message().clone())?;
+    }
+    Ok(session)
+}
+
 /// `selectSession(...)` with the process terminal and environment.
 async fn select_session_for_process(
     cwd: &JsString,
     session_dir: Option<&JsString>,
     settings_manager: &SettingsManager,
     control_db_path: Option<&JsString>,
-) -> Result<crate::cli::session_picker::SelectSessionOutcome, CallbackError> {
+) -> Result<crate::cli::session_picker::SelectSessionOutcome<SessionManager>, CallbackError> {
     let loader = |scope| {
         Arc::new(MainSessionsLoader {
             cwd: cwd.clone(),
@@ -1512,21 +1532,10 @@ async fn select_session_for_process(
             scope,
         }) as Arc<dyn crate::cli::session_picker::SessionLoader>
     };
-    let validate_selection = control_db_path.map(|control_db_path| {
-        let control_db_path = control_db_path.clone();
-        let session_dir = session_dir.cloned();
-        Arc::new(move |path: &JsString| {
-            let restored = crate::core::session_archive_storage::restore_archived_session(&control_db_path, path)
-                .map_err(|error| error.message().clone())?;
-            let selected =
-                SessionManager::open(&restored, session_dir.as_ref(), None).map_err(|error| error.message().clone())?;
-            crate::core::session_control_db::assert_main_session_runtime_available(
-                &control_db_path,
-                selected.get_session_id(),
-            )
-            .map_err(|error| error.message().clone())
-        }) as Arc<dyn Fn(&JsString) -> Result<(), JsString>>
-    });
+    let selection_dir = session_dir.cloned();
+    let selection_db = control_db_path.cloned();
+    let validate_selection =
+        Arc::new(move |path: &JsString| open_picker_selection(path, selection_dir.as_ref(), selection_db.as_ref()));
     let env: BTreeMap<String, String> = pi_js_compat::process_env::vars().into_iter().collect();
     let terminal = if is_stdout_taken_over() {
         pi_tui::terminal::ProcessTerminal::with_output(Box::new(std::io::stderr()))
@@ -1623,24 +1632,16 @@ pub async fn create_session_manager(
                 CallbackError::from("--resume needs an interactive terminal; pass --session <id> instead").into(),
             );
         }
-        let outcome = select_session_for_process(cwd, session_dir, settings_manager, control_db_path).await?;
+        let outcome = select_session_for_process(cwd, session_dir, settings_manager, control_db_path).await;
         stop_theme_watcher();
-        match outcome {
-            crate::cli::session_picker::SelectSessionOutcome::Selected(path) => {
-                let restored = match control_db_path {
-                    Some(db) => crate::core::session_archive_storage::restore_archived_session(db, &path)
-                        .map_err(|error| report_session_error(&error))?,
-                    None => path,
-                };
-                return SessionManager::open(&restored, session_dir, None)
-                    .map_err(|error| report_session_error(&error));
-            }
+        return match outcome? {
+            crate::cli::session_picker::SelectSessionOutcome::Selected(session) => Ok(session),
             crate::cli::session_picker::SelectSessionOutcome::Cancelled => {
                 console_log(Chalk::stdout().dim("No session selected"));
-                return Err(MainExit(0).into());
+                Err(MainExit(0).into())
             }
-            crate::cli::session_picker::SelectSessionOutcome::Exited => return Err(MainExit(0).into()),
-        }
+            crate::cli::session_picker::SelectSessionOutcome::Exited => Err(MainExit(0).into()),
+        };
     }
 
     if parsed.continue_session.is_some_and(|value| value) {
@@ -1651,7 +1652,8 @@ pub async fn create_session_manager(
         && let Ok(Some(ResolvedSession::Local(path))) =
             find_local_session_by_exact_id(session_id, cwd, session_dir, control_db_path)
     {
-        return SessionManager::open(&path, session_dir, None).map_err(|error| report_session_error(&error));
+        return SessionManager::open_with_control_db(&path, session_dir, None, control_db_path)
+            .map_err(|error| report_session_error(&error));
     }
     let mut options = NewSessionOptions {
         id: session_id,

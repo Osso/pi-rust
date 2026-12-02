@@ -8,6 +8,8 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 - [x] Keep one AuthStorage across runtime recreation so runtime API keys survive switches.
 - [x] Open cross-project sessions and restore archived selections as specified in [session cwd](session-cwd.md).
 - [x] Open a missing explicit `--session <path>` with the resolved startup cwd. If `--session <id>` resolves through the index but its transcript is missing, fail with `Session transcript is missing: <path>` and do not create a replacement.
+- [x] Bind the explicit control DB when opening a startup `--session` or an existing `--session-id`. Restore indexed cwd and session name without changing the transcript header.
+- [x] For `--resume`, return the manager from successful validation without restoring or opening that session again. A validation error leaves the picker open for retry or cancellation. Cancel must not dispatch later queued keys. ([Approved startup delta](../porting/deltas/startup-session-reuse.json).)
 - [x] On startup, migrate legacy OAuth/API-key credentials to `auth.json` before consuming `oauth.json` or `settings.json`. If creating or writing `auth.json` fails, propagate the Node filesystem error and keep both legacy sources available for retry. (Frozen migration source: 258073c32.)
 
 - [x] Interactive main startup and package commands present the real trust selector and persist the selected decision; UI failures propagate.
@@ -26,12 +28,14 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 ## Implementation inventory
 
 - `crates/pi-coding-agent/src/main.rs`: startup orchestration and runtime factory.
+- `crates/pi-coding-agent/src/cli/session_picker.rs`: startup picker validation and selection.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/main.rs`: startup helper, model-option, factory-load, proxy, recreated-runtime and new-session cwd tests.
 - `crates/pi-coding-agent/tests/main_process.rs`: indexed-session missing-transcript regression and missing-model RPC recovery, replacement diagnostics, and print/JSON startup failure.
-- `crates/pi-coding-agent/tests/main_interactive.rs`: real PTY missing-model startup warning.
+- `crates/pi-coding-agent/tests/main_interactive.rs`: real PTY missing-model startup warning, resume selection, queued archive/cancel order.
+- `crates/pi-coding-agent/tests/startup_ui.rs`: validated picker result, failed validation/retry and cancel at the terminal boundary.
 - `crates/pi-coding-agent/tests/main_process.rs`: provider-without-model differential, configured Supervisor scope, and `startup_reports_runtime_diagnostics_before_list_and_print_dispatch` for exact source/native diagnostics before both CLI paths.
 - `crates/pi-coding-agent/tests/differential_catalog_startup.rs`: fresh catalog loading before registry/list-model output and offline-refresh cache preservation.
 - `crates/pi-coding-agent/tests/export_terminal.rs`: existing paths take precedence over external session aliases.

@@ -1,0 +1,54 @@
+{
+  "delta": "b9f0a260e30b53a55cc942501f4eb9b3bae52b13",
+  "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+  "reference": "../delta-lock.json",
+  "prerequisites": [
+    {
+      "commit": "74e6bea002714113f2ca87677b13263a56e99725",
+      "ported": "Metadata-aware SessionManager.open is already available as open_with_control_db from the reopened-session cwd delta. No new storage implementation is needed.",
+      "excluded": "Reverse-scan optimization, read-only open, continueRecent changes."
+    },
+    {
+      "commit": "6afab22cc84500b244681b4e50ddc0b4766a60f7",
+      "classification": "Adjacent documentation only; no behavior prerequisite."
+    }
+  ],
+  "fixture": "oracle/startup-session-reuse-oracle.mts selects cli/open-session.ts through PI_APPROVED_DELTA and imports sibling SessionManager/control-store modules from that same checkout. The existing-id source probe performs the same actual list/exact-id/open calls as private createSessionManager; it does not invoke the whole main function.",
+  "frozen": {
+    "picker": "Successful validation is discarded; selectSession returns the path and main restores/opens again.",
+    "explicitSession": "Live common-pin openSessionOrExit returns header cwd, null metadataControlDbPath and null name although the explicit control DB contains a different cwd and name."
+  },
+  "approved": {
+    "picker": "Successful validation returns the validated value. Restore archive, open with the explicit control DB, then assert runtime availability and return the manager. Failed validation remains in the picker; cancellation and onExit still stop it.",
+    "explicitSession": "Existing --session path/ID and existing --session-id return a manager bound to the explicit control DB, with indexed cwd and name; JSONL header cwd stays unchanged.",
+    "newPath": "A missing explicit path still uses resolved startup cwd, with the explicit control DB attached."
+  },
+  "sourceProof": {
+    "test": "packages/coding-agent/test/session-picker-selection.test.ts at the exact locked delta",
+    "invocation": "python3 scripts/test-sandbox.py -- node /home/osso/.worktrees/pi-delta-b9f0a260e/node_modules/vitest/vitest.mjs run --root /home/osso/.worktrees/pi-delta-b9f0a260e/packages/coding-agent --config /home/osso/.worktrees/pi-delta-b9f0a260e/packages/coding-agent/vitest.config.ts --configLoader runner --no-cache --maxWorkers=1 test/session-picker-selection.test.ts",
+    "result": "4 passed, including successful validator instance return and failed-validation retry."
+  },
+  "nativeProof": {
+    "red": "main-red-assertions.log: all three targeted startup tests fail before production edits. Existing path/ID/session-id all return header cwd and null DB/name; new explicit path and archive opens return no DB.",
+    "green": "focused-green.log: all 32 selected native tests pass (12 main, 2 concurrency, 1 scripted startup UI, 2 core-process, 8 interactive, 7 loader cases).",
+    "tests": [
+      "main::startup_session_paths_and_existing_ids_restore_explicit_db_like_delta",
+      "main::session_argument_for_new_file_uses_resolved_startup_cwd",
+      "main::session_argument_restores_archive_before_open",
+      "startup_ui::session_picker_validation_retry_and_cancel_reach_the_terminal_boundary",
+      "session_picker_concurrency::{pending_current_and_all_loads_do_not_block_picker_escape,queued_picker_keys_cannot_act_on_the_previous_scope}",
+      "suite_interactive::main_interactive::resume_* and closing_resume_does_not_abandon_a_confirmed_deletion",
+      "suite_interactive::lossless_interactive_selectors::picker_selection_and_validation_retain_unpaired_path_units",
+      "suite_core_3::main_process::{indexed_session_without_transcript_fails_instead_of_recreating_it,terminal_required_resume}",
+      "suite_session_1::session_picker::*"
+    ],
+    "persistence": "Exact delta source writes a real JSONL and explicit SQLite row with different header/indexed cwd and a name. Compare both source opens and all three Rust startup opens; then rename through the returned native manager, and compare the actual source readback, including unchanged header and stored cwd/name. No format or storage-algorithm changes.",
+    "picker": "The scripted terminal returns a typed validator-produced session ID/cwd, distinct from the path, after one rejected and one successful validation. It asserts cancel after rejection, Escape/Ctrl+C without validation, exact attempt counts, stopped terminal and no final clear/redraw. Native main returns the owned SessionManager in Selected without a second restore/open."
+  },
+  "gates": {
+    "clippy": "cargo clippy -j4 -p pi-coding-agent --lib --bin pi --test main --test startup_ui --test session_picker_concurrency --test suite_interactive --test suite_core_3 --test suite_session_1 -- -D warnings; targeted-clippy.log",
+    "format": "cargo fmt --all --check; fmt-check.log (exit 0)",
+    "inventory": "python3 scripts/source-inventory.py; source-inventory.log (901 rows, 210192 lines, 872 done, 29 gap, no mismatches)"
+  },
+  "logs": "/tmp/pi-rust-port-startup-reuse/"
+}
