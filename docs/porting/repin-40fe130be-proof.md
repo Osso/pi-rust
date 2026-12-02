@@ -47,3 +47,7 @@ VERIFIED (Git and test inspection, 2026-12-02): merge `4033cc4b3` integrates imp
 | UI library Clippy (`-D warnings`) | Pass. |
 
 The test and Clippy results are from the supplied implementation receipt, not new executions at this docs-only checkpoint. The sole changed source row is now `done`. Final source counts: 903 rows, 210,627 lines; 874 done, 29 gap, 0 partial, 0 todo. No full workspace gate or new broad parity claim.
+
+## Full workspace run: INVALID
+
+The reported run for `40fe130be` finished with 7,139 passed, 1,406 failed, and 173 skipped. The canonical pin changed to `b7678e082` during execution, so the run is not acceptance evidence for either pin. At least one failure explicitly reported that the `40fe130be` checkout was missing inside the sandbox. The causes of the other failures have not been established.

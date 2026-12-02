@@ -12,7 +12,7 @@ VERIFIED (complete Git diff): the following three files changed. Only the classi
 
 | Path under `packages/ai/` | Change | Proof status |
 |---|---|---|
-| `src/utils/retry.ts` | Recognizes the word-bounded phrase `upstream SSE stream failed` as transient. | `todo`; [retry trace](traceability/retry.md). No new Rust behavior proof. |
+| `src/utils/retry.ts` | Recognizes the word-bounded phrase `upstream SSE stream failed` as transient. | `done`; integrated `30d86b4e3`. The [retry trace](traceability/retry.md#b7678e082-re-pin-upstream-sse-failure) records native case and word-boundary checks, a frozen differential (524 assistant-message cases), and a session test: one retry made two provider calls, not three. |
 | `test/retry.test.ts` | Adds `upstream_error: upstream SSE stream failed` to the transient cases. | Test; excluded from inventory. |
 | `CHANGELOG.md` | Describes the classifier change. | Documentation; excluded from inventory. |
 
@@ -24,4 +24,4 @@ The [tree-selector closure](repin-40fe130be-proof.md#integrated-changed-module-c
 
 VERIFIED (2026-12-02): both protected selectors (`typecheck-reference.mjs check` and `session-name-reference.mjs`) returned `/home/osso/.worktrees/pi-rust-source-b7678e082`. All five protected `oracle/*.test.mjs` suites passed (26 tests). Protected Python suites passed: `test_source_inventory.py` (3 tests) and `test_test_sandbox.py` (16 tests).
 
-VERIFIED (inventory): 903 rows, 210,628 lines; 873 done, 29 gap, 0 partial, 1 todo. Only the retry row changed; the other 902 rows and the removed appendix did not. These checks establish the re-pin, not retry parity or workspace acceptance.
+VERIFIED (inventory at regeneration): 903 rows, 210,628 lines; 873 done, 29 gap, 0 partial, 1 todo. Closing the retry row gives 874 done, 29 gap, 0 partial, 0 todo. The closure uses the recorded classifier proof, not a new test run or a workspace gate.
