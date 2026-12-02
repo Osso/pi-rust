@@ -7,6 +7,8 @@ Byte-identical rows keep their status and proof. Modified/renamed/added rows are
 
 Level is the old import-graph depth where available, not recomputed for changed modules.
 
+Post-pin, outside the common totals: [`server-remote-grants.ts`](traceability/server-remote-grants.md) is ported as standalone storage only at [`77cc3aa79`](deltas/remote-grant-storage.json). Reciprocal native/TS file proofs cover the final formats; server integration is not ported in this slice.
+
 ## agent-core (30 files, 8836 lines)
 
 | Source | Lines | Level | Status | Rust | Notes |

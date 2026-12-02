@@ -152,6 +152,15 @@
       "modules": {
         "packages/coding-agent/src/cli/server-daemon.ts": "9c912f1bc5e4cf99cf8074c59cf8170ef6c9937dc9c65c8dd444dc7aa6786ae4"
       }
+    },
+    {
+      "approved": "2026-12-02",
+      "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+      "commit": "77cc3aa7991052cf2c65bff8a839d1aff8e12991",
+      "checkout": "/home/osso/.worktrees/pi-delta-77cc3aa79",
+      "modules": {
+        "packages/coding-agent/src/cli/server-remote-grants.ts": "95edf73c6c86f117c05db546b9991fc67fc2f1d12ca6bdd6fb46b556ccd587ac"
+      }
     }
   ]
 }
