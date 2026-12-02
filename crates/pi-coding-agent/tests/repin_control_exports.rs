@@ -518,3 +518,88 @@ fn legacy_live_identity_without_incarnation_is_not_superseded_by_current_nonce()
         peer
     );
 }
+
+#[test]
+fn exact_session_queries_match_current_source_both_ways() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let pid = std::process::id();
+    for source_writes in [true, false] {
+        let db = fixture_db_path(
+            &temp,
+            if source_writes {
+                "source.sqlite"
+            } else {
+                "native.sqlite"
+            },
+        );
+        for (path, id, child, archived) in [
+            ("/a", "target", false, false),
+            ("/z", "target", true, false),
+            ("/archived", "target", false, true),
+            ("/prefix", "target-extra", false, false),
+            ("/name", "other", false, false),
+        ] {
+            let mut row = metadata(path, id, 1, child);
+            row["name"] = json!("target");
+            row["modifiedAt"] = json!(if child {
+                "2026-01-01T00:10:00.000Z"
+            } else {
+                "2026-01-01T00:00:00.000Z"
+            });
+            row["createdAt"] = json!("2026-01-01T00:00:00.000Z");
+            if archived {
+                row["archivedAt"] = json!("2026-01-01T00:11:00.000Z");
+            }
+            if source_writes {
+                call(&mut ts, "writeSessionMetadata", json!([db, row]));
+            } else {
+                let metadata: WritableSessionMetadata = js_json::from_value(&row).unwrap();
+                write_session_metadata(&db, &metadata).unwrap();
+            }
+        }
+        for id in ["target", "tar", "missing"] {
+            let rows = list_active_session_metadata_by_id(&db.clone().into(), &id.into()).unwrap();
+            assert_eq!(
+                js_json::to_value(&rows).unwrap(),
+                call(&mut ts, "listActiveSessionMetadataById", json!([db, id]))
+            );
+            assert_eq!(rows.len(), if id == "target" { 2 } else { 0 });
+        }
+        for (session_id, agent_id, listener_pid) in [
+            ("target", None, pid),
+            ("child", Some("agent"), pid),
+            ("unrelated", None, pid + 1),
+        ] {
+            let recipient = RuntimeMailboxAddress {
+                session_id: session_id.into(),
+                agent_id: agent_id.map(JsString::from),
+            };
+            if source_writes {
+                call(
+                    &mut ts,
+                    "registerRuntimeMailboxListener",
+                    json!([db, recipient, listener_pid, null]),
+                );
+            } else {
+                register_runtime_mailbox_listener(&db, &recipient, listener_pid, None, Default::default()).unwrap();
+            }
+        }
+        // A historical same-PID listener from before registration retired duplicates.
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute("INSERT INTO runtime_mailbox_listeners (recipient_session_id, recipient_agent_id_key, pid, updated_at) VALUES ('older', '', ?, '2025-12-31T23:59:00.000Z')", [pid]).unwrap();
+        for id in ["target", "older", "child", "missing", "unrelated"] {
+            let rows = list_runtime_mailbox_listeners_for_main_session(&db.clone().into(), &id.into()).unwrap();
+            assert_eq!(
+                js_json::to_value(&rows).unwrap(),
+                call(&mut ts, "listRuntimeMailboxListeners", json!([db, id]))
+            );
+            let expected = match id {
+                "target" | "older" => 2,
+                "unrelated" => 1,
+                _ => 0,
+            };
+            assert_eq!(rows.len(), expected);
+        }
+    }
+}
