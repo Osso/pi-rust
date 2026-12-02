@@ -57,41 +57,27 @@ fn explicit_sync_limits_and_result_errors_match_node() {
             .as_object_mut()
             .unwrap()
             .insert("arguments".into(), to_value(&arguments).unwrap());
-        let expected = source.request(&request);
-        let expected_signal = std::fs::read_to_string(&marker).unwrap_or_default();
-        if marker.exists() {
-            std::fs::remove_file(&marker).unwrap();
-        }
+        let closed_timeout = (case == "closed").then(|| closed_timeout_result(&request));
+        let (expected, expected_signal) =
+            spawn_with_markers("Node", &marker, closed_timeout.as_ref(), || source.request(&request));
         let cwd: Option<PathBuf> = options["cwd"].as_str().map(PathBuf::from);
-        let actual = spawn_sync(
-            &program,
-            &arguments,
-            SpawnSyncOptions {
-                cwd: cwd.as_deref(),
-                timeout: options["timeout"].as_u64().map(Duration::from_millis),
-                max_buffer: options["maxBuffer"].as_u64().map(|value| value as usize),
-                kill_signal: if options["killSignal"] == "SIGKILL" {
-                    rustix::process::Signal::KILL
-                } else {
-                    rustix::process::Signal::TERM
+        let (actual, actual_signal) = spawn_with_markers("Rust", &marker, closed_timeout.as_ref(), || {
+            spawn_native(
+                &program,
+                &arguments,
+                SpawnSyncOptions {
+                    cwd: cwd.as_deref(),
+                    timeout: options["timeout"].as_u64().map(Duration::from_millis),
+                    max_buffer: options["maxBuffer"].as_u64().map(|value| value as usize),
+                    kill_signal: if options["killSignal"] == "SIGKILL" {
+                        rustix::process::Signal::KILL
+                    } else {
+                        rustix::process::Signal::TERM
+                    },
+                    ..Default::default()
                 },
-                ..Default::default()
-            },
-        );
-        let actual = match actual {
-            Ok(output) => JsValue::from(
-                json!({"pidPresent":output.pid>0,"status":output.status,"signal":output.signal,"stdout":output.stdout,"stderr":output.stderr,"error":output.error.map(|error|error.value().to_serde().unwrap())}),
-            ),
-            Err(error) => {
-                let mut value = pi_js_compat::js_json::JsObject::new();
-                value.insert("error".into(), error.value());
-                JsValue::Object(value)
-            }
-        };
-        let actual_signal = std::fs::read_to_string(&marker).unwrap_or_default();
-        if marker.exists() {
-            std::fs::remove_file(&marker).unwrap();
-        }
+            )
+        });
         if actual != expected {
             failures.push(format!("{case}/{options}: actual={actual:?}, expected={expected:?}"));
         }
@@ -102,6 +88,96 @@ fn explicit_sync_limits_and_result_errors_match_node() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn spawn_native(program: &JsString, arguments: &[JsString], options: SpawnSyncOptions<'_>) -> JsValue {
+    match spawn_sync(program, arguments, options) {
+        Ok(output) => JsValue::from(
+            json!({"pidPresent":output.pid>0,"status":output.status,"signal":output.signal,"stdout":output.stdout,"stderr":output.stderr,"error":output.error.map(|error|error.value().to_serde().unwrap())}),
+        ),
+        Err(error) => {
+            let mut value = pi_js_compat::js_json::JsObject::new();
+            value.insert("error".into(), error.value());
+            JsValue::Object(value)
+        }
+    }
+}
+
+fn closed_timeout_result(request: &JsValue) -> JsValue {
+    let request = request.to_serde().unwrap();
+    let program = request["program"].as_str().unwrap();
+    let syscall = format!("spawnSync {program}");
+    JsValue::from(json!({
+        "pidPresent": true,
+        "status": 0,
+        "signal": null,
+        "stdout": [],
+        "stderr": [],
+        "error": {
+            "name": "Error",
+            "message": format!("{syscall} ETIMEDOUT"),
+            "errno": -rustix::io::Errno::TIMEDOUT.raw_os_error(),
+            "code": "ETIMEDOUT",
+            "syscall": syscall,
+            "path": program,
+            "spawnargs": request["arguments"],
+        },
+    }))
+}
+
+const MAX_CLOSED_SETUP_ATTEMPTS: usize = 4;
+
+fn spawn_with_markers(
+    side: &str,
+    marker: &Path,
+    closed_timeout: Option<&JsValue>,
+    mut spawn: impl FnMut() -> JsValue,
+) -> (JsValue, Option<String>) {
+    let Some(handled_timeout) = closed_timeout else {
+        return (spawn(), read_and_remove_marker(marker));
+    };
+    let ready_marker = marker.with_extension("ready");
+    let mut unhandled_timeout = handled_timeout.clone();
+    let fields = unhandled_timeout.as_object_mut().unwrap();
+    fields.insert("status".into(), JsValue::Null);
+    fields.insert("signal".into(), JsValue::String("SIGTERM".into()));
+    for attempt in 1..=MAX_CLOSED_SETUP_ATTEMPTS {
+        let result = spawn();
+        let signal = read_and_remove_marker(marker);
+        if read_and_remove_marker(&ready_marker).is_some() {
+            assert_eq!(&result, handled_timeout, "{side} closed-stdio timeout after readiness");
+            assert_eq!(signal.as_deref(), Some("SIGTERM"), "{side} closed-stdio handler marker");
+            return (result, signal);
+        }
+        // The synchronous deadline can expire before Python closes both pipes.
+        // Retry only the exact timeout result, with proof of termination before readiness.
+        let pre_ready_timeout = match signal.as_deref() {
+            None => result == unhandled_timeout,
+            Some("SIGTERM") => &result == handled_timeout,
+            _ => false,
+        };
+        assert!(
+            pre_ready_timeout,
+            "{side} closed-stdio fixture did not become ready or prove pre-readiness timeout: \
+             result={result:?}, signal marker={signal:?}"
+        );
+        eprintln!(
+            "{side} closed-stdio fixture setup attempt {attempt}/{MAX_CLOSED_SETUP_ATTEMPTS}: \
+             timeout before readiness (signal marker={signal:?})"
+        );
+    }
+    panic!("{side} closed-stdio: no qualified run after {MAX_CLOSED_SETUP_ATTEMPTS} pre-readiness timeouts");
+}
+
+fn read_and_remove_marker(path: &Path) -> Option<String> {
+    match std::fs::read_to_string(path) {
+        Ok(contents) => {
+            std::fs::remove_file(path).unwrap_or_else(|error| panic!("remove marker {path:?}: {error}"));
+            Some(contents)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("read marker {path:?}: {error}"),
+    }
 }
 
 #[test]
