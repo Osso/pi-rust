@@ -1,5 +1,6 @@
 //! Worker processes, RPC framing, and session summaries for `server-worker.ts`.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,7 +18,8 @@ use crate::cli::server_restore::{forget_owned_session, owned_sessions_path};
 use crate::cli::server_session_agents::read_active_session_agents;
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_control_db::{
-    ControlDbError, ResumeSessionMetadataOptions, SessionMetadata, get_control_db_path, list_resume_session_metadata,
+    ControlDbError, ResumeSessionMetadataOptions, SessionMetadata, get_control_db_path, list_active_main_session_ids,
+    list_resume_session_metadata,
 };
 use crate::core::session_directory::{SessionDirectoryOptions, list_sessions};
 use crate::core::session_health::{SessionDirectoryEntry, SessionLiveStatus};
@@ -48,19 +50,58 @@ pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<V
     let hidden = hidden_tool_sessions(workers);
     let control_db_path = control_db_path()?;
     let resumable = resumable_sessions(&control_db_path)?;
-    let listed = list_sessions(
+    let listed = list_visible_session_entries(&control_db_path, &owned, &resumable, &hidden)?;
+    let supervisor_id = supervisor_session_id()?;
+    summarize_entries(
         &control_db_path,
+        listed.iter().collect(),
+        &owned,
+        &resumable,
+        supervisor_id.as_ref(),
+    )
+}
+
+fn list_visible_session_entries(
+    control_db_path: &JsString,
+    owned: &IndexMap<JsString, JsString>,
+    resumable: &IndexMap<JsString, SessionMetadata>,
+    hidden: &IndexSet<JsString>,
+) -> Result<Vec<SessionDirectoryEntry>, ControlDbError> {
+    Ok(list_sessions(
+        control_db_path,
         &SessionDirectoryOptions {
             include_ended: Some(true),
             ..SessionDirectoryOptions::default()
         },
-    )?;
-    let listed = listed
-        .iter()
-        .filter(|entry| !hidden.contains(&entry.session_id) && should_summarize(entry, &owned, &resumable))
-        .collect();
-    let supervisor_id = supervisor_session_id()?;
-    summarize_entries(&control_db_path, listed, &owned, &resumable, supervisor_id.as_ref())
+    )?
+    .into_iter()
+    .filter(|entry| !hidden.contains(&entry.session_id) && should_summarize(entry, owned, resumable))
+    .collect())
+}
+
+/// Candidate IDs visible in `list_sessions`, without building summaries or reconciling a disjoint directory.
+pub fn list_visible_session_ids_among(
+    control_db_path: &JsString,
+    workers: &IndexMap<JsString, SharedWorker>,
+    candidates: &HashSet<JsString>,
+) -> Result<HashSet<JsString>, ControlDbError> {
+    if candidates.is_empty()
+        || !list_active_main_session_ids(control_db_path.clone())?
+            .iter()
+            .any(|id| candidates.contains(id))
+    {
+        return Ok(HashSet::new());
+    }
+    let owned = collect_owned_workers(workers);
+    let hidden = hidden_tool_sessions(workers);
+    let resumable = resumable_sessions(control_db_path)?;
+    Ok(
+        list_visible_session_entries(control_db_path, &owned, &resumable, &hidden)?
+            .into_iter()
+            .map(|entry| entry.session_id)
+            .filter(|id| candidates.contains(id))
+            .collect(),
+    )
 }
 
 /// One non-archived session by ID, including tool and sub-agent sessions hidden from `session_summaries`.

@@ -1079,6 +1079,12 @@ pub fn list_resume_session_metadata(
             },
             "is_subagent = 0",
         ];
+        // Sorting archived main rows is cheaper than walking the global time index, which includes subagents.
+        let index = if options.archived {
+            " INDEXED BY session_metadata_main_idx"
+        } else {
+            ""
+        };
         let mut values = Vec::new();
         if let Some(cwd) = options.cwd.as_ref().filter(|value| !value.is_empty()) {
             predicates.push("cwd = ?");
@@ -1090,7 +1096,7 @@ pub fn list_resume_session_metadata(
             values.extend([prefix.clone(), prefix]);
         }
         let mut statement = db.prepare(&format!(
-            "{SESSION_METADATA_SELECT} WHERE {} ORDER BY modified_at DESC,updated_at DESC,session_path DESC",
+            "{SESSION_METADATA_SELECT}{index} WHERE {} ORDER BY modified_at DESC,updated_at DESC,session_path DESC",
             predicates.join(" AND ")
         ))?;
         let rows = statement
@@ -1119,6 +1125,19 @@ pub fn list_active_main_session_metadata(
             session_path_prefix: None,
         },
     )
+}
+
+/// `listActiveMainSessionIds`: IDs of all non-archived main-session rows.
+pub fn list_active_main_session_ids(control_db_path: impl Into<JsString>) -> Result<Vec<JsString>, ControlDbError> {
+    with_control_db(&control_db_path.into(), |db| {
+        let mut statement = db.prepare(
+            "SELECT id FROM session_metadata INDEXED BY session_metadata_main_idx
+             WHERE archived_at IS NULL AND is_subagent = 0",
+        )?;
+        Ok(statement
+            .query_map([], |row| row.get::<_, String>(0).map(JsString::from))?
+            .collect::<Result<Vec<_>, _>>()?)
+    })
 }
 
 /// `listArchivedSessionMetadata`.

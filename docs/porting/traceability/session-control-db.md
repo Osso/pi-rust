@@ -247,6 +247,8 @@ The `ab81ea03b` extraction added no behavior. VERIFIED: the e731 re-pin adds `re
 
 ## Session metadata storage
 
+Approved delta `06688e713`: `listActiveMainSessionIds` maps to `sessions.rs::list_active_main_session_ids` and the parent barrel re-export. Both the ID-only active-main query and the archived branch of `list_resume_session_metadata` specify the existing `session_metadata_main_idx`; the active resume query and schema are unchanged. The ID query does not resolve visibility or deduplicate; the archived resume query keeps the existing predicates and descending modified/updated/path ordering. `archive_list_delta_index_queries_cross_read_both_writers` compares results on shared source/native-written rows, including duplicate, empty, resident, archived and sub-agent IDs and scope filters. [Delta trace](../deltas/archive-list.json). The adjacent `writeSessionModel` change is excluded.
+
 **VERIFIED:** `1548654da` extracts the metadata helpers. `5e44c5d3d` adds `isSessionRootIndexed` and `markSessionRootIndexed`, and changes `listResumeSessionMetadata` to return an empty array when no rows match. `91f3a0265` adds `name_revision` to metadata upserts so an omitted incoming name does not overwrite an external name.
 
 | Source behavior | Rust mapping | Proof |

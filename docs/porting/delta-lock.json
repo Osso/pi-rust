@@ -59,6 +59,19 @@
         "packages/coding-agent/src/core/session-reverse-scan.ts": "58117daa00ef6e48765ab39b94485299d760b4a0b1e8bff4261026ac9e72bb5c",
         "packages/coding-agent/test/session-cwd.test.ts": "95f2b1c524595053fb8c7e8c05d328c197ac3a7c6bbaa30d03ec4b0c9bf9b2c2"
       }
+    },
+    {
+      "approved": "2026-12-01",
+      "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+      "commit": "06688e71390f886eb274b002635f6ebe81c64048",
+      "checkout": "/home/osso/.worktrees/pi-delta-06688e713",
+      "modules": {
+        "packages/coding-agent/src/cli/server-session-admin.ts": "e913a24760279f5864971a6aac1274fd8f5a0a6cd0166f153cc15af35610b9fc",
+        "packages/coding-agent/src/cli/server-worker.ts": "c1ead425dbbc380a292b63a29ab3930de5cd59473b2e192028000ef9374fa7ee",
+        "packages/coding-agent/src/core/session-control-db.ts": "b1d9dcf32d43b394dabb5bfaa0c0e4b8eff9421962696641d8b0c2361d5634be",
+        "packages/coding-agent/src/core/session-control-db/session-metadata.ts": "598abd13846cf8bfa4d1d707a413bbb3b78e07f79ff93f291e7e4a4a112ff44a",
+        "packages/coding-agent/test/suite/server-unarchive.test.ts": "a933b20838c46b6b378a517570e1a24cb95d819460e50898318905d5b1ae5178"
+      }
     }
   ]
 }

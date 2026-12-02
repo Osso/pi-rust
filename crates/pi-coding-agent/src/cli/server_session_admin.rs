@@ -1,14 +1,16 @@
 //! Session rename and archive handlers mapped from `server-session-admin.ts`.
 
+use std::collections::HashSet;
+
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::cli::server_command::{CommandContext, SharedWorker};
-use crate::cli::server_worker::{control_db_path, rpc_command, session_summaries};
+use crate::cli::server_worker::{control_db_path, list_visible_session_ids_among, rpc_command, session_summaries};
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_archive_storage::{archive_persisted_session, restore_archived_session};
 use crate::core::session_control_db::{
     ResumeSessionMetadataOptions, SessionMetadata, list_resume_session_metadata, list_session_health,
-    write_session_name,
+    retain_control_db_connection, write_session_name,
 };
 
 fn visible_sessions(context: &CommandContext<'_>) -> Result<Vec<JsObject>, JsString> {
@@ -175,23 +177,28 @@ pub async fn handle_archive_session(context: &mut CommandContext<'_>) -> Result<
 const ARCHIVED_SESSIONS_LIMIT: usize = 500;
 
 fn archived_sessions(context: &CommandContext<'_>, control_db: &JsString) -> Result<Vec<SessionMetadata>, JsString> {
-    let mut seen = visible_sessions(context)?
-        .into_iter()
-        .filter_map(|session| session.get("sessionId").and_then(JsValue::as_string).cloned())
-        .collect::<std::collections::HashSet<_>>();
     let options = ResumeSessionMetadataOptions {
         archived: true,
         cwd: None,
         session_path_prefix: None,
     };
-    Ok(list_resume_session_metadata(control_db.clone(), &options)
+    let candidates = list_resume_session_metadata(control_db.clone(), &options)
         .map_err(|error| error.message().clone())?
         .into_iter()
         .filter(|session| {
-            session.message_count > 0
-                && !is_resident_session_identity(&session.id, &session.session_path)
-                && seen.insert(session.id.clone())
+            session.message_count != 0 && !is_resident_session_identity(&session.id, &session.session_path)
         })
+        .collect::<Vec<_>>();
+    let candidate_ids = candidates
+        .iter()
+        .map(|session| session.id.clone())
+        .collect::<HashSet<_>>();
+    let workers = context.state.workers.lock().expect("server worker map lock").clone();
+    let mut seen = list_visible_session_ids_among(control_db, &workers, &candidate_ids)
+        .map_err(|error| error.message().clone())?;
+    Ok(candidates
+        .into_iter()
+        .filter(|session| seen.insert(session.id.clone()))
         .collect())
 }
 
@@ -244,22 +251,30 @@ fn archived_session_summary(
     summary
 }
 
-/// Lists archived resumable sessions in the same order and shape as the server's active-session summaries.
-pub async fn handle_list_archived_sessions(context: &mut CommandContext<'_>) -> Result<(), JsString> {
-    let control_db = control_db_path().map_err(|error| error.message().clone())?;
+fn list_archived_session_summaries(
+    context: &CommandContext<'_>,
+    control_db: &JsString,
+) -> Result<Vec<JsValue>, JsString> {
     let health = list_session_health(control_db.clone())
         .map_err(|error| error.message().clone())?
         .into_iter()
         .map(|record| (record.session_id.clone(), record))
         .collect::<std::collections::HashMap<_, _>>();
-    let sessions = archived_sessions(context, &control_db)?
+    Ok(archived_sessions(context, control_db)?
         .into_iter()
         .take(ARCHIVED_SESSIONS_LIMIT)
         .map(|session| {
             let record = health.get(&session.id);
             JsValue::Object(archived_session_summary(&session, record))
         })
-        .collect();
+        .collect())
+}
+
+/// Lists archived resumable sessions in the same order and shape as the server's active-session summaries.
+pub async fn handle_list_archived_sessions(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+    let control_db = control_db_path().map_err(|error| error.message().clone())?;
+    let _retained = retain_control_db_connection(control_db.clone()).map_err(|error| error.message().clone())?;
+    let sessions = list_archived_session_summaries(context, &control_db)?;
     context.respond(JsValue::object([("sessions", JsValue::Array(sessions))]));
     Ok(())
 }

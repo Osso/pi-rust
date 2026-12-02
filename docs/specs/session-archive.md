@@ -16,11 +16,14 @@ Deletion diagnostics match Node's Linux executable handling, including executabl
 ## Server archived-session administration
 
 - [x] `list_archived_sessions` returns archived session summaries in the frozen shape, including health defaults, `ended` status, `eligibleToReceive: false`, `owner: external`, and no attachment.
-- [x] The list excludes empty and resident sessions.
-- [ ] The list excludes active duplicate IDs, keeps frozen order across multiple candidates, and returns no more than 500 rows.
+- [x] The list and unarchive exclude empty, resident and sub-agent archive rows before resolving active visibility.
+- [x] Hide an archived copy only when the same ID is visible in the ordinary active list; an empty, ended active copy alone does not hide it. Keep the newest eligible archive once, in descending modified time, updated time and path order.
+- [x] Cap the list at 500 after filtering and deduplication; unarchive is not capped. Do not reconcile active directory state if no eligible archive ID intersects the active main-session index.
 - [x] `unarchive_session` validates `sessionId`, reports `not_found` for an unavailable archived ID, restores the transcript and metadata, and returns the restored summary.
 - [ ] Unarchive publishes the frozen update events and reports `unarchive_failed` when restore fails.
 
 Tests: `archived_session_admin_commands_match_frozen_responses_and_persistence` compares archive/list/unarchive response frames and persisted metadata. `archived_session_listing_omits_empty_and_resident_sessions` compares filtering with the frozen oracle. `session_admin_error_responses_match_frozen_handlers` covers invalid and missing unarchive IDs.
+
+Approved delta `06688e713`: [live proof and scope](../porting/deltas/archive-list.json).
 
 Proof and remaining limits: [archive trace](../porting/traceability/session-archive.md), [server admin trace](../porting/traceability/server-session-admin.md), [delete trace](../porting/traceability/session-delete.md).
