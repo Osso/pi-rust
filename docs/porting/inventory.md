@@ -12,11 +12,11 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 ## Re-pin reconciliation (verified: 2026-12-02)
 
-VERIFIED (Git): the requested target is `d1332333800179a089a50ce60734c3b0fbf1fe56`, tree `4723db081a6b8f5675157f8a6546eb9a15ac9bc0`, a descendant of `bf0730a4e`. The previous matrix is Rust commit `757841691` (903 rows, 210,628 lines), after the [integrated module closure](repin-bf0730a4e-proof.md#integrated-changed-module-closure).
+VERIFIED (Git): the requested target is `6490d9fac684a08a29977f24d03dd485c84b9825`, tree `8faaf2eed0b54666ffe5db94e0c682d3e2660f99`, a descendant of `d13323338`. The previous matrix is Rust commit `1c79f3f1d` (903 rows, 210,629 lines), after the [integrated module closure](repin-d13323338-proof.md#integrated-changed-module-closure).
 
-VERIFIED (inventory): at regeneration the matrix has **903 unique files / 210,629 lines**: `done` 873, `gap` 29, `partial` 0, `todo` 1. Byte-identical rows retain their status and proof. Only the modified `server-command.ts` row resets to `todo`. See the [active re-pin proof inventory](repin-d13323338-proof.md); the [bf0730a4e proof inventory](repin-bf0730a4e-proof.md) is historical.
+VERIFIED (inventory): at regeneration the matrix has **903 unique files / 210,629 lines**: `done` 872, `gap` 29, `partial` 0, `todo` 2. Only the two modified TUI modules reset to `todo`; unchanged rows retain their status and proof. See the [active re-pin proof inventory](repin-6490d9fac-proof.md); the [d13323338 proof inventory](repin-d13323338-proof.md) is historical.
 
-VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% bf0730a4e d13323338 -- packages`: seven modified, no additions, renames or deletions. Source selection retains one modified module; it excludes one modified test, two documents and three package metadata/lock files. Two additional root package metadata/lock paths are outside the inventory. The previous classification remains at `757841691:docs/porting/repin-classification.json`.
+VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% d13323338 6490d9fac -- packages`: five modified, one added test, no renames or deletions. Source selection retains two modified modules; it excludes three documents (including the docs-only `c519a4947`) and the added test. The previous classification remains at `1c79f3f1d:docs/porting/repin-classification.json`.
 
 ## Repeatable validation
 

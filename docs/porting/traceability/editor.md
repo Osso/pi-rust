@@ -12,6 +12,10 @@ Behavioral REDs: `editor-bottom-frozen-red.log` observes actual frozen TS bottom
 
 Scoped pi-tui clippy exits0 with0 warnings/errors (`editor-bottom-clippy-final.{jsonl,log}`); workspace/all-targets JSON0 errors/0 warnings (`editor-bottom-workspace.{jsonl,log}`); fmt PASS. Manual changed-line Rust/TS readability audit retains the existing source render method and only mirrors its top-border branch. Inventory PASS686 rows/186679 lines with statuses399/19/88/180 (`editor-bottom-inventory.log`); no locked count/status changes. Parentf9167bc9 is merged. This is the approved width correction, not a new whole-TUI parity claim.
 
+## Re-pin 6490d9fac: shared character deletion (pending)
+
+`handleInput` removes the unconditional `shift+backspace` and `shift+delete` alternatives; both deletion branches use the shared configurable bindings. Proof must cover default shifted deletion in the main editor and single-line input, and replacing each binding without retaining the former shifted alias. The changed editor row remains `todo`; see [re-pin classification](../repin-6490d9fac-proof.md#changed-path-classification).
+
 ## Re-pin 4d836f6c5: follow-up autocomplete
 
 Before a matching `app.message.followUp` action runs, `CustomEditor` confirms the selected completion. A slash-command completion submits on that follow-up; a file completion inserts text and waits for the next follow-up before queueing. `differential_custom_editor::follow_up_confirms_autocomplete_before_queuing` compares both behaviors with the pinned source.

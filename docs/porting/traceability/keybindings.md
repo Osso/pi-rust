@@ -33,4 +33,8 @@ Rust canonicalizes only conflict claims. `get_keys` keeps configured spellings u
 
 GAP (typed-input exclusion): a malformed JavaScript key array with one `undefined` value (including a hole) makes the pinned guard return an array instead of a scalar `undefined`. Rust `KeybindingsConfig` uses `Vec<JsString>` and cannot represent that input. This is excluded by the repository's typed-runtime-input rule.
 
-Proof: 13 keybinding unit tests, the source resolved/conflict differential, and the global-manager identity differential. Status: done.
+Proof: 13 keybinding unit tests, the source resolved/conflict differential, and the global-manager identity differential. Status at that pin: done.
+
+## Re-pin 6490d9fac delta (pending)
+
+The backward character deletion defaults are now `backspace`, `shift+backspace`; forward defaults are `delete`, `shift+delete`, `ctrl+d`, in order. The added source regression covers shifted terminal encodings in single-line `Input` and replacement bindings in `Editor`. The changed row remains `todo` until native behavior and existing differential proof are verified. See [re-pin classification](../repin-6490d9fac-proof.md#changed-path-classification).
