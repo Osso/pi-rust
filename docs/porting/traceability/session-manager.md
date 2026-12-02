@@ -1,5 +1,15 @@
 # coding-agent session-manager traceability
 
+## Default-root listing ties at `0da55c1d3`
+
+| Pinned branch | Behavior and proof |
+|---|---|
+| `getDefaultSessionDirPath` (`session-manager.ts:569–580`) | VERIFIED: The generated `pi--` and `pi-rust--` suffixes do not reverse when sorted as full paths. `pi--` and `pi---rust--` do: `/` sorts after `-` in the joined paths. |
+| `listDefaultSessionRoot` and `buildSessionInfosWithConcurrency` (`session-manager.ts:792–915`) | VERIFIED: The source visits each directory in root `readdir` order and reads its filenames in `readdir` order. It stores loaded results by original index and stably sorts by descending `modified`. On a private root with equal message timestamps and file mtimes, `listAll` returned IDs ending in 2, 3, 1 even when the first candidate's load was held until the other two finished. Rust compares path components before its existing stable `modified` sort. |
+| Global prefix lookup in `exportTerminalHistory` (`main.ts:285–304,822–852`) | VERIFIED: From a directory with no local sessions, the frozen CLI exported `First file in pi` for prefix `019b76da`. `terminal_export_global_prefix_breaks_timestamp_ties_by_directory_then_file` failed before the fix by exporting `Other project` and passed after it. The fixed CLI matched the frozen exit status, stderr, and stdout bytes on the same fixture. |
+
+The custom-directory and indexed query sort paths did not change.
+
 ## Approved indexed restore delta 74e6bea00 + fd5a8c9aa (2026-12-01)
 
 VERIFIED: the runtime files at locked `fd5a8c9aa` have the same indexed-restore implementation as `74e6bea00`. All three remaining behavior gaps are closed. The [delta ledger](../deltas/indexed-session-restore.json) records the exact live source selection, actual read counts, RED/GREEN results and reciprocal persistence proof.

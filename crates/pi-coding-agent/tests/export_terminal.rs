@@ -1,8 +1,12 @@
 use crate::shared_oracle as oracle;
 
+use pi_coding_agent::core::session_manager::get_default_session_dir;
+use pi_js_compat::js_json::JsString;
 use serde_json::json;
+use std::fs::{self, File};
 use std::path::Path;
 use std::process::{Command, Output};
+use std::time::{Duration, UNIX_EPOCH};
 
 fn run_export(root: &Path, args: &[&str]) -> Output {
     run_export_with_session_dir(root, args, None)
@@ -261,6 +265,52 @@ fn terminal_export_id_directory_precedence_and_compacted_projection_match_frozen
         assert_eq!(std::fs::read_to_string(path).unwrap(), original);
         assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
     }
+}
+
+#[test]
+fn terminal_export_global_prefix_breaks_timestamp_ties_by_directory_then_file() {
+    const TIMESTAMP: &str = "2026-01-01T00:00:00.000Z";
+    const TIMESTAMP_MS: u64 = 1_767_225_600_000;
+    let root = tempfile::tempdir().unwrap();
+    let agent_dir = JsString::from(root.path().join("agent").to_str().unwrap());
+    let file_timestamp = TIMESTAMP.replace([':', '.'], "-");
+    let modified = UNIX_EPOCH + Duration::from_millis(TIMESTAMP_MS);
+
+    // The encoded `pi--` suffix comes before `pi---rust--`, but `pi--/` comes after
+    // `pi---rust--/` in a full-path string sort. All candidates share the same activity time.
+    for (project, id, text) in [
+        ("pi---rust", "019b76da-a800-7000-8000-000000000001", "Other project"),
+        ("pi", "019b76da-a800-7000-8000-000000000003", "Later file in pi"),
+        ("pi", "019b76da-a800-7000-8000-000000000002", "First file in pi"),
+    ] {
+        let cwd = root.path().join(project);
+        fs::create_dir_all(&cwd).unwrap();
+        let cwd = cwd.to_str().unwrap();
+        let dir = get_default_session_dir(&JsString::from(cwd), Some(&agent_dir)).unwrap();
+        let path = Path::new(&dir.to_utf8().unwrap()).join(format!("{file_timestamp}_{id}.jsonl"));
+        let header = json!({"type":"session","version":3,"id":id,"timestamp":TIMESTAMP,"cwd":cwd});
+        let entry = json!({
+            "type": "message",
+            "id": "1234bcde",
+            "parentId": null,
+            "timestamp": TIMESTAMP,
+            "message": {"role":"user","content":text,"timestamp":TIMESTAMP_MS},
+        });
+        fs::write(&path, format!("{header}\n{entry}\n")).unwrap();
+        File::open(path).unwrap().set_modified(modified).unwrap();
+    }
+
+    // Run from outside both projects, with a prefix (not an exact ID) and no directory override.
+    let output = run_export(
+        root.path(),
+        &["--export-terminal", "019b76da", "--export-columns", "80"],
+    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("First file in pi"), "exported {stdout:?}");
+    assert!(!stdout.contains("Other project"));
+    assert!(!stdout.contains("Later file in pi"));
 }
 
 #[test]

@@ -2419,32 +2419,32 @@ fn list_default_session_root(
     let Ok(entries) = fs::read_dir(encode_node_utf8(&sessions_dir)) else {
         return Ok(Vec::new());
     };
-    let mut files: Vec<JsString> = Vec::new();
+    let mut files = Vec::new();
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|kind| kind.is_dir() || kind.is_symlink()) {
             continue;
         }
-        let dir = entry.path();
-        let Ok(dir_entries) = fs::read_dir(&dir) else {
+        let Ok(dir_entries) = fs::read_dir(entry.path()) else {
             continue;
         };
         for file in dir_entries.flatten() {
-            let name = file.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".jsonl") {
-                files.push(dir.join(name).display().to_string().into());
+            if file.file_name().to_string_lossy().ends_with(".jsonl") {
+                files.push(file.path());
             }
         }
     }
+    // PathBuf compares components: directory name first, then filename, as in nested readdir.
     files.sort();
     let total = files.len();
     let mut loaded = 0;
     let mut sessions = Vec::new();
     let mut progress = progress;
-    for file in files {
+    for path in files {
         loaded += 1;
         if let Some(progress) = progress.as_deref_mut() {
             progress(loaded, total);
         }
+        let file = JsString::from(path.to_string_lossy().as_ref());
         if let Some(info) = build_session_info(&file) {
             sessions.push(info);
         }
