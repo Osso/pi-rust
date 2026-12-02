@@ -462,7 +462,7 @@ fn exact_directory_metadata_ignores_name_prefix_and_archived_collisions() {
         rows.iter().map(|row| row.session_path.clone()).collect::<Vec<_>>(),
         vec!["/sessions/z.jsonl", "/sessions/a.jsonl"]
     );
-    assert!(rows[0].is_subagent);
+    assert_eq!(rows[0].is_subagent, Some(true));
     assert!(
         list_active_session_metadata_by_id(&db, &"tar".into())
             .unwrap()
