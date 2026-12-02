@@ -24,4 +24,14 @@ VERIFIED (inventory): 903 rows, 210,628 lines; 869 done, 29 gap, 0 partial, 5 to
 
 ## Infrastructure verification
 
-The source lock and classification passed unguarded regeneration and validation. Protected preflights are pending at this initial checkpoint. No new workspace gate, parity closure or Rust product implementation is claimed.
+VERIFIED (2026-12-02, infrastructure commit `eb44ef7d0`; protected commands via `scripts/test-sandbox.py` unless indicated):
+
+| Scope | Result |
+|---|---|
+| `source-inventory.py --write` (unguarded), protected inventory validation | Pass; 898 unchanged rows and the removed appendix match the previous matrix exactly. Only the five classified source rows reset to todo. |
+| `typecheck-reference.mjs check`, `session-name-reference.mjs` | Both resolve the prepared new source checkout. |
+| All five `oracle/*.test.mjs` files | 25/25 pass, including strict public-index compilation, negative diagnostics, source import resolution, and RPC lifecycle. |
+| `test_source_inventory.py`, `test_test_sandbox.py` | 3/3 and 16/16 pass; protected invocations validate the locked historical references. |
+| `cargo fmt --check` (unguarded) | Pass. |
+
+The prepared source remains clean after the preflights. No new workspace gate, parity closure or Rust product implementation is claimed.
