@@ -103,6 +103,27 @@ fn truncates_when_the_byte_limit_is_exceeded() {
 }
 
 #[test]
+fn counts_the_final_line_when_head_read_reaches_eof() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let payload = format!("a\n{}", "x".repeat(10_239));
+    std::fs::write(temp.path().join("exact-eof.txt"), payload).expect("fixture");
+    let tool = ReadTool::new(temp.path().to_str().expect("utf-8 test path"));
+    let result = execute(&tool, json!({"path": "exact-eof.txt"})).expect("read result");
+
+    assert_eq!(
+        text(&result),
+        "a\n\n[Showing lines 1-1 of file (10.0KB limit). Use offset=2 to continue.]"
+    );
+    let truncation = &result.details.expect("details")["truncation"];
+    assert_eq!(truncation["truncated"], json!(true));
+    assert_eq!(truncation["truncatedBy"], json!("bytes"));
+    assert_eq!(truncation["totalLines"], json!(2));
+    assert_eq!(truncation["totalBytes"], json!(10_241));
+    assert_eq!(truncation["outputLines"], json!(1));
+    assert_eq!(truncation["outputBytes"], json!(1));
+}
+
+#[test]
 fn caps_oversized_user_limits_before_returning_content() {
     let temp = tempfile::tempdir().expect("temp dir");
     let file = temp.path().join("huge-user-limit.txt");

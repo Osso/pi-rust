@@ -30,6 +30,12 @@ Frozen source range: `packages/coding-agent/src/core/tools/grep.ts`, `258073c32.
 - The e731bb033 re-pin also changes limit handling so a match inside the last allowed match's trailing context does not set `matchLimitReached`; the TypeScript regression is in `packages/coding-agent/test/tools.test.ts`.
 - The e731bb033 re-pin preserves POSIX filename backslashes by normalizing path separators only; the TypeScript regression is in `packages/coding-agent/test/suite/regressions/grep-posix-backslash.test.ts`.
 
+## Explicit-file filter delta (`4e9a89085`, `ca9ba92c4`)
+
+`prepare_grep_search` checks a leading-`!` glob against the cwd-relative path of an explicit file. `record_rg_chunk` drops excluded output before JSON event parsing but still drains ripgrep and handles its exit. Directory searches still filter events against the search root. `format_path` still displays an explicit file's basename.
+
+VERIFIED against both TypeScript revisions with `coding-agent-grep-tool-oracle.ts`: `!src/*.ts` on `src/main.ts` changes from `main.ts:1: needle` at `0da55c1d3` to `No matches found` at `ca9ba92c4`; the other six file and directory filter cases do not change. Native regression: `grep_rg::grep_globs_distinguish_explicit_files_and_directories`.
+
 ## Current-pin proof and gaps
 
 - Existing `suite_tools::differential_grep_tool`, `grep_rg`, the grep abort/argv/numeric/child/close/pipe targets, and `suite_interactive::differential_grep_render_sequence` cover the 258073c32 baseline. VERIFIED: the current-pin `suite_tools::differential_grep_tool::coding_agent_grep_tool_matches_the_pinned_typescript_source` passes 1/1 with both e731bb033 regressions.

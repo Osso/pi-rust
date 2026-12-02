@@ -63,6 +63,12 @@ Source commit `266c3cd73` adds optional `createReadStream`, `canUseStreamRead`, 
 
 `crates/pi-coding-agent-tools/src/core/tools/read_stream.rs` is included in the implementation inventory for the new selector. The old `read_tool::` count in the 258073c32 proof is historical.
 
+## Complete-head EOF delta (`b2ecd4ef8`, `ca9ba92c4`)
+
+`split_read_lines` checks the raw buffer length against the file size. A bounded head read drops a cut trailing entry or the empty entry after a final newline, but keeps a complete final line with no newline at EOF.
+
+VERIFIED against both TypeScript revisions with `coding-agent-read-tool-oracle.ts`: for a 10,241-byte file with no final newline, `totalLines` changes from `1` at `0da55c1d3` to `2` at `ca9ba92c4`; the notice and other truncation fields do not change. Native regression: `read_tool::counts_the_final_line_when_head_read_reaches_eof`.
+
 ## Proof ledger
 
 Lane artifacts are under `/tmp/pi-rust-repin-core-tools/`. Read production behavior last changed at `bb7ddaba` (empty MIME truthiness); later config/runtime carrier changes do not alter read's execute/render decision logic.
