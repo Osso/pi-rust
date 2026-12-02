@@ -143,6 +143,15 @@
         "packages/tui/src/terminal-image.ts": "bd6e008c1b46bc49fbdd40180dfda2177c4e467cb2c16eb82070eb7f7634f37a",
         "packages/tui/test/terminal-image.test.ts": "ac4e324418e1992de84546defce3cc0faf1a50a8ff947452dbc86d8c3a0904d0"
       }
+    },
+    {
+      "approved": "2026-12-01",
+      "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+      "commit": "5df006477ed41f06e4e6d8c3fbdf45cff46049a4",
+      "checkout": "/home/osso/.worktrees/pi-delta-5df006477",
+      "modules": {
+        "packages/coding-agent/src/cli/server-daemon.ts": "9c912f1bc5e4cf99cf8074c59cf8170ef6c9937dc9c65c8dd444dc7aa6786ae4"
+      }
     }
   ]
 }

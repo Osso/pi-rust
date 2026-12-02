@@ -39,6 +39,10 @@ fn exit_code(code: i32) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    if let Some(code) = pi_coding_agent::cli::server_daemon::run_internal_server_socket_bind_worker() {
+        return exit_code(code);
+    }
     capture_process_executable();
     pi_coding_agent::utils::uncaught::install_uncaught_handler();
     let args: Vec<String> = std::env::args().skip(1).collect();

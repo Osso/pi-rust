@@ -2,20 +2,23 @@
 
 use std::io::{self, IsTerminal};
 use std::ops::ControlFlow;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::os::unix::net::UnixStream as BlockingUnixStream;
+use std::os::unix::net::{SocketAddr as UnixSocketAddr, UnixStream as BlockingUnixStream};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
 use nix::sys::select::{FD_SETSIZE, FdSet, select};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
-use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl, fstat};
+use rustix::fs::{FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat};
+use rustix::net::{SocketAddrUnix, bind};
+use rustix::process::umask;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::{UnixListener, UnixSocket, UnixStream};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -39,8 +42,26 @@ use pi_coding_agent_base::server_wire::{
     socket_path,
 };
 
+#[cfg(all(test, target_os = "linux"))]
+mod socket_tests;
+
 const SERVER_DIR_MODE: u32 = 0o700;
-const SOCKET_MODE: u32 = 0o600;
+const SOCKET_BIND_WORKER_MODE: &str = "--internal-server-socket-bind";
+const SOCKET_BIND_WORKER_PATH: &str = "PI_INTERNAL_SERVER_SOCKET_BIND_PATH";
+const SOCKET_CREATION_MASK: Mode = Mode::from_raw_mode(0o177);
+// Keep mio's UnixListener::bind backlog. Tokio passes u32::MAX to listen as -1.
+const SOCKET_LISTEN_BACKLOG: u32 = if cfg!(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_vendor = "apple"
+)) {
+    u32::MAX
+} else if cfg!(any(target_os = "redox", target_os = "espidf", target_os = "horizon")) {
+    128
+} else {
+    nix::libc::SOMAXCONN as u32
+};
 const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
 const SESSION_UPDATE_INTERVAL_MS: i64 = 2_000;
 
@@ -302,10 +323,67 @@ fn initialize_server_state(
 async fn bind_server_listener(path: &Path) -> Result<UnixListener, JsString> {
     prepare_socket_directory(path)?;
     remove_stale_socket(path).await?;
-    let listener = UnixListener::bind(path).map_err(|error| unix_socket_listen_error(path, error))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(SOCKET_MODE))
-        .map_err(|error| socket_fs_error("chmod", path, error))?;
-    Ok(listener)
+    let executable = std::env::current_exe()
+        .map_err(|error| JsString::from(format!("find socket bind worker executable: {error}")))?;
+    let mut worker = Command::new(executable);
+    worker.arg(SOCKET_BIND_WORKER_MODE);
+    bind_private_server_socket(path, worker)
+}
+
+#[cfg(unix)]
+fn bind_private_server_socket(path: &Path, worker: Command) -> Result<UnixListener, JsString> {
+    let listen_error = |error| unix_socket_listen_error(path, error);
+    // Keep the previous Tokio pathname-length check before creating the socket.
+    UnixSocketAddr::from_pathname(path).map_err(listen_error)?;
+    let socket = UnixSocket::new_stream().map_err(listen_error)?;
+    let worker_socket = socket.as_fd().try_clone_to_owned().map_err(listen_error)?;
+    run_socket_bind_worker(worker, path, worker_socket)?;
+    socket.listen(SOCKET_LISTEN_BACKLOG).map_err(listen_error)
+}
+
+#[cfg(unix)]
+fn run_socket_bind_worker(mut worker: Command, path: &Path, socket: OwnedFd) -> Result<(), JsString> {
+    let output = worker
+        .env(SOCKET_BIND_WORKER_PATH, path)
+        .stdin(Stdio::from(socket))
+        .stdout(Stdio::null())
+        .output()
+        .map_err(|error| JsString::from(format!("start socket bind worker for {}: {error}", path.display())))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    let diagnostic = diagnostic.trim();
+    if let (Some(1), Ok(errno)) = (output.status.code(), diagnostic.parse::<i32>()) {
+        return Err(unix_socket_listen_error(path, io::Error::from_raw_os_error(errno)));
+    }
+    Err(format!("socket bind worker failed ({}): {diagnostic}", output.status).into())
+}
+
+/// Dispatches the private bind worker before starting the CLI runtime.
+#[cfg(unix)]
+#[doc(hidden)]
+pub fn run_internal_server_socket_bind_worker() -> Option<i32> {
+    if std::env::args_os().nth(1)? != SOCKET_BIND_WORKER_MODE {
+        return None;
+    }
+    let path = std::env::var_os(SOCKET_BIND_WORKER_PATH)?;
+    Some(bind_inherited_server_socket(Path::new(&path)))
+}
+
+#[cfg(unix)]
+fn bind_inherited_server_socket(path: &Path) -> i32 {
+    let result = SocketAddrUnix::new(path).and_then(|address| {
+        // Only this short-lived process changes its mask. Its stdin owns a copy
+        // of the daemon's socket descriptor, so bind also updates the daemon's socket.
+        umask(SOCKET_CREATION_MASK);
+        bind(io::stdin(), &address)
+    });
+    if let Err(error) = result {
+        eprintln!("{}", error.raw_os_error());
+        return 1;
+    }
+    0
 }
 
 type SpokeLinkTask = (watch::Sender<bool>, JoinHandle<()>);
