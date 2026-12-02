@@ -39,6 +39,7 @@ The pinned renderer now strips non-SGR terminal controls before lexing and repla
 | Pinned behavior | Rust path | Behavioral test |
 |---|---|---|
 | Strip OSC/CSI/control bytes and keep SGR | `terminal_controls::strip_terminal_controls`, `render_content` | `strips_terminal_controls_but_preserves_sgr_and_content` |
+| At `59bd7eefb`, choose margins from rendered token rows, not hidden comment text; preserve cache width per rendering pass | `render_content` → [`render_padded_lines`](padded-lines.md) → `render_cached_tokens` | `suite_core::padded_lines`, `render_matches_typescript_markdown_component` |
 | Shrink padding; return stable empty output | `render_content`, `Component::render` | `shrinks_horizontal_padding_to_fit_narrow_markdown_widths`, `returns_a_stable_empty_line_for_comment_only_markdown` |
 | Empty ordered markers, nested-list parent marker, list spacing | `ordered_list_marker`, `render_list`, `render_token` | `preserves_the_source_marker_of_an_empty_ordered_item`, `keeps_the_parent_bullet_when_a_nested_list_is_the_first_child`, `separates_a_list_from_a_following_heading_or_code_fence` |
 | Indented partial closing fence | `has_partial_closing_fence`, `trim_partial_closing_fence_text` | `stabilizes_partial_closing_fence_rendering` |

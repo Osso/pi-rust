@@ -7,6 +7,7 @@
 use pi_js_compat::js_json::JsString;
 use std::rc::Rc;
 
+use super::padded_lines::render_padded_lines;
 use crate::tui::Component;
 use crate::utils::{apply_background_to_line, visible_width, wrap_text_with_ansi};
 
@@ -89,14 +90,13 @@ impl Text {
 
     fn build_lines(&self, width: usize) -> Vec<JsString> {
         let normalized_text = self.text.replace("\t", "   ");
-        let padding_x = self.padding_x.min(width.saturating_sub(1) / 2);
-        let content_width = width.saturating_sub(padding_x * 2).max(1);
-        let wrapped_lines = wrap_text_with_ansi(&normalized_text, content_width);
-
-        let margin = " ".repeat(padding_x);
-        let content_lines: Vec<JsString> = wrapped_lines
+        let padded = render_padded_lines(width, self.padding_x, |columns| {
+            wrap_text_with_ansi(&normalized_text, columns)
+        });
+        let content_lines: Vec<JsString> = padded
+            .lines
             .into_iter()
-            .map(|line| self.pad_to_width(&(JsString::from(&margin) + &line + &margin), width))
+            .map(|line| self.pad_to_width(&(padded.left_margin.clone() + line + &padded.right_margin), width))
             .collect();
 
         let empty_line = " ".repeat(width);

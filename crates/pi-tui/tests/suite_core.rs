@@ -51,6 +51,8 @@ pub mod overlay_non_capturing;
 pub mod overlay_options;
 #[path = "overlay_short_content.rs"]
 pub mod overlay_short_content;
+#[path = "padded_lines.rs"]
+pub mod padded_lines;
 #[path = "raw_autocomplete.rs"]
 pub mod raw_autocomplete;
 #[path = "raw_components.rs"]

@@ -29,7 +29,7 @@ Tests: `crates/pi-tui/tests/text.rs`,
 | cache hit on text + width | `cached_lines/cached_width/cached_text` check | `caches_render_until_text_or_width_changes` |
 | empty or whitespace-only text returns `[]` | `text.trim().is_empty()` | `renders_nothing_for_empty_or_whitespace_text` |
 | tabs replaced by three spaces | `replace('\t', "   ")` | `wraps_words_and_expands_tabs`, differential |
-| shrink `paddingX` to `min(paddingX, floor((width - 1) / 2))`, then wrap at the remaining width | `build_lines` | narrow-padding tests and differential |
+| Fit margins to wrapped rows, including the two-column probe at `59bd7eefb` | `build_lines` → [`render_padded_lines`](padded-lines.md) | `suite_core::padded_lines`, `text_render_matches_typescript` |
 | word wrap via `wrapTextWithAnsi` | `wrap_text_with_ansi` | `wraps_words_and_expands_tabs`, differential |
 | margins + background padding vs plain space padding | `pad_to_width` | padding/background tests, differential |
 | top/bottom padding lines (background-aware) | `build_lines` empty lines | `applies_background_to_content_and_padding_lines` |

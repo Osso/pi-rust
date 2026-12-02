@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use pi_js_compat::js_json::JsString;
 
+use super::padded_lines::render_padded_lines;
 use crate::terminal_controls::strip_terminal_controls;
 use crate::terminal_image::{get_capabilities, hyperlink, is_image_line};
 use crate::text_units::graphemes;
@@ -311,8 +312,6 @@ impl Markdown {
     }
 
     fn render_content(&mut self, width: usize) -> Vec<JsString> {
-        let padding_x = self.padding_x.min(width.saturating_sub(1) / 2);
-        let content_width = width.saturating_sub(padding_x * 2).max(1);
         let text = self.text.clone();
 
         if text.trim().is_empty() {
@@ -323,22 +322,21 @@ impl Markdown {
         let mut tokens = lexer::lex(&normalized);
         trim_partial_closing_fences(&mut tokens);
 
-        let wrapped_lines = self.render_cached_tokens(&tokens, content_width);
-
-        let left_margin = " ".repeat(padding_x);
-        let right_margin = left_margin.clone();
+        let padded = render_padded_lines(width, self.padding_x, |columns| {
+            self.render_cached_tokens(&tokens, columns)
+        });
         let background = self
             .default_text_style
             .as_ref()
             .and_then(|style| style.bg_color.as_ref());
         let mut content_lines: Vec<JsString> = Vec::new();
 
-        for line in wrapped_lines {
+        for line in padded.lines {
             if is_image_line(&line) {
                 content_lines.push(line);
                 continue;
             }
-            let line_with_margins = JsString::from(left_margin.clone()) + line + JsString::from(right_margin.clone());
+            let line_with_margins = padded.left_margin.clone() + line + &padded.right_margin;
             if let Some(background) = background {
                 content_lines.push(apply_background_to_line(&line_with_margins, width, |text| {
                     background(text)
