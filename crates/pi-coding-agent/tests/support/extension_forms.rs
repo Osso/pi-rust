@@ -3,7 +3,7 @@ mod fixture_colors;
 use fixture_colors::fixture_color_values;
 
 use crate::shared_extensions as extensions;
-use crate::shared_oracle as oracle;
+use crate::shared_oracle::TsOracle;
 use crate::shared_tool_context as tool_context;
 use crate::shared_tui_virtual_terminal as virtual_terminal;
 use futures_util::FutureExt;
@@ -132,17 +132,21 @@ impl ExtensionUiContext for Ui {
         Box::pin(async move { Ok(value) })
     }
 }
+pub fn spawn_oracle(name: &str) -> TsOracle {
+    TsOracle::spawn(
+        "example-forms-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
+    )
+}
+
 pub async fn compare(
+    oracle: &mut TsOracle,
     name: &str,
     register: fn(&ExtensionApi) -> Result<(), HandlerError>,
     mut request: Value,
 ) -> JsValue {
     let colors = fixture_color_values(&mut request);
     if let Some(expected_error) = request.get("sourceError") {
-        let mut oracle = oracle::TsOracle::spawn(
-            "example-forms-oracle.ts",
-            &format!("packages/coding-agent/examples/extensions/{name}.ts"),
-        );
         let response = oracle.request(&request);
         assert_eq!(response["ok"], false, "{response}");
         assert_eq!(&response["error"], expected_error);
@@ -214,10 +218,6 @@ pub async fn compare(
         .map(|case| render_tool_result(&serde_json::from_value(case.clone()).unwrap()))
         .collect::<Vec<_>>();
     let actual = pi_js_compat::js_json!({"metadata":{"name":tool.name,"label":tool.label,"description":tool.description,"parameters":tool.parameters,"executionMode":tool.execution_mode.map(|mode| mode.as_str())},"result":result,"renders":*ui.renders.lock().unwrap(),"renderRequests":ui.render_requests.load(std::sync::atomic::Ordering::SeqCst),"renderCall":render_call,"renderResult":render_result,"fallback":fallback,"extraResults":extra_results});
-    let mut oracle = oracle::TsOracle::spawn(
-        "example-forms-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
-    );
     let expected: JsValue = oracle.request(&JsValue::from(request));
     assert_eq!(expected["ok"].as_bool(), Some(true), "{expected:?}");
     assert_equal(&actual, &expected["output"], name);
