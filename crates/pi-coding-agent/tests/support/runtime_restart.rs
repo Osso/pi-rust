@@ -880,7 +880,7 @@ async fn restart_resolves_pending_calls_like_the_actual_frozen_session_manager()
     ]);
     let source_root = harness._temp.path().join("source");
     std::fs::create_dir(&source_root).unwrap();
-    let mut source = oracle::TsOracle::spawn("self-restart-state-oracle.mts", "packages/coding-agent/src");
+    let mut pinned = oracle::TsOracle::spawn("self-restart-state-oracle.mts", "packages/coding-agent/src");
 
     let direct_dir = harness._temp.path().join("native-direct");
     let cwd = harness.runtime.cwd();
@@ -893,7 +893,7 @@ async fn restart_resolves_pending_calls_like_the_actual_frozen_session_manager()
     direct
         .append_message(AgentMessage::Assistant(Box::new(pending.clone())))
         .unwrap();
-    let expected = source.request(&json!({"op":"resolve","root":source_root,"messages":[pending],"jobs":jobs}));
+    let expected = pinned.request(&json!({"op":"resolve","root":source_root,"messages":[pending],"jobs":jobs}));
     assert_eq!(expected["results"][1]["details"]["backgroundJobId"], "job-first");
     let before = pi_js_compat::date::js_now_millis();
     pi_coding_agent::core::self_restart::resolve_restart_interrupted_tool_calls(&mut direct).unwrap();
@@ -909,20 +909,20 @@ async fn restart_resolves_pending_calls_like_the_actual_frozen_session_manager()
         .session_manager()
         .append_message(AgentMessage::Assistant(Box::new(pending.clone())))
         .unwrap();
-    let frozen = source.request(&json!({"op":"restart","root":source_root,"messages":[pending],"jobs":jobs}));
-    assert_eq!(frozen["results"].as_array().unwrap().len(), 3, "{frozen}");
-    assert_eq!(
-        frozen["results"][1]["isError"], true,
-        "the common pin loses DB across reopen"
-    );
-    let delta_root = harness._temp.path().join("approved-delta");
-    std::fs::create_dir(&delta_root).unwrap();
-    let mut approved = oracle::TsOracle::spawn_with_environment(
+    let historical_root = harness._temp.path().join("historical");
+    std::fs::create_dir(&historical_root).unwrap();
+    let mut historical = oracle::TsOracle::spawn_with_environment(
         "self-restart-state-oracle.mts",
         "packages/coding-agent/src",
-        &[("PI_APPROVED_DELTA", "1".into())],
+        &[
+            ("PI_ORACLE_SESSION_SOURCE", "historical".into()),
+            ("PI_APPROVED_DELTA", "1".into()),
+        ],
     );
-    let expected = approved.request(&json!({"op":"restart","root":delta_root,"messages":[pending],"jobs":jobs}));
+    let old = historical.request(&json!({"op":"restart","root":historical_root,"messages":[pending],"jobs":jobs}));
+    assert_eq!(old["results"].as_array().unwrap().len(), 3, "{old}");
+    assert_eq!(old["results"][1]["isError"], true, "historical restart drops the DB");
+    let expected = pinned.request(&json!({"op":"restart","root":source_root,"messages":[pending],"jobs":jobs}));
     assert_eq!(expected["results"].as_array().unwrap().len(), 3, "{expected}");
     assert_eq!(expected["results"][1]["details"]["backgroundJobId"], "job-first");
     assert_eq!(expected["results"][1]["isError"], false);

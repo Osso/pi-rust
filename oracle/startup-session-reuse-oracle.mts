@@ -1,11 +1,11 @@
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { selectApprovedModule } from "./approved-delta.mjs";
+import { selectSessionSource } from "./session-source.mjs";
 
 const pinned = process.argv[2];
 if (!pinned) throw new Error("open-session source module required");
-const openModule = selectApprovedModule(pinned, "packages/coding-agent/src/cli/open-session.ts");
+const openModule = selectSessionSource(pinned, "packages/coding-agent/src/cli/open-session.ts");
 const source = dirname(dirname(openModule));
 const { openSessionOrExit } = await import(pathToFileURL(openModule).href);
 const { SessionManager } = await import(pathToFileURL(`${source}/core/session-manager.ts`).href);

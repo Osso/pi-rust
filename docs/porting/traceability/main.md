@@ -17,6 +17,16 @@ Native: `crates/pi-coding-agent/src/main.rs`, binary `src/bin/pi.rs`.
 
 VERIFIED: 32 focused native tests and 4 exact-delta picker tests pass; the three startup binding tests failed before production edits. Logs and source invocation are in the delta evidence. Reverse-scan, read-only and continue behavior are outside this slice.
 
+## Startup picker stale rows (568f78172 through ca9ba92c4)
+
+| Source branch | Native mapping | Behavioral proof |
+|---|---|---|
+| `openSessionFromPicker` restores the archive, then validates the transcript before opening the session or checking runtime availability. | `open_picker_selection` uses the same archive-aware guard as indexed `--session`. It returns `Session transcript is missing: <path>` to picker validation without a CLI `Error:` prefix. Existing archive restoration errors still propagate. | `main_interactive::{resume_picker_rejects_missing_active_transcript,resume_picker_rejects_missing_legacy_archive}` select rows in the active and archived views. RED: both enter the main UI. The tests require the exact error line, Escape cancellation, an unchanged SQLite metadata row during and after selection, and no replacement transcript. |
+
+`ca9ba92c4` describes the missing-copy case in the session help. An explicit new `--session <path>` still opens as before; an indexed `--session <id>` with no transcript still exits with the `Error:` prefix.
+
+`startup_session_paths_and_existing_ids_restore_explicit_db_like_delta` compares the current pin and `b9f0a260e` against Rust. The old values that omitted the explicit DB are checked only with the hash-locked `historical` selector for `0da55c1d3`.
+
 ## Re-pin 4d836f6c5: RPC orchestration controls and server dispatch
 
 **VERIFIED (pinned source diff):** `main.ts` passes the first-party orchestration store and steering callback to RPC mode when orchestration exists. The shared controls read `runtime.session.sessionId` when steering or cancellation runs, not only at startup.

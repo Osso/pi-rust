@@ -190,12 +190,14 @@ fn reopen_cwd_preserves_selected_directory_with_persisted_metadata() {
     assert_eq!(read_session_metadata(&db, &path).unwrap().unwrap().cwd, selected);
 }
 
-fn source_oracle(approved: bool) -> oracle::TsOracle {
-    let select_delta = if approved { "1" } else { "0" };
+fn source_oracle(reference: &str) -> oracle::TsOracle {
     oracle::TsOracle::spawn_with_environment(
         "reopen-session-cwd-oracle.mts",
         "packages/coding-agent/src",
-        &[("PI_APPROVED_DELTA", select_delta.into())],
+        &[
+            ("PI_ORACLE_SESSION_SOURCE", reference.into()),
+            ("PI_APPROVED_DELTA", "1".into()),
+        ],
     )
 }
 
@@ -281,8 +283,8 @@ impl SourceCase {
         }
     }
 
-    fn assert_frozen_behavior(&mut self, pinned: &mut oracle::TsOracle, op: &str) {
-        let frozen = pinned.request(&self.request);
+    fn assert_historical_behavior(&mut self, historical: &mut oracle::TsOracle, op: &str) {
+        let frozen = historical.request(&self.request);
         match op {
             "reopen" => {
                 // The old setter already preserves this simple selected-cwd case.
@@ -317,13 +319,13 @@ impl SourceCase {
         }
     }
 
-    fn assert_open_override(&self, approved: &mut oracle::TsOracle) {
+    fn assert_open_override(&self, source: &mut oracle::TsOracle) {
         let mut request = self.request.clone();
         request["op"] = json!("read");
         request["cwdOverride"] = json!(self.selected);
         let mut expected = source_snapshot(&self.file, &self.selected, &self.header, &self.db);
         expected["storedCwd"] = json!(self.indexed);
-        assert_eq!(approved.request(&request), expected);
+        assert_eq!(source.request(&request), expected);
         let manager =
             SessionManager::open_with_control_db(&self.file, None, Some(&self.selected), Some(&self.db)).unwrap();
         assert_eq!(manager.get_cwd(), &self.selected);
@@ -334,11 +336,11 @@ impl SourceCase {
         );
     }
 
-    fn assert_approved_and_round_trip(&self, approved: &mut oracle::TsOracle, op: &str) {
+    fn assert_source_and_round_trip(&self, source: &mut oracle::TsOracle, op: &str) {
         if op == "reopen" {
-            self.assert_open_override(approved);
+            self.assert_open_override(source);
         }
-        let fixed = approved.request(&self.request);
+        let fixed = source.request(&self.request);
         let file: JsString = fixed["sessionFile"]
             .as_str()
             .expect("fixed operation session file")
@@ -357,7 +359,7 @@ impl SourceCase {
             expected["runtimeCwd"] = json!(self.selected);
         }
         assert_eq!(fixed, expected, "{op}");
-        // Rust reads the row and transcript written by the exact approved source.
+        // Rust reads the row and transcript written by the selected source.
         let manager = SessionManager::open_with_control_db(&file, None, None, Some(&self.db)).unwrap();
         assert_eq!(manager.get_cwd(), &self.selected);
         assert_eq!(manager.get_metadata_control_db_path(), Some(&self.db));
@@ -366,7 +368,7 @@ impl SourceCase {
             self.selected
         );
         assert_eq!(manager.get_header().unwrap().cwd(), Some(header));
-        // Rust writes a different cwd; the same approved source must read it on open.
+        // Rust writes a different cwd; the same source must read it on open.
         let reopened = reopen_session_with_cwd(
             &SessionCwdIssue {
                 session_file: Some(file.clone()),
@@ -383,7 +385,7 @@ impl SourceCase {
         request["op"] = json!("read");
         request["sessionFile"] = json!(file);
         assert_eq!(
-            approved.request(&request),
+            source.request(&request),
             source_snapshot(&file, &self.root, header, &self.db),
             "{op} round trip"
         );
@@ -393,11 +395,13 @@ impl SourceCase {
 #[test]
 fn exact_delta_reopens_persisted_cwd_and_control_db_bidirectionally() {
     let temp = tempfile::tempdir().unwrap();
-    let mut pinned = source_oracle(false);
-    let mut approved = source_oracle(true);
+    let mut historical = source_oracle("historical");
+    let mut approved = source_oracle("reopen-session-cwd");
+    let mut pinned = source_oracle("pinned");
     for op in ["switch", "import", "restart", "fork", "reopen"] {
         let mut case = SourceCase::persist_fixture(temp.path(), op);
-        case.assert_frozen_behavior(&mut pinned, op);
-        case.assert_approved_and_round_trip(&mut approved, op);
+        case.assert_historical_behavior(&mut historical, op);
+        case.assert_source_and_round_trip(&mut approved, op);
+        SourceCase::persist_fixture(&temp.path().join("pinned"), op).assert_source_and_round_trip(&mut pinned, op);
     }
 }

@@ -696,13 +696,18 @@ fn write_resume_picker_fixture(fixture: &Fixture) -> PathBuf {
         Some(&JsString::from(&fixture.agent_dir.display().to_string())),
     )
     .expect("session dir");
-    std::fs::create_dir_all(encode_node_utf8(&session_dir)).expect("session dir");
+    write_resume_picker_fixture_in(fixture, Path::new(&encode_node_utf8(&session_dir)))
+}
+
+fn write_resume_picker_fixture_in(fixture: &Fixture, session_dir: &Path) -> PathBuf {
+    std::fs::create_dir_all(session_dir).expect("session dir");
+    let work = &fixture.work;
     let entries = [
         serde_json::json!({"type":"session","version":3,"id":"resume-pick","timestamp":"2026-08-04T00:00:00.000Z","cwd":work}),
         serde_json::json!({"type":"message","id":"m-1","parentId":null,"timestamp":"2026-08-04T00:00:01.000Z","message":{"role":"user","content":"resume-pick-test","timestamp":1}}),
     ];
     let jsonl: String = entries.iter().map(|entry| format!("{entry}\n")).collect();
-    let session_file = Path::new(&encode_node_utf8(&session_dir)).join("resume-pick.jsonl");
+    let session_file = session_dir.join("resume-pick.jsonl");
     std::fs::write(&session_file, jsonl).expect("session file");
     session_file
 }
@@ -784,6 +789,76 @@ fn resume_picker_reports_ordinary_archive_before_later_cancel() {
     cancel_resume_picker_with_batch(&mut child, CTRL_C);
 
     assert_resume_picker_archived(&fixture, &session_file);
+}
+
+#[test]
+fn resume_picker_rejects_missing_active_transcript() {
+    assert_resume_picker_rejects_missing_transcript(false);
+}
+
+#[test]
+fn resume_picker_rejects_missing_legacy_archive() {
+    assert_resume_picker_rejects_missing_transcript(true);
+}
+
+fn assert_resume_picker_rejects_missing_transcript(legacy_archive: bool) {
+    use pi_coding_agent::core::session_control_db::{archive_session, get_control_db_path, list_session_metadata};
+    use pi_coding_agent::core::session_manager::SessionManager;
+
+    let fixture = fixture();
+    let session_dir = fixture._temp.path().join("sessions");
+    let session_file = write_resume_picker_fixture_in(&fixture, &session_dir);
+    let path = JsString::from(session_file.to_str().unwrap());
+    let db = get_control_db_path(fixture.state_dir.to_str().unwrap());
+    let mut manager = SessionManager::open(&path, None, None).unwrap();
+    manager
+        .set_metadata_control_db_path(Some(&db), Default::default())
+        .unwrap();
+    if legacy_archive {
+        // Legacy archives kept the plain path in the index and only set archived_at.
+        archive_session(&db, &path).unwrap();
+    }
+    let rows = list_session_metadata(&db).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "resume-pick");
+    assert_eq!(rows[0].first_message, "resume-pick-test");
+    assert_eq!(rows[0].archived_at.is_some(), legacy_archive);
+    std::fs::remove_file(&session_file).unwrap();
+    assert!(!session_file.with_extension("jsonl.zst").exists());
+
+    std::fs::write(fixture.agent_dir.join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
+    let mut child = crate::shared_pty::spawn(
+        Path::new(env!("CARGO_BIN_EXE_pi")),
+        &["--resume", "--session-dir", session_dir.to_str().unwrap()],
+        &agent_environment(&fixture),
+        &fixture.work,
+    );
+    let timeout = Duration::from_secs(20);
+    if legacy_archive {
+        child.wait_for("No sessions in current folder", timeout);
+        child.write_input("\t");
+        child.wait_for("Resume Session (All)", timeout);
+        child.write_input("\t");
+        child.wait_for("Resume Session (Archived)", timeout);
+    }
+    child.wait_for("resume-pick-test", timeout);
+    child.write_input("\r");
+    let message = format!("Session transcript is missing: {}", session_file.display());
+    child.wait_for(&message, timeout);
+    assert_eq!(list_session_metadata(&db).unwrap(), rows);
+
+    let text = cancel_resume_picker_with_batch(&mut child, ESCAPE);
+    // An erase-line sequence can begin a new render without a newline in the PTY stream.
+    assert!(
+        child
+            .output()
+            .split("\x1b[2K")
+            .flat_map(str::lines)
+            .any(|row| visible(row) == message.as_str()),
+        "stdout:\n{text}"
+    );
+    assert_eq!(list_session_metadata(&db).unwrap(), rows);
+    assert_eq!(std::fs::read_dir(session_file.parent().unwrap()).unwrap().count(), 0);
 }
 
 #[test]
