@@ -19,9 +19,9 @@ use crate::cli::server_session_agents::read_active_session_agents;
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_control_db::{
     ControlDbError, ResumeSessionMetadataOptions, SessionMetadata, get_control_db_path, list_active_main_session_ids,
-    list_resume_session_metadata,
+    list_active_session_metadata_by_id, list_resume_session_metadata,
 };
-use crate::core::session_directory::{SessionDirectoryOptions, list_sessions};
+use crate::core::session_directory::{SessionDirectoryOptions, list_sessions, read_session_directory_entry};
 use crate::core::session_health::{SessionDirectoryEntry, SessionLiveStatus};
 use crate::utils::iso_time::format_iso_millis;
 
@@ -40,13 +40,22 @@ fn resumable_sessions(control_db_path: &JsString) -> Result<IndexMap<JsString, S
         cwd: None,
         session_path_prefix: None,
     };
-    Ok(list_resume_session_metadata(control_db_path.clone(), &options)?
+    Ok(index_resumable_sessions(list_resume_session_metadata(
+        control_db_path.clone(),
+        &options,
+    )?))
+}
+
+fn index_resumable_sessions(metadata: Vec<SessionMetadata>) -> IndexMap<JsString, SessionMetadata> {
+    metadata
         .into_iter()
         .filter(|session| {
-            session.message_count > 0 && !is_resident_session_identity(&session.id, &session.session_path)
+            session.is_subagent != Some(true)
+                && session.message_count > 0
+                && !is_resident_session_identity(&session.id, &session.session_path)
         })
         .map(|session| (session.id.clone(), session))
-        .collect())
+        .collect()
 }
 
 /// Summarizes resumable main sessions and sessions that run now, in directory order.
@@ -115,23 +124,17 @@ pub fn session_summary_for_id(
     session_id: &JsString,
 ) -> Result<Option<JsObject>, ControlDbError> {
     let control_db_path = control_db_path()?;
-    let listed = list_sessions(
-        &control_db_path,
-        &SessionDirectoryOptions {
-            include_ended: Some(true),
-            include_subagents: Some(true),
-            ..SessionDirectoryOptions::default()
-        },
-    )?;
-    let Some(entry) = listed.iter().find(|entry| &entry.session_id == session_id) else {
+    let metadata = list_active_session_metadata_by_id(&control_db_path, session_id)?;
+    let Some(newest) = metadata.first() else {
         return Ok(None);
     };
+    let entry = read_session_directory_entry(&control_db_path, newest, &SessionDirectoryOptions::default())?;
     let owned = collect_owned_workers(workers);
-    let resumable = resumable_sessions(&control_db_path)?;
+    let resumable = index_resumable_sessions(metadata);
     let supervisor_id = supervisor_session_id()?;
     summarize_entries(
         &control_db_path,
-        vec![entry],
+        vec![&entry],
         &owned,
         &resumable,
         supervisor_id.as_ref(),

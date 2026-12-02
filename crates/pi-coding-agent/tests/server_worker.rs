@@ -671,6 +671,42 @@ fn assert_summary_model_fields(summaries: &JsValue) {
 }
 
 #[test]
+fn exact_summary_leaves_unrelated_dead_listener_for_directory_reconciliation() {
+    use pi_coding_agent::core::session_control_db::{
+        RuntimeMailboxAddress, read_runtime_mailbox_listener, register_runtime_mailbox_listener,
+    };
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let dir = state.path().display().to_string();
+    let _environment = EnvironmentGuard::new(&[
+        (pi_coding_agent::config::env_state_dir(), dir.clone()),
+        (pi_coding_agent::config::env_agent_dir(), dir.clone()),
+    ]);
+    let db = get_control_db_path(&dir);
+    for id in ["target", "unrelated"] {
+        write_metadata(
+            &db,
+            id,
+            &format!("/sessions/{id}.jsonl"),
+            "prompt",
+            1,
+            "2026-01-01T00:00:00.000Z",
+        );
+    }
+    let unrelated = RuntimeMailboxAddress {
+        session_id: "unrelated".into(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(&db, &unrelated, i32::MAX as u32, None, Default::default()).unwrap();
+    let workers = IndexMap::new();
+    let summary = session_summary_for_id(&workers, &"target".into()).unwrap().unwrap();
+    assert_eq!(summary["sessionId"], JsValue::String("target".into()));
+    assert!(read_runtime_mailbox_listener(&db, &unrelated).unwrap().is_some());
+    session_summaries(&workers).unwrap();
+    assert!(read_runtime_mailbox_listener(&db, &unrelated).unwrap().is_none());
+}
+
+#[test]
 fn turn_activity_delta_only_changes_on_busy_transitions() {
     use pi_coding_agent::core::session_control_db::{
         RuntimeMailboxAddress, register_runtime_mailbox_listener, retire_runtime_mailbox_listener,
