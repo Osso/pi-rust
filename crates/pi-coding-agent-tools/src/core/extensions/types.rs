@@ -3035,7 +3035,7 @@ impl ExtensionHandlers {
         self.len() == 0
     }
 
-    fn event_lists_empty(&self) -> [bool; 37] {
+    fn event_lists_empty(&self) -> [bool; 39] {
         [
             self.project_trust.is_empty(),
             self.resources_discover.is_empty(),
@@ -3058,6 +3058,8 @@ impl ExtensionHandlers {
             self.after_provider_response.is_empty(),
             self.before_agent_start.is_empty(),
             self.agent_start.is_empty(),
+            self.model_request_start.is_empty(),
+            self.model_request_end.is_empty(),
             self.agent_end.is_empty(),
             self.agent_settled.is_empty(),
             self.turn_start.is_empty(),

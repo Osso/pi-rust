@@ -323,6 +323,39 @@ async fn list_extensions_appends_the_console_log_newline() {
     );
 }
 
+#[tokio::test]
+async fn inventory_counts_distinct_model_request_events() {
+    fn ignore_event<E>(_event: E, _ctx: ExtensionContext) -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    let factory: ExtensionFactory = Arc::new(|api| {
+        api.on_model_request_start(ignore_event).unwrap();
+        api.on_model_request_start(ignore_event).unwrap();
+        api.on_model_request_end(ignore_event).unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    let extension = load_extension_from_factory(
+        factory,
+        &"/tmp".into(),
+        Arc::new(EventBusController::new()),
+        create_extension_runtime(),
+        &"<first-party:model-requests>".into(),
+    )
+    .await
+    .expect("extension factory succeeds");
+
+    assert_eq!(
+        text(&list_extensions(&[extension])),
+        concat!(
+            "Loaded extensions (1)\n\n",
+            "scope    source    extension       commands  tools  handlers\n",
+            "-------  --------  --------------  --------  -----  --------\n",
+            "runtime  built-in  model-requests  0         0      2\n",
+        ),
+    );
+}
+
 #[test]
 fn no_extensions_message() {
     assert!(format_extension_inventory(&[]) == *"Loaded extensions: none");

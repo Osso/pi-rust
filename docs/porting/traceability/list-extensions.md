@@ -27,11 +27,15 @@ Rust now builds the same index labels with the shared Node path helpers, disambi
 
 The source oracle runs from `crates/pi-coding-agent/tests/differential_list_extensions.rs` against the pinned TypeScript module. It has five inventory fixtures: empty, first-party/index names, path sorting, CJK width, and duplicate labels. No standalone TypeScript test file covers this module.
 
-`Extension.handlers.size` maps to `ExtensionHandlers::len()` (count of event lists with at least one handler), added in master commit `3e0b20e`. The differential fixture registers one handler per event list, so both implementations use the same data shape.
+`Extension.handlers.size` maps to `ExtensionHandlers::len()`: count each event name with at least one callback. The formatter oracle receives handler-map sizes from Rust, so it does not verify registration counts independently.
+
+**VERIFIED (`ca9ba92c4`):** All 39 `ExtensionHandlers` fields match the 39 frozen `ExtensionAPI.on` event names. Only `model_request_start` and `model_request_end` were absent from `event_lists_empty`; both now count once when nonempty.
+
+**VERIFIED (RED/GREEN):** `inventory_counts_distinct_model_request_events` loads two `model_request_start` callbacks and one `model_request_end` callback. The CLI formatter printed `0` before the fix. After the fix, it prints `2` and matches the full frozen `listExtensions` output for the same registrations through the frozen loader.
 
 ## Test status
 
-**VERIFIED (pinned Node v26.11.1 + Rust):** `PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64 CARGO_BUILD_JOBS=4 cargo test -p pi-coding-agent --test suite_extensions differential_list_extensions:: -- --nocapture` passes 4/4 native tests. The pinned-source differential matches serialized output for all five fixtures (`/tmp/pi-rust-repin2/cli/logs/list-extensions-targeted-current-pin.log`).
+**VERIFIED (pinned Node v26.11.1 + Rust):** `PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64 PI_OFFLINE=1 cargo test -p pi-coding-agent --test suite_extensions differential_list_extensions:: -- --nocapture` passes 5/5 tests, including the count regression and the differential that covers five formatter fixtures.
 
 ## Deviations
 
