@@ -8,25 +8,13 @@
   [
     "M",
     [
-      "packages/coding-agent/src/core/skills.ts"
+      "packages/coding-agent/src/cli/args.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/fixtures/skill-metadata-memory.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-manager/active-slice-load.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/skill-metadata-memory.test.ts"
+      "packages/coding-agent/test/missing-resource-path.test.ts"
     ]
   ]
 ]

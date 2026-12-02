@@ -3,6 +3,12 @@
 Frozen source: `packages/coding-agent/src/cli/args.ts` at `258073c32c31095f6c887f64585f3820893aa130` (587 lines).
 Rust: `crates/pi-coding-agent-data/src/cli/args.rs`.
 
+## `f4a27ac19` re-pin: pending
+
+The [source delta](../repin-f4a27ac19-proof.md) changes resource path parsing for `--extension`, `-e`, `--skill`, `--prompt-template`, and `--theme`. Prior parser tests below do not close this row.
+
+## Prior proof
+
 The whole-parser audit at pin `4f9e6f8a4` remains the baseline. This re-pin audits and ports every runtime change in the current source diff.
 
 | Source behavior | Native representation | Proof |

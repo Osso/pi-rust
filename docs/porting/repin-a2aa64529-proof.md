@@ -12,7 +12,7 @@ VERIFIED (complete Git diff, three commits): five paths under `packages/coding-a
 
 | Path | Change | Inventory status |
 |---|---|---|
-| `src/core/skills.ts` | `e5bbab1cd` copies the UTF-16 code units of each retained skill name and description. | **Pending**; [module trace](traceability/skills.md). |
+| `src/core/skills.ts` | `e5bbab1cd` copies the UTF-16 code units of each retained skill name and description. | **Done**; [retained metadata proof](traceability/skills.md#retained-metadata-e5bbab1cd-at-a2aa64529) integrated from `280a27e34`. |
 | `test/fixtures/skill-metadata-memory.ts` | New memory fixture. | Test only. |
 | `test/skill-metadata-memory.test.ts` | New regression for retained metadata. | Test only. |
 | `test/session-manager/active-slice-load.test.ts` | `6f6475986` runs the bounded fixture with native Node; `a2aa64529` reports launch errors and signals. | Test only; no session-manager product row reopened. |
@@ -22,4 +22,4 @@ VERIFIED (complete Git diff, three commits): five paths under `packages/coding-a
 
 VERIFIED (protected runner, 2026-12-02): `typecheck-reference.mjs check` and `session-name-reference.mjs` both selected `/home/osso/.worktrees/pi-rust-source-a2aa64529`. All 45 infrastructure tests passed: 26 Node tests across five `oracle/*.test.mjs` files, 3 Python inventory tests, and 16 Python sandbox tests. These checks do not prove product parity.
 
-VERIFIED (`scripts/source-inventory.py`): 903 unique rows, 210,633 lines; 873 done, 29 gap, 0 partial, 1 todo. The [previous classifier closure](repin-b7678e082-proof.md#changed-paths) is preserved from Rust base `c25605c18`. No full workspace gate was run for this branch.
+VERIFIED (`scripts/source-inventory.py`): 903 unique rows, 210,633 lines; 874 done, 29 gap, 0 partial, 0 todo after the skill metadata closure. The [previous classifier closure](repin-b7678e082-proof.md#changed-paths) is preserved from Rust base `c25605c18`. No full workspace gate was run for this branch.

@@ -12,11 +12,11 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 ## Re-pin reconciliation (verified: 2026-12-02)
 
-VERIFIED (Git): the requested target is `a2aa64529a6ce3f9ba9102ae88c7ed0d65161801`, tree `d31ab83e5ba83d1e0e770dc6e34c7c4c7383ee1c`, three commits after `b7678e082`. The previous matrix is Rust commit `c25605c18` (903 rows, 210,628 lines), after the [retry classifier closure](repin-b7678e082-proof.md#changed-paths).
+VERIFIED (Git): the requested target is `f4a27ac19e1dee71c4a3ca4cf8596a32d1acea78`, tree `afb4fe63efcf83893cd9887ab4b856b485bbb9f9`, two commits after `a2aa64529`. The previous matrix is Rust commit `030d22ae3` (903 rows, 210,633 lines), after the [skill metadata closure](repin-a2aa64529-proof.md#classification).
 
-VERIFIED (inventory): the matrix has **903 unique files / 210,633 lines**: `done` 873, `gap` 29, `partial` 0, `todo` 1. Only `coding-agent/src/core/skills.ts` is pending. See the [active re-pin proof inventory](repin-a2aa64529-proof.md).
+VERIFIED (inventory): the matrix has **903 unique files / 210,637 lines**: `done` 873, `gap` 29, `partial` 0, `todo` 1. Only `coding-agent/src/cli/args.ts` is pending. See the [active re-pin proof inventory](repin-f4a27ac19-proof.md).
 
-VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% b7678e082 a2aa64529 -- packages`: three modifications and two additions. Only `skills.ts` is product source; the changelog and all three test paths are excluded. The previous classification remains at `c25605c18:docs/porting/repin-classification.json`.
+VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% a2aa64529 f4a27ac19 -- packages`: two modifications and one addition. Only `cli/args.ts` is product source; the changelog and the new test are excluded. The previous classification remains at `030d22ae3:docs/porting/repin-classification.json`.
 
 ## Repeatable validation
 

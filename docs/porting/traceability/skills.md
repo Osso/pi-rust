@@ -1,10 +1,6 @@
 # skills.ts traceability
 
-Source: `packages/coding-agent/src/core/skills.ts` (477 lines at pin `e731bb033`). Rust: `crates/pi-coding-agent-tools/src/core/skills.rs`.
-
-## `a2aa64529` re-pin: pending
-
-`loadSkillFromFile` now copies the UTF-16 code units of `name` and `description` so retained metadata does not keep the full skill body alive. Rust parity for this change is pending; the tests below are historical evidence.
+Source: `packages/coding-agent/src/core/skills.ts` (482 lines at pin `a2aa64529`). Rust: `crates/pi-coding-agent-tools/src/core/skills.rs`.
 
 ## Exported symbols
 
