@@ -1,8 +1,8 @@
 //! Native public client against the actual unmodified frozen RPC server.
 use crate::mode_harness;
 
-use pi_coding_agent::modes::rpc::{RpcClient, RpcClientOptions, RpcCommandBody};
-use pi_js_compat::js_json::{self, JsValue};
+use pi_coding_agent::modes::rpc::{DEFAULT_EVENT_TIMEOUT, RpcClient, RpcClientOptions, RpcCommandBody};
+use pi_js_compat::js_json::{self, JsString, JsValue};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -82,6 +82,14 @@ async fn start_server() -> (tempfile::TempDir, RpcClient, PathBuf) {
     (root, client, log)
 }
 
+async fn seed_prompt(client: &RpcClient, scenario: &str, step: &str, message: impl Into<JsString>) {
+    // Collection starts before the prompt acknowledgment, including any remaining server startup.
+    client
+        .prompt_and_wait(message, None, DEFAULT_EVENT_TIMEOUT)
+        .await
+        .unwrap_or_else(|error| panic!("{scenario}: {step} seed prompt failed: {error}"));
+}
+
 #[tokio::test]
 async fn repin5_rpc_client_decodes_detachment_from_frozen_server() {
     let (_root, client, log) = start_server().await;
@@ -124,7 +132,7 @@ async fn repin5_rpc_client_decodes_detachment_from_frozen_server() {
 #[tokio::test]
 async fn export_path_from_the_actual_frozen_server_retains_unpaired_units() {
     let (root, client, log) = start_server().await;
-    client.prompt_and_wait("persist", None, 10_000.0).await.unwrap();
+    seed_prompt(&client, "export", "persist", "persist").await;
     let path = pi_js_compat::js_json::JsString::from(root.path().to_str().unwrap())
         + "/out-"
         + pi_js_compat::js_json::JsString::from_utf16(vec![0xd800])
@@ -148,8 +156,8 @@ async fn every_typed_getter_decodes_actual_frozen_server_responses_without_loss(
             };
         }
         if scenario != "new" {
-            client.prompt_and_wait("x".repeat(2000), None, 10_000.0).await.unwrap();
-            client.prompt_and_wait("second", None, 10_000.0).await.unwrap();
+            seed_prompt(&client, scenario, "first", "x".repeat(2000)).await;
+            seed_prompt(&client, scenario, "second", "second").await;
         }
         match scenario {
             "new" => {
