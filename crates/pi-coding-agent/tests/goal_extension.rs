@@ -845,6 +845,145 @@ async fn mission_command_persists_a_continuous_goal_and_starts_work_once() {
     );
 }
 
+const IMPROVEMENT_OBJECTIVE: &str = "Continuously improve this repository. Fix bugs, improve readability, and refactor without separate approval. Preserve intended behavior. Before adding a feature or changing intended behavior, use ask_questions to get user approval.";
+
+#[tokio::test]
+async fn mission_improve_starts_a_continuous_mission_with_set_payload() {
+    let harness = harness(
+        "mission-improve",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    assert!(harness.run_named_command("mission", " \t improve \n").await);
+    let goal = harness.stored_goal().expect("improve creates a mission goal");
+    assert_eq!(goal.objective, IMPROVEMENT_OBJECTIVE);
+    assert_eq!(goal.mission, Some(true));
+    {
+        let records = harness.records.lock().unwrap();
+        assert_eq!(
+            records.entries,
+            [("mission".into(), Some(json!({"objective": IMPROVEMENT_OBJECTIVE})))]
+        );
+        assert_eq!(
+            records.notifications,
+            [(
+                format!("Mission set: {IMPROVEMENT_OBJECTIVE}").into(),
+                Some(NotifyType::Info)
+            )]
+        );
+        assert!(records.statuses.contains(&(
+            "mission".into(),
+            Some(format!("mission: {IMPROVEMENT_OBJECTIVE}").into())
+        )));
+        assert_eq!(
+            records.user_messages,
+            [UserMessageContent::Text(GENERIC_GOAL_CONTINUATION.into())]
+        );
+        assert_eq!(records.user_message_deliveries, [Some(UserMessageDelivery::FollowUp)]);
+        assert!(records.messages.is_empty());
+    }
+    let command = harness.runner.get_command("mission").unwrap();
+    assert_eq!(
+        command.description.unwrap(),
+        "Set, view, pause, resume, or clear the user-owned continuous mission (/mission set <objective> | /mission improve | /mission | /mission pause | /mission resume | /mission clear)"
+    );
+    let combined = harness
+        .runner
+        .emit_before_agent_start(
+            &"prompt".into(),
+            None,
+            &"base prompt".into(),
+            pi_coding_agent::core::system_prompt::BuildSystemPromptOptions::default(),
+        )
+        .await
+        .expect("system prompt modified");
+    let prompt = combined.system_prompt.unwrap();
+    assert!(prompt.contains(IMPROVEMENT_OBJECTIVE));
+    assert!(prompt.contains("It is never complete; only the user stops it."));
+    assert!(harness.run_named_command("mission", "clear").await);
+    assert!(harness.stored_goal().is_none());
+}
+
+#[tokio::test]
+async fn mission_improve_rejects_extra_arguments_without_changing_mission() {
+    let harness = harness(
+        "mission-improve-arguments",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    let usage = (
+        "Use /mission set <objective> to set a mission".into(),
+        Some(NotifyType::Error),
+    );
+    assert!(harness.run_named_command("mission", "improve extra").await);
+    assert!(harness.stored_goal().is_none());
+    {
+        let records = harness.records.lock().unwrap();
+        assert_eq!(records.notifications.as_slice(), std::slice::from_ref(&usage));
+        assert!(records.entries.is_empty());
+        assert!(records.user_messages.is_empty());
+    }
+    assert!(
+        harness
+            .run_named_command("mission", " set  maintain\t the\n compiler ")
+            .await
+    );
+    let existing = harness.stored_goal().expect("set creates a mission goal");
+    assert_eq!(existing.objective, "maintain the compiler");
+    harness.run_agent_start().await;
+    assert!(harness.run_named_command("mission", "improve extra").await);
+    assert!(harness.run_named_command("mission", "set").await);
+    assert_eq!(harness.stored_goal(), Some(existing));
+    {
+        let records = harness.records.lock().unwrap();
+        assert_eq!(
+            records.entries,
+            [("mission".into(), Some(json!({"objective": "maintain the compiler"})))]
+        );
+        assert_eq!(&records.notifications[2..], &[usage.clone(), usage]);
+        assert_eq!(records.user_messages.len(), 1);
+        assert!(records.messages.is_empty());
+    }
+    assert!(harness.run_named_command("goal", "clear").await);
+    assert_eq!(harness.stored_goal().unwrap().objective, "maintain the compiler");
+}
+
+#[tokio::test]
+async fn mission_improve_replaces_a_mission_but_preserves_a_working_goal() {
+    let harness = harness(
+        "mission-improve-replacement",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    assert!(harness.run_named_command("mission", "improve").await);
+    assert_eq!(harness.stored_goal().unwrap().objective, IMPROVEMENT_OBJECTIVE);
+    assert_eq!(harness.records.lock().unwrap().user_messages.len(), 1);
+    harness.run_command("set Ship the parser").await;
+    let working = harness.stored_goal().unwrap();
+    assert_eq!(working.objective, "Ship the parser");
+    assert!(harness.run_named_command("mission", "improve").await);
+    assert_eq!(harness.stored_goal(), Some(working));
+    assert_eq!(
+        harness.records.lock().unwrap().entries.last().unwrap(),
+        &("mission".into(), Some(json!({"objective": IMPROVEMENT_OBJECTIVE})))
+    );
+    assert!(harness.run_named_command("goal", "clear").await);
+    assert_eq!(harness.stored_goal().unwrap().objective, IMPROVEMENT_OBJECTIVE);
+}
+
 #[tokio::test]
 async fn mission_history_custom_entries_match_frozen_source() {
     let actions = ["set maintain the compiler", "pause", "resume", "clear"];

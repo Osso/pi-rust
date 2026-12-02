@@ -9,6 +9,10 @@ command, renderers, and message/status payloads as the TypeScript source are
 registered. TypeScript file → Rust module mapping is one file per module with
 the source basename converted to snake_case.
 
+## Mission shortcut at `73438708a`
+
+The exact upstream revision includes `8c181332b` and `5608b414a`: `registerMissionCommand` rewrites only an exact trimmed `improve` argument to `set ${IMPROVEMENT_OBJECTIVE}` before the shared parser. Rust preserves the objective, usage error, command description, history payload, info notification, footer status, normal FollowUp, and goal replacement/schedule comparison. Native RED/GREEN tests: `mission_improve_starts_a_continuous_mission_with_set_payload`, `mission_improve_rejects_extra_arguments_without_changing_mission`, and `mission_improve_replaces_a_mission_but_preserves_a_working_goal`. The upstream `packages/coding-agent/CHANGELOG.md` entry has no tracked Rust asset mapping; it is not copied.
+
 ## Re-pin at `4d836f6c5`
 
 Goal reviews now include active child agents as `activeAgents` (`id`, `name`, `type`, and `lifecycle`). A failed `list_agents` call does not stop the review; its message is sent as `activeAgentsError`. The evidence controller calls `goal_scheduling::list_active_child_agents`; `goal_extension::goal_reviews_include_active_agents_and_report_listing_errors` covers active filtering, exact payload fields, and listing failure.

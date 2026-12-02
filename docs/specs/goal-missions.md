@@ -5,7 +5,8 @@ The goal mission feature keeps a user-owned continuous objective active across c
 ## What it must do
 
 ### Lifecycle
-- [x] Register `/mission` for view, set, pause, resume, and clear actions. Do not expose missions as a tool.
+- [x] Register `/mission` for view, set, improve, pause, resume, and clear actions. Do not expose missions as a tool.
+- [x] Accept `/mission improve` with no arguments (surrounding whitespace is ignored). Set the mission through the normal set command with this objective: `Continuously improve this repository. Fix bugs, improve readability, and refactor without separate approval. Preserve intended behavior. Before adding a feature or changing intended behavior, use ask_questions to get user approval.` Reject extra arguments with the normal set usage error, without changing mission or goal state.
 - [x] Persist each mission change as a `mission` custom session-history entry. Restore the newest entry after session reopen and compaction; an entry without an objective clears the mission.
 - [x] Show mission state separately from the active goal. Restore an unpaused mission as a goal unless active work or a user-paused goal must keep its place.
 - [x] Keep mission goals continuous. Reject model completion with `Mission goals are continuous; only the user stops a mission.`; a Supervisor completion decision increments the continuation count instead of completing the mission.
