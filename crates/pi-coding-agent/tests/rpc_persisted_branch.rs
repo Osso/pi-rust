@@ -107,10 +107,11 @@ fn check_resumed_branch(late_user: bool) {
         "Goal paused: Paused by user."
     );
     let end = call_end_turn(&mut process);
+    assert_eq!(end["success"], true, "{end}");
     if late_user {
-        assert_eq!(end["success"], false, "{end}");
+        assert_eq!(end["data"]["result"]["isError"], true, "{end}");
         assert_eq!(
-            end["error"],
+            end["data"]["result"]["content"][0]["text"],
             pi_coding_agent::core::tools::end_turn::MISSING_VISIBLE_REPLY_ERROR
         );
     } else {
