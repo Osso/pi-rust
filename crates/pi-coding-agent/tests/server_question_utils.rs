@@ -434,3 +434,48 @@ fn stored_question_projection_and_answer_comparison_match_frozen_source() {
         stringify_lossless(expected.get("answerChecks").expect("frozen answer comparisons"))
     );
 }
+
+#[test]
+fn answered_user_history_stays_hidden_but_still_reports_invalid_rows() {
+    use pi_coding_agent::core::session_control_db::list_user_questions;
+    let _guard = ENVIRONMENT_LOCK.lock().unwrap();
+    let environment = QuestionEnvironment::new();
+    environment.write_settings(json!({"supervisor":{"sessionId":"local"}}));
+    let path = environment.control_db_path();
+    let agent = seed_agent_question(&path, "visible-session", true);
+    let db = rusqlite::Connection::open(encode_node_utf8(&path)).unwrap();
+    db.execute_batch(
+        "INSERT INTO user_questions (target_session_id, question, status, answer, created_at, answered_at)
+         VALUES ('session', 'Use the local copy?', 'answered', 'yes', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);",
+    )
+    .unwrap();
+    let updates = question_updates(&[]).unwrap();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0]["questionId"], JsValue::String(format!("a{agent}").into()));
+    assert_eq!(list_user_questions(&path).unwrap().len(), 1);
+
+    for invalid in [
+        "target_host = X'41'",
+        "target_session_id = X'41'",
+        "question = X'41'",
+        "answer = X'41'",
+        "created_at = CAST(X'FF' AS TEXT)",
+        "answered_at = CAST(X'FF' AS TEXT)",
+        "parent_id = 'not an integer'",
+        "question = X'41', answer = X'42'",
+    ] {
+        db.execute(&format!("UPDATE user_questions SET {invalid}"), []).unwrap();
+        let expected = list_user_questions(&path).unwrap_err();
+        assert_eq!(
+            question_updates(&[]).unwrap_err().message(),
+            expected.message(),
+            "{invalid}"
+        );
+        db.execute_batch(
+            "UPDATE user_questions SET target_host = NULL, target_session_id = 'session', question = 'Q',
+            answer = 'yes', created_at = CURRENT_TIMESTAMP, answered_at = CURRENT_TIMESTAMP, parent_id = NULL",
+        )
+        .unwrap();
+    }
+    assert_eq!(question_updates(&[]).unwrap(), updates);
+}

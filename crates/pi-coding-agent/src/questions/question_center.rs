@@ -117,12 +117,19 @@ pub fn open_question_center(
 
 /// Turns stored agent requests into the question-center entry shape.
 pub fn list_question_entries(center: &QuestionCenter) -> Result<Vec<QuestionEntry>, ControlDbError> {
+    list_question_entries_with_users(center, list_user_questions)
+}
+
+pub(crate) fn list_question_entries_with_users(
+    center: &QuestionCenter,
+    read_users: impl FnOnce(JsString) -> Result<Vec<UserQuestion>, ControlDbError>,
+) -> Result<Vec<QuestionEntry>, ControlDbError> {
     let mut entries = list_question_requests(center.control_db_path.clone())?
         .into_iter()
         .map(|request| to_agent_entry(&request))
         .collect::<Result<Vec<_>, _>>()?;
     entries.extend(
-        list_user_questions(center.control_db_path.clone())?
+        read_users(center.control_db_path.clone())?
             .into_iter()
             .map(|question| QuestionEntry::User(to_user_entry(question))),
     );

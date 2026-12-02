@@ -126,8 +126,8 @@ pub use sessions::{
 pub use crate::core::sqlite::{ControlDbError, ControlDbErrorKind};
 pub use schema::{CONTROL_DB_SCHEMA_VERSION, LIFECYCLE_PROTOCOL_SCHEMA_VERSION, initialize_schema};
 pub use user_questions::{
-    PostUserQuestionInput, UserQuestion, UserQuestionStatus, list_user_questions, post_user_question,
-    read_user_question, record_user_question_answer,
+    PostUserQuestionInput, UserQuestion, UserQuestionStatus, list_user_questions, list_user_questions_for_poll,
+    post_user_question, read_user_question, record_user_question_answer,
 };
 
 use crate::core::multi_agent_store::{AgentFileReference, AgentSnapshot, SteeringCheckpoint};
