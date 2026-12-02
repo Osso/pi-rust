@@ -62,6 +62,12 @@ The pinned TypeScript source replaces its inline `HOME || USERPROFILE` prefix ch
 
 Delta audit 2026-11-29: /tree search decodes Kitty/modifyOtherKeys printable keys via `decode_typed_text` (4f0f349c7); `update_node_label` reapplies the filter (4910fc9ce). Proof: `tree_label_edit_refilters_and_kitty_search_keys_match_frozen`.
 
+## 40fe130be query grapheme deletion (2026-12-02)
+
+Source `TreeList.handleInput` (:1063–1069) uses `Intl.Segmenter` to find the last grapheme's UTF-16 start, slices there, clears folds and reapplies the filter only if a segment exists. Native `handle_search_and_label_key` uses the existing lossless `pi_tui::text_units::grapheme_indices` iterator's last segment start. Earlier key precedence, SearchLine rendering, Escape and label-input focus/routing remain unchanged; the source's `isFoldable` comment edit has no behavioral effect.
+
+Native behavioral proof in `interactive_components_c`: `tree_selector_backspace_removes_whole_query_graphemes` covers combining accents and ZWJ emoji with Backspace and both shifted encodings, exact remaining query, visible search line, filter/fold updates, and empty-query no-op; `tree_selector_label_input_keeps_search_query_while_focused` covers routing to the active label editor and resumption of search after cancellation. RED: Backspace on `finde\u0301` left `finde`, not `find`. GREEN on the `40fe130be` common-pin base with shared shifted bindings: all 14 `interactive_components_c::tree_selector_*` tests and all seven active `differential_tree_selector` tests pass. The private environment probe remains ignored as a standalone test. UI library Clippy with `-D warnings`, formatting and source-inventory validation pass.
+
 Bug hunt 2026-11-29: each flat row keeps its node without children. The old full `node.clone()` copied every subtree per row: quadratic memory, and the recursive derived `Clone` overflowed the stack on a 3,000-entry linear session. Proof: `tree_selector_opens_a_long_linear_session_without_copying_subtrees`.
 
 ## Re-pin 40fe130be: grapheme-safe search deletion pending
