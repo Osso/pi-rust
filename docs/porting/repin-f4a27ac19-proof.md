@@ -12,11 +12,11 @@ VERIFIED (complete Git diff, `d556e93b4` and `f4a27ac19`): three paths changed u
 
 | Path | Status | Change |
 |---|---|---|
-| `src/cli/args.ts` | **Pending** | `--extension`, `-e`, `--skill`, `--prompt-template`, and `--theme` report `<flag> requires a path` when last. With a value, the parser initializes the list if needed and appends the next argument, even when it starts with `-`. [Parser trace](traceability/args.md). |
+| `src/cli/args.ts` | **Done** (`865adc5bc`) | `--extension`, `-e`, `--skill`, `--prompt-template`, and `--theme` report `<flag> requires a path` when last. With a value, the parser initializes the list if needed and appends the next argument, even when it starts with `-`. VERIFIED (implementation receipt): [focused parser and process regressions; 15/15 real CLI comparisons of stdout, stderr, and exit status](traceability/args.md#f4a27ac19-re-pin-resource-paths). |
 | `test/missing-resource-path.test.ts` | Test only | For each spelling, checks that `-local` and `./second` remain in order after a trailing flag, with one error and no unknown flag. |
 | `CHANGELOG.md` | Documentation only | Records the CLI diagnostic. |
 
-VERIFIED (`scripts/source-inventory.py`): 903 unique rows, 210,637 lines; 873 done, 29 gap, 0 partial, 1 todo. The [skill metadata closure](repin-a2aa64529-proof.md#classification) carries forward from Rust commit `030d22ae3`.
+VERIFIED (`scripts/source-inventory.py`): 903 unique rows, 210,637 lines; 874 done, 29 gap, 0 partial, 0 todo. The [skill metadata closure](repin-a2aa64529-proof.md#classification) carries forward from Rust commit `030d22ae3`.
 
 ## Infrastructure checks
 
