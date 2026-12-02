@@ -53,11 +53,11 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Report corrupt issued records as `server_error` without the record's path or contents.
 
 ### Grant issuance and delivery
-- [ ] `grant_remote_execution` requires nonempty string `hostId` and `sessionId`. Reject the local host and require a configured hub before issuance.
-- [ ] Deliver `store_remote_grant` through the hub. On a spoke's `link_request`, require the `grantorHostId` to match the registered link host before routing. The recipient requires string `sessionId`, `grantorHostId`, and a nonempty string `token`.
-- [ ] Store the token only for a session in the recipient's managed-worker map. The recipient returns `{}` after storage. The operator receives `{}` only after the recipient acknowledges success. Do not include a token or its hash in either success response.
-- [ ] After a failed delivery, remove only the new issuance before replying. Keep earlier issuances and return the delivery error. For `not_managed`, return `Session <sessionId> on <hostId> is not a running server worker. Start it first.`.
-- [ ] A held or issued grant does not change whether the native server refuses remote tools or sub-agents.
+- [x] `grant_remote_execution` requires nonempty string `hostId` and `sessionId`. Reject the local host and require a configured hub before issuance.
+- [x] Deliver `store_remote_grant` through the hub. On a spoke's `link_request`, require `grantorHostId` to match the registered link host before routing. The recipient requires string `sessionId`, `grantorHostId`, and a nonempty string `token`.
+- [x] Store the token only for a session in the recipient's managed-worker map. The recipient returns `{}` after storage. The operator receives `{}` only after the recipient acknowledges success. Do not include a token or its hash in either success response.
+- [x] After a failed delivery, remove only the new issuance before replying. Keep earlier issuances and return the delivery error. For `not_managed`, the message is `Session <sessionId> on <hostId> is not a running server worker. Start it first.`
+- [x] A held or issued grant does not change whether the native server refuses remote tools or sub-agents.
 
 ## How it works
 - [Server wire trace](../porting/traceability/server-wire.md)

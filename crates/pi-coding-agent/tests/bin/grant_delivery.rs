@@ -429,7 +429,7 @@ impl Delivery<'_> {
 
     fn assert_rolled_back(&self, token: &str, prior: &str) {
         assert!(
-            !self.issued_path(&token).exists(),
+            !self.issued_path(token).exists(),
             "failed delivery rolls back the new grant"
         );
         assert!(
