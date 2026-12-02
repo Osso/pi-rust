@@ -696,13 +696,18 @@ fn write_resume_picker_fixture(fixture: &Fixture) -> PathBuf {
         Some(&JsString::from(&fixture.agent_dir.display().to_string())),
     )
     .expect("session dir");
-    std::fs::create_dir_all(encode_node_utf8(&session_dir)).expect("session dir");
+    write_resume_picker_fixture_in(fixture, Path::new(&encode_node_utf8(&session_dir)))
+}
+
+fn write_resume_picker_fixture_in(fixture: &Fixture, session_dir: &Path) -> PathBuf {
+    std::fs::create_dir_all(session_dir).expect("session dir");
+    let work = &fixture.work;
     let entries = [
         serde_json::json!({"type":"session","version":3,"id":"resume-pick","timestamp":"2026-08-04T00:00:00.000Z","cwd":work}),
         serde_json::json!({"type":"message","id":"m-1","parentId":null,"timestamp":"2026-08-04T00:00:01.000Z","message":{"role":"user","content":"resume-pick-test","timestamp":1}}),
     ];
     let jsonl: String = entries.iter().map(|entry| format!("{entry}\n")).collect();
-    let session_file = Path::new(&encode_node_utf8(&session_dir)).join("resume-pick.jsonl");
+    let session_file = session_dir.join("resume-pick.jsonl");
     std::fs::write(&session_file, jsonl).expect("session file");
     session_file
 }
@@ -801,7 +806,8 @@ fn assert_resume_picker_rejects_missing_transcript(legacy_archive: bool) {
     use pi_coding_agent::core::session_manager::SessionManager;
 
     let fixture = fixture();
-    let session_file = write_resume_picker_fixture(&fixture);
+    let session_dir = fixture._temp.path().join("sessions");
+    let session_file = write_resume_picker_fixture_in(&fixture, &session_dir);
     let path = JsString::from(session_file.to_str().unwrap());
     let db = get_control_db_path(fixture.state_dir.to_str().unwrap());
     let mut manager = SessionManager::open(&path, None, None).unwrap();
@@ -823,7 +829,7 @@ fn assert_resume_picker_rejects_missing_transcript(legacy_archive: bool) {
     std::fs::write(fixture.agent_dir.join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
     let mut child = crate::shared_pty::spawn(
         Path::new(env!("CARGO_BIN_EXE_pi")),
-        &["--resume"],
+        &["--resume", "--session-dir", session_dir.to_str().unwrap()],
         &agent_environment(&fixture),
         &fixture.work,
     );
