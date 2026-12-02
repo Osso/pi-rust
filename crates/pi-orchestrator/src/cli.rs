@@ -174,13 +174,20 @@ async fn rpc_stream<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite +
     let mut input_line = Vec::new();
     let mut ended = false;
     let mut bytes = [0; 8192];
+    let mut pending = 0;
     loop {
         tokio::select! {
-            result = socket.read(&mut bytes) => {
+            result = socket.read(&mut bytes[pending..]) => {
                 let count = result.map_err(|error| pi_js_compat::node_fs::node_stream_error_record(&error, "read").message)?;
-                if count == 0 { return Ok(()); }
-                let text = JsString::from(String::from_utf8_lossy(&bytes[..count]).as_ref());
-                stdout.write_all(encode_node_utf8(&text).as_bytes()).await.map_err(|e| JsString::from(e.to_string()))?;
+                let eof = count == 0;
+                let buffered = pending + count;
+                // A clean EOF converts an incomplete sequence to U+FFFD before exit.
+                let complete = if eof { buffered } else { complete_utf8_prefix_len(&bytes[..buffered]) };
+                let text = String::from_utf8_lossy(&bytes[..complete]);
+                stdout.write_all(text.as_bytes()).await.map_err(|e| JsString::from(e.to_string()))?;
+                if eof { return Ok(()); }
+                bytes.copy_within(complete..buffered, 0);
+                pending = buffered - complete;
             },
             result = stdin.read_until(b'\n', &mut input_line), if !ended => {
                 result.map_err(|error| pi_js_compat::node_fs::node_stream_error_record(&error, "read").message)?;
@@ -189,6 +196,19 @@ async fn rpc_stream<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite +
             }
         }
     }
+}
+
+fn complete_utf8_prefix_len(bytes: &[u8]) -> usize {
+    // An incomplete UTF-8 scalar can only start in the final three bytes.
+    const MAX_PENDING: usize = 3;
+    for start in bytes.len().saturating_sub(MAX_PENDING)..bytes.len() {
+        if let Err(error) = std::str::from_utf8(&bytes[start..])
+            && error.error_len().is_none()
+        {
+            return start + error.valid_up_to();
+        }
+    }
+    bytes.len()
 }
 
 async fn connect_rpc_stream<E: AsyncWrite + Unpin>(

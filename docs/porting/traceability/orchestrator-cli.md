@@ -7,7 +7,8 @@ Status: **done** for the pinned CLI contract. Prior-pin proof: [Q3 proof and nat
 | --- | --- |
 | printHelp; pinned package version `1.0.0`; no args/help/version/unknown/usage | actual frozen subprocess stdout/stderr/exit codes compared byte-for-byte: cli |
 | getFlagValue; list/spawn/status/stop/rpc; printResponse | first-flag semantics, default cwd and JSON request/pretty response bytes compared to frozen: cli |
-| rpcStream | frozen/native complete JSONL stdin, blank lines, unterminated EOF tail, stdout/stderr and exit 0: cli |
+| rpcStream stdin | frozen/native complete JSONL stdin, blank lines, ignored unterminated stdin tail, stdout/stderr and exit 0: cli |
+| rpcStream socket UTF-8 (`77953a261`) | real Unix socket and exact TypeScript/Rust stdout, stderr and exit code on clean EOF and Linux `ECONNRESET`: `tests/cli.rs::rpc_stream_socket` |
 | main serve and native propagated errors | Approved library run entry returns code rather than exiting; owned native/frozen subprocesses prove normal SIGINT/SIGTERM, live IPC, socket removal, and exact startup-error message/exit1. |
 
 ## Re-pin audit — 258073c32
@@ -17,6 +18,12 @@ The pinned source uses `parseRpcClientMessage` for one-shot and streamed RPC inp
 ## Parity fix at `0da55c1d3`
 
 - `parity_unknown_command_prints_diagnostic_before_usage` checks exit 1 and exact merged output for `stats`. The native CLI flushes the stderr diagnostic before it writes usage to stdout.
+
+## Socket UTF-8 delta — `77953a261`
+
+The [delta lock](../delta-lock.json) selects the unchanged CLI and upstream regression at `ca9ba92c48d03076d76e603d41c170fc814e9c91`. The peer waits for stdout before it sends the continuation byte of `é`. The comparisons also cover a leading BOM and an incomplete four-byte character at the end of the socket stream. Clean EOF emits one U+FFFD and exits `0`; a read reset drops the pending bytes, prints `read ECONNRESET` after the connection notice, and exits `1`.
+
+**RED:** Both socket tests matched the TypeScript expectations, then failed against Rust (`caf��`; an extra U+FFFD on reset). **GREEN:** `cargo test -p pi-orchestrator --test cli` passed 8/8 with Node v26.13.0, including both socket comparisons.
 
 ## Explicit proof gaps
 - Process-global CLI serve and error behavior is now proved in cli_serve_process.rs; the only ignored function is its parent-invoked child helper.
