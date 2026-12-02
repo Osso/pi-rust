@@ -46,6 +46,19 @@
         "node_modules/grok-mermaid/dist/width-data.js": "8541df200c30539539aced8e11c4872e21da35e37f4b7a4e084429dd819e62e7",
         "node_modules/grok-mermaid/dist/width.js": "20713ad1e9d30670e446c59f9a378054929b6ad9d852ca163dc9da1e7929a613"
       }
+    },
+    {
+      "approved": "2026-12-01",
+      "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+      "commit": "ebf931b92c83729b08212c7bebbbff271c5b7a9d",
+      "checkout": "/home/osso/.worktrees/pi-delta-ebf931b92",
+      "modules": {
+        "packages/coding-agent/src/core/agent-session-runtime.ts": "4461d7aabe14ad65667b7e3864e2b21dfba43f44180bfa957429c644f1fbfc51",
+        "packages/coding-agent/src/core/session-cwd.ts": "2438c18457770ecf8ffc9f83c4997ba5d13becd2adb9912c5ad838f52fa843b2",
+        "packages/coding-agent/src/core/session-manager.ts": "21b92b2a807a60927f4d877f3a32a86a8a5acf7f961faa65a4f50d2ccf6ca099",
+        "packages/coding-agent/src/core/session-reverse-scan.ts": "58117daa00ef6e48765ab39b94485299d760b4a0b1e8bff4261026ac9e72bb5c",
+        "packages/coding-agent/test/session-cwd.test.ts": "95f2b1c524595053fb8c7e8c05d328c197ac3a7c6bbaa30d03ec4b0c9bf9b2c2"
+      }
     }
   ]
 }

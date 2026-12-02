@@ -1,5 +1,11 @@
 # coding-agent session-manager traceability
 
+## Reopen prerequisite for approved ebf931b92 (2026-12-01)
+
+VERIFIED: `74e6bea00` adds the optional metadata DB at construction. Native `open_with_control_db` initializes that path before `set_session_file` restores indexed cwd/name/subagent metadata, then applies the nonempty explicit cwd override. Existing three-argument `open` calls delegate with no DB, matching the common pin. The constructor support is the only prerequisite behavior ported for reopened runtime sessions; `openReadOnly`/`continueRecent`, reverse-scan early termination and `e00158e30` load-helper refactoring are excluded.
+
+VERIFIED: `runtime_reopen_cwd::exact_delta_reopens_persisted_cwd_and_control_db_bidirectionally` proves open reads the approved source-written DB/transcript and the approved source reads Rust's new persisted cwd. The common pin and other manager operations remain unchanged. [Delta lock and proof](../deltas/reopen-session-cwd.json); [runtime branch matrix](agent-session-runtime.md#approved-post-pin-delta-ebf931b92-2026-12-01).
+
 ## Whole re-pin audit at 258073c32 (2026-11-24, closed)
 
 All 25 source commits in `4f9e6f8a4..258073c32` that touch `session-manager.ts` are mapped below. Changed behavioral tests have native or reciprocal frozen proof; type-only assertion/helper edits have no runtime counterpart. No common-pin realistic-input manager gap remains. Windows junction behavior remains `UNVERIFIED-host` on Linux.

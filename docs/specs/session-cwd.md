@@ -17,7 +17,7 @@ Preserve the frozen `core/session-cwd.ts` contract at the [common pin](../portin
 - [x] Main `--session` opens another project's original session without prompting or forking; archived selection restores through the control DB before open.
 - [x] Bare compressed transcript names count as paths even when absent. Native main regressions assert both boundaries.
 
-- [x] Reject absent/empty session-file names before reopen I/O; preserve selected cwd, optional session directory and the persisted control-db cwd.
+- [x] Reject absent/empty session-file names before reopen I/O; open with the explicit control DB, preserve the selected cwd even when indexed cwd differs, preserve the optional session directory and persist the selected cwd. [Approved delta](../porting/deltas/reopen-session-cwd.json).
 - [x] Resume prompts use the caught MissingSessionCwdError issue, even if the session file changes before the catch; never reopen the file to reconstruct the error.
 
 ## How it works
@@ -34,6 +34,7 @@ Preserve the frozen `core/session-cwd.ts` contract at the [common pin](../portin
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/session_cwd.rs` and `oracle/session-cwd-oracle.mts` — actual frozen module, real filesystem and metadata boundaries.
+- `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — conflicting indexed cwd, selected cwd and explicit DB; reciprocal approved-source proof.
 - `crates/pi-coding-agent/tests/session_manager_truthiness.rs` and `oracle/session-manager-truthiness-oracle.mts` — constructor/listing regressions.
 - `ui_tests::resume_missing_cwd_uses_caught_issue_after_session_file_changes_like_frozen` and `oracle/interactive-resume-cwd-error-oracle.mts` — real runtime error delivery, intervening file rewrite, confirmation and cancellation status.
 

@@ -97,7 +97,8 @@ pub fn reopen_session_with_cwd(
             "Cannot reopen a session without a session file",
         ));
     };
-    let mut session_manager = SessionManager::open(session_file, session_dir, Some(selected_cwd))?;
+    let mut session_manager =
+        SessionManager::open_with_control_db(session_file, session_dir, Some(selected_cwd), Some(control_db_path))?;
     session_manager.set_metadata_control_db_path(
         Some(control_db_path),
         SetMetadataControlDbPathOptions {

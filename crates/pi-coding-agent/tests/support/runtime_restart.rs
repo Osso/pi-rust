@@ -861,8 +861,7 @@ fn observe_restart_results(messages: &[AgentMessage], before: f64, after: f64) -
     json!({"results":results,"timestampsValid":timestamps_valid})
 }
 
-// Frozen runtime:438-466 + self-restart:166-203. Compare like boundaries:
-// direct resolver retains DB; persisted runtime restart reopens without DB.
+// The pin loses the DB during persisted restart; ebf931b92 retains it before resolving pending calls.
 #[tokio::test]
 async fn restart_resolves_pending_calls_like_the_actual_frozen_session_manager() {
     use pi_ai::types::{AssistantContent, AssistantMessage, StopReason, ToolCall};
@@ -910,9 +909,23 @@ async fn restart_resolves_pending_calls_like_the_actual_frozen_session_manager()
         .session_manager()
         .append_message(AgentMessage::Assistant(Box::new(pending.clone())))
         .unwrap();
-    let expected = source.request(&json!({"op":"restart","root":source_root,"messages":[pending],"jobs":jobs}));
+    let frozen = source.request(&json!({"op":"restart","root":source_root,"messages":[pending],"jobs":jobs}));
+    assert_eq!(frozen["results"].as_array().unwrap().len(), 3, "{frozen}");
+    assert_eq!(
+        frozen["results"][1]["isError"], true,
+        "the common pin loses DB across reopen"
+    );
+    let delta_root = harness._temp.path().join("approved-delta");
+    std::fs::create_dir(&delta_root).unwrap();
+    let mut approved = oracle::TsOracle::spawn_with_environment(
+        "self-restart-state-oracle.mts",
+        "packages/coding-agent/src",
+        &[("PI_APPROVED_DELTA", "1".into())],
+    );
+    let expected = approved.request(&json!({"op":"restart","root":delta_root,"messages":[pending],"jobs":jobs}));
     assert_eq!(expected["results"].as_array().unwrap().len(), 3, "{expected}");
-    assert_eq!(expected["results"][1]["isError"], true, "source loses DB across reopen");
+    assert_eq!(expected["results"][1]["details"]["backgroundJobId"], "job-first");
+    assert_eq!(expected["results"][1]["isError"], false);
     let before = pi_js_compat::date::js_now_millis();
     harness.runtime.restart(None, false).await.unwrap();
     let after = pi_js_compat::date::js_now_millis();

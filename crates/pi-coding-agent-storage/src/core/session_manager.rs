@@ -2793,6 +2793,7 @@ impl SessionManager {
         session_file: Option<&JsString>,
         persist: bool,
         options: Option<NewSessionOptions>,
+        control_db_path: Option<&JsString>,
     ) -> Result<Self, SessionManagerError> {
         let mut manager = Self {
             session_id: JsString::default(),
@@ -2812,7 +2813,7 @@ impl SessionManager {
             leaf_id: None,
             is_subagent: false,
             subagent_name: None,
-            metadata_control_db_path: None,
+            metadata_control_db_path: control_db_path.cloned(),
             index_message_text: true,
             in_memory_goal_json: None,
             session_name: None,
@@ -2841,7 +2842,7 @@ impl SessionManager {
             Some(dir) => resolve(dir)?,
             None => get_default_session_dir(cwd, None)?,
         };
-        Self::new(cwd, &dir, None, true, options)
+        Self::new(cwd, &dir, None, true, options, None)
     }
 
     /// Open a specific session file.
@@ -2849,6 +2850,16 @@ impl SessionManager {
         path: &JsString,
         session_dir: Option<&JsString>,
         cwd_override: Option<&JsString>,
+    ) -> Result<Self, SessionManagerError> {
+        Self::open_with_control_db(path, session_dir, cwd_override, None)
+    }
+
+    /// Open with an explicit metadata database, restoring its state before applying the cwd override.
+    pub fn open_with_control_db(
+        path: &JsString,
+        session_dir: Option<&JsString>,
+        cwd_override: Option<&JsString>,
+        control_db_path: Option<&JsString>,
     ) -> Result<Self, SessionManagerError> {
         let resolved_path = read_session_transcript_path(&resolve(path)?);
         assert_unarchived_session_file(&resolved_path)?;
@@ -2865,7 +2876,7 @@ impl SessionManager {
             Some(dir) => resolve(dir)?,
             None => node_dirname(&resolved_path),
         };
-        let mut manager = Self::new(&cwd, &dir, Some(&resolved_path), true, None)?;
+        let mut manager = Self::new(&cwd, &dir, Some(&resolved_path), true, None, control_db_path)?;
         if let Some(cwd_override) = cwd_override.filter(|cwd| !cwd.is_empty()) {
             manager.cwd = resolve(cwd_override)?;
         }
@@ -2888,7 +2899,7 @@ impl SessionManager {
             .unwrap_or_else(current_cwd)?;
         let id = header.id().clone();
         let dir = session_dir.cloned().unwrap_or_else(|| node_dirname(&source));
-        let mut manager = Self::new(&cwd, &dir, None, false, None)?;
+        let mut manager = Self::new(&cwd, &dir, None, false, None, None)?;
         manager.session_file = Some(source);
         manager.session_id = id;
         manager.file_entries = loaded.file_entries;
@@ -2909,8 +2920,8 @@ impl SessionManager {
         let filter_cwd = session_dir.is_some() && !uses_default_session_dir_for(cwd, &dir)?;
         let most_recent = find_most_recent_session(&dir, filter_cwd.then_some(cwd), Some(&control_db_path))?;
         match most_recent {
-            Some(path) => Self::new(cwd, &dir, Some(&path), true, None),
-            None => Self::new(cwd, &dir, None, true, None),
+            Some(path) => Self::new(cwd, &dir, Some(&path), true, None, None),
+            None => Self::new(cwd, &dir, None, true, None, None),
         }
     }
 
@@ -2922,6 +2933,7 @@ impl SessionManager {
             None,
             false,
             options,
+            None,
         )
     }
 
@@ -2958,7 +2970,7 @@ impl SessionManager {
         write_new_session_header(&new_session_file, &header)?;
         write_fork_entries(&new_session_file, source_entries, from_entry)?;
 
-        let mut manager = Self::new(&resolved_target_cwd, &dir, Some(&new_session_file), true, None)?;
+        let mut manager = Self::new(&resolved_target_cwd, &dir, Some(&new_session_file), true, None, None)?;
         manager.is_subagent = options.is_subagent;
         manager.subagent_name = options
             .subagent_name
