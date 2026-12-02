@@ -1418,6 +1418,17 @@ fn report_session_error(error: &SessionManagerError) -> MainFailure {
     MainFailure::Exit(MainExit(1))
 }
 
+fn assert_session_transcript_available(path: &JsString) -> Result<(), SessionManagerError> {
+    let transcript_path = crate::core::session_transcript::read_session_transcript_path(path);
+    if !exists_sync(&transcript_path) {
+        return Err(SessionManagerError::new(js_format!(
+            "Session transcript is missing: {}",
+            path
+        )));
+    }
+    Ok(())
+}
+
 fn open_session_or_exit(
     path: &JsString,
     cwd: &JsString,
@@ -1425,10 +1436,8 @@ fn open_session_or_exit(
     control_db_path: Option<&JsString>,
     require_transcript: bool,
 ) -> MainResult<SessionManager> {
-    let transcript_path = crate::core::session_transcript::read_session_transcript_path(path);
-    if require_transcript && !exists_sync(&transcript_path) {
-        console_error(Chalk::stdout().red(js_format!("Error: Session transcript is missing: {}", path)));
-        return Err(MainExit(1).into());
+    if require_transcript {
+        assert_session_transcript_available(path).map_err(|error| report_session_error(&error))?;
     }
     let restored = match control_db_path {
         Some(db) => crate::core::session_archive_storage::restore_archived_session(db, path)
@@ -1508,6 +1517,7 @@ fn open_picker_selection(
             .map_err(|error| error.message().clone())?,
         None => path.clone(),
     };
+    assert_session_transcript_available(&restored).map_err(|error| error.message().clone())?;
     let session = SessionManager::open_with_control_db(&restored, session_dir, None, control_db_path)
         .map_err(|error| error.message().clone())?;
     if let Some(db) = control_db_path {
