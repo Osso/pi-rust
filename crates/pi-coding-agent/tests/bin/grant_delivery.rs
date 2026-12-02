@@ -201,9 +201,8 @@ async fn mixed_pair(hub_engine: Engine, spoke_engine: Engine) {
         };
         let hub_token = hub_delivery.issue(&mut hub_local, &mut on_hub, &mut on_spoke).await;
         let spoke_token = spoke_delivery.issue(&mut spoke_local, &mut on_spoke, &mut on_hub).await;
-        if spoke_engine == Engine::Native {
-            confirm_native_refusal(&mut on_spoke, &spoke_token).await;
-        }
+        // The hub's grant is valid at the hub, never at the spoke.
+        confirm_wrong_issuer_refusal(&mut on_spoke, &hub_token).await;
         stop_worker(&mut hub_local).await;
         stop_worker(&mut spoke_local).await;
         hub_delivery
@@ -488,7 +487,7 @@ async fn stop_worker(client: &mut DaemonClient) {
     .await;
 }
 
-async fn confirm_native_refusal(link: &mut DaemonClient, token: &str) {
+async fn confirm_wrong_issuer_refusal(link: &mut DaemonClient, token: &str) {
     for field in [json!({"toolSession":true}), json!({"parent":null})] {
         let mut request = json!({"id":"still-refused","type":"start_session","client":"fixture-client","grant":token});
         request
