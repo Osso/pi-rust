@@ -475,6 +475,9 @@ fn reserve_starting_worker(
     if workers.contains_key(&reservation) {
         return Err("Session is already managed by this server".into());
     }
+    if let Some(session_id) = resume_session_id.filter(|id| !id.is_empty()) {
+        worker.lock().expect("worker state lock").session_id = session_id.clone();
+    }
     workers.insert(reservation.clone(), Arc::clone(worker));
     Ok(reservation)
 }

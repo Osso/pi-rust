@@ -23,6 +23,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [ ] Complete frozen success/error branch proof for session listing, start, stop, delete, rename, archive, attach, detach, and RPC commands.
 - [ ] Verify worker and attachment cleanup across client disconnect, worker exit, and daemon shutdown.
 - [x] Record owned sessions and cwd in `server-sessions.json`; reopen those still ended on server startup, continue interrupted turns, and forget sessions explicitly stopped or that exit normally. Invalid owned-session files warn and act as empty until the next change.
+- [x] Once a resumed worker is reserved, list its requested session ID with `owner: "server"` and `attachment: "rpc"` while it loads, before its first `get_state` reply. Still require the actual reported session ID to match; reject mismatches, terminate the worker, and remove the failed restore reservation.
 - [ ] Verify attachment snapshots include RPC state, messages, agents, pending dialogs at the event sequence watermark, and runtime identity.
 - [x] Include open `select`, `confirm`, `input`, and `editor` requests in late-attach snapshots until response, dismissal, or worker exit; keep `questions` in `list_questions`.
 - [ ] Verify observers can use only read-only RPC commands and identity-changing RPC commands are rejected.
