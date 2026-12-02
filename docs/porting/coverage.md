@@ -1,7 +1,7 @@
 # Port coverage matrix
 
-Source: `packages/` at [source-lock.json](source-lock.json): **903 unique files, 210,566 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 874, `gap` 29, `partial` 0, `todo` 0.
+Source: `packages/` at [source-lock.json](source-lock.json): **903 unique files, 210,569 lines**.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 873, `gap` 29, `partial` 0, `todo` 1.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.
 
@@ -210,7 +210,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/utils/validation.ts` | 373 | 2 | done | `crates/pi-ai/src/utils/validation.rs` | Re-pin 258073c32 deltas: 7 current-pin differential tests and 29 native tests pass; covers `argumentsError`, compiler fallback, valid plain `oneOf`, and nullable arrays. Synthetic Unsafe-kind gap remains classified; no new carrier. [Trace](traceability/validation.md). |
 | `ai/vitest.config.ts` | 9 | — | gap | — | approved: test-only Vitest configuration remains unported; explicit user waiver revalidated against formatting-only 258073c32 delta on 2026-11-25. Rust uses the Cargo harness. [Trace](traceability/ai-vitest-config.md). |
 
-## coding-agent (651 files, 145081 lines)
+## coding-agent (651 files, 145084 lines)
 
 | Source | Lines | Level | Status | Rust | Notes |
 |---|---:|---:|---|---|---|
@@ -420,7 +420,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/goal/src/goal-types.ts` | 42 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_types.rs` | Mission marker, goal-review values and optional displayId pass goal serialization and Supervisor-review tests; [map](traceability/goal-supervisor-review.md). |
 | `coding-agent/extensions/goal/src/goal-work.ts` | 45 | — | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_work.rs` | Re-pin `e731bb033`: use the shared ask_questions continuation text; export `GENERIC_GOAL_CONTINUATION` for the interactive preview consumer. FollowUp lifecycle and exact text are covered by goal extension tests. [Map](traceability/goal-extension.md). |
 | `coding-agent/extensions/goal/src/index.ts` | 745 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/index.rs` | Re-pin `e731bb033`: completion pause marks the tool result, cancels an earlier completion wait, and suppresses only the matching paused goal's idle review. Re-pin `4d836f6c5`: the review controller uses `list_agents` to attach active-child evidence; covered by goal-extension behavior tests. [Map](traceability/goal-extension.md). |
-| `coding-agent/extensions/goal/src/mission.ts` | 206 | — | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/mission.rs` | Mission commands and `mission` history-entry payloads match the pinned source; set/pause/clear restore behavior passes after compaction and reopen. [Map](traceability/goal-extension.md). |
+| `coding-agent/extensions/goal/src/mission.ts` | 209 | — | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/mission.rs` | re-pin 73438708a delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/mission.rs`; Mission commands and `mission` history-entry payloads match the pinned source; set/pause/clear restore behavior passes after compaction and reopen. [Map](traceability/goal-extension.md). |
 | `coding-agent/extensions/goal/src/rendering.ts` | 246 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/rendering.rs` | Frozen status/countdown lifecycle tests pass; Supervisor renderers match the pinned spacer-free layout. [Map](traceability/goal-rendering.md). |
 | `coding-agent/extensions/goal/src/stale-context.ts` | 5 | 0 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/stale_context.rs` | Current-pin behavior and frozen differential pass; [traceability](traceability/goal-extension.md). |
 | `coding-agent/extensions/goal/src/supervisor-review.ts` | 90 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/supervisor_review.rs` | Frozen wrapper and resident-cancellation cases pass; request timeout is 15 minutes with no retry wrapper. The exact elapsed timeout is source-audited, not wall-clock tested. [Map](traceability/goal-supervisor-review.md). |

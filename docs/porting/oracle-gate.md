@@ -2,7 +2,7 @@
 
 ## Active reference (2026-12-02)
 
-[Source lock](source-lock.json): `11413358f6163979877c5a3484796c2823553c84`, tree `009fe94f803a8599de110336d6d43c23f7d8e5a7`, read-only `/home/osso/.worktrees/pi-rust-source-11413358f`. Common runtime and type fixtures use this unmodified source and its own root and package-local dependency directories. The catalog is tracked at `packages/ai/src/models.generated.ts`; no supplement or network refresh is part of preflight. The [active re-pin proof inventory](repin-11413358f-proof.md) distinguishes historical proof from current work.
+[Source lock](source-lock.json): `73438708afe5c2ac410d6ef168461988a4d054ff`, tree `3ec311a4d52b3fe5bacfc337c19e705d521c03c4`, read-only `/home/osso/.worktrees/pi-rust-source-73438708a`. Common runtime and type fixtures use this unmodified source and its own root and package-local dependency directories. The catalog is tracked at `packages/ai/src/models.generated.ts`; no supplement or network refresh is part of preflight. The [active re-pin proof inventory](repin-73438708a-proof.md) distinguishes historical proof from current work.
 
 VERIFIED (pinned commit `0da55c1d3a5d58f978f4f185bf70775ba9f84a61`, `/home/osso/.worktrees/pi-rust-source-0da55c1d3/packages/coding-agent/src/core/tools/edit-diff.ts:63,306-310`): `AppliedEditsResult` has required `affectedLineGroups: AffectedLineGroup[]`, whose elements have `startLine: number`, `endLine: number` and `editedContent: string`; `/home/osso/.worktrees/pi-rust-repin2-oracle-gate/oracle/edit-record-typecheck.mjs` asserts this exact shape.
 
@@ -43,7 +43,7 @@ Cargo runs outside the runtime namespace; compiled tests enter the mandatory run
 
 ## Active re-pin proof boundary
 
-The [active proof inventory](repin-11413358f-proof.md) tracks focused infrastructure verification; the changed Google shared row remains pending in [coverage](coverage.md). Main owns the integrated gate. The [7c6278248 module closure](repin-7c6278248-proof.md#integrated-module-closure-2026-12-02), [ca9ba92c4 gate](repin-ca9ba92c4-proof.md#final-integration-gate), and [Phase 0 infrastructure](repin-infra.md) are historical records.
+The [active proof inventory](repin-73438708a-proof.md) tracks focused infrastructure verification; the changed mission row remains pending in [coverage](coverage.md). Main owns the integrated gate. The [11413358f module closure](repin-11413358f-proof.md#integrated-module-closure-2026-12-02), [7c6278248 module closure](repin-7c6278248-proof.md#integrated-module-closure-2026-12-02), [ca9ba92c4 gate](repin-ca9ba92c4-proof.md#final-integration-gate), and [Phase 0 infrastructure](repin-infra.md) are historical records.
 
 
 ## Locked delta and historical references
@@ -84,7 +84,7 @@ missing module bytes, read-only delta visibility, private state/network isolatio
 required search/Python tools and nested device entropy. This is not the workspace
 acceptance gate. The prior ad-hoc resident `/opt` alias wrapper is retired.
 
-The archive-list, summary-model, turn-activity, grant-admin, and grant-roundtrip fixtures select the active common pin `11413358f`. The mock oracles import the command, worker, and DB modules from that checkout. These module bytes have not changed since `ca9ba92c4`; the recorded runs at earlier pins remain historical. The mixed tests launch the common TS CLI on one side and the native binary on the other, in both directions. The turn test checks both live owners in one hub list, including JSON key order, and checks omission after stop.
+The archive-list, summary-model, turn-activity, grant-admin, and grant-roundtrip fixtures select the active common pin `73438708a`. The mock oracles import the command, worker, and DB modules from that checkout. These module bytes have not changed since `ca9ba92c4`; the recorded runs at earlier pins remain historical. The mixed tests launch the common TS CLI on one side and the native binary on the other, in both directions. The turn test checks both live owners in one hub list, including JSON key order, and checks omission after stop.
 
 The [archive-list](deltas/archive-list.json), [summary-model](deltas/session-summary-model.json), [turn-activity](deltas/turn-activity.json), and [grant-admin](deltas/remote-grant-admin.json) manifests record the previous proof at `06688e713`, `ee7af85b0`, `4f65f9034`, and `77cc3aa79` respectively. The historical lock entries remain unchanged.
 

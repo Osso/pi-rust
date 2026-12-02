@@ -2,19 +2,19 @@
   [
     "M",
     [
-      "packages/ai/CHANGELOG.md"
+      "packages/coding-agent/CHANGELOG.md"
     ]
   ],
   [
     "M",
     [
-      "packages/ai/src/api/google-shared.ts"
+      "packages/coding-agent/extensions/goal/src/mission.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/ai/test/google-shared-gemini3-unsigned-tool-call.test.ts"
+      "packages/coding-agent/test/goal-mission.test.ts"
     ]
   ]
 ]
