@@ -2,43 +2,43 @@
   [
     "M",
     [
+      "packages/coding-agent/CHANGELOG.md"
+    ]
+  ],
+  [
+    "M",
+    [
       "packages/coding-agent/docs/server.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/cli/server-worker.ts"
+      "packages/coding-agent/install-lock/package-lock.json"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/session-control-db.ts"
+      "packages/coding-agent/npm-shrinkwrap.json"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/session-control-db/runtime-mailbox-listeners.ts"
+      "packages/coding-agent/package.json"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/session-control-db/session-metadata.ts"
+      "packages/coding-agent/src/cli/server-command.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/session-directory.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/server-session-summary.test.ts"
+      "packages/coding-agent/test/suite/server-process.test.ts"
     ]
   ]
 ]
