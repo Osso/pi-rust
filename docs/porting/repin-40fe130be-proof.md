@@ -16,8 +16,8 @@ VERIFIED (Git diff): two modified paths and one added test, all under `packages/
 
 | Source/path | Verified change | Classification |
 |---|---|---|
-| `packages/coding-agent/src/modes/interactive/components/tree-selector.ts` | Backward search deletion uses the last grapheme's start index via `Intl.Segmenter`, rather than slicing one UTF-16 unit. Fold reset and filtering remain conditional on deletion. | `todo`; [tree-selector trace](traceability/interactive-tree-selector.md#re-pin-40fe130be-grapheme-safe-search-deletion-pending) |
-| `packages/coding-agent/test/tree-query-backspace.test.ts` | Six cases check retention of the preceding query after deleting a combining accent or ZWJ emoji, using Backspace and two shifted encodings. | Added test, excluded from source rows; native proof pending. |
+| `packages/coding-agent/src/modes/interactive/components/tree-selector.ts` | Backward search deletion uses the last grapheme's start index via `Intl.Segmenter`, rather than slicing one UTF-16 unit. Fold reset and filtering remain conditional on deletion. | `done`; [tree-selector trace](traceability/interactive-tree-selector.md#40fe130be-query-grapheme-deletion-2026-12-02) |
+| `packages/coding-agent/test/tree-query-backspace.test.ts` | Six cases check retention of the preceding query after deleting a combining accent or ZWJ emoji, using Backspace and two shifted encodings. | Added test, excluded from source rows; native behavioral counterpart covers all six cases. |
 | `packages/coding-agent/CHANGELOG.md` | Documents whole visible-character deletion in `/tree` search. | Documentation, excluded from source rows. |
 
 VERIFIED (inventory at regeneration): 903 rows, 210,627 lines; 873 done, 29 gap, 0 partial, 1 todo. See [inventory](inventory.md) and [coverage](coverage.md).
@@ -35,3 +35,15 @@ VERIFIED (2026-12-02; protected commands via `scripts/test-sandbox.py` unless in
 | `cargo fmt --check`, `git diff --check` (unguarded) | Pass. |
 
 The prepared source remained clean after all preflights. These are focused infrastructure checks, not proof of the tree-selector change or a full workspace gate.
+
+## Integrated changed-module closure
+
+VERIFIED (Git and test inspection, 2026-12-02): merge `4033cc4b3` integrates implementation `906245d27` and proof receipt `eef80d934`. The last grapheme's UTF-16 start controls query truncation; the filter and folded-node updates remain conditional on a segment existing. The native regression checks the six frozen feature cases plus the rendered query, filter and fold transitions, empty-query no-op and label-input routing in two tests.
+
+| Scope | Recorded implementation receipt |
+|---|---|
+| `interactive_components_c::tree_selector_*` | 14/14 pass; RED reproduced the retained combining-accent base letter before the fix. |
+| `differential_tree_selector` | 7/7 active frozen differential tests pass; standalone private environment probe ignored. |
+| UI library Clippy (`-D warnings`) | Pass. |
+
+The test and Clippy results are from the supplied implementation receipt, not new executions at this docs-only checkpoint. The sole changed source row is now `done`. Final source counts: 903 rows, 210,627 lines; 874 done, 29 gap, 0 partial, 0 todo. No full workspace gate or new broad parity claim.

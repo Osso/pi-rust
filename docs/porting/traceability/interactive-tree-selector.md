@@ -70,6 +70,4 @@ Native behavioral proof in `interactive_components_c`: `tree_selector_backspace_
 
 Bug hunt 2026-11-29: each flat row keeps its node without children. The old full `node.clone()` copied every subtree per row: quadratic memory, and the recursive derived `Clone` overflowed the stack on a 3,000-entry linear session. Proof: `tree_selector_opens_a_long_linear_session_without_copying_subtrees`.
 
-## Re-pin 40fe130be: grapheme-safe search deletion pending
-
-`tree-selector.ts:54,1062–1067` uses an `Intl.Segmenter` with grapheme granularity. The shared backward deletion action removes the entire final grapheme, clears folded nodes and reapplies the filter only if a grapheme exists. The new `tree-query-backspace.test.ts` covers a combining accent and a ZWJ emoji after a retained prefix under Backspace, Kitty Shift+Backspace and modifyOtherKeys Shift+Backspace (six cases). The native tree-selector delta and its behavioral proof remain pending; prior proof is historical.
+The added frozen `tree-query-backspace.test.ts` specifies six retained-prefix cases (two graphemes × three backward-delete encodings). The native regression covers those cases and additionally checks filter/fold state, rendering and routing. The implementation (`906245d27`) and proof receipt (`eef80d934`) are integrated in `4033cc4b3`; see the [re-pin closure](../repin-40fe130be-proof.md#integrated-changed-module-closure).
