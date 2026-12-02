@@ -44,9 +44,9 @@ Proof: `server_command` compares malformed-parent and parent-plus-resume errors 
 
 Both the [daemon](server-daemon.md#final-frames-at-eof--0da55c1d3) and [spoke link](server-spoke-link.md) start commands inline. Host forwarding, attach registration, and RPC validation therefore precede a later EOF or `client_closed`. The rest of a command can finish independently of the transport.
 
-## Re-pin `d13323338` — restore ownership (pending)
+## Re-pin `d13323338` — restore ownership
 
-`registerStartedWorker` now assigns the known resume ID before inserting the startup reservation. The changed frozen process test lists the restored session during a delayed startup and requires `owner: "server"` and `attachment: "rpc"` before the first `get_state` reply. Existing native restart tests assert eventual ownership, not this boundary. The production coverage row remains `todo`; see [re-pin classification](../repin-d13323338-proof.md#changed-path-classification).
+`registerStartedWorker` assigns the known resume ID before inserting the startup reservation. Integrated Rust `58f3eb9f4` (merge `51b20f0d7`) ports the assignment. The real daemon restart regression holds the worker in model loading and observes `owner: "server"` and `attachment: "rpc"` before the first `get_state` reply, then verifies continuation. The separate actual-worker mismatch test exercises the validation and failed-restore removal path. See [server restore proof](server-restore.md) and [integrated closure](../repin-d13323338-proof.md#integrated-changed-module-closure).
 
 ## Test files
 
