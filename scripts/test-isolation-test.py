@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Bounded real-CLI regression. Always mask the host helper before launching Pi.
 
-Usage: python3 scripts/test-isolation-test.py /absolute/path/to/built/pi
+Usage (from the checkout with the built CLI): python3 scripts/test-isolation-test.py target/debug/pi
 The outer namespace is mandatory even when testing the unprotected old runner.
 """
 
@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HELPER = "/home/osso/.cargo/bin/claude-memory"
 
 
-def interactive(command, environment, work):
+def interactive(command, environment, work, capture):
     pid, master = pty.fork()
     if pid == 0:
         os.chdir(work)
@@ -44,7 +44,7 @@ def interactive(command, environment, work):
                 except OSError as error:
                     if error.errno != errno.EIO:
                         raise
-            if first_signal is None and b"Ctrl+C twice to exit" in output:
+            if first_signal is None and b"to show full startup help and loaded resources." in output:
                 time.sleep(0.2)
                 os.write(master, b"\x03")
                 first_signal = time.monotonic()
@@ -66,7 +66,7 @@ def interactive(command, environment, work):
             os.kill(pid, signal.SIGKILL)
             os.waitpid(pid, 0)
         os.close(master)
-        (work.parent / "interactive.raw").write_bytes(output)
+        capture.write_bytes(output)
     assert os.waitstatus_to_exitcode(status) == 0, output.decode(errors="replace")
     assert second_signal and b"Pi can explain its own features" in output
     return pid
@@ -112,11 +112,26 @@ def inside(proof, binary):
     (proof / "deps").mkdir()
     test_binary = proof / "deps/pi"
     test_binary.symlink_to(binary)
-    cli_pid = interactive(
-        [str(ROOT / "scripts/cargo-runner.sh"), str(test_binary)], environment, work
-    )
+    command = [str(ROOT / "scripts/cargo-runner.sh"), str(test_binary)]
+    assert_gone(interactive(command, environment, work, proof / "interactive.raw"))
     forbidden = proof / "forbidden.jsonl"
     controlled = proof / "helper.jsonl"
+    assert not forbidden.exists() and not controlled.exists(), "indexed an empty session"
+
+    # The shutdown hook indexes only transcripts that exist on disk.
+    transcript = proof / "fixture.jsonl"
+    timestamp = "2025-01-01T00:00:00.000Z"
+    header = {
+        "type": "session", "version": 3, "id": "fixture", "timestamp": timestamp, "cwd": str(work),
+    }
+    entry = {
+        "type": "message", "id": "first", "parentId": None, "timestamp": timestamp,
+        "message": {"role": "user", "content": "private smoke fixture", "timestamp": 1},
+    }
+    transcript.write_text(json.dumps(header) + "\n" + json.dumps(entry) + "\n")
+    cli_pid = interactive(
+        [*command, "--session", str(transcript)], environment, work, proof / "resumed.raw"
+    )
     deadline = time.monotonic() + 5
     while (
         not forbidden.exists()
@@ -132,13 +147,10 @@ def inside(proof, binary):
         assert_gone(record["pid"])
     assert_gone(cli_pid)
     assert not forbidden.exists(), (
-        "old boundary executed forbidden absolute helper on default shutdown"
+        "shutdown executed the forbidden absolute helper"
     )
     assert len(records) == 1, records
-    assert records[0]["argv"][0] == "index-file", records
-    assert len(records[0]["argv"]) == 2 and records[0]["argv"][1].endswith(".jsonl"), (
-        records
-    )
+    assert records[0]["argv"] == ["index-file", str(transcript)], records
     hook_log = proof / "cache/claude-memory/pi-index.log"
     assert (
         "starting index-file for session " + records[0]["argv"][1]
