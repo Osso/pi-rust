@@ -29,7 +29,7 @@ type Request = { id: number; operation: string; sessionId?: string; toolSession?
 const IDLE_TURN = { busy: false, since: "2026-01-01T00:00:00.000Z" };
 const RealDate = Date;
 const FrozenDate = class extends RealDate {
-	constructor(...args: ConstructorParameters<typeof Date>) {
+	constructor(...args: [] | ConstructorParameters<typeof Date>) {
 		if (args.length === 0) super("2026-01-02T03:04:05.000Z");
 		else super(...args);
 	}

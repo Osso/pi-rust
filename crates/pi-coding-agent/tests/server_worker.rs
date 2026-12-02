@@ -633,12 +633,23 @@ fn summary_model_delta_matches_source_order_and_omission() {
     let native = JsValue::Array(summaries.into_iter().map(JsValue::Object).collect());
     let frozen = source.request(&pi_js_compat::js_json!({"op":"summaries"}));
     assert_eq!(stringify_lossless(&native), stringify_lossless(&frozen));
+    assert_summary_model_fields(&native);
+
+    let child = session_summary_for_id(&workers, &"s-subagent".into()).unwrap().unwrap();
+    let frozen_child = source.request(&pi_js_compat::js_json!({"op":"summaryForId","sessionId":"s-subagent"}));
+    assert_eq!(
+        stringify_lossless(&JsValue::Object(child.clone())),
+        stringify_lossless(&frozen_child)
+    );
+    assert!(!child.contains_key("model"));
+}
+
+fn assert_summary_model_fields(summaries: &JsValue) {
+    let summaries = summaries.as_array().unwrap();
     let summary = |id: &str| {
-        native
-            .as_array()
-            .unwrap()
+        summaries
             .iter()
-            .find(|s| s["sessionId"].as_string().is_some_and(|value| value == id))
+            .find(|entry| entry["sessionId"].as_string().is_some_and(|value| value == id))
             .unwrap()
     };
     assert_eq!(summary("s-supervisor")["model"], JsValue::String("faux/main".into()));
@@ -657,13 +668,6 @@ fn summary_model_delta_matches_source_order_and_omission() {
         owned.get("turn").is_none(),
         "ended mock owner must not project its turn"
     );
-    let child = session_summary_for_id(&workers, &"s-subagent".into()).unwrap().unwrap();
-    let frozen_child = source.request(&pi_js_compat::js_json!({"op":"summaryForId","sessionId":"s-subagent"}));
-    assert_eq!(
-        stringify_lossless(&JsValue::Object(child.clone())),
-        stringify_lossless(&frozen_child)
-    );
-    assert!(!child.contains_key("model"));
 }
 
 #[test]
