@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -20,18 +20,14 @@ function killOwnedGroup(pid) {
 	}
 }
 
-test("RPC oracle exits after child import failure while caller keeps stdin open", async () => {
-	const directory = await mkdtemp(join(tmpdir(), "rpc-oracle-eof-"));
+async function expectImportFailure(directory, extension) {
 	const oracle = spawn(
 		join(lock.worktree, "node_modules/.bin/tsx"),
 		[
 			"--tsconfig",
 			join(lock.worktree, "tsconfig.json"),
 			join(root, "oracle/extension-examples-j-rpc-oracle.ts"),
-			join(
-				lock.worktree,
-				"packages/coding-agent/examples/extensions/__missing_rpc_fixture__.ts",
-			),
+			extension,
 		],
 		{ detached: true, stdio: ["pipe", "pipe", "pipe"] },
 	);
@@ -47,7 +43,7 @@ test("RPC oracle exits after child import failure while caller keeps stdin open"
 	}, 20_000);
 	try {
 		oracle.stdin.write(`${JSON.stringify({ cwd: directory, scripts: [] })}\n`);
-		const [code, signal] = await once(oracle, "exit");
+		const [code, signal] = await once(oracle, "close");
 		assert.equal(
 			timedOut,
 			false,
@@ -60,6 +56,38 @@ test("RPC oracle exits after child import failure while caller keeps stdin open"
 		clearTimeout(deadline);
 		oracle.stdin.destroy();
 		killOwnedGroup(oracle.pid);
+	}
+}
+
+test("RPC oracle exits after child import failure while caller keeps stdin open", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "rpc-oracle-eof-"));
+	try {
+		await expectImportFailure(directory, join(
+			lock.worktree,
+			"packages/coding-agent/examples/extensions/__missing_rpc_fixture__.ts",
+		));
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("RPC oracle does not initialize the SDK after the extension import fails", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "rpc-oracle-import-"));
+	const packageDir = join(directory, "packages/coding-agent");
+	const loader = join(packageDir, "src/core/extensions/loader.ts");
+	const marker = join(directory, "sdk-initialized");
+	try {
+		await mkdir(dirname(loader), { recursive: true });
+		await writeFile(loader, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "initialized");\n`);
+		for (const name of ["event-bus", "sdk", "session-manager", "model-registry", "auth-storage", "settings-manager", "agent-session-runtime"]) {
+			await writeFile(join(packageDir, `src/core/${name}.ts`), "export {};");
+		}
+		const rpc = join(packageDir, "src/modes/rpc/rpc-mode.ts");
+		await mkdir(dirname(rpc), { recursive: true });
+		await writeFile(rpc, "export {};");
+		await expectImportFailure(directory, join(packageDir, "examples/extensions/__missing_rpc_fixture__.ts"));
+		await assert.rejects(readFile(marker), { code: "ENOENT" });
+	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}
 });
