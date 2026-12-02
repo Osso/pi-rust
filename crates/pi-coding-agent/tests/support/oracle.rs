@@ -16,8 +16,8 @@ const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub(crate) struct SourceLock {
-    worktree: PathBuf,
-    commit: String,
+    pub(crate) worktree: PathBuf,
+    pub(crate) commit: String,
 }
 
 pub(crate) struct TsOracle {

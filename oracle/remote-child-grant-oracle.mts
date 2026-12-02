@@ -1,26 +1,21 @@
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
-const PIN = "77cc3aa7991052cf2c65bff8a839d1aff8e12991";
-const AGENTS = "packages/coding-agent/extensions/agents-core/src";
-if (process.env.PI_APPROVED_DELTA !== "1") throw new Error("This oracle requires the exact approved delta");
+const source = process.argv[2];
+if (!source) throw new Error("Remote child grant oracle requires a source module path");
+const contractsUrl = pathToFileURL(source);
+const codingAgentSrc = new URL("../../../src/", contractsUrl);
 
-function importLocked(module: string) {
-	return import(pathToFileURL(selectApprovedModule(process.argv[2], module, PIN)).href);
-}
-
-const [contracts, dispatch, remote, factories, grants, wire] = await Promise.all([
-	importLocked(`${AGENTS}/contracts.ts`),
-	importLocked(`${AGENTS}/dispatch.ts`),
-	importLocked(`${AGENTS}/remote-child-session.ts`),
-	importLocked(`${AGENTS}/session-factories.ts`),
-	importLocked("packages/coding-agent/src/cli/server-remote-grants.ts"),
-	importLocked("packages/coding-agent/src/cli/server-wire.ts"),
+const [contracts, dispatch, remote, factories, grants, wire, { MultiAgentStore }] = await Promise.all([
+	import(contractsUrl.href),
+	import(new URL("dispatch.ts", contractsUrl).href),
+	import(new URL("remote-child-session.ts", contractsUrl).href),
+	import(new URL("session-factories.ts", contractsUrl).href),
+	import(new URL("cli/server-remote-grants.ts", codingAgentSrc).href),
+	import(new URL("cli/server-wire.ts", codingAgentSrc).href),
+	import(new URL("core/multi-agent-store.ts", codingAgentSrc).href),
 ]);
-const storePath = selectApprovedModule(process.argv[2], `${AGENTS}/contracts.ts`, PIN);
-const { MultiAgentStore } = await import(new URL("../../../src/core/multi-agent-store.ts", pathToFileURL(storePath)).href);
 
 type ParentFixture = { parent: string; cwd: string };
 type RemoteFixture = ParentFixture & { target: string; sessionId: string; prompt: string };

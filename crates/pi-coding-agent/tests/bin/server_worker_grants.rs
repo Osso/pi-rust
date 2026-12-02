@@ -101,7 +101,6 @@ pub(super) async fn run() {
         "server-command-oracle.ts",
         "packages/coding-agent/src/cli/server-command.ts",
         &[
-            ("PI_APPROVED_DELTA", "1".into()),
             ("PI_SERVER_HOST_ID", HOST.into()),
             (&agent_env, agent.as_os_str().to_owned()),
             (&state_env, source_state.into_os_string()),

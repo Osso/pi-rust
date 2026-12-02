@@ -244,10 +244,7 @@ fn call_frozen(request: &Scalar, agent_dir: &Path) -> Scalar {
     let mut oracle = oracle::TsOracle::spawn_with_environment(
         "remote-child-grant-oracle.mts",
         "packages/coding-agent/extensions/agents-core/src/contracts.ts",
-        &[
-            ("PI_APPROVED_DELTA", "1".into()),
-            ("PI_CODING_AGENT_DIR", agent_dir.as_os_str().into()),
-        ],
+        &[("PI_CODING_AGENT_DIR", agent_dir.as_os_str().into())],
     );
     oracle.request(request)
 }

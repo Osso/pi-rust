@@ -29,10 +29,7 @@ impl Fixture {
         let source = TsOracle::spawn_with_environment(
             "remote-grant-storage-oracle.mts",
             "packages/coding-agent/src/cli/server-remote-grants.ts",
-            &[
-                ("PI_APPROVED_DELTA", "1".into()),
-                ("PI_CODING_AGENT_DIR", root.path().as_os_str().into()),
-            ],
+            &[("PI_CODING_AGENT_DIR", root.path().as_os_str().into())],
         );
         let store = RemoteGrantStore::new(root.path());
         Self { source, store, root }
