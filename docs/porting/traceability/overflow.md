@@ -22,4 +22,12 @@ Overflow usage totals now include `cacheWrite` as well as `input` and `cacheRead
 
 ## Re-pin delta (e731bb033)
 
-The pattern set now recognizes z.ai prompt-length errors, DashScope range errors, and HTTP 413 request-size errors with the frozen anchored formats. Bodyless 400/413 responses indicate overflow only for Cerebras. The native tests cover positive and negative provider/status cases; `differential_overflow` compares both the decisions and the exposed ordered pattern list with the pinned source.
+The pattern set now recognizes z.ai prompt-length errors, DashScope range errors, and HTTP 413 request-size errors with the frozen anchored formats. Bodyless 400 responses indicate overflow only for Cerebras; the general HTTP 413 rule applies regardless of provider. The native tests cover positive and negative provider/status cases; `differential_overflow` compares both the decisions and the exposed ordered pattern list with the pinned source.
+
+## Re-pin delta (61c709c72 at 7c6278248)
+
+Whole-module comparison with `packages/ai/src/utils/overflow.ts` at `7c6278248f5a997c54d8743adc965a7bd2f542af`: the only change since `ca9ba92c4` is the fourth overflow pattern (line 42), `/\bdecoded body exceeds \d+ bytes\b/i`. The ordered list now contains 29 patterns. The phrase accepts ASCII digits and is case-insensitive, with word boundaries and no provider or status-code restriction. Error-stop and non-overflow exclusion precedence are unchanged; unrelated HTTP 400 messages and near matches remain non-overflow.
+
+`overflow::detects_opencode_go_request_body_size_errors`, `overflow::rejects_unrelated_opencode_go_http_400_errors`, `overflow::request_body_size_phrase_requires_an_error_stop`, and `overflow::exposes_the_overflow_patterns_for_testing` assert these decisions and the exposed pattern count. The existing `differential_overflow` fixture also compares the new cases and complete ordered pattern results with the new pin.
+
+RED: `suite_core_2 overflow::` reported 19 passed, 2 failed (the OpenCode Go 400 and the 28-element pattern list). GREEN after inheriting source-infrastructure commit `35b3c37a9`: 21 native tests and the `suite_core_1` overflow differential passed. A read-only `tsx` probe against the exact successor source verified all ten focused decisions and the new pattern's position and matches. No new gaps or dependencies.
