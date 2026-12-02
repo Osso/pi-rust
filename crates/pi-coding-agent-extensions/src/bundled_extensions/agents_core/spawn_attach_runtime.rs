@@ -58,6 +58,8 @@ pub struct SpawnAgentParams {
     pub prompt: JsString,
     pub host: Option<JsString>,
     pub cwd: Option<JsString>,
+    #[serde(default)]
+    pub grant_host_access: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -88,7 +90,8 @@ pub fn spawn_agent_schema() -> serde_json::Value {
             "parentId": {"type": "string"},
             "prompt": {"type": "string"},
             "host": {"type": "string", "description": "pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub. This machine's host ID runs the child locally."},
-            "cwd": {"type": "string", "description": "Working directory on host; requires host. Defaults to the current cwd."}
+            "cwd": {"type": "string", "description": "Working directory on host; requires host. Defaults to the current cwd."},
+            "grantHostAccess": {"type": "boolean", "description": "Requires host. Lets the child run tools and sub-agents on this machine even when this machine refuses remote execution; revoked when the child finishes."}
         }
     })
 }
@@ -234,7 +237,9 @@ fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<SpawnValida
         ))));
     };
     let create_child_session = match &params.host {
-        Some(host) => create_remote_child_session_factory(Arc::clone(&input.store), host.clone()),
+        Some(host) => {
+            create_remote_child_session_factory(Arc::clone(&input.store), host.clone(), params.grant_host_access)
+        }
         None => create_child_session,
     };
     Ok(SpawnValidation::Valid(Box::new(ValidSpawnInput {
@@ -275,6 +280,7 @@ fn require_spawn_agent_params(params: &Value) -> Result<SpawnAgentParams, Handle
     if object.contains_key("cwd") && !object.contains_key("host") {
         return Err(HandlerError::new("spawn_agent cwd requires host"));
     }
+    validate_grant_host_access(object.get("grantHostAccess"), host.is_some())?;
     if host.is_some()
         && object
             .get("context")
@@ -289,6 +295,19 @@ fn require_spawn_agent_params(params: &Value) -> Result<SpawnAgentParams, Handle
         pi_js_compat::js_json::from_value(params).map_err(|error| HandlerError::new(error.to_string()))?;
     validated.host = host;
     Ok(validated)
+}
+
+fn validate_grant_host_access(grant: Option<&Value>, remote: bool) -> Result<(), HandlerError> {
+    let Some(grant) = grant else { return Ok(()) };
+    let opted_in = grant
+        .as_bool()
+        .ok_or_else(|| HandlerError::new("spawn_agent grantHostAccess must be a boolean"))?;
+    if opted_in && !remote {
+        return Err(HandlerError::new(
+            "spawn_agent grantHostAccess requires a host on another machine",
+        ));
+    }
+    Ok(())
 }
 
 fn reserve_consultation_admission(

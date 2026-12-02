@@ -30,6 +30,13 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - [x] `spawn_agent` accepts a server `host` and optional `cwd`. A host equal to this machine's server host ID uses the local child path and permits `context: "inherit"`; another host uses a fresh main worker on that target with its own model and tools. A remote result records `transcript: {host, sessionId}` without a local path. On parent restart, reattach to the active worker without replaying the assignment. Its `agent_settled` event determines completion; stop the worker after terminal settlement. Only cancellation aborts the remote run; steering is not delivered to it.
 - [x] A cross-host `spawn_agent` start request includes the parent host, session, and agent IDs. The target stores `parentSession` as `pi-host://<hostId>/<sessionId>/<agentId>`, marks the session as a sub-agent, and stores its display name. Default server and `-r` listings hide the child, while direct ID lookup, resume, attach, RPC, stop, and restoration still address it. A parent reference applies only when the server creates a new session.
 
+### Remote child grants (`77cc3aa79`)
+
+- [x] `grantHostAccess` is an optional boolean. Only `true` requests a new grant, and it requires a host other than the local host after trimming.
+- [x] A remote start sends any grant the parent holds for the destination. If the parent opts in, send the newly issued grant for the child and wait for acknowledgment before attaching or prompting it.
+- [x] New local descendants receive the parent's full held-grant map before session creation, even with fresh context.
+- [x] Revoke the exact host/session pair before stopping a finished worker, on failed setup after the child ID is known, or when attach fails after the hub opens. An active detach, a successful reattach, and a failed hub open do not revoke the pair.
+
 ### Child explore consultations
 
 - [x] Only an active, non-consultation child may spawn a consultation. The call must specify `agentType: "explore"`; an explicit `parentId` must match the requesting child.
@@ -81,6 +88,7 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/agent_name_tool.rs` and `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` — main-thread rename registration, validation and persisted display-name update.
 - `attach_session_lookup.rs`, `session_factories.rs`, `end_design_tool.rs`, `spawn_attach_runtime.rs` — session-ID discovery/model restoration, child construction, conditional design handoff, profile admission, attachments and recovery.
 - `dispatch_runtime.rs`, `control_runtime.rs`, `lifecycle_runtime.rs` — dispatch lifetime, cancellation, steering and terminal publication.
+- `remote_child_session.rs` — remote child start, attach, grant delivery, and cleanup through the [shared store](server-remote-grant-storage.md).
 - `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` and `shared.rs` — transient one-start admission and the persisted consultation marker carried by `AgentNode.extra`.
 - `wait_runtime.rs`, `mailbox_runtime.rs`, `registration.rs`, `viewer.rs` — wait/claim semantics, messaging, hooks, commands and listing.
 
@@ -89,6 +97,7 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - `crates/pi-coding-agent/tests/multi_agent_store.rs`: descendant order and parentless attached-agent traversal.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory options, archive/metadata, profile/model and browser-read boundaries, spawned/attached parent-history registration, conditional `end_design` registration, next-request model/effort switch, repeat rejection, exact profile/model/API-key errors, and consultation tool/prompt restrictions.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — indexed-transcript filtering and current-cwd selection for path and ID attachment.
+- `crates/pi-coding-agent/tests/support/remote_child_grants.rs` — frozen and native grant placement, inert lifecycle requests, and local inheritance.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages, shutdown, missing-transcript rejection, default-tree ID lookup, saved model/thinking restoration, consultation admission, result drain, wait isolation, and frozen marker cross-reads.
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_delivery.rs` — fresh shared-channel delivery and cursor advancement past a newer expired relay tail.
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox.rs` — idle delivery of after-tool-result steering when the turn ended without a tool result.

@@ -11,8 +11,9 @@ use tokio::sync::watch;
 
 use crate::core::extensions::types::ExtensionContext;
 use crate::core::multi_agent_store::{AgentLifecycle, AgentTranscriptMetadata, MultiAgentStore, is_active_lifecycle};
+use crate::core::server_remote_grants::{Grantee, RemoteGrantStore};
 
-use super::shared::{AttachedSessionFactory, ChildAgentSession, ChildAgentSessionFactory};
+use super::shared::{AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession, ChildAgentSessionFactory};
 
 #[derive(Clone)]
 struct RemoteChildSession {
@@ -134,27 +135,29 @@ impl RemoteChildSession {
             .store
             .get_agent(&self.agent_id)
             .is_none_or(|agent| !is_active_lifecycle(agent.lifecycle));
-        if finished {
-            let stopped = self
-                .hub
-                .request(
-                    "stop_session",
-                    pi_js_compat::js_json!({
-                        "hostId":self.host,"sessionId":self.session_id,"runtimeInstanceId":self.runtime_instance_id
-                    }),
-                )
-                .await;
-            if let Err(error) = stopped {
-                eprintln!(
-                    "Failed to stop remote child {} (session {} on {}): Error: {}",
-                    encode_node_utf8(&self.agent_id),
-                    encode_node_utf8(&self.session_id),
-                    encode_node_utf8(&self.host),
-                    encode_node_utf8(&error)
-                );
-            }
+        if finished && let Err(error) = self.revoke_grants_and_stop_worker().await {
+            eprintln!(
+                "Failed to stop remote child {} (session {} on {}): Error: {}",
+                encode_node_utf8(&self.agent_id),
+                encode_node_utf8(&self.session_id),
+                encode_node_utf8(&self.host),
+                encode_node_utf8(&error)
+            );
         }
         self.hub.close();
+    }
+
+    async fn revoke_grants_and_stop_worker(&self) -> Result<(), JsString> {
+        revoke_child_grants(&self.host, &self.session_id)?;
+        self.hub
+            .request(
+                "stop_session",
+                pi_js_compat::js_json!({
+                    "hostId": self.host, "sessionId": self.session_id, "runtimeInstanceId": self.runtime_instance_id,
+                }),
+            )
+            .await?;
+        Ok(())
     }
 }
 
@@ -257,37 +260,103 @@ fn describe_parent_address(ctx: &ExtensionContext) -> Result<JsString, JsString>
     ))
 }
 
-/// Start a fresh child on a server host using the remote machine's own model and tools.
-pub fn create_remote_child_session_factory(store: Arc<MultiAgentStore>, host: JsString) -> ChildAgentSessionFactory {
+pub(super) fn grant_store_in_agent_dir() -> Result<RemoteGrantStore, JsString> {
+    let agent_dir = crate::config::get_agent_dir().map_err(|error| error.message().clone())?;
+    Ok(RemoteGrantStore::new(encode_node_utf8(&agent_dir)))
+}
+
+fn child_grantee(host: &JsString, session_id: &JsString) -> Grantee {
+    Grantee {
+        host_id: host.clone(),
+        session_id: session_id.clone(),
+    }
+}
+
+fn revoke_child_grants(host: &JsString, session_id: &JsString) -> Result<(), JsString> {
+    grant_store_in_agent_dir()?
+        .revoke_remote_grants(&child_grantee(host, session_id))
+        .map_err(|error| error.to_string().into())
+}
+
+async fn issue_and_deliver_child_grant(
+    hub: &HubConnection,
+    host: &JsString,
+    session_id: &JsString,
+) -> Result<(), JsString> {
+    let token = grant_store_in_agent_dir()?
+        .issue_remote_grant(&child_grantee(host, session_id))
+        .map_err(|error| JsString::from(error.to_string()))?;
+    hub.request(
+        "store_remote_grant",
+        pi_js_compat::js_json!({
+            "hostId": host, "sessionId": session_id, "grantorHostId": server_host_id(), "token": token,
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn start_remote_child(
+    hub: &HubConnection,
+    host: &JsString,
+    input: &ChildAgentDispatchInput,
+) -> Result<JsString, JsString> {
+    let parent_session_id = input
+        .ctx
+        .session_manager()
+        .map_err(|error| error.message)?
+        .get_session_id();
+    let parent = pi_js_compat::js_json!({
+        "hostId": server_host_id(), "sessionId": parent_session_id, "agentId": input.agent.id,
+    });
+    let mut request = pi_js_compat::js_json!({
+        "hostId": host, "cwd": input.agent.cwd, "name": input.agent.display_name, "parent": parent,
+    });
+    let grant = grant_store_in_agent_dir()?
+        .read_held_remote_grant(&encode_node_utf8(&parent_session_id), host)
+        .map_err(|error| JsString::from(error.to_string()))?;
+    if let Some(grant) = grant {
+        request["grant"] = JsValue::String(grant);
+    }
+    let started = hub.request("start_session", request).await?;
+    field_string(started.get("session").and_then(|session| session.get("sessionId")))
+}
+
+fn close_failed_child_setup(
+    hub: &HubConnection,
+    host: &JsString,
+    session_id: Option<&JsString>,
+) -> Result<(), JsString> {
+    if let Some(session_id) = session_id {
+        revoke_child_grants(host, session_id)?;
+    }
+    hub.close();
+    Ok(())
+}
+
+/// Start a fresh child on another host and deliver any opted-in grant before attaching it.
+pub fn create_remote_child_session_factory(
+    store: Arc<MultiAgentStore>,
+    host: JsString,
+    grant_host_access: bool,
+) -> ChildAgentSessionFactory {
     ChildAgentSessionFactory::new(move |input| {
         let store = Arc::clone(&store);
         let host = host.clone();
         Box::pin(async move {
             let hub = HubConnection::open(&input.ctx).await?;
+            let mut started_session = None;
             let result = async {
-                let parent_session_id = input
-                    .ctx
-                    .session_manager()
-                    .map_err(|error| error.message)?
-                    .get_session_id();
-                let agent_id = input.agent.id.clone();
-                let parent = pi_js_compat::js_json!({
-                    "hostId":server_host_id(),
-                    "sessionId":parent_session_id,
-                    "agentId":agent_id,
-                });
-                let started = hub
-                    .request(
-                        "start_session",
-                        pi_js_compat::js_json!({"hostId":host,"cwd":input.agent.cwd,"name":input.agent.display_name,"parent":parent}),
-                    )
-                    .await?;
-                let session_id = field_string(started.get("session").and_then(|session| session.get("sessionId")))?;
+                let session_id = start_remote_child(&hub, &host, &input).await?;
+                started_session = Some(session_id.clone());
+                if grant_host_access {
+                    issue_and_deliver_child_grant(&hub, &host, &session_id).await?;
+                }
                 let parent_address = describe_parent_address(&input.ctx)?;
                 attach_remote_child(RemoteChildAttachment {
                     store,
                     agent_id: input.agent.id,
-                    host,
+                    host: host.clone(),
                     hub: hub.clone(),
                     session_id,
                     parent_address: Some(parent_address),
@@ -296,7 +365,8 @@ pub fn create_remote_child_session_factory(store: Arc<MultiAgentStore>, host: Js
             }
             .await;
             if result.is_err() {
-                hub.close();
+                let known_session = started_session.as_ref().filter(|id| !id.is_empty());
+                close_failed_child_setup(&hub, &host, known_session)?;
             }
             result
         })
@@ -326,7 +396,7 @@ pub fn create_remote_attached_session_factory(store: Arc<MultiAgentStore>) -> At
             })
             .await;
             if result.is_err() {
-                hub.close();
+                close_failed_child_setup(&hub, host, Some(&transcript.session_id))?;
             }
             result
         })

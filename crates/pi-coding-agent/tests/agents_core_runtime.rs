@@ -1,5 +1,9 @@
 //! Behavioral tests for agents-core runtime, registration, and mailbox flows.
 
+#[cfg(unix)]
+#[path = "support/remote_child_grants.rs"]
+mod remote_child_grants;
+
 use crate::shared_oracle as oracle;
 use pi_js_compat::js_json::JsString;
 use std::collections::HashMap;
@@ -962,7 +966,7 @@ async fn spawn_agent_uses_local_factory_for_local_host_with_cwd_and_inherit_cont
         ctx,
         &handles,
         factory,
-        json!({"prompt":"Inspect the local checkout.", "host":host, "cwd":test.cwd, "context":"inherit"}),
+        json!({"prompt":"Inspect the local checkout.", "host":host, "cwd":test.cwd, "context":"inherit", "grantHostAccess":false}),
     ))
     .await
     .expect("local host must use the local child factory");
@@ -3479,7 +3483,8 @@ async fn registration_exposes_the_source_tools_and_commands() {
                 "parentId": {"type": "string"},
                 "prompt": {"type": "string"},
                 "host": {"type":"string","description":"pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub. This machine's host ID runs the child locally."},
-                "cwd": {"type":"string","description":"Working directory on host; requires host. Defaults to the current cwd."}
+                "cwd": {"type":"string","description":"Working directory on host; requires host. Defaults to the current cwd."},
+                "grantHostAccess": {"type":"boolean","description":"Requires host. Lets the child run tools and sub-agents on this machine even when this machine refuses remote execution; revoked when the child finishes."}
             }
         })
     );

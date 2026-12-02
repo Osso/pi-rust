@@ -7,7 +7,7 @@ use pi_agent_core::agent::types::{AgentEvent, AgentMessage};
 use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use serde::Serialize;
 
 use crate::core::agent_session::{
@@ -29,6 +29,7 @@ use crate::core::tool_capabilities::{CHILD_DISABLED_AGENT_TOOL_NAMES, SUPERVISOR
 use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, has_trust_requiring_project_resources};
 use pi_js_compat::node_fs::exists_sync;
 
+use super::remote_child_session::grant_store_in_agent_dir;
 use super::shared::{
     AttachedSessionDispatchInput, AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession,
     ChildAgentSessionFactory, is_explore_consultation,
@@ -599,6 +600,12 @@ fn create_child_session_manager(
     } else {
         (options.create_session_manager)(&input.agent.cwd, session_dir.as_ref(), manager_options)?
     };
+    grant_store_in_agent_dir()?
+        .copy_held_remote_grants(
+            &encode_node_utf8(&parent.session_id),
+            &encode_node_utf8(session_manager.get_session_id()),
+        )
+        .map_err(|error| JsString::from(error.to_string()))?;
     Ok((parent.session_file, session_manager))
 }
 
