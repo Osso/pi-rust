@@ -140,7 +140,16 @@ impl ExtensionUiContext for Ui {
         Box::pin(async move { Ok(value) })
     }
 }
+pub fn spawn_oracle(name: &str) -> oracle::TsOracle {
+    let module = if name == "plan-mode" { "plan-mode/index" } else { name };
+    oracle::TsOracle::spawn(
+        "extension-examples-g-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{module}.ts"),
+    )
+}
+
 pub async fn compare(
+    oracle: &mut oracle::TsOracle,
     name: &str,
     register: fn(&ExtensionApi, Trace) -> Result<(), HandlerError>,
     request: Value,
@@ -213,11 +222,6 @@ pub async fn compare(
         })
         .collect();
     let actual = json!({"metadata":metadata,"trace":trace.lock().unwrap().clone(),"tools":tools.lock().unwrap().clone(),"thinking":*thinking.lock().unwrap(),"model":model.lock().unwrap().clone(),"entries":entries});
-    let module = if name == "plan-mode" { "plan-mode/index" } else { name };
-    let mut oracle = oracle::TsOracle::spawn(
-        "extension-examples-g-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{module}.ts"),
-    );
     let expected = oracle.request(&request);
     assert_eq!(actual["metadata"], expected["metadata"], "{name} metadata");
     for (index, entry) in actual["trace"].as_array().unwrap().iter().enumerate() {

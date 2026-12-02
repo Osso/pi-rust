@@ -35,10 +35,17 @@ async fn flags_commands_cycles_selector_models_prompts_persistence_and_errors_ma
     std::fs::create_dir(&project).unwrap();
     let global = agent.join("presets.json");
     let local = project.join("presets.json");
+    let mut oracle = harness::spawn_oracle("preset");
     for steps in
         [json!([start(),command(""),{"op":"shortcut","key":"ctrl+shift+u"},command("missing"),{"op":"before"}])]
     {
-        harness::compare("preset", register_default, json!({"cwd":cwd,"steps":steps})).await;
+        harness::compare(
+            &mut oracle,
+            "preset",
+            register_default,
+            json!({"cwd":cwd,"steps":steps}),
+        )
+        .await;
     }
     std::fs::write(&global,serde_json::to_string(&json!({"zeta":{"tools":["read"],"instructions":"global replaced"},"alpha":{"provider":"fixture","model":"faux","thinkingLevel":"high","tools":["read","missing","custom"],"instructions":"Plan carefully, preserve all of the original behavior."},"empty":{"tools":[]},"invalid":{"provider":"fixture","model":"absent","tools":["missing"]}})).unwrap()).unwrap();
     std::fs::write(
@@ -47,25 +54,31 @@ async fn flags_commands_cycles_selector_models_prompts_persistence_and_errors_ma
     )
     .unwrap();
     for success in [true, false] {
-        harness::compare("preset",register,json!({"cwd":cwd,"models":[model()],"modelSuccess":success,"steps":[start(),command(" alpha "),{"op":"before","prompt":"original"},{"op":"event","event":{"type":"turn_start","turnIndex":0,"timestamp":1}},command("invalid"),command("empty"),command("zeta"),{"op":"before"},command("missing"),{"op":"shortcut","key":"ctrl+shift+u"},{"op":"shortcut","key":"ctrl+shift+u"}, {"op":"command","name":"preset","keys":["\u{1b}[B","\u{1b}[B","\u{1b}[B","\u{1b}[B","\r"]},{"op":"before"}]})).await;
+        harness::compare(&mut oracle, "preset",register,json!({"cwd":cwd,"models":[model()],"modelSuccess":success,"steps":[start(),command(" alpha "),{"op":"before","prompt":"original"},{"op":"event","event":{"type":"turn_start","turnIndex":0,"timestamp":1}},command("invalid"),command("empty"),command("zeta"),{"op":"before"},command("missing"),{"op":"shortcut","key":"ctrl+shift+u"},{"op":"shortcut","key":"ctrl+shift+u"}, {"op":"command","name":"preset","keys":["\u{1b}[B","\u{1b}[B","\u{1b}[B","\u{1b}[B","\r"]},{"op":"before"}]})).await;
     }
     for keys in [json!(["\u{1b}"]), json!(["\r"]), json!(["\u{1b}[B", "\r"])] {
-        harness::compare("preset",register,json!({"cwd":cwd,"models":[model()],"flags":{"preset":"alpha"},"steps":[start(),{"op":"command","name":"preset","keys":keys},{"op":"before"}]})).await;
+        harness::compare(&mut oracle, "preset",register,json!({"cwd":cwd,"models":[model()],"flags":{"preset":"alpha"},"steps":[start(),{"op":"command","name":"preset","keys":keys},{"op":"before"}]})).await;
     }
     for flag in [json!(null), json!("unknown"), json!("")] {
         let mut request = json!({"cwd":cwd,"models":[model()],"entries":[{"type":"custom","customType":"preset-state","data":{"name":"zeta"}}],"steps":[start(),{"op":"before"},{"op":"event","event":{"type":"turn_start","turnIndex":0,"timestamp":1}}]});
         if !flag.is_null() {
             request["flags"] = json!({"preset":flag});
         }
-        harness::compare("preset", register, request).await;
+        harness::compare(&mut oracle, "preset", register, request).await;
     }
     // Empty-start cycles through every sorted preset and restores original state.
-    harness::compare("preset",register,json!({"cwd":cwd,"models":[model()],"steps":[start(),{"op":"shortcut","key":"ctrl+shift+u"},{"op":"shortcut","key":"ctrl+shift+u"},{"op":"shortcut","key":"ctrl+shift+u"},{"op":"shortcut","key":"ctrl+shift+u"},{"op":"shortcut","key":"ctrl+shift+u"},{"op":"before"}]})).await;
-    harness::compare("preset",register,json!({"cwd":cwd,"models":[model()],"initialModel":model(),"thinking":"medium","steps":[start(),command("alpha"),{"op":"command","name":"preset","keys":["\u{1b}[B","\u{1b}[B","\u{1b}[B","\u{1b}[B","\r"]},{"op":"before"}]})).await;
-    harness::compare("preset",register,json!({"cwd":cwd,"models":[model()],"entries":[{"type":"custom","customType":"preset-state","data":{"name":"zeta"}}],"steps":[start(),{"op":"command","name":"preset","keys":["\u{1b}[B","\u{1b}[B","\u{1b}[B","\u{1b}[B","\r"]}]})).await;
+    harness::compare(&mut oracle, "preset",register,json!({"cwd":cwd,"models":[model()],"steps":[start(),{"op":"shortcut","key":"ctrl+shift+u"},{"op":"shortcut","key":"ctrl+shift+u"},{"op":"shortcut","key":"ctrl+shift+u"},{"op":"shortcut","key":"ctrl+shift+u"},{"op":"shortcut","key":"ctrl+shift+u"},{"op":"before"}]})).await;
+    harness::compare(&mut oracle, "preset",register,json!({"cwd":cwd,"models":[model()],"initialModel":model(),"thinking":"medium","steps":[start(),command("alpha"),{"op":"command","name":"preset","keys":["\u{1b}[B","\u{1b}[B","\u{1b}[B","\u{1b}[B","\r"]},{"op":"before"}]})).await;
+    harness::compare(&mut oracle, "preset",register,json!({"cwd":cwd,"models":[model()],"entries":[{"type":"custom","customType":"preset-state","data":{"name":"zeta"}}],"steps":[start(),{"op":"command","name":"preset","keys":["\u{1b}[B","\u{1b}[B","\u{1b}[B","\u{1b}[B","\r"]}]})).await;
     std::fs::write(&global, "{broken").unwrap();
     std::fs::write(&local, "{also broken").unwrap();
-    harness::compare("preset", register, json!({"cwd":cwd,"steps":[start(),command("")]})).await;
+    harness::compare(
+        &mut oracle,
+        "preset",
+        register,
+        json!({"cwd":cwd,"steps":[start(),command("")]}),
+    )
+    .await;
     std::fs::remove_file(global).unwrap();
 }
 
