@@ -18,6 +18,7 @@ use crate::cli::server_move_target::handle_move_session_receive;
 use crate::cli::server_question_handlers::handle_answer_question;
 use crate::cli::server_question_utils::{WorkerQuestionView, question_store_host, question_summaries};
 use crate::cli::server_remote_grant_commands::dispatch_local_grant_admin;
+use crate::cli::server_remote_grants::RemoteGrantStore;
 use crate::cli::server_restore::{
     forget_owned_session, owned_sessions_path, read_owned_sessions, remember_owned_session,
 };
@@ -371,15 +372,7 @@ fn find_resume_path(context: &CommandContext<'_>, session_id: &JsString) -> Resu
     Ok(Some(path))
 }
 
-fn refuse_remote_execution(context: &CommandContext<'_>) -> bool {
-    let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
-    let requests_remote_execution =
-        context.frame.get("toolSession") == Some(&JsValue::Bool(true)) || context.frame.get("parent").is_some();
-    let remote_execution_disabled = !context.state.allow_remote_execution;
-    let should_refuse = via_hub_link && requests_remote_execution && remote_execution_disabled;
-    if !should_refuse {
-        return false;
-    }
+fn refuse_remote_execution(context: &CommandContext<'_>) {
     context.fail(
         "remote_execution_refused",
         js_format!(
@@ -387,22 +380,46 @@ fn refuse_remote_execution(context: &CommandContext<'_>) -> bool {
             server_host_id()
         ),
     );
-    true
+}
+
+fn read_configured_grant_store() -> Option<RemoteGrantStore> {
+    let agent_dir = crate::config::get_agent_dir().ok()?;
+    Some(RemoteGrantStore::new(encode_node_utf8(&agent_dir)))
+}
+
+fn read_start_grant_hash(context: &CommandContext<'_>, tool_session: bool) -> Result<Option<String>, ()> {
+    let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
+    let remote_execution = tool_session || context.frame.contains_key("parent");
+    let requires_grant = via_hub_link && !context.state.allow_remote_execution && remote_execution;
+    if !requires_grant {
+        return Ok(None);
+    }
+    // The start frame carries a bearer token, not a verified grantee identity.
+    let token = context.frame.get("grant").and_then(JsValue::as_string);
+    read_configured_grant_store()
+        .and_then(|store| store.find_issued_remote_grant_hash(token))
+        .map(Some)
+        .ok_or(())
 }
 
 async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
-    if refuse_remote_execution(context) {
+    let tool_session = context.frame.get("toolSession") == Some(&JsValue::Bool(true));
+    let Ok(grant_hash) = read_start_grant_hash(context, tool_session) else {
+        refuse_remote_execution(context);
         return Ok(());
-    }
+    };
     let Some(request) = validate_session_start(context)? else {
         return Ok(());
     };
     let name = context.frame.get("name").and_then(JsValue::as_string).cloned();
     let worker = start_worker(request.cwd, request.resume_path, name, request.subagent_of).await?;
-    worker
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .tool_session = context.frame.get("toolSession").and_then(JsValue::as_bool) == Some(true);
+    {
+        let mut worker = worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        worker.tool_session = tool_session;
+        if tool_session {
+            worker.remote_tool_grant_hash = grant_hash;
+        }
+    }
     let session_id =
         register_started_worker(context.state, Arc::clone(&worker), request.resume_session_id.as_ref()).await?;
     let session = find_session_summary(context.state, &session_id)?;
@@ -920,15 +937,7 @@ fn validate_session_rpc(context: &CommandContext<'_>) -> Result<Option<SessionRp
         return Ok(None);
     };
     let command_type = frame_string(command.get("type"))?;
-    if is_identity_change(&command_type) {
-        context.fail(
-            "identity_change_rejected",
-            "Identity-changing RPC commands are disabled in v1",
-        );
-        return Ok(None);
-    }
-    if mode == AttachmentMode::Observe && !observer_rpc_allowed(&command_type) {
-        context.fail("read_only", "Observer attachment cannot send this RPC command");
+    if !authorize_attached_rpc(context, &worker, mode, &command_type) {
         return Ok(None);
     }
     Ok(Some(SessionRpcRequest {
@@ -936,6 +945,43 @@ fn validate_session_rpc(context: &CommandContext<'_>) -> Result<Option<SessionRp
         command,
         command_type,
     }))
+}
+
+fn authorize_attached_rpc(
+    context: &CommandContext<'_>,
+    worker: &SharedWorker,
+    mode: AttachmentMode,
+    command_type: &JsString,
+) -> bool {
+    if is_identity_change(command_type) {
+        context.fail(
+            "identity_change_rejected",
+            "Identity-changing RPC commands are disabled in v1",
+        );
+        return false;
+    }
+    let read_only = is_read_only_rpc(command_type);
+    if mode == AttachmentMode::Observe && !read_only {
+        context.fail("read_only", "Observer attachment cannot send this RPC command");
+        return false;
+    }
+    if read_only || cached_tool_grant_allows_write(context, worker) {
+        return true;
+    }
+    refuse_remote_execution(context);
+    false
+}
+
+fn cached_tool_grant_allows_write(context: &CommandContext<'_>, worker: &SharedWorker) -> bool {
+    let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
+    if !via_hub_link {
+        return true;
+    }
+    let hash = worker.lock().expect("worker state lock").remote_tool_grant_hash.clone();
+    let Some(hash) = hash else {
+        return true;
+    };
+    read_configured_grant_store().is_some_and(|store| store.is_issued_remote_grant_hash(&hash))
 }
 
 fn session_rpc_frame(context: &CommandContext<'_>) -> Option<(JsString, JsString, JsObject)> {
@@ -985,7 +1031,7 @@ fn is_identity_change(command_type: &JsString) -> bool {
     ["new_session", "switch_session", "fork", "clone"].contains(&command_type.to_utf8_lossy().as_str())
 }
 
-fn observer_rpc_allowed(command_type: &JsString) -> bool {
+fn is_read_only_rpc(command_type: &JsString) -> bool {
     [
         "get_state",
         "get_messages",

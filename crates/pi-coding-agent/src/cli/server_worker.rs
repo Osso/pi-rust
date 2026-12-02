@@ -681,6 +681,7 @@ fn build_worker_state(
         answered_direct_questions: IndexMap::<JsString, AnsweredDirectQuestion>::new(),
         stderr,
         tool_session: false,
+        remote_tool_grant_hash: None,
         spawn_error: false,
     }))
 }

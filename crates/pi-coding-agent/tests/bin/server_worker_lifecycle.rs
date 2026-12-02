@@ -7,6 +7,8 @@ use std::time::Duration;
 
 #[path = "../support/oracle.rs"]
 mod source_oracle;
+#[path = "server_worker_grants.rs"]
+mod worker_grants;
 
 use indexmap::{IndexMap, IndexSet};
 use pi_agent_core::agent::AgentMessage;
@@ -61,6 +63,8 @@ fn main() {
         .any(|argument| argument == "worker_start_failure_and_daemon_shutdown_send_sigterm")
     {
         runtime.block_on(worker_start_failure_and_daemon_shutdown_send_sigterm());
+    } else if arguments.iter().any(|argument| argument == "grant_worker_checks") {
+        runtime.block_on(worker_grants::run());
     } else {
         runtime.block_on(run_test());
     }
@@ -119,6 +123,7 @@ async fn run_test() {
     );
     stop_worker(&worker).await;
     dispatch_process_lifecycle(cwd.path()).await;
+    worker_grants::run().await;
     dispatch_daemon_polling().await;
     worker_start_failure_and_daemon_shutdown_send_sigterm().await;
 
@@ -2317,6 +2322,7 @@ fn run_worker() {
     for line in stdin.lock().lines() {
         let line = line.expect("read worker request");
         let request = parse_lossless(line).expect("worker request is JSON");
+        worker_grants::wait_before_mock_reply(&request);
         if persist_session
             && !session_created
             && request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("get_state"))

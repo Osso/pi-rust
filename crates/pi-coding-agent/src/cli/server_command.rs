@@ -87,7 +87,7 @@ pub struct ServerState {
     pub revisions: Arc<Mutex<RevisionCounters>>,
     pub publish_updates: PublishUpdates,
     pub hub: Mutex<Option<ServerHub>>,
-    /// `server.allowRemoteExecution`; false rejects remote tool sessions and sub-agents.
+    /// `server.allowRemoteExecution`; false requires a grant for hub-link tool or sub-agent starts.
     pub allow_remote_execution: bool,
     pub hub_request: Mutex<Option<HubRequest>>,
 }
@@ -202,6 +202,8 @@ pub struct Worker {
     pub stderr: JsString,
     /// Remote tool worker, excluded from ordinary session listings and restart ownership.
     pub tool_session: bool,
+    /// In-memory digest of the issued grant used to admit this remote tool worker, if required.
+    pub remote_tool_grant_hash: Option<String>,
     /// A spawn failure not yet reported. Node's stdin still accepts the first write, so the
     /// first command is answered by the exit response that carries `spawn <file> <code>`.
     pub spawn_error: bool,

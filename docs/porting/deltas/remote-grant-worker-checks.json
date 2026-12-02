@@ -1,0 +1,19 @@
+{
+  "delta": "77cc3aa7991052cf2c65bff8a839d1aff8e12991",
+  "reference": "../delta-lock.json",
+  "source": "packages/coding-agent/src/cli/server-command.ts",
+  "ported": [
+    "Bearer grant admission of remote tool and child starts on a protected spoke.",
+    "In-memory tool-worker digest and issued-record check before each new non-read-only hub-link session RPC.",
+    "Exact-pair revocation without changing reads, attachment/runtime checks, or work already dispatched."
+  ],
+  "excluded": [
+    "Grant administration, delivery, sender-side changes and child lifecycle.",
+    "Authentication of the grantee host/session: the pinned wire does not supply verified identity."
+  ],
+  "proof": {
+    "command": "cargo test --offline --locked -p pi-coding-agent --test server_worker_lifecycle -- grant_worker_checks",
+    "wire": "Exact serialized replies from the Rust and locked TypeScript command handlers for the same synthetic requests and issued records. Admission launches only the inert fixture executable. A mock RPC gate proves that a dispatched call completes after revocation and that the denied call never reaches the worker.",
+    "red": "Native refused a valid child start that the exact TypeScript command handler admitted."
+  }
+}
