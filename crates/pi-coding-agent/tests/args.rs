@@ -277,6 +277,38 @@ fn parses_resource_flags() {
 }
 
 #[test]
+fn terminal_resource_flag_keeps_earlier_paths_and_reports_its_own_spelling() {
+    for flag in ["--theme", "--skill", "--prompt-template", "--extension", "-e"] {
+        let parsed = parse(&[flag, "-local", flag, "./second", flag]);
+        let paths = match flag {
+            "--theme" => parsed.themes,
+            "--skill" => parsed.skills,
+            "--prompt-template" => parsed.prompt_templates,
+            _ => parsed.extensions,
+        };
+        assert_eq!(paths, Some(messages(&["-local", "./second"])), "{flag}");
+        assert!(parsed.unknown_flags.is_empty(), "{flag}");
+        assert_eq!(parsed.diagnostics.len(), 1, "{flag}");
+        assert_eq!(parsed.diagnostics[0].kind, DiagnosticType::Error);
+        assert_eq!(parsed.diagnostics[0].message, format!("{flag} requires a path"));
+    }
+}
+
+#[test]
+fn terminal_resource_flag_fails_before_version_dispatch() {
+    for flag in ["--theme", "--skill", "--prompt-template", "--extension", "-e"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args(["--version", flag])
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{flag}: {output:?}");
+        assert!(output.stdout.is_empty(), "{flag}: {output:?}");
+        assert_eq!(output.stderr, format!("Error: {flag} requires a path\n").as_bytes());
+    }
+}
+
+#[test]
 fn parses_project_approval_and_offline_flags() {
     assert_eq!(parse(&["--approve"]).project_trust_override, Some(true));
     assert_eq!(parse(&["-a"]).project_trust_override, Some(true));

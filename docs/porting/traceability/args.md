@@ -3,9 +3,18 @@
 Frozen source: `packages/coding-agent/src/cli/args.ts` at `258073c32c31095f6c887f64585f3820893aa130` (587 lines).
 Rust: `crates/pi-coding-agent-data/src/cli/args.rs`.
 
-## `f4a27ac19` re-pin: pending
+## `f4a27ac19` re-pin: resource paths
 
-The [source delta](../repin-f4a27ac19-proof.md) changes resource path parsing for `--extension`, `-e`, `--skill`, `--prompt-template`, and `--theme`. Prior parser tests below do not close this row.
+`d556e93b4` and `f4a27ac19` change only the resource path branches in `args.ts`. Rust `parse_resource_path` maps `--theme`, `--skill`, and `--prompt-template` to their own lists and `--extension`/`-e` to one list. It initializes the list only when appending a token. A trailing flag adds one error in its original spelling, without changing the list or recording an unknown flag.
+
+- **VERIFIED (parser):** `terminal_resource_flag_keeps_earlier_paths_and_reports_its_own_spelling` checks `FLAG -local FLAG ./second FLAG` for all five spellings against the pinned test's expected paths, error, and empty unknown flags.
+- **VERIFIED (real CLI):** compared pinned `tsx --tsconfig tsconfig.json packages/coding-agent/src/cli.ts` and native `pi`, with `NO_COLOR=1`, for each row below and all five spellings. Before the fix, 10/15 differed: trailing long flags printed the version; trailing `-e` reported `Unknown option: -e`. After the fix, stdout bytes, stderr bytes, and exit status matched in 15/15. `terminal_resource_flag_fails_before_version_dispatch` retains the first row as a process regression.
+
+| Arguments | Exit | stdout bytes | stderr bytes |
+|---|---:|---|---|
+| `--version FLAG` | 1 | empty | `Error: FLAG requires a path\n` |
+| `--version FLAG --help FLAG ./second` | 0 | `1.0.0\n` | empty |
+| `--version FLAG --help FLAG ./second FLAG` | 1 | empty | `Error: FLAG requires a path\n` |
 
 ## Prior proof
 
