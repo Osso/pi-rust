@@ -133,6 +133,15 @@
         "packages/coding-agent/test/suite/server-session-turn.test.ts": "16db28c6976ae2de3ed6870c41109fbbc93cc83850b8d7792d612f0a9477db4a",
         "packages/coding-agent/test/suite/regressions/goal-single-continuation.test.ts": "0e191fa45353ea91350b79a98789231b8ff2219840df6f6e5c86fd96a17b189e"
       }
+    },
+    {
+      "approved": "2026-12-01",
+      "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+      "commit": "5df006477ed41f06e4e6d8c3fbdf45cff46049a4",
+      "checkout": "/home/osso/.worktrees/pi-delta-5df006477",
+      "modules": {
+        "packages/coding-agent/src/cli/server-daemon.ts": "9c912f1bc5e4cf99cf8074c59cf8170ef6c9937dc9c65c8dd444dc7aa6786ae4"
+      }
     }
   ]
 }

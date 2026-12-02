@@ -12,7 +12,8 @@ use std::time::Duration;
 use indexmap::{IndexMap, IndexSet};
 use nix::sys::select::{FD_SETSIZE, FdSet, select};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
-use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl, fstat};
+use rustix::fs::{FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat};
+use rustix::process::umask;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
@@ -39,8 +40,11 @@ use pi_coding_agent_base::server_wire::{
     socket_path,
 };
 
+#[cfg(all(test, target_os = "linux"))]
+mod socket_tests;
+
 const SERVER_DIR_MODE: u32 = 0o700;
-const SOCKET_MODE: u32 = 0o600;
+const SOCKET_CREATION_MASK: Mode = Mode::from_raw_mode(0o177);
 const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
 const SESSION_UPDATE_INTERVAL_MS: i64 = 2_000;
 
@@ -302,10 +306,26 @@ fn initialize_server_state(
 async fn bind_server_listener(path: &Path) -> Result<UnixListener, JsString> {
     prepare_socket_directory(path)?;
     remove_stale_socket(path).await?;
-    let listener = UnixListener::bind(path).map_err(|error| unix_socket_listen_error(path, error))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(SOCKET_MODE))
-        .map_err(|error| socket_fs_error("chmod", path, error))?;
-    Ok(listener)
+    bind_private_server_socket(path).map_err(|error| unix_socket_listen_error(path, error))
+}
+
+#[cfg(unix)]
+fn bind_private_server_socket(path: &Path) -> io::Result<UnixListener> {
+    // Read the process-wide mask without relaxing it, then add only the socket restrictions.
+    let inherited = umask(Mode::from_raw_mode(0o777));
+    let _restore_umask = RestoreUmask(inherited);
+    umask(inherited | SOCKET_CREATION_MASK);
+    UnixListener::bind(path)
+}
+
+#[cfg(unix)]
+struct RestoreUmask(Mode);
+
+#[cfg(unix)]
+impl Drop for RestoreUmask {
+    fn drop(&mut self) {
+        umask(self.0);
+    }
 }
 
 type SpokeLinkTask = (watch::Sender<bool>, JoinHandle<()>);

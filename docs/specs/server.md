@@ -12,7 +12,8 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Resolve `$XDG_RUNTIME_DIR/pi/server.sock` and host identity from the configured environment.
 - [x] Reject an output frame above 64 MiB with the frozen error text; include pending output bytes in the aggregate queue limit.
 - [x] Fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
-- [x] Create the socket directory with mode `0700` and the socket with mode `0600`.
+- [x] Create the socket directory with mode `0700`. Create the socket with mode `0600` or stricter if the inherited umask removes an owner permission. Do not change the socket mode after binding.
+- [x] Do not relax the process umask when binding the socket. Restore the inherited umask after a successful or failed bind, before starting other daemon work.
 - [x] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
 - [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors; close the connector when either the socket closes or the client closes stdin or stdout.
 
@@ -75,6 +76,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
 - `crates/pi-coding-agent/tests/server_daemon.rs`
+- `crates/pi-coding-agent/src/cli/server_daemon/socket_tests.rs` — isolated Linux process checks of socket creation metadata and umask restoration, without a client connection.
 - `crates/pi-coding-agent/tests/server_command.rs`
 - `crates/pi-coding-agent/tests/server_worker.rs`
 - `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs`
