@@ -9,8 +9,8 @@ use pi_js_compat::js_json::JsString;
 use crate::core::runtime_process::is_pi_runtime_process_alive;
 use crate::core::session_control_db::{
     ControlDbError, RuntimeMailboxAddress, SessionMetadata, list_active_main_session_metadata,
-    list_active_session_metadata, list_runtime_mailbox_listeners, list_session_health, retire_runtime_mailbox_listener,
-    write_session_health,
+    list_active_session_metadata, list_runtime_mailbox_listeners, list_runtime_mailbox_listeners_for_main_session,
+    list_session_health, read_session_health, retire_runtime_mailbox_listener, write_session_health,
 };
 use crate::core::session_health::{
     SESSION_CHECK_STALE_MS, SessionCheckStatus, SessionDirectoryEntry, SessionHealthRecord, SessionLiveStatus,
@@ -78,15 +78,19 @@ pub fn reconcile_session_runtime_bindings(
     options: &SessionDirectoryOptions,
 ) -> Result<(), ControlDbError> {
     let now_ms = resolve_now_ms(options);
-    reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options)).map(|_| ())
+    reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options), None).map(|_| ())
 }
 
 fn reconcile_current_main_session_bindings(
     control_db_path: &JsString,
     now_ms: i64,
     is_runtime_process_alive: &RuntimeProcessProbe,
+    main_session_id: Option<&JsString>,
 ) -> Result<HashMap<JsString, CurrentMainSessionBinding>, ControlDbError> {
-    let mut listeners = list_runtime_mailbox_listeners(control_db_path)?;
+    let mut listeners = match main_session_id {
+        Some(id) => list_runtime_mailbox_listeners_for_main_session(control_db_path, id)?,
+        None => list_runtime_mailbox_listeners(control_db_path)?,
+    };
     listeners.retain(|listener| listener.agent_id.is_none());
     listeners.sort_by(|left, right| {
         let updated_at_order = locale_compare(&right.updated_at, &left.updated_at);
@@ -254,6 +258,31 @@ fn to_directory_entry(metadata: &SessionMetadata, health: &SessionHealthRecord, 
     }
 }
 
+/// `readSessionDirectoryEntry`: reconcile only the selected metadata row and its PID competitors.
+pub fn read_session_directory_entry(
+    control_db_path: &JsString,
+    metadata: &SessionMetadata,
+    options: &SessionDirectoryOptions,
+) -> Result<SessionDirectoryEntry, ControlDbError> {
+    let now_ms = resolve_now_ms(options);
+    let now_iso = format_iso_millis(now_ms);
+    let health = read_session_health(control_db_path, &metadata.id)?
+        .unwrap_or_else(|| empty_session_health(&metadata.id, &now_iso));
+    let mut health_map = HashMap::from([(metadata.id.clone(), health.clone())]);
+    let bindings =
+        reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options), Some(&metadata.id))?;
+    if let Some(binding) = bindings.get(&metadata.id) {
+        sync_bound_session_health(control_db_path, &metadata.id, binding, &mut health_map, &now_iso)?;
+    } else {
+        retire_unbound_session_health_if_needed(control_db_path, metadata, &mut health_map, &bindings, &now_iso)?;
+    }
+    Ok(to_directory_entry(
+        metadata,
+        health_map.get(&metadata.id).unwrap_or(&health),
+        now_ms,
+    ))
+}
+
 /// `listSessions`.
 pub fn list_sessions(
     control_db_path: &JsString,
@@ -268,7 +297,7 @@ pub fn list_sessions(
     };
     let metadata = newest_metadata_by_session_id(metadata_rows);
     let mut health_map = health_by_session_id(control_db_path)?;
-    let bindings = reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options))?;
+    let bindings = reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options), None)?;
     ensure_health_synced_from_listeners(control_db_path, &metadata, &mut health_map, &bindings, now_ms)?;
     Ok(metadata
         .iter()
