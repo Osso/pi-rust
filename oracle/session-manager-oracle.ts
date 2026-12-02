@@ -125,6 +125,17 @@ async function handle(api: OracleApi, request: any): Promise<unknown> {
 				contextMessageLines: context.messages.map((message: unknown) => JSON.stringify(message)),
 			};
 		}
+		case "seed_rpc_branch": {
+			const session = api.SessionManager.create(request.cwd, request.dir);
+			session.setMetadataControlDbPath(request.db);
+			const root = session.appendMessage({ role: "user", content: "First question", timestamp: 1 });
+			session.appendMessage({ role: "user", content: "Discarded sibling", timestamp: 2 });
+			session.branch(root);
+			for (const message of request.messages) session.appendMessage(message);
+			session.persistForRecovery();
+			session.setSessionGoalJson(JSON.stringify(request.goal));
+			return { path: session.getSessionFile(), sessionId: session.getSessionId(), leaf: session.getLeafId() };
+		}
 		case "goal_in_memory": {
 			const manager = api.SessionManager.create(request.cwd, request.sessionDir);
 			manager.setSessionGoalJson('{"goal":1}');
