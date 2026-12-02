@@ -3,7 +3,8 @@
 Port of frozen `packages/orchestrator/src/rpc-process.ts`. Native boundary decisions and proof scope: [Q3 proof](../porting/orchestrator-proof.md).
 
 ## What it must do
-- [x] Notify exit and complete disposal on child exit without waiting for inherited stdout/stderr EOF. Child frame padding uses ECMAScript String.trim.
+- [x] On child exit, stop accepting sends and let disposal complete. Do not reject unanswered requests or notify exit listeners until stdout and stderr have drained, including pipes held by descendants. Process errors finish once without waiting for a second close notification.
+- [x] Decode worker stdout as UTF-8 records separated by LF or clean EOF. Trim each record with ECMAScript `String.trim`. Dispatch a valid final response before rejecting missing responses; ignore blank records and malformed JSON. Include the drained stderr text in the close error.
 - [x] RpcProcessInstance/createRpcProcessInstance: native spawn method; sibling pi --mode rpc and cwd proved by copied embedding test with sandbox fake sibling.
 - [x] send; handleLine; handleUiResponse; pending requests: concurrent IDs, events/UI routing, duplicate ID orphan lifetime, exit/disposal errors, EOF-tail and Node UTF-8 decoding: rpc_process.
 - [x] setUiRequestHandler/onEvent/onExit and unsubscribes: frozen Set identity, repeated callback deduplication and unsubscribe counts: rpc_process; raw supervisor stream tests.

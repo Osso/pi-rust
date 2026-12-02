@@ -25,6 +25,7 @@ type Pending = oneshot::Sender<Result<Value, JsString>>;
 struct State {
     exited: bool,
     stderr: Vec<u8>,
+    stderr_eof: bool,
     next_id: u64,
     pending: IndexMap<JsString, Pending>,
     // Frozen Map replacement loses the old resolver: retain it, unsettled, until instance drop.
@@ -32,6 +33,16 @@ struct State {
     events: IndexMap<usize, Listener>,
     exits: IndexMap<usize, ExitListener>,
     ui: Option<Listener>,
+}
+impl State {
+    fn stderr_text(&self) -> JsString {
+        let end = if self.stderr_eof {
+            self.stderr.len()
+        } else {
+            crate::rpc_lines::complete_utf8_prefix_len(&self.stderr)
+        };
+        JsString::from(String::from_utf8_lossy(&self.stderr[..end]).as_ref())
+    }
 }
 struct Inner {
     pid: u32,
@@ -119,7 +130,7 @@ impl RpcProcessInstance {
             if state.exited {
                 return Err(js_format!(
                     "RPC process is not running. Stderr: {}",
-                    JsString::from(String::from_utf8_lossy(&state.stderr).as_ref())
+                    state.stderr_text()
                 ));
             }
             let id = if let Some(id) = command.get("id").filter(|v| !v.is_null()) {
@@ -243,8 +254,15 @@ fn attach_readers(
     let stderr_task = tokio::spawn(read_stderr(inner.clone(), stderr));
     tokio::spawn(async move {
         let status = child.wait().await;
-        // Node's exit event is independent of EOF on descendant-inherited pipes.
-        finish_exit(&inner, status);
+        inner.state.lock().unwrap().exited = true;
+        inner.exited.send_replace(true); // dispose waits for exit, not pipe closure.
+        let status = match status {
+            Ok(status) => status,
+            Err(error) => {
+                finish_close(&inner, Err(error));
+                return;
+            }
+        };
         let output_result = stdout_task.await;
         if let Err(error) = output_result.unwrap_or_else(|e| Err(JsString::from(e.to_string()))) {
             eprintln!("RPC stdout: {}", encode_node_utf8(&error));
@@ -252,6 +270,7 @@ fn attach_readers(
         if let Err(error) = stderr_task.await {
             eprintln!("RPC stderr reader: {error}");
         }
+        finish_close(&inner, Ok(status));
     });
 }
 
@@ -259,7 +278,10 @@ async fn read_stderr(inner: Arc<Inner>, mut stderr: tokio::process::ChildStderr)
     let mut bytes = [0; 8192];
     loop {
         match stderr.read(&mut bytes).await {
-            Ok(0) => return,
+            Ok(0) => {
+                inner.state.lock().unwrap().stderr_eof = true;
+                return;
+            }
             Ok(count) => inner.state.lock().unwrap().stderr.extend_from_slice(&bytes[..count]),
             Err(error) => {
                 eprintln!("RPC stderr: {error}");
@@ -269,25 +291,12 @@ async fn read_stderr(inner: Arc<Inner>, mut stderr: tokio::process::ChildStderr)
     }
 }
 
-async fn read_stdout(inner: &Inner, mut stdout: tokio::process::ChildStdout) -> Result<(), JsString> {
-    let mut decoder = pi_coding_agent::modes::rpc::JsonlLineDecoder::new();
-    let mut chunk = [0; 8192];
-    loop {
-        let count = stdout
-            .read(&mut chunk)
-            .await
-            .map_err(|error| pi_js_compat::node_fs::node_stream_error_record(&error, "read").message)?;
-        // Frozen orchestrator discards the unterminated tail (unlike the shared reader's end()).
-        if count == 0 {
-            return Ok(());
-        }
-        for line in decoder.push_bytes(&chunk[..count]) {
-            let line = pi_js_compat::string::js_trim(&line);
-            if !line.is_empty() {
-                dispatch_line(inner, &JsString::from(line));
-            }
-        }
+async fn read_stdout(inner: &Inner, stdout: tokio::process::ChildStdout) -> Result<(), JsString> {
+    let mut lines = crate::rpc_lines::RpcLines::new(stdout);
+    while let Some(line) = lines.next().await? {
+        dispatch_line(inner, &line);
     }
+    Ok(())
 }
 
 fn dispatch_line(inner: &Inner, line: &JsString) {
@@ -352,11 +361,10 @@ fn reject_pending(state: &mut State, error: &JsString) {
         let _ = sender.send(Err(error.into()));
     }
 }
-fn finish_exit(inner: &Inner, status: std::io::Result<std::process::ExitStatus>) {
+fn finish_close(inner: &Inner, status: std::io::Result<std::process::ExitStatus>) {
     use std::os::unix::process::ExitStatusExt;
     let error = {
         let mut state = inner.state.lock().unwrap();
-        state.exited = true;
         let error = match status {
             Ok(status) => js_format!(
                 "RPC process exited (code={} signal={}). Stderr: {}",
@@ -365,17 +373,12 @@ fn finish_exit(inner: &Inner, status: std::io::Result<std::process::ExitStatus>)
                     .signal()
                     .map(pi_coding_agent::utils::child_process::signal_name)
                     .unwrap_or("null".into()),
-                JsString::from(String::from_utf8_lossy(&state.stderr).as_ref())
+                state.stderr_text()
             ),
-            Err(e) => js_format!(
-                "RPC process error: {}. Stderr: {}",
-                e.to_string(),
-                JsString::from(String::from_utf8_lossy(&state.stderr).as_ref())
-            ),
+            Err(e) => js_format!("RPC process error: {}. Stderr: {}", e.to_string(), state.stderr_text()),
         };
         reject_pending(&mut state, &error);
         error
     };
     notify_exit(inner, &error);
-    inner.exited.send_replace(true);
 }

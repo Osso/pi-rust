@@ -255,78 +255,87 @@ console.log('ready');
 }
 
 #[tokio::test]
-async fn inherited_pipes_do_not_delay_pending_rejection_or_disposal() {
+async fn inherited_pipes_deliver_final_reply_before_close() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../oracle");
+    let worker = root.join("orchestrator-eof-worker.py");
     let directory = tempfile::tempdir().unwrap();
-    let fake = directory.path().join("fake.mjs");
-    std::fs::write(&fake, "import {spawn} from 'node:child_process'; spawn(process.execPath,['-e','setTimeout(()=>{},900)'],{stdio:['ignore',1,2]});process.exit(7);").unwrap();
-    let script = directory.path().join("pending.mjs");
-    let source = r#"
-import { RpcProcessInstance } from 'SOURCE/packages/orchestrator/src/rpc-process.ts';
-RpcProcessInstance.prototype.getSpawnCommand = () => ({ command: process.execPath, args: [FAKE] });
-const processInstance = new RpcProcessInstance({ cwd: CWD });
-const started = Date.now();
-let pendingError;
-try { await processInstance.send({type:'hang',id:'pending'}); }
-catch (error) { pendingError = error.message; }
-const rejectedBeforePipeEof = Date.now() - started < 500;
-const disposeStarted = Date.now();
-await processInstance.dispose();
-const disposedBeforePipeEof = Date.now() - disposeStarted < 200;
-let stoppedError;
-try { await processInstance.send({type:'hang',id:'after'}); }
-catch (error) { stoppedError = error.message; }
-console.log(JSON.stringify({pendingError,stoppedError,rejectedBeforePipeEof,disposedBeforePipeEof}));
-"#
-    .replace("SOURCE", frozen_source::worktree().to_str().expect("utf-8 source path"))
-    .replace("FAKE", &serde_json::to_string(&fake).unwrap())
-    .replace("CWD", &serde_json::to_string(directory.path()).unwrap());
-    std::fs::write(&script, source).unwrap();
-    let output = ts(&script).output().await.unwrap();
-    assert!(output.status.success());
-    let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(expected["rejectedBeforePipeEof"], json!(true));
-    assert_eq!(expected["disposedBeforePipeEof"], json!(true));
-    let mut command = tokio::process::Command::new("node");
-    command.arg(&fake);
-    let rpc = RpcProcessInstance::spawn_command(&mut command, &directory.path().to_str().unwrap().into()).unwrap();
-    let started = std::time::Instant::now();
-    let pending_error = rpc.send(json!({"type":"hang","id":"pending"})).await.unwrap_err();
-    let rejected_before_pipe_eof = started.elapsed() < Duration::from_millis(500);
-    let started = std::time::Instant::now();
-    rpc.dispose().await.unwrap();
-    let disposed_before_pipe_eof = started.elapsed() < Duration::from_millis(200);
-    let stopped_error = rpc.send(json!({"type":"hang","id":"after"})).await.unwrap_err();
+    let oracle = ts(&root.join("orchestrator-eof-process.mjs"))
+        .arg(frozen_source::worktree())
+        .arg(&worker)
+        .current_dir(directory.path())
+        .output();
+    let output = tokio::time::timeout(Duration::from_secs(15), oracle)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reference: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let closed = "RPC process exited (code=7 signal=null). Stderr: late diagnostic 中";
     assert_eq!(
-        json!({"pendingError":pending_error,"stoppedError":stopped_error,"rejectedBeforePipeEof":rejected_before_pipe_eof,"disposedBeforePipeEof":disposed_before_pipe_eof}),
-        expected
+        reference,
+        json!({"event":{"type":"draining"},"stopped":"RPC process is not running. Stderr: late diagnostic ",
+        "response":{"type":"response","id":"a","command":"get_state","success":true,"data":"中\u{2028}文"},
+        "exitsBeforeClose":0,"missing":closed,"exits":[closed]})
     );
+    tokio::time::timeout(Duration::from_secs(15), assert_native_drain(&worker, reference))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
-async fn child_exit_is_not_delayed_until_inherited_pipes_close() {
-    let d = dir("exit");
-    let fake = d.join("fake.mjs");
-    std::fs::write(&fake,"import {spawn} from 'node:child_process';spawn(process.execPath,['-e','setTimeout(()=>{},900)'],{stdio:['ignore',1,2]});process.exit(7);").unwrap();
-    let oracle = d.join("oracle.mjs");
-    let source = frozen_source::worktree().display().to_string();
-    std::fs::write(&oracle,format!("import {{RpcProcessInstance}} from '{source}/packages/orchestrator/src/rpc-process.ts';RpcProcessInstance.prototype.getSpawnCommand=()=>({{command:process.execPath,args:[{:?}]}});const p=new RpcProcessInstance({{cwd:{:?}}});const start=Date.now();p.onExit(()=>console.log(Date.now()-start));",fake.to_str().expect("utf-8 test path"),d.to_str().expect("utf-8 test path"))).unwrap();
-    let output = ts(&oracle).output().await.unwrap();
-    assert!(output.status.success());
-    let expected: u128 = String::from_utf8(output.stdout).unwrap().trim().parse().unwrap();
-    let mut command = tokio::process::Command::new("node");
-    command.arg(&fake);
-    let process =
-        RpcProcessInstance::spawn_command(&mut command, &JsString::from(d.to_str().expect("utf-8 test path"))).unwrap();
-    let (send, receive) = tokio::sync::oneshot::channel();
-    let send = std::sync::Mutex::new(Some(send));
-    let start = std::time::Instant::now();
-    process.on_exit(Arc::new(move |_| {
-        if let Some(s) = send.lock().unwrap().take() {
-            let _ = s.send(());
-        }
-    }));
-    receive.await.unwrap();
-    let actual = start.elapsed().as_millis();
-    println!("exit notification delay ms TS={expected} Rust={actual}");
-    assert!(actual < 400, "child exit delayed: TS={expected}ms Rust={actual}ms");
+async fn disposal_waits_for_exit_but_not_for_inherited_pipe_eof() {
+    let dir = tempfile::tempdir().unwrap();
+    let worker = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../oracle/orchestrator-eof-worker.py");
+    let mut command = tokio::process::Command::new("python3");
+    command.arg(worker).arg("--dispose");
+    let rpc = RpcProcessInstance::spawn_command(&mut command, &dir.path().to_str().unwrap().into()).unwrap();
+    let (events, mut event) = tokio::sync::mpsc::unbounded_channel();
+    rpc.on_event(Arc::new(move |v| events.send(v).unwrap()));
+    let (exits, mut exit) = tokio::sync::mpsc::unbounded_channel();
+    rpc.on_exit(Arc::new(move |e| exits.send(e.unwrap()).unwrap()));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        assert_eq!(event.recv().await.unwrap(), json!({"type":"ready"}));
+        rpc.dispose().await.unwrap();
+        assert!(exit.try_recv().is_err());
+        std::fs::write(dir.path().join("release-pipes"), "").unwrap();
+        assert_eq!(
+            exit.recv().await.unwrap(),
+            "RPC process exited (code=null signal=SIGTERM). Stderr: "
+        );
+    })
+    .await
+    .unwrap();
+}
+
+async fn assert_native_drain(worker: &std::path::Path, reference: Value) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = tokio::process::Command::new("python3");
+    command.arg(worker);
+    let rpc = RpcProcessInstance::spawn_command(&mut command, &dir.path().to_str().unwrap().into()).unwrap();
+    let (events, mut event) = tokio::sync::mpsc::unbounded_channel();
+    rpc.on_event(Arc::new(move |v| events.send(v).unwrap()));
+    let (exits, mut exit) = tokio::sync::mpsc::unbounded_channel();
+    rpc.on_exit(Arc::new(move |e| exits.send(e.unwrap()).unwrap()));
+    let send = |command| {
+        let rpc = rpc.clone();
+        tokio::spawn(async move { rpc.send(command).await })
+    };
+    let answer = send(json!({"type":"get_state","id":"a"}));
+    let missing = send(json!({"type":"get_messages","id":"b"}));
+    assert_eq!(event.recv().await.unwrap(), reference["event"]);
+    assert_eq!(
+        rpc.send(json!({"type":"get_state","id":"c"})).await.unwrap_err(),
+        *reference["stopped"].as_string().unwrap()
+    );
+    std::fs::write(dir.path().join("release-stdout"), "").unwrap();
+    assert_eq!(answer.await.unwrap().unwrap(), reference["response"]);
+    assert!(exit.try_recv().is_err());
+    assert!(!missing.is_finished());
+    std::fs::write(dir.path().join("release-stderr"), "").unwrap();
+    assert_eq!(
+        missing.await.unwrap().unwrap_err(),
+        *reference["missing"].as_string().unwrap()
+    );
+    assert_eq!(exit.recv().await.unwrap(), *reference["exits"][0].as_string().unwrap());
+    assert!(exit.try_recv().is_err());
 }

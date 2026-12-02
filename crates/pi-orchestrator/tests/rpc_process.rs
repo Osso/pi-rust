@@ -247,7 +247,7 @@ async fn child_jsonl_eof_and_utf8_decoding_match_frozen_node_streams() {
     let fake = root.join("oracle/orchestrator-rpc-fake.mjs");
     let mut expected = vec![];
     let mut actual = vec![];
-    for case in ["unterminated", "invalid_utf8", "stderr_utf8"] {
+    for case in ["unterminated", "malformed_final", "invalid_utf8", "stderr_utf8"] {
         let output = tokio::process::Command::new(source.join("node_modules/.bin/tsx"))
             .arg("--tsconfig")
             .arg(source.join("tsconfig.json"))
