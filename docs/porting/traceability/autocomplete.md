@@ -80,9 +80,11 @@ The 258073c32 delta fixed leading-whitespace slash completion, replacement of to
 
 `expand_home_path` and `resolve_scoped_fuzzy_query` return NativeNodeError through Result. Frozen getFileSuggestions and getFuzzyFileSuggestions catches consume those failures and return no suggestions. `differential_autocomplete::nss_home` forces getpwuid_r EIO in isolated source/native processes for `~/` and `@~/`; both return null without a panic. RED/GREEN logs: `/tmp/pi-rust-repin-lossless-interactive/autocomplete-home-{red,green}.log`.
 
-## Harness intermittent (acceptance 2026-10-26)
+## Child exit before stdout close (fixture repair 2026-12-02)
 
-`autocomplete_close_abort::abort_after_parent_exit_but_before_stdout_close_matches_frozen` failed once in the full workspace run because the frozen oracle side reported "fd parent did not exit before abort" (its own setup deadline under load), then passed 5/5 targeted reruns. Scheduling/timing gap category; native behavior was not the failing side.
+Holding the old `parent.pid` open and empty while the fd parent was alive reproduced the oracle's intermittent `fd parent did not exit before abort` error and the native reaping deadline. Node probed process group 0; on Linux the native check probed `/proc/stat` instead of the parent.
+
+The fixture now renames complete PID markers into place. Both readers require positive PIDs, confirm the fd parent has been reaped, and check that the descendant still holds stdout before release. `autocomplete_close_abort::abort_after_parent_exit_but_before_stdout_close_matches_frozen` compares no abort, default abort, and the `false` reason against the pinned TypeScript module. Production code and fixture time limits are unchanged.
 
 ## Re-pin e731bb033 delta (2026-11-26)
 
