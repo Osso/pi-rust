@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import type { ChildProcess } from "node:child_process";
+import { selectApprovedModule } from "./approved-delta.mjs";
 
 type Attachment = { mode: "observe" | "control"; buffering: boolean; events: Array<{ sequence: number; event: unknown }> };
 type Client = {
@@ -25,6 +26,7 @@ type Worker = {
 	answeredDirectQuestions: Map<string, { answers: Record<string, string>; question: Record<string, unknown> }>;
 	pendingDialogs: Map<string, Frame>;
 	stderr: string;
+	remoteToolGrantHash?: string;
 };
 type ServerState = {
 	workers: Map<string, Worker>;
@@ -72,6 +74,7 @@ type Request = {
 		requestNumber?: number;
 		rpcResponses?: string[];
 		rpcFailures?: Record<string, string>;
+		remoteToolGrantHash?: string;
 	};
 };
 type ServerCommandApi = {
@@ -165,6 +168,7 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 				(setup.pendingDialogs ?? []).map((dialog) => [String(dialog.id), dialog] as [string, Frame]),
 			),
 			stderr: "",
+			remoteToolGrantHash: setup.remoteToolGrantHash,
 		};
 		if (setup.directQuestion) {
 			worker.directQuestions.set(setup.directQuestionKey ?? "q1", {
@@ -260,7 +264,14 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 }
 
 async function main(): Promise<void> {
-	const api = (await import(pathToFileURL(readSourcePath()).href)) as ServerCommandApi;
+	const source = selectApprovedModule(
+		readSourcePath(),
+		"packages/coding-agent/src/cli/server-command.ts",
+		"77cc3aa7991052cf2c65bff8a839d1aff8e12991",
+	);
+	const api = (await import(pathToFileURL(source).href)) as ServerCommandApi;
+	const workerFixture = process.env.PI_SERVER_GRANT_FIXTURE_EXECUTABLE;
+	if (workerFixture) process.execPath = workerFixture;
 	const input = createInterface({ input: process.stdin });
 	input.on("line", (line) => {
 		const request = JSON.parse(line) as Request;

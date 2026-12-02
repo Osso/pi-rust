@@ -476,6 +476,7 @@ fn line_capture_worker(
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
         tool_session: false,
+        remote_tool_grant_hash: None,
         spawn_error: false,
     }));
     let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
@@ -624,6 +625,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
         tool_session: false,
+        remote_tool_grant_hash: None,
         spawn_error: false,
     }));
     let workers = Arc::new(Mutex::new(IndexMap::from([(
@@ -2469,6 +2471,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         answered_direct_questions: answered_direct_question_state(setup),
         stderr: JsString::default(),
         tool_session: false,
+        remote_tool_grant_hash: None,
         spawn_error: false,
     }
 }

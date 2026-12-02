@@ -7,7 +7,7 @@ Byte-identical rows keep their status and proof. Modified/renamed/added rows are
 
 Level is the old import-graph depth where available, not recomputed for changed modules.
 
-Post-pin, outside the common totals: `77cc3aa79` covers the [standalone grant store](deltas/remote-grant-storage.json) with reciprocal file proof and [local list/revoke](deltas/remote-grant-admin.json) with bidirectional command wire proof. Issuance, delivery, execution and refusal changes are not part of the admin port.
+Post-pin, outside the common totals: `77cc3aa79` covers the [standalone grant store](deltas/remote-grant-storage.json) with reciprocal file proof, [local list/revoke](deltas/remote-grant-admin.json) with bidirectional command wire proof, and [worker admission and cached RPC authorization](deltas/remote-grant-worker-checks.json) with exact reply and inert worker proof. Grant issuance commands, delivery, sender integration, and child lifecycle are separate.
 
 ## agent-core (30 files, 8836 lines)
 

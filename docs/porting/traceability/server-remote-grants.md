@@ -18,4 +18,4 @@ Source: `packages/coding-agent/src/cli/server-remote-grants.ts` at the exact [`7
 - Scratch names are not part of the final format. The native writer uses a fresh private sibling and removes it on write or rename failure. The pinned writer uses a PID suffix and can leave a scratch file on failure. Both replace the final file in one rename.
 - The typed store does not reproduce wrong-typed JavaScript inputs, inherited object members, non-digest hash lookup arguments, Windows permission behavior, or incidental OS/Node error text for filesystem faults.
 
-The storage oracle does not import the grant command, server, hub, or child runtime. Local list and revoke call this store through the separate [admin slice](server-remote-grant-commands.md). The refusal path is unchanged.
+The storage oracle does not import the grant command, server, hub, or child runtime. [Local list/revoke](server-remote-grant-commands.md) and [receiver authorization](server-command.md#approved-77cc3aa79--remote-grant-receiver) call this store without changing its formats.

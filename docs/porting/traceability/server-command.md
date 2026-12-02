@@ -56,6 +56,14 @@ The added optional `ServerSessionSummary.model` field is represented in the exis
 
 The optional `turn` field uses the same ordered summary object for lists, start and attach replies. `respond_stopped_session` also drops `turn` with `runtimeInstanceId` when an empty session leaves the directory and the response must use its last summary. Both live mixed-process tests in `server_remote/turn_activity.rs` compare summaries and verify the empty worker's metadata row is gone, its stop reply omits both fields, and its record is absent from the list. Remote grants and socket behavior are outside this delta. [Proof](../deltas/turn-activity.json).
 
-## Approved `77cc3aa79` — local grant administration only
+## Approved `77cc3aa79` — remote grant receiver
 
-`handle_command` dispatches local list/revoke before host routing. [Command trace and wire proof](server-remote-grant-commands.md) cover both incoming link denials. The remote execution refusal branch is unchanged.
+Local list/revoke dispatch and link denials are covered by the [admin trace](server-remote-grant-commands.md).
+
+| Upstream receiver behavior | Rust mapping and proof |
+| --- | --- |
+| Hub-link `start_session` with `toolSession: true` or a `parent` requires a grant when remote execution is disabled. | `read_start_grant_hash` checks the nonempty bearer token in the issued store before start validation. Both runtimes admit valid tool and child starts with inert workers. Absent, unissued, empty, and wrong-type grants return the exact `remote_execution_refused` reply. Local, ordinary, and policy-allowed starts do not require a grant. |
+| Revoking an issued record refuses new starts and new writes to the tool worker it admitted. | `Worker.remote_tool_grant_hash` records only the digest; `authorize_attached_rpc` checks that it still exists after the attachment, runtime ID, identity, and observer checks. Exact-pair revocation leaves grants with only one matching field intact. |
+| Read-only RPCs and work already dispatched are not revoked. | The existing read allowlist is shared with observer policy. The fixture holds an inert RPC after worker receipt, revokes its grant, checks the next write is refused, then releases the first RPC and compares its reply and a later read. Non-tool workers, local RPCs, and non-RPC commands keep their existing paths. |
+
+The pinned frame carries a bearer token, not a verified source host or session. The pair in the [issued record](server-remote-grants.md) scopes revocation; `parent` describes child linkage and does not authenticate its author. The receiver does not infer an identity or add wire fields. Token validity here is existence of the issued digest record, as in the pinned source, not a second parse of its metadata. [Delta proof](../deltas/remote-grant-worker-checks.json).
