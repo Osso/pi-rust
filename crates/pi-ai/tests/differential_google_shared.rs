@@ -18,8 +18,11 @@ fn assistant(content: JsValue, api: &str, id: &str) -> JsValue {
     value
 }
 
-fn compare_messages(model: JsValue, context: JsValue) {
-    let mut source = oracle::TsOracle::spawn("google-shared-oracle.ts", "packages/ai/src/api/google-shared.ts");
+fn spawn_oracle() -> oracle::TsOracle {
+    oracle::TsOracle::spawn("google-shared-oracle.ts", "packages/ai/src/api/google-shared.ts")
+}
+
+fn compare_messages(source: &mut oracle::TsOracle, model: JsValue, context: JsValue) {
     let expected = source.request(&js_json!({"operation":"messages","model":model,"context":context,"now":1234}));
     assert_eq!(expected["ok"], js_json!(true));
     let model = pi_js_compat::js_json::from_value(&model).unwrap();
@@ -30,13 +33,14 @@ fn compare_messages(model: JsValue, context: JsValue) {
 
 #[test]
 fn shared_google_content_and_tool_payload_order_match_frozen() {
+    let mut source = spawn_oracle();
     compare_messages(
+        &mut source,
         model("google-generative-ai", "gemini-3.1-pro"),
         js_json!({"messages":[
             {"role":"user","content":[{"type":"text","text":"look"},{"type":"image","data":"AAAA","mimeType":"image/png"}],"timestamp":1234}
         ]}),
     );
-    let mut source = oracle::TsOracle::spawn("google-shared-oracle.ts", "packages/ai/src/api/google-shared.ts");
     let tools = js_json!([{"name":"read","description":"Read","parameters":{"$schema":"removed","type":"object","properties":{"id":{"$id":"removed","type":"string"}},"oneOf":[{"$schema":"kept","type":"object"}]}}]);
     let native: Vec<pi_ai::types::Tool> = pi_js_compat::js_json::from_value(&tools).unwrap();
     for legacy in [false, true] {
@@ -64,7 +68,7 @@ fn google_const_schemas_match_frozen_conversion() {
         "required":["origin"]
     });
     let tools = js_json!([{"name":"read","description":"Read","parameters":parameters.clone()}]);
-    let mut source = oracle::TsOracle::spawn("google-shared-oracle.ts", "packages/ai/src/api/google-shared.ts");
+    let mut source = spawn_oracle();
     let expected = source.request(&js_json!({"operation":"tools","tools":tools,"legacy":false}));
     assert_eq!(expected["ok"], js_json!(true));
     let native: Vec<pi_ai::types::Tool> = pi_js_compat::js_json::from_value(&tools).unwrap();
@@ -85,7 +89,7 @@ fn signed_empty_google_replay_blocks_match_frozen() {
         api,
         id,
     );
-    compare_messages(model(api, id), js_json!({"messages":[message]}));
+    compare_messages(&mut spawn_oracle(), model(api, id), js_json!({"messages":[message]}));
 }
 
 #[test]
@@ -110,11 +114,16 @@ fn google_tool_id_replacement_counts_utf16_units() {
         .iter()
         .map(|call_id| js_json!({"role":"toolResult","toolCallId":call_id,"toolName":"read","content":[{"type":"text","text":"done"}],"isError":false,"timestamp":1234}))
         .collect::<Vec<_>>();
-    compare_messages(model(api, id), js_json!({"messages":[calls,results[0],results[1]]}));
+    compare_messages(
+        &mut spawn_oracle(),
+        model(api, id),
+        js_json!({"messages":[calls,results[0],results[1]]}),
+    );
 }
 
 #[test]
 fn gemini_three_tool_calls_and_results_keep_ids_like_frozen() {
+    let mut source = spawn_oracle();
     for (api, provider, id) in [
         ("google-generative-ai", "google", "gemini-3.1-pro"),
         ("google-generative-ai", "google", "gemini-3.6-flash"),
@@ -135,16 +144,22 @@ fn gemini_three_tool_calls_and_results_keep_ids_like_frozen() {
             js_json!({"role":"toolResult","toolCallId":"call_1","toolName":"bash","content":[{"type":"text","text":"hi"}],"isError":false,"timestamp":1234}),
             js_json!({"role":"toolResult","toolCallId":"call_2","toolName":"bash","content":[{"type":"text","text":"files"}],"isError":false,"timestamp":1234}),
         ];
-        compare_messages(model_value, js_json!({"messages":[calls,results[0],results[1]]}));
+        compare_messages(
+            &mut source,
+            model_value,
+            js_json!({"messages":[calls,results[0],results[1]]}),
+        );
     }
 }
 
 #[test]
 fn google_multimodal_function_results_and_merging_match_frozen() {
+    let mut source = spawn_oracle();
     for id in ["gemini-2.5-flash", "gemini-live-3.1-pro", "gpt-oss-120b"] {
         let content = js_json!([{"type":"image","data":"AAAA","mimeType":"image/png"}]);
         let result = js_json!({"role":"toolResult","toolCallId":"call","toolName":"read","content":content,"isError":true,"timestamp":1234});
         compare_messages(
+            &mut source,
             model("google-vertex", id),
             js_json!({"messages":[result.clone(),result]}),
         );
@@ -153,7 +168,9 @@ fn google_multimodal_function_results_and_merging_match_frozen() {
 
 #[test]
 fn google_tool_result_text_presence_uses_frozen_trim_semantics() {
+    let mut source = spawn_oracle();
     compare_messages(
+        &mut source,
         model("google-generative-ai", "gemini-2.5-flash"),
         js_json!({"messages":[{
             "role":"toolResult","toolCallId":"call_bom","toolName":"read",
@@ -161,6 +178,7 @@ fn google_tool_result_text_presence_uses_frozen_trim_semantics() {
         }]}),
     );
     compare_messages(
+        &mut source,
         model("google-vertex", "gemini-3.1-pro"),
         js_json!({"messages":[{
             "role":"toolResult","toolCallId":"call_image","toolName":"read",
@@ -171,6 +189,7 @@ fn google_tool_result_text_presence_uses_frozen_trim_semantics() {
         }]}),
     );
     compare_messages(
+        &mut source,
         model("google-generative-ai", "gemini-2.5-flash"),
         js_json!({"messages":[{
             "role":"toolResult","toolCallId":"call_text","toolName":"read",
@@ -182,7 +201,7 @@ fn google_tool_result_text_presence_uses_frozen_trim_semantics() {
 #[test]
 fn all_google_shared_helper_exports_match_frozen() {
     use pi_ai::api::google_shared::*;
-    let mut source = oracle::TsOracle::spawn("google-shared-oracle.ts", "packages/ai/src/api/google-shared.ts");
+    let mut source = spawn_oracle();
     let reasons = [
         "STOP",
         "MAX_TOKENS",

@@ -37,6 +37,20 @@ The source accepts `[A-Za-z0-9+/_-]+={0,2}` with total length divisible by four,
 
 VERIFIED: RED on the first `-_8A` request for all three model cases (Studio Gemini 3, Vertex Gemini 3, non-thinking Studio); GREEN for all 78 request scenarios. `cargo test -p pi-ai --test suite_core_1 differential_google_` passed 36 tests with 2 isolated child entries ignored; `cargo test -p pi-ai --test suite_core_2 google_` passed 41 tests. No live provider requests.
 
+## Oracle process reuse (2026-12-02)
+
+VERIFIED: each of the eight existing `differential_google_shared::` tests owns one oracle. A Node preload recorded distinct launcher and runner PIDs and copied runner stdin bytes in separate diagnostic runs. Both runs passed 8/8. Launchers fell from 15 to 8, and `google-shared-oracle.ts` runners fell from 15 to 8. The candidate runners processed 18, 3, 1, 3, 1, 3, 3 and 1 requests in libtest order. Both input streams were byte-identical: 33 JSONL requests (18 helpers, 12 messages, 3 tools), 13,391 bytes, SHA-256 `e2c7de0b6aac4222bfb016d423755b62f9c9aa155a4525a393246703931bfd1f`. The assertions and the per-request clock (`1234`, restored in `finally`) did not change.
+
+VERIFIED: the following wall times include sandbox startup through test-process exit, without the preload or compilation. Both arms ran `suite_core_1 differential_google_shared:: --test-threads=1` under `scripts/test-sandbox.py` with the same mounts, warm private cache and Node v26.13.0. The baseline reused `suite_core_1-58dd10daef062403` (SHA-256 `7960ed877ea1f8ff3bcfd725d5d7d2ece4a6949976278024846d4a485a67820d`); its test and oracle sources matched `d28f0cc28`. A read-only bind supplied the worktree at the baseline's compiled manifest path. Only the candidate suite binary was compiled, using the baseline fingerprint's 21 direct dependency artifacts. Both used frozen pin `73438708a`.
+
+| Pair | Run order | Baseline (s) | Batched (s) | Wall time saved |
+|---|---|---:|---:|---:|
+| 1 | Baseline first | 2.869162754 | 1.717937693 | 40.1% |
+| 2 | Batched first | 2.970293320 | 1.717511395 | 42.2% |
+| 3 | Baseline first | 2.668634168 | 1.516784920 | 43.2% |
+
+VERIFIED: all six timed runs passed 8/8. Batching saved at least 1.15 s in each pair for this serial module run; these measurements do not establish a workspace speedup.
+
 ## Explicit gaps
 
 - Pathological wrong-typed JSON, numeric extremes, OS/runtime fault shapes, unmatched units beyond existing opaque/schema carriers and JS reference aliasing use the project user-observable boundary. The shared [transform timestamp gap](transform-messages.md) is unchanged; no additional carrier/API is added.
