@@ -705,7 +705,10 @@ impl Markdown {
                 JsString::default()
             };
             let marker = bullet + task_marker;
-            let first_prefix = JsString::from(indent.clone()) + self.theme.list_bullet(&marker);
+            let mut first_prefix = JsString::from(indent.clone()) + self.theme.list_bullet(&marker);
+            if let Some(context) = style_context {
+                first_prefix.push_str(&context.style_prefix);
+            }
             let continuation_prefix =
                 JsString::from(indent.clone()) + JsString::from(" ".repeat(visible_width(&marker)));
             let item_width = width.saturating_sub(visible_width(&first_prefix)).max(1);
