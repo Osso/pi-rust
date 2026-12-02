@@ -62,10 +62,10 @@ async function expectImportFailure(directory, extension) {
 test("RPC oracle exits after child import failure while caller keeps stdin open", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "rpc-oracle-eof-"));
 	try {
-		await expectImportFailure(directory, join(
-			lock.worktree,
-			"packages/coding-agent/examples/extensions/__missing_rpc_fixture__.ts",
-		));
+		await expectImportFailure(
+			directory,
+			join(lock.worktree, "packages/coding-agent/examples/extensions/__missing_rpc_fixture__.ts"),
+		);
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}
@@ -78,14 +78,28 @@ test("RPC oracle does not initialize the SDK after the extension import fails", 
 	const marker = join(directory, "sdk-initialized");
 	try {
 		await mkdir(dirname(loader), { recursive: true });
-		await writeFile(loader, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "initialized");\n`);
-		for (const name of ["event-bus", "sdk", "session-manager", "model-registry", "auth-storage", "settings-manager", "agent-session-runtime"]) {
+		await writeFile(
+			loader,
+			`import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "initialized");\n`,
+		);
+		for (const name of [
+			"event-bus",
+			"sdk",
+			"session-manager",
+			"model-registry",
+			"auth-storage",
+			"settings-manager",
+			"agent-session-runtime",
+		]) {
 			await writeFile(join(packageDir, `src/core/${name}.ts`), "export {};");
 		}
 		const rpc = join(packageDir, "src/modes/rpc/rpc-mode.ts");
 		await mkdir(dirname(rpc), { recursive: true });
 		await writeFile(rpc, "export {};");
-		await expectImportFailure(directory, join(packageDir, "examples/extensions/__missing_rpc_fixture__.ts"));
+		await expectImportFailure(
+			directory,
+			join(packageDir, "examples/extensions/__missing_rpc_fixture__.ts"),
+		);
 		await assert.rejects(readFile(marker), { code: "ENOENT" });
 	} finally {
 		await rm(directory, { recursive: true, force: true });
