@@ -2,8 +2,8 @@
 #include <fcntl.h>
 #include <stdarg.h>
 
-/* Fail only the fixture artifact's read open, after bash opened it for writing.
- * The same syscall failure distinguishes Promise setup from a later abort event. */
+/* Inject ENOENT for the pre-aborted setup probe. The late-detach probe
+ * instead removes the actual artifact after reading it successfully. */
 static int fail_artifact_read(const char *path, int flags) {
     const char *target = getenv("PI_BASH_FAIL_OPEN_PATH");
     if (target && strcmp(path, target) == 0 && (flags & O_ACCMODE) == O_RDONLY) {

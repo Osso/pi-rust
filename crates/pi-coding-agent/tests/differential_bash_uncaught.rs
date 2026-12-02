@@ -1,14 +1,18 @@
 #![cfg(target_os = "linux")]
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::tools::bash::{
-    BashDetachOptions, BashExecOptions, BashOperations, DetachedJobArtifacts, create_local_bash_operations,
+    BashDataCallback, BashDetachOptions, BashExecOptions, BashOperations, DetachedJobArtifacts,
+    create_local_bash_operations,
 };
-use pi_coding_agent::utils::uncaught;
+use pi_coding_agent::utils::{shell::kill_tracked_detached_children, uncaught};
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use std::{path::Path, process::Command, sync::Arc};
 const MARKER: &str = "__PI_BASH_READ_FAILURE__";
+const DURABLE_MARKER: &str = "__PI_BASH_DURABLE_READY__";
+// Match the oracle observation deadline: this bounds the child if the probe exits early.
+const DETACH_CHILD_LIMIT_SECONDS: u32 = 3;
 
 // Frozen bash.ts stream listeners and durable interval have no error catcher.
 // Real OS read failures must reach the process hook with the native error intact.
@@ -55,23 +59,34 @@ fn local_pipe_and_durable_poll_failures_remain_uncaught_native_errors() {
                     "frozen must observe the native uncaught boundary: {response:?}"
                 );
             }
-            response["output"][0].clone()
+            let record = &response["output"][0];
+            if *mode == "detachpoll" {
+                let path = root.path().join("uncaught-detachpoll/output.log");
+                let error = &record["uncaught"];
+                assert_eq!(error["code"], json!("ENOENT"));
+                assert_eq!(error["errno"], json!(-2));
+                assert_eq!(error["syscall"], json!("open"));
+                assert_eq!(error["path"], json!(path.to_str().unwrap()));
+            }
+            record.clone()
         })
         .collect();
     let mut failures = Vec::new();
     for (index, mode) in cases.iter().enumerate() {
-        let output = Command::new(std::env::current_exe().unwrap())
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
             .args(["--ignored", "--exact", "bash_uncaught_child", "--nocapture"])
             .env("LD_PRELOAD", &library)
             .env("PI_GREP_READ_FAILURE_MARKER", MARKER)
             .env("PI_BASH_UNCAUGHT_MODE", mode)
-            .env("PI_BASH_UNCAUGHT_CWD", root.path())
-            .env(
+            .env("PI_BASH_UNCAUGHT_CWD", root.path());
+        if *mode == "prepoll" {
+            child.env(
                 "PI_BASH_FAIL_OPEN_PATH",
-                root.path().join(format!("uncaught-{mode}/output.log")),
-            )
-            .output()
-            .unwrap();
+                root.path().join("uncaught-prepoll/output.log"),
+            );
+        }
+        let output = child.output().unwrap();
         let stdout = String::from_utf8(output.stdout).unwrap();
         let record = stdout
             .lines()
@@ -89,8 +104,13 @@ fn local_pipe_and_durable_poll_failures_remain_uncaught_native_errors() {
 #[test]
 #[ignore = "isolated real process-hook read failure"]
 fn bash_uncaught_child() {
+    let mode = std::env::var("PI_BASH_UNCAUGHT_MODE").unwrap();
+    let is_detach_poll = mode == "detachpoll";
     uncaught::install_uncaught_handler();
-    uncaught::set_process_crash_handler(Some(Arc::new(|payload| {
+    uncaught::set_process_crash_handler(Some(Arc::new(move |payload| {
+        if is_detach_poll {
+            kill_tracked_detached_children();
+        }
         let native = payload
             .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
             .cloned()
@@ -110,26 +130,26 @@ fn bash_uncaught_child() {
         println!("BASH_UNCAUGHT:{}", js_json::stringify_lossless(&record));
         std::process::exit(19);
     })));
-    let mode = std::env::var("PI_BASH_UNCAUGHT_MODE").unwrap();
     let cwd = std::env::var("PI_BASH_UNCAUGHT_CWD").unwrap();
     let directory = Path::new(&cwd).join(format!("uncaught-{mode}"));
+    let output_path = directory.join("output.log");
     let durable = matches!(mode.as_str(), "poll" | "prepoll" | "detachpoll");
     let artifacts = if durable {
         std::fs::create_dir(&directory).unwrap();
         Some(DetachedJobArtifacts {
             directory: directory.to_str().unwrap().into(),
-            output_path: directory.join("output.log").to_str().unwrap().into(),
+            output_path: output_path.to_str().unwrap().into(),
         })
     } else {
         None
     };
-    let command: JsString = if mode == "poll" {
-        format!("rm '{}/output.log'; sleep 1.3", directory.display()).into()
-    } else if durable {
-        "sleep 1.3".into()
-    } else {
-        format!("printf {MARKER} {}", if mode == "stderr" { ">&2" } else { "" }).into()
-    };
+    let command: JsString = match mode.as_str() {
+        "detachpoll" => format!("printf '%s' '{DURABLE_MARKER}'; exec sleep {DETACH_CHILD_LIMIT_SECONDS}"),
+        "poll" => format!("rm '{}'; sleep 1.3", output_path.display()),
+        "prepoll" => "sleep 1.3".to_owned(),
+        _ => format!("printf {MARKER} {}", if mode == "stderr" { ">&2" } else { "" }),
+    }
+    .into();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -137,18 +157,24 @@ fn bash_uncaught_child() {
     let controller = AbortController::new();
     if mode == "prepoll" {
         controller.abort(None);
-    } else if mode == "detachpoll" {
-        let controller = controller.clone();
-        runtime.spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            controller.abort(None);
-        });
     }
+    let on_data: BashDataCallback = if is_detach_poll {
+        let controller = controller.clone();
+        Arc::new(move |bytes| {
+            if bytes == DURABLE_MARKER.as_bytes() {
+                std::fs::remove_file(&output_path).expect("remove output after the durable marker");
+                controller.abort(None);
+            }
+            Ok(())
+        })
+    } else {
+        Arc::new(|_| Ok(()))
+    };
     let result = runtime.block_on(create_local_bash_operations(None).exec(
         &command,
         &cwd.into(),
         BashExecOptions {
-            on_data: Arc::new(|_| Ok(())),
+            on_data,
             signal: None,
             timeout: None,
             env: None,
@@ -160,6 +186,9 @@ fn bash_uncaught_child() {
             }),
         },
     ));
+    if is_detach_poll {
+        kill_tracked_detached_children();
+    }
     let record = match result {
         Ok(value) => json!({"ok":true,"value":{"exitCode":value.exit_code}}),
         Err(error) => json!({"ok":false,"error":error.message}),
