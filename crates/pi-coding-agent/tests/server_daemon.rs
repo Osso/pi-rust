@@ -1312,6 +1312,22 @@ async fn daemon_lists_and_pushes_active_agents_then_omits_terminal_agents() {
     fixture.stop(&mut server).await;
 }
 
+// Hold the real RPC worker in model loading without substituting its executable or replies.
+async fn wait_for_model_reader(path: &Path) -> std::fs::File {
+    use rustix::fs::{Mode, OFlags, open};
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match open(path, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()) {
+                Ok(fd) => return std::fs::File::from(fd),
+                Err(rustix::io::Errno::NXIO) => tokio::time::sleep(Duration::from_millis(20)).await,
+                Err(error) => panic!("open model loading gate: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("restored RPC worker reads models.json")
+}
+
 #[tokio::test]
 async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session() {
     use serde_json::json;
@@ -1345,7 +1361,23 @@ async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session(
     assert!(!marker.exists());
     drop(client);
     fixture.stop(&mut server).await;
+    let models = fixture.path("agent/models.json");
+    let saved_models = fixture.path("agent/models.saved.json");
+    std::fs::rename(&models, &saved_models).unwrap();
+    rustix::fs::mkfifoat(
+        rustix::fs::CWD,
+        &models,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+    )
+    .unwrap();
     let (mut server, mut client) = fixture.start().await;
+    let mut gate = wait_for_model_reader(&models).await;
+    // The worker has opened the FIFO but cannot finish loading or answer get_state until EOF.
+    // Replace the path for any subsequent model loads; the open FIFO remains blocked.
+    std::fs::rename(&saved_models, &models).unwrap();
+    let loading = daemon_data(daemon_request(&mut client, json!({"id":"loading","type":"list_sessions"})).await);
+    std::io::Write::write_all(&mut gate, &std::fs::read(&models).unwrap()).unwrap();
+    drop(gate);
     let (request, context) = provider.request().await;
     assert!(context.to_string().contains("Run the job."));
     assert!(
@@ -1386,6 +1418,15 @@ async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session(
     assert_ne!(restored["runtimeInstanceId"], session["runtimeInstanceId"]);
     drop(client);
     fixture.stop(&mut server).await;
+    let loading = loading["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["sessionId"] == session["sessionId"])
+        .expect("interrupted session is listed while loading");
+    assert_eq!(loading["owner"], "server", "before get_state: {loading}");
+    assert_eq!(loading["attachment"], "rpc", "before get_state: {loading}");
+    assert_eq!(loading["runtimeInstanceId"], restored["runtimeInstanceId"]);
 }
 
 #[tokio::test]
@@ -1460,6 +1501,68 @@ async fn daemon_reopens_owned_sessions_and_does_not_restore_explicitly_stopped_s
         "pi server: ignoring {}: not a list of {{ sessionId, cwd }}",
         owned_path.display()
     )));
+}
+
+#[tokio::test]
+async fn daemon_restore_rejects_a_worker_reporting_a_different_session_id() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.seed_ended_session("requested-session");
+    let (mut server, mut client) = fixture.start().await;
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({
+                "id":"start", "type":"start_session", "cwd":fixture.path("work"),
+                "resumeSessionId":"requested-session"
+            }),
+        )
+        .await,
+    );
+    drop(client);
+    fixture.stop(&mut server).await;
+
+    let transcript = std::fs::read_to_string(&path).unwrap();
+    let changed = transcript.replacen("\"id\":\"requested-session\"", "\"id\":\"reported-session\"", 1);
+    assert_ne!(changed, transcript);
+    std::fs::write(&path, changed).unwrap();
+
+    let (mut server, mut client) = fixture.start().await;
+    let owned_path = fixture.path("agent/server-sessions.json");
+    let log_path = fixture.path("daemon.log");
+    let expected_warning = concat!(
+        "pi server: not reopening session requested-session: ",
+        "Resumed worker opened reported-session, expected requested-session"
+    );
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let log = std::fs::read_to_string(&log_path).unwrap();
+            if log.contains(expected_warning) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|error| {
+        panic!(
+            "missing mismatch warning: {error}; daemon: {}",
+            std::fs::read_to_string(&log_path).unwrap()
+        )
+    });
+    let listed = daemon_data(daemon_request(&mut client, json!({"id":"list", "type":"list_sessions"})).await);
+    let remembered: serde_json::Value = serde_json::from_slice(&std::fs::read(&owned_path).unwrap()).unwrap();
+    drop(client);
+    fixture.stop(&mut server).await;
+    assert_eq!(remembered, json!([]));
+    assert!(
+        listed["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["owner"] != "server"),
+        "{listed}"
+    );
 }
 
 #[test]
