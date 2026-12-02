@@ -49,6 +49,19 @@ fn rpc(process: &mut ModeHarness, command: Value) -> Value {
     serde_json::from_str(&process.wait_for_id(id)).unwrap()
 }
 
+fn call_end_turn(process: &mut ModeHarness) -> Value {
+    process
+        .send(&json!({"id":"finish","type":"call_tool","toolName":"end_turn","params":{"reason":"Done"}}).to_string());
+    let select = process.wait_for(|line| line.contains("\"method\":\"select\""));
+    let dialog: Value = serde_json::from_str(&select).unwrap();
+    assert!(
+        dialog["title"].as_str().unwrap().starts_with("Approve end_turn?"),
+        "{dialog}"
+    );
+    process.send(&json!({"type":"extension_ui_response","id":dialog["id"],"value":"Allow once"}).to_string());
+    serde_json::from_str(&process.wait_for_id("finish")).unwrap()
+}
+
 fn check_resumed_branch(late_user: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -93,10 +106,7 @@ fn check_resumed_branch(late_user: bool) {
         status["data"]["result"]["content"][0]["text"],
         "Goal paused: Paused by user."
     );
-    let end = rpc(
-        &mut process,
-        json!({"id":"finish","type":"call_tool","toolName":"end_turn","params":{"reason":"Done"}}),
-    );
+    let end = call_end_turn(&mut process);
     if late_user {
         assert_eq!(end["success"], false, "{end}");
         assert_eq!(
