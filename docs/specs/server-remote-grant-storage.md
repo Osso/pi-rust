@@ -1,6 +1,6 @@
 # Remote grant storage
 
-The standalone grant store in `crates/pi-coding-agent-storage/src/core/server_remote_grants.rs` reads and writes the final TypeScript format at `77cc3aa79`. The caller supplies Pi's agent directory. Storage does not authorize or dispatch a request.
+The server, remote tool sender, and child factories share `crates/pi-coding-agent-storage/src/core/server_remote_grants.rs`. The CLI module re-exports this store. Each caller supplies Pi’s agent directory; the store reads and writes the `ca9ba92c4` format and does not authorize or dispatch requests.
 
 ## What it must do
 
@@ -18,12 +18,13 @@ The standalone grant store in `crates/pi-coding-agent-storage/src/core/server_re
 
 ## How it works
 
-- [Source lock and storage proof](../porting/deltas/remote-grant-storage.json)
+- [Current common-pin proof](../porting/repin-ca9ba92c4-proof.md)
+- [Historical format proof at `77cc3aa79`](../porting/deltas/remote-grant-storage.json)
 - [Export and branch traceability](../porting/traceability/server-remote-grants.md)
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-storage/src/core/server_remote_grants.rs` — local storage, lookup, listing, and revocation.
+- `crates/pi-coding-agent-storage/src/core/server_remote_grants.rs` — shared file storage, lookup, listing, and revocation.
 
 ## Tests asserting this spec
 
@@ -35,4 +36,4 @@ None for the final on-disk formats. The [traceability record](../porting/traceab
 
 ## Out of scope
 
-The [server](server.md) and [agents-core](agents-core-runtime.md) specs cover authorization, grant commands, delivery, and child lifecycle. The storage tests do not exercise those integrations.
+The [server](server.md) and [agents-core](agents-core-runtime.md) specs cover authorization, grant commands, delivery, and child lifecycle. The live mixed-runtime round trips in the server spec exercise those integrations.

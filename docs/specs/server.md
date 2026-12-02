@@ -70,6 +70,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [Server command trace](../porting/traceability/server-command.md)
 - [Server question-handler trace](../porting/traceability/server-question-handlers.md)
 - [Server session-admin trace](../porting/traceability/server-session-admin.md)
+- [Shared held and issued grant formats](server-remote-grant-storage.md)
 - [Local grant command trace](../porting/traceability/server-remote-grant-commands.md)
 - [Remote tool sender trace](../porting/traceability/remote-host.md)
 - [Remote child grant lifecycle and inheritance](agents-core-runtime.md#remote-child-grants-77cc3aa79)
@@ -91,6 +92,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/src/cli/server_question_handlers.rs`: answer validation and delivery.
 - `crates/pi-coding-agent/src/cli/server_session_admin.rs`: session rename and archive commands.
 - `crates/pi-coding-agent/src/cli/server_remote_grant_commands.rs`: local grant administration, issuance, acknowledgment, and managed-session storage.
+- `crates/pi-coding-agent-storage/src/core/server_remote_grants.rs`: shared held and issued grant store; `crates/pi-coding-agent/src/cli/server_remote_grants.rs` re-exports it.
 - `crates/pi-coding-agent/src/cli/server_hub_requests.rs`: hub request correlation and spoke link origin checks.
 - `crates/pi-coding-agent-tools/src/core/remote_host.rs`: remote tool starts and cached attachments.
 
@@ -109,7 +111,8 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/tests/server_remote/grant_admin.rs` — bidirectional live TS/Rust list, revoke, and link denial wire; native redaction.
 - `crates/pi-coding-agent/tests/bin/grant_delivery.rs` — mixed TS/Rust issuance, delivery replies, rollback, and wrong-issuer denial; uses inert workers.
 - `crates/pi-coding-agent/tests/bin/server_worker_grants.rs` — protected starts and revocation checks on cached workers; uses inert workers.
-- `crates/pi-coding-agent/tests/server_remote/tool_session_grants.rs` — frozen/native start and cached RPC frames in both directions; uses inert replies only.
+- `crates/pi-coding-agent/tests/server_remote/tool_session_grants.rs` — common-pin start and cached RPC frames in both directions, with inert replies.
+- `crates/pi-coding-agent/tests/server_remote/grant_roundtrip.rs` — live common-pin daemon pairs in both directions: manual issuance, delivery, use and revocation; child opt-in, local descendant inheritance and terminal cleanup. No-op tools and a scripted model keep the test independent of live providers.
 
 ## Known gaps (current cycle)
 - Linux procfs load sampling is not implemented on non-Linux platforms.

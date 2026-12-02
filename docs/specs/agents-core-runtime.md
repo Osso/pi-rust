@@ -97,7 +97,8 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - `crates/pi-coding-agent/tests/multi_agent_store.rs`: descendant order and parentless attached-agent traversal.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory options, archive/metadata, profile/model and browser-read boundaries, spawned/attached parent-history registration, conditional `end_design` registration, next-request model/effort switch, repeat rejection, exact profile/model/API-key errors, and consultation tool/prompt restrictions.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — indexed-transcript filtering and current-cwd selection for path and ID attachment.
-- `crates/pi-coding-agent/tests/support/remote_child_grants.rs` — frozen and native grant placement, inert lifecycle requests, and local inheritance.
+- `crates/pi-coding-agent/tests/support/remote_child_grants.rs` — common-pin and native grant placement, inert lifecycle requests, and local inheritance.
+- `crates/pi-coding-agent/tests/server_remote/grant_roundtrip.rs` — common-pin live daemon pairs exercise opted-in child delivery, local descendant use, and revocation on completion in both directions.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages, shutdown, missing-transcript rejection, default-tree ID lookup, saved model/thinking restoration, consultation admission, result drain, wait isolation, and frozen marker cross-reads.
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_delivery.rs` — fresh shared-channel delivery and cursor advancement past a newer expired relay tail.
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox.rs` — idle delivery of after-tool-result steering when the turn ended without a tool result.
