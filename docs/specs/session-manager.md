@@ -22,6 +22,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - [x] Resolve relative session-directory inputs against process CWD for create, open, continue, fork, list, recent lookup, archive/listAll, and indexed path-prefix filtering. For continue selection, use indexed cwd when present, fall back to header cwd without a row, and read selection metadata only when a cwd filter and nonempty control DB path are present. Construct the continued or new manager with the same control DB used for selection, so restore also uses indexed cwd.
 - [x] A context read by the original `.jsonl` path uses its `.jsonl.zst` archive when the plain transcript is absent.
 - [x] On POSIX, default session-root discovery follows directory links and preserves their alias paths. Broken links and links to files do not hide valid session directories.
+- [x] Without a control DB, global listing sorts by descending `modified`. Ties keep Node's directory enumeration order in the default sessions root, then its filename enumeration order within each directory.
 - [ ] Verify equivalent directory-junction behavior on Windows.
 - [x] Audit all 25 `258073c32` manager source commits and 11 changed manager test files. Behavioral deltas have focused or reciprocal frozen proof; type-only edits preserve runtime behavior.
 - [x] With a control DB, backfill each unindexed non-archived root once before listing. Write only normalized transcript paths absent from metadata, preserve indexed and metadata-only rows, exclude subagents, then mark the root. Return an empty list for no matches; do not rescan a root after it is indexed.
@@ -42,6 +43,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 
 - `crates/pi-coding-agent/tests/repin_session_manager.rs` — current frozen reciprocal lifecycle, migrations, discovery, errors, relocation, first-message persistence, append rollback, trailing-line repair, stopped writes, active-slice metadata, indexed directory scope, metadata-cwd continue selection, default-root symlink discovery, reopened compaction-summary rewrite, ancestry reload, fork selection/migration, branch-summary source, branch-summary write-failure rollback, relative-directory lifecycle, relocated-tail repair, and extracted compaction-boundary repair.
 - `crates/pi-coding-agent/tests/repin_session_storage.rs` — archive-aware context reads by the original path and backfill rejection of a header without a string ID.
+- `crates/pi-coding-agent/tests/export_terminal.rs` — global prefix export from tied sessions in the default root.
 - `very_large_compacted_histories_build_context_entries_iteratively` — full context projection after compaction.
 - `crates/pi-coding-agent/tests/session_manager.rs` and `differential_session_manager.rs` — traversal, metadata, settings, caps, writes and source comparisons.
 - `crates/pi-coding-agent/tests/session_manager_truthiness.rs`, `lossless_session_manager_io.rs` and `repin_session_storage.rs` — truthiness, raw UTF-16, archive/stream/inactive-history boundaries, and native index-backfill proofs.
