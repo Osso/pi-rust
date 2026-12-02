@@ -8,13 +8,22 @@ VERIFIED (classification): the three modified paths are one source module, one t
 
 The [7c6278248 integrated module closure](repin-7c6278248-proof.md#integrated-module-closure-2026-12-02) records the inspected implementation, fixture and test evidence for input, Markdown and overflow. Their source and corresponding test scopes are byte-identical in the new pin. All three rows remain `done`; no claim of new-pin test execution follows from this historical evidence. Existing [delta locks](delta-lock.json) and explicit historical selectors are unchanged.
 
-## Pending source delta
+## Integrated module closure (2026-12-02)
 
-| Source (under `packages/`) | VERIFIED source change | Pending native proof |
+| Source (under `packages/`) | VERIFIED source change | Integrated native proof |
 |---|---|---|
-| `ai/src/api/google-shared.ts` | Allows URL-safe Base64 characters (`-`/`_`) as well as the standard alphabet; rejects the skip-validation sentinel as a stored signature. The upstream test adds unchanged `-_8A` replay on Google and Vertex, and sentinel omission on Vertex. Same-model/provider and length guards remain. | `crates/pi-ai/src/api/google_shared.rs`; provider replay/wire proof pending. [Prior traceability](traceability/google-shared.md). |
+| `ai/src/api/google-shared.ts` | Allows URL-safe Base64 characters (`-`/`_`) as well as the standard alphabet; rejects the skip-validation sentinel as a stored signature. The upstream test adds unchanged `-_8A` replay on Google and Vertex, and sentinel omission on Vertex. Same-model/provider and length guards remain. | `crates/pi-ai/src/api/google_shared.rs` at `24ba31e5d52a40bfb1171fa6efa9047091e332e8`; 78 frozen/native complete request-body comparisons across Studio Gemini 3, Vertex Gemini 3 and non-thinking Studio. [Traceability](traceability/google-shared.md#re-pin-11413358f--thought-signature-replay). |
 
-The single changed row remains `todo` until its module proof is integrated. The other 902 source rows retain their prior status and evidence. Infrastructure verification is separate from the module and workspace gates.
+VERIFIED on canonical master: `24ba31e5d` is an ancestor of the integrated HEAD; the `pi-ai` sources, tests and source lock are unchanged from that commit. Primary logs inspected in the product worktree (`/home/osso/.worktrees/pi-rust-port-google-signature/target/`):
+
+| Log | Result |
+|---|---|
+| `google-signature-red.log` | All three replay tests fail on the first `-_8A` request before the fix. |
+| `google-signature-green.log` | Google differential suite: 36 passed, 0 failed, 2 isolated child entries ignored. All three replay tests pass; 24 signature cases and two cross-provider/model cases per model compare complete request strings and assert replayed parts. |
+| `google-signature-native.log` | Google native suite: 41 passed, 0 failed, 0 ignored. |
+| `google-signature-clippy.log` | Targeted `pi-ai` Clippy completed successfully. |
+
+The single changed row is closed as `done`. The other 902 rows retain their prior status and evidence: 903 rows, 210,566 lines, 874 done, 29 gap, 0 partial, 0 todo. No live provider call or new workspace gate is claimed.
 
 ## Infrastructure verification
 
