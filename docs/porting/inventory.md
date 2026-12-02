@@ -14,7 +14,7 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 VERIFIED (Git): the requested target is `7c6278248f5a997c54d8743adc965a7bd2f542af`, tree `c2510e63bdad2d8f723615bb233ba80ca05e8cdd`, three commits after `ca9ba92c4`. The previous matrix is Rust commit `c363d10fa` (903 rows, 210,564 lines).
 
-VERIFIED (inventory): at regeneration the matrix has **903 unique files / 210,566 lines**: `done` 871, `gap` 29, `partial` 0, `todo` 3. Byte-identical rows retain their status and proof. The three modified rows reset to `todo`. The [active re-pin proof inventory](repin-7c6278248-proof.md) records these rows and their pending proof; the [ca9ba92c4 proof inventory](repin-ca9ba92c4-proof.md) is historical.
+VERIFIED (inventory): at regeneration the matrix has **903 unique files / 210,566 lines**: `done` 871, `gap` 29, `partial` 0, `todo` 3. Byte-identical rows retain their status and proof. The three modified rows reset to `todo`. After the [integrated module closure](repin-7c6278248-proof.md#integrated-module-closure-2026-12-02), the same matrix has 874 done, 29 gap, 0 partial, 0 todo; the [ca9ba92c4 proof inventory](repin-ca9ba92c4-proof.md) is historical.
 
 VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% ca9ba92c4 7c6278248 -- packages`: ten modified and one added, no renames or deletions. Source selection retains three modified modules; it excludes six test and two documentation paths. The previous classification remains at `c363d10fa:docs/porting/repin-classification.json`.
 

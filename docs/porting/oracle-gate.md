@@ -43,7 +43,7 @@ Cargo runs outside the runtime namespace; compiled tests enter the mandatory run
 
 ## Active re-pin proof boundary
 
-The [active proof inventory](repin-7c6278248-proof.md) records focused infrastructure test results; no acceptance, broad discovery, Clippy or readability claim follows from those tests. Main owns the integrated gate. [Coverage](coverage.md) retains pending proof labels for the three source deltas. The previous [ca9ba92c4 gate](repin-ca9ba92c4-proof.md#final-integration-gate) and [Phase 0 infrastructure](repin-infra.md) are historical records.
+The [active proof inventory](repin-7c6278248-proof.md) records focused infrastructure test results and the three integrated module proofs. No workspace acceptance or broad discovery claim follows from those tests. Main owns the integrated gate. The previous [ca9ba92c4 gate](repin-ca9ba92c4-proof.md#final-integration-gate) and [Phase 0 infrastructure](repin-infra.md) are historical records.
 
 
 ## Locked delta and historical references
