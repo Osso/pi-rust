@@ -140,9 +140,9 @@ fn run_under_pty(
         }
         stdin.flush().ok();
     }
-    drop(stdin);
-
+    // Pipe EOF makes `script` send Ctrl+D to the raw terminal. Only send the scheduled keys.
     let code = wait_with_timeout(&mut child, Duration::from_secs(25));
+    drop(stdin);
     reader.join().expect("pty reader");
     let stdout = output.lock().expect("pty buffer").clone();
     PtyOutcome { code, stdout }
@@ -649,7 +649,7 @@ fn import_failure_exits_through_the_fatal_runtime_handler() {
     ];
     let outcome = run_under_pty(&fixture, &[], &agent_environment(&fixture), &inputs);
     let text = visible(&outcome.stdout);
-    assert_eq!(outcome.code, 1, "stdout:\n{text:?}");
+    assert_eq!(outcome.code, 1, "stdout:\n{}", encode_node_utf8(&text));
 }
 
 #[test]

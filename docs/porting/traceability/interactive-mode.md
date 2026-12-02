@@ -2,6 +2,14 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Fatal import exit: PTY input lifetime
+
+VERIFIED: `target/gate-b7678e082-nextest.log:5353–5357` reports exit 0, expected 1. Decoding the `JsString` UTF-16 units shows `Replace current session with bad-session?`, `→ Yes`, then the empty editor; there is no fatal error text in the capture. The gate did not record input bytes.
+
+VERIFIED: With util-linux `script -qefc` 2.42.4 and a raw PTY child, writing Enter and closing the input pipe delivered `0d 04`; holding the pipe open delivered only `0d`. At `a3bd31073`, the unchanged exact test passed once without a scheduling delay. To reproduce the race, run the same CLI and directory fixture under `script`, wait for the confirmation, pause only Pi’s main thread (`PTRACE_SEIZE`/`PTRACE_INTERRUPT`), send Enter, and detach after six seconds. Closing the pipe before detach reproduced exit 0; keeping it open produced exit 1. The terminal reader stayed live in both runs. Ctrl+D on an empty editor requests shutdown.
+
+The scripted PTY helper now keeps its input pipe open until child exit. The fatal-import assertion still requires exit 1 with the same 25-second deadline; on failure it prints readable terminal text. No runtime behavior changed.
+
 ## Pin 0da55c1d3: default editor prompt history
 
 Frozen `main.ts:1327–1336` passes the global control DB path even with `--no-session`; `interactive-mode.ts:640–647` gives it and the session's prompt templates to the default editor. Rust now passes both to `CustomEditor`. An absent path still disables migration and persistence. Initial transcript replay adds eligible messages in memory only; `/reload` restores the existing default editor and rebuilds the chat without reloading history.
