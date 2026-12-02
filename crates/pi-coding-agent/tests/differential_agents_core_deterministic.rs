@@ -237,21 +237,7 @@ async fn registration_metadata_matches_the_pinned_typescript_registration() {
         "cases": [{"name": "tools", "op": "allToolMetadata"}]
     }));
     assert_eq!(response["ok"], Value::Bool(true), "oracle failed: {response:?}");
-    let mut expected = response["output"]["results"][0]["value"].clone();
-    // The approved child-grant delta changes only the spawn contract. Keep the common pin for other metadata.
-    let mut delta = oracle::TsOracle::spawn_with_environment(
-        "remote-child-grant-oracle.mts",
-        "packages/coding-agent/extensions/agents-core/src/contracts.ts",
-        &[("PI_APPROVED_DELTA", "1".into())],
-    );
-    let schema = delta.request(&json!({"op":"inspect"}))["schema"].clone();
-    let spawn = expected["tools"]
-        .as_array_mut()
-        .expect("tools")
-        .iter_mut()
-        .find(|tool| tool["name"].as_string().is_some_and(|name| name == "spawn_agent"))
-        .expect("frozen registration must include spawn_agent");
-    spawn["parameters"] = schema;
+    let expected = response["output"]["results"][0]["value"].clone();
 
     let options = MultiAgentExtensionOptions {
         runtime_handles: Some(create_multi_agent_runtime_handles()),
