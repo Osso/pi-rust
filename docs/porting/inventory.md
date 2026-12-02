@@ -12,11 +12,11 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 ## Re-pin reconciliation (verified: 2026-12-02)
 
-VERIFIED (Git): the requested target is `b7678e082366a65c28560592c469ce71c43abce6`, tree `b526f72966e348eb154cffd642d0a3cc5b371a4d`, a direct child of `40fe130be`. The previous matrix is Rust commit `9f29ace7d` (903 rows, 210,627 lines), after the [integrated tree-selector closure](repin-40fe130be-proof.md#integrated-changed-module-closure).
+VERIFIED (Git): the requested target is `a2aa64529a6ce3f9ba9102ae88c7ed0d65161801`, tree `d31ab83e5ba83d1e0e770dc6e34c7c4c7383ee1c`, three commits after `b7678e082`. The previous matrix is Rust commit `c25605c18` (903 rows, 210,628 lines), after the [retry classifier closure](repin-b7678e082-proof.md#changed-paths).
 
-VERIFIED (inventory): the matrix has **903 unique files / 210,628 lines**: `done` 874, `gap` 29, `partial` 0, `todo` 0. `ai/src/utils/retry.ts` was the only row reopened by the re-pin; integrated classifier proof `30d86b4e3` closes it. See the [active re-pin proof inventory](repin-b7678e082-proof.md).
+VERIFIED (inventory): the matrix has **903 unique files / 210,633 lines**: `done` 873, `gap` 29, `partial` 0, `todo` 1. Only `coding-agent/src/core/skills.ts` is pending. See the [active re-pin proof inventory](repin-a2aa64529-proof.md).
 
-VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% 40fe130be b7678e082 -- packages`: three modifications, no additions, renames or deletions. Source selection includes the classifier and excludes the changelog and test. The previous classification remains at `9f29ace7d:docs/porting/repin-classification.json`.
+VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% b7678e082 a2aa64529 -- packages`: three modifications and two additions. Only `skills.ts` is product source; the changelog and all three test paths are excluded. The previous classification remains at `c25605c18:docs/porting/repin-classification.json`.
 
 ## Repeatable validation
 
