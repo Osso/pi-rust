@@ -2967,6 +2967,7 @@ impl InteractiveViewParts {
         session: &AgentSession,
         ui: &Rc<InteractiveTuiHandle>,
         agent_dir: &JsString,
+        control_db_path: Option<&JsString>,
         editor_padding_x: usize,
         autocomplete_max_visible: usize,
     ) -> Result<Self, CallbackError> {
@@ -2990,6 +2991,7 @@ impl InteractiveViewParts {
         let keybindings = KeybindingsManager::create(Some(agent_dir)).map_err(CallbackError::from)?;
         keybindings.clone().install();
 
+        let prompt_templates = session.prompt_templates();
         let default_editor = Rc::new(RefCell::new(
             CustomEditor::new(
                 Rc::new(InteractiveTuiHost(Rc::clone(ui))),
@@ -3001,8 +3003,8 @@ impl InteractiveViewParts {
                         autocomplete_max_visible: Some(autocomplete_max_visible),
                     },
                     legacy_prompt_history_path: Some(node_join(agent_dir, "prompt-history.json")),
-                    prompt_history_control_db_path: None,
-                    prompt_history_filter: Some(Rc::new(|text: &JsString| !is_skill_invocation(text, &[]))),
+                    prompt_history_control_db_path: control_db_path.cloned(),
+                    prompt_history_filter: Some(Rc::new(move |text| !is_skill_invocation(text, &prompt_templates))),
                 },
             )
             .map_err(CallbackError::from)?,
@@ -3391,7 +3393,14 @@ impl InteractiveMode {
 
         let theme_controller = Self::create_theme_controller(&session, &ui, &settings_handle, &mode_slot)?;
 
-        let view = InteractiveViewParts::new(&session, &ui, &agent_dir, editor_padding_x, autocomplete_max_visible)?;
+        let view = InteractiveViewParts::new(
+            &session,
+            &ui,
+            &agent_dir,
+            options.control_db_path.as_ref(),
+            editor_padding_x,
+            autocomplete_max_visible,
+        )?;
 
         let mode = Self::assemble_mode(
             runtime,

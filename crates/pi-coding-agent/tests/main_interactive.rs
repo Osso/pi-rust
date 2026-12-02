@@ -352,6 +352,90 @@ fn scoped_models_selector_cycles_to_refreshed_model_metadata() {
     assert!(text.contains("Switched to Scope B new"), "stdout:\n{text:?}");
 }
 
+fn search_prompt_history(child: &mut crate::shared_pty::PtyChild, query: &str) -> (String, String) {
+    let start = child.output().len();
+    child.write_input(&format!("{query}\x12")); // Type the query, then press Ctrl+R.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let output = child.output();
+        let text = encode_node_utf8(&visible(&output[start..]));
+        let result = text.split(['\r', '\n']).find_map(|line| {
+            let result = line.strip_prefix("> ")?.trim_end();
+            let (prompt, count) = result.rsplit_once(' ')?;
+            let (position, total) = count.split_once('/')?;
+            position.parse::<usize>().ok()?;
+            total.parse::<usize>().ok()?;
+            Some((prompt.trim_end().to_owned(), count.to_owned()))
+        });
+        if let Some(result) = result {
+            child.write_input("\x03\x15"); // Cancel the search and clear the query.
+            return result;
+        }
+        assert!(Instant::now() < deadline, "no search result for {query:?} in {text:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn default_interactive_editor_searches_and_persists_global_prompt_history() {
+    use pi_coding_agent::core::session_control_db::{
+        get_control_db_path, read_prompt_history, record_prompt_history_entry,
+    };
+
+    let fixture = fixture();
+    let ordinary = "history-marker ordinary prompt";
+    let former_alias = "/history-marker former alias";
+    let new_prompt = "history-marker second prompt";
+    let db_path = get_control_db_path(fixture.state_dir.to_str().unwrap());
+    record_prompt_history_entry(&db_path, ordinary).unwrap();
+    record_prompt_history_entry(&db_path, former_alias).unwrap();
+
+    let prompts = fixture.agent_dir.join("prompts");
+    std::fs::create_dir(&prompts).unwrap();
+    std::fs::write(
+        prompts.join("history-marker.md"),
+        "<skill name=\"history-marker\" location=\"/fixture/SKILL.md\">\nFixture skill.\n</skill>",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"theme":"dark","quietStartup":true}"#,
+    )
+    .unwrap();
+
+    let mut child = crate::shared_pty::spawn(
+        Path::new(env!("CARGO_BIN_EXE_pi")),
+        &["--no-supervisor", "--no-session", "--no-extensions"],
+        &agent_environment(&fixture),
+        &fixture.work,
+    );
+    let timeout = Duration::from_secs(20);
+    child.wait_for("?/0 (auto)", timeout);
+    let startup = search_prompt_history(&mut child, "history-marker");
+    child.write_input("/reload\r");
+    child.wait_for("Reloaded keybindings", timeout);
+    let reloaded = search_prompt_history(&mut child, "history-marker");
+
+    child.write_input(&format!("{new_prompt}\r"));
+    child.wait_for("No API key found for the selected model.", timeout);
+    child.write_input("\x04");
+    assert_eq!(child.wait(timeout), 0);
+    let expected = (ordinary.to_owned(), "1/1".to_owned());
+    assert_eq!(
+        [startup, reloaded],
+        [expected.clone(), expected],
+        "fresh editor and after /reload"
+    );
+    assert_eq!(
+        read_prompt_history(&db_path, 100).unwrap(),
+        [new_prompt, "/reload", former_alias, ordinary]
+    );
+    assert!(
+        !fixture.agent_dir.join("sessions").exists(),
+        "--no-session must not write a transcript"
+    );
+}
+
 #[test]
 fn resume_flag_opens_the_session_picker_and_cancels_with_escape() {
     let fixture = fixture();

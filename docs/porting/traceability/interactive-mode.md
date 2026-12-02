@@ -2,6 +2,12 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Pin 0da55c1d3: default editor prompt history
+
+Frozen `main.ts:1327–1336` passes the global control DB path even with `--no-session`; `interactive-mode.ts:640–647` gives it and the session's prompt templates to the default editor. Rust now passes both to `CustomEditor`. An absent path still disables migration and persistence. Initial transcript replay adds eligible messages in memory only; `/reload` restores the existing default editor and rebuilds the chat without reloading history.
+
+`main_interactive::default_interactive_editor_searches_and_persists_global_prompt_history` starts a fresh native CLI under a PTY with two saved prompts, one now a skill-backed template. Ctrl+R must show the ordinary prompt as `1/1` before and after `/reload`. The test also checks that the filtered row stays in SQLite, new input is written, and `--no-session` writes no transcript. RED: Rust showed `0/0` in both searches and a mixed run left the prior rows unchanged. The actual pinned CLI wrote those rows and showed `1/1` in both searches. [Component-level persistence proof](interactive-custom-editor.md).
+
 ## Pin 0da55c1d3: settings theme refresh
 
 Frozen `interactive-mode.ts:1066–1071,5151–5155` applies the theme on highlight or confirmation and refreshes the live TUI. Rust applies the theme and queues any settings write in the callback, but invalidates the live tree before rendering, after the selector's input borrow ends. The shared refresh also covers the extension theme setter and live file reload; the file watcher invokes it from a local task, not from input dispatch. The pin does not dispatch `/theme` as a built-in command.
