@@ -29,28 +29,39 @@ use tokio::process::{Child, Command};
 use tokio::runtime::Builder;
 
 const POLLED_SESSION_PROMPT: &str = "Ask, then stop the source worker.";
+const WORKER_LIFECYCLE_TEST: &str = "server_worker_lifecycle";
+const GRANT_WORKER_CHECKS_TEST: &str = "grant_worker_checks";
 
 #[path = "../support/custom_harness.rs"]
 mod custom_harness;
 mod grant_delivery;
 
 fn main() {
-    if custom_harness::answer_list_request("server_worker_lifecycle") {
-        custom_harness::answer_list_request(grant_delivery::TEST_NAME);
+    let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    let has_argument = |name: &str| arguments.iter().any(|argument| argument == name);
+    let exact = has_argument("--exact");
+    if has_argument("--list") {
+        let test_names = [
+            WORKER_LIFECYCLE_TEST,
+            grant_delivery::TEST_NAME,
+            GRANT_WORKER_CHECKS_TEST,
+        ];
+        for name in test_names.into_iter().filter(|name| !exact || has_argument(name)) {
+            custom_harness::answer_list_request(name);
+        }
         return;
     }
-    let arguments = std::env::args().collect::<Vec<_>>();
-    if arguments.iter().any(|argument| argument == "--mode") {
+    if has_argument("--mode") {
         run_worker();
         return;
     }
-    let mut builder = if arguments.iter().any(|argument| argument == "--current-thread") {
+    let mut builder = if has_argument("--current-thread") {
         Builder::new_current_thread()
     } else {
         Builder::new_multi_thread()
     };
     let runtime = builder.enable_all().build().expect("test runtime builds");
-    if arguments.iter().any(|argument| argument == "--daemon-server") {
+    if has_argument("--daemon-server") {
         let listener_pid = std::process::id().to_string();
         let _listener_pid = ProcessEnvironment::set("PI_SERVER_WORKER_TEST_LISTENER_PID", &listener_pid);
         let status = runtime
@@ -60,20 +71,18 @@ fn main() {
             .expect("daemon command is handled");
         std::process::exit(status);
     }
-    if arguments.iter().any(|arg| arg == grant_delivery::TEST_NAME) {
+    if has_argument(grant_delivery::TEST_NAME) {
         runtime.block_on(grant_delivery::run());
-    } else if arguments
-        .iter()
-        .any(|argument| argument == "worker_start_failure_and_daemon_shutdown_send_sigterm")
-    {
+    } else if has_argument("worker_start_failure_and_daemon_shutdown_send_sigterm") {
         runtime.block_on(worker_start_failure_and_daemon_shutdown_send_sigterm());
-    } else if arguments.iter().any(|argument| argument == "grant_worker_checks") {
+    } else if has_argument(GRANT_WORKER_CHECKS_TEST) {
         runtime.block_on(worker_grants::run());
-    } else {
+    } else if has_argument(WORKER_LIFECYCLE_TEST) {
         runtime.block_on(run_test());
-        if !arguments.iter().any(|arg| arg == "server_worker_lifecycle") {
-            runtime.block_on(grant_delivery::run());
-        }
+    } else if !exact {
+        runtime.block_on(run_test());
+        runtime.block_on(worker_grants::run());
+        runtime.block_on(grant_delivery::run());
     }
 }
 
@@ -130,7 +139,6 @@ async fn run_test() {
     );
     stop_worker(&worker).await;
     dispatch_process_lifecycle(cwd.path()).await;
-    worker_grants::run().await;
     dispatch_daemon_polling().await;
     worker_start_failure_and_daemon_shutdown_send_sigterm().await;
 

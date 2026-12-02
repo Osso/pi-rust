@@ -60,6 +60,8 @@ The optional `turn` field uses the same ordered summary object for lists, start 
 
 Local list/revoke dispatch and link denials are covered by the [admin trace](server-remote-grant-commands.md).
 
+The `server_worker_lifecycle` target lists `grant_worker_checks` as a separate test. Run it with `cargo nextest run --offline --locked -p pi-coding-agent --test server_worker_lifecycle -- --exact grant_worker_checks`. The `server_worker_lifecycle` test does not repeat the grant checks.
+
 | Upstream receiver behavior | Rust mapping and proof |
 | --- | --- |
 | Hub-link `start_session` with `toolSession: true` or a `parent` requires a grant when remote execution is disabled. | `read_start_grant_hash` checks the nonempty bearer token in the issued store before start validation. Both runtimes admit valid tool and child starts with inert workers. Absent, unissued, empty, and wrong-type grants return the exact `remote_execution_refused` reply. Local, ordinary, and policy-allowed starts do not require a grant. |
