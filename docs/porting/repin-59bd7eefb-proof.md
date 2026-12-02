@@ -22,4 +22,16 @@ VERIFIED (`scripts/source-inventory.py`): 904 unique rows, 210,649 lines: 872 do
 
 ## Infrastructure preflight
 
-VERIFIED (protected `typecheck-reference.mjs check` and `session-name-reference.mjs`): both selected `/home/osso/.worktrees/pi-rust-source-59bd7eefb`. All 45 infrastructure tests passed: 26 Node oracle tests, 3 Python inventory tests and 16 Python sandbox tests. No Rust parity test or full workspace gate is claimed for this re-pin.
+VERIFIED (protected `typecheck-reference.mjs check` and `session-name-reference.mjs`): both selected `/home/osso/.worktrees/pi-rust-source-59bd7eefb`. All 45 infrastructure tests passed: 26 Node oracle tests, 3 Python inventory tests and 16 Python sandbox tests. No Rust parity test or full workspace gate was claimed at preflight.
+
+## Implementation closure
+
+`f190aac76`, integrated by `7ed275d10`, closes the three component rows. The implementation receipt supplied at closure reports 16 passing frozen TS tests and 27 passing Rust tests, including live differential tests. The integrated test and trace changes were inspected:
+
+| Row | Evidence |
+|---|---|
+| [padded-lines.ts](traceability/padded-lines.md) | Both components exercise the two-column probe, equal-margin retry, CJK, emoji, styled rows and blank rows. |
+| [text.ts](traceability/components-text.md) | Native rendered-row assertions and a live TS comparison for styled narrow content with vertical and background padding. |
+| [markdown.ts](traceability/markdown.md) | Native rendered-row assertions and live TS comparisons for visible styled glyphs and a wide glyph in a hidden comment. |
+
+Closure matrix: 904 rows, 210,649 lines; 875 done, 29 gap, 0 partial, 0 todo. No full workspace gate or unrelated parity claim.
