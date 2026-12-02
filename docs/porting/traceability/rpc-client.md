@@ -22,6 +22,12 @@ VERIFIED: frozen `start()` and `send()` treat either a non-null `exitCode` or `s
 
 **VERIFIED (RED → GREEN):** `signal_only_startup_rejects_and_caches_send_error` adds a SIGKILL case with a 250 ms Node preload before the child script can signal itself. With the old oracle, the test failed at the startup comparison (`SIGKILL, slow startup: true`): Rust returned the signal-exit error, frozen returned `{ok:true}`. With the gated callback, the test passes the slow case and all three original signals, comparing both startup and cached send errors exactly (`Agent process exited (code=null signal=<signal>). Stderr: `). A slow startup, normal `send`, and another startup-signal request also succeeded in the same oracle process, with exact responses. All 11 RPC client library tests passed, and the regression passed alone under the gate's `cargo nextest` runner (1/1). The `suite_modes` RPC client filter passed 42/44 tests under `cargo test`; the two unchanged frozen-server getter/export tests timed out there and both passed (2/2) using the gate's per-test-isolated `cargo nextest` runner. Pinned `tsgo` typecheck, `cargo fmt --all -- --check`, and strict targeted Clippy (`-p pi-coding-agent --lib --test suite_modes -- -D warnings`) passed. Local proof logs: `target/startup-signal-red.log`, `target/startup-signal-green.log`, `target/startup-signal-nextest.log`, `target/startup-signal-frozen-server-nextest.log`.
 
+### Closed-stdin fixture at 0da55c1d3
+
+**VERIFIED:** `/tmp/pi-gate-44828e535-nextest.log:5344–5352` records `write EPIPE` for both requests on each client, but only the Rust results include the libuv assertion in the stderr suffix. A direct Node v26.11.1 probe of the old fixture reproduced SIGABRT after readiness and a hang at stdin EOF.
+
+The shared child reads one byte from fd 0 without opening the stdin stream, closes fd 0, then emits `stdin_closed`. The existing interval only keeps the child alive; it does not time either write. `rpc_client_stdin_error_uses_node_text_and_rejects_every_pending_request` checks both clients against two exact `Agent process stdin error: write EPIPE. Stderr: ` messages (empty stderr, including the trailing space). **VERIFIED (Node v26.11.1):** the second write returned EPIPE with empty child stderr, the child stayed alive until SIGTERM, and EOF and EBADF exited without readiness.
+
 ## Coverage matrix
 
 | Frozen surface/lines | Native behavior | Proof level |

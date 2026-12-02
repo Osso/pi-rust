@@ -379,8 +379,10 @@ async fn rpc_client_stdin_error_uses_node_text_and_rejects_every_pending_request
     // Frozen :129-135 observes async stdin errors and rejects the whole pending map.
     let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
     let request = pi_js_compat::js_json!({"operation":"pipe_error","closeInput":true,"reply":{}});
-    let expected = source.request(&request);
-    assert_eq!(native(&request).await, expected);
+    let error = "Agent process stdin error: write EPIPE. Stderr: ";
+    let expected = pi_js_compat::js_json!({"ok":true,"value":[error,error]});
+    assert_eq!(source.request(&request), expected, "frozen TypeScript client");
+    assert_eq!(native(&request).await, expected, "native Rust client");
 }
 
 #[tokio::test]

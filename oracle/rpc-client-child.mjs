@@ -1,4 +1,4 @@
-import { closeSync } from "node:fs";
+import { closeSync, readSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const reply = JSON.parse(process.env.PI_RPC_CLIENT_REPLY);
@@ -14,12 +14,13 @@ if (process.env.PI_RPC_WRITING === "1") {
 	setInterval(() => process.stdout.write('{"type":"pulse"}\n'), 10);
 }
 if (process.env.PI_RPC_BLOCK_INPUT === "close") {
-	process.stdin.once("data", () => {
-		process.stdin.pause();
-		closeSync(0);
-		process.stdout.write('{"type":"stdin_closed"}\n');
-	});
-	process.stdin.resume();
+	// Do not create a libuv stdin watcher for the descriptor we close.
+	const bytesRead = readSync(0, Buffer.alloc(1));
+	if (bytesRead === 0)
+		throw new Error("stdin reached EOF before the first RPC request");
+	closeSync(0);
+	process.stdout.write('{"type":"stdin_closed"}\n');
+	// Keep the child alive for the second write, until the client stops it.
 	setInterval(() => {}, 1000);
 } else if (process.env.PI_RPC_BLOCK_INPUT === "1") setInterval(() => {}, 1000);
 else
