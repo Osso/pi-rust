@@ -173,7 +173,7 @@ fn daemon_data(response: serde_json::Value) -> serde_json::Value {
 
 async fn daemon_event(
     client: &mut tokio::io::BufReader<UnixStream>,
-    matches: impl Fn(&serde_json::Value) -> bool,
+    mut matches: impl FnMut(&serde_json::Value) -> bool,
 ) -> serde_json::Value {
     // Generous: debug builds take ~10 s per 9.6 MB event line under host load (attach U+2028 test).
     tokio::time::timeout(Duration::from_secs(120), async {
@@ -188,6 +188,29 @@ async fn daemon_event(
     })
     .await
     .expect("daemon event arrives")
+}
+
+async fn daemon_request_with_session_updates(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    request: serde_json::Value,
+) -> (serde_json::Value, Vec<serde_json::Value>) {
+    client
+        .get_mut()
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut updates = Vec::new();
+    // Unarchive publishes before replying. Stop at the reply, not a later poll tick.
+    let response = daemon_event(client, |frame| match frame["type"].as_str() {
+        Some("response") => frame["id"] == request["id"],
+        Some("session_updated" | "session_removed") => {
+            updates.push(frame.clone());
+            false
+        }
+        _ => false,
+    })
+    .await;
+    (response, updates)
 }
 
 async fn start_daemon_session(
@@ -1166,6 +1189,70 @@ async fn assert_escalated_dialog_is_the_only_listed_question(
     .await;
     assert_eq!(stored_answer["success"], false);
     assert_eq!(stored_answer["error"]["code"], "not_found");
+}
+
+#[tokio::test]
+async fn daemon_unarchive_failure_preserves_archive_and_retry_publishes_update() {
+    use pi_coding_agent::core::session_archive_storage::archive_persisted_session;
+    use pi_coding_agent::core::session_control_db::read_session_metadata;
+    use pi_coding_agent::core::session_transcript::read_session_transcript_bytes;
+    use serde_json::json;
+
+    let fixture = RealDaemonFixture::new();
+    let session_id = "archive-retry";
+    let restored_path = fixture.seed_ended_session(session_id);
+    let path = restored_path.to_str().unwrap();
+    let transcript = std::fs::read(&restored_path).unwrap();
+    let db = fixture.db();
+    let archive = archive_persisted_session(&db, &path.into()).unwrap();
+    let archived_metadata = read_session_metadata(&db, &archive).unwrap().unwrap();
+    assert_eq!(archived_metadata.is_archived, Some(true));
+
+    let connection = rusqlite::Connection::open(db.to_utf8_lossy()).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER reject_unarchive BEFORE UPDATE OF archived_at ON session_metadata
+             WHEN OLD.archived_at IS NOT NULL AND NEW.archived_at IS NULL
+             BEGIN SELECT RAISE(ABORT, 'restore rejected by fixture'); END;",
+        )
+        .unwrap();
+
+    let (mut server, mut client) = fixture.start().await;
+    let list = |id| json!({"id":id,"type":"list_sessions"});
+    let unarchive = |id| json!({"id":id,"type":"unarchive_session","sessionId":session_id});
+    let before = daemon_data(daemon_request(&mut client, list("subscribe")).await);
+    let (failure, updates) = daemon_request_with_session_updates(&mut client, unarchive("restore-fails")).await;
+    assert_eq!(
+        failure,
+        json!({"type":"response","id":"restore-fails","command":"unarchive_session","success":false,
+            "error":{"code":"unarchive_failed","message":"restore rejected by fixture"}})
+    );
+    assert!(updates.is_empty(), "failed restore published: {updates:?}");
+    // Listing publishes the current inventory before reporting its revision.
+    let (after, updates) = daemon_request_with_session_updates(&mut client, list("after-failure")).await;
+    assert!(
+        updates.is_empty(),
+        "refresh after failed restore published: {updates:?}"
+    );
+    assert_eq!(daemon_data(after), before);
+    assert_eq!(read_session_metadata(&db, &archive).unwrap(), Some(archived_metadata));
+    assert!(read_session_metadata(&db, path).unwrap().is_none());
+    assert!(!restored_path.exists());
+    assert_eq!(read_session_transcript_bytes(&archive).unwrap(), transcript);
+
+    connection.execute_batch("DROP TRIGGER reject_unarchive;").unwrap();
+    let (success, updates) = daemon_request_with_session_updates(&mut client, unarchive("restore-retry")).await;
+    let session = daemon_data(success)["session"].clone();
+    assert_eq!(session["sessionId"], session_id);
+    assert_eq!(session["status"], "ended");
+    assert_eq!(session["sessionPath"], path);
+    let revision = before["revision"].as_u64().unwrap() + 1;
+    assert_eq!(
+        updates,
+        [json!({"type":"session_updated","revision":revision,"session":session})]
+    );
+    drop(client);
+    fixture.stop(&mut server).await;
 }
 
 #[tokio::test]
