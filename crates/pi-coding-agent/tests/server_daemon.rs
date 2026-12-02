@@ -97,8 +97,7 @@ impl RealDaemonFixture {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        wait_for_socket(&mut server, &socket).await;
-        let client = tokio::io::BufReader::new(UnixStream::connect(socket).await.unwrap());
+        let client = tokio::io::BufReader::new(connect_to_starting_daemon(&mut server, &socket).await);
         (server, client)
     }
 
@@ -1847,12 +1846,8 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         .kill_on_drop(true)
         .spawn()
         .expect("server process starts");
-    wait_for_socket(&mut server, &socket_path).await;
+    let mut socket = connect_to_starting_daemon(&mut server, &socket_path).await;
     assert_private_daemon_socket(&socket_path);
-
-    let mut socket = UnixStream::connect(&socket_path)
-        .await
-        .expect("daemon socket accepts a client");
     socket
         .write_all(format!("{}\n", stringify_lossless(&hello)).as_bytes())
         .await
@@ -1969,7 +1964,7 @@ async fn parity_daemon_ignores_an_empty_hub_setting() {
         .kill_on_drop(true)
         .spawn()
         .expect("server starts");
-    wait_for_socket(&mut server, &socket_path).await;
+    let mut stream = connect_to_starting_daemon(&mut server, &socket_path).await;
     assert_eq!(
         std::fs::metadata(&runtime_dir)
             .expect("runtime metadata")
@@ -1978,9 +1973,6 @@ async fn parity_daemon_ignores_an_empty_hub_setting() {
             & 0o777,
         0o700
     );
-    let mut stream = UnixStream::connect(&socket_path)
-        .await
-        .expect("empty hub setting does not start the invalid spoke command");
     stream
         .write_all(b"{\"id\":\"hello\",\"type\":\"hello\",\"version\":1}\n")
         .await
@@ -2161,9 +2153,8 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
         .kill_on_drop(true)
         .spawn()
         .expect("hub server starts");
-    wait_for_socket(&mut server, &socket_path).await;
-
-    let mut dashboard = subscribe_hub_dashboard(&socket_path).await;
+    let dashboard_stream = connect_to_starting_daemon(&mut server, &socket_path).await;
+    let mut dashboard = subscribe_hub_dashboard(dashboard_stream).await;
     let hello = parse_lossless(
         r#"{"type":"link_hello","version":1,"hostId":"spoke-host","serverInstanceId":"spoke-instance"}"#,
     )
@@ -2240,10 +2231,7 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
     stop_server(&mut server, &socket_path).await;
 }
 
-async fn subscribe_hub_dashboard(socket_path: &std::path::Path) -> tokio::io::BufReader<UnixStream> {
-    let dashboard_stream = UnixStream::connect(socket_path)
-        .await
-        .expect("hub accepts a dashboard client");
+async fn subscribe_hub_dashboard(dashboard_stream: UnixStream) -> tokio::io::BufReader<UnixStream> {
     let mut dashboard = tokio::io::BufReader::new(dashboard_stream);
     for (id, kind) in [("machines", "list_machines"), ("sessions", "list_sessions")] {
         let request =
@@ -2509,7 +2497,7 @@ async fn spoke_link_retries_after_exit_and_routes_tagged_client_frames() {
         .kill_on_drop(true)
         .spawn()
         .expect("spoke server starts");
-    wait_for_socket(&mut server, &socket_path).await;
+    drop(connect_to_starting_daemon(&mut server, &socket_path).await);
     let actual_line = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             if result_path.exists() {
@@ -2568,20 +2556,75 @@ async fn stop_server(server: &mut tokio::process::Child, socket_path: &Path) {
     assert!(!socket_path.exists(), "daemon removes its socket on shutdown");
 }
 
-async fn wait_for_socket(server: &mut tokio::process::Child, path: &Path) {
+#[tokio::test]
+async fn daemon_readiness_waits_for_listen_after_bind() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("server.sock");
+    let mut server = tokio::process::Command::new("python3")
+        .args([
+            "-c",
+            r#"
+import socket, sys
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+    server.bind(sys.argv[1])
+    print('bound', flush=True)
+    input()
+    server.listen()
+    client, _ = server.accept()
+    with client:
+        client.sendall(b'ready')
+"#,
+        ])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut control = server.stdin.take().unwrap();
+    let mut signals = tokio::io::BufReader::new(server.stdout.take().unwrap()).lines();
+    assert_eq!(signals.next_line().await.unwrap().as_deref(), Some("bound"));
+    assert_eq!(
+        UnixStream::connect(&path).await.unwrap_err().kind(),
+        std::io::ErrorKind::ConnectionRefused
+    );
+    let mut stream = {
+        let mut readiness = std::pin::pin!(connect_to_starting_daemon(&mut server, &path));
+        assert!(
+            futures_util::poll!(&mut readiness).is_pending(),
+            "bind alone is not ready"
+        );
+        control.write_all(b"listen\n").await.unwrap();
+        readiness.await
+    };
+    let mut reply = [0; 5];
+    stream.read_exact(&mut reply).await.unwrap();
+    assert_eq!(&reply, b"ready");
+    assert!(server.wait().await.unwrap().success());
+}
+
+async fn connect_to_starting_daemon(server: &mut tokio::process::Child, path: &Path) -> UnixStream {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Some(status) = server.try_wait().expect("check server process") {
-                panic!("server exited before binding its socket: {status}");
+                panic!(
+                    "server exited before accepting connections on {}: {status}",
+                    path.display()
+                );
             }
-            if path.exists() {
-                return;
+            match UnixStream::connect(path).await {
+                Ok(stream) => return stream,
+                Err(error) if matches!(error.kind(), NotFound | ConnectionRefused) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(error) => panic!("connect to {}: {error}", path.display()),
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("server binds the Unix socket");
+    .expect("server accepts a Unix socket connection")
 }
 
 #[cfg(unix)]
@@ -2655,7 +2698,7 @@ impl RelayServerFixture {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        wait_for_socket(&mut child, &self.socket()).await;
+        drop(connect_to_starting_daemon(&mut child, &self.socket()).await);
         child
     }
 }

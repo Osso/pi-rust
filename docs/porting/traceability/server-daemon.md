@@ -28,6 +28,12 @@ Directory preparation and stale-socket handling still use the inherited mask. Th
 
 In `4e9e9dad4`, the child returned after `bind` and the daemon waited for child exit before calling `listen`. The child now makes both syscalls in sequence without that wait between them. `handle_server_command` takes the bind worker executable from its caller. The CLI uses itself; the lifecycle test runs its daemon in the harness but uses the Cargo-built `pi` for bind worker dispatch. This requires a filesystem that supports pathname Unix sockets and a worker-capable executable, not Linux-specific syscalls or extra privileges. The isolated test uses Linux inotify and procfs and does not connect.
 
+### Gate `b7678e082`: test fixture readiness
+
+- **VERIFIED:** `gate-b7678e082-nextest.log` records `ConnectionRefused` (errno 111) at `tests/server_daemon.rs:101` in `actual_ask_questions_dialog_marks_review_and_session_answers_remove_the_entry`. This was the fixture’s first connect, before the dialog.
+- **VERIFIED:** `daemon_readiness_waits_for_listen_after_bind` holds a child process after `bind` until its parent releases it through stdin. A connection at that point returns `ConnectionRefused`. The old path-existence check failed the assertion “bind alone is not ready”. In `7e7c7e0e3` the check stays pending, then returns the connection that reads `ready` from that child. The fixture retries only `NotFound` and `ConnectionRefused`, within its existing 10-second deadline. The daemon code did not change.
+- **VERIFIED:** Seven exact `server_daemon` process tests passed: the boundary regression, the original four-case dialog, empty hub settings, SIGTERM with a half-closed client, daemon/stdio hello, duplicate hub links, and spoke reconnect. These were targeted runs, not a full gate rerun.
+
 ## Re-pin 293fea626 — relay lane
 
 - 20f811c34: `SocketLink` owns a hub-side relay after link registration and releases it before disconnect. Client-free relay envelopes bypass `ServerHub.accept`. Real hub/spoke daemon mail/channel and actual frozen adapter wire tests in `server_daemon.rs`.
