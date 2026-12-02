@@ -113,6 +113,10 @@ name = "differential_keybindings"
 path = "tests/differential_keybindings.rs"
 
 [[test]]
+name = "shifted_delete"
+path = "tests/shifted_delete.rs"
+
+[[test]]
 name = "differential_keys"
 path = "tests/differential_keys.rs"
 

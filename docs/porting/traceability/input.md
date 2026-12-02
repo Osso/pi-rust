@@ -1,5 +1,9 @@
 # components/input.ts traceability
 
+## Re-pin 6490d9fac: shared deletion defaults
+
+`input.ts:126–136` already delegates character deletion to the shared binding registry; `Input::handle_input` does the same without a code change. The registry adds the shifted defaults. `shifted_delete` proves grapheme deletion, undo, terminal encodings and complete custom replacement through `Input` and `Editor`; [RED/GREEN proof](editor.md#re-pin-6490d9fac-shared-character-deletion). `differential_input` passes against the unmodified new pin.
+
 ## Q2 frozen revalidation
 
 The 465-line frozen `input.ts` maps options, callbacks, focus, value changes, input routing, paste state, submit/cancel/undo/delete/kill/yank/movement, Kitty/control rejection, masking, windowing, and cursor rendering to `input.rs`. The pinned 258073c32 delta below supersedes the old width and cursor-representation notes. [Q2 proof](../q2-tui-components-proof.md).
