@@ -927,7 +927,7 @@ async fn mission_improve_rejects_extra_arguments_without_changing_mission() {
     assert!(harness.stored_goal().is_none());
     {
         let records = harness.records.lock().unwrap();
-        assert_eq!(records.notifications, [usage.clone()]);
+        assert_eq!(records.notifications.as_slice(), std::slice::from_ref(&usage));
         assert!(records.entries.is_empty());
         assert!(records.user_messages.is_empty());
     }
