@@ -1814,12 +1814,28 @@ mod tests {
             "rpc-client-oracle.mts",
             "packages/coding-agent/src/modes/rpc/rpc-client.ts",
         );
-        for signal in ["SIGTERM", "SIGUSR2", "SIGKILL"] {
-            let expected =
-                source.request(&pi_js_compat::js_json!({"operation":"startup_signal","signal":signal,"reply":{}}));
+        for (signal, slow_start) in [
+            ("SIGKILL", true),
+            ("SIGTERM", false),
+            ("SIGUSR2", false),
+            ("SIGKILL", false),
+        ] {
+            // Delay the real child's JS initialization past the client's 100 ms startup timer.
+            let node_args: Vec<JsString> = if slow_start {
+                vec![
+                    "--import".into(),
+                    "data:text/javascript,await new Promise(resolve => setTimeout(resolve, 250))".into(),
+                ]
+            } else {
+                Vec::new()
+            };
+            let expected = source.request(&pi_js_compat::js_json!({
+                "operation": "startup_signal", "signal": signal, "reply": {}, "nodeArgs": node_args,
+            }));
             let (_root, script) = temp_script("child.mjs", include_str!("../../../../../oracle/rpc-client-child.mjs"));
             let client = RpcClient::new(RpcClientOptions {
                 cli_path: Some(script.to_str().unwrap().into()),
+                node_args,
                 env: IndexMap::from([
                     ("PI_RPC_CLIENT_REPLY".into(), "{}".into()),
                     ("PI_RPC_STARTUP_SIGNAL".into(), signal.into()),
@@ -1841,8 +1857,19 @@ mod tests {
             };
             let send_error = client.get_state().await.unwrap_err().value();
             client.stop().await.unwrap();
-            assert_eq!(outcome, expected["value"]["start"]);
-            assert_eq!(send_error, expected["value"]["send"]["error"]);
+            assert_eq!(
+                outcome, expected["value"]["start"],
+                "{signal}, slow startup: {slow_start}"
+            );
+            assert_eq!(
+                send_error, expected["value"]["send"]["error"],
+                "{signal}, slow startup: {slow_start}"
+            );
+            let signal_error = pi_js_compat::js_json!({
+                "name": "Error", "message": format!("Agent process exited (code=null signal={signal}). Stderr: "),
+            });
+            assert_eq!(outcome, pi_js_compat::js_json!({"ok":false,"error":signal_error}));
+            assert_eq!(send_error, signal_error);
         }
     }
 

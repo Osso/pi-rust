@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { constants as osConstants, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -300,14 +300,9 @@ async function execute(api: Api, request: Request): Promise<unknown> {
 			return { ok: true, value: [first, second, await startOutcome(client)] };
 		}
 		if (request.operation === "startup_signal") {
-			const starting = startOutcome(client);
-			const child = Reflect.get(client, "process") as {
-				exitCode: number | null;
-				signalCode: string | null;
-				once(event: "exit", listener: () => void): void;
-			};
-			if (child.exitCode === null && child.signalCode === null)
-				await new Promise<void>((resolve) => child.once("exit", resolve));
+			const starting = startWithExitGatedTimer(client);
+			const child = Reflect.get(client, "process") as ChildProcess;
+			await new Promise<void>((resolve) => afterChildExit(child, resolve));
 			const start = await starting;
 			const send = await client.getState().then(
 				() => ({ ok: true }),
@@ -467,6 +462,34 @@ async function execute(api: Api, request: Request): Promise<unknown> {
 	} finally {
 		await client.stop();
 		await rm(dir, { recursive: true, force: true });
+	}
+}
+
+function afterChildExit(child: ChildProcess, callback: () => void): void {
+	if (child.exitCode === null && child.signalCode === null)
+		child.once("exit", callback);
+	else callback();
+}
+
+function startWithExitGatedTimer(client: Client): Promise<unknown> {
+	const realSetTimeout = globalThis.setTimeout;
+	try {
+		// start() registers its 100 ms timer synchronously after spawn. Rust holds
+		// its startup continuation until exit; gate only that timer's callback.
+		globalThis.setTimeout = ((
+			callback: (...args: unknown[]) => void,
+			delay?: number,
+			...args: unknown[]
+		) => {
+			if (delay !== 100) return realSetTimeout(callback, delay, ...args);
+			const child = Reflect.get(client, "process") as ChildProcess;
+			return realSetTimeout(() => {
+				afterChildExit(child, () => callback(...args));
+			}, delay);
+		}) as typeof setTimeout;
+		return startOutcome(client);
+	} finally {
+		globalThis.setTimeout = realSetTimeout;
 	}
 }
 

@@ -1,6 +1,6 @@
 # RPC client traceability
 
-Frozen source: `packages/coding-agent/src/modes/rpc/rpc-client.ts` at current pin `4d836f6c5` in [source-lock.json](../source-lock.json). [Contract](../../specs/rpc-client.md); [protocol declarations](rpc-types.md). The prior `4f9e6f8a4` and `258073c32` audits remain historical; the re-pin runtime changes and current tests are mapped below. [Checkpoint proof](../rpc-client-proof.md) records the earlier command scopes, accepted boundaries and integration evidence.
+Frozen source: `packages/coding-agent/src/modes/rpc/rpc-client.ts` locked by [source-lock.json](../source-lock.json). [Contract](../../specs/rpc-client.md); [protocol declarations](rpc-types.md). The prior `4f9e6f8a4` and `258073c32` audits remain historical; the re-pin runtime changes and current tests are mapped below. [Checkpoint proof](../rpc-client-proof.md) records the earlier command scopes, accepted boundaries and integration evidence.
 
 ## Re-pin 4d836f6c5: expanded event union
 
@@ -13,6 +13,14 @@ Frozen source: `packages/coding-agent/src/modes/rpc/rpc-client.ts` at current pi
 ## Re-pin e731bb033: signal-terminated child startup
 
 VERIFIED: frozen `start()` and `send()` treat either a non-null `exitCode` or `signalCode` as an exited child (`rpc-client.ts:148, 667`). Native `verify_started` now rejects `ExitInfo` with either a code or signal; `validate_request_state` already caches any observed exit before a request write. `signal_only_startup_rejects_and_caches_send_error` compares startup and the subsequent command error with the frozen client for `SIGTERM`, `SIGUSR2`, and `SIGKILL`. Before the fix, the test failed because native returned `{ok:true}` while frozen returned the signal-specific process-exit error; it now passes 1/1 at `/tmp/pi-rust-repin3/modes/rpc-client-signal-only-startup-green.log`.
+
+### Startup-signal oracle synchronization at 0da55c1d3
+
+**VERIFIED:** `/tmp/pi-gate-69a151187-nextest.log:1637–1656` shows native startup rejecting with the SIGKILL process-exit error while the frozen start promise already resolved `{ok:true}`. Frozen `start()` checks the recorded child exit after its 100 ms timer (`rpc-client.ts:124–129, 152–163`); The Rust test polls `start()` once and holds its continuation until the child exits. Waiting for exit before awaiting an already-running JS promise did not impose that ordering.
+
+**VERIFIED (Node 26.13.0):** Immediate real SIGKILL from the parent is not sufficient. A check-phase probe spawned the private child, sent SIGKILL immediately, and stalled the parent's event loop for 200 ms. Frozen `start()` returned `{ok:true}` before the observed real exit `{code:null,signal:"SIGKILL"}`. The oracle now gates only the existing 100 ms startup timer callback until that child has actually exited. It restores `globalThis.setTimeout` in `finally` immediately after synchronous timer registration, before awaiting exit. Both clients still run the real fixture and receive its real signal. Production code and timeouts are unchanged.
+
+**VERIFIED (RED → GREEN):** `signal_only_startup_rejects_and_caches_send_error` adds a SIGKILL case with a 250 ms Node preload before the child script can signal itself. With the old oracle, the test failed at the startup comparison (`SIGKILL, slow startup: true`): Rust returned the signal-exit error, frozen returned `{ok:true}`. With the gated callback, the test passes the slow case and all three original signals, comparing both startup and cached send errors exactly (`Agent process exited (code=null signal=<signal>). Stderr: `). A slow startup, normal `send`, and another startup-signal request also succeeded in the same oracle process, with exact responses. All 11 RPC client library tests passed, and the regression passed alone under the gate's `cargo nextest` runner (1/1). The `suite_modes` RPC client filter passed 42/44 tests under `cargo test`; the two unchanged frozen-server getter/export tests timed out there and both passed (2/2) using the gate's per-test-isolated `cargo nextest` runner. Pinned `tsgo` typecheck, `cargo fmt --all -- --check`, and strict targeted Clippy (`-p pi-coding-agent --lib --test suite_modes -- -D warnings`) passed. Local proof logs: `target/startup-signal-red.log`, `target/startup-signal-green.log`, `target/startup-signal-nextest.log`, `target/startup-signal-frozen-server-nextest.log`.
 
 ## Coverage matrix
 
@@ -88,7 +96,7 @@ Missing/null data followed by a frozen local property access raises the exact Ty
 
 | Classification | Exact scope |
 |---|---|
-|DISCREPANCY, preserved | Frozen start :150 checks exitCode only: a signal-only exit succeeds in start but its cached exit error rejects send. Native preserves this distinction, not a stricter startup check |
+|Historical discrepancy, superseded by e731bb033 | At 258073c32 frozen startup checked exitCode only: a signal-only exit succeeded in start but its cached error rejected send. Current pinned startup checks exitCode and signalCode; synchronized real-exit proof above covers the changed behavior |
 |Current-pin match | `handleLine` ignores parse failures, non-objects, arrays, and frames without a string `type`; it correlates string ids and snapshots listeners. A callback error stops dispatch for that line and stays inside the source-equivalent catch. | Current-pin cases `rpc_client_line_dispatch_ignores_non_object_or_untyped_frames` and `rpc_client_listener_throw_and_snapshot_unsubscribe_match_the_source_loop` |
 |Approved language gap | Public Rust SDK futures start on first poll and dropping a caller-owned future cancels its continuation (main2026-10-24 ruling). A queued request is still sent FIFO and its response stays correlated/discarded, not misrouted. Current-pin `promptAndWait` observes collection timeout results before the prompt acknowledgment and cancels the collector after prompt failure; explicit caller cancellation aborts the owned worker |
 |Approved runtime gap | Child envp order is std Command's sorted order rather than Node insertion order; names/values and pre-spawn validation order remain exact. See [accepted shared-spawn item](child-process.md#open-shared-spawn-item) and AGENTS user decision2026-10-24. No backend or test exclusion added |
