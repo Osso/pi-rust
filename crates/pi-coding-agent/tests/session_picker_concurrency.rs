@@ -203,7 +203,7 @@ async fn picker_probe() {
             env: &BTreeMap::new(),
             control_db_path: None,
             archived_sessions_loader: None,
-            validate_selection: None,
+            validate_selection: Arc::new(|path| Ok(path.clone())),
         },
     )
     .await
@@ -284,7 +284,7 @@ async fn assert_queued_scope_key_order() {
                 env: &BTreeMap::new(),
                 control_db_path: None,
                 archived_sessions_loader: Some(pending),
-                validate_selection: None,
+                validate_selection: Arc::new(|path| Ok(path.clone())),
             },
         )
         .await

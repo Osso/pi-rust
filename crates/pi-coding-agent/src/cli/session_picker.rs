@@ -64,9 +64,9 @@ pub async fn load_sessions<'a>(
 
 /// Outcome of [`select_session`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SelectSessionOutcome {
-    /// The user selected a session path.
-    Selected(JsString),
+pub enum SelectSessionOutcome<T = JsString> {
+    /// The validated selection, or the path for an identity validator.
+    Selected(T),
     /// The user cancelled (`No session selected`).
     Cancelled,
     /// `onExit`: the selector asked to exit the process with status 0.
@@ -74,21 +74,22 @@ pub enum SelectSessionOutcome {
 }
 
 /// Options for [`select_session`].
-pub struct SelectSessionOptions<'a> {
+pub struct SelectSessionOptions<'a, T = JsString> {
     pub settings_manager: &'a SettingsManager,
     pub terminal: Rc<RefCell<dyn Terminal>>,
     pub env: &'a BTreeMap<String, String>,
     pub control_db_path: Option<&'a JsString>,
     pub archived_sessions_loader: Option<Arc<dyn SessionLoader>>,
-    pub validate_selection: Option<ValidateSelection>,
+    pub validate_selection: ValidateSelection<T>,
 }
 
-/// `validateSelection`: throws to keep the selector open and show the error.
-pub type ValidateSelection = Arc<dyn Fn(&JsString) -> Result<(), JsString>>;
+/// `validateSelection`: returns the selection or an error to display without closing the picker.
+/// Path-only callers pass an identity validator.
+pub type ValidateSelection<T = JsString> = Arc<dyn Fn(&JsString) -> Result<T, JsString>>;
 
 /// Selector events consumed by the picker loop.
-enum SelectEvent {
-    Selected(JsString),
+enum SelectEvent<T> {
+    Selected(T),
     Cancelled,
     Exited,
     ValidationError(JsString),
@@ -123,35 +124,36 @@ impl Component for SelectorHost {
     }
 }
 
-/// `selectSession`: show the TUI session selector and return the selected path.
-pub async fn select_session(
+/// `selectSession`: show the TUI session selector and return the validated selection.
+pub async fn select_session<T: 'static>(
     current_sessions_loader: Arc<dyn SessionLoader>,
     all_sessions_loader: Arc<dyn SessionLoader>,
-    options: SelectSessionOptions<'_>,
-) -> Result<SelectSessionOutcome, CallbackError> {
+    options: SelectSessionOptions<'_, T>,
+) -> Result<SelectSessionOutcome<T>, CallbackError> {
     let ui = create_startup_tui(options.settings_manager, Rc::clone(&options.terminal), options.env).await?;
     let keybindings = KeybindingsManager::create(None).map_err(CallbackError::from)?;
     keybindings.clone().install();
 
-    let (sender, receiver) = channel::<SelectEvent>();
+    let (sender, receiver) = channel::<SelectEvent<T>>();
     let resolved = Rc::new(RefCell::new(false));
 
     let on_select = {
         let sender = sender.clone();
         let resolved = Rc::clone(&resolved);
-        let validate_selection = options.validate_selection.clone();
+        let validate_selection = options.validate_selection;
         Rc::new(move |path: JsString| {
             if *resolved.borrow() {
                 return;
             }
-            if let Some(validate) = &validate_selection
-                && let Err(message) = validate(&path)
-            {
-                let _ = sender.send(SelectEvent::ValidationError(message));
-                return;
-            }
+            let selection = match validate_selection(&path) {
+                Ok(selection) => selection,
+                Err(message) => {
+                    let _ = sender.send(SelectEvent::ValidationError(message));
+                    return;
+                }
+            };
             *resolved.borrow_mut() = true;
-            let _ = sender.send(SelectEvent::Selected(path));
+            let _ = sender.send(SelectEvent::Selected(selection));
         })
     };
     let on_cancel = {
@@ -207,13 +209,13 @@ pub async fn select_session(
     Ok(outcome)
 }
 
-fn wait_for_picker_outcome(
+fn wait_for_picker_outcome<T>(
     ui: &TUI,
     host: &RefCell<SelectorHost>,
-    receiver: &Receiver<SelectEvent>,
-) -> SelectSessionOutcome {
+    receiver: &Receiver<SelectEvent<T>>,
+) -> SelectSessionOutcome<T> {
     let poll_outcome = || match receiver.try_recv() {
-        Ok(SelectEvent::Selected(path)) => Some(SelectSessionOutcome::Selected(path)),
+        Ok(SelectEvent::Selected(selection)) => Some(SelectSessionOutcome::Selected(selection)),
         Ok(SelectEvent::Cancelled) | Err(TryRecvError::Disconnected) => Some(SelectSessionOutcome::Cancelled),
         Ok(SelectEvent::Exited) => Some(SelectSessionOutcome::Exited),
         Ok(SelectEvent::ValidationError(message)) => {

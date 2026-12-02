@@ -332,13 +332,20 @@ fn session_picker_ui_probe_child() {
         .build()
         .unwrap();
     let wait_for_row = "WAIT_FOR:Selectable session";
-    for (keys, expected) in [
+    let validated_session = (JsString::from("selected"), JsString::from("/project/selected"));
+    for (keys, expected, expected_attempts) in [
         (
             vec![wait_for_row, "\r", "WAIT_FOR:Selection blocked once", "\r", "\u{1b}"],
-            SelectSessionOutcome::Selected("/sessions/selected.jsonl".into()),
+            SelectSessionOutcome::Selected(validated_session.clone()),
+            2,
         ),
-        (vec![wait_for_row, "\u{1b}"], SelectSessionOutcome::Cancelled),
-        (vec![wait_for_row, "\u{3}"], SelectSessionOutcome::Cancelled),
+        (
+            vec![wait_for_row, "\r", "WAIT_FOR:Selection blocked once", "\u{1b}"],
+            SelectSessionOutcome::Cancelled,
+            1,
+        ),
+        (vec![wait_for_row, "\u{1b}"], SelectSessionOutcome::Cancelled, 0),
+        (vec![wait_for_row, "\u{3}"], SelectSessionOutcome::Cancelled, 0),
     ] {
         let mut settings = in_memory_settings();
         settings.set_theme(&JsString::from("dark"));
@@ -348,12 +355,13 @@ fn session_picker_ui_probe_child() {
         let terminal_interface: Rc<RefCell<dyn Terminal>> = terminal.clone();
         let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let seen = Arc::clone(&attempts);
+        let session = validated_session.clone();
         let validate = Arc::new(move |path: &JsString| {
             assert_eq!(path, "/sessions/selected.jsonl");
             if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                 Err(JsString::from("Selection blocked once"))
             } else {
-                Ok(())
+                Ok(session.clone())
             }
         });
         let selected = runtime
@@ -366,7 +374,7 @@ fn session_picker_ui_probe_child() {
                     env: &env(&[("COLORFGBG", "0;15")]),
                     control_db_path: None,
                     archived_sessions_loader: None,
-                    validate_selection: Some(validate),
+                    validate_selection: validate,
                 },
             ))
             .unwrap();
@@ -377,24 +385,25 @@ fn session_picker_ui_probe_child() {
             attempts.load(std::sync::atomic::Ordering::SeqCst),
             pi_js_compat::js_json::encode_node_utf8(&JsString::join(terminal.borrow().output.iter(), ""))
         );
-        assert!(!terminal.borrow().active);
-        let output = JsString::join(terminal.borrow().output.iter(), "").to_utf8_lossy();
-        // Frozen picker stops without clearing or drawing again after the last frame.
-        let has_selection = matches!(selected, SelectSessionOutcome::Selected(_));
-        let frame_text = if has_selection {
+        let frame_text = if expected_attempts > 0 {
             "Selection blocked once"
         } else {
             "Selectable session"
         };
-        let (_, frame_tail) = output.rsplit_once(frame_text).expect("last visible picker frame");
-        let (_, stop_output) = frame_tail.split_once("\x1b[?2026l").expect("end of picker frame");
-        assert!(!stop_output.contains("\x1b[2K"), "{stop_output:?}");
-        assert!(!stop_output.contains("\x1b[?2026h"), "{stop_output:?}");
-        if has_selection {
-            assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
-        }
+        assert_picker_stops_on_frame(&terminal.borrow(), frame_text);
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), expected_attempts);
     }
     println!("PICKER_UI_PROOF:ok");
+}
+
+/// Frozen picker stops without clearing or drawing again after the last frame.
+fn assert_picker_stops_on_frame(terminal: &ScriptedTerminal, frame_text: &str) {
+    assert!(!terminal.active);
+    let output = JsString::join(terminal.output.iter(), "").to_utf8_lossy();
+    let (_, frame_tail) = output.rsplit_once(frame_text).expect("last visible picker frame");
+    let (_, stop_output) = frame_tail.split_once("\x1b[?2026l").expect("end of picker frame");
+    assert!(!stop_output.contains("\x1b[2K"), "{stop_output:?}");
+    assert!(!stop_output.contains("\x1b[?2026h"), "{stop_output:?}");
 }
 
 fn run_selector_probe(key: &str) -> String {
