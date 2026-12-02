@@ -63,6 +63,7 @@ const TRANSIENT_PROVIDER_ERROR_PATTERNS: &[&str] = &[
     "upstream_stream_read_error",
     "stream was interrupted",
     "http/?2 stream failed",
+    r"\bupstream SSE stream failed\b",
     "network.?error",
     "connection.?error",
     "connection.?refused",

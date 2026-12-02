@@ -51,6 +51,26 @@ fn classifies_new_pinned_transient_provider_messages() {
     }
 }
 
+#[test]
+fn classifies_upstream_sse_stream_failure() {
+    let transient = expected(ProviderErrorKind::Transient, true, false, false);
+    for text in [
+        "upstream_error: upstream SSE stream failed",
+        "(UPSTREAM sse STREAM FAILED).",
+    ] {
+        assert_eq!(classify_provider_error(&error(text)), transient, "{text}");
+    }
+
+    let unknown = expected(ProviderErrorKind::Unknown, false, false, false);
+    for text in [
+        "upstream_error: invalid model",
+        "not_upstream SSE stream failed",
+        "upstream SSE stream failed_again",
+    ] {
+        assert_eq!(classify_provider_error(&error(text)), unknown, "{text}");
+    }
+}
+
 // Frozen node-fetch pattern `request to \\S+ failed, reason:` matches a URL under `/i`.
 #[test]
 fn classifies_node_fetch_request_failures_as_transient() {

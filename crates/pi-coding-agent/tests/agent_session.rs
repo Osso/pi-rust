@@ -736,6 +736,31 @@ async fn repin_settings_retry_delay_grows_with_attempt() {
     assert!((16.0..=24.0).contains(&delays[1]), "second delay: {}", delays[1]);
 }
 
+#[tokio::test]
+async fn upstream_sse_failure_stops_at_the_session_retry_limit() {
+    let settings = serde_json::from_value(json!({
+        "retry": {"enabled": true, "maxRetries": 1, "baseDelayMs": 0, "provider": {"maxRetries": 0}}
+    }))
+    .unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let failure = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::Error),
+            error_message: Some("upstream_error: upstream SSE stream failed".into()),
+            ..Default::default()
+        },
+    );
+    fixture.faux.set_responses(vec![
+        failure.clone().into(),
+        failure.into(),
+        retry_completion_response().into(),
+    ]);
+    fixture.session.prompt("retry", PromptOptions::default()).await.unwrap();
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
+    fixture.session.dispose();
+}
+
 #[tokio::test(start_paused = true)]
 async fn auto_retry_waits_at_least_provider_retry_after_ms() {
     const RETRY_AFTER_MS: f64 = 200.0;

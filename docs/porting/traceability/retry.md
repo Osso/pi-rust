@@ -2,11 +2,15 @@
 
 Q18 human-error representation and bounded proof: [lossless provider errors](lossless-provider-errors.md). Earlier counts are historical, not rerun evidence.
 
-Frozen authority: `packages/ai/src/utils/retry.ts`, commit `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d` ([lock](../source-lock.json)); Rust `crates/pi-ai/src/utils/retry.rs`; [contract](../../specs/retry.md).
+Frozen authority: `packages/ai/src/utils/retry.ts` at the [source lock](../source-lock.json); Rust `crates/pi-ai/src/utils/retry.rs`; [contract](../../specs/retry.md).
 
-## `b7678e082` re-pin: pending
+## `b7678e082` re-pin: upstream SSE failure
 
-The TypeScript classifier adds the word-bounded phrase `upstream SSE stream failed` to the case-insensitive transient pattern. The changed test uses `upstream_error: upstream SSE stream failed`. Earlier proof does not cover this change; the Rust row remains `todo`. See the [re-pin record](../repin-b7678e082-proof.md).
+| Behavior | Proof |
+|---|---|
+| `upstream_error: upstream SSE stream failed` is transient, retryable, and neither rate-limited nor quota-exhausted. | `retry::classifies_upstream_sse_stream_failure` failed with `Unknown` before the pattern change and passed after it. It also checks mixed case and both word boundaries. |
+| `upstream_error: invalid model` stays unknown and non-retryable. | Same native test; `differential_retry::frozen_retry_classifiers_match_source` compared both gateway messages against the [new pin](../repin-b7678e082-proof.md) as part of 524 assistant-message cases. |
+| Repeated SSE failures use the ordinary session retry budget. | `agent_session::upstream_sse_failure_stops_at_the_session_retry_limit`: with one session retry and zero provider retries, two failures caused exactly two provider calls. A queued third response was not requested. |
 
 ## Integration provenance and verification handoff
 
