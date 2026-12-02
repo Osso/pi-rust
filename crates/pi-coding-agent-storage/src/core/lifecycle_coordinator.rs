@@ -52,7 +52,11 @@ fn schedule_dead_detached_reconciliation_retry(control_db_path: &JsString, artif
     drop(timers);
     let path = control_db_path.clone();
     let artifact_root = artifact_root.cloned();
-    std::thread::spawn(move || run_dead_detached_reconciliation_retry(path, artifact_root, timer));
+    let retry = move || run_dead_detached_reconciliation_retry(path, artifact_root, timer);
+    #[cfg(not(test))]
+    std::thread::spawn(retry);
+    #[cfg(test)]
+    tests::spawn_retry(retry);
 }
 
 fn run_dead_detached_reconciliation_retry(path: JsString, artifact_root: Option<JsString>, timer: Arc<()>) {
@@ -685,5 +689,112 @@ impl From<CommitMultiAgentSteeringDeliveryResult> for SteeringCommandResult {
             CommitMultiAgentSteeringDeliveryResult::Ok { agent, message } => Self::Ok { agent, message },
             CommitMultiAgentSteeringDeliveryResult::Err { error } => Self::Err { error },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::multi_agent_store::AgentLifecycle;
+    use crate::core::session_control_db::read_multi_agent_runtime_ownership;
+    use std::cell::Cell;
+    use std::sync::mpsc;
+    use std::thread::{self, JoinHandle};
+
+    const SESSION_PATH: &str = "/tmp/supervisor.jsonl";
+    const AGENT_ID: &str = "dead";
+
+    struct PausedRetry {
+        resume: mpsc::Sender<()>,
+        worker: JoinHandle<()>,
+    }
+
+    thread_local! {
+        static CAPTURE_NEXT_RETRY: Cell<Option<mpsc::Sender<PausedRetry>>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn spawn_retry(retry: impl FnOnce() + Send + 'static) {
+        let Some(capture) = CAPTURE_NEXT_RETRY.take() else {
+            thread::spawn(retry);
+            return;
+        };
+        let (resume, wait) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            // If the test fails before release, do not leave a retry running against its fixture.
+            if wait.recv().is_ok() {
+                retry();
+            }
+        });
+        capture
+            .send(PausedRetry { resume, worker })
+            .expect("capture retry worker");
+    }
+
+    fn persist_dead_detached_runtime(db: &JsString) {
+        let now = iso_time::now_iso_string();
+        let identity = ProcessIdentity {
+            pid: 1_000_000_000,
+            start_time_ticks: 1,
+            incarnation: None,
+        };
+        let agent = js_json::from_value(&pi_js_compat::js_json!({
+            "id": AGENT_ID, "parentId": "main", "displayName": "Explorer", "agentType": "explore",
+            "cwd": "/tmp/worktree", "permission": {"policy": "on-request", "narrowed": true},
+            "lifecycle": "running", "detached": true, "revision": 1, "createdAt": now, "updatedAt": now,
+            "worker": {"adapter": "runtime", "handleId": identity.pid.to_string()},
+        }))
+        .unwrap();
+        let result = create_multi_agent_child_with_runtime_ownership(
+            db,
+            &CreateMultiAgentChildWithRuntimeOwnershipInput {
+                session_path: SESSION_PATH.into(),
+                agent_id: AGENT_ID.into(),
+                process_identity: identity,
+                owner: MultiAgentRuntimeOwnerIdentity {
+                    session_id: "supervisor-session".into(),
+                    agent_id: None,
+                },
+                now_iso: now,
+                agent,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            result,
+            CreateMultiAgentChildWithRuntimeOwnershipResult::Ok { .. }
+        ));
+    }
+
+    #[test]
+    fn successful_reconciliation_cancels_the_pending_retry_like_frozen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("control.sqlite");
+        let db = JsString::from(path.to_str().unwrap());
+        persist_dead_detached_runtime(&db);
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (capture, captured) = mpsc::channel();
+        CAPTURE_NEXT_RETRY.set(Some(capture));
+        let reconcile =
+            || LifecycleCoordinator::reconcile_dead_detached_runtimes(&db, &iso_time::now_iso_string(), None).unwrap();
+        assert_eq!(reconcile(), 0, "contention schedules a retry");
+        let paused = captured.try_recv().expect("retry must be scheduled under contention");
+        writer.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(reconcile(), 1, "manual recovery clears the pending retry");
+        let agent = read_multi_agent_agent(&db, SESSION_PATH, AGENT_ID).unwrap().unwrap();
+        assert_eq!(agent.lifecycle, AgentLifecycle::Failed);
+        let owner = read_multi_agent_runtime_ownership(&db, SESSION_PATH, &AGENT_ID.into())
+            .unwrap()
+            .unwrap();
+        assert!(owner.process_identity.is_none());
+        drop(writer);
+        std::fs::remove_file(&path).unwrap();
+        // Run the real retry to completion instead of guessing when its worker has finished.
+        paused.resume.send(()).unwrap();
+        paused.worker.join().expect("retry worker settles");
+        assert!(
+            !path.exists(),
+            "cancelled retry must not reopen a removed DB, frozen=false"
+        );
     }
 }
