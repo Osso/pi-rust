@@ -1,0 +1,25 @@
+{
+  "delta": "d3e64b6bf0bff1f3ba3984a4c6809ea400de7843",
+  "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+  "parent": "ee7af85b0a32464f8dde08dcd52445cdb6729435",
+  "reference": "../delta-lock.json",
+  "history": "The common TS pin has no Rio branch. Rust d1fee3eca added that branch before it had an approved lock; 37aa4fc50 removed it to match the pin. The approved TS delta adds only that branch to the production module. Its Rust port restores the same branch.",
+  "ported": [
+    "Match only lowercased TERM_PROGRAM=rio, after WezTerm and before Warp. Return Kitty graphics, true color, and OSC 8 hyperlinks together.",
+    "Leave tmux and screen ahead of Rio, and leave iTerm2 and the remaining detectors after it. Do not change the conservative result for unknown terminals."
+  ],
+  "excluded": "No common-pin change, new Rio environment marker, or change to caching, probes, or rendering.",
+  "fixture": "With PI_APPROVED_DELTA=1, the terminal_image_detect_rio_delta operation in oracle/tui-leaves-oracle.ts selects terminal-image.ts by the exact delta commit and verifies its live bytes. The ordinary operation still uses the common pin. No saved expected outputs from the delta are used.",
+  "nativeProof": {
+    "invocation": "cargo test --locked --offline -j4 -p pi-tui --test terminal_image --test differential_terminal_image --no-fail-fast",
+    "cases": [
+      "terminal_image::detects_known_terminals and detects_unknown_terminal_as_conservative assert concrete capabilities.",
+      "differential_terminal_image::rio_capabilities_match_the_approved_typescript_delta checks the common pin's conservative Rio result, then compares all three Rust and live TS fields for ten cases: Rio, mixed-case Rio, tmux by flag or TERM, tmux ahead of screen, screen with and without a color hint, Rio ahead of iTerm2, and two unknown terminals. The ordinary differential still checks the rest of the module against the common pin."
+    ],
+    "red": "The native and live-delta tests failed before the Rust branch was restored: direct Rio had no images, false true color, and false hyperlinks instead of Kitty graphics and both flags true. The common-pin differential still passed.",
+    "green": "36 native tests and 2 differentials passed; the existing tmux child probe entry point was ignored in the top-level run and executed by its parent test.",
+    "upstream": "64 tests passed when run with node --test on the delta's unchanged packages/tui/test/terminal-image.test.ts inside scripts/test-sandbox.py, including both Rio cases and the unknown-terminal case.",
+    "gates": "Targeted pi-tui Clippy with -D warnings, cargo fmt --check, pinned no-emit oracle typecheck, and source inventory passed. The locked inventory stayed at 901 rows and 210192 lines.",
+    "logs": "target/rio-capabilities-proof/ in the port-rio-capabilities worktree"
+  }
+}

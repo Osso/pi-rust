@@ -21,6 +21,12 @@ Tests: `crates/pi-tui/tests/differential_autocomplete.rs`, `editor_history.rs`, 
 
 - [x] Allocate Kitty image IDs in the signed 32-bit range `[1, 0x7fffffff]`; see `terminal_image::allocate_image_id_stays_in_signed_32_bit_range` and the [terminal-image traceability](../porting/traceability/terminal-image.md).
 
+## Approved Rio terminal delta `d3e64b6bf`
+
+- [x] An exact, case-insensitive `TERM_PROGRAM=rio` enables Kitty graphics, true color, and OSC 8 hyperlinks. `TERM` and `TERMINAL_EMULATOR` alone do not identify Rio.
+- [x] tmux and screen take priority over Rio. Neither enables images; true color still requires a `COLORTERM` hint. tmux enables hyperlinks only when forwarding is confirmed, and screen never enables them.
+- [x] Outside those multiplexers, Rio takes priority over an inherited iTerm2 session marker. Unknown terminals keep their existing capabilities. See the [live delta proof](../porting/deltas/rio-capabilities.json).
+
 Remaining Q2 component/deletion work is tracked in the [Q2 proof](../porting/q2-tui-components-proof.md). Cell/image dimensions remain u32 (approved numeric-domain gap); typed invalid-JS inputs remain excluded. No claim of complete component parity until the module proofs finish.
 
 Markdown exports only frozen options (ordered-list markers/backslash escapes); LaTeX and source transforms are absent. Streaming render caches top-level tokens by next token type, width and serialized fingerprint. Same text/padding/theme retains caches; invalidate/theme replacement clears token caches. Default style prefixes are lazy and cached, with theme replacement invalidation.

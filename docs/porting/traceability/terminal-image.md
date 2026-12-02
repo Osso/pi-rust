@@ -6,7 +6,7 @@ Authority: [source lock](../source-lock.json), `4d836f6c5`, 544 lines. Rust: `cr
 |---|---|
 | ImageProtocol, TerminalCapabilities, CellDimensions, ImageDimensions, ImageRenderOptions, ImageCellSize | typed Rust structs/enums; dimensions remain u32 |
 | get/setCellDimensions; get/set/resetCapabilitiesCache | process-global mutex state; terminal_image native/differential and Image component tests |
-| detectCapabilities; probeTmuxHyperlinks | ordered tmux/screen/Kitty/Ghostty/WezTerm/Warp/iTerm/WT/VSCode/Alacritty/JetBrains/default matrix; Alacritty recognizes `TERM_PROGRAM`, `TERM` prefix, and `ALACRITTY_WINDOW_ID`; `differential_terminal_image`; private real executable exit0/exit1 probe in `terminal_image::tmux_probe_requires_a_successful_exit` |
+| detectCapabilities; probeTmuxHyperlinks | ordered tmux/screen/Kitty/Ghostty/WezTerm/Rio (approved delta)/Warp/iTerm/WT/VSCode/Alacritty/JetBrains/default matrix; Alacritty recognizes `TERM_PROGRAM`, `TERM` prefix, and `ALACRITTY_WINDOW_ID`; `differential_terminal_image`; private real executable exit0/exit1 probe in `terminal_image::tmux_probe_requires_a_successful_exit` |
 | isImageLine | beginning/embedded/very-long/nonimage lines; native plus frozen differential |
 | allocateImageId | nondeterministic allocation in the signed 32-bit range 1..=0x7fffffff; not cross-process RNG identity |
 | encodeKitty | flags, optional dimensions/id/C=1, empty/single/chunked data; native plus frozen differential |
@@ -42,4 +42,8 @@ Kitty image IDs fit a signed 32-bit integer. `terminal_image::allocate_image_id_
 
 ## W97 correction against 0da55c1d3
 
-The pin has no Rio branch, and neither `AGENTS.md` nor the [delta lock](../delta-lock.json) records the Rust-only branch from `d1fee3eca` as approved. `TERM_PROGRAM=rio` alone now uses the unknown-terminal result: no image protocol, no OSC 8, and true color only when `COLORTERM` provides a hint. `differential_terminal_image` compares all three fields for Rio directly against the pinned detector.
+The common pin has no Rio branch. `37aa4fc50` removed the then-unapproved Rust branch from `d1fee3eca`: outside a multiplexer and without another terminal marker, the pinned detector returns no images, no OSC 8, and true color only with a `COLORTERM` hint.
+
+## Approved Rio delta `d3e64b6bf`
+
+The delta restores the same single `TERM_PROGRAM` branch after WezTerm and before Warp. `terminal_image::detects_known_terminals` checks all three capabilities for Rio. `differential_terminal_image::rio_capabilities_match_the_approved_typescript_delta` checks the common pin's conservative result separately, then compares the Rust detector with the live delta for direct and mixed-case Rio, tmux and screen precedence, an inherited iTerm2 marker, and unknown terminals. See the [live delta proof](../deltas/rio-capabilities.json).

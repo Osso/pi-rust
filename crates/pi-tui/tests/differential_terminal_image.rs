@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 const SOURCE_DIRECTORY: &str = "packages/tui/src";
 static CAPS_LOCK: Mutex<()> = Mutex::new(());
 
+type DetectionCase<'a> = (&'a [(&'a str, &'a str)], bool);
+
 fn caps(images: Option<ImageProtocol>, true_color: bool, hyperlinks: bool) -> TerminalCapabilities {
     TerminalCapabilities {
         images,
@@ -386,9 +388,8 @@ fn assert_optimized_image_cell_size(oracle: &mut oracle::TsOracle) {
 }
 
 fn assert_terminal_detection(oracle: &mut oracle::TsOracle) {
-    let detect_cases: &[(&[(&str, &str)], bool)] = &[
+    let detect_cases: &[DetectionCase<'_>] = &[
         (&[], false),
-        (&[("TERM_PROGRAM", "rio")], false),
         (&[("TMUX", "x"), ("TERM_PROGRAM", "ghostty")], true),
         (&[("TMUX", "x"), ("TERM_PROGRAM", "ghostty")], false),
         (&[("TERM", "tmux-256color"), ("TERM_PROGRAM", "iterm.app")], true),
@@ -434,7 +435,72 @@ fn assert_terminal_detection(oracle: &mut oracle::TsOracle) {
         (&[("GHOSTTY_RESOURCES_DIR", "x")], false),
         (&[("ITERM_SESSION_ID", "x")], false),
     ];
-    let detect_request: Vec<Value> = detect_cases
+    assert_terminal_detection_matches(oracle, "terminal_image_detect", detect_cases);
+}
+
+#[test]
+fn rio_capabilities_match_the_approved_typescript_delta() {
+    let mut oracle = oracle::TsOracle::spawn_with_environment(
+        "tui-leaves-oracle.ts",
+        SOURCE_DIRECTORY,
+        &[("PI_APPROVED_DELTA", "1".into())],
+    );
+    let direct_rio: DetectionCase<'_> = (&[("TERM_PROGRAM", "rio"), ("TERM", "xterm-256color")], false);
+    let common_result = read_ts_detection(&mut oracle, "terminal_image_detect", &[direct_rio]);
+    assert_eq!(common_result, [caps_json(caps(None, false, false))]);
+
+    let cases: &[DetectionCase<'_>] = &[
+        direct_rio,
+        (&[("TERM_PROGRAM", "RiO")], false),
+        (&[("TERM_PROGRAM", "rio"), ("TMUX", "x")], false),
+        (
+            &[
+                ("TERM_PROGRAM", "rio"),
+                ("TERM", "tmux-256color"),
+                ("COLORTERM", "24bit"),
+            ],
+            true,
+        ),
+        (
+            &[("TERM_PROGRAM", "rio"), ("TMUX", "x"), ("TERM", "screen-256color")],
+            true,
+        ),
+        (&[("TERM_PROGRAM", "rio"), ("TERM", "screen-256color")], true),
+        (
+            &[
+                ("TERM_PROGRAM", "rio"),
+                ("TERM", "screen-256color"),
+                ("COLORTERM", "truecolor"),
+            ],
+            true,
+        ),
+        (&[("TERM_PROGRAM", "rio"), ("ITERM_SESSION_ID", "session")], false),
+        (&[("TERM_PROGRAM", "riot")], false),
+        (
+            &[
+                ("TERM", "xterm-rio"),
+                ("TERMINAL_EMULATOR", "rio"),
+                ("COLORTERM", "truecolor"),
+            ],
+            false,
+        ),
+    ];
+    assert_terminal_detection_matches(&mut oracle, "terminal_image_detect_rio_delta", cases);
+}
+
+fn assert_terminal_detection_matches(oracle: &mut oracle::TsOracle, operation: &str, cases: &[DetectionCase<'_>]) {
+    let expected = read_ts_detection(oracle, operation, cases);
+    for ((values, tmux), expected) in cases.iter().zip(expected) {
+        let actual = caps_json(detect_capabilities_in(&environment(values), || *tmux));
+        assert_eq!(
+            actual, expected,
+            "detect mismatch for {values:?}, tmux forwarding: {tmux}"
+        );
+    }
+}
+
+fn read_ts_detection(oracle: &mut oracle::TsOracle, operation: &str, cases: &[DetectionCase<'_>]) -> Vec<Value> {
+    let request_cases: Vec<Value> = cases
         .iter()
         .map(|(values, tmux)| {
             let env: serde_json::Map<String, Value> = values
@@ -444,17 +510,17 @@ fn assert_terminal_detection(oracle: &mut oracle::TsOracle) {
             json!({ "env": env, "tmux": tmux })
         })
         .collect();
-    let response = oracle.request(&json!({
-        "id": "image-detect",
-        "operation": "terminal_image_detect",
-        "cases": detect_request,
+    let mut response = oracle.request(&json!({
+        "id": operation,
+        "operation": operation,
+        "cases": request_cases,
     }));
     assert_eq!(response["ok"], true, "oracle failed: {response}");
-    let results = response["output"]["results"].as_array().unwrap();
-    for ((values, tmux), expected) in detect_cases.iter().zip(results) {
-        let actual = caps_json(detect_capabilities_in(&environment(values), || *tmux));
-        assert_eq!(actual, *expected, "detect mismatch for {values:?}");
-    }
+    let Value::Array(results) = response["output"]["results"].take() else {
+        panic!("{operation} must return a results array");
+    };
+    assert_eq!(results.len(), cases.len(), "{operation} result count");
+    results
 }
 
 fn assert_image_rendering(oracle: &mut oracle::TsOracle) {
