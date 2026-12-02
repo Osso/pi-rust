@@ -36,10 +36,9 @@ impl RestoreFixture {
             Database::Explicit => path("explicit.sqlite").into(),
             Database::Default => get_control_db_path(get_user_state_root().unwrap()),
         };
-        let source = oracle::TsOracle::spawn_with_environment(
+        let source = oracle::TsOracle::spawn(
             "indexed-restore-oracle.mts",
             "packages/coding-agent/src/core/session-manager.ts",
-            &[("PI_APPROVED_DELTA", "1".into())],
         );
         Self {
             dir: path("sessions"),

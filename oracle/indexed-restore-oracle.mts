@@ -5,14 +5,8 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import type { WritableSessionMetadata } from "@pi-oracle-source/coding-agent/src/core/session-control-db.ts";
 import type { SessionManager as Manager } from "@pi-oracle-source/coding-agent/src/core/session-manager.ts";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
-const modulePath = selectApprovedModule(
-	process.argv[2],
-	"packages/coding-agent/src/core/session-manager.ts",
-	"fd5a8c9aa654b2d88fef67b19732d366f339d03e",
-);
-const source = pathToFileURL(modulePath);
+const source = pathToFileURL(process.argv[2]);
 const { SessionManager } = await import(source.href);
 const { readSessionMetadata, writeSessionMetadata } = await import(new URL("./session-control-db.ts", source).href);
 
