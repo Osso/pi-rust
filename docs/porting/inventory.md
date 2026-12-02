@@ -12,11 +12,11 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 ## Re-pin reconciliation (verified: 2026-12-02)
 
-VERIFIED (Git): `440651182bd501c0b86e0a6df1d53e871bc4722b`, tree `6f2407409196b74ff37feeb54d4b6b8da07b544c`, is one commit after `59bd7eefb`. The base matrix is Rust commit `eba4c1c1a` (904 rows, 210,649 lines), after the [TUI padding closure](repin-59bd7eefb-proof.md#implementation-closure).
+VERIFIED (Git): `6610f7afd4702c1a828a0fe686ab6d66bfa2a51a`, tree `364f968568b2af0801e8bf1795bb2de2c7a53d86`, is one commit after `440651182`. The base matrix is Rust commit `c6b28edb1` (905 rows, 210,648 lines), after the [orchestrator closure](repin-440651182-proof.md#implementation-closure).
 
-VERIFIED (inventory): the matrix has **905 unique files / 210,648 lines**: `done` 873, `gap` 29, `partial` 0, `todo` 3. See the [active re-pin proof inventory](repin-440651182-proof.md).
+VERIFIED (inventory): the matrix has **905 unique files / 210,656 lines**: `done` 875, `gap` 29, `partial` 0, `todo` 1. See the [active re-pin proof inventory](repin-6610f7afd-proof.md).
 
-VERIFIED (classification): the [seven package paths](repin-classification.json) match `git diff --name-status -M50% 59bd7eefb 440651182 -- packages`. The inventory adds `orchestrator/src/rpc-lines.ts` and reopens `orchestrator/src/{cli,rpc-process}.ts`. Two documents and two tests do not enter the matrix. The previous classification is at `eba4c1c1a:docs/porting/repin-classification.json`.
+VERIFIED (classification): the [four package paths](repin-classification.json) match `git diff --name-status -M50% 440651182 6610f7afd -- packages`. Only `coding-agent/src/core/prompt-templates.ts` reopens. Two documents and one test file do not enter the matrix. The previous classification is at `c6b28edb1:docs/porting/repin-classification.json`.
 
 ## Repeatable validation
 
