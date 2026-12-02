@@ -627,14 +627,14 @@ struct ReadLineState<'a> {
 
 fn split_read_lines(text: &str, range_limited: bool, buffer_size: usize, file_stat: Option<f64>) -> ReadLineState<'_> {
     let mut all_lines = text.split('\n').collect::<Vec<_>>();
-    let range_has_more_lines = range_limited
-        && (file_stat != Some(buffer_size as f64) || all_lines.last().is_some_and(|line| !line.is_empty()));
+    let range_has_more_lines = file_stat != Some(buffer_size as f64);
     let first_line_cut = range_limited && all_lines.len() == 1;
-    if range_limited && all_lines.len() > 1 {
+    let last_line_empty = all_lines.last() == Some(&"");
+    let discard_last_line = range_has_more_lines || last_line_empty;
+    if range_limited && all_lines.len() > 1 && discard_last_line {
         let _ = all_lines.pop();
     }
-    let ends_with_newline =
-        !range_limited && all_lines.len() > 1 && all_lines.last().is_some_and(|line| line.is_empty());
+    let ends_with_newline = !range_limited && all_lines.len() > 1 && last_line_empty;
     let line_count = if ends_with_newline {
         all_lines.len() - 1
     } else {

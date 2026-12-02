@@ -177,6 +177,7 @@ struct GrepSearch {
     input: GrepInput,
     search_path: JsString,
     is_directory: bool,
+    file_excluded: bool,
     inside_git_repo: bool,
     context: f64,
     effective_limit: f64,
@@ -214,6 +215,13 @@ async fn prepare_grep_search(
         .is_directory(&search_path)
         .await
         .map_err(|_| ToolError::new(js_format!("Path not found: {}", search_path)))?;
+    let file_excluded = if !is_directory && let Some(glob) = input.glob.as_ref().filter(|glob| glob.starts_with('!')) {
+        // An explicit file exclusion is cwd-relative; its display label is still the basename.
+        let relative = relative_path(cwd, &search_path).map_err(|error| ToolError::new(error.message().clone()))?;
+        !matches_grep_glob(&relative, glob)
+    } else {
+        false
+    };
     let inside_git_repo = is_inside_git_repo(&search_path).await;
     let context = if input.context > 0.0 {
         input.context.floor().min(MAX_SAFE_INTEGER)
@@ -225,6 +233,7 @@ async fn prepare_grep_search(
         input,
         search_path,
         is_directory,
+        file_excluded,
         inside_git_repo,
         context,
         effective_limit,
@@ -604,7 +613,7 @@ fn record_rg_chunk(matches: &mut MatchCollection, reader: &mut LineBuffer, bytes
         reader.feed(bytes, None);
         reader.take_completed_lines()
     };
-    if matches.killed_due_to_limit {
+    if search.file_excluded || matches.killed_due_to_limit {
         return false;
     }
     for line in lines {

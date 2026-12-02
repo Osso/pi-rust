@@ -161,6 +161,42 @@ fn run_config_is_ignored() {
     assert_eq!(text, "fixture.txt:1: aXb\nfixture.txt:2: a.b");
 }
 
+#[test]
+fn grep_globs_distinguish_explicit_files_and_directories() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(temp.path().join("src/nested")).expect("test directories");
+    std::fs::write(temp.path().join("src/main.ts"), "needle\n").expect("main file");
+    std::fs::write(temp.path().join("src/nested/skip.ts"), "needle\n").expect("nested file");
+    let tool = GrepTool::new(temp.path().to_str().expect("utf-8 test path"));
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let cases = [
+        ("src", "nested/*.ts", "nested/skip.ts:1: needle"),
+        ("src", "!nested/*.ts", "main.ts:1: needle"),
+        ("src/main.ts", "!lib/*.ts", "main.ts:1: needle"),
+        ("src/main.ts", "!*.ts", "main.ts:1: needle"),
+        ("src/main.ts", "*.js", "main.ts:1: needle"),
+        ("src/main.ts", "lib/*.ts", "main.ts:1: needle"),
+        ("src/main.ts", "!src/*.ts", "No matches found"),
+    ];
+    for (path, glob, expected) in cases {
+        let result = runtime
+            .block_on(tool.execute(
+                "grep-glob".to_owned(),
+                json!({"pattern": "needle", "path": path, "glob": glob}),
+                None,
+                Arc::new(|_result| Ok(())),
+                None,
+            ))
+            .expect("grep result");
+        assert_eq!(
+            json!(result.content),
+            json!([{"type": "text", "text": expected}]),
+            "path {path:?}, glob {glob:?}"
+        );
+        assert!(result.details.is_none(), "path {path:?}, glob {glob:?}");
+    }
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/executable_script.rs"]
 pub mod shared_executable_script;
