@@ -5,12 +5,16 @@
 mod config_probe;
 use crate::shared_executable_script as executable_script;
 
+#[path = "../../../oracle/worker.rs"]
+mod worker;
+use worker::OracleWorker;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::Command;
 
 use pi_coding_agent::config::{
     InstallContext, SelfUpdatePackageTarget, detect_install_method, get_self_update_command,
@@ -38,46 +42,33 @@ fn config_probe_child() {
 }
 
 struct OracleProcess {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    worker: OracleWorker,
 }
 
 impl OracleProcess {
     fn spawn(package_dir: &Path) -> Self {
         let root = source_root();
-        let mut child = Command::new(root.join("node_modules/.bin/tsx"))
+        let mut command = Command::new(root.join("node_modules/.bin/tsx"));
+        command
             .arg("--tsconfig")
             .arg(root.join("tsconfig.json"))
             .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../oracle/config-oracle.ts"))
             .arg(root.join("packages/coding-agent/src/config.ts"))
             .env_clear()
             .env("PI_PACKAGE_DIR", package_dir)
-            .env("HOME", "/home/tester")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("tsx must start the config oracle");
-        let stdin = child.stdin.take().expect("oracle stdin");
-        let stdout = BufReader::new(child.stdout.take().expect("oracle stdout"));
-        Self { child, stdin, stdout }
+            .env("HOME", "/home/tester");
+        Self {
+            worker: OracleWorker::spawn(&mut command).expect("tsx must start the config oracle"),
+        }
     }
 
     fn request(&mut self, request: &Value) -> Value {
-        serde_json::to_writer(&mut self.stdin, request).expect("request serializes");
-        self.stdin.write_all(b"\n").unwrap();
-        self.stdin.flush().unwrap();
+        serde_json::to_writer(&mut self.worker.stdin, request).expect("request serializes");
+        self.worker.stdin.write_all(b"\n").unwrap();
+        self.worker.stdin.flush().unwrap();
         let mut line = String::new();
-        self.stdout.read_line(&mut line).expect("oracle response");
+        self.worker.stdout.read_line(&mut line).expect("oracle response");
         serde_json::from_str(&line).expect("oracle response must be JSON")
-    }
-}
-
-impl Drop for OracleProcess {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
