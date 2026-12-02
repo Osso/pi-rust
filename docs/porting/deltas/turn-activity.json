@@ -1,0 +1,30 @@
+{
+  "delta": "4f65f903487a5c2a262838188881d698e95980a7",
+  "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+  "parent": "5df006477ed41f06e4e6d8c3fbdf45cff46049a4",
+  "reference": "../delta-lock.json",
+  "fixture": "Engine::FrozenTurnActivity selects the exact live TS checkout by full commit; the mandatory sandbox validates the locked source hashes and mounts the checkout read-only. Mixed daemon tests run its actual CLI and worker processes using a private loopback provider and private control databases.",
+  "ported": [
+    "Initialize a server-owned worker's turn to {busy:false,since:<startup ISO timestamp>}. Update it on agent_start and agent_settled before normal event forwarding, only when busy changes. All other frames leave it unchanged.",
+    "Both summary projections insert turn after runtimeInstanceId and before sessionPath, with keys busy then since, only for an owned worker whose directory entry is not ended. Omit it for external and ended entries, including the last-summary fallback after stopping an empty worker whose metadata disappears.",
+    "No change to the publisher's polling, throttle, revisions, event envelopes, hub forwarding or protocol version. Existing RPC dispatch and goal continuation scheduling supply the events."
+  ],
+  "excluded": [
+    "The preceding remote execution-grant and socket creation-mode deltas (and other unrelated post-pin changes) are not ported. The common pin and preceding explicit locks remain unchanged.",
+    "No new heartbeat, persistence, RPC event, or goal scheduling behavior. Independent producer/timer interleavings retain the existing repository scheduling gap."
+  ],
+  "nativeProof": {
+    "invocation": "cargo test -j4 -p pi-coding-agent --test server_worker --test server_remote --no-fail-fast turn_activity_delta -- --test-threads=1",
+    "cases": [
+      "turn_activity_delta_only_changes_on_busy_transitions",
+      "turn_activity_delta_native_spoke_publishes_to_source_hub",
+      "turn_activity_delta_source_spoke_publishes_to_native_hub",
+      "turn_activity_delta_goal_continuation_keeps_one_busy_interval"
+    ],
+    "red": "The native parser/summary test and native-spoke wire test fail with absent turn; after naming the goal fixture to avoid an unrelated session-name reminder, the unchanged native worker's goal process test also fails with absent turn. TS-spoke to native-hub already passes.",
+    "green": "4/4 pass. Both directions compare full ordered session_updated and the hub's cached list summary, including host/stale tags. They verify startup, held busy, unsolicited settled update, timestamp bounds and canonical format, direct attach, external/ended omission and the empty-session stop fallback (metadata gone).",
+    "repeat": "The worker event test uses the directory's live/ended state and concrete lifecycle frames, checking timestamp identity on repeated transitions and other events and exact session_event sequences and payloads. An ended but still-owned record omits turn.",
+    "goal": "The native server runs a real mission over RPC with a held model response, a Supervisor mailbox review and one continued prompt. Its event order is agent_start, agent_end, agent_start, agent_end, agent_settled. The repeated start preserves the busy timestamp; the completed continuation finally publishes idle. The test also verifies the persisted mission and continuation count.",
+    "logs": "target/turn-activity-proof/{red,red-goal,green}.log in the port-turn-activity worktree"
+  }
+}

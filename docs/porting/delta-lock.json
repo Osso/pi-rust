@@ -116,6 +116,23 @@
         "packages/coding-agent/test/suite/server-session-model.test.ts": "90c6794984b9c770ee05ee12058cee112180e4863a255ec87a006e98549e9fe7",
         "packages/coding-agent/test/suite/headless-codex-restriction-recovery.test.ts": "e69cd2d61eafe3b5bf3ae94535a9de98a31e186645cdbf2595005774ba4af0b5"
       }
+    },
+    {
+      "approved": "2026-12-01",
+      "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+      "commit": "4f65f903487a5c2a262838188881d698e95980a7",
+      "checkout": "/home/osso/.worktrees/pi-delta-4f65f9034",
+      "modules": {
+        "packages/coding-agent/src/cli/server-command.ts": "ed4600e0dc1203eefda0ddd6cc8111e3db17a712d38b9021f92afb8401d9756a",
+        "packages/coding-agent/src/cli/server-worker.ts": "0a9bf12752b2918b87df172d62078c634924a91c102dc86e4916eeebf7fc217e",
+        "packages/coding-agent/src/cli/server-daemon.ts": "9c912f1bc5e4cf99cf8074c59cf8170ef6c9937dc9c65c8dd444dc7aa6786ae4",
+        "packages/coding-agent/src/cli/server-hub.ts": "02ab3396e6891defd9e6d5dec7d85394965696da2c3bdf7681fec4a8ed27d46e",
+        "packages/coding-agent/src/cli/server-spoke-link.ts": "85ed4d64cc49f5ea738657842c5cb132d9814b16302c72b950dd0afa57fc31f1",
+        "packages/coding-agent/src/cli.ts": "908fa7ef8b9a4d5423f6e90a1676548bbd5c4529434a1bf224be1a05336166ec",
+        "packages/coding-agent/src/modes/rpc/rpc-mode.ts": "c97c34fb2c17876385e78bb7e3a063c6db668530449e61d860cd6ed1fe6ada55",
+        "packages/coding-agent/test/suite/server-session-turn.test.ts": "16db28c6976ae2de3ed6870c41109fbbc93cc83850b8d7792d612f0a9477db4a",
+        "packages/coding-agent/test/suite/regressions/goal-single-continuation.test.ts": "0e191fa45353ea91350b79a98789231b8ff2219840df6f6e5c86fd96a17b189e"
+      }
     }
   ]
 }

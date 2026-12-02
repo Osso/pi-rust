@@ -30,6 +30,7 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 - `crates/pi-coding-agent/tests/agent_session.rs::prompt_rejects_unknown_slash_command`: no event for pre-dispatch rejection.
 - `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: exact empty extension-event wire shape.
 - `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: frozen/native RPC event payload.
+- `crates/pi-coding-agent/tests/server_remote/turn_activity.rs::turn_activity_delta_goal_continuation_keeps_one_busy_interval`: a live server worker runs a mission's automatic continuation, with `agent_end` followed by another `agent_start`, not `agent_settled`. The final settle and unchanged busy interval are observable in [server summaries](server.md).
 
 ## Known gaps (current cycle)
 

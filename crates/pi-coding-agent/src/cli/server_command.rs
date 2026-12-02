@@ -69,7 +69,7 @@ pub struct Client {
 
 /// One worker process and the server-owned question and attachment state associated with it.
 pub type SharedWorker = Arc<Mutex<Worker>>;
-/// Ordered wire summary; the optional main `model` is distinct from child models in `agents`.
+/// Ordered wire summary; the optional `turn` belongs to the live worker and `model` belongs to the main thread.
 pub type ServerSessionSummary = JsObject;
 pub type PublishUpdates = Arc<dyn Fn() + Send + Sync>;
 
@@ -176,6 +176,12 @@ impl WorkerProcess {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTurn {
+    pub busy: bool,
+    pub since: JsString,
+}
+
 pub struct Worker {
     pub child: Option<Arc<WorkerProcess>>,
     pub stdin: Option<Arc<AsyncMutex<ChildStdin>>>,
@@ -184,6 +190,8 @@ pub struct Worker {
     pub cwd: JsString,
     pub name: Option<JsString>,
     pub runtime_instance_id: JsString,
+    /// Main agent dispatch state, independent of heartbeat health.
+    pub turn: SessionTurn,
     pub sequence: u64,
     pub request_number: u64,
     pub pending: IndexMap<JsString, oneshot::Sender<JsValue>>,
