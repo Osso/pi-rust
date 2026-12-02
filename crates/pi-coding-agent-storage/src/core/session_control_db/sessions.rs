@@ -714,13 +714,15 @@ pub fn write_session_model(
             "
 			UPDATE session_metadata
 			SET model_provider = ?, model_id = ?, updated_at = ?
-			WHERE session_path = ?
+			WHERE session_path = ? AND (model_provider IS NOT ? OR model_id IS NOT ?)
 			",
             params![
                 provider,
                 model_id,
                 crate::utils::iso_time::now_iso_string(),
-                session_path
+                session_path,
+                provider,
+                model_id,
             ],
         )?;
         Ok(())

@@ -47,3 +47,7 @@ Both the [daemon](server-daemon.md#final-frames-at-eof--0da55c1d3) and [spoke li
 - `crates/pi-coding-agent/tests/server_command.rs` — frozen command, response and persistence comparisons.
 - `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs` — real `pi` server and worker process comparisons, including the full observer RPC allowlist and lifecycle events.
 - `crates/pi-coding-agent/tests/server_hub.rs` — frozen hub routing and snapshot behavior.
+
+## Approved `b06cd0ccc` — main model summary
+
+The added optional `ServerSessionSummary.model` field is represented in the existing ordered `JsObject`, not a new nullable DTO. `handle_list_sessions` returns the worker projection unchanged; both real mixed hub/spoke directions preserve the new field and omission. [Worker projection](server-worker.md) and [delta proof](../deltas/session-summary-model.json).

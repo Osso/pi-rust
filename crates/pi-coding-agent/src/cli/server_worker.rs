@@ -215,6 +215,12 @@ fn make_session_summary(
     insert_summary_identity(&mut summary, entry, resumable, supervisor_id);
     insert_summary_status(&mut summary, entry);
     insert_summary_owner(&mut summary, entry, worker_instance);
+    if let Some(metadata) = resumable.get(&entry.session_id)
+        && let Some(model_id) = metadata.model_id.as_deref().filter(|id| !id.is_empty())
+    {
+        let provider = metadata.model_provider.as_deref().unwrap_or("undefined");
+        summary.insert("model".into(), JsValue::String(format!("{provider}/{model_id}").into()));
+    }
     summary
 }
 

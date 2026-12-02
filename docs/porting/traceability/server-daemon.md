@@ -41,3 +41,5 @@ Daemon shutdown interrupts that drain and waits for the cancelled writer to drop
 
 Bug hunt 2026-11-29: missing socket ancestors are created with mode 0700 like Node `mkdirSync({ recursive, mode })`. Proof: `parity_daemon_ignores_an_empty_hub_setting` runtime-directory mode.
 Discrepancy (frozen bug, not ported) 2026-11-29: an invalid configured `hubCommand` (e.g. `[]` with a remote hub) throws after listen; TS reports `pi server: ...`, sets exit code 1 and keeps serving without signal handlers. Rust reports the same error and exits 1; the stale socket is removed at next start.
+
+Approved `b06cd0ccc` requires no publisher logic change: ordered summaries already form the snapshot fingerprint and the payload of `session_updated`. The real mixed hub/spoke summary-model tests observe the initial omission and later added main model, verify order alongside a separate child model, and compare the forwarded frame and cached list byte-for-byte. [Proof](../deltas/session-summary-model.json).

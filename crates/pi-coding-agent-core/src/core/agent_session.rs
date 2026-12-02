@@ -4570,6 +4570,7 @@ impl AgentSession {
             .expect("Agent message_end identity scope");
         *lock(&self.inner.last_assistant_message) = Some((message.clone(), identity));
         self.write_last_assistant_control_message(message);
+        self.persist_current_session_model();
         let mut message = message.clone();
         self.track_duplicate_assistant_turn(&mut message);
         let context_window = self.inner.agent.model().context_window;
@@ -4594,6 +4595,18 @@ impl AgentSession {
             final_error: None,
         }));
         self.inner.retry_attempt.store(0, Ordering::SeqCst);
+    }
+
+    fn persist_current_session_model(&self) {
+        if !self.has_model() {
+            return;
+        }
+        let model = self.model();
+        let result = lock(&self.inner.session_manager)
+            .set_session_model(&JsString::from(model.provider), &JsString::from(model.id));
+        if let Err(error) = result {
+            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
+        }
     }
 
     fn write_last_assistant_control_message(&self, message: &AssistantMessage) {

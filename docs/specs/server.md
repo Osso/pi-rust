@@ -25,6 +25,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Include open `select`, `confirm`, `input`, and `editor` requests in late-attach snapshots until response, dismissal, or worker exit; keep `questions` in `list_questions`.
 - [ ] Verify observers can use only read-only RPC commands and identity-changing RPC commands are rejected.
 - [ ] Publish session and question revisions and cancel unanswered questions when their worker ends.
+- [x] Include optional main-thread `model` as `"<provider>/<modelId>"` in `list_sessions` and `session_updated`, after `sessionPath` and before `agents` and `supervisor`. Use the existing resumable metadata (non-archived, nonresident main sessions with messages), omit the field when its model ID is absent or empty, and never substitute an agent snapshot model. A stored ID without a provider renders `"undefined/<modelId>"`. Linked hubs retain the field and its order.
 - [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 
 ### Questions and hub

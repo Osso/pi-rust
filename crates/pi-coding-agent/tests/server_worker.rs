@@ -463,6 +463,190 @@ fn assert_tool_session_is_hidden(source: &mut oracle::TsOracle, workers: &IndexM
     );
 }
 
+fn summary_model_source(env: &[(&str, OsString)]) -> oracle::TsOracle {
+    let mut environment = env.to_vec();
+    environment.push(("PI_APPROVED_DELTA", "1".into()));
+    oracle::TsOracle::spawn_with_environment(
+        "summary-model-oracle.mts",
+        "packages/coding-agent/src/core/agent-session.ts",
+        &environment,
+    )
+}
+
+#[test]
+fn summary_model_delta_skips_unchanged_sqlite_updates_in_both_directions() {
+    use pi_coding_agent::core::session_control_db::{read_session_metadata, with_control_db, write_session_model};
+
+    let root = tempfile::tempdir().unwrap();
+    let db = get_control_db_path(root.path().to_str().unwrap());
+    let path = "/sessions/model.jsonl";
+    write_metadata(&db, "session", path, "hello", 1, "2026-01-01T00:00:00.000Z");
+    with_control_db(&db, |conn| {
+        conn.execute_batch(
+            "CREATE TABLE model_writes (provider TEXT, model_id TEXT);
+             CREATE TRIGGER observe_model_writes AFTER UPDATE OF model_provider, model_id ON session_metadata
+             BEGIN INSERT INTO model_writes VALUES (NEW.model_provider, NEW.model_id); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mut source = summary_model_source(&[]);
+    let mut source_write = |provider, model_id| -> Value {
+        source.request(&json!({"op":"writeModel","db":db,"path":path,"provider":provider,"modelId":model_id}))
+    };
+    let native_read = || serde_json::to_value(read_session_metadata(&db, path).unwrap().unwrap()).unwrap();
+    let writes = || {
+        with_control_db(&db, |conn| {
+            Ok(conn.query_row("SELECT count(*) FROM model_writes", [], |row| row.get::<_, i64>(0))?)
+        })
+        .unwrap()
+    };
+    let mark_timestamp = || {
+        with_control_db(&db, |conn| {
+            conn.execute(
+                "UPDATE session_metadata SET updated_at = ? WHERE session_path = ?",
+                ["2026-01-01T00:00:00.000Z", path],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        native_read()
+    };
+
+    // TS writes from NULL; Rust reads the persisted row, then TS leaves the row untouched.
+    assert_eq!(source_write("faux", "m1"), native_read());
+    assert_eq!(writes(), 1);
+    let recorded = mark_timestamp();
+    assert_eq!(recorded["modelProvider"], "faux");
+    assert_eq!(recorded["modelId"], "m1");
+    assert_eq!(source_write("faux", "m1"), recorded);
+    assert_eq!(writes(), 1);
+
+    // Rust changes only the provider, then attempts the same write. TS must read the unchanged row.
+    write_session_model(&db, path, "demo", "m1").unwrap();
+    assert_eq!(writes(), 2);
+    let recorded = mark_timestamp();
+    assert_eq!(recorded["modelProvider"], "demo");
+    assert_eq!(recorded["modelId"], "m1");
+    write_session_model(&db, path, "demo", "m1").unwrap();
+    assert_eq!(writes(), 2, "identical model must not update the row");
+    assert_eq!(native_read(), recorded);
+    assert_eq!(source_write("demo", "m1"), recorded);
+
+    // The other column independently makes a write necessary.
+    write_session_model(&db, path, "demo", "m2").unwrap();
+    assert_eq!(writes(), 3);
+    let changed = native_read();
+    assert_eq!(changed["modelId"], "m2");
+    assert_ne!(changed["updatedAt"], recorded["updatedAt"]);
+    assert_eq!(source_write("demo", "m2"), changed);
+    assert_eq!(writes(), 3);
+    assert_eq!(source_write("demo", "m3"), native_read());
+    assert_eq!(writes(), 4);
+}
+
+#[test]
+fn summary_model_delta_matches_source_order_and_omission() {
+    use pi_coding_agent::core::session_control_db::{with_control_db, write_session_model};
+    let state = tempfile::tempdir().unwrap();
+    let agent = tempfile::tempdir().unwrap();
+    std::fs::write(
+        agent.path().join("settings.json"),
+        r#"{"supervisor":{"sessionId":"s-supervisor"}}"#,
+    )
+    .unwrap();
+    let env = [
+        (
+            pi_coding_agent::config::env_state_dir(),
+            state.path().display().to_string(),
+        ),
+        (
+            pi_coding_agent::config::env_agent_dir(),
+            agent.path().display().to_string(),
+        ),
+    ];
+    let _environment = EnvironmentGuard::new(&env);
+    let db = get_control_db_path(state.path().to_str().unwrap());
+    seed_summary_metadata(&db);
+    write_metadata(
+        &db,
+        "s-blank",
+        "/sessions/blank.jsonl",
+        "blank",
+        1,
+        "2026-01-05T00:00:00.000Z",
+    );
+    write_metadata(
+        &db,
+        "s-no-model",
+        "/sessions/no-model.jsonl",
+        "unanswered",
+        1,
+        "2026-01-06T00:00:00.000Z",
+    );
+    write_metadata(
+        &db,
+        "s-id-only",
+        "/sessions/id-only.jsonl",
+        "old metadata",
+        1,
+        "2026-01-07T00:00:00.000Z",
+    );
+    with_control_db(&db, |conn| {
+        conn.execute(
+            "UPDATE session_metadata SET model_id = 'old-id' WHERE session_path = '/sessions/id-only.jsonl'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    write_session_model(&db, "/sessions/blank.jsonl", "demo", "").unwrap();
+    write_session_model(&db, "/sessions/owned.jsonl", "demo", "not-yet-resumable").unwrap();
+    write_session_model(&db, "/sessions/subagent.jsonl", "demo", "child").unwrap();
+    write_session_model(&db, "/sessions/supervisor.jsonl", "faux", "main").unwrap();
+    let source_env = env
+        .iter()
+        .map(|(name, value)| (name.as_str(), OsString::from(value)))
+        .collect::<Vec<_>>();
+    let mut source = summary_model_source(&source_env);
+    let _: Value = source.request(
+        &json!({"op":"writeModel","db":db,"path":"/sessions/resumable.jsonl","provider":"demo","modelId":"indexed"}),
+    );
+    let workers = IndexMap::from([(
+        "worker".into(),
+        Arc::new(Mutex::new(empty_worker("s-owned", "r-owned"))),
+    )]);
+
+    let summaries = session_summaries(&workers).unwrap();
+    let native = JsValue::Array(summaries.into_iter().map(JsValue::Object).collect());
+    let frozen = source.request(&pi_js_compat::js_json!({"op":"summaries"}));
+    assert_eq!(stringify_lossless(&native), stringify_lossless(&frozen));
+    let summary = |id: &str| {
+        native
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["sessionId"].as_string().is_some_and(|value| value == id))
+            .unwrap()
+    };
+    assert_eq!(summary("s-supervisor")["model"], JsValue::String("faux/main".into()));
+    assert_eq!(summary("s-resumable")["model"], JsValue::String("demo/indexed".into()));
+    assert_eq!(
+        summary("s-id-only")["model"],
+        JsValue::String("undefined/old-id".into())
+    );
+    for id in ["s-blank", "s-no-model", "s-owned"] {
+        assert!(summary(id).get("model").is_none(), "{id}");
+    }
+    let child = session_summary_for_id(&workers, &"s-subagent".into()).unwrap().unwrap();
+    let frozen_child = source.request(&pi_js_compat::js_json!({"op":"summaryForId","sessionId":"s-subagent"}));
+    assert_eq!(
+        stringify_lossless(&JsValue::Object(child.clone())),
+        stringify_lossless(&frozen_child)
+    );
+    assert!(!child.contains_key("model"));
+}
+
 fn parse_worker_dialog_fixture(worker: &mut Worker) -> (Vec<Value>, Vec<Value>) {
     parse_worker_line(
         worker,

@@ -1,0 +1,34 @@
+{
+  "delta": "b06cd0ccce6e3b17765cf0b8f1f64e06bab6e3b3",
+  "testDelta": "ee7af85b0a32464f8dde08dcd52445cdb6729435",
+  "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+  "parent": "9cc51ebb89c95eb1d311f540623016edeae12183",
+  "reference": "../delta-lock.json",
+  "fixture": "oracle/summary-model-oracle.mts selects the unique core/agent-session.ts entry in the ee7af85b0 checkout with PI_APPROVED_DELTA=1, then imports the sibling DB and server worker. Mixed server_remote tests launch the actual ee7af85b0 CLI from that same lock; each side answers through its own daemon/worker and a loopback provider.",
+  "ported": [
+    "Record the live session's provider and model ID in its own manager at completed assistant-message tracking, after the last assistant control message and before duplicate/overflow/retry tracking. Do not require text or a successful stop reason; do not write the no-model placeholder.",
+    "Guard the dedicated UPDATE of model_provider/model_id/updated_at with the exact NULL-aware OR of IS NOT comparisons. Ordinary metadata snapshot writes remain unchanged.",
+    "For ordinary and direct session summaries, use only existing resumable metadata to derive the optional top-level provider/modelId string. Omit it with an absent or empty ID; preserve the source's undefined-provider interpolation. Insert after sessionPath and before agents and supervisor. Child snapshots keep their own model projection.",
+    "The existing publisher and hub cache carry the ordered summary unchanged in list_sessions and session_updated; no protocol version or publisher algorithm changes.",
+    "Port the restriction-recovery regression baseline from before the prompt to after the first completed assistant answer (tool-only answer and first refusal); verify unchanged model/settings after recovery without replaying the completed tool."
+  ],
+  "excluded": [
+    "All unrelated post-pin changes (including indexed restore and session-manager/agent-session file splits) remain outside this slice. The separately locked archive and startup/reopen deltas are not changed.",
+    "No change to explicit model/effort selection, restriction policy, child model publication or SQLite schema."
+  ],
+  "nativeProof": {
+    "invocation": "cargo test -j4 -p pi-coding-agent --test server_worker --test server_remote --test agent_session --no-fail-fast summary_model_delta -- --test-threads=1",
+    "cases": [
+      "summary_model_delta_skips_unchanged_sqlite_updates_in_both_directions",
+      "summary_model_delta_matches_source_order_and_omission",
+      "summary_model_delta_native_spoke_publishes_to_source_hub",
+      "summary_model_delta_source_spoke_publishes_to_native_hub",
+      "summary_model_delta_restriction_baseline_is_taken_after_first_answer"
+    ],
+    "red": "Four expected failures: native completed answer left provider absent, persisted restriction baseline was None, native summaries lacked the source model fields, and identical native SQL fired the trigger a third time. The TS-spoke to native-hub check already passed.",
+    "green": "5/5 tests pass, including both real wire directions and both restriction baseline cases.",
+    "persistence": "A real SQLite trigger counts model-specific row updates; a fixed prior updated_at proves no timestamp change for identical pairs. Source reads native-written rows and native reads source-written rows, including the metadata rows produced by the real completed-answer workers.",
+    "wire": "Compare ordered serialized native summaries with the actual delta worker on shared metadata, including empty/absent IDs, old partial metadata, Supervisor and hidden child cases. Both real mixed links preserve the ordered session_updated frame and the hub's list_sessions record (with the source host/stale tags); distinct child models remain nested.",
+    "logs": "target/summary-model-proof/{red,green}.log in the port-summary-model worktree"
+  }
+}

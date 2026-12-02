@@ -16,6 +16,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - [x] Open a persisted session using the supplied metadata DB before restoring persisted metadata; a nonempty explicit cwd override then wins in memory without rewriting that row until a metadata setter writes it. [Approved reopen prerequisite](../porting/deltas/reopen-session-cwd.json).
 - [x] With an indexed cwd for the opened transcript, current-version restore stops its reverse read after retaining the latest compaction's first kept entry. Without a supplied DB or a matching row, keep the preceding `cwd_changed` search and original cwd fallback. Legacy v2 restore loads the complete transcript; indexed cwd wins over the header on explicit opens, and without an index the header wins even if the transcript contains `cwd_changed`. [Indexed restore delta](../porting/deltas/indexed-session-restore.json).
 - [x] Read-only open accepts an explicit metadata DB for cwd selection: indexed cwd, preceding cwd, header cwd, then process CWD. It does not attach that DB, restore the indexed name, rewrite a legacy transcript, or write metadata rows.
+- [x] At completed assistant-message tracking, record the session's current model provider and ID through its manager if a model exists. This applies to tool-only and error answers, not incoming prompts or streaming partials. It supplements explicit model selection and writes only that manager's metadata, not a parent's model or a child snapshot. [Session summary delta](../porting/deltas/session-summary-model.json).
 - [x] Session-info scans require the first transcript header to contain a string `id`.
 - [x] For an active slice, seed message count, first message, and activity time from indexed whole-session metadata; when no row exists, scan the full transcript before appending or writing metadata. Rebuild this accumulator after loading full branch history.
 - [x] Resolve relative session-directory inputs against process CWD for create, open, continue, fork, list, recent lookup, archive/listAll, and indexed path-prefix filtering. For continue selection, use indexed cwd when present, fall back to header cwd without a row, and read selection metadata only when a cwd filter and nonempty control DB path are present. Construct the continued or new manager with the same control DB used for selection, so restore also uses indexed cwd.
@@ -35,6 +36,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 
 - `crates/pi-coding-agent-storage/src/core/session_manager.rs` — manager, record/context projections, migration, persistence and listing.
 - `crates/pi-coding-agent-storage/src/core/readonly_session_manager.rs` — existing isolated read facade and explicit goal mutators; separate coverage row.
+- `crates/pi-coding-agent-core/src/core/agent_session.rs` — completed-assistant-message model recording.
 
 ## Tests asserting this spec
 
@@ -46,6 +48,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - `record_identity_tests` in the manager module — locked v1 collision delta versus frozen discrepancy.
 - `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — explicit DB open and reciprocal persisted cwd against the approved delta.
 - `crates/pi-coding-agent/tests/indexed_restore.rs` — indexed writable/read-only/continue restore against `fd5a8c9aa`, bounded actual read bytes, row absence/no DB fallback, exact legacy migration and reciprocal persisted entries/metadata.
+- `crates/pi-coding-agent/tests/server_remote.rs` and `agent_session.rs` — actual answer-time model metadata, source/native shared rows and the post-answer restriction baseline.
 
 ## Known gaps (current cycle)
 

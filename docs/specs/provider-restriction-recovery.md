@@ -25,6 +25,7 @@ Supervised main sessions record a fresh request UUID and exact original user tex
 - [x] Discard independently delayed advice after abort/reservation/review cancellation, model/goal/request/message change or disposal; queued corrections continue without executing stale advice.
 - [x] Discard independently delayed validation after abort, reservation, model/message replacement or active-tool revision changes, without overwriting a new tool selection. The session cwd has no frozen post-construction assignment; direct JavaScript private-field mutation is outside the typed native API.
 - [x] Restore tools after validation or operative timeout/abort without replay; a fresh explicit human request subsequently retries a transient error normally.
+- [x] Use the persisted model/settings baseline after the first completed assistant answer (including a tool-only answer or an initial refusal). Recovery leaves that model/settings pair unchanged. [Test delta](../porting/deltas/session-summary-model.json).
 
 Native execution state lives in `core/agent_session/restriction.rs`, a child of the existing AgentSession module. The actual-frozen session oracle observes requester kinds, per-call tool sets, model, pending count, assistant/custom/tool-result contents and agent_end continuation/willRetry fields for twenty-four scenarios, including validation failure without retry events, quota exhaustion without session account fallback, overflow and active-tool revision changes. This is bounded lifecycle proof, not whole transcript equivalence or final acceptance.
 

@@ -27,6 +27,7 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - [x] Read and update TS-created metadata, and survive TS initialization of Rust-created metadata, without obsolete transcript search columns.
 - [x] List active main-session metadata in newest-first order via the partial `session_metadata_main_idx`, excluding archived and sub-agent rows at the DB boundary.
 - [x] Preserve authoritative NULL versus explicit cleared names during metadata updates.
+- [x] `writeSessionModel` updates the model pair and `updated_at` only when either column differs (SQLite `IS NOT`, including NULL). An identical pair performs no model-specific row update; ordinary metadata snapshot writes remain unchanged. [Delta proof](../porting/deltas/session-summary-model.json).
 - [x] Select archive candidates without archiving; expose atomic relocation plus archive/unarchive operations.
 - [x] Resolve direct/transitive subagent paths through plain and `.zst` aliases; remove metadata in bulk.
 - [x] Assign missing mailbox birth on INSERT; enforce unique imported channel origins and restriction request IDs.

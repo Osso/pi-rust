@@ -9104,6 +9104,131 @@ async fn fixture_with_restriction_requester(requester: SupervisorDecisionRequest
     fixture
 }
 
+#[tokio::test]
+async fn summary_model_delta_restriction_baseline_is_taken_after_first_answer() {
+    use pi_ai::providers::faux::{FauxResponseStep, faux_tool_call};
+    use pi_coding_agent::core::session_manager::PersistedSessionModel;
+
+    for tool_first in [true, false] {
+        let advisory_started = Arc::new(tokio::sync::Notify::new());
+        let advisory_release = Arc::new(tokio::sync::Notify::new());
+        let started = advisory_started.clone();
+        let released = advisory_release.clone();
+        let fixture = fixture_with_multi_agent(
+            serde_json::from_value(json!({"retry":{"enabled":true,"maxRetries":3,"baseDelayMs":1}})).unwrap(),
+            vec![Arc::new(EchoTool)],
+            Some(vec!["echo".to_owned()]),
+            None,
+            FixtureOverrides {
+                persist_session: true,
+                faux_api: Some("openai-codex-responses".to_owned()),
+                supervisor_decision_requester: Some(Arc::new(move |_| {
+                    let started = started.clone();
+                    let released = released.clone();
+                    Box::pin(async move {
+                        started.notify_one();
+                        released.notified().await;
+                        Ok(restriction_advisory_reply())
+                    })
+                })),
+                ..Default::default()
+            },
+        )
+        .await;
+        fixture.session.set_active_tools_by_name(&["echo".to_owned()]).unwrap();
+        let read_settings = || {
+            fixture
+                .session
+                .session_manager()
+                .read_persisted_session_settings()
+                .unwrap()
+                .unwrap()
+        };
+        assert!(read_settings().model.is_none(), "no explicit model selection");
+
+        let second_request = Arc::new(tokio::sync::Notify::new());
+        let release_refusal = Arc::new(tokio::sync::Notify::new());
+        let mut responses = Vec::new();
+        if tool_first {
+            responses.push(
+                faux_assistant_message(
+                    vec![faux_tool_call(
+                        "echo",
+                        pi_js_compat::js_json!({"text":"completed"})
+                            .as_object()
+                            .unwrap()
+                            .clone(),
+                        Some("completed-effect".to_owned()),
+                    )],
+                    FauxAssistantMessageOptions::default(),
+                )
+                .into(),
+            );
+            let started = second_request.clone();
+            let release = release_refusal.clone();
+            responses.push(FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                let started = started.clone();
+                let release = release.clone();
+                Box::pin(async move {
+                    started.notify_one();
+                    release.notified().await;
+                    Ok(restriction_response())
+                })
+            })));
+        } else {
+            responses.push(restriction_response().into());
+        }
+        if tool_first {
+            responses.push(restriction_allowed_validation().into());
+            responses.push(faux_assistant_message("Source names listed", Default::default()).into());
+        } else {
+            responses.push(
+                faux_assistant_message(
+                    json!({"allowed":false,"task":RESTRICTION_TASK,"reason":"Not authorized","basisQuote":""})
+                        .to_string(),
+                    Default::default(),
+                )
+                .into(),
+            );
+        }
+        fixture.faux.set_responses(responses);
+        let session = fixture.session.clone();
+        let task = tokio::spawn(async move { session.prompt(RESTRICTION_ORIGINAL, Default::default()).await });
+        let baseline = if tool_first {
+            wait_for_idle_test_event(&second_request).await;
+            let baseline = read_settings();
+            release_refusal.notify_one();
+            wait_for_idle_test_event(&advisory_started).await;
+            assert_eq!(
+                read_settings(),
+                baseline,
+                "refusal preserves the first answer's settings"
+            );
+            baseline
+        } else {
+            wait_for_idle_test_event(&advisory_started).await;
+            read_settings()
+        };
+        assert_eq!(
+            baseline.model,
+            Some(PersistedSessionModel {
+                provider: "faux".into(),
+                model_id: "faux-1".into()
+            })
+        );
+        advisory_release.notify_one();
+        task.await.unwrap().unwrap();
+        assert_eq!(
+            read_settings(),
+            baseline,
+            "recovery must preserve the recorded model and settings"
+        );
+        let tool_results = fixture.session.messages().iter().filter(|message| matches!(message, AgentMessage::ToolResult(result) if result.tool_call_id == "completed-effect")).count();
+        assert_eq!(tool_results, usize::from(tool_first), "completed tool is not replayed");
+        fixture.session.dispose();
+    }
+}
+
 fn restriction_original_request_from_payload(payload: &pi_js_compat::js_json::JsObject) -> JsString {
     let encoded_context = payload
         .get("context")
