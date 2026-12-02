@@ -42,6 +42,10 @@ Proof: `server_command` compares malformed-parent and parent-plus-resume errors 
 
 Both the [daemon](server-daemon.md#final-frames-at-eof--0da55c1d3) and [spoke link](server-spoke-link.md) start commands inline. Host forwarding, attach registration, and RPC validation therefore precede a later EOF or `client_closed`. The rest of a command can finish independently of the transport.
 
+## Re-pin `d13323338` — restore ownership (pending)
+
+`registerStartedWorker` now assigns the known resume ID before inserting the startup reservation. The changed frozen process test lists the restored session during a delayed startup and requires `owner: "server"` and `attachment: "rpc"` before the first `get_state` reply. Existing native restart tests assert eventual ownership, not this boundary. The production coverage row remains `todo`; see [re-pin classification](../repin-d13323338-proof.md#changed-path-classification).
+
 ## Test files
 
 - `crates/pi-coding-agent/tests/server_command.rs` — frozen command, response and persistence comparisons.

@@ -74,7 +74,7 @@ existed in `child_process.rs`; the fix exposes it and deletes the ad-hoc maps.
 ## Discrepancies
 
 - `wait_for_child_process` drains and returns both streams with status. The stream-aware Bash helper preserves pipe identity for its independent UTF-8 boundary buffers; the legacy bytes-only helper remains available for other consumers.
-- `cross-spawn` Windows semantics (PATHEXT resolution and shebang handling) are not ported; `std::process::Command` is used on every platform.
+- `cross-spawn` Windows semantics (PATHEXT resolution and shebang handling) are not ported; `std::process::Command` is used on every platform. The `d13323338` dependency-only Windows update (`cross-spawn` 7.1.2 and dev-only `execa` override 6.0.10) stays within this gap; the frozen POSIX spawn branches are unchanged. See [re-pin classification](../repin-d13323338-proof.md#changed-path-classification).
 - The grace timer is behaviorally proven with real subprocesses rather than virtual timers.
 
 ## Proof inventory
