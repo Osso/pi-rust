@@ -132,14 +132,14 @@ impl ExtensionUiContext for Ui {
         Box::pin(async move { Ok(value) })
     }
 }
-pub fn spawn_oracle(name: &str) -> TsOracle {
+pub(crate) fn spawn_oracle(name: &str) -> TsOracle {
     TsOracle::spawn(
         "example-forms-oracle.ts",
         &format!("packages/coding-agent/examples/extensions/{name}.ts"),
     )
 }
 
-pub async fn compare(
+pub(crate) async fn compare(
     oracle: &mut TsOracle,
     name: &str,
     register: fn(&ExtensionApi) -> Result<(), HandlerError>,
