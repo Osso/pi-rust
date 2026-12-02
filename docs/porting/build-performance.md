@@ -53,3 +53,19 @@ The later rapid A/B touch and behavior-preserving body-edit comparisons do not d
 ## Dev-profile optimization (2026-11-30)
 
 `[profile.dev.package."*"]` and `pi-js-compat` build at `opt-level = 2`. The unoptimized JS string/JSON layer made MB-sized payload tests exceed their timeouts (daemon `repin5_server_attach…`: 132 s timeout → 9.6 s). Workspace crates other than `pi-js-compat` stay unoptimized for build speed. The workspace suite runs under `cargo nextest`.
+
+## Pin-only rebuild: `example_hello` (2026-12-02)
+
+VERIFIED on Rust base `24ab36bc7`: with each version of `tests/support/oracle.rs`, run `cargo test --locked --offline -j6 -p pi-coding-agent --test example_hello` at pin A, replace only `docs/porting/source-lock.json` with pin B, and run again. A and B are the committed lock bytes from `8198fce8a` (TS `b7678e082`) and `e1f9d7281` (TS `40fe130be`), respectively. All four sandboxed runs passed the greeting and schema comparison. One local target directory was used throughout.
+
+| Lock source | Lock in rustc `.d` inputs? | Binary mtime, A → B (Unix ns) | Binary SHA-256 prefix, A → B | Cargo `Finished` time at B |
+|---|---|---|---|---:|
+| Embedded contents | Yes | `1796242686120666276` → `1796242711320322118` | `ff25a45f63e9` → `e473d116ae78` | 2.67 s |
+| Runtime read | No | `1796242747032185027` → unchanged | `5eabe99b371f` → unchanged | 0.15 s |
+
+VERIFIED: with the runtime read, B's lock mtime (`1796242749777281061`) was newer than the executable. Its full SHA-256, inode and dep-info mtime did not change. This measures one warm pin switch for one target, not suite wall time.
+
+- **Path and HEAD:** From `/tmp` with a decoy runtime `CARGO_MANIFEST_DIR`, the same binary passed at both pins. Git Trace2 recorded `git -C <lock.worktree> rev-parse HEAD` at the respective paths. Pairing B's path with A's commit failed at the exact HEAD assertion without recompiling.
+- **Missing lock:** Hiding the lock directory with a read-only mount *inside* the test sandbox made the executable fail with the expected manifest-relative path and `No such file or directory`. No alternate source was selected.
+- **Historical fixture:** At both common pins, `selectSessionSource` returned the common path by default, rejected `historical` without approval, and selected the `0da55c1d3` session runtime with approval. Neither the selector nor the delta lock changed.
+- **Rust input control:** Changing the expected greeting rebuilt the binary and failed the assertion. Restoring the test and pin A passed and reproduced the runtime-read binary's full SHA-256.
