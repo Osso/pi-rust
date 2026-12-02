@@ -103,6 +103,44 @@ fn detects_ds4_configured_context_size_errors_with_commas() {
 }
 
 #[test]
+fn detects_opencode_go_request_body_size_errors() {
+    for detail in [
+        "decoded body exceeds 50331648 bytes",
+        "DECODED BODY EXCEEDS 1048576 BYTES.",
+    ] {
+        let text = format!("400: {{\"message\":\"Upstream request failed: [invalid_request_error] {detail}\"}}");
+        let message = error_message_for_provider(&text, "opencode-go");
+        assert!(is_context_overflow(&message, Some(1_000_000.0)), "{text}");
+    }
+
+    let message = error_message("decoded body exceeds 50331648 bytes");
+    assert!(is_context_overflow(&message, None));
+}
+
+#[test]
+fn rejects_unrelated_opencode_go_http_400_errors() {
+    for detail in [
+        "invalid model",
+        "undecoded body exceeds 50331648 bytes",
+        "decoded body exceeds 50331648 bytes_read",
+        "decoded body exceeds maximum bytes",
+        "decoded body exceeds 50331648 tokens",
+        "Rate limit: decoded body exceeds 50331648 bytes",
+    ] {
+        let text = format!("400: {{\"message\":\"Upstream request failed: [invalid_request_error] {detail}\"}}");
+        let message = error_message_for_provider(&text, "opencode-go");
+        assert!(!is_context_overflow(&message, Some(1_000_000.0)), "{text}");
+    }
+}
+
+#[test]
+fn request_body_size_phrase_requires_an_error_stop() {
+    let mut message = error_message_for_provider("decoded body exceeds 50331648 bytes", "opencode-go");
+    message.stop_reason = StopReason::Stop;
+    assert!(!is_context_overflow(&message, Some(1_000_000.0)));
+}
+
+#[test]
 fn detects_bodyless_status_errors_only_for_cerebras() {
     assert!(is_context_overflow(
         &error_message_for_provider("400 status code (no body)", "cerebras"),
@@ -203,7 +241,12 @@ fn detects_http_413_request_size_errors_without_matching_unrelated_status_text()
 #[test]
 fn exposes_the_overflow_patterns_for_testing() {
     let patterns = get_overflow_patterns();
-    assert_eq!(patterns.len(), 28);
+    assert_eq!(patterns.len(), 29);
+    assert!(
+        patterns
+            .iter()
+            .any(|pattern| pattern.find("Decoded body exceeds 50331648 bytes").is_some())
+    );
     assert!(patterns.iter().any(|pattern| {
         pattern
             .find("prompt too long; exceeded max context length by 100918 tokens")

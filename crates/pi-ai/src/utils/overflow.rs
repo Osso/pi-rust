@@ -3,10 +3,11 @@ use std::sync::OnceLock;
 use crate::types::{AssistantMessage, StopReason};
 
 /// Patterns matching context-overflow error messages from different providers.
-const OVERFLOW_PATTERNS: [&str; 28] = [
+const OVERFLOW_PATTERNS: [&str; 29] = [
     r"prompt (?:is )?too long",
     r"prompt exceeds max length",
     r"request_too_large",
+    r"\bdecoded body exceeds \d+ bytes\b",
     r"exceeded request buffer limit while retrying upstream",
     r"input is too long for requested model",
     r"exceeds the context window",
