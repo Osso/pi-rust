@@ -1621,6 +1621,77 @@ fn tree_selector_search_and_filter_changes_reset_folds() {
 }
 
 #[test]
+fn tree_selector_backspace_removes_whole_query_graphemes() {
+    theme();
+    for backspace in ["\x7f", "\x1b[127;2u", "\x1b[27;2;127~"] {
+        for grapheme in ["e\u{301}", "👩\u{200d}💻"] {
+            let query = format!("find{grapheme}");
+            let entries = vec![
+                user_entry("one", None, &query),
+                user_entry("two", Some("one"), &format!("{query} matching child")),
+                user_entry("three", Some("one"), "find alternative"),
+            ];
+            let mut selector = tree_selector(entries, "one", None);
+            pi_tui::Focusable::set_focused(&mut selector, true);
+            for character in query.chars() {
+                selector.handle_input(&JsString::from(character.to_string()));
+            }
+            assert_eq!(
+                selector.tree_list().borrow().get_search_query(),
+                &JsString::from(query.as_str())
+            );
+            let rendered = plain(&selector.render(120));
+            assert!(rendered.contains(format!("Type to search: {query}")), "{rendered:?}");
+            assert!(rendered.contains("matching child"), "{rendered:?}");
+            assert!(!rendered.contains("find alternative"), "{rendered:?}");
+            selector.handle_input(&JsString::from(CTRL_LEFT)); // fold the root while searching
+            assert!(!plain(&selector.render(120)).contains("matching child"));
+
+            selector.handle_input(&JsString::from(backspace));
+            assert_eq!(
+                selector.tree_list().borrow().get_search_query(),
+                &JsString::from("find"),
+                "{backspace:?}, {query}"
+            );
+            let rendered = plain(&selector.render(120));
+            assert!(rendered.contains("Type to search: find\n"), "{rendered:?}");
+            assert!(rendered.contains("find alternative"), "{rendered:?}");
+            assert!(rendered.contains("matching child"), "{rendered:?}");
+
+            selector.handle_input(&JsString::from("\x1b"));
+            assert!(selector.tree_list().borrow().get_search_query().is_empty());
+            selector.handle_input(&JsString::from(CTRL_LEFT)); // fold again without a query
+            let folded = plain(&selector.render(120));
+            assert!(!folded.contains("matching child"));
+            selector.handle_input(&JsString::from(backspace));
+            assert!(selector.tree_list().borrow().get_search_query().is_empty());
+            assert_eq!(plain(&selector.render(120)), folded);
+        }
+    }
+}
+
+#[test]
+fn tree_selector_label_input_keeps_search_query_while_focused() {
+    theme();
+    let mut tree = build_tree(vec![user_entry("one", None, "find👩\u{200d}💻")]);
+    tree[0].label = Some("tag".into());
+    let mut selector = tree_selector_from_tree(tree, "one");
+    pi_tui::Focusable::set_focused(&mut selector, true);
+    let query = JsString::from("find👩\u{200d}💻");
+    selector.handle_input(&query);
+    selector.handle_input(&JsString::from("L"));
+    selector.handle_input(&JsString::from("\x7f"));
+    assert_eq!(selector.tree_list().borrow().get_search_query(), &query);
+    selector.handle_input(&JsString::from("\x1b"));
+    assert_eq!(selector.tree_list().borrow().get_search_query(), &query);
+    selector.handle_input(&JsString::from("\x7f"));
+    assert_eq!(
+        selector.tree_list().borrow().get_search_query(),
+        &JsString::from("find")
+    );
+}
+
+#[test]
 fn tree_selector_user_only_compaction_view_orders_summary_before_retained_prompts() {
     theme();
     let entries = vec![

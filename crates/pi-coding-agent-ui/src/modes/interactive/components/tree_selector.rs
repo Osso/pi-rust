@@ -21,6 +21,7 @@ use pi_tui::components::input::{Input, InputOptions};
 use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
 use pi_tui::keybindings::{KeybindingsManager, get_keybindings};
+use pi_tui::text_units::grapheme_indices;
 use pi_tui::tui::{Component, Container, Focusable, component};
 use pi_tui::utils::{slice_by_column, visible_width, wrap_text_with_ansi};
 
@@ -1306,8 +1307,9 @@ impl TreeList {
 
     fn handle_search_and_label_key(&mut self, key_data: &JsString, keybindings: &KeybindingsManager) {
         if keybindings.matches(key_data, "tui.editor.deleteCharBackward") {
-            if !self.search_query.is_empty() {
-                self.search_query = self.search_query.slice(0, self.search_query.len().saturating_sub(1));
+            let last = grapheme_indices(&self.search_query).next_back();
+            if let Some((start, _)) = last {
+                self.search_query = self.search_query.slice(0, start);
                 self.folded_nodes.clear();
                 self.apply_filter();
             }

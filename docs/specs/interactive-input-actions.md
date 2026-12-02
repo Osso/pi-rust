@@ -8,6 +8,7 @@ Frozen `interactive-mode.ts` defines these visible input results:
 - Queue restoration clears session and compaction queues. Restore session steering followed by compaction steering, then session follow-ups followed by compaction follow-ups. Join queued input before current editor input with double newlines; omit whitespace-only combined sections without trimming retained text.
 - Dequeue reports `No queued messages to restore`, `Restored 1 queued message to editor`, or `Restored N queued messages to editor`. Clear the pending-message display even when no queued input remains.
 - Tree selection compares the selected entry with the current session leaf when the user activates it. If the leaf moved while the selector was open, navigate to the selected entry instead of reporting `Already at this point` from the stale opening leaf.
+- In `/tree`, the configured backward-character deletion key (including Shift+Backspace by default) removes the last whole grapheme from the search query, preserving the preceding UTF-16 text. A successful deletion clears folds and reapplies the filter; an empty query is unchanged. While the label editor is active, it receives the key instead of the search query.
 
 ## Escape and compaction delivery
 
