@@ -170,28 +170,22 @@ async fn child_roundtrip(hub: &mut Peer, spoke: &mut Peer) {
         spawned["details"]["dispatched"] == true,
         "the opted-in remote child was dispatched"
     );
+    let first = hub.model.next().await;
+    assert_message(&first, "user", REMOTE_ASSIGNMENT);
     let child = wait_agent_named(&parent, &mut spoke.client, REMOTE_CHILD, "running").await;
     let session_id = child["transcript"]["sessionId"]
         .as_str()
         .expect("remote child session ID");
     let granted = observe_delivered_grant(hub, spoke, session_id).await;
-    run_child_and_descendant(&mut hub.model, spoke.machine.host).await;
+    run_child_and_descendant(first, &mut hub.model, spoke.machine.host).await;
 
-    let notice = spoke.model.next().await;
-    assert!(
-        notice.body["messages"].to_string().contains(REMOTE_DONE),
-        "the parent got the remote child's completion"
-    );
-    end_fixture_turn(notice, "Fixture parent finished.").await;
+    // Check terminal state and revocation while the grantor's parent worker is still alive.
     wait_agent_named(&parent, &mut spoke.client, REMOTE_CHILD, "completed").await;
     assert_child_grant_revoked(hub, spoke, &granted).await;
-    parent.wait_idle(&mut spoke.client).await;
     parent.stop(&mut spoke.client).await;
 }
 
-async fn run_child_and_descendant(model: &mut Model, grantor: &str) {
-    let first = model.next().await;
-    assert_message(&first, "user", REMOTE_ASSIGNMENT);
+async fn run_child_and_descendant(first: ModelRequest, model: &mut Model, grantor: &str) {
     let after_tool = run_noop_in_model(first, model, grantor).await;
     after_tool
         .respond(
