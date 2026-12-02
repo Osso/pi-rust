@@ -35,6 +35,13 @@ Tests: Markdown 93 native + 2 differential; utility 5 filtered `suite_core` test
 
 - [x] An appended Kitty image that fits the terminal scrolls into view without a full redraw; a Kitty image taller than the screen uses the full-redraw fallback. See the [TUI traceability](../porting/traceability/tui.md).
 
+## Kitty images on differential redraws
+
+- [x] In Termux, draw a two-row Kitty image that appears after an empty frame on a height-only resize. Do not clear the screen or send a Kitty delete command.
+- [x] On a differential redraw, delete an old Kitty placement in the changed rows before drawing its replacement.
+
+[Capture-terminal proof](../porting/traceability/tui.md#empty-prior-frame-on-termux-resize).
+
 ## Core identity and failure contracts
 
 Overwidth changed-line errors restore end-of-content position, show the cursor and stop the terminal before propagating the descriptive error. RenderRegion.try_render never schedules a root render when it fails. Removing a child removes only its first identical reference. Input/color callbacks use Rc-pointer identity (JS function identity), deduplicate registration, and follow live Set iteration order. Every returned unsubscribe handle removes that callback's current registration whenever invoked, including after removal/re-registration or a previous invocation of the same handle. TERMUX_VERSION is dynamically read and only nonempty values enable its height-resize policy. Nested/restarted CSI extraction retains the frozen unanchored SGR match and carries its style across wraps.
