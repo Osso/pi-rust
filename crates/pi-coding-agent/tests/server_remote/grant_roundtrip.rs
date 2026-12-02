@@ -1,4 +1,4 @@
-//! Combined operator and child grant lifecycles against the exact `77cc3aa79` peer.
+//! Combined operator and child grant lifecycles against the common frozen peer.
 
 use super::{Client, Engine, Machine, Model, ModelRequest, Session, TIMEOUT, wait_agent_named, wait_online};
 use futures_util::FutureExt as _;
@@ -18,12 +18,12 @@ const REMOTE_DONE: &str = "Remote mock completed.";
 
 #[tokio::test]
 async fn grant_roundtrip_native_hub_frozen_spoke() {
-    mixed_pair(Engine::Native, Engine::FrozenGrantAdmin).await;
+    mixed_pair(Engine::Native, Engine::Frozen).await;
 }
 
 #[tokio::test]
 async fn grant_roundtrip_frozen_hub_native_spoke() {
-    mixed_pair(Engine::FrozenGrantAdmin, Engine::Native).await;
+    mixed_pair(Engine::Frozen, Engine::Native).await;
 }
 
 struct Peer {

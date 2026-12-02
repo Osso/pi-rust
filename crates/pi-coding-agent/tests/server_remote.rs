@@ -27,39 +27,20 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 enum Engine {
     Native,
     Frozen,
-    FrozenSummaryModel,
-    FrozenTurnActivity,
-    FrozenGrantAdmin,
 }
 
 impl Engine {
     fn argv(self) -> Vec<String> {
         match self {
             Self::Native => vec![env!("CARGO_BIN_EXE_pi").to_owned()],
-            Self::Frozen => {
-                let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/source-lock.json")).unwrap();
-                frozen_argv(&lock, "worktree")
-            }
-            Self::FrozenSummaryModel => delta_argv("ee7af85b0a32464f8dde08dcd52445cdb6729435"),
-            Self::FrozenTurnActivity => delta_argv("4f65f903487a5c2a262838188881d698e95980a7"),
-            Self::FrozenGrantAdmin => delta_argv("77cc3aa7991052cf2c65bff8a839d1aff8e12991"),
+            Self::Frozen => frozen_argv(),
         }
     }
 }
 
-fn delta_argv(commit: &str) -> Vec<String> {
-    let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/delta-lock.json")).unwrap();
-    let entry = lock["deltas"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|delta| delta["commit"] == commit)
-        .unwrap_or_else(|| panic!("missing delta lock for {commit}"));
-    frozen_argv(entry, "checkout")
-}
-
-fn frozen_argv(lock: &Value, root_key: &str) -> Vec<String> {
-    let root = Path::new(lock[root_key].as_str().unwrap());
+fn frozen_argv() -> Vec<String> {
+    let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/source-lock.json")).unwrap();
+    let root = Path::new(lock["worktree"].as_str().unwrap());
     let output = std::process::Command::new("git")
         .arg("-C")
         .arg(root)
@@ -272,9 +253,7 @@ impl Daemon {
             match self.engine {
                 Engine::Native => rustix::process::kill_process(pid, signal),
                 // tsx launches the actual TypeScript CLI in its own child process.
-                Engine::Frozen | Engine::FrozenSummaryModel | Engine::FrozenTurnActivity | Engine::FrozenGrantAdmin => {
-                    rustix::process::kill_process_group(pid, signal)
-                }
+                Engine::Frozen => rustix::process::kill_process_group(pid, signal),
             }
             .expect("signal private daemon");
         }
@@ -865,9 +844,7 @@ async fn a_running_turn_is_not_moved() {
         let hub_machine = Machine::new(hub_engine, "hub-id", model.endpoint, None);
         let spoke_engine = match hub_engine {
             Engine::Native => Engine::Frozen,
-            Engine::Frozen | Engine::FrozenSummaryModel | Engine::FrozenTurnActivity | Engine::FrozenGrantAdmin => {
-                Engine::Native
-            }
+            Engine::Frozen => Engine::Native,
         };
         let spoke_machine = Machine::new(spoke_engine, "spoke-id", model.endpoint, Some(&hub_machine));
         let (hub, mut hub_client) = hub_machine.start_daemon().await;
@@ -1422,12 +1399,12 @@ const SUMMARY_MODEL: &str = "remote-fixture/remote-model";
 
 #[tokio::test]
 async fn summary_model_delta_native_spoke_publishes_to_source_hub() {
-    mixed_summary_model(Engine::FrozenSummaryModel, Engine::Native).await;
+    mixed_summary_model(Engine::Frozen, Engine::Native).await;
 }
 
 #[tokio::test]
 async fn summary_model_delta_source_spoke_publishes_to_native_hub() {
-    mixed_summary_model(Engine::Native, Engine::FrozenSummaryModel).await;
+    mixed_summary_model(Engine::Native, Engine::Frozen).await;
 }
 
 async fn mixed_summary_model(hub_engine: Engine, spoke_engine: Engine) {
@@ -1478,7 +1455,7 @@ async fn mixed_summary_model(hub_engine: Engine, spoke_engine: Engine) {
         forwarded.to_string(),
         "session_updated wire crosses the link"
     );
-    assert_model_field_order(&local["session"], spoke_engine);
+    assert_model_field_order(&local["session"]);
     let cached = listed_session_summary(&mut dashboard, &session.id).await;
     let mut expected = local["session"].clone();
     expected["hostId"] = json!("spoke-id");
@@ -1490,7 +1467,7 @@ async fn mixed_summary_model(hub_engine: Engine, spoke_engine: Engine) {
     );
     let listed = listed_session_summary(&mut client, &session.id).await;
     assert!(matches(&listed), "{listed}");
-    assert_model_field_order(&listed, spoke_engine);
+    assert_model_field_order(&listed);
     session.stop(&mut client).await;
     drop(local_events);
     drop(client);
@@ -1501,13 +1478,16 @@ async fn mixed_summary_model(hub_engine: Engine, spoke_engine: Engine) {
 
 async fn listed_session_summary(client: &mut Client, session_id: &str) -> Value {
     let list = client.checked("list_sessions", json!({"includeEnded":true})).await;
+    find_listed_session(&list, session_id).clone()
+}
+
+fn find_listed_session<'a>(list: &'a Value, session_id: &str) -> &'a Value {
     list["sessions"]
         .as_array()
         .unwrap()
         .iter()
         .find(|session| session["sessionId"] == session_id)
-        .expect("session is listed")
-        .clone()
+        .unwrap_or_else(|| panic!("session {session_id} is not listed: {list}"))
 }
 
 async fn wait_session_summary_event(client: &mut Client, session_id: &str, matches: impl Fn(&Value) -> bool) -> Value {
@@ -1534,10 +1514,9 @@ fn assert_completed_model_metadata(machine: &Machine, session: &Session) {
     let row = read_session_metadata(&db, session.path.as_str()).unwrap().unwrap();
     assert_eq!(row.model_provider.as_deref(), Some("remote-fixture"));
     assert_eq!(row.model_id.as_deref(), Some("remote-model"));
-    let mut source = oracle::TsOracle::spawn_with_environment(
+    let mut source = oracle::TsOracle::spawn(
         "summary-model-oracle.mts",
-        "packages/coding-agent/src/core/agent-session.ts",
-        &[("PI_APPROVED_DELTA", "1".into())],
+        "packages/coding-agent/src/core/session-control-db.ts",
     );
     let expected: Value = source.request(&json!({"op":"metadata","db":db,"path":session.path}));
     assert_eq!(
@@ -1560,14 +1539,14 @@ fn seed_summary_child(machine: &Machine, session: &Session) {
     bootstrap_multi_agent_agent(&db, session.path.as_str(), &"agent_helper".into(), &child).unwrap();
 }
 
-fn assert_model_field_order(summary: &Value, engine: Engine) {
+fn assert_model_field_order(summary: &Value) {
     let keys = summary
         .as_object()
         .unwrap()
         .keys()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let mut expected = vec![
+    let expected = [
         "firstMessage",
         "sessionId",
         "name",
@@ -1580,12 +1559,11 @@ fn assert_model_field_order(summary: &Value, engine: Engine) {
         "owner",
         "attachment",
         "runtimeInstanceId",
+        "turn",
+        "sessionPath",
+        "model",
+        "agents",
     ];
-    // Native summaries also include the separately approved turn delta; the ee7af85b0 peer predates it.
-    if matches!(engine, Engine::Native) {
-        expected.push("turn");
-    }
-    expected.extend(["sessionPath", "model", "agents"]);
     assert_eq!(keys, expected);
 }
 

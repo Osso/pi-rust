@@ -14,12 +14,12 @@ const CREATED: &str = "2026-12-02T00:00:00.000Z";
 
 #[tokio::test]
 async fn grant_admin_native_hub_and_frozen_spoke() {
-    mixed_grant_admin(Engine::Native, Engine::FrozenGrantAdmin).await;
+    mixed_grant_admin(Engine::Native, Engine::Frozen).await;
 }
 
 #[tokio::test]
 async fn grant_admin_frozen_hub_and_native_spoke() {
-    mixed_grant_admin(Engine::FrozenGrantAdmin, Engine::Native).await;
+    mixed_grant_admin(Engine::Frozen, Engine::Native).await;
 }
 
 async fn mixed_grant_admin(hub_engine: Engine, spoke_engine: Engine) {

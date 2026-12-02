@@ -84,8 +84,8 @@ missing module bytes, read-only delta visibility, private state/network isolatio
 required search/Python tools and nested device entropy. This is not the workspace
 acceptance gate. The prior ad-hoc resident `/opt` alias wrapper is retired.
 
-The `ee7af85b0` session-summary model reference includes the production commit `b06cd0ccc`. `summary-model-oracle.mts` selects its unique `core/agent-session.ts` lock entry, then imports the actual sibling DB and worker modules; it does not select the earlier archive delta's duplicate worker/metadata paths. The two mixed-process tests select the exact `ee7af85b0` CLI from the lock for the TS side. [Delta proof](deltas/session-summary-model.json).
+The archive-list, summary-model, turn-activity, grant-admin, and grant-roundtrip fixtures use the common pin `ca9ba92c4`. The mock oracles import the command, worker, and DB modules from that checkout. The mixed tests launch the common TS CLI on one side and the native binary on the other, in both directions. The turn test checks both live owners in one hub list, including JSON key order, and checks omission after stop.
 
-The `4f65f9034` turn-activity reference is selected by exact commit in `server_remote::Engine::FrozenTurnActivity`. The guard verifies the live checkout and all locked module hashes before the tests; each mixed link launches the actual TS CLI on one side and the native binary on the other. No earlier lock or common source changes. [Delta proof](deltas/turn-activity.json).
+The [archive-list](deltas/archive-list.json), [summary-model](deltas/session-summary-model.json), [turn-activity](deltas/turn-activity.json), and [grant-admin](deltas/remote-grant-admin.json) manifests record the previous proof at `06688e713`, `ee7af85b0`, `4f65f9034`, and `77cc3aa79` respectively. The historical lock entries remain unchanged.
 
 The `d3e64b6bf` Rio reference is selected by exact commit for the `terminal_image_detect_rio_delta` request in `tui-leaves-oracle.ts`. Ordinary terminal detection and other image operations still use the common pin. The sandbox also verifies the hash of the upstream test file. [Delta proof](deltas/rio-capabilities.json).

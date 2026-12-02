@@ -1,4 +1,4 @@
-//! Live post-pin archive-list delta: command responses and real shared storage.
+//! Common-pin archive-list command responses and real shared storage.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -107,11 +107,10 @@ impl ArchiveFixture {
             ),
             (pi_coding_agent::config::env_agent_dir(), agent.display().to_string()),
         ];
-        let mut source_env = env
+        let source_env = env
             .iter()
             .map(|(k, v)| (k.as_str(), OsString::from(v)))
             .collect::<Vec<_>>();
-        source_env.push(("PI_APPROVED_DELTA", "1".into()));
         let source = oracle::TsOracle::spawn_with_environment(
             "archive-list-oracle.mts",
             "packages/coding-agent/src/cli/server-session-admin.ts",
@@ -160,7 +159,7 @@ impl ArchiveFixture {
     async fn compare_command(&mut self, frame: Value) -> Value {
         let expected = self.source_command(&frame);
         let actual = self.native_command(frame.clone()).await;
-        assert_eq!(actual, expected, "approved delta command: {frame}");
+        assert_eq!(actual, expected, "common-pin archive command: {frame}");
         serde_json::from_str(&actual).unwrap()
     }
 
@@ -322,7 +321,7 @@ async fn archive_list_delta_visible_duplicates_and_newest_restore_bidirectionall
     assert_eq!(fixture.assert_metadata(&restored_path)["isArchived"], false);
     assert_eq!(fixture.assert_metadata(&archived_path), Value::Null);
 
-    // The native writer archives the same transcript again. The approved TS command
+    // The native writer archives the same transcript again. The frozen command
     // must now read the native index, restore it, and return the same wire response.
     archive_persisted_session(&fixture.db, &JsString::from(restored_path.to_str().unwrap())).unwrap();
     assert_eq!(fixture.assert_metadata(&archived_path)["isArchived"], true);

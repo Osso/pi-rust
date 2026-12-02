@@ -1,15 +1,13 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
-const module = "packages/coding-agent/src/cli/server-session-admin.ts";
-const root = dirname(dirname(selectApprovedModule(process.argv[2], module)));
-const { handleCommand } = await import(pathToFileURL(join(root, "cli/server-command.ts")).href);
-const { listVisibleSessionIdsAmong } = await import(pathToFileURL(join(root, "cli/server-worker.ts")).href);
-const db = await import(pathToFileURL(join(root, "core/session-control-db.ts")).href);
-const archive = await import(pathToFileURL(join(root, "core/session-archive-storage.ts")).href);
+const source = pathToFileURL(process.argv[2]);
+const { handleCommand } = await import(new URL("./server-command.ts", source).href);
+const { listVisibleSessionIdsAmong } = await import(new URL("./server-worker.ts", source).href);
+const db = await import(new URL("../core/session-control-db.ts", source).href);
+const archive = await import(new URL("../core/session-archive-storage.ts", source).href);
 const controlDbPath = db.getControlDbPath();
 
 type Frame = Record<string, unknown>;
@@ -71,12 +69,13 @@ async function probe(request: Request) {
 			return db.listActiveMainSessionIds(controlDbPath).sort();
 		case "resume":
 			return db.listResumeSessionMetadata(controlDbPath, request.options);
-		case "visibleIds":
-			return [...listVisibleSessionIdsAmong(
-				controlDbPath,
-				new Map(request.workers.map((worker) => [worker.sessionId, worker])),
-				new Set(request.candidates),
-			)].sort();
+		case "visibleIds": {
+			const workers = new Map(request.workers.map((worker) => [
+				worker.sessionId,
+				{ ...worker, turn: { busy: false, since: "2026-01-01T00:00:00.000Z" } },
+			]));
+			return [...listVisibleSessionIdsAmong(controlDbPath, workers, new Set(request.candidates))].sort();
+		}
 	}
 }
 
