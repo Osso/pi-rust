@@ -13,14 +13,23 @@ use std::{
 const FD: &str = r#"#!/usr/bin/python3
 import os, pathlib, sys, time
 root = pathlib.Path(__file__).parent
+
+
+def publish_pid(name):
+    marker = root / name
+    staged = marker.with_suffix('.tmp')
+    staged.write_text(str(os.getpid()))
+    staged.replace(marker)
+
+
 if os.fork() == 0:
-    (root / 'held.pid').write_text(str(os.getpid()))
+    publish_pid('held.pid')
     deadline = time.monotonic() + 10
     while not (root / 'release').exists() and time.monotonic() < deadline:
         time.sleep(0.002)
     (root / 'released').write_text('closed')
     os._exit(0)
-(root / 'parent.pid').write_text(str(os.getpid()))
+publish_pid('parent.pid')
 sys.stdout.write('file.txt\n')
 sys.stdout.flush()
 os._exit(0)
@@ -57,6 +66,27 @@ impl Drop for Fixture {
         }
     }
 }
+
+fn read_published_pid(path: &Path) -> Option<i32> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => panic!("could not read fd PID in {}: {error}", path.display()),
+    };
+    let pid = text
+        .parse::<i32>()
+        .ok()
+        .filter(|pid| *pid > 0 && pid.to_string() == text)
+        .unwrap_or_else(|| panic!("invalid fd PID in {}: {text:?}", path.display()));
+    Some(pid)
+}
+
+fn parent_is_reaped(pid: i32) -> bool {
+    !Path::new(&format!("/proc/{pid}/stat"))
+        .try_exists()
+        .expect("fd parent status must be accessible")
+}
+
 async fn native(fixture: &Fixture, abort: bool, custom_reason: bool) -> Value {
     let controller = AbortController::new();
     let signal = controller.signal();
@@ -76,24 +106,33 @@ async fn native(fixture: &Fixture, abort: bool, custom_reason: bool) -> Value {
         },
     );
     tokio::pin!(pending);
+    let parent_path = fixture.base().join("parent.pid");
+    let held_path = fixture.base().join("held.pid");
     let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
+    let held_pid = loop {
         // Poll completion before checking the exit marker: child.wait has advanced
         // to stdout's EOF wait when the parent has been reaped and the pipe is held.
         tokio::select! { biased;
             result=&mut pending=>panic!("fd completed before pipe release: {result:?}"),
             _=tokio::time::sleep(Duration::from_millis(5))=>{}
         }
-        let parent = std::fs::read_to_string(fixture.base().join("parent.pid")).ok();
-        if let Some(pid) = parent
-            && fixture.base().join("held.pid").exists()
-            && !Path::new(&format!("/proc/{}/stat", pid.trim())).exists()
+        let parent_pid = read_published_pid(&parent_path);
+        let held_pid = read_published_pid(&held_path);
+        if let (Some(parent_pid), Some(held_pid)) = (parent_pid, held_pid)
+            && parent_is_reaped(parent_pid)
         {
-            break;
+            break held_pid;
         }
-        assert!(Instant::now() < deadline, "fd parent was not reaped before abort");
-    }
-    let held = !fixture.base().join("released").exists();
+        assert!(
+            Instant::now() < deadline,
+            "fd parent was not reaped while stdout was held (parent PID: {parent_pid:?}, descendant PID: {held_pid:?})"
+        );
+    };
+    std::fs::read_link(format!("/proc/{held_pid}/fd/1")).expect("fd descendant must still hold stdout");
+    assert!(
+        !fixture.base().join("released").exists(),
+        "fd descendant released stdout before test release"
+    );
     if abort {
         controller.abort(custom_reason.then_some(AbortReason::Value(JsValue::Bool(false))));
     }
@@ -113,7 +152,16 @@ async fn native(fixture: &Fixture, abort: bool, custom_reason: bool) -> Value {
             ])
         })
         .unwrap_or(Value::Null);
-    json!({"parentGone":true,"pipeHeld":held,"aborted":signal.aborted(),"customReason":signal.reason().is_some_and(|reason|matches!(reason,AbortReason::Value(JsValue::Bool(false)))),"result":result})
+    let has_false_reason = signal
+        .reason()
+        .is_some_and(|reason| matches!(reason, AbortReason::Value(JsValue::Bool(false))));
+    json!({
+        "parentGone": true,
+        "pipeHeld": true,
+        "aborted": signal.aborted(),
+        "customReason": has_false_reason,
+        "result": result,
+    })
 }
 #[tokio::test(flavor = "current_thread")]
 async fn abort_after_parent_exit_but_before_stdout_close_matches_frozen() {
@@ -122,10 +170,16 @@ async fn abort_after_parent_exit_but_before_stdout_close_matches_frozen() {
         let source = Fixture::new();
         let expected = oracle
             .request(&json!({"base":source.base().to_str().unwrap(),"fd":source.fd.to_str().unwrap(),"abort":abort,"customReason":custom_reason}));
-        assert_eq!(expected["ok"], true, "source {expected}");
+        assert_eq!(
+            expected["ok"], true,
+            "source abort={abort}, custom_reason={custom_reason}: {expected}"
+        );
         let fixture = Fixture::new();
         let actual = native(&fixture, abort, custom_reason).await;
-        assert_eq!(actual, expected["output"], "abort={abort}");
+        assert_eq!(
+            actual, expected["output"],
+            "abort={abort}, custom_reason={custom_reason}"
+        );
         if abort {
             assert!(actual["result"].is_null());
         } else {
