@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use pi_coding_agent::core::session_control_db::WritableSessionMetadata;
 use pi_coding_agent::core::session_control_db::{
-    RuntimeMailboxAddress, get_control_db_path, list_runtime_mailbox_listeners, read_session_health,
-    register_runtime_mailbox_listener, write_session_goal, write_session_health, write_session_metadata,
+    RuntimeMailboxAddress, get_control_db_path, list_active_session_metadata_by_id, list_runtime_mailbox_listeners,
+    read_session_health, register_runtime_mailbox_listener, write_session_goal, write_session_health,
+    write_session_metadata,
 };
-use pi_coding_agent::core::session_directory::{SessionDirectoryOptions, list_sessions};
+use pi_coding_agent::core::session_directory::{SessionDirectoryOptions, list_sessions, read_session_directory_entry};
 use pi_coding_agent::core::session_health::{SessionCheckStatus, SessionLiveStatus, empty_session_health};
 use tempfile::TempDir;
 
@@ -43,9 +44,9 @@ impl Fixture {
                 cwd: overrides.cwd.unwrap_or("/repo/default").to_owned().into(),
                 name: overrides.name.map(JsString::from),
                 parent_session_path: None,
-                archived_at: None,
+                archived_at: overrides.archived_at.map(str::to_owned),
                 is_archived: None,
-                is_subagent: None,
+                is_subagent: overrides.is_subagent,
                 subagent_name: None,
                 model_provider: None,
                 model_id: None,
@@ -88,6 +89,8 @@ impl Fixture {
 
 #[derive(Default)]
 struct SessionOverrides<'a> {
+    is_subagent: Option<bool>,
+    archived_at: Option<&'a str>,
     name: Option<&'a str>,
     cwd: Option<&'a str>,
     goal: Option<&'a str>,
@@ -417,4 +420,101 @@ fn uses_session_path_as_the_deterministic_tie_break_for_duplicate_metadata() {
     assert_eq!(sessions[0].session_id, "session-live");
     assert_eq!(sessions[0].session_path, "/sessions/z-current.jsonl");
     assert_eq!(sessions[0].cwd.clone(), Some(JsString::from("/repo/current")));
+}
+
+#[test]
+fn exact_directory_metadata_ignores_name_prefix_and_archived_collisions() {
+    let fixture = Fixture::new();
+    fixture.write_session(
+        "target",
+        SessionOverrides {
+            session_path: Some("/sessions/a.jsonl"),
+            ..Default::default()
+        },
+    );
+    fixture.write_session(
+        "target",
+        SessionOverrides {
+            session_path: Some("/sessions/z.jsonl"),
+            is_subagent: Some(true),
+            modified_at: Some("2026-01-01T00:11:00.000Z"),
+            ..Default::default()
+        },
+    );
+    fixture.write_session(
+        "target",
+        SessionOverrides {
+            session_path: Some("/sessions/zz.jsonl"),
+            archived_at: Some("2026-01-01T00:12:00.000Z"),
+            ..Default::default()
+        },
+    );
+    fixture.write_session(
+        "target-extra",
+        SessionOverrides {
+            name: Some("target"),
+            ..Default::default()
+        },
+    );
+    let db = JsString::from(&fixture.control_db_path);
+    let rows = list_active_session_metadata_by_id(&db, &"target".into()).unwrap();
+    assert_eq!(
+        rows.iter().map(|row| row.session_path.clone()).collect::<Vec<_>>(),
+        vec!["/sessions/z.jsonl", "/sessions/a.jsonl"]
+    );
+    assert!(rows[0].is_subagent);
+    assert!(
+        list_active_session_metadata_by_id(&db, &"tar".into())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn exact_directory_entry_reconciles_target_and_competing_pid_only() {
+    let fixture = Fixture::new();
+    for id in ["target", "older", "unrelated"] {
+        fixture.write_session(id, SessionOverrides::default());
+    }
+    let pid = std::process::id();
+    fixture.register_listener("target", pid, None);
+    fixture.register_listener("unrelated", pid + 1, None);
+    let db = JsString::from(&fixture.control_db_path);
+    let conn = rusqlite::Connection::open(&fixture.control_db_path).unwrap();
+    conn.execute("INSERT INTO runtime_mailbox_listeners (recipient_session_id, recipient_agent_id_key, pid, updated_at) VALUES ('older', '', ?, '2025-12-31T23:59:00.000Z')", [pid]).unwrap();
+    let mut unrelated = empty_session_health("unrelated", "2026-01-01T00:00:00.000Z");
+    unrelated.pid = Some(pid + 1);
+    unrelated.agent_generation = 1;
+    unrelated.check_status = SessionCheckStatus::Ok;
+    unrelated.checked_generation = Some(1);
+    write_session_health(&db, &unrelated).unwrap();
+    let read = |id: &str, now| {
+        let rows = list_active_session_metadata_by_id(&db, &id.into()).unwrap();
+        let mut opts = options(now);
+        opts.is_runtime_process_alive = Some(Arc::new(move |candidate| candidate == pid));
+        read_session_directory_entry(&db, &rows[0], &opts).unwrap()
+    };
+    let older = read("older", fixed_now());
+    assert_eq!(older.pid, None);
+    assert!(
+        list_runtime_mailbox_listeners(&db)
+            .unwrap()
+            .iter()
+            .all(|row| row.session_id != "older")
+    );
+    let target = read("target", fixed_now());
+    assert_eq!(target.pid, Some(pid));
+    assert_eq!(target.check_status, SessionCheckStatus::Ok);
+    assert!(target.eligible_to_receive);
+    let stale = read("target", eleven_minutes_from_now());
+    assert_eq!(stale.check_status, SessionCheckStatus::Timeout);
+    assert_eq!(stale.agent_generation, 1);
+    assert!(!stale.eligible_to_receive);
+    assert_eq!(read_session_health(&db, &"unrelated".into()).unwrap(), Some(unrelated));
+    assert!(
+        list_runtime_mailbox_listeners(&db)
+            .unwrap()
+            .iter()
+            .any(|row| row.session_id == "unrelated")
+    );
 }

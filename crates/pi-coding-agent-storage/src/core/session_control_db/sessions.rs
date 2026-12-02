@@ -1115,6 +1115,24 @@ pub fn list_active_session_metadata(
     list_session_metadata_by_archive_state(&control_db_path.into(), Some(false))
 }
 
+/// `listActiveSessionMetadataById`: all non-archived paths for an exact ID, newest first.
+pub fn list_active_session_metadata_by_id(
+    control_db_path: &JsString,
+    id: &JsString,
+) -> Result<Vec<SessionMetadata>, ControlDbError> {
+    with_control_db(control_db_path, |db| {
+        let mut statement = db.prepare(&format!(
+            "{SESSION_METADATA_SELECT} INDEXED BY session_metadata_id_idx
+             WHERE id = ? AND archived_at IS NULL
+             ORDER BY modified_at DESC, updated_at DESC, session_path DESC"
+        ))?;
+        let rows = statement
+            .query_map([encode_node_utf8(id)], query_session_metadata_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows.into_iter().map(session_metadata_from_row).collect())
+    })
+}
+
 /// `listActiveMainSessionMetadata`: non-archived main sessions, newest first.
 pub fn list_active_main_session_metadata(
     control_db_path: impl Into<JsString>,

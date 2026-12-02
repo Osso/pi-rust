@@ -1422,33 +1422,49 @@ pub fn resolve_own_main_runtime_coordination_recipient(
 pub fn list_runtime_mailbox_listeners(
     control_db_path: impl Into<JsString>,
 ) -> Result<Vec<RuntimeMailboxListener>, ControlDbError> {
-    let control_db_path = control_db_path.into();
-    with_control_db(&control_db_path, |db| {
-        let mut statement = db.prepare(
-            "
-				SELECT
-					recipient_session_id,
-					recipient_agent_id_key,
-					pid,
-					runtime_instance_id,
-					session_path,
-					session_path_asserted_at,
-					updated_at
-				FROM runtime_mailbox_listeners
-				",
-        )?;
+    list_runtime_mailbox_listeners_matching(&control_db_path.into(), None)
+}
+
+/// Main listeners competing for the selected session's PID, including the session itself.
+pub fn list_runtime_mailbox_listeners_for_main_session(
+    control_db_path: &JsString,
+    main_session_id: &JsString,
+) -> Result<Vec<RuntimeMailboxListener>, ControlDbError> {
+    list_runtime_mailbox_listeners_matching(control_db_path, Some(main_session_id))
+}
+
+fn list_runtime_mailbox_listeners_matching(
+    control_db_path: &JsString,
+    main_session_id: Option<&JsString>,
+) -> Result<Vec<RuntimeMailboxListener>, ControlDbError> {
+    with_control_db(control_db_path, |db| {
+        let predicate = if main_session_id.is_some() {
+            "WHERE recipient_agent_id_key = '' AND pid = (
+                SELECT pid FROM runtime_mailbox_listeners WHERE recipient_session_id = ? AND recipient_agent_id_key = ''
+            )"
+        } else {
+            ""
+        };
+        let mut statement = db.prepare(&format!(
+            "SELECT recipient_session_id, recipient_agent_id_key, pid, runtime_instance_id,
+                    session_path, session_path_asserted_at, updated_at
+             FROM runtime_mailbox_listeners {predicate}"
+        ))?;
         let rows = statement
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, JsString>(0)?,
-                    row.get::<_, JsString>(1)?,
-                    row.get::<_, u32>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, String>(6)?,
-                ))
-            })?
+            .query_map(
+                rusqlite::params_from_iter(main_session_id.map(encode_node_utf8)),
+                |row| {
+                    Ok((
+                        row.get::<_, JsString>(0)?,
+                        row.get::<_, JsString>(1)?,
+                        row.get::<_, u32>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, String>(6)?,
+                    ))
+                },
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows
             .into_iter()
