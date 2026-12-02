@@ -10,6 +10,16 @@ Historical implemented coverage: coding-agent RPC JSONL framing, auth commands, 
 
 Q3 adds the library-only `pi-orchestrator` workspace crate. Its frozen/delta IPC, storage, child-process and fake-Radius proof boundaries are recorded in [orchestrator proof](docs/porting/orchestrator-proof.md); partial branch proofs remain explicit.
 
+## Install the Rust CLI separately (Linux)
+
+Run `./deploy.sh /absolute/install/prefix` to build the locked release binary
+from `pi-coding-agent` and install it as `<prefix>/bin/pi-rust`. The script
+requires an explicit prefix. It stages the file in `<prefix>/bin` and renames
+it into place. It does not install `pi`, change `PATH`, or start services.
+
+Run `python3 -B scripts/test_deploy.py` to exercise installation and replacement
+in a temporary prefix without changing the installed CLI.
+
 ## Commands
 
 ```text
