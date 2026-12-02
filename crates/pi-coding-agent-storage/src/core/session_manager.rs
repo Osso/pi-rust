@@ -2009,17 +2009,12 @@ fn scan_session_entry_reverse(scan: &mut ReverseSessionScan, entry: SessionEntry
     {
         scan.latest_compaction = Some((entry_id.clone(), first_kept.clone()));
     }
-    if !scan.found_first_kept_entry
-        && scan
+    if !scan.found_first_kept_entry {
+        scan.found_first_kept_entry = scan
             .latest_compaction
             .as_ref()
-            .is_some_and(|(_, first_kept)| first_kept == &entry_id)
-    {
-        scan.found_first_kept_entry = true;
-        return scan.has_authoritative_cwd;
-    }
-    if !scan.found_first_kept_entry {
-        return false;
+            .is_some_and(|(_, first_kept)| first_kept == &entry_id);
+        return scan.found_first_kept_entry && scan.has_authoritative_cwd;
     }
 
     scan.preceding_cwd = cwd_from_changed_entry(&entry);
@@ -2149,9 +2144,8 @@ fn load_session_file_entries(
     has_authoritative_cwd: bool,
 ) -> Result<LoadedCurrentVersionSession, SessionManagerError> {
     super::session_transcript_spool::with_seekable_session_transcript(file_path, |plain| {
-        let header = read_session_header(plain);
-        if header.as_ref().and_then(|header| header.version()) == Some(CURRENT_SESSION_VERSION)
-            && let Some(header) = header
+        if let Some(header) = read_session_header(plain)
+            && header.version() == Some(CURRENT_SESSION_VERSION)
         {
             return load_current_version_entries_from_file(plain, header, has_authoritative_cwd)
                 .map_err(pi_js_compat::callback_error::CallbackError::from);
@@ -3012,15 +3006,11 @@ impl SessionManager {
         self.session_file = Some(source.clone());
         assert_unarchived_session_file(&source)?;
         self.reset_session_name_state();
-        let Some(current) = self.session_file.clone() else {
-            return Ok(());
-        };
-        if exists_sync(&current) {
-            self.load_existing_session_file(&current)?;
+        if exists_sync(&source) {
+            self.load_existing_session_file(&source)?;
         } else {
-            let explicit_path = self.session_file.clone();
             self.new_session(None)?;
-            self.session_file = explicit_path;
+            self.session_file = Some(source);
         }
         Ok(())
     }
