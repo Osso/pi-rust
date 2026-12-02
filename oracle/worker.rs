@@ -5,15 +5,15 @@ use std::thread::{self, JoinHandle};
 
 use rustix::process::{Pid, Signal, kill_process_group};
 
-pub(super) struct OracleWorker {
+pub(crate) struct OracleWorker {
     child: Child,
-    pub(super) stdin: BufWriter<ChildStdin>,
-    pub(super) stdout: BufReader<ChildStdout>,
+    pub(crate) stdin: BufWriter<ChildStdin>,
+    pub(crate) stdout: BufReader<ChildStdout>,
     stderr_relay: Option<JoinHandle<io::Result<u64>>>,
 }
 
 impl OracleWorker {
-    pub(super) fn spawn(command: &mut Command) -> io::Result<Self> {
+    pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
         let mut child = command
             .process_group(0)
             .stdin(Stdio::piped())

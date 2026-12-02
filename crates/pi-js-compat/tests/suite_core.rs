@@ -6,8 +6,7 @@ mod shared_oracle;
 mod shared_oracle_0;
 #[path = "../../pi-tui/tests/support/oracle.rs"]
 mod shared_oracle_1;
-#[path = "support/oracle.rs"]
-mod shared_oracle_2;
+use shared_oracle_1 as shared_oracle_2;
 
 #[path = "abort_signal.rs"]
 pub mod abort_signal;

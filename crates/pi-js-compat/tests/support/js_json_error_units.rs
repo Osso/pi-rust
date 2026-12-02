@@ -1,4 +1,4 @@
-#[path = "oracle.rs"]
+#[path = "../../../pi-tui/tests/support/oracle.rs"]
 mod oracle;
 
 use super::{JsString, parse_lossless};

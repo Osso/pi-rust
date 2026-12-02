@@ -1,8 +1,6 @@
 //! Shared JSONL process boundary for frozen TypeScript oracles.
 
-#[path = "../../../../../oracle/worker.rs"]
-mod worker;
-use worker::OracleWorker;
+use crate::test_oracle::OracleWorker;
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;

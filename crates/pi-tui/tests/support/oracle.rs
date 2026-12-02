@@ -1,6 +1,6 @@
 #[path = "../../../../oracle/worker.rs"]
 mod worker;
-use worker::OracleWorker;
+pub(crate) use worker::OracleWorker;
 
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
