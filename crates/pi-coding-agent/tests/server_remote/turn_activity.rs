@@ -112,6 +112,7 @@ async fn mixed_turn_activity(hub_engine: Engine, spoke_engine: Engine) {
     drop((local_events, client, dashboard));
     spoke.stop().await;
     hub.stop().await;
+    model.finish().await.unwrap();
 }
 
 fn spawn_external_worker(machine: &Machine, id: &str) -> Child {
@@ -361,6 +362,7 @@ async fn turn_activity_delta_goal_continuation_keeps_one_busy_interval() {
     stop_external_worker(&mut supervisor).await;
     drop((updates, events, client));
     daemon.stop().await;
+    model.finish().await.unwrap();
 }
 
 fn assert_goal_prompts(request: &ModelRequest, count: usize) {

@@ -929,6 +929,7 @@ async fn a_running_turn_is_not_moved() {
         drop(spoke_client);
         spoke.stop().await;
         hub.stop().await;
+        model.finish().await.unwrap();
     }
 }
 
@@ -1043,7 +1044,7 @@ async fn mixed_tail_move(hub_engine: Engine, spoke_engine: Engine) {
     drop(spoke_client);
     spoke.stop().await;
     hub.stop().await;
-    drop(model);
+    model.finish().await.unwrap();
 }
 
 #[cfg(target_os = "linux")]
@@ -1431,6 +1432,7 @@ async fn tool_session_is_excluded_from_owned_session_restart() {
         ordinary.stop(&mut client).await;
         drop(client);
         daemon.stop().await;
+        model.finish().await.unwrap();
     }
 }
 
@@ -1516,6 +1518,7 @@ async fn mixed_summary_model(hub_engine: Engine, spoke_engine: Engine) {
     drop(dashboard);
     spoke.stop().await;
     hub.stop().await;
+    model.finish().await.unwrap();
 }
 
 async fn listed_session_summary(client: &mut Client, session_id: &str) -> Value {
@@ -1614,12 +1617,19 @@ struct ModelRequest {
     body: Value,
 }
 
-async fn read_model_request(stream: TcpStream) -> ModelRequest {
+async fn read_model_request(stream: TcpStream) -> Option<ModelRequest> {
     let mut reader = BufReader::new(stream);
+    if reader.fill_buf().await.expect("read model socket").is_empty() {
+        return None;
+    }
     let mut content_length = None;
     loop {
         let mut line = String::new();
-        assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+        assert_ne!(
+            reader.read_line(&mut line).await.unwrap(),
+            0,
+            "EOF in model request headers"
+        );
         if line == "\r\n" {
             break;
         }
@@ -1630,11 +1640,14 @@ async fn read_model_request(stream: TcpStream) -> ModelRequest {
         }
     }
     let mut bytes = vec![0; content_length.expect("request length")];
-    reader.read_exact(&mut bytes).await.unwrap();
-    ModelRequest {
+    reader
+        .read_exact(&mut bytes)
+        .await
+        .expect("read complete model request body");
+    Some(ModelRequest {
         stream: reader.into_inner(),
         body: serde_json::from_slice(&bytes).unwrap(),
-    }
+    })
 }
 
 impl ModelRequest {
@@ -1664,6 +1677,7 @@ impl ModelRequest {
 struct Model {
     endpoint: std::net::SocketAddr,
     requests: mpsc::UnboundedReceiver<ModelRequest>,
+    shutdown: tokio::sync::oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -1672,10 +1686,18 @@ impl Model {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = listener.local_addr().unwrap();
         let (send, requests) = mpsc::unbounded_channel();
+        let (shutdown, mut stop) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let request = read_model_request(stream).await;
-                if send.send(request).is_err() {
+            loop {
+                let (stream, _) = tokio::select! {
+                    // Drain queued connections before shutdown so teardown cannot hide a truncated request.
+                    biased;
+                    accepted = listener.accept() => accepted.expect("accept model connection"),
+                    _ = &mut stop => return,
+                };
+                if let Some(request) = read_model_request(stream).await
+                    && send.send(request).is_err()
+                {
                     return;
                 }
             }
@@ -1683,6 +1705,7 @@ impl Model {
         Self {
             endpoint,
             requests,
+            shutdown,
             task,
         }
     }
@@ -1693,12 +1716,49 @@ impl Model {
             .expect("model request timed out")
             .expect("model request")
     }
+
+    async fn finish(self) -> Result<(), tokio::task::JoinError> {
+        drop(self.shutdown);
+        tokio::time::timeout(TIMEOUT, self.task)
+            .await
+            .expect("model listener did not stop")
+    }
 }
 
-impl Drop for Model {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
+#[tokio::test]
+async fn model_listener_serves_a_request_after_an_empty_connection() {
+    let mut model = Model::new().await;
+    drop(TcpStream::connect(model.endpoint).await.unwrap());
+    let mut client = TcpStream::connect(model.endpoint).await.unwrap();
+    client
+        .write_all(b"POST / HTTP/1.1\r\nContent-Length: 13\r\n\r\n{\"turn\":\"ok\"}")
+        .await
+        .unwrap();
+    assert_eq!(model.next().await.body, json!({"turn":"ok"}));
+    model.finish().await.unwrap();
+}
+
+async fn assert_partial_model_request_fails(bytes: &[u8], expected: &str) {
+    let model = Model::new().await;
+    let mut client = TcpStream::connect(model.endpoint).await.unwrap();
+    client.write_all(bytes).await.unwrap();
+    client.shutdown().await.unwrap();
+    let error = model.finish().await.expect_err("truncated request must fail teardown");
+    assert!(error.is_panic() && error.to_string().contains(expected), "{error}");
+}
+
+#[tokio::test]
+async fn model_listener_reports_partial_header_at_teardown() {
+    assert_partial_model_request_fails(b"POST / HTTP/1.1\r\nContent-Len", "EOF in model request headers").await;
+}
+
+#[tokio::test]
+async fn model_listener_reports_partial_body_at_teardown() {
+    assert_partial_model_request_fails(
+        b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\n{}",
+        "read complete model request body",
+    )
+    .await;
 }
 
 async fn wait_agent(parent: &Session, client: &mut Client, lifecycle: &str) -> Value {
@@ -1811,6 +1871,8 @@ async fn mixed_child(hub_engine: Engine, spoke_engine: Engine) {
     drop(spoke_client);
     spoke.stop().await;
     hub.stop().await;
+    parent_model.finish().await.unwrap();
+    child_model.finish().await.unwrap();
 }
 
 async fn start_remote_child_and_assert_running(
@@ -1995,6 +2057,8 @@ async fn local_host_spawn_stays_a_subagent_across_daemon_restart() {
     parent.stop(&mut client).await;
     drop(client);
     daemon.stop().await;
+    parent_model.finish().await.unwrap();
+    child_model.finish().await.unwrap();
 }
 
 async fn assert_remote_assignment_persisted_once(spoke_client: &mut Client, cwd: &Path, transcript: &Value) {
