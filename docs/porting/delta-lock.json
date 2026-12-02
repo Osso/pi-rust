@@ -174,6 +174,23 @@
         "packages/coding-agent/src/cli/server-spoke-link.ts": "85ed4d64cc49f5ea738657842c5cb132d9814b16302c72b950dd0afa57fc31f1",
         "packages/coding-agent/src/cli/server-wire.ts": "31a9a369e3256e4fc7819740ef25f2472d7fcc9e71484ac738609680a2ed9224"
       }
+    },
+    {
+      "approved": "2026-11-30",
+      "base": "293fea626ea8dc51d450db47868829c7c152bbba",
+      "commit": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+      "checkout": "/home/osso/.worktrees/pi-rust-source-0da55c1d3",
+      "modules": {
+        "packages/coding-agent/src/cli/open-session.ts": "f0c4b3394ffc7005bbf307a492bb295f53e518bdb9a24dbf616b1531db3dc464",
+        "packages/coding-agent/src/core/agent-session-runtime.ts": "b476a7cb7eabecd5be755952ceac32b5fe647ae5ea1f395b9fe7bcf00cb02e59",
+        "packages/coding-agent/src/core/agent-session.ts": "f426506f40f26b0a90a3e53a7cf456927daf2d45c9d9405bf858597932a33fff",
+        "packages/coding-agent/src/core/self-restart.ts": "e9e3043bc491b406e9eb673c240b6c08e67c304a75038c2c2c3a58bfb9c85fd4",
+        "packages/coding-agent/src/core/session-control-db.ts": "d78e9782580b5de3b6e5bba24488eab33fb08cc57bc767c277229d1eb5e75c14",
+        "packages/coding-agent/src/core/session-cwd.ts": "4b247f8078f9aa9c92125179251f08d42e4488d630d08607f979f8736be89cb9",
+        "packages/coding-agent/src/core/session-manager.ts": "5167b57062d7bb05372f447df9ea50079006557fffc8597d4009dcceea926f22",
+        "packages/coding-agent/src/core/session-reverse-scan.ts": "25689b17dd06d38430cac08f2f41bf3df03e011bbb23155cc64f0acf28a6e1df",
+        "packages/tui/src/terminal-image.ts": "76054dc7753b6271cf03a0058691e19b9a257c8700f27adccb02805e9d48f382"
+      }
     }
   ]
 }

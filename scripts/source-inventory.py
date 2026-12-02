@@ -11,12 +11,29 @@ SOURCE_EXTENSIONS = {".ts", ".js", ".mjs", ".cjs", ".c", ".sh", ".sql", ".css", 
 OTHER_EXTENSIONS = {".md", ".json", ".jsonl", ".service", "", ".png", ".node", ".wasm"}
 STATUSES = {"todo", "partial", "done", "gap"}
 REMOVED = "## Removed by re-pin (old pin only)"
-REPIN_BASE = "b7ee62f1e16f6e8dfc5c319ff89addce495cf8f6"  # matrix at 293fea626 before the 0da55c1d3 re-pin
+REPIN_BASE = "2edd485f7308907ad6cc031140af70e7c48b3245"  # matrix at 0da55c1d3 before the ca9ba92c4 re-pin
 
 
 def git(root, *args):
     return subprocess.run(["git", "--no-optional-locks", "-C", str(root), *args],
                           check=True, capture_output=True).stdout
+
+
+
+def verify_checkout(source, lock):
+    head, tree = git(source, "rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines()
+    assert head == lock["commit"], f"Source HEAD mismatch: {head}"
+    assert tree == lock["tree"], f"Source tree mismatch: {tree}"
+    status = git(source, "status", "--porcelain", "--untracked-files=normal").decode()
+    assert not status, f"Source checkout is not clean:\n{status}"
+
+
+def verify_classification(source, previous, pinned, changes):
+    raw = git(source, "diff", "--name-status", "-z", "-M50%", previous, pinned, "--", "packages")
+    fields = iter(raw.decode().removesuffix("\0").split("\0") if raw else ())
+    actual = [[status[0], [next(fields) for _ in range(2 if status[0] in "RC" else 1)]]
+              for status in fields]
+    assert actual == changes, f"Classification differs from Git diff {previous}..{pinned}"
 
 
 def select_sources(files):
@@ -146,19 +163,21 @@ def main():
     root = Path(__file__).resolve().parent.parent
     lock = json.loads((root / "docs/porting/source-lock.json").read_text())
     source = Path(lock["worktree"])
-    assert git(source, "rev-parse", "HEAD").decode().strip() == lock["commit"]
-    git(source, "diff", "--exit-code", lock["commit"], "--", "packages")
+    verify_checkout(source, lock)
+    previous = json.loads(git(root, "show", f"{REPIN_BASE}:docs/porting/source-lock.json"))["commit"]
+    changes = json.loads((root / "docs/porting/repin-classification.json").read_text())
+    verify_classification(source, previous, lock["commit"], changes)
     names = git(source, "ls-tree", "-r", "--name-only", lock["commit"], "--", "packages").decode().splitlines()
     expected, excluded = select_sources({name: (source / name).read_bytes() for name in names})
     matrix = root / "docs/porting/coverage.md"
     if args.write:
         old_text = git(root, "show", f"{REPIN_BASE}:docs/porting/coverage.md").decode()
         old = {row[0]: row for row in parse_rows(old_text.split(REMOVED)[0])}
-        changes = json.loads((root / "docs/porting/repin-classification.json").read_text())
         removed_rust_sources = json.loads((root / "docs/porting/removed-rust-sources.json").read_text())
         rows, removed = repin_rows(old, expected, changes, lock["commit"])
         matrix.write_text(render(rows, removed + parse_removed(old_text), removed_rust_sources))
     counts = validate(matrix.read_text(), expected)
+    print(f"PASS: source {lock['commit']} (tree {lock['tree']}); {len(changes)} classified package paths")
     print(f"PASS: {len(expected)} unique rows, {sum(expected.values())} lines; zero missing/extra/duplicate/count mismatches")
     print("Statuses:", dict(sorted(counts.items())))
     print("Excluded non-source/test categories:", dict(sorted(excluded.items())))
