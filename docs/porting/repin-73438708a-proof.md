@@ -8,13 +8,19 @@ VERIFIED (classification): three modified package paths, no additions, renames o
 
 The [11413358f integrated module closure](repin-11413358f-proof.md#integrated-module-closure-2026-12-02) records the Google signature replay proof. Its source and test bytes are unchanged. The prior gate at Rust `52dff9fcf` is reported by the user: 8,530 passed, 173 skipped; strict Clippy, oracle, format and inventory passed. These are historical results, not execution at `73438708a`. Existing [delta locks](delta-lock.json) and historical selectors remain unchanged.
 
-## Pending changed module
+## Integrated changed module (2026-12-02)
 
 | Source (under `packages/`) | VERIFIED source change | Status |
 |---|---|---|
-| `coding-agent/extensions/goal/src/mission.ts` | `/mission improve` expands to the fixed continuous-improvement objective using the normal mission-set path; the command description includes the shortcut. Frozen tests cover normal continuation and rejection of `improve extra` without creating or replacing a mission. | `todo`; Rust port and behavioral proof pending. |
+| `coding-agent/extensions/goal/src/mission.ts` | `/mission improve` expands to the fixed continuous-improvement objective using the normal mission-set path; the command description includes the shortcut. Frozen tests cover normal continuation and rejection of `improve extra` without creating or replacing a mission. | `done`; integrated at `9568873c4`. |
 
-## Infrastructure verification
+VERIFIED (Git and source): the exact pinned `mission.ts` diff adds the objective constant, command description and trimmed-argument rewrite before the existing set parser and schedule comparison. Rust commits `336126243` and `268d1e0ea` in `/home/osso/.worktrees/pi-rust-port-mission-improve` implement the same rewrite. The mission implementation, tests, [spec](../specs/goal-missions.md) and [trace](traceability/goal-extension.md) are unchanged between worktree HEAD `268d1e0ea` and integration `9568873c4`. No changelog asset is mapped in Rust.
+
+Implementation-worktree report (not a new execution on master): RED had two expected shortcut failures and a passing extra-argument rejection test; GREEN passed all eight focused mission tests, including the existing frozen set/pause/resume/clear history-payload comparison. Targeted Clippy, formatting, inventory and upstream payload checks were reported passing. The three new native tests cover creation with exact payload/notification/status/FollowUp, rejection without mutation, and replacement with working-goal preservation. The persistence entry schema is unchanged; the shortcut uses the existing set writer. No separate reciprocal format run for the shortcut is claimed.
+
+Integrated coverage: 903 rows, 210,569 lines; 874 done, 29 gap, 0 partial, 0 todo.
+
+## Infrastructure verification (before module integration)
 
 VERIFIED (2026-12-02; protected runs via `scripts/test-sandbox.py` unless indicated):
 
@@ -26,4 +32,4 @@ VERIFIED (2026-12-02; protected runs via `scripts/test-sandbox.py` unless indica
 | `test_source_inventory.py`, `test_test_sandbox.py` | 3/3 and 16/16 pass. Protected invocations validate the locked historical HEADs and module hashes. |
 | `cargo fmt --check` (unguarded) | Pass. |
 
-No mission behavior proof or new workspace acceptance gate is claimed.
+No new workspace acceptance gate or master behavioral-test execution is claimed.
