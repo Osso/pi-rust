@@ -28,38 +28,8 @@ async fn fixture_requests_cache_errors_and_completions_match() {
             .unwrap()
             .success()
     );
-    let mut issues = (1..=25)
-        .map(|i| json!({"number":i,"title":format!("Fix issue {i}"),"state":"OPEN"}))
-        .collect::<Vec<_>>();
-    issues.push(json!({"number":101,"title":"🦀 Unicode café","state":"CLOSED"}));
-    for remote in [
-        "git@github.com:owner/repo.git",
-        "https://github.com/owner/repo.git",
-        "http://github.com/owner/repo",
-        "https://example.org/owner/repo",
-    ] {
-        let _ = std::process::Command::new("git")
-            .args(["-C", cwd, "remote", "remove", "origin"])
-            .output()
-            .unwrap();
-        assert!(
-            std::process::Command::new("git")
-                .args(["-C", cwd, "remote", "add", "origin", remote])
-                .status()
-                .unwrap()
-                .success()
-        );
-        for response in [
-            json!({"code":0,"stdout":serde_json::to_string(&issues).unwrap(),"stderr":""}),
-            json!({"code":0,"stdout":"[]","stderr":""}),
-            json!({"code":0,"stdout":"invalid","stderr":""}),
-            json!({"code":7,"stdout":"","stderr":"  fixture failure\n"}),
-            json!({"code":9,"stdout":"","stderr":""}),
-        ] {
-            std::fs::write(temp.path().join("response"), response.to_string()).unwrap();
-            harness::compare("github-issue-autocomplete",Arc::new(|api| {let result=example::github_issue_autocomplete_extension(api);Box::pin(async move {result})}),json!({"cwd":cwd,"path":path,"cases":[{"event":"session_start"},{"event":"autocomplete","text":"#"},{"event":"autocomplete","text":"#1"},{"event":"autocomplete","text":"#café"},{"event":"autocomplete","text":"#9999"},{"event":"autocomplete","text":"not#1"},{"event":"autocomplete","text":"\t#2"},{"event":"autocomplete","text":"#Fix"},{"event":"autocomplete","text":"#","aborted":true},{"event":"autocomplete","text":"#x#"},{"event":"autocomplete","text":"\n#1"},{"event":"autocomplete","text":"#�"},{"event":"session_start"},{"event":"autocomplete","text":"#101"}]})).await;
-        }
-    }
+    compare_issue_matrix(cwd, &path).await;
+    // The fallback delegates without waiting for the eager gh preload. Keep it isolated.
     assert!(
         std::process::Command::new("git")
             .args([
@@ -103,6 +73,69 @@ async fn fixture_requests_cache_errors_and_completions_match() {
     let nongit = tempfile::tempdir().unwrap();
     harness::compare("github-issue-autocomplete",Arc::new(|api| {let result=example::github_issue_autocomplete_extension(api);Box::pin(async move {result})}),json!({"cwd":nongit.path(),"path":path,"cases":[{"event":"session_start"},{"event":"autocomplete","text":"#1"}]})).await;
     pi_js_compat::process_env::remove("PATH");
+}
+
+async fn compare_issue_matrix(cwd: &str, path: &str) {
+    let mut issues = (1..=25)
+        .map(|i| json!({"number":i,"title":format!("Fix issue {i}"),"state":"OPEN"}))
+        .collect::<Vec<_>>();
+    issues.push(json!({"number":101,"title":"🦀 Unicode café","state":"CLOSED"}));
+    let matrix_request = json!({"cwd":cwd,"path":path,"cases":[
+        {"event":"session_start"},
+        {"event":"autocomplete","text":"#"},
+        {"event":"autocomplete","text":"#1"},
+        {"event":"autocomplete","text":"#café"},
+        {"event":"autocomplete","text":"#9999"},
+        {"event":"autocomplete","text":"not#1"},
+        {"event":"autocomplete","text":"\t#2"},
+        {"event":"autocomplete","text":"#Fix"},
+        {"event":"autocomplete","text":"#","aborted":true},
+        {"event":"autocomplete","text":"#x#"},
+        {"event":"autocomplete","text":"\n#1"},
+        {"event":"autocomplete","text":"#�"},
+        {"event":"session_start"},
+        {"event":"autocomplete","text":"#101"}
+    ]});
+    let name = "github-issue-autocomplete";
+    let mut oracle = harness::spawn_oracle(name, &matrix_request);
+    for remote in [
+        "git@github.com:owner/repo.git",
+        "https://github.com/owner/repo.git",
+        "http://github.com/owner/repo",
+        "https://example.org/owner/repo",
+    ] {
+        let _ = std::process::Command::new("git")
+            .args(["-C", cwd, "remote", "remove", "origin"])
+            .output()
+            .unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["-C", cwd, "remote", "add", "origin", remote])
+                .status()
+                .unwrap()
+                .success()
+        );
+        for response in [
+            json!({"code":0,"stdout":serde_json::to_string(&issues).unwrap(),"stderr":""}),
+            json!({"code":0,"stdout":"[]","stderr":""}),
+            json!({"code":0,"stdout":"invalid","stderr":""}),
+            json!({"code":7,"stdout":"","stderr":"  fixture failure\n"}),
+            json!({"code":9,"stdout":"","stderr":""}),
+        ] {
+            std::fs::write(std::path::Path::new(cwd).join("response"), response.to_string()).unwrap();
+            let mut request = matrix_request.clone();
+            let actual = harness::run(
+                name,
+                Arc::new(|api| {
+                    let result = example::github_issue_autocomplete_extension(api);
+                    Box::pin(async move { result })
+                }),
+                &mut request,
+            )
+            .await;
+            assert_eq!(actual, oracle.request(&request), "{name}: {remote}, {response}");
+        }
+    }
 }
 
 // Shared support is compiled once per integration target.

@@ -207,14 +207,18 @@ async fn drive_game_script(
 
 pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) -> Value {
     let actual = run(name, factory, &mut request).await;
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "extension-examples-b-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
-        &oracle_environment(&request),
-    );
+    let mut oracle = spawn_oracle(name, &request);
     let expected = oracle.request(&request);
     assert_eq!(actual, expected, "example {name}");
     actual
+}
+
+pub fn spawn_oracle(name: &str, request: &Value) -> oracle::TsOracle {
+    oracle::TsOracle::spawn_with_environment(
+        "extension-examples-b-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
+        &oracle_environment(request),
+    )
 }
 
 pub async fn run(name: &str, factory: ExtensionFactory, request: &mut Value) -> Value {
