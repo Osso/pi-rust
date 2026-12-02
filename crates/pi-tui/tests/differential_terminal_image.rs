@@ -446,8 +446,8 @@ fn rio_capabilities_match_the_approved_typescript_delta() {
         &[("PI_APPROVED_DELTA", "1".into())],
     );
     let direct_rio: DetectionCase<'_> = (&[("TERM_PROGRAM", "rio"), ("TERM", "xterm-256color")], false);
-    let common_result = read_ts_detection(&mut oracle, "terminal_image_detect", &[direct_rio]);
-    assert_eq!(common_result, [caps_json(caps(None, false, false))]);
+    let historical_result = read_ts_detection(&mut oracle, "terminal_image_detect_before_rio", &[direct_rio]);
+    assert_eq!(historical_result, [caps_json(caps(None, false, false))]);
 
     let cases: &[DetectionCase<'_>] = &[
         direct_rio,
@@ -486,6 +486,7 @@ fn rio_capabilities_match_the_approved_typescript_delta() {
         ),
     ];
     assert_terminal_detection_matches(&mut oracle, "terminal_image_detect_rio_delta", cases);
+    assert_terminal_detection_matches(&mut oracle, "terminal_image_detect", cases);
 }
 
 fn assert_terminal_detection_matches(oracle: &mut oracle::TsOracle, operation: &str, cases: &[DetectionCase<'_>]) {

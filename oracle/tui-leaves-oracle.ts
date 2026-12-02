@@ -235,9 +235,10 @@ function withTerminalEnvironment<T>(values: Record<string, string | null>, actio
 	}
 }
 
-async function selectRioCapabilitySource(frozenPath: string): Promise<string> {
+async function selectRioCapabilitySource(frozenPath: string, operation: string): Promise<string> {
 	const { selectApprovedModule } = await import("./approved-delta.mjs");
-	const sourcePath = selectApprovedModule(frozenPath, TERMINAL_IMAGE_MODULE, RIO_CAPABILITIES_COMMIT);
+	const commit = operation === "terminal_image_detect_before_rio" ? "0da55c1d3a5d58f978f4f185bf70775ba9f84a61" : RIO_CAPABILITIES_COMMIT;
+	const sourcePath = selectApprovedModule(frozenPath, TERMINAL_IMAGE_MODULE, commit);
 	if (sourcePath === frozenPath) throw new Error("Rio capability proof requires PI_APPROVED_DELTA=1");
 	return sourcePath;
 }
@@ -497,12 +498,13 @@ async function execute(request: Request, sourceDirectory: string): Promise<unkno
 			};
 		}
 		case "terminal_image_detect":
+		case "terminal_image_detect_before_rio":
 		case "terminal_image_detect_rio_delta": {
 			const frozenPath = path.join(sourceDirectory, "terminal-image.ts");
 			const sourcePath =
-				request.operation === "terminal_image_detect_rio_delta"
-					? await selectRioCapabilitySource(frozenPath)
-					: frozenPath;
+				request.operation === "terminal_image_detect"
+					? frozenPath
+					: await selectRioCapabilitySource(frozenPath, request.operation);
 			const api = (await import(pathToFileURL(sourcePath).href)) as TerminalImageApi;
 			const cases = requireArray<{ env: Record<string, string | null>; tmux: boolean }>(request, "cases");
 			return {
