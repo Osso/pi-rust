@@ -1362,6 +1362,43 @@ fn selected_id(selector: &TreeSelectorComponent) -> Option<JsString> {
 }
 
 #[test]
+fn tree_selector_appends_to_prefilled_label_and_submits() {
+    use std::{cell::RefCell, rc::Rc};
+
+    theme();
+    let mut tree = build_tree(vec![
+        user_entry("one", None, "checkpoint message"),
+        assistant_entry("two", Some("one"), "ok"),
+    ]);
+    tree[0].label = Some("checkpoint".into());
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let recorded = changes.clone();
+    let mut selector = TreeSelectorComponent::new(
+        tree,
+        Some("one".into()),
+        24.0,
+        Rc::new(|_, _| {}),
+        Rc::new(|| {}),
+        Some(Rc::new(move |id, label| {
+            recorded.borrow_mut().push((id.clone(), label.cloned()));
+        })),
+        pi_coding_agent::modes::interactive::components::tree_selector::TreeSelectorOptions {
+            initial_selected_id: None,
+            initial_filter_mode: None,
+        },
+    );
+
+    for key in ["L", "X", "\r"] {
+        selector.handle_input(&JsString::from(key));
+    }
+    assert_eq!(
+        *changes.borrow(),
+        [(JsString::from("one"), Some(JsString::from("checkpointX")))]
+    );
+    assert!(plain(&selector.render(120)).contains("[checkpointX]"));
+}
+
+#[test]
 fn tree_selector_focuses_nearest_visible_ancestor_for_metadata_leaf() {
     theme();
     let entries = vec![
@@ -1959,7 +1996,7 @@ fn session_selector_restores_selection_after_empty_search_navigation() {
 }
 
 #[tokio::test]
-async fn session_selector_rename_mode_trims_and_submits() {
+async fn session_selector_rename_appends_to_prefilled_name_and_submits() {
     theme();
     let current = vec![session_info(
         "/sessions/a.jsonl",
@@ -2001,16 +2038,13 @@ async fn session_selector_rename_mode_trims_and_submits() {
     assert!(rendered.contains("Rename Session"), "{rendered:?}");
     assert!(rendered.contains("old name"), "{rendered:?}");
 
-    // Typing inserts at the initial cursor (start), matching Input.setValue.
-    for character in ["n", "e", "w"] {
-        selector.handle_input(&JsString::from(character));
-    }
+    selector.handle_input(&JsString::from("X"));
     selector.handle_input(&JsString::from("\r"));
     assert!(selector.has_pending_action());
     selector.run_pending_action().await;
     assert_eq!(
         *renamed.lock().unwrap(),
-        vec![(JsString::from("/sessions/a.jsonl"), Some(JsString::from("newold name")))]
+        vec![(JsString::from("/sessions/a.jsonl"), Some(JsString::from("old nameX")))]
     );
     assert!(plain(&selector.render(120)).contains("Resume Session"));
 

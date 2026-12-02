@@ -224,5 +224,46 @@ async fn model_selector_refresh_loading_input_and_render_match_frozen_registry()
  }).await;
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn model_selector_appends_to_prefilled_query_and_selects_match() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("models.json");
+            std::fs::write(&path, catalog("Fixture", 3)).unwrap();
+            let registry = ModelRegistry::create(
+                AuthStorage::in_memory([] as [(&str, Value); 0]),
+                Some(path.to_str().unwrap().into()),
+            )
+            .unwrap();
+            let current = registry.find("zeta", "model-01");
+            assert!(current.is_some());
+            let ui = Rc::new(Ui(Cell::new(0)));
+            let selected = Rc::new(RefCell::new(Vec::new()));
+            let recorded = selected.clone();
+            install_theme();
+            let selector = ModelSelectorComponent::new(
+                ui.clone(),
+                current,
+                registry,
+                vec![],
+                Rc::new(move |model| recorded.borrow_mut().push(model.id.clone())),
+                Rc::new(|| {}),
+                Some(&"model-0".into()),
+            );
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(ui.0.get(), 1, "model list must finish loading");
+
+            selector.borrow_mut().handle_input(&"2".into());
+            assert_eq!(selector.borrow().get_search_input().borrow().get_value(), "model-02");
+            assert!(selected.borrow().is_empty());
+            selector.borrow_mut().handle_input(&"\r".into());
+            assert_eq!(*selected.borrow(), ["model-02"]);
+        })
+        .await;
+}
+
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
