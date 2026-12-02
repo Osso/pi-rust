@@ -2,289 +2,67 @@
   [
     "M",
     [
-      "packages/coding-agent/CHANGELOG.md"
+      "packages/ai/CHANGELOG.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/README.md"
+      "packages/ai/src/utils/overflow.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/docs/server.md"
+      "packages/ai/test/overflow.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/docs/sessions.md"
+      "packages/coding-agent/test/session-selector-rename.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/extensions/agents-core/src/contracts.ts"
+      "packages/coding-agent/test/suite/regressions/7209-model-selector-filter-resets-selection.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/extensions/agents-core/src/dispatch.ts"
+      "packages/coding-agent/test/tree-selector.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/extensions/agents-core/src/remote-child-session.ts"
+      "packages/tui/CHANGELOG.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/extensions/agents-core/src/remote-host.ts"
+      "packages/tui/src/components/input.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/extensions/agents-core/src/session-factories.ts"
+      "packages/tui/src/components/markdown.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/cli/open-session.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/server-command.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/server-daemon.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/server-hub-requests.ts"
+      "packages/tui/test/input.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/src/cli/server-remote-grant-commands.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/cli/server-remote-grants.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/server-session-admin.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/server-worker.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/session-picker.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/agent-session-runtime.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/agent-session.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db/session-metadata.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-cwd.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-manager.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-reverse-scan.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/grep.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/read.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/main.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/grep-single-file-glob.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/read-head-eof.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-cwd.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-manager/active-slice-load.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-picker-selection.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/headless-codex-restriction-recovery.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/goal-single-continuation.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/regressions/reopen-archived-session-cwd-restart.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/regressions/reopen-session-control-db.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/regressions/resume-missing-transcript.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/server-remote-grant.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/server-session-model.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/server-session-turn.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/server-unarchive.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/orchestrator/CHANGELOG.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/orchestrator/README.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/orchestrator/src/cli.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/orchestrator/test/rpc-stream-cli.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/terminal-image.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/terminal-image.test.ts"
+      "packages/tui/test/markdown-quoted-list.test.ts"
     ]
   ]
 ]

@@ -12,11 +12,11 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 ## Re-pin reconciliation (verified: 2026-12-02)
 
-VERIFIED (Git): the requested target is `ca9ba92c48d03076d76e603d41c170fc814e9c91`, tree `b273d5687746d256c483f3f84f884b8abb8c942d`, 23 commits after `0da55c1d3`. The previous matrix is Rust commit `2edd485f7` (901 rows, 210,192 lines).
+VERIFIED (Git): the requested target is `7c6278248f5a997c54d8743adc965a7bd2f542af`, tree `c2510e63bdad2d8f723615bb233ba80ca05e8cdd`, three commits after `ca9ba92c4`. The previous matrix is Rust commit `c363d10fa` (903 rows, 210,564 lines).
 
-VERIFIED (inventory): the regenerated matrix has **903 unique files / 210,564 lines**: `done` 848, `gap` 29, `todo` 26. Byte-identical rows retain their status and proof. Changed and added rows reset to `todo`. The [re-pin proof inventory](repin-ca9ba92c4-proof.md) records every changed source module, its historical proof and what remains pending.
+VERIFIED (inventory): at regeneration the matrix has **903 unique files / 210,566 lines**: `done` 871, `gap` 29, `partial` 0, `todo` 3. Byte-identical rows retain their status and proof. The three modified rows reset to `todo`. The [active re-pin proof inventory](repin-7c6278248-proof.md) records these rows and their pending proof; the [ca9ba92c4 proof inventory](repin-ca9ba92c4-proof.md) is historical.
 
-VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% 0da55c1d3 ca9ba92c4 -- packages`: 37 modified and 11 added, no renames or deletions. Source selection retains 24 modified and two added modules; it excludes the 16 test and six documentation paths. Earlier classifications remain in Git history.
+VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% ca9ba92c4 7c6278248 -- packages`: ten modified and one added, no renames or deletions. Source selection retains three modified modules; it excludes six test and two documentation paths. The previous classification remains at `c363d10fa:docs/porting/repin-classification.json`.
 
 ## Repeatable validation
 
