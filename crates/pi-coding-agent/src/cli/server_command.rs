@@ -69,6 +69,7 @@ pub struct Client {
 
 /// One worker process and the server-owned question and attachment state associated with it.
 pub type SharedWorker = Arc<Mutex<Worker>>;
+/// Ordered wire summary; the optional main `model` is distinct from child models in `agents`.
 pub type ServerSessionSummary = JsObject;
 pub type PublishUpdates = Arc<dyn Fn() + Send + Sync>;
 

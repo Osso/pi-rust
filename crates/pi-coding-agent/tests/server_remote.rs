@@ -2,6 +2,9 @@
 
 //! Real isolated server workers and the frozen peer, in both transport directions.
 
+#[path = "support/oracle.rs"]
+mod oracle;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -18,6 +21,7 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 enum Engine {
     Native,
     Frozen,
+    FrozenSummaryModel,
 }
 
 impl Engine {
@@ -26,27 +30,41 @@ impl Engine {
             Self::Native => vec![env!("CARGO_BIN_EXE_pi").to_owned()],
             Self::Frozen => {
                 let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/source-lock.json")).unwrap();
-                let root = Path::new(lock["worktree"].as_str().unwrap());
-                let output = std::process::Command::new("git")
-                    .arg("-C")
-                    .arg(root)
-                    .args(["rev-parse", "HEAD"])
-                    .output()
-                    .unwrap();
-                assert!(output.status.success());
-                assert_eq!(
-                    String::from_utf8(output.stdout).unwrap().trim(),
-                    lock["commit"].as_str().unwrap()
-                );
-                vec![
-                    path_text(&root.join("node_modules/.bin/tsx")),
-                    "--tsconfig".to_owned(),
-                    path_text(&root.join("tsconfig.json")),
-                    path_text(&root.join("packages/coding-agent/src/cli.ts")),
-                ]
+                frozen_argv(&lock, "worktree")
+            }
+            Self::FrozenSummaryModel => {
+                let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/delta-lock.json")).unwrap();
+                let entry = lock["deltas"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|delta| delta["commit"] == "ee7af85b0a32464f8dde08dcd52445cdb6729435")
+                    .expect("session-summary model delta lock");
+                frozen_argv(entry, "checkout")
             }
         }
     }
+}
+
+fn frozen_argv(lock: &Value, root_key: &str) -> Vec<String> {
+    let root = Path::new(lock[root_key].as_str().unwrap());
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        lock["commit"].as_str().unwrap()
+    );
+    vec![
+        path_text(&root.join("node_modules/.bin/tsx")),
+        "--tsconfig".to_owned(),
+        path_text(&root.join("tsconfig.json")),
+        path_text(&root.join("packages/coding-agent/src/cli.ts")),
+    ]
 }
 
 fn path_text(path: &Path) -> String {
@@ -245,7 +263,7 @@ impl Daemon {
             match self.engine {
                 Engine::Native => rustix::process::kill_process(pid, signal),
                 // tsx launches the actual TypeScript CLI in its own child process.
-                Engine::Frozen => rustix::process::kill_process_group(pid, signal),
+                Engine::Frozen | Engine::FrozenSummaryModel => rustix::process::kill_process_group(pid, signal),
             }
             .expect("signal private daemon");
         }
@@ -836,7 +854,7 @@ async fn a_running_turn_is_not_moved() {
         let hub_machine = Machine::new(hub_engine, "hub-id", model.endpoint, None);
         let spoke_engine = match hub_engine {
             Engine::Native => Engine::Frozen,
-            Engine::Frozen => Engine::Native,
+            Engine::Frozen | Engine::FrozenSummaryModel => Engine::Native,
         };
         let spoke_machine = Machine::new(spoke_engine, "spoke-id", model.endpoint, Some(&hub_machine));
         let (hub, mut hub_client) = hub_machine.start_daemon().await;
@@ -1382,6 +1400,177 @@ async fn tool_session_is_excluded_from_owned_session_restart() {
         drop(client);
         daemon.stop().await;
     }
+}
+
+const SUMMARY_MODEL: &str = "remote-fixture/remote-model";
+
+#[tokio::test]
+async fn summary_model_delta_native_spoke_publishes_to_source_hub() {
+    mixed_summary_model(Engine::FrozenSummaryModel, Engine::Native).await;
+}
+
+#[tokio::test]
+async fn summary_model_delta_source_spoke_publishes_to_native_hub() {
+    mixed_summary_model(Engine::Native, Engine::FrozenSummaryModel).await;
+}
+
+async fn mixed_summary_model(hub_engine: Engine, spoke_engine: Engine) {
+    let mut model = Model::new().await;
+    let hub_machine = Machine::new(hub_engine, "hub-id", model.endpoint, None);
+    let spoke_machine = Machine::new(spoke_engine, "spoke-id", model.endpoint, Some(&hub_machine));
+    let (hub, mut dashboard) = hub_machine.start_daemon().await;
+    let (spoke, mut client) = spoke_machine.start_daemon().await;
+    wait_online(&mut dashboard, "spoke-id").await;
+    dashboard.checked("list_sessions", json!({})).await;
+    let mut local_events = Client::new(UnixStream::connect(spoke_machine.socket_path()).await.unwrap());
+    local_events.checked("list_sessions", json!({})).await;
+    let session = Session::start(&mut client, json!(spoke_machine.path("work")), false).await;
+    let before = listed_model_summary(&mut client, &session.id).await;
+    assert!(before.get("model").is_none(), "list before first answer: {before}");
+    let before = wait_model_summary_event(&mut dashboard, &session.id, |_| true).await;
+    assert!(
+        before["session"].get("model").is_none(),
+        "event before first answer: {before}"
+    );
+    let before = listed_model_summary(&mut dashboard, &session.id).await;
+    assert!(before.get("model").is_none(), "hub list before first answer: {before}");
+
+    session
+        .rpc_data(&mut client, json!({"type":"prompt","message":"Say hi."}))
+        .await;
+    let request = model.next().await;
+    assert_eq!(request.body["model"], "remote-model");
+    let pending = listed_model_summary(&mut client, &session.id).await;
+    assert!(pending.get("model").is_none(), "stream has not answered: {pending}");
+    request.respond(Some("Hi."), "end_turn", json!({"reason":"Hi."})).await;
+    session.wait_idle(&mut client).await;
+    assert_completed_model_metadata(&spoke_machine, &session);
+    let listed = listed_model_summary(&mut client, &session.id).await;
+    assert_eq!(listed["model"], SUMMARY_MODEL, "completed answer is listed: {listed}");
+
+    // Child snapshots carry their own models; their projection must not replace the metadata model.
+    seed_summary_child(&spoke_machine, &session);
+    let matches = |summary: &Value| {
+        summary["model"] == SUMMARY_MODEL && summary["agents"][0]["model"] == "child-provider/child-model"
+    };
+    let local = wait_model_summary_event(&mut local_events, &session.id, matches).await;
+    let remote = wait_model_summary_event(&mut dashboard, &session.id, matches).await;
+    let mut forwarded = local.clone();
+    forwarded["hostId"] = json!("spoke-id");
+    assert_eq!(
+        remote.to_string(),
+        forwarded.to_string(),
+        "session_updated wire crosses the link"
+    );
+    assert_model_field_order(&local["session"]);
+    let cached = listed_model_summary(&mut dashboard, &session.id).await;
+    let mut expected = local["session"].clone();
+    expected["hostId"] = json!("spoke-id");
+    expected["stale"] = json!(false);
+    assert_eq!(
+        cached.to_string(),
+        expected.to_string(),
+        "list_sessions uses the received summary"
+    );
+    let listed = listed_model_summary(&mut client, &session.id).await;
+    assert!(matches(&listed), "{listed}");
+    assert_model_field_order(&listed);
+    session.stop(&mut client).await;
+    drop(local_events);
+    drop(client);
+    drop(dashboard);
+    spoke.stop().await;
+    hub.stop().await;
+}
+
+async fn listed_model_summary(client: &mut Client, session_id: &str) -> Value {
+    let list = client.checked("list_sessions", json!({"includeEnded":true})).await;
+    list["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["sessionId"] == session_id)
+        .expect("session is listed")
+        .clone()
+}
+
+async fn wait_model_summary_event(client: &mut Client, session_id: &str, matches: impl Fn(&Value) -> bool) -> Value {
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let mut line = String::new();
+            assert_ne!(client.socket.read_line(&mut line).await.unwrap(), 0);
+            let event: Value = serde_json::from_str(&line).unwrap();
+            if event["type"] == "session_updated"
+                && event["session"]["sessionId"] == session_id
+                && matches(&event["session"])
+            {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("session_updated arrives")
+}
+
+fn assert_completed_model_metadata(machine: &Machine, session: &Session) {
+    use pi_coding_agent::core::session_control_db::{get_control_db_path, read_session_metadata};
+    let db = get_control_db_path(path_text(&machine.path("state")));
+    let row = read_session_metadata(&db, session.path.as_str()).unwrap().unwrap();
+    assert_eq!(row.model_provider.as_deref(), Some("remote-fixture"));
+    assert_eq!(row.model_id.as_deref(), Some("remote-model"));
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "summary-model-oracle.mts",
+        "packages/coding-agent/src/core/agent-session.ts",
+        &[("PI_APPROVED_DELTA", "1".into())],
+    );
+    let expected: Value = source.request(&json!({"op":"metadata","db":db,"path":session.path}));
+    assert_eq!(
+        serde_json::to_value(row).unwrap(),
+        expected,
+        "both engines read the completed answer's SQLite row"
+    );
+}
+
+fn seed_summary_child(machine: &Machine, session: &Session) {
+    use pi_coding_agent::core::session_control_db::{bootstrap_multi_agent_agent, get_control_db_path};
+    let db = get_control_db_path(path_text(&machine.path("state")));
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let child = pi_js_compat::js_json::JsValue::from(&json!({
+        "id":"agent_helper","parentId":"main","displayName":"helper","agentType":"default",
+        "lifecycle":"running","revision":1,"createdAt":now,"updatedAt":now,"cwd":machine.path("work"),
+        "permission":{"policy":"on-request","narrowed":true},"model":{"providerId":"child-provider","modelId":"child-model"},
+        "currentActivity":{"phase":"thinking","startedAt":now}
+    }));
+    bootstrap_multi_agent_agent(&db, session.path.as_str(), &"agent_helper".into(), &child).unwrap();
+}
+
+fn assert_model_field_order(summary: &Value) {
+    let keys = summary
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        [
+            "firstMessage",
+            "sessionId",
+            "name",
+            "cwd",
+            "status",
+            "checkStatus",
+            "eligibleToReceive",
+            "agentGeneration",
+            "lastActiveAt",
+            "owner",
+            "attachment",
+            "runtimeInstanceId",
+            "sessionPath",
+            "model",
+            "agents"
+        ]
+    );
 }
 
 struct ModelRequest {

@@ -85,6 +85,23 @@
         "packages/coding-agent/src/core/session-control-db/session-metadata.ts": "598abd13846cf8bfa4d1d707a413bbb3b78e07f79ff93f291e7e4a4a112ff44a",
         "packages/coding-agent/test/suite/server-unarchive.test.ts": "a933b20838c46b6b378a517570e1a24cb95d819460e50898318905d5b1ae5178"
       }
+    },
+    {
+      "approved": "2026-12-01",
+      "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+      "commit": "ee7af85b0a32464f8dde08dcd52445cdb6729435",
+      "checkout": "/home/osso/.worktrees/pi-delta-ee7af85b0",
+      "modules": {
+        "packages/coding-agent/src/core/agent-session.ts": "ec66bc1539d5a6316e998b12f779350b684a716bbec449b27fa31bd4df8e6049",
+        "packages/coding-agent/src/core/session-control-db/session-metadata.ts": "a4007da484e3a1b0cfac226d1f76f0909e3b486e543c52d71755d426daea0f4d",
+        "packages/coding-agent/src/cli/server-command.ts": "1dc4f4d78b37577973171d1c7524395305495a587d169095a6345a5d88319207",
+        "packages/coding-agent/src/cli/server-worker.ts": "dd79642f2e453948078543f2cd29d5a6eb97024290508a2af9722181381a8607",
+        "packages/coding-agent/src/cli/server-daemon.ts": "1171869372dbcc1255d408f50fb610a34452bbf5be083ceb5b0d5493ef53f042",
+        "packages/coding-agent/src/cli/server-hub.ts": "02ab3396e6891defd9e6d5dec7d85394965696da2c3bdf7681fec4a8ed27d46e",
+        "packages/coding-agent/src/cli.ts": "908fa7ef8b9a4d5423f6e90a1676548bbd5c4529434a1bf224be1a05336166ec",
+        "packages/coding-agent/test/suite/server-session-model.test.ts": "90c6794984b9c770ee05ee12058cee112180e4863a255ec87a006e98549e9fe7",
+        "packages/coding-agent/test/suite/headless-codex-restriction-recovery.test.ts": "e69cd2d61eafe3b5bf3ae94535a9de98a31e186645cdbf2595005774ba4af0b5"
+      }
     }
   ]
 }

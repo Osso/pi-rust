@@ -79,3 +79,5 @@ scripts/test_test_sandbox.py`. Tests exercise actual Git repositories and change
 missing module bytes, read-only delta visibility, private state/network isolation,
 required search/Python tools and nested device entropy. This is not the workspace
 acceptance gate. The prior ad-hoc resident `/opt` alias wrapper is retired.
+
+The `ee7af85b0` session-summary model reference includes the production commit `b06cd0ccc`. `summary-model-oracle.mts` selects its unique `core/agent-session.ts` lock entry, then imports the actual sibling DB and worker modules; it does not select the earlier archive delta's duplicate worker/metadata paths. The two mixed-process tests select the exact `ee7af85b0` CLI from the lock for the TS side. [Delta proof](deltas/session-summary-model.json).

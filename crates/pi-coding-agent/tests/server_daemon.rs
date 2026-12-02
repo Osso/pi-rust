@@ -1201,6 +1201,10 @@ async fn daemon_lists_and_pushes_active_agents_then_omits_terminal_agents() {
     .await;
     let expected = json!([{"id":"agent_helper","parentId":"main","displayName":"helper","agentType":"default","lifecycle":"running","activity":"thinking","model":"demo/demo-model"}]);
     assert_eq!(updated["session"]["agents"], expected);
+    assert!(
+        updated["session"].get("model").is_none(),
+        "child model is not the main model"
+    );
     agent["currentActivity"] =
         json!({"phase":"tool","startedAt":now,"toolCallId":"tool-1","toolName":"bash","detail":"sleep 4"});
     persist(&agent);
