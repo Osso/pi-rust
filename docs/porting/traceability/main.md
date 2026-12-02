@@ -25,6 +25,8 @@ VERIFIED: 32 focused native tests and 4 exact-delta picker tests pass; the three
 
 `ca9ba92c4` describes the missing-copy case in the session help. An explicit new `--session <path>` still opens as before; an indexed `--session <id>` with no transcript still exits with the `Error:` prefix.
 
+`startup_session_paths_and_existing_ids_restore_explicit_db_like_delta` compares the current pin and `b9f0a260e` against Rust. The old values that omitted the explicit DB are checked only with the hash-locked `historical` selector for `0da55c1d3`.
+
 ## Re-pin 4d836f6c5: RPC orchestration controls and server dispatch
 
 **VERIFIED (pinned source diff):** `main.ts` passes the first-party orchestration store and steering callback to RPC mode when orchestration exists. The shared controls read `runtime.session.sessionId` when steering or cancellation runs, not only at startup.

@@ -848,7 +848,15 @@ fn assert_resume_picker_rejects_missing_transcript(legacy_archive: bool) {
     assert_eq!(list_session_metadata(&db).unwrap(), rows);
 
     let text = cancel_resume_picker_with_batch(&mut child, ESCAPE);
-    assert!(text.split(['\r', '\n']).any(|line| line == message), "stdout:\n{text}");
+    // An erase-line sequence can begin a new render without a newline in the PTY stream.
+    assert!(
+        child
+            .output()
+            .split("\x1b[2K")
+            .flat_map(str::lines)
+            .any(|row| visible(row) == message.as_str()),
+        "stdout:\n{text}"
+    );
     assert_eq!(list_session_metadata(&db).unwrap(), rows);
     assert_eq!(std::fs::read_dir(session_file.parent().unwrap()).unwrap().count(), 0);
 }

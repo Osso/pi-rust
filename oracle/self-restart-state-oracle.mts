@@ -2,11 +2,11 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { selectApprovedModule } from "./approved-delta.mjs";
+import { selectSessionSource } from "./session-source.mjs";
 
 const pinned = process.argv[2];
 if (!pinned) throw new Error("coding-agent source root required");
-const runtimeModule = selectApprovedModule(
+const runtimeModule = selectSessionSource(
 	`${pinned}/core/agent-session-runtime.ts`,
 	"packages/coding-agent/src/core/agent-session-runtime.ts",
 );

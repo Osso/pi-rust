@@ -564,6 +564,17 @@ fn startup_session_snapshot(manager: &SessionManager, db: &JsString) -> serde_js
     })
 }
 
+fn startup_session_oracle(reference: &str) -> oracle::TsOracle {
+    oracle::TsOracle::spawn_with_environment(
+        "startup-session-reuse-oracle.mts",
+        "packages/coding-agent/src/cli/open-session.ts",
+        &[
+            ("PI_ORACLE_SESSION_SOURCE", reference.into()),
+            ("PI_APPROVED_DELTA", "1".into()),
+        ],
+    )
+}
+
 #[tokio::test]
 async fn startup_session_paths_and_existing_ids_restore_explicit_db_like_delta() {
     use serde_json::{Value, json};
@@ -583,12 +594,9 @@ async fn startup_session_paths_and_existing_ids_restore_explicit_db_like_delta()
         "op": "seed", "sessionFile": "", "sessionId": id, "sessionDir": sessions,
         "headerCwd": header, "cwd": cwd, "controlDbPath": db, "name": name,
     });
-    let mut approved = oracle::TsOracle::spawn_with_environment(
-        "startup-session-reuse-oracle.mts",
-        "packages/coding-agent/src/cli/open-session.ts",
-        &[("PI_APPROVED_DELTA", "1".into())],
-    );
-    let seeded = approved.request(&request);
+    let mut pinned = startup_session_oracle("pinned");
+    let mut approved = startup_session_oracle("startup-session-reuse");
+    let seeded = pinned.request(&request);
     let file = seeded["sessionFile"].as_str().unwrap();
     let expected = json!({
         "sessionFile": file, "sessionId": id, "cwd": cwd, "controlDbPath": db,
@@ -597,19 +605,18 @@ async fn startup_session_paths_and_existing_ids_restore_explicit_db_like_delta()
     assert_eq!(seeded, expected);
     request["sessionFile"] = json!(file);
     request["op"] = json!("open");
+    assert_eq!(pinned.request(&request), expected);
     assert_eq!(approved.request(&request), expected);
     {
-        let mut frozen = oracle::TsOracle::spawn(
-            "startup-session-reuse-oracle.mts",
-            "packages/coding-agent/src/cli/open-session.ts",
-        );
+        let mut historical = startup_session_oracle("historical");
         let mut old = expected.clone();
         old["cwd"] = json!(header);
         old["controlDbPath"] = Value::Null;
         old["name"] = Value::Null;
-        assert_eq!(frozen.request(&request), old);
+        assert_eq!(historical.request(&request), old);
     }
     request["op"] = json!("existing-id");
+    assert_eq!(pinned.request(&request), expected);
     assert_eq!(approved.request(&request), expected);
 
     let settings = SettingsManager::in_memory(Default::default(), Default::default());
@@ -641,6 +648,7 @@ async fn startup_session_paths_and_existing_ids_restore_explicit_db_like_delta()
     let expected = startup_session_snapshot(manager, &db);
     assert_eq!(expected["name"], "Native startup rename");
     assert_eq!(expected["storedName"], "Native startup rename");
+    assert_eq!(pinned.request(&request), expected);
     assert_eq!(approved.request(&request), expected);
 }
 
