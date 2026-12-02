@@ -466,10 +466,7 @@ fn line_capture_worker(
         cwd: "/tmp".into(),
         name: None,
         runtime_instance_id: runtime_id.clone(),
-        turn: SessionTurn {
-            busy: false,
-            since: "2026-01-01T00:00:00.000Z".into(),
-        },
+        turn: fixture_idle_turn(),
         sequence: 0,
         request_number: 0,
         pending: IndexMap::new(),
@@ -606,10 +603,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         cwd: "/tmp".into(),
         name: None,
         runtime_instance_id: "runtime-1".into(),
-        turn: SessionTurn {
-            busy: false,
-            since: "2026-01-01T00:00:00.000Z".into(),
-        },
+        turn: fixture_idle_turn(),
         sequence: 0,
         request_number: 0,
         pending: IndexMap::new(),
@@ -2432,6 +2426,13 @@ fn answered_direct_question_state(setup: WorkerSetup) -> IndexMap<JsString, Answ
     IndexMap::from([(JsString::from("q1"), AnsweredDirectQuestion { answers, question })])
 }
 
+fn fixture_idle_turn() -> SessionTurn {
+    SessionTurn {
+        busy: false,
+        since: "2026-01-01T00:00:00.000Z".into(),
+    }
+}
+
 fn worker_state(setup: WorkerSetup) -> Worker {
     let session_path = matches!(setup, WorkerSetup::ManagedRunning | WorkerSetup::ControlConflict)
         .then(|| JsString::from("/tmp/server-managed-session.jsonl"));
@@ -2458,10 +2459,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         cwd: "/tmp".into(),
         name: None,
         runtime_instance_id: "runtime-1".into(),
-        turn: SessionTurn {
-            busy: false,
-            since: "2026-01-01T00:00:00.000Z".into(),
-        },
+        turn: fixture_idle_turn(),
         sequence: 0,
         request_number: 0,
         pending: IndexMap::new(),
