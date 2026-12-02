@@ -4,6 +4,10 @@ Authority: [source lock](../porting/source-lock.json), commit `4f9e6f8a4`.
 
 Text supports changing padding with cache invalidation and JavaScript whitespace emptiness. Image fallback is complete literal text, including a supplied filename, independent of hyperlinks and render width. iTerm2 encoding has no later-only `size` field. Capability detection has no Windows-console special branch. Settings search removes spaces from multi-character input; a single Space always activates the selected item, including during search.
 
+## `59bd7eefb` Text and Markdown padding
+
+When equal margins leave only one content column, a visible two-cell glyph takes one cell from the right margin for the entire render. Hidden Markdown comments do not count. At width 3 with padding 1, `界` renders as ` 界`, but `ab` still renders as ` a ` and ` b `. At width 1 the glyph does not fit. ANSI styles and original UTF-16 units stay intact. See the [padded-lines trace](../porting/traceability/padded-lines.md).
+
 ## e731bb033 re-pin requirements
 
 The paragraph above records the earlier Q2 baseline. The current re-pin must also satisfy these behaviors:

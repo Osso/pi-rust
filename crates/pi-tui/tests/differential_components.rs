@@ -63,6 +63,7 @@ fn text_render_matches_typescript() {
         ("alpha\tbeta gamma", 0, 0, false, 12),
         ("hi", 1, 1, true, 6),
         ("界界界", 0, 0, false, 3),
+        ("ab\n\n\x1b[1m界\x1b[22m", 1, 1, true, 3),
         ("line1\nline2", 2, 0, false, 10),
     ];
     let mut oracle = TsOracle::spawn("tui-components-oracle.ts", SOURCE_DIRECTORY);

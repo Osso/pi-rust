@@ -894,6 +894,13 @@ fn render_cases() -> Vec<Value> {
             "hyperlinks": false,
         }));
     }
+    for (index, markdown) in ["ab\n\n**界**", "ab<!-- 界 -->"].iter().enumerate() {
+        cases.push(json!({
+            "name": format!("narrow-padding-{index}"), "markdown": markdown,
+            "width": 3, "paddingX": 1, "paddingY": 1, "hyperlinks": false,
+            "defaultTextStyle": { "bgColor": "bgBlue" }
+        }));
+    }
     add_render_option_cases(&mut cases);
     add_render_style_cases(&mut cases);
     cases
