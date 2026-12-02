@@ -2,19 +2,31 @@
   [
     "M",
     [
-      "packages/coding-agent/CHANGELOG.md"
+      "packages/tui/CHANGELOG.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/cli/args.ts"
+      "packages/tui/src/components/markdown.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/missing-resource-path.test.ts"
+      "packages/tui/src/components/padded-lines.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/tui/src/components/text.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/tui/test/text-padding.test.ts"
     ]
   ]
 ]

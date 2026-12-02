@@ -12,11 +12,11 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 ## Re-pin reconciliation (verified: 2026-12-02)
 
-VERIFIED (Git): the requested target is `f4a27ac19e1dee71c4a3ca4cf8596a32d1acea78`, tree `afb4fe63efcf83893cd9887ab4b856b485bbb9f9`, two commits after `a2aa64529`. The previous matrix is Rust commit `030d22ae3` (903 rows, 210,633 lines), after the [skill metadata closure](repin-a2aa64529-proof.md#classification).
+VERIFIED (Git): the requested target is `59bd7eefbc41fc320d3fbf8da1c2b1d22289d5d8`, tree `02e85036cc74b3d88fa54283e08c6ddd4bcfb08e`, two commits after `f4a27ac19`. The previous matrix is Rust commit `3580d7563` (903 rows, 210,637 lines), after the [CLI resource path closure](repin-f4a27ac19-proof.md#classification).
 
-VERIFIED (inventory): the matrix has **903 unique files / 210,637 lines**: `done` 874, `gap` 29, `partial` 0, `todo` 0. See the [active re-pin proof inventory](repin-f4a27ac19-proof.md).
+VERIFIED (inventory): the matrix has **904 unique files / 210,649 lines**: `done` 872, `gap` 29, `partial` 0, `todo` 3. See the [active re-pin proof inventory](repin-59bd7eefb-proof.md).
 
-VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% a2aa64529 f4a27ac19 -- packages`: two modifications and one addition. Only `cli/args.ts` is product source; the changelog and the new test are excluded. The previous classification remains at `030d22ae3:docs/porting/repin-classification.json`.
+VERIFIED (classification): [recorded package paths](repin-classification.json) equal `git diff --name-status -M50% f4a27ac19 59bd7eefb -- packages`: four modifications and one addition. The three source rows are the new `tui/src/components/padded-lines.ts` and its changed siblings `text.ts` and `markdown.ts`; the changelog and test are excluded. The previous classification remains at `3580d7563:docs/porting/repin-classification.json`.
 
 ## Repeatable validation
 
