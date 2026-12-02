@@ -8,10 +8,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-const SOURCE_LOCK: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../docs/porting/source-lock.json"
-));
+const SOURCE_LOCK_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/porting/source-lock.json");
 const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
@@ -169,7 +166,9 @@ fn watchdog_node_options(watchdog: &std::path::Path) -> OsString {
 }
 
 pub(crate) fn read_source_lock() -> SourceLock {
-    let value: Value = serde_json::from_str(SOURCE_LOCK).expect("source lock must be valid JSON");
+    let lock = std::fs::read_to_string(SOURCE_LOCK_PATH)
+        .unwrap_or_else(|error| panic!("cannot read {SOURCE_LOCK_PATH}: {error}"));
+    let value: Value = serde_json::from_str(&lock).expect("source lock must be valid JSON");
     let worktree = value["worktree"]
         .as_str()
         .map(PathBuf::from)
