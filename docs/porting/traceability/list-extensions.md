@@ -31,7 +31,7 @@ The source oracle runs from `crates/pi-coding-agent/tests/differential_list_exte
 
 **VERIFIED (`ca9ba92c4`):** All 39 `ExtensionHandlers` fields match the 39 frozen `ExtensionAPI.on` event names. Only `model_request_start` and `model_request_end` were absent from `event_lists_empty`; both now count once when nonempty.
 
-**VERIFIED (RED/GREEN):** `inventory_counts_distinct_model_request_events` loads two `model_request_start` callbacks and one `model_request_end` callback. The CLI formatter printed `0` before the fix. After the fix, it prints `2` and matches the full frozen `listExtensions` output for the same registrations through the frozen loader.
+**VERIFIED (RED/GREEN):** `inventory_counts_distinct_model_request_events` loads two `model_request_start` callbacks and one `model_request_end` callback. The CLI formatter printed `0` before the fix. After the fix, the Rust factory and formatter return the expected literal output with `2` distinct event names. Separately, actual Rust and common-pin TypeScript `pi extensions` processes produced identical stdout (36 lines, 2,249 bytes, 32 extension rows) in the verifier's controlled environment.
 
 ## Test status
 
