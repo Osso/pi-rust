@@ -32,6 +32,24 @@ async fn fixture_requests_cache_errors_and_completions_match() {
         .map(|i| json!({"number":i,"title":format!("Fix issue {i}"),"state":"OPEN"}))
         .collect::<Vec<_>>();
     issues.push(json!({"number":101,"title":"🦀 Unicode café","state":"CLOSED"}));
+    let matrix_request = json!({"cwd":cwd,"path":path,"cases":[
+        {"event":"session_start"},
+        {"event":"autocomplete","text":"#"},
+        {"event":"autocomplete","text":"#1"},
+        {"event":"autocomplete","text":"#café"},
+        {"event":"autocomplete","text":"#9999"},
+        {"event":"autocomplete","text":"not#1"},
+        {"event":"autocomplete","text":"\t#2"},
+        {"event":"autocomplete","text":"#Fix"},
+        {"event":"autocomplete","text":"#","aborted":true},
+        {"event":"autocomplete","text":"#x#"},
+        {"event":"autocomplete","text":"\n#1"},
+        {"event":"autocomplete","text":"#�"},
+        {"event":"session_start"},
+        {"event":"autocomplete","text":"#101"}
+    ]});
+    let name = "github-issue-autocomplete";
+    let mut oracle = harness::spawn_oracle(name, &matrix_request);
     for remote in [
         "git@github.com:owner/repo.git",
         "https://github.com/owner/repo.git",
@@ -57,9 +75,21 @@ async fn fixture_requests_cache_errors_and_completions_match() {
             json!({"code":9,"stdout":"","stderr":""}),
         ] {
             std::fs::write(temp.path().join("response"), response.to_string()).unwrap();
-            harness::compare("github-issue-autocomplete",Arc::new(|api| {let result=example::github_issue_autocomplete_extension(api);Box::pin(async move {result})}),json!({"cwd":cwd,"path":path,"cases":[{"event":"session_start"},{"event":"autocomplete","text":"#"},{"event":"autocomplete","text":"#1"},{"event":"autocomplete","text":"#café"},{"event":"autocomplete","text":"#9999"},{"event":"autocomplete","text":"not#1"},{"event":"autocomplete","text":"\t#2"},{"event":"autocomplete","text":"#Fix"},{"event":"autocomplete","text":"#","aborted":true},{"event":"autocomplete","text":"#x#"},{"event":"autocomplete","text":"\n#1"},{"event":"autocomplete","text":"#�"},{"event":"session_start"},{"event":"autocomplete","text":"#101"}]})).await;
+            let mut request = matrix_request.clone();
+            let actual = harness::run(
+                name,
+                Arc::new(|api| {
+                    let result = example::github_issue_autocomplete_extension(api);
+                    Box::pin(async move { result })
+                }),
+                &mut request,
+            )
+            .await;
+            assert_eq!(actual, oracle.request(&request), "{name}: {remote}, {response}");
         }
     }
+    // The fallback delegates without waiting for the eager gh preload. Keep it isolated.
+    drop(oracle);
     assert!(
         std::process::Command::new("git")
             .args([

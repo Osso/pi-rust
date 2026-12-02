@@ -31,6 +31,19 @@ Native examples are embeddable `#[path]` modules, registered explicitly through
   descendants execute inside cargo's mandatory test sandbox; no GitHub contact.
 - Typed issue records exclude invalid JavaScript value types per compatibility policy.
 
+### Oracle reuse proof (2026-12-02)
+
+VERIFIED against Rust baseline `24ab36bc7` and TS pin `b7678e082`: only the four remotes × five `gh` responses share an oracle. Each request creates a fresh extension and provider on both sides. For GitHub remotes, `#` and the final `#101` await the two session preloads before the fixture changes. The fallback does not await its preload; it and the non-git case retain separate processes. Receipt capture and deletion, the fake `gh`, and process-environment setup and cleanup are unchanged.
+
+VERIFIED with a temporary JSONL trace at the TS request/reply boundary (removed before timing): 22 distinct serving PIDs became three, serving 20, 1 and 1 requests in order. Both runs passed the native full-result comparisons. Each of the first 15 results included two `gh` receipts; the last seven included none. The child `PATH` began with the fixture bin, the remaining search path matched, both locale variables were `en_US.UTF-8`, and the inherited agent directory was private to each sandbox.
+
+| Ordered stream (22 lines, LF-terminated) | Matching SHA-256 before and after |
+| --- | --- |
+| Requests, replacing only the two generated fixture directory paths with `<git>` and `<nonGit>` | `16b525640f5ea981a531f547acd6630e747d32ab2fa4aa8be6461ad879373a28` |
+| Full replies, no normalization (includes UI calls, errors and receipts) | `befdbdb24120e893e68dcac223129f964a6ecf12efb5730874b34667c80a8be8` |
+
+VERIFIED wall times for `fixture_requests_cache_errors_and_completions_match` with prebuilt binaries: `scripts/cargo-runner.sh <test-binary> --exact fixture_requests_cache_errors_and_completions_match --test-threads=1`. Baseline then batched: **113.536 s → 36.687 s**. Reverse order: **30.709 s batched, 125.848 s baseline**. All four runs passed; build and trace time excluded.
+
 ### Common-pin fixture column migration (2026-10-22)
 
 Native autocomplete provider accepts UTF-16 cursor columns. The fixture's `text.len()` default counted UTF-8 bytes; oracle delegation also converted columns to byte length. Existing `#café` differential reproduced applied `##101` instead of `#101`. Both fixture column calculations now remain UTF-16. Frozen example :120–121 forwards completion arguments unchanged; no production behavior/assertion was changed. Historical fuzzy-boundary assertions below remain held pending explicit approval review.
