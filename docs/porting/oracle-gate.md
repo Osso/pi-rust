@@ -1,8 +1,8 @@
 # Frozen oracle and typecheck gate
 
-## Active reference (2026-11-22)
+## Active reference (2026-12-02)
 
-[Source lock](source-lock.json): `0da55c1d3a5d58f978f4f185bf70775ba9f84a61`, read-only `/home/osso/.worktrees/pi-rust-source-0da55c1d3`. Frozen runtime and type proofs use these exact unmodified bytes. Explicit approved module deltas use the separate [delta lock](delta-lock.json) below; they do not retarget this common pin. The model catalog is tracked `packages/ai/src/models.generated.ts`; no generated provider JSON snapshot, supplement, network refresh or second source checkout is needed. Old approvals are to re-validate against this pin.
+[Source lock](source-lock.json): `ca9ba92c48d03076d76e603d41c170fc814e9c91`, tree `b273d5687746d256c483f3f84f884b8abb8c942d`, read-only `/home/osso/.worktrees/pi-rust-source-ca9ba92c4`. Common runtime and type fixtures use this unmodified source and the dependencies under that checkout. The catalog is tracked at `packages/ai/src/models.generated.ts`; no supplement or network refresh is part of preflight. The [re-pin proof inventory](repin-ca9ba92c4-proof.md) distinguishes historical proof from current work.
 
 VERIFIED (pinned commit `0da55c1d3a5d58f978f4f185bf70775ba9f84a61`, `/home/osso/.worktrees/pi-rust-source-0da55c1d3/packages/coding-agent/src/core/tools/edit-diff.ts:63,306-310`): `AppliedEditsResult` has required `affectedLineGroups: AffectedLineGroup[]`, whose elements have `startLine: number`, `endLine: number` and `editedContent: string`; `/home/osso/.worktrees/pi-rust-repin2-oracle-gate/oracle/edit-record-typecheck.mjs` asserts this exact shape.
 
@@ -10,7 +10,7 @@ VERIFIED (pinned commit `0da55c1d3a5d58f978f4f185bf70775ba9f84a61`, `/home/osso/
 
 ## Retired patch and need assessment
 
-The old two-file type-only [patch](patches/oracle-typecheck-532f7d12.patch) cannot be applied to the new pin. Read-only `git apply --check` returned exit 1:
+The historic re-pin's read-only `git apply --check` of the two-file type-only [patch](patches/oracle-typecheck-532f7d12.patch) returned exit 1:
 
 ```text
 error: patch failed: packages/ai/src/providers/cloudflare-ai-gateway.ts:6
@@ -19,7 +19,7 @@ error: patch failed: packages/ai/src/providers/opencode-go.ts:2
 error: packages/ai/src/providers/opencode-go.ts: patch does not apply
 ```
 
-No replacement patch or semantic source edit was attempted. A targeted strict no-emit compiler probe using `buildSourceTsconfig` on the new coding-agent public index plus its tracked `utils/highlight-js-lib-index.d.ts` passed, exit 0. The old provider errors TS2353/TS2322 are absent. Therefore an equivalent patched reference is not needed for that compiler boundary. The first index-only probe exposed TS7016 because its temporary config omitted the source's ambient declaration; the shared builder now includes source `packages/*/src/**/*.d.ts`, without suppressing diagnostics or changing declarations.
+No replacement patch or semantic source edit was attempted. A targeted strict no-emit compiler probe using `buildSourceTsconfig` on that coding-agent public index plus its tracked `utils/highlight-js-lib-index.d.ts` passed, exit 0. The old provider errors TS2353/TS2322 are absent. Therefore an equivalent patched reference is not needed for that compiler boundary. The first index-only probe exposed TS7016 because its temporary config omitted the source's ambient declaration; the shared builder now includes source `packages/*/src/**/*.d.ts`, without suppressing diagnostics or changing declarations.
 
 Probe commands/file sets and full outputs: `/tmp/pi-rust-repin-infra/typecheck-new-pin-{probe,with-declarations}.log`; detailed command ledger: `/tmp/pi-rust-repin-infra/ledger.md`. Reproducible regression: `oracle/typecheck-reference.test.mjs` compiles the public index with the same builder, then proves a concrete invalid fixture still yields exactly TS2322. Fixture mutation tests reject wrong HEAD, dirty catalog and absent compiler. `oracle/repin-infra.test.mjs` proves lock-selected type-import resolution with a real compiler and rejects a string-to-number mutation.
 
@@ -46,10 +46,10 @@ Cargo runs outside the runtime namespace; compiled tests enter the mandatory run
 Focused infrastructure regressions pass; no acceptance, broad discovery, clippy or readability claim is made. Main owns one discovery after merge: `cargo nextest run --workspace --all-targets --no-fail-fast` through the configured Cargo runner. [Coverage](coverage.md) retains pending proof labels and product deltas. Runtime path/import blockers are recorded in [re-pin infrastructure](repin-infra.md), not repaired through product semantic changes.
 
 
-## Locked post-pin deltas
+## Locked delta and historical references
 
-[delta-lock.json](delta-lock.json) is a separate list of approved TS deltas, not a
-replacement for [source-lock.json](source-lock.json). Each `deltas` entry records
+[delta-lock.json](delta-lock.json) lists explicit references, not replacements
+for [source-lock.json](source-lock.json). Each `deltas` entry records
 an immutable checkout path, exact commit, approval/base provenance and a `modules`
 map of source-relative module paths to SHA256. Additional approved commits can
 be appended as separate entries; no filesystem discovery or latest-branch selection occurs.
@@ -64,11 +64,13 @@ validate the same lock; writable fixture state stays private. Required
 
 The user-approved Mermaid reference at `532f7d12` is a separate historical lineage, not a descendant of the common pin. Its `base` is the introducing commit `66534fbdc`; the locked module hashes also cover the installed `grok-mermaid` 0.2.2 JavaScript oracle. It does not repin other modules.
 
-The `ebf931b92` reopened-session reference is a detached checkout at the exact later commit. Its root `node_modules` and package-local dependency directories (`packages/{coding-agent,agent-core,ai}/node_modules`) link to the corresponding read-only common-pin directories. Only the reopened-session and persisted-restart delta fixtures select its runtime; their sibling imports use the same later checkout. The [delta proof](deltas/reopen-session-cwd.json) limits native changes to the specified behavior and required constructor support.
+The `ebf931b92` reopened-session reference is a detached checkout at the exact later commit. Its root `node_modules` and package-local dependency directories (`packages/{coding-agent,agent-core,ai}/node_modules`) link to the corresponding read-only `0da55c1d3` directories. Only the reopened-session and persisted-restart delta fixtures select its runtime; their sibling imports use the same later checkout. The [delta proof](deltas/reopen-session-cwd.json) limits native changes to the specified behavior and required constructor support.
 
 The `b9f0a260e` startup-session reference is another immutable checkout. The startup oracle selects its unique `cli/open-session.ts` entry and uses the sibling manager/control-store modules there, not the session-manager entry of another delta. The original picker-selection test also runs from this checkout under the mandatory runner without changing source or writing its config/result cache. [Startup delta proof](deltas/startup-session-reuse.json).
 
 The `fd5a8c9aa` indexed-restore reference locks the implementation from `74e6bea00` and its legacy-cwd test. Because multiple locks contain `core/session-manager.ts`, its oracle passes the exact delta commit to `selectApprovedModule`; the earlier module-only selectors keep their existing selection. The manager, reverse scanner, file reader, control DB and metadata reader are loaded from the same immutable checkout. [Indexed restore proof](deltas/indexed-session-restore.json).
+
+The former common source `0da55c1d3` is available for explicit historical comparisons of startup/reopen behavior and Rio detection. Select its exact commit; do not apply it as a default. The entry is last to preserve existing module-only selections. Delta checkouts that link to its `node_modules` continue to use those dependencies, not the new common checkout.
 
 Exposure is not selection. Individual differential tests may select a locked
 module; other oracles import the common `source-lock.json` source. Resident-session
