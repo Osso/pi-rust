@@ -1,8 +1,22 @@
 # coding-agent session-manager traceability
 
+## Approved indexed restore delta 74e6bea00 + fd5a8c9aa (2026-12-01)
+
+VERIFIED: the runtime files at locked `fd5a8c9aa` have the same indexed-restore implementation as `74e6bea00`. All three remaining behavior gaps are closed. The [delta ledger](../deltas/indexed-session-restore.json) records the exact live source selection, actual read counts, RED/GREEN results and reciprocal persistence proof.
+
+| Source branch | Native behavior and proof (`indexed_restore`) |
+|---|---|
+| `setSessionFile` → indexed row → `readCurrentVersionSessionEntries` | Retain the first kept entry, then stop the reverse read without searching for preceding cwd. Writable open with/without a nonempty override reads less than half of the 8 MiB fixture; header, active records, lossless UTF-16 fields and indexed name remain exact. |
+| `openReadOnly(path, dir, controlDbPath?)` | `open_read_only_with_control_db` queries cwd for the resolved transcript; no attached DB/name or persisted writes. Indexed restore is bounded; the existing two-argument API still supplies no DB. |
+| `continueRecent` | The same resolved default control DB reaches both selection and construction, including the new-session branch. Indexed continuation is bounded and restores metadata rather than using the older cwd change. |
+| Missing indexed row or no supplied DB | Reverse-read old ancestors until preceding cwd is found or input is exhausted; current-version header fallback and active slice unchanged. The source/native tests measure unbounded reads on the same large fixtures. |
+| Legacy v2 with `cwd_changed` (`fd5a8c9aa`) | Full history retained; explicit opens prefer the row, otherwise the header. Read-only migrates in memory only; writable migration bytes match the source, and the source reopens native output. |
+
+VERIFIED: on the indexed active slice, the source reads native-appended JSONL bytes including unpaired UTF-16 text and the updated whole-session SQLite row (message count grows from 3 to 4, original first message and cwd remain). The cutoff does not change any file format or the no-index context/fork loader behavior.
+
 ## Reopen prerequisite for approved ebf931b92 (2026-12-01)
 
-VERIFIED: `74e6bea00` adds the optional metadata DB at construction. Native `open_with_control_db` initializes that path before `set_session_file` restores indexed cwd/name/subagent metadata, then applies the nonempty explicit cwd override. Existing three-argument `open` calls delegate with no DB, matching the common pin. The constructor support is the only prerequisite behavior ported for reopened runtime sessions; `openReadOnly`/`continueRecent`, reverse-scan early termination and `e00158e30` load-helper refactoring are excluded.
+VERIFIED: `74e6bea00` adds the optional metadata DB at construction. Native `open_with_control_db` initializes that path before `set_session_file` restores indexed cwd/name/subagent metadata, then applies the nonempty explicit cwd override. Existing three-argument `open` calls delegate with no DB, matching the common pin. Constructor support was ported with reopened runtime sessions; the remaining indexed-restore branches are covered by the delta above. The later `e00158e30` load-helper refactoring is not part of either delta.
 
 VERIFIED: `runtime_reopen_cwd::exact_delta_reopens_persisted_cwd_and_control_db_bidirectionally` proves open reads the approved source-written DB/transcript and the approved source reads Rust's new persisted cwd. The common pin and other manager operations remain unchanged. [Delta lock and proof](../deltas/reopen-session-cwd.json); [runtime branch matrix](agent-session-runtime.md#approved-post-pin-delta-ebf931b92-2026-12-01).
 

@@ -2,4 +2,5 @@
 export function selectApprovedModule(
 	frozenPath: string,
 	module: string,
+	commit?: string,
 ): string;

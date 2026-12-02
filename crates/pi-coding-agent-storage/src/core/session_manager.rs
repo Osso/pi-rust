@@ -1764,7 +1764,7 @@ pub fn load_session_context_entries(file_path: &JsString) -> Result<LoadedSessio
     if !exists_sync(&source) {
         return Err(error(JsString::from("Session file does not exist: ") + source));
     }
-    let mut loaded = load_session_file_entries(&source)?.file_entries;
+    let mut loaded = load_session_file_entries(&source, false)?.file_entries;
     if !matches!(loaded.first(), Some(FileEntry::Header(_))) {
         return Err(error(JsString::from("Session file has no valid header: ") + source));
     }
@@ -1886,6 +1886,17 @@ fn scan_most_recent_session(
     files.into_iter().next().map(|(path, _)| path)
 }
 
+fn read_indexed_session_cwd(
+    control_db_path: Option<&JsString>,
+    session_path: &JsString,
+) -> Result<Option<JsString>, SessionManagerError> {
+    let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) else {
+        return Ok(None);
+    };
+    let metadata = read_session_metadata(control_db_path, session_path).map_err(control_db_error)?;
+    Ok(metadata.map(|metadata| metadata.cwd))
+}
+
 // =============================================================================
 // Reverse scan for current-version sessions
 // =============================================================================
@@ -1899,6 +1910,7 @@ struct ReverseSessionScan {
     found_first_kept_entry: bool,
     preceding_cwd: Option<JsString>,
     allow_incomplete_trailing_entry: bool,
+    has_authoritative_cwd: bool,
 }
 
 struct LoadedSessionEntries {
@@ -1914,7 +1926,7 @@ struct LoadedCurrentVersionSession {
 }
 
 impl ReverseSessionScan {
-    fn new() -> Self {
+    fn new(has_authoritative_cwd: bool) -> Self {
         Self {
             has_inactive_entries: false,
             active_path: Vec::new(),
@@ -1924,6 +1936,7 @@ impl ReverseSessionScan {
             found_first_kept_entry: false,
             preceding_cwd: None,
             allow_incomplete_trailing_entry: true,
+            has_authoritative_cwd,
         }
     }
 
@@ -2003,7 +2016,7 @@ fn scan_session_entry_reverse(scan: &mut ReverseSessionScan, entry: SessionEntry
             .is_some_and(|(_, first_kept)| first_kept == &entry_id)
     {
         scan.found_first_kept_entry = true;
-        return false;
+        return scan.has_authoritative_cwd;
     }
     if !scan.found_first_kept_entry {
         return false;
@@ -2060,8 +2073,9 @@ fn read_current_version_session_entries(
     file: &mut File,
     file_size: u64,
     file_path: &JsString,
+    has_authoritative_cwd: bool,
 ) -> Result<Option<LoadedSessionEntries>, SessionManagerError> {
-    let mut scan = ReverseSessionScan::new();
+    let mut scan = ReverseSessionScan::new(has_authoritative_cwd);
     let mut position = file_size;
     let mut pending: Vec<u8> = Vec::new();
 
@@ -2101,6 +2115,7 @@ fn read_current_version_session_entries(
 fn load_current_version_entries_from_file(
     file_path: &JsString,
     header: SessionHeader,
+    has_authoritative_cwd: bool,
 ) -> Result<LoadedCurrentVersionSession, SessionManagerError> {
     super::session_transcript_spool::with_seekable_session_transcript(file_path, |plain| {
         let mut file =
@@ -2109,7 +2124,9 @@ fn load_current_version_entries_from_file(
             .metadata()
             .map_err(|error| SessionManagerError::new(error.to_string()))?
             .len();
-        let Some(loaded) = read_current_version_session_entries(&mut file, file_size, file_path)? else {
+        let Some(loaded) =
+            read_current_version_session_entries(&mut file, file_size, file_path, has_authoritative_cwd)?
+        else {
             return Ok(LoadedCurrentVersionSession {
                 file_entries: load_entries_from_file(plain)?,
                 preceding_cwd: None,
@@ -2127,13 +2144,16 @@ fn load_current_version_entries_from_file(
     .map_err(SessionManagerError::from)
 }
 
-fn load_session_file_entries(file_path: &JsString) -> Result<LoadedCurrentVersionSession, SessionManagerError> {
+fn load_session_file_entries(
+    file_path: &JsString,
+    has_authoritative_cwd: bool,
+) -> Result<LoadedCurrentVersionSession, SessionManagerError> {
     super::session_transcript_spool::with_seekable_session_transcript(file_path, |plain| {
         let header = read_session_header(plain);
         if header.as_ref().and_then(|header| header.version()) == Some(CURRENT_SESSION_VERSION)
             && let Some(header) = header
         {
-            return load_current_version_entries_from_file(plain, header)
+            return load_current_version_entries_from_file(plain, header, has_authoritative_cwd)
                 .map_err(pi_js_compat::callback_error::CallbackError::from);
         }
         Ok(LoadedCurrentVersionSession {
@@ -2476,7 +2496,7 @@ fn load_fork_source_entries(
     source_path: &JsString,
     selection: Option<&ForkEntrySelection>,
 ) -> Result<Vec<FileEntry>, SessionManagerError> {
-    let mut entries = load_session_file_entries(source_path)?.file_entries;
+    let mut entries = load_session_file_entries(source_path, false)?.file_entries;
     let selected_id = selection.and_then(|selection| match selection {
         ForkEntrySelection::From(entry_id) if !entry_id.is_empty() => Some(entry_id),
         ForkEntrySelection::All | ForkEntrySelection::None | ForkEntrySelection::From(_) => None,
@@ -2885,14 +2905,24 @@ impl SessionManager {
 
     /// Inspect a transcript without restoration, migration writes or metadata mutation.
     pub fn open_read_only(path: &JsString, session_dir: Option<&JsString>) -> Result<Self, SessionManagerError> {
+        Self::open_read_only_with_control_db(path, session_dir, None)
+    }
+
+    /// Inspect a transcript using the supplied database for cwd only, without attaching it.
+    pub fn open_read_only_with_control_db(
+        path: &JsString,
+        session_dir: Option<&JsString>,
+        control_db_path: Option<&JsString>,
+    ) -> Result<Self, SessionManagerError> {
         let source = read_session_transcript_path(&resolve(path)?);
-        let loaded = load_session_file_entries(&source)?;
+        let indexed_cwd = read_indexed_session_cwd(control_db_path, &source)?;
+        let loaded = load_session_file_entries(&source, indexed_cwd.is_some())?;
         let Some(FileEntry::Header(header)) = loaded.file_entries.first() else {
             return Err(error(JsString::from("Invalid session file: ") + source));
         };
-        let cwd = loaded
-            .preceding_cwd
+        let cwd = indexed_cwd
             .as_ref()
+            .or(loaded.preceding_cwd.as_ref())
             .or(header.cwd())
             .cloned()
             .map(Ok)
@@ -2919,10 +2949,7 @@ impl SessionManager {
         };
         let filter_cwd = session_dir.is_some() && !uses_default_session_dir_for(cwd, &dir)?;
         let most_recent = find_most_recent_session(&dir, filter_cwd.then_some(cwd), Some(&control_db_path))?;
-        match most_recent {
-            Some(path) => Self::new(cwd, &dir, Some(&path), true, None, None),
-            None => Self::new(cwd, &dir, None, true, None, None),
-        }
+        Self::new(cwd, &dir, most_recent.as_ref(), true, None, Some(&control_db_path))
     }
 
     /// Create an in-memory session without file persistence.
@@ -2999,7 +3026,8 @@ impl SessionManager {
     }
 
     fn load_existing_session_file(&mut self, path: &JsString) -> Result<(), SessionManagerError> {
-        let loaded = load_session_file_entries(path)?;
+        let indexed_cwd = read_indexed_session_cwd(self.metadata_control_db_path.as_ref(), path)?;
+        let loaded = load_session_file_entries(path, indexed_cwd.is_some())?;
         self.message_identities.clear();
         self.file_entries = loaded.file_entries;
         if self.file_entries.is_empty() {

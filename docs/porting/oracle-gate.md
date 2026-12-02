@@ -68,6 +68,8 @@ The `ebf931b92` reopened-session reference is a detached checkout at the exact l
 
 The `b9f0a260e` startup-session reference is another immutable checkout. The startup oracle selects its unique `cli/open-session.ts` entry and uses the sibling manager/control-store modules there, not the session-manager entry of another delta. The original picker-selection test also runs from this checkout under the mandatory runner without changing source or writing its config/result cache. [Startup delta proof](deltas/startup-session-reuse.json).
 
+The `fd5a8c9aa` indexed-restore reference locks the implementation from `74e6bea00` and its legacy-cwd test. Because multiple locks contain `core/session-manager.ts`, its oracle passes the exact delta commit to `selectApprovedModule`; the earlier module-only selectors keep their existing selection. The manager, reverse scanner, file reader, control DB and metadata reader are loaded from the same immutable checkout. [Indexed restore proof](deltas/indexed-session-restore.json).
+
 Exposure is not selection. Individual differential tests may select a locked
 module; other oracles import the common `source-lock.json` source. Resident-session
 proof now uses the common re-pin only; its former separate 8f8 module selector
