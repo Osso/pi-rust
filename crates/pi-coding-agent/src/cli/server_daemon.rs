@@ -4,8 +4,10 @@ use std::io::{self, IsTerminal};
 use std::ops::ControlFlow;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::os::unix::net::{SocketAddr as UnixSocketAddr, UnixStream as BlockingUnixStream};
-use std::path::Path;
+use std::os::unix::net::{
+    SocketAddr as UnixSocketAddr, UnixListener as StdUnixListener, UnixStream as BlockingUnixStream,
+};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +16,7 @@ use indexmap::{IndexMap, IndexSet};
 use nix::sys::select::{FD_SETSIZE, FdSet, select};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
 use rustix::fs::{FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat};
-use rustix::net::{SocketAddrUnix, bind};
+use rustix::net::{SocketAddrUnix, bind, listen};
 use rustix::process::umask;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::unix::OwnedWriteHalf;
@@ -49,18 +51,18 @@ const SERVER_DIR_MODE: u32 = 0o700;
 const SOCKET_BIND_WORKER_MODE: &str = "--internal-server-socket-bind";
 const SOCKET_BIND_WORKER_PATH: &str = "PI_INTERNAL_SERVER_SOCKET_BIND_PATH";
 const SOCKET_CREATION_MASK: Mode = Mode::from_raw_mode(0o177);
-// Keep mio's UnixListener::bind backlog. Tokio passes u32::MAX to listen as -1.
-const SOCKET_LISTEN_BACKLOG: u32 = if cfg!(any(
+// Keep mio's UnixListener::bind backlog.
+const SOCKET_LISTEN_BACKLOG: i32 = if cfg!(any(
     target_os = "linux",
     target_os = "freebsd",
     target_os = "openbsd",
     target_vendor = "apple"
 )) {
-    u32::MAX
+    -1
 } else if cfg!(any(target_os = "redox", target_os = "espidf", target_os = "horizon")) {
     128
 } else {
-    nix::libc::SOMAXCONN as u32
+    nix::libc::SOMAXCONN
 };
 const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
 const SESSION_UPDATE_INTERVAL_MS: i64 = 2_000;
@@ -87,12 +89,18 @@ struct ServerSettings {
 }
 
 /// Handles the `server` command before normal CLI startup.
-pub async fn handle_server_command(args: &[String]) -> Option<i32> {
+///
+/// Daemon startup calls `find_bind_worker` to locate an executable that dispatches
+/// [`run_internal_server_socket_bind_worker`]. The stream connectors do not need it.
+pub async fn handle_server_command(
+    args: &[String],
+    find_bind_worker: impl FnOnce() -> io::Result<PathBuf>,
+) -> Option<i32> {
     if args.first().map(String::as_str) != Some("server") {
         return None;
     }
     let result = match args.get(1).map(String::as_str) {
-        None if args.len() == 1 => run_server().await,
+        None if args.len() == 1 => run_server(find_bind_worker).await,
         Some("--stdio" | "--link") if args.len() == 2 => match socket_path() {
             Ok(path) => run_stdio_connector(&path).await,
             Err(error) => Err(JsString::from(error.to_string())),
@@ -246,13 +254,13 @@ async fn run_stdio_connector(_path: &Path) -> Result<(), JsString> {
 }
 
 #[cfg(unix)]
-async fn run_server() -> Result<(), JsString> {
+async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> Result<(), JsString> {
     let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
     let settings = load_server_settings()?;
     let host_id = server_host_id();
     let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
     let state = initialize_server_state(&settings, &host_id, &clients)?;
-    let listener = bind_server_listener(&path).await?;
+    let listener = bind_server_listener(&path, find_bind_worker).await?;
     let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
     let load_task = tokio::spawn(load_timer(Arc::clone(&state)));
@@ -320,11 +328,14 @@ fn initialize_server_state(
 }
 
 #[cfg(unix)]
-async fn bind_server_listener(path: &Path) -> Result<UnixListener, JsString> {
+async fn bind_server_listener(
+    path: &Path,
+    find_bind_worker: impl FnOnce() -> io::Result<PathBuf>,
+) -> Result<UnixListener, JsString> {
     prepare_socket_directory(path)?;
     remove_stale_socket(path).await?;
-    let executable = std::env::current_exe()
-        .map_err(|error| JsString::from(format!("find socket bind worker executable: {error}")))?;
+    let executable =
+        find_bind_worker().map_err(|error| JsString::from(format!("find socket bind worker executable: {error}")))?;
     let mut worker = Command::new(executable);
     worker.arg(SOCKET_BIND_WORKER_MODE);
     bind_private_server_socket(path, worker)
@@ -335,10 +346,13 @@ fn bind_private_server_socket(path: &Path, worker: Command) -> Result<UnixListen
     let listen_error = |error| unix_socket_listen_error(path, error);
     // Keep the previous Tokio pathname-length check before creating the socket.
     UnixSocketAddr::from_pathname(path).map_err(listen_error)?;
-    let socket = UnixSocket::new_stream().map_err(listen_error)?;
-    let worker_socket = socket.as_fd().try_clone_to_owned().map_err(listen_error)?;
-    run_socket_bind_worker(worker, path, worker_socket)?;
-    socket.listen(SOCKET_LISTEN_BACKLOG).map_err(listen_error)
+    // Retain an owned fd that can be adopted without calling UnixSocket::listen.
+    let listener_fd = UnixSocket::new_stream()
+        .and_then(|socket| socket.as_fd().try_clone_to_owned())
+        .map_err(listen_error)?;
+    let worker_fd = listener_fd.try_clone().map_err(listen_error)?;
+    run_socket_bind_worker(worker, path, worker_fd)?;
+    UnixListener::from_std(StdUnixListener::from(listener_fd)).map_err(listen_error)
 }
 
 #[cfg(unix)]
@@ -374,10 +388,12 @@ pub fn run_internal_server_socket_bind_worker() -> Option<i32> {
 #[cfg(unix)]
 fn bind_inherited_server_socket(path: &Path) -> i32 {
     let result = SocketAddrUnix::new(path).and_then(|address| {
-        // Only this short-lived process changes its mask. Its stdin owns a copy
-        // of the daemon's socket descriptor, so bind also updates the daemon's socket.
+        // Only this child changes its mask. Bind and listen on the daemon's
+        // socket without making readiness wait for the child to exit.
+        let socket = io::stdin();
         umask(SOCKET_CREATION_MASK);
-        bind(io::stdin(), &address)
+        bind(&socket, &address)?;
+        listen(socket, SOCKET_LISTEN_BACKLOG)
     });
     if let Err(error) = result {
         eprintln!("{}", error.raw_os_error());
@@ -419,7 +435,7 @@ fn launch_configured_spoke(
 }
 
 #[cfg(not(unix))]
-async fn run_server() -> Result<(), JsString> {
+async fn run_server(_find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> Result<(), JsString> {
     Err(JsString::from("pi server requires Unix domain sockets"))
 }
 

@@ -2190,7 +2190,7 @@ async fn handle_main_cli_commands(
         return Ok(Some(Some(login.exit_code.unwrap_or(0))));
     }
 
-    if let Some(exit_code) = handle_server_command(args).await {
+    if let Some(exit_code) = handle_server_command(args, std::env::current_exe).await {
         return Ok(Some(Some(exit_code)));
     }
 

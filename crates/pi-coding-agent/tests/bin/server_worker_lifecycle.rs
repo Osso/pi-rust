@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -50,7 +50,9 @@ fn main() {
         let listener_pid = std::process::id().to_string();
         let _listener_pid = ProcessEnvironment::set("PI_SERVER_WORKER_TEST_LISTENER_PID", &listener_pid);
         let status = runtime
-            .block_on(handle_server_command(&["server".to_owned()]))
+            .block_on(handle_server_command(&["server".to_owned()], || {
+                Ok(PathBuf::from(env!("CARGO_BIN_EXE_pi")))
+            }))
             .expect("daemon command is handled");
         std::process::exit(status);
     }

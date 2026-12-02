@@ -7,6 +7,7 @@ use std::time::Duration;
 use pi_js_compat::js_json::encode_node_utf8;
 use rustix::fs::{Mode, inotify};
 use rustix::io::Errno;
+use rustix::net::sockopt::socket_acceptconn;
 use rustix::process::{getppid, umask};
 
 use super::{SOCKET_BIND_WORKER_PATH, bind_inherited_server_socket, bind_private_server_socket};
@@ -59,6 +60,12 @@ fn run_socket_probe_worker(path: &Path) -> ! {
     let parent_status = format!("/proc/{parent}/status");
     assert_eq!(read_umask(&parent_status), expected_parent_mask, "parent during bind");
     assert_eq!(read_umask("/proc/thread-self/status"), "0177", "bind worker");
+    if code == 0 {
+        assert!(
+            socket_acceptconn(std::io::stdin()).unwrap(),
+            "bind worker must leave the inherited socket listening before it exits"
+        );
+    }
     std::process::exit(code);
 }
 
@@ -90,7 +97,12 @@ fn check_private_socket_creation(directory: &Path, inherited: u32) {
     )
     .unwrap();
     let path = directory.join(SOCKET_NAME);
-    let _listener = bind_private_server_socket(&path, socket_probe_worker(inherited)).unwrap();
+    let listener = bind_private_server_socket(&path, socket_probe_worker(inherited))
+        .unwrap_or_else(|error| panic!("{}", encode_node_utf8(&error)));
+    assert!(
+        socket_acceptconn(&listener).unwrap(),
+        "daemon receives a listening socket"
+    );
     assert_unchanged_umask(inherited, "after a successful bind");
     let metadata = std::fs::symlink_metadata(&path).unwrap();
     assert!(metadata.file_type().is_socket());

@@ -14,6 +14,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
 - [x] Create the socket directory with mode `0700`. Create the socket with mode `0600` even if the inherited umask removes owner permissions. Do not change the socket mode after binding.
 - [x] Leave the daemon's umask unchanged throughout a successful or failed bind, including for concurrent file creation. Report bind startup failures without retrying with a shared umask.
+- [x] Start listening on the newly bound socket before the bind worker reports success. Do not reopen or listen again on the socket during handoff.
 - [x] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
 - [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors; close the connector when either the socket closes or the client closes stdin or stdout.
 
@@ -76,7 +77,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
 - `crates/pi-coding-agent/tests/server_daemon.rs`
-- `crates/pi-coding-agent/src/cli/server_daemon/socket_tests.rs` — Linux process checks of socket creation metadata and an unchanged daemon umask during and after successful and failed binds, without a client connection.
+- `crates/pi-coding-agent/src/cli/server_daemon/socket_tests.rs` — Linux process checks of socket creation metadata, listen readiness before handoff, and an unchanged daemon umask during and after successful and failed binds, without a client connection.
 - `crates/pi-coding-agent/tests/server_command.rs`
 - `crates/pi-coding-agent/tests/server_worker.rs`
 - `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs`
