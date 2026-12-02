@@ -1,8 +1,10 @@
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -10,6 +12,7 @@ const SOURCE_LOCK: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../docs/porting/source-lock.json"
 ));
+const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub(crate) struct SourceLock {
@@ -21,6 +24,7 @@ pub(crate) struct TsOracle {
     child: Child,
     stdin: BufWriter<ChildStdin>,
     stdout: BufReader<ChildStdout>,
+    stderr_eof: Receiver<io::Result<u64>>,
 }
 
 impl TsOracle {
@@ -45,17 +49,17 @@ impl TsOracle {
         env_pairs: &[(&str, OsString)],
     ) -> Self {
         verify_source_head(&source_lock);
-        let mut child = spawn_oracle_process(
-            &source_lock,
-            oracle_filename,
-            source_module,
-            env_pairs,
-            Stdio::inherit(),
-        );
+        let mut child = spawn_oracle_process(&source_lock, oracle_filename, source_module, env_pairs, Stdio::piped());
         let stdin = BufWriter::new(child.stdin.take().expect("oracle stdin must be piped"));
         let stdout = BufReader::new(child.stdout.take().expect("oracle stdout must be piped"));
+        let stderr_eof = forward_stderr(child.stderr.take().expect("oracle stderr must be piped"));
 
-        Self { child, stdin, stdout }
+        Self {
+            child,
+            stdin,
+            stdout,
+            stderr_eof,
+        }
     }
 
     /// OS process id of the spawned tsx wrapper (the oracle's direct parent).
@@ -120,7 +124,29 @@ impl Drop for TsOracle {
         let _ = self.stdin.flush();
         kill_oracle_process_group(&mut self.child);
         let _ = self.child.wait();
+
+        // Reaping tsx does not mean its descendants have closed their stderr writers.
+        let error = match self.stderr_eof.recv_timeout(STDERR_DRAIN_TIMEOUT) {
+            Ok(Ok(_)) => return,
+            Ok(Err(error)) => format!("cannot forward stderr: {error}"),
+            Err(error) => format!("stderr did not reach EOF: {error}"),
+        };
+        let message = format!("oracle {} cleanup: {error}", self.child.id());
+        if std::thread::panicking() {
+            let _ = writeln!(io::stderr(), "{message}");
+        } else {
+            panic!("{message}");
+        }
     }
+}
+
+fn forward_stderr(mut stderr: ChildStderr) -> Receiver<io::Result<u64>> {
+    let (finished, eof) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = io::copy(&mut stderr, &mut io::stderr());
+        let _ = finished.send(result);
+    });
+    eof
 }
 
 fn kill_oracle_process_group(child: &mut Child) {
