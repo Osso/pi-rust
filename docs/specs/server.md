@@ -26,6 +26,8 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [ ] Verify observers can use only read-only RPC commands and identity-changing RPC commands are rejected.
 - [ ] Publish session and question revisions and cancel unanswered questions when their worker ends.
 - [x] Include optional main-thread `model` as `"<provider>/<modelId>"` in `list_sessions` and `session_updated`, after `sessionPath` and before `agents` and `supervisor`. Use the existing resumable metadata (non-archived, nonresident main sessions with messages), omit the field when its model ID is absent or empty, and never substitute an agent snapshot model. A stored ID without a provider renders `"undefined/<modelId>"`. Linked hubs retain the field and its order.
+- [x] Live server-owned summaries include `turn: { busy, since }` between `runtimeInstanceId` and `sessionPath`, with `busy` first and `since` second. Initialize `busy: false` and set `since` to the worker startup time. Change the state and UTC millisecond ISO timestamp only on `agent_start` (busy) or `agent_settled` (idle) when `busy` changes. `agent_end`, repeated starts/settles, and queued goal continuations do not reset that timestamp. Heartbeat `status` and `lastActiveAt` are independent.
+- [x] Omit `turn` from all external and ended summaries, including the empty-session stop fallback. Explicit lists and direct start/attach replies use the same turn projection. The existing `session_updated` publisher detects changes in the summary, and linked hubs preserve the field and its order; no new RPC event, revision rule, or protocol version is introduced.
 - [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 
 ### Questions and hub
@@ -80,7 +82,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/tests/server_list_directory.rs`
 - `crates/pi-coding-agent/tests/server_load.rs`
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
-- `crates/pi-coding-agent/tests/server_remote.rs`
+- `crates/pi-coding-agent/tests/server_remote.rs` and `crates/pi-coding-agent/tests/server_remote/turn_activity.rs` — bidirectional live TS/Rust turn-summary wire, start/attach/stop, publication and goal continuation.
 
 ## Known gaps (current cycle)
 - Linux procfs load sampling is not implemented on non-Linux platforms.

@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::sync::{Arc, Mutex};
 
 use indexmap::{IndexMap, IndexSet};
-use pi_coding_agent::cli::server_command::{Attachment, AttachmentMode, Client, SharedWorker, Worker};
+use pi_coding_agent::cli::server_command::{Attachment, AttachmentMode, Client, SessionTurn, SharedWorker, Worker};
 use pi_coding_agent::cli::server_worker::{parse_worker_line, session_summaries, session_summary_for_id};
 use pi_coding_agent::core::session_control_db::{WritableSessionMetadata, get_control_db_path, write_session_metadata};
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
@@ -58,6 +58,10 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         cwd: JsString::from("/tmp"),
         name: None,
         runtime_instance_id: JsString::from("runtime-1"),
+        turn: SessionTurn {
+            busy: false,
+            since: "2026-01-01T00:00:00.000Z".into(),
+        },
         sequence: 0,
         request_number: 0,
         pending,
@@ -157,6 +161,8 @@ fn worker_test_client(
     }))
 }
 
+static SERVER_ENVIRONMENT_LOCK: Mutex<()> = Mutex::new(());
+
 struct EnvironmentGuard(Vec<(String, Option<String>)>);
 
 impl EnvironmentGuard {
@@ -241,6 +247,10 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         cwd: "/work".into(),
         name: None,
         runtime_instance_id: runtime_instance_id.into(),
+        turn: SessionTurn {
+            busy: false,
+            since: "2026-01-01T00:00:00.000Z".into(),
+        },
         sequence: 0,
         request_number: 0,
         pending: IndexMap::new(),
@@ -346,6 +356,7 @@ fn active_agent_summary_matches_frozen_control_db_queries_in_both_directions() {
 
 #[tokio::test]
 async fn session_summaries_and_direct_lookup_match_frozen_source() {
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().unwrap();
     let state_dir = tempfile::tempdir().expect("state directory");
     let agent_dir = tempfile::tempdir().expect("agent directory");
     std::fs::write(
@@ -548,6 +559,7 @@ fn summary_model_delta_skips_unchanged_sqlite_updates_in_both_directions() {
 #[test]
 fn summary_model_delta_matches_source_order_and_omission() {
     use pi_coding_agent::core::session_control_db::{with_control_db, write_session_model};
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().unwrap();
     let state = tempfile::tempdir().unwrap();
     let agent = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -645,6 +657,93 @@ fn summary_model_delta_matches_source_order_and_omission() {
         stringify_lossless(&frozen_child)
     );
     assert!(!child.contains_key("model"));
+}
+
+#[test]
+fn turn_activity_delta_only_changes_on_busy_transitions() {
+    use pi_coding_agent::core::session_control_db::{
+        RuntimeMailboxAddress, register_runtime_mailbox_listener, retire_runtime_mailbox_listener,
+    };
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let agent = tempfile::tempdir().unwrap();
+    let _environment = EnvironmentGuard::new(&[
+        (
+            pi_coding_agent::config::env_state_dir(),
+            state.path().display().to_string(),
+        ),
+        (
+            pi_coding_agent::config::env_agent_dir(),
+            agent.path().display().to_string(),
+        ),
+    ]);
+    let db = get_control_db_path(state.path().to_str().unwrap());
+    let id = JsString::from("session-1");
+    let session_path = state.path().join("owned.jsonl");
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    write_metadata(&db, "session-1", session_path.to_str().unwrap(), "prompt", 1, &now);
+    let recipient = RuntimeMailboxAddress {
+        session_id: id.clone(),
+        agent_id: None,
+    };
+    let pid = std::process::id();
+    register_runtime_mailbox_listener(
+        &db,
+        &recipient,
+        pid,
+        Some(&session_path.to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let worker = Arc::new(Mutex::new(empty_worker("session-1", "runtime-1")));
+    worker
+        .lock()
+        .unwrap()
+        .clients
+        .push(worker_test_client(AttachmentMode::Control, false, Arc::clone(&sent)));
+    let workers = IndexMap::from([(id.clone(), Arc::clone(&worker))]);
+    let summary = || session_summary_for_id(&workers, &id).unwrap().unwrap();
+    let initial = summary();
+    assert_ne!(initial["status"], JsValue::String("ended".into()));
+    let mut previous = initial.get("turn").expect("live owner initially has a turn").clone();
+    assert_eq!(previous["busy"], JsValue::Bool(false));
+    for (sequence, (kind, busy, changed)) in [
+        ("agent_settled", false, false),
+        ("agent_start", true, true),
+        ("agent_end", true, false),
+        ("agent_start", true, false),
+        ("turn_end", true, false),
+        ("agent_settled", false, true),
+        ("agent_settled", false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Ensure an incorrect clock refresh on a repeated event cannot land in the same millisecond.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let event = json!({"type":kind});
+        parse_worker_line(&mut worker.lock().unwrap(), &event.to_string());
+        let turn = summary()["turn"].clone();
+        assert_eq!(turn["busy"], JsValue::Bool(busy), "{kind}");
+        if changed {
+            assert_ne!(turn["since"], previous["since"], "{kind}");
+        } else {
+            assert_eq!(turn, previous, "{kind}");
+        }
+        previous = turn;
+        let forwarded = &sent.lock().unwrap()[sequence];
+        let packet = json!({"type":"session_event","sessionId":"session-1","runtimeInstanceId":"runtime-1","sequence":sequence + 1,"event":event});
+        assert_eq!(stringify_lossless(forwarded), packet.to_string());
+    }
+    retire_runtime_mailbox_listener(&db, &recipient, pid).unwrap();
+    let ended = summary();
+    assert_eq!(ended["status"], JsValue::String("ended".into()));
+    assert_eq!(ended["owner"], JsValue::String("server".into()));
+    assert!(
+        !ended.contains_key("turn"),
+        "ended entries omit turn even while ownership remains"
+    );
 }
 
 fn parse_worker_dialog_fixture(worker: &mut Worker) -> (Vec<Value>, Vec<Value>) {

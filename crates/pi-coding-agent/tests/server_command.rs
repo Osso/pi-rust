@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
 use pi_coding_agent::cli::server_command::{
-    AnsweredDirectQuestion, Attachment, AttachmentMode, Client, DirectQuestion, RevisionCounters, ServerState, Worker,
+    AnsweredDirectQuestion, Attachment, AttachmentMode, Client, DirectQuestion, RevisionCounters, ServerState,
+    SessionTurn, Worker,
 };
 use pi_coding_agent::cli::server_command_handlers::handle_command;
 use pi_coding_agent::cli::server_hub::ServerHub;
@@ -465,6 +466,10 @@ fn line_capture_worker(
         cwd: "/tmp".into(),
         name: None,
         runtime_instance_id: runtime_id.clone(),
+        turn: SessionTurn {
+            busy: false,
+            since: "2026-01-01T00:00:00.000Z".into(),
+        },
         sequence: 0,
         request_number: 0,
         pending: IndexMap::new(),
@@ -601,6 +606,10 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         cwd: "/tmp".into(),
         name: None,
         runtime_instance_id: "runtime-1".into(),
+        turn: SessionTurn {
+            busy: false,
+            since: "2026-01-01T00:00:00.000Z".into(),
+        },
         sequence: 0,
         request_number: 0,
         pending: IndexMap::new(),
@@ -2449,6 +2458,10 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         cwd: "/tmp".into(),
         name: None,
         runtime_instance_id: "runtime-1".into(),
+        turn: SessionTurn {
+            busy: false,
+            since: "2026-01-01T00:00:00.000Z".into(),
+        },
         sequence: 0,
         request_number: 0,
         pending: IndexMap::new(),

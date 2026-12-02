@@ -51,3 +51,7 @@ Both the [daemon](server-daemon.md#final-frames-at-eof--0da55c1d3) and [spoke li
 ## Approved `b06cd0ccc` — main model summary
 
 The added optional `ServerSessionSummary.model` field is represented in the existing ordered `JsObject`, not a new nullable DTO. `handle_list_sessions` returns the worker projection unchanged; both real mixed hub/spoke directions preserve the new field and omission. [Worker projection](server-worker.md) and [delta proof](../deltas/session-summary-model.json).
+
+## Approved `4f65f9034` — turn activity
+
+The optional `turn` field uses the same ordered summary object for lists, start and attach replies. `respond_stopped_session` also drops `turn` with `runtimeInstanceId` when an empty session leaves the directory and the response must use its last summary. Both live mixed-process tests in `server_remote/turn_activity.rs` compare summaries and verify the empty worker's metadata row is gone, its stop reply omits both fields, and its record is absent from the list. Remote grants and socket behavior are outside this delta. [Proof](../deltas/turn-activity.json).

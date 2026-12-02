@@ -11,8 +11,8 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_command::{
-    AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, ServerState, SharedWorker, Worker,
-    WorkerProcess,
+    AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, ServerState, SessionTurn, SharedWorker,
+    Worker, WorkerProcess,
 };
 use crate::cli::server_restore::{forget_owned_session, owned_sessions_path};
 use crate::cli::server_session_agents::read_active_session_agents;
@@ -27,6 +27,11 @@ use crate::utils::iso_time::format_iso_millis;
 
 const WORKER_STDERR_LIMIT: usize = 16_384;
 const RPC_WORKER_TIMEOUT: Duration = Duration::from_secs(30);
+
+struct OwnedWorker {
+    runtime_instance_id: JsString,
+    turn: SessionTurn,
+}
 
 /// The `pi -r` sessions that have messages and are not resident sessions.
 fn resumable_sessions(control_db_path: &JsString) -> Result<IndexMap<JsString, SessionMetadata>, ControlDbError> {
@@ -63,7 +68,7 @@ pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<V
 
 fn list_visible_session_entries(
     control_db_path: &JsString,
-    owned: &IndexMap<JsString, JsString>,
+    owned: &IndexMap<JsString, OwnedWorker>,
     resumable: &IndexMap<JsString, SessionMetadata>,
     hidden: &IndexSet<JsString>,
 ) -> Result<Vec<SessionDirectoryEntry>, ControlDbError> {
@@ -137,7 +142,7 @@ pub fn session_summary_for_id(
 fn summarize_entries(
     control_db_path: &JsString,
     entries: Vec<&SessionDirectoryEntry>,
-    owned: &IndexMap<JsString, JsString>,
+    owned: &IndexMap<JsString, OwnedWorker>,
     resumable: &IndexMap<JsString, SessionMetadata>,
     supervisor_id: Option<&JsString>,
 ) -> Result<Vec<JsObject>, ControlDbError> {
@@ -174,12 +179,16 @@ fn hidden_tool_sessions(workers: &IndexMap<JsString, SharedWorker>) -> IndexSet<
         .collect()
 }
 
-fn collect_owned_workers(workers: &IndexMap<JsString, SharedWorker>) -> IndexMap<JsString, JsString> {
+fn collect_owned_workers(workers: &IndexMap<JsString, SharedWorker>) -> IndexMap<JsString, OwnedWorker> {
     workers
         .values()
         .map(|worker| {
             let worker = worker.lock().expect("worker state lock");
-            (worker.session_id.clone(), worker.runtime_instance_id.clone())
+            let owned = OwnedWorker {
+                runtime_instance_id: worker.runtime_instance_id.clone(),
+                turn: worker.turn.clone(),
+            };
+            (worker.session_id.clone(), owned)
         })
         .collect()
 }
@@ -196,7 +205,7 @@ fn supervisor_session_id() -> Result<Option<JsString>, ControlDbError> {
 
 fn should_summarize(
     entry: &SessionDirectoryEntry,
-    owned: &IndexMap<JsString, JsString>,
+    owned: &IndexMap<JsString, OwnedWorker>,
     resumable: &IndexMap<JsString, SessionMetadata>,
 ) -> bool {
     owned.contains_key(&entry.session_id)
@@ -206,15 +215,15 @@ fn should_summarize(
 
 fn make_session_summary(
     entry: &SessionDirectoryEntry,
-    owned: &IndexMap<JsString, JsString>,
+    owned: &IndexMap<JsString, OwnedWorker>,
     resumable: &IndexMap<JsString, SessionMetadata>,
     supervisor_id: Option<&JsString>,
 ) -> JsObject {
-    let worker_instance = owned.get(&entry.session_id);
+    let worker = owned.get(&entry.session_id);
     let mut summary = JsObject::new();
     insert_summary_identity(&mut summary, entry, resumable, supervisor_id);
     insert_summary_status(&mut summary, entry);
-    insert_summary_owner(&mut summary, entry, worker_instance);
+    insert_summary_owner(&mut summary, entry, worker);
     if let Some(metadata) = resumable.get(&entry.session_id)
         && let Some(model_id) = metadata.model_id.as_deref().filter(|id| !id.is_empty())
     {
@@ -263,17 +272,23 @@ fn insert_summary_status(summary: &mut JsObject, entry: &SessionDirectoryEntry) 
     summary.insert("lastActiveAt".into(), last_active_at);
 }
 
-fn insert_summary_owner(summary: &mut JsObject, entry: &SessionDirectoryEntry, worker_instance: Option<&JsString>) {
-    let owner = if worker_instance.is_some() {
-        "server"
-    } else {
-        "external"
-    };
+fn insert_summary_owner(summary: &mut JsObject, entry: &SessionDirectoryEntry, worker: Option<&OwnedWorker>) {
+    let owner = if worker.is_some() { "server" } else { "external" };
     summary.insert("owner".into(), JsValue::String(owner.into()));
-    let attachment = session_attachment(entry.status, worker_instance.is_some());
+    let attachment = session_attachment(entry.status, worker.is_some());
     summary.insert("attachment".into(), JsValue::String(attachment.into()));
-    if let Some(runtime_instance_id) = worker_instance {
-        summary.insert("runtimeInstanceId".into(), JsValue::String(runtime_instance_id.clone()));
+    if let Some(worker) = worker {
+        summary.insert(
+            "runtimeInstanceId".into(),
+            JsValue::String(worker.runtime_instance_id.clone()),
+        );
+        if entry.status != SessionLiveStatus::Ended {
+            let turn = JsValue::object([
+                ("busy", JsValue::Bool(worker.turn.busy)),
+                ("since", JsValue::String(worker.turn.since.clone())),
+            ]);
+            summary.insert("turn".into(), turn);
+        }
     }
     summary.insert("sessionPath".into(), JsValue::String(entry.session_path.clone()));
 }
@@ -366,6 +381,7 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
     if resolve_worker_response(worker, &frame, &frame_type) {
         return;
     }
+    update_worker_turn(worker, &frame_type);
     update_direct_question_state(worker, &frame, &frame_type);
     update_pending_dialog_state(worker, &frame, &frame_type);
     forward_worker_event(worker, frame);
@@ -391,6 +407,19 @@ fn resolve_worker_response(worker: &mut Worker, frame: &JsValue, frame_type: &Js
         let _ = sender.send(frame.clone());
     }
     true
+}
+
+fn update_worker_turn(worker: &mut Worker, frame_type: &JsString) {
+    let busy = if frame_type == "agent_start" {
+        true
+    } else if frame_type == "agent_settled" {
+        false
+    } else {
+        return;
+    };
+    if worker.turn.busy != busy {
+        worker.turn = SessionTurn { busy, since: now_iso() };
+    }
 }
 
 fn update_direct_question_state(worker: &mut Worker, frame: &JsValue, frame_type: &JsString) {
@@ -639,6 +668,10 @@ fn build_worker_state(
         cwd,
         name,
         runtime_instance_id,
+        turn: SessionTurn {
+            busy: false,
+            since: now_iso(),
+        },
         sequence: 0,
         request_number: 0,
         pending: IndexMap::new(),
