@@ -1,7 +1,7 @@
 {
-  "worktree": "/home/osso/.worktrees/pi-rust-source-b7678e082",
-  "commit": "b7678e082366a65c28560592c469ce71c43abce6",
-  "tree": "b526f72966e348eb154cffd642d0a3cc5b371a4d",
+  "worktree": "/home/osso/.worktrees/pi-rust-source-a2aa64529",
+  "commit": "a2aa64529a6ce3f9ba9102ae88c7ed0d65161801",
+  "tree": "d31ab83e5ba83d1e0e770dc6e34c7c4c7383ee1c",
   "sourcePackage": "@earendil-works/pi-coding-agent",
   "sourceVersion": "1.0.0",
   "lockedOn": "2026-12-02",
@@ -11,8 +11,8 @@
   },
   "typecheckReference": {
     "status": "unmodified",
-    "baseCommit": "b7678e082366a65c28560592c469ce71c43abce6",
+    "baseCommit": "a2aa64529a6ce3f9ba9102ae88c7ed0d65161801",
     "note": "Unmodified source; type and runtime proofs use the worktree above."
   },
-  "note": "User-selected re-pin from 40fe130be to exact Osso/pi commit b7678e082. Historical fixture references remain separate."
+  "note": "User-selected re-pin from b7678e082 to exact Osso/pi commit a2aa64529. Historical fixture references remain separate."
 }
