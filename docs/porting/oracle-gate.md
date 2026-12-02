@@ -84,7 +84,7 @@ missing module bytes, read-only delta visibility, private state/network isolatio
 required search/Python tools and nested device entropy. This is not the workspace
 acceptance gate. The prior ad-hoc resident `/opt` alias wrapper is retired.
 
-The archive-list, summary-model, turn-activity, grant-admin, and grant-roundtrip fixtures select the active common pin `7c6278248`. The mock oracles import the command, worker, and DB modules from that checkout. Their module bytes did not change from the previous common pin `ca9ba92c4`; that pin's recorded runs remain historical. The mixed tests launch the common TS CLI on one side and the native binary on the other, in both directions. The turn test checks both live owners in one hub list, including JSON key order, and checks omission after stop.
+The archive-list, summary-model, turn-activity, grant-admin, and grant-roundtrip fixtures select the active common pin `11413358f`. The mock oracles import the command, worker, and DB modules from that checkout. These module bytes have not changed since `ca9ba92c4`; the recorded runs at earlier pins remain historical. The mixed tests launch the common TS CLI on one side and the native binary on the other, in both directions. The turn test checks both live owners in one hub list, including JSON key order, and checks omission after stop.
 
 The [archive-list](deltas/archive-list.json), [summary-model](deltas/session-summary-model.json), [turn-activity](deltas/turn-activity.json), and [grant-admin](deltas/remote-grant-admin.json) manifests record the previous proof at `06688e713`, `ee7af85b0`, `4f65f9034`, and `77cc3aa79` respectively. The historical lock entries remain unchanged.
 
