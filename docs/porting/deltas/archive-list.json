@@ -1,0 +1,32 @@
+{
+  "delta": "06688e71390f886eb274b002635f6ebe81c64048",
+  "base": "0da55c1d3a5d58f978f4f185bf70775ba9f84a61",
+  "parent": "d3e64b6bf0bff1f3ba3984a4c6809ea400de7843",
+  "reference": "../delta-lock.json",
+  "fixture": "oracle/archive-list-oracle.mts selects server-session-admin.ts through PI_APPROVED_DELTA=1 and imports the real command, worker, metadata and archive modules from that same checkout.",
+  "ported": [
+    "List archived main metadata using session_metadata_main_idx, preserving modified_at/updated_at/session_path descending order and optional cwd/path-prefix predicates.",
+    "Export listActiveMainSessionIds: select only IDs from the partial main-session index for active main rows, including empty/resident rows and duplicate IDs.",
+    "Filter nonempty/nonresident archive candidates first; skip active directory resolution for empty or disjoint candidate sets. On intersection, use ordinary directory visibility without building active summaries.",
+    "Deduplicate eligible archives against visible active IDs and previously seen archive IDs; keep the newest archive and cap only the list at 500. Unarchive searches the full eligible sequence.",
+    "Retain the control DB connection from the start of archived-list construction through the response, releasing it on all exits; unarchive retains its existing restore/publish/summary sequence."
+  ],
+  "excluded": [
+    "Pre-parent main-session summary model field and the adjacent writeSessionModel no-op-update optimization are not part of this delta; no model-field behavior is changed or asserted."
+  ],
+  "nativeProof": {
+    "target": "server_command",
+    "filter": "archive_list_delta_",
+    "cases": [
+      "archive_list_delta_empty_candidates_skip_unrelated_reconciliation",
+      "archive_list_delta_filters_eligibility_before_active_visibility",
+      "archive_list_delta_visible_duplicates_and_newest_restore_bidirectionally",
+      "archive_list_delta_caps_only_the_list_after_eligibility_and_deduplication",
+      "archive_list_delta_index_queries_cross_read_both_writers",
+      "archive_list_delta_intersection_uses_normal_worker_visibility_and_reconciles"
+    ],
+    "wireAndPersistence": "Compare full command responses, actual compressed/plain transcript contents and metadata read by both runtimes. The TypeScript writer and native writer populate the shared index; each runtime restores archives written by the other. No generated expected-response snapshot.",
+    "red": "Before the production edits, two regressions fail on removal of an unrelated persisted runtime-mailbox listener: list with no candidates and unarchive with no eligible active-main intersection.",
+    "logs": "/var/tmp/osso/pi-rust-port-archive-list-proof-20261201-194104"
+  }
+}

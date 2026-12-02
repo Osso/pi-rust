@@ -1,3 +1,5 @@
+#[path = "support/archive_list.rs"]
+mod archive_list;
 #[path = "support/executable_script.rs"]
 mod executable_script;
 #[path = "support/oracle.rs"]
