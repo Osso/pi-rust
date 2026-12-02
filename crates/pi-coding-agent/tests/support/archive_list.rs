@@ -305,7 +305,7 @@ async fn archive_list_delta_visible_duplicates_and_newest_restore_bidirectionall
         .await;
     assert_eq!(session_paths(&active_list), [visible_path]);
     let listed = fixture.compare_command(list_frame()).await;
-    assert_eq!(session_paths(&listed), [archived_path.clone()]);
+    assert_eq!(session_paths(&listed).as_slice(), std::slice::from_ref(&archived_path));
     assert_eq!(
         response(&listed)["data"]["sessions"][0]["firstMessage"],
         "newer archive"
@@ -327,7 +327,10 @@ async fn archive_list_delta_visible_duplicates_and_newest_restore_bidirectionall
     archive_persisted_session(&fixture.db, &JsString::from(restored_path.to_str().unwrap())).unwrap();
     assert_eq!(fixture.assert_metadata(&archived_path)["isArchived"], true);
     let listed_again = fixture.compare_command(list_frame()).await;
-    assert_eq!(session_paths(&listed_again), [archived_path.clone()]);
+    assert_eq!(
+        session_paths(&listed_again).as_slice(),
+        std::slice::from_ref(&archived_path)
+    );
     let source = fixture.source_command(&unarchive_frame("empty"));
     assert_eq!(native, source);
     assert_eq!(std::fs::read_to_string(&restored_path).unwrap(), restored_transcript);
