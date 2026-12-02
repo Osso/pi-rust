@@ -3,20 +3,14 @@ import { type Server, type Socket, createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
-const PIN = "77cc3aa7991052cf2c65bff8a839d1aff8e12991";
-if (process.env.PI_APPROVED_DELTA !== "1") throw new Error("This oracle requires the exact approved delta");
-
-function importLocked(module: string) {
-	return import(pathToFileURL(selectApprovedModule(process.argv[2], module, PIN)).href);
-}
+const source = process.argv[2];
+if (!source) throw new Error("Remote tool grant oracle requires a source module path");
+const remoteHostUrl = pathToFileURL(source);
+const serverWireUrl = new URL("../../../src/cli/server-wire.ts", remoteHostUrl);
 
 const [{ runRemoteTool, stopRemoteToolSessions }, { serverHostId, socketPath, readFrames, writeFrame }] =
-	await Promise.all([
-		importLocked("packages/coding-agent/extensions/agents-core/src/remote-host.ts"),
-		importLocked("packages/coding-agent/src/cli/server-wire.ts"),
-	]);
+	await Promise.all([import(remoteHostUrl.href), import(serverWireUrl.href)]);
 
 function requirePrivateSocket(): void {
 	const dir = process.env.PI_CODING_AGENT_DIR;

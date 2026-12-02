@@ -1,6 +1,10 @@
 //! Reciprocal native/locked server wire through a private Unix link bridge.
 
-use super::{DaemonClient, stop_daemon, wait_for_daemon_socket};
+use super::{
+    DaemonClient,
+    source_oracle::{read_source_lock, verify_source_head},
+    stop_daemon, wait_for_daemon_socket,
+};
 use futures_util::FutureExt as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -14,7 +18,6 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, Command};
 
 pub(super) const TEST_NAME: &str = "server_grant_delivery";
-const DELTA: &str = "77cc3aa7991052cf2c65bff8a839d1aff8e12991";
 const TIMEOUT: Duration = Duration::from_secs(15);
 const SESSION: &str = "fixture-worker";
 const HUB: &str = "hub-id";
@@ -36,22 +39,17 @@ impl Engine {
             command.arg("--daemon-server");
             return command;
         }
-        let lock: Value = serde_json::from_str(include_str!("../../../../docs/porting/delta-lock.json")).unwrap();
-        let entry = lock["deltas"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["commit"] == DELTA)
-            .unwrap();
-        let source = Path::new(entry["checkout"].as_str().unwrap());
+        let lock = read_source_lock();
+        verify_source_head(&lock);
+        let source = lock.worktree;
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../oracle/remote-grant-delivery-daemon.mjs");
         let mut command = Command::new("node");
         command
             .arg("--import")
             .arg(source.join("node_modules/tsx/dist/loader.mjs"))
             .arg(fixture)
-            .env("TSX_TSCONFIG_PATH", source.join("tsconfig.json"))
-            .env("PI_APPROVED_DELTA", "1");
+            .arg(source.join("packages/coding-agent/src/cli/server-daemon.ts"))
+            .env("TSX_TSCONFIG_PATH", source.join("tsconfig.json"));
         command
     }
 }

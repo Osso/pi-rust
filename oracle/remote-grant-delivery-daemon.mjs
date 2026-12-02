@@ -1,6 +1,5 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
 const workerReads = new Set(["get_state", "get_messages", "get_agents"]);
 
@@ -13,14 +12,11 @@ async function runInertWorker() {
 	}
 }
 
-if (process.argv[2] === "--mode") {
+const sourceOrWorkerMode = process.argv[2];
+if (sourceOrWorkerMode === "--mode") {
 	await runInertWorker();
 } else {
-	const module = selectApprovedModule(
-		undefined,
-		"packages/coding-agent/src/cli/server-daemon.ts",
-		"77cc3aa7991052cf2c65bff8a839d1aff8e12991",
-	);
-	const { runServer } = await import(pathToFileURL(module).href);
+	if (!sourceOrWorkerMode) throw new Error("Remote grant delivery oracle requires a source module path");
+	const { runServer } = await import(pathToFileURL(sourceOrWorkerMode).href);
 	await runServer();
 }

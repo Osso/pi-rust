@@ -1,14 +1,10 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
 const fixtureGrantor = "fixture-grantor";
-const modulePath = selectApprovedModule(
-	process.argv[2],
-	"packages/coding-agent/src/cli/server-remote-grants.ts",
-	"77cc3aa7991052cf2c65bff8a839d1aff8e12991",
-);
-const grants = await import(pathToFileURL(modulePath).href);
+const source = process.argv[2];
+if (!source) throw new Error("Remote grant storage oracle requires a source module path");
+const grants = await import(pathToFileURL(source).href);
 
 type Grantee = { hostId: string; sessionId: string };
 type Held = { sessionId: string; grantorHostId: string };

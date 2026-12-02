@@ -256,10 +256,9 @@ async fn remote_tool_grant_frames_match_in_both_directions() {
     std::fs::create_dir(socket.parent().unwrap()).unwrap();
     let listener = UnixListener::bind(&socket).unwrap();
     let peer = tokio::spawn(serve_native_peer(listener));
-    let mut source = TsOracle::spawn_with_environment(
+    let mut source = TsOracle::spawn(
         "remote-tool-grant-oracle.mts",
         "packages/coding-agent/extensions/agents-core/src/remote-host.ts",
-        &[("PI_APPROVED_DELTA", "1".into())],
     );
     exercise_sender(Sender::Source(&mut source), &dir).await;
     let source_requests = tokio::time::timeout(TIMEOUT, peer).await.unwrap().unwrap();

@@ -18,6 +18,7 @@ use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_js_compat::js_json as json;
+use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -25,6 +26,12 @@ use pi_coding_agent::bundled_extensions::agents_core::runtime::{
     MultiAgentExtensionOptions, create_multi_agent_runtime_handles, multi_agent_extension,
 };
 use pi_coding_agent::core::extensions::{Extension, create_extension_runtime, load_extension_from_factory};
+
+const SOURCE_MODULE: &str = "packages/coding-agent/extensions/agents-core/src/agent-model-tool.ts";
+
+fn spawn_model_oracle() -> oracle::TsOracle {
+    oracle::TsOracle::spawn("agent-model-tool-oracle.ts", SOURCE_MODULE)
+}
 
 async fn registered(options: MultiAgentExtensionOptions) -> Extension {
     load_extension_from_factory(
@@ -53,10 +60,7 @@ fn agent(id: &str, lifecycle: &str, agent_type: &str) -> AgentSnapshot {
 
 #[tokio::test]
 async fn errors_and_order_match_frozen_registered_tool() {
-    let mut oracle = oracle::TsOracle::spawn(
-        "agent-model-tool-oracle.ts",
-        "packages/coding-agent/extensions/agents-core/src/agent-model-tool.ts",
-    );
+    let mut oracle = spawn_model_oracle();
     let agents = vec![
         agent("active", "running", "explore"),
         agent("done", "completed", "explore"),
@@ -497,10 +501,7 @@ impl pi_coding_agent::core::extensions::types::ViewedSessionMutationTarget for E
 #[tokio::test]
 async fn missing_mutation_surface_and_absent_model_properties_match_source() {
     let fixture = live_fixture().await;
-    let mut oracle = oracle::TsOracle::spawn(
-        "agent-model-tool-oracle.ts",
-        "packages/coding-agent/extensions/agents-core/src/agent-model-tool.ts",
-    );
+    let mut oracle = spawn_model_oracle();
     let extension = registered(MultiAgentExtensionOptions {
         store: Some(fixture.store.clone()),
         runtime_handles: Some(fixture.handles.clone()),
@@ -568,16 +569,18 @@ async fn missing_mutation_surface_and_absent_model_properties_match_source() {
 
 #[tokio::test]
 async fn source_owned_state_and_fresh_native_state_are_readable_by_same_source_after_tool_mutation() {
-    let mut oracle = oracle::TsOracle::spawn(
-        "agent-model-tool-oracle.ts",
-        "packages/coding-agent/extensions/agents-core/src/agent-model-tool.ts",
-    );
+    let mut oracle = spawn_model_oracle();
+    let source = oracle::read_source_lock();
+    let source_bytes = std::fs::read(source.worktree.join(SOURCE_MODULE)).unwrap();
+    let source_sha256 = format!("{:x}", Sha256::digest(source_bytes));
     for source_created in [true, false] {
         let fixture = live_fixture_with_persistence(Some((&mut oracle, source_created, "fixture-parent"))).await;
         let path = fixture._dir.path().join("control.db");
         let session = fixture._dir.path().join("parent.session");
         let read = json!({"op":"read","db":path,"session":session,"agentId":"child"});
         let mut manifest = oracle.request(&json!({"op":"manifest","db":path}));
+        assert_eq!(manifest["sourceRevision"], json!(source.commit));
+        assert_eq!(manifest["sourceSha256"], json!(source_sha256));
         assert_eq!(manifest["userVersion"], json!(15));
         manifest["direction"] = json!(if source_created {
             "TS-create/Rust-mutate/same-TS-read"
@@ -646,10 +649,9 @@ async fn source_owned_state_and_fresh_native_state_are_readable_by_same_source_a
             );
             manifest["observations"].as_array_mut().unwrap().push(source_read);
         }
-        use sha2::Digest;
         manifest["initialSha256"] = json!(format!(
             "{:x}",
-            sha2::Sha256::digest(serde_json::to_vec(&manifest["initial"]).unwrap())
+            Sha256::digest(serde_json::to_vec(&manifest["initial"]).unwrap())
         ));
         let proof = std::path::PathBuf::from(std::env::var("PI_CODING_AGENT_DIR").unwrap()).join(format!(
             "agent-model-manifest-{}.json",
@@ -662,10 +664,7 @@ async fn source_owned_state_and_fresh_native_state_are_readable_by_same_source_a
 
 #[tokio::test]
 async fn mismatched_persisted_owner_rejects_model_and_effort_before_live_mutation() {
-    let mut oracle = oracle::TsOracle::spawn(
-        "agent-model-tool-oracle.ts",
-        "packages/coding-agent/extensions/agents-core/src/agent-model-tool.ts",
-    );
+    let mut oracle = spawn_model_oracle();
     let fixture = live_fixture_with_persistence(Some((&mut oracle, true, "different-owner"))).await;
     let read = json!({"op":"read","db":fixture._dir.path().join("control.db"),"session":fixture._dir.path().join("parent.session"),"agentId":"child"});
     let before = oracle.request(&read);
@@ -718,10 +717,7 @@ async fn schema_argument_admission_matches_source_validation() {
         .unwrap()
         .definition
         .clone();
-    let mut oracle = oracle::TsOracle::spawn(
-        "agent-model-tool-oracle.ts",
-        "packages/coding-agent/extensions/agents-core/src/agent-model-tool.ts",
-    );
+    let mut oracle = spawn_model_oracle();
     let mut cases = vec![
         json!({}),
         json!({"agentId":"child", "extra":true}),
@@ -797,10 +793,7 @@ async fn parent_default_set_model_path_retains_model_and_effort_defaults() {
 
 #[tokio::test]
 async fn live_effective_results_and_effort_literals_match_frozen_session() {
-    let mut oracle = oracle::TsOracle::spawn(
-        "agent-model-tool-oracle.ts",
-        "packages/coding-agent/extensions/agents-core/src/agent-model-tool.ts",
-    );
+    let mut oracle = spawn_model_oracle();
     let mut cases = vec![
         json!({"provider":"faux", "modelId":"new"}),
         json!({"provider":"faux", "modelId":"plain", "thinkingLevel":"high"}),
@@ -874,10 +867,7 @@ async fn registers_agent_model_tool_without_approval() {
         pi_js_compat::js_json::JsValue::from(tool.parameters["required"].clone()),
         pi_js_compat::js_json!(["agentId"])
     );
-    let mut oracle = oracle::TsOracle::spawn(
-        "agent-model-tool-oracle.ts",
-        "packages/coding-agent/extensions/agents-core/src/agent-model-tool.ts",
-    );
+    let mut oracle = spawn_model_oracle();
     let actual = pi_js_compat::js_json!({
         "name": tool.name, "label": tool.label, "description": tool.description,
         "promptGuidelines": tool.prompt_guidelines, "approvalRequired": tool.approval_required,

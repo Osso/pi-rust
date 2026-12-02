@@ -1,7 +1,6 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import type { ChildProcess } from "node:child_process";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
 type Attachment = { mode: "observe" | "control"; buffering: boolean; events: Array<{ sequence: number; event: unknown }> };
 type Client = {
@@ -18,6 +17,7 @@ type Worker = {
 	cwd: string;
 	name: string | null;
 	runtimeInstanceId: string;
+	turn: { busy: boolean; since: string };
 	sequence: number;
 	requestNumber: number;
 	pending: Map<string, (response: unknown) => void>;
@@ -158,6 +158,8 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 			cwd: setup.cwd ?? "/tmp",
 			name: setup.name ?? null,
 			runtimeInstanceId: setup.runtimeInstanceId,
+			// Match fixture_idle_turn in tests/server_command.rs.
+			turn: { busy: false, since: "2026-01-01T00:00:00.000Z" },
 			sequence: 0,
 			requestNumber: setup.requestNumber ?? 0,
 			pending,
@@ -264,11 +266,7 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 }
 
 async function main(): Promise<void> {
-	const source = selectApprovedModule(
-		readSourcePath(),
-		"packages/coding-agent/src/cli/server-command.ts",
-		"77cc3aa7991052cf2c65bff8a839d1aff8e12991",
-	);
+	const source = readSourcePath();
 	const api = (await import(pathToFileURL(source).href)) as ServerCommandApi;
 	const workerFixture = process.env.PI_SERVER_GRANT_FIXTURE_EXECUTABLE;
 	if (workerFixture) process.execPath = workerFixture;
