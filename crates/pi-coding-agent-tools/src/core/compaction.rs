@@ -898,35 +898,15 @@ pub fn prepare_compaction(
         .iter()
         .rposition(|entry| entry.entry_type() == "compaction");
 
-    let mut previous_summary = None;
-    let mut boundary_start = 0;
-    if let Some(index) = prev_compaction_index {
-        let prev_compaction = path_entries
-            .get(index)
-            .and_then(SessionEntry::as_compaction)
-            .ok_or_else(|| CompactionError::new("Previous compaction entry is missing"))?;
-        previous_summary = Some(prev_compaction.summary.clone());
-        let first_kept_entry_index = path_entries
-            .iter()
-            .position(|entry| entry.id() == Some(&prev_compaction.first_kept_entry_id));
-        boundary_start = first_kept_entry_index.unwrap_or(index + 1);
-    }
-    let boundary_end = path_entries.len();
-    let context_messages = build_session_context(path_entries, LeafSelection::Last).messages;
-    let has_fresh_usage = match prev_compaction_index {
+    let (previous_summary, boundary_start) = match prev_compaction_index {
         Some(index) => {
-            let entries_after_compaction = path_entries
-                .get(index + 1..)
-                .ok_or_else(|| CompactionError::new("Invalid compaction entry range"))?;
-            get_last_assistant_usage(entries_after_compaction).is_some()
+            let (summary, start) = previous_compaction_boundary(path_entries, index)?;
+            (Some(summary), start)
         }
-        None => true,
+        None => (None, 0),
     };
-    let tokens_before = if has_fresh_usage {
-        estimate_context_tokens(&context_messages).tokens
-    } else {
-        context_messages.iter().map(estimate_tokens).sum()
-    };
+    let boundary_end = path_entries.len();
+    let tokens_before = estimate_tokens_before(path_entries, prev_compaction_index)?;
 
     let cut_point = find_cut_point(
         path_entries,
@@ -944,29 +924,18 @@ pub fn prepare_compaction(
     } else {
         cut_point.first_kept_entry_index
     };
-    let messages_to_summarize: Vec<AgentMessage> = path_entries
-        .get(boundary_start..history_end)
-        .ok_or_else(|| CompactionError::new("Invalid compaction history range"))?
-        .iter()
-        .filter_map(get_message_from_entry_for_compaction)
-        .collect();
-    let turn_prefix_messages: Vec<AgentMessage> = if cut_point.is_split_turn {
-        path_entries
-            .get(cut_point.turn_start_index as usize..cut_point.first_kept_entry_index)
-            .ok_or_else(|| CompactionError::new("Invalid compaction turn-prefix range"))?
-            .iter()
-            .filter_map(get_message_from_entry_for_compaction)
-            .collect()
+    let messages_to_summarize = compaction_messages(path_entries, boundary_start..history_end, "history")?;
+    let turn_prefix_messages = if cut_point.is_split_turn {
+        compaction_messages(
+            path_entries,
+            cut_point.turn_start_index as usize..cut_point.first_kept_entry_index,
+            "turn-prefix",
+        )?
     } else {
         Vec::new()
     };
-
-    let has_summarizable_messages = !convert_to_llm(&messages_to_summarize)
-        .map_err(|failure| CompactionError::new(failure.to_string()))?
-        .is_empty();
-    let has_summarizable_prefix = !convert_to_llm(&turn_prefix_messages)
-        .map_err(|failure| CompactionError::new(failure.to_string()))?
-        .is_empty();
+    let has_summarizable_messages = has_llm_messages(&messages_to_summarize)?;
+    let has_summarizable_prefix = has_llm_messages(&turn_prefix_messages)?;
     if !has_summarizable_messages && !has_summarizable_prefix {
         return Ok(None);
     }
@@ -987,6 +956,64 @@ pub fn prepare_compaction(
         file_ops,
         settings,
     }))
+}
+
+/// Returns the previous compaction summary and the index where its kept entries start.
+fn previous_compaction_boundary(
+    path_entries: &[SessionEntry],
+    index: usize,
+) -> Result<(JsString, usize), CompactionError> {
+    let prev_compaction = path_entries
+        .get(index)
+        .and_then(SessionEntry::as_compaction)
+        .ok_or_else(|| CompactionError::new("Previous compaction entry is missing"))?;
+    let start = path_entries
+        .iter()
+        .position(|entry| entry.id() == Some(&prev_compaction.first_kept_entry_id))
+        .unwrap_or(index + 1);
+    Ok((prev_compaction.summary.clone(), start))
+}
+
+/// Uses provider usage when an assistant reported it after the last compaction; otherwise estimates every message.
+fn estimate_tokens_before(
+    path_entries: &[SessionEntry],
+    prev_compaction_index: Option<usize>,
+) -> Result<f64, CompactionError> {
+    let has_fresh_usage = match prev_compaction_index {
+        Some(index) => {
+            let entries_after_compaction = path_entries
+                .get(index + 1..)
+                .ok_or_else(|| CompactionError::new("Invalid compaction entry range"))?;
+            get_last_assistant_usage(entries_after_compaction).is_some()
+        }
+        None => true,
+    };
+    let context_messages = build_session_context(path_entries, LeafSelection::Last).messages;
+    Ok(if has_fresh_usage {
+        estimate_context_tokens(&context_messages).tokens
+    } else {
+        context_messages.iter().map(estimate_tokens).sum()
+    })
+}
+
+fn compaction_messages(
+    path_entries: &[SessionEntry],
+    range: std::ops::Range<usize>,
+    range_name: &str,
+) -> Result<Vec<AgentMessage>, CompactionError> {
+    let entries = path_entries
+        .get(range)
+        .ok_or_else(|| CompactionError::new(format!("Invalid compaction {range_name} range")))?;
+    Ok(entries
+        .iter()
+        .filter_map(get_message_from_entry_for_compaction)
+        .collect())
+}
+
+fn has_llm_messages(messages: &[AgentMessage]) -> Result<bool, CompactionError> {
+    convert_to_llm(messages)
+        .map(|converted| !converted.is_empty())
+        .map_err(|failure| CompactionError::new(failure.to_string()))
 }
 
 /// Options shared by the summary calls inside [`compact`].
