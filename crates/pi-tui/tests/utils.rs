@@ -239,6 +239,15 @@ fn osc8_link_at_column_tracks_open_and_close() {
     assert_eq!(get_osc8_link_at_column(line, 4), None);
     assert_eq!(get_osc8_link_at_column(line, 6), None);
     assert_eq!(get_osc8_link_at_column("plain", 0), None);
+
+    let line = "x\x1b]8;;https://a.test\x1b\\界\x1b]8;;\x1b\\y";
+    for col in [1, 2] {
+        assert_eq!(
+            get_osc8_link_at_column(line, col),
+            Some(JsString::from("https://a.test"))
+        );
+    }
+    assert_eq!(get_osc8_link_at_column(line, 3), None);
 }
 
 #[test]

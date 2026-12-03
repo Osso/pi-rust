@@ -59,19 +59,24 @@ pub fn extract_ansi_code(value: impl Into<JsString>, pos: usize) -> Option<AnsiC
 }
 
 pub(crate) fn ansi_code_at(value: &JsString, pos: usize) -> Option<AnsiCode> {
-    if value.units().get(pos) != Some(&0x1b) {
+    let end = ansi_end_at(value.units(), pos)?;
+    Some(AnsiCode {
+        code: value.slice(pos, end),
+        length: end - pos,
+    })
+}
+
+fn ansi_end_at(units: &[u16], pos: usize) -> Option<usize> {
+    if units.get(pos) != Some(&0x1b) {
         return None;
     }
 
-    match value.units().get(pos + 1) {
+    match units.get(pos + 1) {
         Some(0x5b) => {
             let mut end = pos + 2;
-            while let Some(byte) = value.units().get(end) {
+            while let Some(byte) = units.get(end) {
                 if matches!(byte, 0x6d | 0x47 | 0x4b | 0x48 | 0x4a) {
-                    return Some(AnsiCode {
-                        code: value.slice(pos, end + 1),
-                        length: end + 1 - pos,
-                    });
+                    return Some(end + 1);
                 }
                 end += 1;
             }
@@ -79,18 +84,12 @@ pub(crate) fn ansi_code_at(value: &JsString, pos: usize) -> Option<AnsiCode> {
         }
         Some(0x5d) | Some(0x5f) => {
             let mut end = pos + 2;
-            while let Some(byte) = value.units().get(end) {
+            while let Some(byte) = units.get(end) {
                 if *byte == 0x07 {
-                    return Some(AnsiCode {
-                        code: value.slice(pos, end + 1),
-                        length: end + 1 - pos,
-                    });
+                    return Some(end + 1);
                 }
-                if *byte == 0x1b && value.units().get(end + 1) == Some(&0x5c) {
-                    return Some(AnsiCode {
-                        code: value.slice(pos, end + 2),
-                        length: end + 2 - pos,
-                    });
+                if *byte == 0x1b && units.get(end + 1) == Some(&0x5c) {
+                    return Some(end + 2);
                 }
                 end += 1;
             }
@@ -98,6 +97,15 @@ pub(crate) fn ansi_code_at(value: &JsString, pos: usize) -> Option<AnsiCode> {
         }
         _ => None,
     }
+}
+
+/// Unrecognized ESC units remain part of the visible text run.
+fn text_run_end(units: &[u16], start: usize) -> usize {
+    units[start..]
+        .iter()
+        .enumerate()
+        .find(|(offset, unit)| **unit == 0x1b && ansi_end_at(units, start + offset).is_some())
+        .map_or(units.len(), |(offset, _)| start + offset)
 }
 
 fn next_char_len(value: &JsString, index: usize) -> usize {
@@ -211,9 +219,9 @@ pub fn strip_terminal_sequences(value: impl Into<JsString>) -> JsString {
     let mut visible_start = 0;
     while let Some(offset) = units[scan..].iter().position(|&unit| unit == 0x1b) {
         let escape = scan + offset;
-        if let Some(ansi) = ansi_code_at(&value, escape) {
+        if let Some(end) = ansi_end_at(units, escape) {
             result.extend_from_slice(&units[visible_start..escape]);
-            scan = escape + ansi.length;
+            scan = end;
             visible_start = scan;
         } else {
             scan = escape + 1;
@@ -237,10 +245,7 @@ pub fn get_grapheme_cell_range(line: impl Into<JsString>, column: usize) -> Opti
             continue;
         }
 
-        let mut text_end = index;
-        while text_end < line.len() && ansi_code_at(line, text_end).is_none() {
-            text_end += next_char_len(line, text_end);
-        }
+        let text_end = text_run_end(line.units(), index);
 
         for width in grapheme_widths(&line.units()[index..text_end]) {
             if width > 0 && column >= current_col && column < current_col + width {
@@ -273,10 +278,7 @@ pub fn get_osc8_link_at_column(line: impl Into<JsString>, column: usize) -> Opti
             continue;
         }
 
-        let mut text_end = index;
-        while text_end < line.len() && ansi_code_at(line, text_end).is_none() {
-            text_end += next_char_len(line, text_end);
-        }
+        let text_end = text_run_end(line.units(), index);
 
         for width in grapheme_widths(&line.units()[index..text_end]) {
             if column >= current_col && column < current_col + width {
@@ -627,10 +629,7 @@ fn split_into_tokens_with_ansi(text: &JsString) -> Vec<JsString> {
             continue;
         }
 
-        let mut end = index;
-        while end < text.len() && ansi_code_at(text, end).is_none() {
-            end += next_char_len(text, end);
-        }
+        let end = text_run_end(text.units(), index);
         let units = &text.units()[index..end];
         for (start, stop) in grapheme_ranges(units) {
             let kind = TokenKind::from_grapheme(&units[start..stop]);
@@ -798,10 +797,7 @@ fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker, 
             index += ansi.length;
             continue;
         }
-        let mut end = index;
-        while end < word.len() && ansi_code_at(word, end).is_none() {
-            end += next_char_len(word, end);
-        }
+        let end = text_run_end(word.units(), index);
         let units = &word.units()[index..end];
         for (start, stop) in grapheme_ranges(units) {
             let columns = grapheme_width(&units[start..stop]);
@@ -1165,10 +1161,7 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
             continue;
         }
 
-        let mut text_end = index;
-        while text_end < line.len() && ansi_code_at(line, text_end).is_none() {
-            text_end += next_char_len(line, text_end);
-        }
+        let text_end = text_run_end(line.units(), index);
 
         for (segment, width) in measured_graphemes(&line.units()[index..text_end]) {
             let in_range = current_col >= start_col && current_col < end_col;
@@ -1235,10 +1228,7 @@ pub fn extract_segments(
             continue;
         }
 
-        let mut text_end = index;
-        while text_end < line.len() && ansi_code_at(line, text_end).is_none() {
-            text_end += next_char_len(line, text_end);
-        }
+        let text_end = text_run_end(line.units(), index);
 
         for (segment, width) in measured_graphemes(&line.units()[index..text_end]) {
             if current_col < before_end && current_col + width <= before_end {
