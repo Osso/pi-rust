@@ -36,6 +36,8 @@ Source: `packages/tui/src/utils.ts`. Rust: `crates/pi-tui/src/utils.rs` plus gen
 - Lossless UTF-16 cases: `crates/pi-tui/tests/raw_utils.rs` through `oracle/raw-tui-oracle.ts`.
 - Wrapping tests and oracle selection: [wrap-ansi trace](wrap-ansi.md).
 
+A local debug-build probe timed `strip_terminal_sequences` with 32,768 ASCII `x` characters between `ESC[31m` and `ESC[0m`. All 11 outputs per build matched the plain text; median of nine calls after two warmups: 25.156 ms at `e9523f275`, 1.760 ms after borrowing the input for each ANSI check, and 0.051 ms at `9bbcd4a99` after copying visible runs. This measures stripping one styled line, not rendering a frame.
+
 No new dependency was added. Rust uses `JsString` for exact UTF-16 strings; invalid JavaScript runtime input types remain outside typed API scope.
 
 ## Re-pin e731bb033 delta (2026-11-26)
