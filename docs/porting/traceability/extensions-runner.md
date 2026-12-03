@@ -96,6 +96,7 @@ RED: extension-facing direct snapshot/goal methods did not compile because the g
 
 ## Discrepancies
 
+- Stale-runner lifecycle fix (2026-12-03): frozen `57306b4d8` `runner.ts:374` guards runtime error reports, but `emitToolResult` (`:1160–1208`) dispatches after invalidation and calls unguarded `emitError` (`:690–700`). Rust stops dispatching further tool-result handlers on an invalidated runner and suppresses direct error reports from retired runners, including failures from in-flight handlers; active-runner errors and stale-context access failures remain unchanged. Native proof: `agent_session_runtime_mailbox::dispose` (disposal inside tool execution and inside the result hook; both also assert active error reporting).
 - Handlers receive owned event payloads; contexts are shared live-state
   handles. Chained mutation is preserved
   by applying returned ToolCallEventResult.input patches between handlers. The differential

@@ -5,6 +5,8 @@
 mod delivery;
 #[path = "agent_session_runtime_mailbox_detach.rs"]
 mod detach;
+#[path = "agent_session_runtime_mailbox_dispose.rs"]
+mod dispose;
 #[path = "agent_session_runtime_mailbox_finalize.rs"]
 mod finalize;
 

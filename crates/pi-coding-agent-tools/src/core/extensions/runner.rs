@@ -794,7 +794,10 @@ impl ExtensionRunner {
     }
 
     pub fn emit_error(&self, error: ExtensionError) {
-        notify_error_listeners(&self.error_listeners, &error);
+        // An in-flight handler can fail after its runner has been retired.
+        if self.assert_active().is_ok() {
+            notify_error_listeners(&self.error_listeners, &error);
+        }
     }
 
     pub fn has_handlers(&self, event_type: &str) -> bool {
@@ -1426,6 +1429,9 @@ impl ExtensionRunner {
                 let registration = extension.read();
                 registration.handlers.tool_result.get(callback_index).cloned()
             } {
+                if self.assert_active().is_err() {
+                    return None;
+                }
                 callback_index += 1;
                 match handler.call(current_event.clone(), ctx.clone()).await {
                     Ok(Some(handler_result)) => {
