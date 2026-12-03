@@ -17,6 +17,8 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 - [x] Select runtime rule directories through the [rules-scope contract](rules-scope.md).
 - [x] Register first-party extensions in pinned order, including `claude-bridge`, `exit-command`, `periodic-checks`, `supervisor-session`, and `t3-code`.
 - [x] For `--theme`, `--skill`, `--prompt-template`, `--extension`, and `-e`, consume the next token verbatim, even if it starts with `-`. Append repeated paths in input order; the two extension spellings share a list. If there is no next token, keep earlier paths and exit 1 with `Error: <flag> requires a path` on stderr, using the spelling supplied.
+- [x] Require a value for `--provider`, `--model`, `--api-key`, `--system-prompt`, `--append-system-prompt`, `--subagent-of`, `--session`, `--session-id`, `--fork`, `--session-dir`, `--models`, `--tools`/`-t`, `--exclude-tools`/`-xt`, `--thinking`, and `--export`. If the flag is last, keep earlier values and report `Error: <flag> requires a value` using the supplied spelling. Print diagnostics on stderr in parse order, then validation order; exit 1 before help or version output.
+- [x] For these flags, consume even an empty string, a dash-prefixed value, or `--`. Apply normal value processing: append system prompts, trim and filter comma-separated lists, and warn on invalid thinking levels. The optional values of `--list-models` and `-p` do not consume `--`.
 - [x] Reject a nonempty `--provider` without a nonempty `--model`; resolve file arguments from the startup working directory after worktree selection.
 - [x] Report runtime diagnostics once, including model-registry errors before `--list-models`; the list command must not print a duplicate warning.
 - [x] Report the missing-model restoration reason in interactive mode or in RPC state/prompt responses. In print and JSON modes, exit with code 1 and the reason on stderr, before emitting session output. Replacement sessions report the missing-model reason as a runtime warning.
@@ -34,6 +36,7 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/args.rs` and `differential_args.rs`: required and optional flag values, repeated fields, and real CLI output and status.
 - `crates/pi-coding-agent/tests/main.rs`: startup helper, model-option, factory-load, proxy, recreated-runtime and new-session cwd tests.
 - `crates/pi-coding-agent/tests/main_process.rs`: indexed-session missing-transcript regression and missing-model RPC recovery, replacement diagnostics, and print/JSON startup failure.
 - `crates/pi-coding-agent/tests/main_interactive.rs`: real PTY missing-model startup warning, resume selection, active and legacy archived rows with missing transcripts, and queued archive/cancel order.

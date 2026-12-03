@@ -1,6 +1,6 @@
 use pi_agent_core::harness::ThinkingLevel;
 use pi_coding_agent::cli::args::{
-    ApprovalPresetName, DiagnosticType, ExtensionFlag, ListModels, Mode, UnknownFlagValue,
+    ApprovalPresetName, Diagnostic, DiagnosticType, ExtensionFlag, ListModels, Mode, UnknownFlagValue,
     is_terminal_export_invocation, option_args, parse_args, parse_thinking_level, print_help,
 };
 
@@ -294,17 +294,109 @@ fn terminal_resource_flag_keeps_earlier_paths_and_reports_its_own_spelling() {
     }
 }
 
+const REQUIRED_VALUE_FLAGS: &[&str] = &[
+    "--provider",
+    "--model",
+    "--api-key",
+    "--system-prompt",
+    "--append-system-prompt",
+    "--subagent-of",
+    "--session",
+    "--session-id",
+    "--fork",
+    "--session-dir",
+    "--models",
+    "--tools",
+    "-t",
+    "--exclude-tools",
+    "-xt",
+    "--thinking",
+    "--export",
+];
+
+fn assert_cli_output(argv: &[&str], code: i32, stdout: &str, stderr: &str) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(argv)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(code), "{argv:?}: {output:?}");
+    assert_eq!(output.stdout, stdout.as_bytes(), "{argv:?}");
+    assert_eq!(output.stderr, stderr.as_bytes(), "{argv:?}");
+}
+
+#[test]
+fn required_value_flags_fail_before_version_dispatch() {
+    for flag in REQUIRED_VALUE_FLAGS {
+        let error = format!("Error: {flag} requires a value\n");
+        assert_cli_output(&["--version", flag], 1, "", &error);
+    }
+}
+
+#[test]
+fn required_value_flags_consume_a_dash_prefixed_token() {
+    for flag in REQUIRED_VALUE_FLAGS {
+        let stderr = if *flag == "--thinking" {
+            "Warning: Invalid thinking level \"-bad\". Valid values: off, minimal, low, medium, high, xhigh, max, ultra\n"
+        } else {
+            ""
+        };
+        assert_cli_output(&["--version", flag, "-bad"], 0, "1.0.0\n", stderr);
+    }
+}
+
+#[test]
+fn required_value_diagnostics_keep_parse_then_validation_order() {
+    assert_cli_output(
+        &["--version", "--no-supervisor", "--thinking", "--help", "-xt"],
+        1,
+        "",
+        concat!(
+            "Warning: Invalid thinking level \"--help\". Valid values: off, minimal, low, medium, high, xhigh, max, ultra\n",
+            "Error: -xt requires a value\n",
+            "Error: --no-supervisor requires --no-session\n",
+        ),
+    );
+}
+
+#[test]
+fn required_value_flags_keep_supplied_values_on_trailing_repeat() {
+    for &flag in REQUIRED_VALUE_FLAGS {
+        let mut prior = parse(&[flag, "high", flag, "--help"]);
+        let repeated = parse(&[flag, "high", flag, "--help", flag]);
+        assert!(prior.help.is_none(), "{flag}");
+        assert!(prior.unknown_flags.is_empty(), "{flag}");
+        prior.diagnostics.push(Diagnostic {
+            kind: DiagnosticType::Error,
+            message: format!("{flag} requires a value"),
+        });
+        assert_eq!(repeated, prior, "{flag}");
+    }
+}
+
+#[test]
+fn required_value_and_optional_flags_treat_the_terminator_differently() {
+    let required = parse(&["--system-prompt", "--", "--help"]);
+    assert_eq!(required.system_prompt.as_deref(), Some("--"));
+    assert_eq!(required.help, Some(true));
+    for optional in ["--list-models", "-p"] {
+        let parsed = parse(&[optional, "--", "@context.md", "--provider"]);
+        assert_eq!(parsed.file_args, ["@context.md"]);
+        assert_eq!(parsed.messages, ["--provider"]);
+        assert!(parsed.diagnostics.is_empty());
+        assert_cli_output(
+            &["--version", optional, "--", "@context.md", "--provider"],
+            0,
+            "1.0.0\n",
+            "",
+        );
+    }
+}
+
 #[test]
 fn terminal_resource_flag_fails_before_version_dispatch() {
     for flag in ["--theme", "--skill", "--prompt-template", "--extension", "-e"] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_pi"))
-            .args(["--version", flag])
-            .env("NO_COLOR", "1")
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(1), "{flag}: {output:?}");
-        assert!(output.stdout.is_empty(), "{flag}: {output:?}");
-        assert_eq!(output.stderr, format!("Error: {flag} requires a path\n").as_bytes());
+        assert_cli_output(&["--version", flag], 1, "", &format!("Error: {flag} requires a path\n"));
     }
 }
 
@@ -414,9 +506,6 @@ fn subagent_parent_flag_is_a_known_session_option() {
     assert!(pi_coding_agent::cli::args::print_help(&[]).contains(
         "--subagent-of <ref>            Start the new session as a sub-agent of <ref>, hidden from -r (used by pi server)"
     ));
-    let missing = parse(&["--subagent-of"]);
-    assert!(missing.subagent_of.is_none());
-    assert!(missing.unknown_flags.contains_key("subagent-of"));
 }
 
 #[test]

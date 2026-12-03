@@ -1,7 +1,23 @@
 # Coding-agent CLI args traceability
 
-Frozen source: `packages/coding-agent/src/cli/args.ts` at `f4a27ac19e1dee71c4a3ca4cf8596a32d1acea78` (598 lines).
+Frozen source: `packages/coding-agent/src/cli/args.ts` at `367d0b41a054c3394797b32b53334aa57bb9d6a5` (610 lines).
 Rust: `crates/pi-coding-agent-data/src/cli/args.rs`.
+
+## `367d0b41a` re-pin: required values
+
+`fc1277827` is the complete `args.ts` delta from `6610f7afd`. `parse_required_value` handles the [17 required flag spellings](../../specs/main-startup.md#what-it-must-do), including `-t` and `-xt`. A missing token adds an error without changing an earlier field or the unknown-flag map. A supplied token reaches the existing scalar, list, append, or thinking-level behavior. The optional flags retain their own consumption rules.
+
+**VERIFIED (real CLI):** compared Node v26.11.1 running the pinned `packages/coding-agent/src/cli.ts` via `tsx --tsconfig tsconfig.json` with the worktree's `target/debug/pi`. With `NO_COLOR=1`, 36/59 cases differed before the port; all 59 matched afterward in stdout bytes, stderr bytes and exit status. All rows start with `--version`.
+
+| Remaining arguments | Cases | Result |
+|---|---:|---|
+| `FLAG` or `FLAG high FLAG` | 34 | Empty stdout, `Error: FLAG requires a value\n` on stderr, exit 1. |
+| `FLAG -bad` | 17 | Version on stdout, exit 0. Only `--thinking` warns. |
+| `--no-supervisor --thinking --help -xt` | 1 | Empty stdout, exit 1. Stderr: invalid thinking warning, missing `-xt` value, then missing `--no-session`. |
+| `--help --model` or `--system-prompt -- --mode` | 2 | Empty stdout, exit 1. Missing model value or mode diagnostic respectively. |
+| `--provider ''`, `--list-models` with/without `sonnet`, or `--list-models`/`-p` followed by `-- @context.md --provider` | 5 | `1.0.0\n` on stdout, empty stderr, exit 0. |
+
+Regression tests: `required_value_*` in `crates/pi-coding-agent/tests/args.rs` assert CLI streams/status/order, prior fields on repeat, and the positional tail. `every_builtin_flag_matches_frozen_with_ordinary_next_tokens` in `differential_args.rs` compares the complete parser result for all 17 spellings with absent, empty, plain, and option-like tokens.
 
 ## `f4a27ac19` re-pin: resource paths
 
@@ -25,7 +41,7 @@ The whole-parser audit at pin `4f9e6f8a4` remains the baseline. This re-pin audi
 | Source behavior | Native representation | Proof |
 |---|---|---|
 | `Args`, `Mode`, diagnostics, optional fields, `noSupervisor`, and `refreshModels` | `Args`, `Mode`, `Diagnostic`; absent fields remain absent | Complete parsed-result differential |
-| `--subagent-of <ref>` is consumed as the parent reference of a new RPC child; help says it is hidden from `-r` and used by `pi server` | `Args.subagent_of`, `parse_session_flags`, `print_help` | `subagent_parent_flag_is_a_known_session_option`; real cross-host worker startup in both frozen/native directions.
+| `--subagent-of <ref>` is consumed as the parent reference of a new RPC child; help says it is hidden from `-r` and used by `pi server` | `Args.subagent_of`, `parse_required_value`, `print_help` | `subagent_parent_flag_is_a_known_session_option`; real cross-host worker startup in both frozen/native directions.
 | `parseArgs`: aliases, value consumption, repeated fields, unknown flags | `parse_args`, ordered `IndexMap` | Prior whole-parser matrix plus current-pin complete-result differential |
 | `--` ends option parsing; following tokens become messages or `@` file arguments | `parse_args` positional tail | Frozen differential cases for option-looking, command-looking, and `@` tokens |
 | `--mode`: missing/dash-prefixed values report the requires diagnostic without consuming the next token; invalid text reports the exact invalid-value diagnostic | `Mode::parse` and `Diagnostic` | Frozen differential cases and native prior-valid-mode preservation test |
@@ -43,7 +59,6 @@ The whole-parser audit at pin `4f9e6f8a4` remains the baseline. This re-pin audi
 - A dash-prefixed token after `--mode` remains available to normal option parsing. A non-dash invalid mode value is consumed and adds a diagnostic without replacing an earlier valid mode.
 - `--export-terminal=value` and `--export-columns=value` follow the unknown-long-flag path; they do not set terminal-export intent. An exact terminal-export token consumed as another option's value also does not trigger dispatch.
 - Accepted `exportColumns` is a positive safe integer; native `u64` represents that validated result exactly.
-- `--subagent-of` consumes the next argument when present; when absent, it follows the ordinary unknown-long-flag path.
 - `--tui-mode` is source-absent and remains unknown-flag data. No compatibility branch remains.
 - Adversarial/runtime-specific inputs outside the existing parity bar remain gaps; no new carrier was added for them.
 
