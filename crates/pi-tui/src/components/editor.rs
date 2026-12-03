@@ -1416,7 +1416,7 @@ impl Editor {
                 });
             } else {
                 let segments = self.segment_graphemes(line);
-                for chunk in word_wrap_line(line, width, Some(&segments)) {
+                for chunk in wrap_overflowing_line(line, width, Some(&segments)) {
                     visual_lines.push(VisualLine {
                         logical_line: index,
                         start_col: chunk.start_index,
@@ -2125,7 +2125,7 @@ impl Editor {
                 continue;
             }
             let segments = self.segment_graphemes(line);
-            let chunks = word_wrap_line(line, content_width, Some(&segments));
+            let chunks = wrap_overflowing_line(line, content_width, Some(&segments));
             for (chunk_index, chunk) in chunks.iter().enumerate() {
                 let is_last_chunk = chunk_index + 1 == chunks.len();
                 let cursor_pos = self.state.cursor_col;
@@ -2740,18 +2740,22 @@ fn split_text_segments(text: &JsString) -> Vec<TextSegment> {
 
 /// Split a line into word-wrapped chunks.
 pub fn word_wrap_line(line: &JsString, max_width: usize, pre_segmented: Option<&[TextSegment]>) -> Vec<TextChunk> {
-    if line.is_empty() || max_width == 0 {
-        return vec![TextChunk {
-            text: JsString::default(),
-            start_index: 0,
-            end_index: 0,
-        }];
-    }
-    if visible_width(line) <= max_width {
+    if max_width > 0 && visible_width(line) <= max_width {
         return vec![TextChunk {
             text: line.clone(),
             start_index: 0,
             end_index: line.len(),
+        }];
+    }
+    wrap_overflowing_line(line, max_width, pre_segmented)
+}
+
+fn wrap_overflowing_line(line: &JsString, max_width: usize, pre_segmented: Option<&[TextSegment]>) -> Vec<TextChunk> {
+    if max_width == 0 {
+        return vec![TextChunk {
+            text: JsString::default(),
+            start_index: 0,
+            end_index: 0,
         }];
     }
     let generated;
@@ -2848,4 +2852,24 @@ impl Default for EditorState {
 fn parse_capture_number<T: std::str::FromStr>(captures: &JsCaptures, index: usize) -> Option<T> {
     let digits = captures.get(index)?.text();
     crate::text_units::ascii_protocol(&digits)?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_wrap_zero_width_returns_empty_chunk() {
+        let expected = vec![TextChunk {
+            text: JsString::default(),
+            start_index: 0,
+            end_index: 0,
+        }];
+        for line in ["", "abc", "\u{301}"] {
+            let line = JsString::from(line);
+            let segments = split_text_segments(&line);
+            assert_eq!(word_wrap_line(&line, 0, None), expected);
+            assert_eq!(word_wrap_line(&line, 0, Some(&segments)), expected);
+        }
+    }
 }
