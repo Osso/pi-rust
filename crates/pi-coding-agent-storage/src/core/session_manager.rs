@@ -2386,22 +2386,21 @@ fn list_sessions_from_dir(
     let Ok(entries) = fs::read_dir(encode_node_utf8(dir)) else {
         return Ok(sessions);
     };
-    let mut files: Vec<JsString> = entries
+    let mut names: Vec<_> = entries
         .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            name.ends_with(".jsonl").then(|| node_join(dir, name.as_str()))
-        })
+        .map(|entry| entry.file_name())
+        .filter(|name| name.as_encoded_bytes().ends_with(b".jsonl"))
         .collect();
-    files.sort();
-    let total = progress_total.unwrap_or(files.len());
+    names.sort_unstable();
+    let total = progress_total.unwrap_or(names.len());
     let mut loaded = 0;
     let mut progress = progress;
-    for file in files {
+    for name in names {
         loaded += 1;
         if let Some(progress) = progress.as_deref_mut() {
             progress(progress_offset + loaded, total);
         }
+        let file = node_join(dir, name.to_string_lossy().as_ref());
         if let Some(info) = read_unindexed_session_info(&file, indexed_paths)? {
             sessions.push(info);
         }
