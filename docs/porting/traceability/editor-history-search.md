@@ -1,6 +1,6 @@
 # `tui/src/components/editor-history-search.ts` traceability
 
-Source: `packages/tui/src/components/editor-history-search.ts`, with highlight delta `5a2e829f98d941570ca18292e8ddee10d59dcf4c`. Rust: `crates/pi-tui/src/components/editor_history_search.rs`.
+Source: `packages/tui/src/components/editor-history-search.ts`, at common pin `057ff305b`, byte-identical to highlight delta `5a2e829f98d941570ca18292e8ddee10d59dcf4c`. Integrated proof: `c46ff1aba` via `65d4d4cac`. Rust: `crates/pi-tui/src/components/editor_history_search.rs`.
 
 ## Exports
 

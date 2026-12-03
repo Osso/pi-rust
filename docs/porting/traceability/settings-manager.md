@@ -278,3 +278,7 @@ Delta audit 2026-11-29: a save over a settings file that became empty reports in
 
 Bug hunt 2026-11-29: a write always runs a recursive mkdir of the settings directory, like frozen `mkdirSync(dirname(path), {recursive})`. A `.pi` regular file reports `EEXIST: file already exists, mkdir ...`. Proof: `project_settings_directory_blocked_by_a_file_reports_the_node_mkdir_error`.
 - Bug-hunt fix (w32): `get_session_dir` propagates the `normalizePath` error (e.g. `file://host/...` → ERR_INVALID_FILE_URL_HOST) instead of returning the raw value; main/export callers surface it. Test `session_dir_expands_tilde_but_shell_path_is_literal`.
+
+## Re-pin `057ff305b` — ServerSettings type
+
+The only changes are a type import and replacement of the inline `server` type by `ServerSettings`, which adds `workerExecutables`. Rust `Settings` is already a lossless `JsObject`; no runtime load, merge, write or encoding path changes. [Server-settings](server-settings.md) covers global selection and validation, not a new persistence writer.
