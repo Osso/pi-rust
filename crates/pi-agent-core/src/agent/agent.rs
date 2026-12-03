@@ -666,6 +666,10 @@ impl Agent {
         self.state_lock().messages.clone()
     }
 
+    pub fn message_count(&self) -> usize {
+        self.state_lock().messages.len()
+    }
+
     /// Replaces the transcript; the vector is copied.
     pub fn set_messages(&self, messages: Vec<AgentMessage>) {
         self.state_lock().replace_messages(messages);
