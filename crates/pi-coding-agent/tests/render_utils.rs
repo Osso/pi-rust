@@ -1,7 +1,8 @@
 use pi_agent_core::agent::AgentToolResult;
 use pi_ai::types::{ImageContent, TextContent, TextOrImageContent};
 use pi_coding_agent::core::tools::render_utils::{
-    format_read_line_range, get_text_output, link_path, normalize_display_text, replace_tabs, shorten_path, str_value,
+    format_read_line_range, get_text_output, link_path, normalize_display_text, replace_tabs,
+    sanitize_tool_display_text, shorten_path, str_value,
 };
 use pi_coding_agent::utils::paths::shorten_home_path;
 use pi_js_compat::js_json::JsString;
@@ -94,6 +95,24 @@ fn normalize_display_text_removes_ansi_and_c1_controls() {
     assert_eq!(
         normalize_display_text(&JsString::from("a\u{1b}[31mred\u{1b}[0m\u{7f}\u{80}\r\nb")),
         "ared\nb"
+    );
+}
+
+#[test]
+fn display_filters_preserve_raw_units_and_apply_ansi_removal_first() {
+    let raw = JsString::from("\x1b]0;title\x07\u{9b}31m")
+        + JsString::from_utf16(vec![
+            0xd800, 0x00, 0x09, 0x0d, 0x0a, 0x1f, 0x7f, 0x80, 0x9f, 0xa0, 0xfff8, 0xfff9, 0xfffa, 0xfffb, 0xfffc,
+            0xdc00,
+        ])
+        + "\x1b[0m";
+    assert_eq!(
+        sanitize_tool_display_text(&raw).units(),
+        &[0xd800, 0x09, 0x0d, 0x0a, 0xa0, 0xfff8, 0xfffc, 0xdc00]
+    );
+    assert_eq!(
+        normalize_display_text(&raw).units(),
+        &[0xd800, 0x09, 0x0a, 0xa0, 0xfff8, 0xfffc, 0xdc00]
     );
 }
 

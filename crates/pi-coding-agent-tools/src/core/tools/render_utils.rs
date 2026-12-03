@@ -13,7 +13,7 @@ use pi_tui::{get_capabilities, get_image_dimensions, hyperlink, image_fallback};
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use crate::utils::ansi::strip_ansi;
 use crate::utils::paths::{PathError, PathInputOptions, resolve_path};
-use crate::utils::shell::sanitize_binary_output;
+use crate::utils::shell::is_shell_display_unit;
 
 /// Frozen Text reuse: incompatible prior components fail instead of silently replacing them.
 pub(super) fn set_text_component(
@@ -48,16 +48,17 @@ pub(super) fn render_listing_preview(
     expanded: bool,
     collapsed_lines: usize,
 ) -> JsString {
-    let output = get_text_output(Some(result), show_images).trim();
+    let output = get_text_output(Some(result), show_images);
+    let units = pi_js_compat::string::trim_js_units(output.units());
     let mut text = JsString::default();
-    if output.is_empty() {
+    if units.is_empty() {
         return text;
     }
-    let mut lines = output.split('\n');
+    let mut lines = units.split(|&unit| unit == u16::from(b'\n'));
     let limit = if expanded { usize::MAX } else { collapsed_lines };
     for line in lines.by_ref().take(limit) {
-        text.push_str("\n");
-        text.push_str(theme.fg(ThemeColor::ToolOutput, line));
+        text.push_unit(u16::from(b'\n'));
+        text.push_str(theme.fg(ThemeColor::ToolOutput, JsString::from_utf16(line.to_vec())));
     }
     let remaining = lines.count();
     if remaining > 0 {
@@ -148,21 +149,22 @@ fn parse_line_number(value: &JsValue) -> Option<f64> {
 
 /// `normalizeDisplayText`: sanitize terminal and binary output, then drop carriage returns.
 pub fn normalize_display_text(text: &JsString) -> JsString {
-    sanitize_tool_display_text(text).replace("\r", "")
+    filter_tool_display_text(text, false)
 }
 
 /// `sanitizeToolDisplayText`: remove ANSI, binary controls, and C1 control units.
 pub fn sanitize_tool_display_text(text: &JsString) -> JsString {
+    filter_tool_display_text(text, true)
+}
+
+fn filter_tool_display_text(text: &JsString, preserve_carriage_returns: bool) -> JsString {
     let clean_ansi = strip_ansi(text);
-    let clean_binary = sanitize_binary_output(&clean_ansi);
-    JsString::from_utf16(
-        clean_binary
-            .units()
-            .iter()
-            .copied()
-            .filter(|unit| !(0x7f..=0x9f).contains(unit))
-            .collect(),
-    )
+    let units = clean_ansi.units().iter().copied().filter(|&unit| {
+        let preserve_cr = preserve_carriage_returns || unit != 0x0d;
+        let is_c1_control = (0x7f..=0x9f).contains(&unit);
+        preserve_cr && !is_c1_control && is_shell_display_unit(unit)
+    });
+    JsString::from_utf16(units.collect())
 }
 
 /// `linkPath`: wrap styled text in an OSC 8 link when the terminal supports hyperlinks.

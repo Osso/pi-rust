@@ -152,18 +152,7 @@ impl JsString {
     }
 
     pub fn trim(&self) -> Self {
-        let start = self
-            .0
-            .iter()
-            .position(|unit| !crate::string::is_js_whitespace_unit(*unit));
-        let end = self
-            .0
-            .iter()
-            .rposition(|unit| !crate::string::is_js_whitespace_unit(*unit));
-        match (start, end) {
-            (Some(start), Some(end)) => Self(self.0[start..=end].to_vec()),
-            _ => Self::default(),
-        }
+        Self(crate::string::trim_js_units(self.units()).to_vec())
     }
 
     /// `String.prototype.padEnd(width)`: pads with spaces to `width` UTF-16 units.

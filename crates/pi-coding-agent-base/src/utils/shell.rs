@@ -189,13 +189,20 @@ pub fn get_shell_env() -> Result<BTreeMap<JsString, JsString>, crate::config::Co
     Ok(environment)
 }
 
+/// Whether a UTF-16 unit survives `sanitizeBinaryOutput`.
+pub fn is_shell_display_unit(unit: u16) -> bool {
+    let is_layout_control = matches!(unit, 0x09 | 0x0a | 0x0d);
+    let is_display_text = unit > 0x1f && !(0xfff9..=0xfffb).contains(&unit);
+    is_layout_control || is_display_text
+}
+
 /// `sanitizeBinaryOutput`: drop characters that break width calculation or display.
 pub fn sanitize_binary_output(input: &JsString) -> JsString {
-    let units = input.units().iter().copied().filter(|unit| {
-        let is_layout_control = matches!(unit, 0x09 | 0x0a | 0x0d);
-        let is_display_text = *unit > 0x1f && !(0xfff9..=0xfffb).contains(unit);
-        is_layout_control || is_display_text
-    });
+    let units = input
+        .units()
+        .iter()
+        .copied()
+        .filter(|&unit| is_shell_display_unit(unit));
     JsString::from_utf16(units.collect())
 }
 

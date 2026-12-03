@@ -33,6 +33,15 @@ pub fn split_js_whitespace(text: &JsString) -> Vec<JsString> {
         .collect()
 }
 
+/// Borrow the UTF-16 units left by ECMAScript `String.prototype.trim`.
+pub fn trim_js_units(units: &[u16]) -> &[u16] {
+    let keep = |&unit: &u16| !is_js_whitespace_unit(unit);
+    match (units.iter().position(keep), units.iter().rposition(keep)) {
+        (Some(first), Some(last)) => &units[first..=last],
+        _ => &[],
+    }
+}
+
 /// ECMAScript `String.prototype.trim`.
 pub fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_whitespace_char)

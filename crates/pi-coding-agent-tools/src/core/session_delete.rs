@@ -180,7 +180,7 @@ fn format_trash_error(status: std::process::ExitStatus, stderr: &[u8]) -> JsStri
         .encode_utf16()
         .take(200)
         .collect::<Vec<_>>();
-    let first_line = trim_utf16(&prefix)
+    let first_line = pi_js_compat::string::trim_js_units(&prefix)
         .split(|unit| *unit == u16::from(b'\n'))
         .next()
         .unwrap_or_default();
@@ -189,20 +189,6 @@ fn format_trash_error(status: std::process::ExitStatus, stderr: &[u8]) -> JsStri
     } else {
         JsString::from_utf16(first_line.to_vec())
     }
-}
-
-fn trim_utf16(units: &[u16]) -> &[u16] {
-    use pi_js_compat::string::is_js_whitespace_unit;
-    let start = units
-        .iter()
-        .position(|unit| !is_js_whitespace_unit(*unit))
-        .unwrap_or(units.len());
-    let rest = &units[start..];
-    let end = rest
-        .iter()
-        .rposition(|unit| !is_js_whitespace_unit(*unit))
-        .map_or(0, |index| index + 1);
-    &rest[..end]
 }
 
 fn exit_status_text(status: std::process::ExitStatus) -> String {
