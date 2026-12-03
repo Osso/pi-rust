@@ -806,35 +806,35 @@ pub fn stringify_lossless_pretty(value: &JsValue) -> String {
 
 /// `Object.entries(object)` for UTF-16 keys: array indices first, then insertion order.
 pub fn object_entries_lossless(object: &JsObject) -> Vec<(&JsString, &JsValue)> {
-    let mut entries: Vec<_> = object.iter().collect();
-    // Stable sort preserves insertion order among non-index keys.
-    entries.sort_by_key(|(key, _)| array_index_units(key.units().iter().copied()).unwrap_or(u32::MAX));
-    entries
+    entries_in_js_order(object.iter(), |key| array_index_units(key.units().iter().copied()))
 }
 
 /// `Object.entries(object)`: array-index keys ascending, then string keys in insertion order.
 pub fn object_entries(object: &Map<String, Value>) -> Vec<(&String, &Value)> {
-    let mut index_entries: Vec<(u32, (&String, &Value))> = Vec::new();
-    let mut string_entries = Vec::new();
-    for entry in object {
+    entries_in_js_order(object.iter(), |key| array_index_units(key.encode_utf16()))
+}
+
+fn entries_in_js_order<'a, K, V>(
+    entries: impl ExactSizeIterator<Item = (&'a K, &'a V)>,
+    array_index: impl Fn(&K) -> Option<u32>,
+) -> Vec<(&'a K, &'a V)> {
+    let mut names = Vec::with_capacity(entries.len());
+    let mut indices = Vec::new();
+    for entry in entries {
         match array_index(entry.0) {
-            Some(index) => index_entries.push((index, entry)),
-            None => string_entries.push(entry),
+            Some(index) => indices.push((index, entry)),
+            None => names.push(entry),
         }
     }
-    index_entries.sort_by_key(|(index, _)| *index);
-    index_entries
-        .into_iter()
-        .map(|(_, entry)| entry)
-        .chain(string_entries)
-        .collect()
+    if indices.is_empty() {
+        return names;
+    }
+    // Canonical indices are unique object keys. Only the names need insertion order.
+    indices.sort_unstable_by_key(|(index, _)| *index);
+    indices.into_iter().map(|(_, entry)| entry).chain(names).collect()
 }
 
 /// Canonical array index: `0..=2^32-2` without leading zeros.
-fn array_index(key: &str) -> Option<u32> {
-    array_index_units(key.encode_utf16())
-}
-
 fn array_index_units(mut units: impl Iterator<Item = u16>) -> Option<u32> {
     let first = units.next()?;
     if first == u16::from(b'0') {
