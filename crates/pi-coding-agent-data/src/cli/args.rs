@@ -754,7 +754,7 @@ Extensions can register additional flags (e.g., --plan from plan-mode extension)
   {app} --tools read,grep,find,ls -p \"Review the code in src/\"
 
   # Disable one tool while keeping the rest available
-  {app} --exclude-tools ask_question
+  {app} --exclude-tools ask_questions
 
   # Export a session file to HTML
   {app} --export ~/{config_dir_name}/agent/sessions/--path--/session.jsonl
@@ -811,9 +811,9 @@ Extensions can register additional flags (e.g., --plan from plan-mode extension)
   bash   - Execute bash commands
   edit   - Edit files with find/replace
   write  - Write files (creates/overwrites)
-  grep   - Search file contents (read-only, off by default)
-  find   - Find files by glob pattern (read-only, off by default)
-  ls     - List directory contents (read-only, off by default)
+  grep   - Search file contents (read-only, on by default)
+  find   - Find files by glob pattern (read-only, on by default)
+  ls     - List directory contents (read-only, on by default)
 ",
         title = bold(&app_name),
         app = app_name,

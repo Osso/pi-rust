@@ -356,6 +356,48 @@ async fn inventory_counts_distinct_model_request_events() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn inventory_escapes_tabs_after_selecting_the_display_label() {
+    let mut extensions = Vec::new();
+    for path in [
+        "/e/日報\t.ts",
+        r"/e/日報\t.ts",
+        r"/e/notes\backup.ts",
+        r"/e/notes\\t.ts",
+        "/e/notes\\\t.ts",
+        "/e/journal\t/lib/index.ts",
+        r"/e/journal\t/lib/index.ts",
+    ] {
+        extensions.push(
+            build_extension(&ExtensionSpec {
+                path,
+                source: "local",
+                scope: "project",
+                commands: 0,
+                tools: 0,
+                handlers: 0,
+            })
+            .await,
+        );
+    }
+
+    assert_eq!(
+        text(&format_extension_inventory(&extensions)),
+        r"Loaded extensions (7)
+
+scope    source  extension                   commands  tools  handlers
+-------  ------  --------------------------  --------  -----  --------
+project  local   /e/journal\t/lib/index.ts   0         0      0
+project  local   /e/journal\\t/lib/index.ts  0         0      0
+project  local   notes\\\t.ts                0         0      0
+project  local   notes\\\\t.ts               0         0      0
+project  local   notes\backup.ts             0         0      0
+project  local   日報\t.ts                   0         0      0
+project  local   日報\\t.ts                  0         0      0"
+    );
+}
+
 #[test]
 fn no_extensions_message() {
     assert!(format_extension_inventory(&[]) == *"Loaded extensions: none");

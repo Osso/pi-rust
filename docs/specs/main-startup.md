@@ -22,6 +22,8 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 - [x] Reject a nonempty `--provider` without a nonempty `--model`; resolve file arguments from the startup working directory after worktree selection.
 - [x] Report runtime diagnostics once, including model-registry errors before `--list-models`; the list command must not print a duplicate warning.
 - [x] Report the missing-model restoration reason in interactive mode or in RPC state/prompt responses. In print and JSON modes, exit with code 1 and the reason on stderr, before emitting session output. Replacement sessions report the missing-model reason as a runtime warning.
+- [x] `pi --help` describes `grep`, `find`, and `ls` as read-only and on by default. Its exclusion example uses `--exclude-tools ask_questions`.
+- [x] `pi extensions` escapes tabs in the selected display label (the full path for duplicates) as `\t` before measuring columns. Except on Windows, double each run of backslashes immediately before `t` or a tab first. Preserve other backslashes and the loaded path.
 - [x] Dispatch `pi server` before question and control commands.
 - [ ] Pass the first-party multi-agent store and steering callback to RPC mode when orchestration is available; use the runtime's current session ID when callbacks run.
 
