@@ -4,22 +4,26 @@ use pi_js_compat::js_json::JsString;
 
 /// Select the first displayable history line that contains the query, or the first displayable line.
 pub(crate) fn history_search_preview_line(entry: &JsString, query: &JsString) -> JsString {
-    let normalized = entry.replace("\r\n", "\n");
-    let displayable_lines: Vec<JsString> = normalized
-        .split('\n')
-        .filter(|line| {
-            let trimmed = line.trim();
-            !trimmed.is_empty() && trimmed != "```"
-        })
-        .collect();
-    let query_lower = query.to_lowercase();
-    displayable_lines
-        .iter()
-        .find(|line| line.to_lowercase().contains(&query_lower))
-        .or_else(|| displayable_lines.first())
-        .cloned()
-        .unwrap_or_default()
-        .trim_start()
+    const LF: u16 = b'\n' as u16;
+    const CR: u16 = b'\r' as u16;
+    let lower_query = query.to_lowercase();
+    let mut first = None;
+    for raw_line in entry.units().split_inclusive(|&unit| unit == LF) {
+        let units = match raw_line {
+            [line @ .., CR, LF] | [line @ .., LF] => line,
+            line => line,
+        };
+        let line = JsString::from_utf16(units.to_vec());
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed == "```" {
+            continue;
+        }
+        if line.to_lowercase().contains(&lower_query) {
+            return line.trim_start();
+        }
+        first.get_or_insert(line);
+    }
+    first.unwrap_or_default().trim_start()
 }
 
 /// Highlight the first case-insensitive match without applying lowercased offsets to the original text.
@@ -68,6 +72,16 @@ fn original_match_range(text: &JsString, start: usize, end: usize) -> (usize, us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_distinguishes_crlf_from_a_final_bare_cr() {
+        let entry = JsString::from("  ```\r\n\n  First  \r\n  Later") + JsString::from_utf16(vec![0xd800, 13]);
+        assert_eq!(history_search_preview_line(&entry, &"absent".into()), "First  ");
+        assert_eq!(
+            history_search_preview_line(&entry, &"LATER".into()),
+            JsString::from("Later") + JsString::from_utf16(vec![0xd800, 13])
+        );
+    }
 
     #[test]
     fn highlights_the_first_lowercase_match_in_its_original_spelling() {

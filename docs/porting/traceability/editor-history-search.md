@@ -13,7 +13,7 @@ Source: `packages/tui/src/components/editor-history-search.ts`, at common pin `0
 
 | Source behavior | Rust behavior | Proof |
 |---|---|---|
-| Split CRLF/LF; discard blank and fenced-code delimiter lines | Normalize CRLF, split on LF, filter trimmed empty/` ``` ` | multiline reverse-search preview tests |
+| Split CRLF/LF; discard blank and fenced-code delimiter lines | Scan UTF-16 lines up to the first match; remove LF and its optional preceding CR. A final bare CR is part of the line. | multiline reverse-search preview tests; `preview_distinguishes_crlf_from_a_final_bare_cr` |
 | Select first case-insensitive query match, else first displayable line | Lowercase each displayable line; preserve the original line | preview-selection tests |
 | Find the first lowercase query in the whole lowercased preview | Use the UTF-16 match offsets directly when lengths agree, retaining final-sigma context | Exact upstream `ΟΣ / ς` fixture selects `Σ`, not `ς` |
 | `originalMatchRange`: lowercase changes preview length | Map offsets by grapheme. Keep offsets within unchanged-length graphemes; include an entire expanded grapheme when a boundary falls inside it. Style only the original text. | Exact upstream `İ / i̇` fixture selects `İ`; combining-mark boundary test and existing `İstanbul error log` render test |
