@@ -52,4 +52,6 @@ VERIFIED (source Git diff and SHA-256): all three module files at `057ff305b` ar
 
 ## Infrastructure verification
 
-VERIFIED: protected `oracle/typecheck-reference.mjs check` and `oracle/session-name-reference.mjs` both returned the new source path. All 45 infrastructure tests passed: 14 Node type/reference tests plus 12 RPC-lifecycle/typecheck-report tests, 3 Python inventory tests, 16 Python sandbox tests. The strict no-emit public-index check continues to pass while the invalid fixture still reports TS2322. `scripts/source-inventory.py` passes with the counts above. No workspace acceptance gate, deployment or push is part of this re-pin.
+VERIFIED: protected `oracle/typecheck-reference.mjs check` and `oracle/session-name-reference.mjs` both returned the new source path. All 45 infrastructure tests passed: 14 Node type/reference tests plus 12 RPC-lifecycle/typecheck-report tests, 3 Python inventory tests, 16 Python sandbox tests. The strict no-emit public-index check continues to pass while the invalid fixture still reports TS2322. `scripts/source-inventory.py` passes with the counts above.
+
+VERIFIED at `beb6929d0`: the focused `pi-tui` `suite_core` raw UTF-16 differential passed (192 live Rust/TS comparisons, no stored wrap overrides). Strict Clippy for that target and `cargo fmt --check` passed. No workspace acceptance gate, deployment or push is part of this re-pin.
