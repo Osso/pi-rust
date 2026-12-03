@@ -42,6 +42,8 @@ A separate debug-build probe measured `visible_width` on 4,096 repetitions of `a
 
 A local debug-build probe timed two calls together on `ESC[31m` + `界a` repeated 8,192 times + `ESC[0m`: `slice_with_width(line, 0, 1, false)` and `extract_segments(line, 2, 3, 3, true)`. All returned the expected styled text and widths (slice: 2; before/after: 2/3). The median of nine pairs after two warmups was 2.925 ms at `895b89528`, 0.858 ms at `a9948c06f`, and 0.218 ms at `e35459169`. This measures narrow column extraction near the start of a long line, not a full overlay render.
 
+A local debug-build probe truncated red `界a` repeated 8,192 times to 10 columns with the default ellipsis. All 11 calls on each build returned the same UTF-16 output, including both resets. Median of nine calls after two warmups: 1.511 ms at `8f6a0e528`, 0.108 ms at `35df7ae35`. This measures truncation of a long styled line, not a frame.
+
 No new dependency was added. Rust uses `JsString` for exact UTF-16 strings; invalid JavaScript runtime input types remain outside typed API scope.
 
 ## Re-pin e731bb033 delta (2026-11-26)
