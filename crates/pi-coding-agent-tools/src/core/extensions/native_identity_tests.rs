@@ -41,6 +41,38 @@ async fn native_package_name_uses_nearest_manifest_within_three_directories() {
 }
 
 #[tokio::test]
+async fn project_extension_entries_have_distinct_native_factories() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"name":"pi-monorepo"}"#).unwrap();
+    fs::create_dir_all(root.join(".pi/extensions")).unwrap();
+    let mut registry = ExtensionRegistry::new();
+    let mut paths = Vec::new();
+    for file in ["tps.ts", "redraws.ts", "unknown.ts"] {
+        let relative = format!(".pi/extensions/{file}");
+        fs::write(root.join(&relative), "").unwrap();
+        if file != "unknown.ts" {
+            registry.register_hidden(format!("<native:pi-monorepo/{relative}>"), factory());
+        }
+        paths.push(JsString::from(relative));
+    }
+    let result = registry
+        .load_extensions(&paths, &root.to_str().unwrap().into(), None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        result
+            .extensions
+            .iter()
+            .map(|ext| ext.read().path.clone())
+            .collect::<Vec<_>>(),
+        paths[..2]
+    );
+    assert_eq!(result.errors.len(), 1);
+    assert_eq!(result.errors[0].path, paths[2]);
+}
+
+#[tokio::test]
 async fn native_file_stem_loads_discovered_extension() {
     let dir = tempfile::tempdir().unwrap();
     let agent = dir.path().join("agent");

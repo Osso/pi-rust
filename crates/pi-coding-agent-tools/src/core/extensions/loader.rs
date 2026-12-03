@@ -429,6 +429,9 @@ fn read_native_extension_id(resolved_path: &JsString) -> JsString {
                 .and_then(|bytes| parse_lossless(String::from_utf8_lossy(&bytes).as_ref()).ok())
                 .and_then(|manifest| manifest.get("name").and_then(JsValue::as_string).cloned());
             if let Some(name) = name.filter(|name| !name.is_empty()) {
+                if node_dirname(resolved_path) == node_join(&directory, ".pi/extensions") {
+                    return js_format!("<native:{}/.pi/extensions/{}>", name, node_basename(resolved_path));
+                }
                 return js_format!("<native:{}>", name);
             }
             break;
