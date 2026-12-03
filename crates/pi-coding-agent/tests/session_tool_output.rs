@@ -226,6 +226,29 @@ fn does_not_emit_replacement_character_at_multibyte_boundary() {
 }
 
 #[test]
+fn persisted_tool_identities_keep_raw_units_only_when_the_full_value_fits() {
+    use pi_coding_agent::core::session_manager::UnknownSessionEntry;
+    use pi_coding_agent::core::session_tool_output::serialize_session_entry;
+
+    // The envelope forces the minimal-message branch, where both identities have a 128-byte cap.
+    let long_id = format!(r#"\ud800{}😀"#, "a".repeat(124));
+    let raw = format!(
+        r#"{{"type":"message","padding":"{}","message":{{"role":"toolResult","toolCallId":"{long_id}","toolName":"\udfff","content":[]}}}}"#,
+        "p".repeat(MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES)
+    );
+    let JsValue::Object(object) = js_json::parse_lossless(raw).unwrap() else {
+        panic!("expected object")
+    };
+    let entry = SessionEntry::Unknown(UnknownSessionEntry(object));
+    let saved = js_json::parse_lossless(serialize_session_entry(&entry).unwrap()).unwrap();
+    assert_eq!(saved["message"]["toolName"].as_string().unwrap().units(), &[0xdfff]);
+    assert_eq!(
+        saved["message"]["toolCallId"].as_string().unwrap(),
+        &JsString::from(format!("�{}", "a".repeat(124)))
+    );
+}
+
+#[test]
 fn returns_unchanged_small_tool_results() {
     let entry = tool_result_entry("small output");
     let (persisted, changed) = truncate_tool_result_for_persistence(&entry).unwrap();
