@@ -292,6 +292,10 @@ pub trait ExtensionUiComponent {
 
 /// Backend behind the [`ExtensionUiTui`] handle passed to factories.
 pub trait ExtensionUiTuiBackend: Send + Sync {
+    /// `TUI.fullRedraws`, available only on the owning renderer's UI thread.
+    fn full_redraws(&self) -> Option<usize> {
+        None
+    }
     /// Called on the owning UI thread, like the editor factory itself.
     fn create_fixed_cell(&self) -> Rc<dyn pi_tui::components::editor::EditorFixedCell>;
     fn request_render(&self);
@@ -318,6 +322,10 @@ pub struct ExtensionUiTui {
 impl ExtensionUiTui {
     pub fn new(backend: Arc<dyn ExtensionUiTuiBackend>) -> Self {
         Self { backend }
+    }
+
+    pub fn full_redraws(&self) -> Option<usize> {
+        self.backend.full_redraws()
     }
 
     pub fn request_render(&self) {
