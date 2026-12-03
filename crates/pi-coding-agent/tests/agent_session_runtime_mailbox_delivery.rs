@@ -405,7 +405,7 @@ impl PyrunMailboxFixture {
         )
         .unwrap();
         assert!(matches!(result, FinalizeDetachedJobResult::Ok { .. }), "{result:?}");
-        let persisted = read_multi_agent_agent(&self.env.control_db, &session_path(&self.env), &job.identity.job_id)
+        let persisted = read_multi_agent_agent(&self.env.control_db, session_path(&self.env), &job.identity.job_id)
             .unwrap()
             .expect("persisted job");
         assert_eq!(persisted.lifecycle, AgentLifecycle::Aborted);
