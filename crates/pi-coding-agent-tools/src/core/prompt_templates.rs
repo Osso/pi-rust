@@ -93,25 +93,29 @@ fn has_matching_quote(units: &[u16], opening_index: usize, quote: u16) -> bool {
 /// Substitutes `$1`, `$@`, `$ARGUMENTS`, defaults, and bash-style slices.
 pub fn substitute_args(content: &JsString, args: &[JsString]) -> JsString {
     let all_args = JsString::join(args, " ");
+    let has_argument_content = args.iter().any(|arg| !arg.is_empty());
     let pattern =
         JsRegex::new(r"\$\{([0-9]+|ARGUMENTS|@):-([^}]*)\}|\$\{@:([0-9]+)(?::([0-9]+))?\}|\$(ARGUMENTS|@|[0-9]+)")
             .expect("prompt template substitution regex is valid");
-    pattern.replace_all_with(content, |captures| substitution_value(captures, args, &all_args))
+    pattern.replace_all_with(content, |captures| {
+        substitution_value(captures, args, &all_args, has_argument_content)
+    })
 }
 
-fn substitution_value(captures: &JsCaptures, args: &[JsString], all_args: &JsString) -> JsString {
+fn substitution_value(
+    captures: &JsCaptures,
+    args: &[JsString],
+    all_args: &JsString,
+    has_argument_content: bool,
+) -> JsString {
     if let Some(target) = captures.get(1) {
         let target = target.text();
         let value = if target == "@" || target == "ARGUMENTS" {
-            all_args.clone()
+            has_argument_content.then(|| all_args.clone())
         } else {
-            positional_arg(args, &target).unwrap_or_default()
+            positional_arg(args, &target).filter(|arg| !arg.is_empty())
         };
-        return if value.is_empty() {
-            captures.get(2).map(|value| value.text()).unwrap_or_default()
-        } else {
-            value
-        };
+        return value.unwrap_or_else(|| captures.get(2).map(|value| value.text()).unwrap_or_default());
     }
     if let Some(slice_start) = captures.get(3) {
         let start = parse_position(&slice_start.text()).saturating_sub(1);
