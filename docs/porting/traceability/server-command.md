@@ -80,3 +80,7 @@ The pinned frame carries a bearer token, not a verified source host or session. 
 ## Approved `77cc3aa79` — local grant administration and delivery
 
 `handle_command` dispatches local list/revoke/issue before host routing. `dispatch_local` receives `store_remote_grant` after host routing. See the [grant command trace and wire proof](server-remote-grant-commands.md). The delivery slice did not change admission or cached RPC authorization; those behaviors have [separate receiver proof](#approved-77cc3aa79--remote-grant-receiver).
+
+## Re-pin `057ff305b` — worker executable selection
+
+Integrated `f00c7672c`: validated resume IDs select the map for start and owned-session restore; fresh starts and unknown IDs retain admission/default behavior. Existing real daemon tests cover selection, restart, mismatch and ignored wire overrides. **OPEN:** the worker startup response is serialized into the `start_session` failure and restore warning; the mapped Node `execve` error differs from the native spawn error. [Audit](../repin-057ff305b-proof.md#mapped-launch-discrepancy).

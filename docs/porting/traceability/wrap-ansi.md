@@ -1,6 +1,6 @@
 # `wrap-ansi.ts` traceability
 
-Pinned source: `packages/tui/src/wrap-ansi.ts` at the [common pin](../source-lock.json), plus published delta `1de45929aa634adfce34c28bd9a959ecb5820637`. This module was split from `utils.ts`. Rust keeps the implementation in `crates/pi-tui/src/utils.rs` with the shared ANSI tracker and width helpers; no forwarding module or dependency is needed.
+Pinned source: `packages/tui/src/wrap-ansi.ts` at the [common pin](../source-lock.json), now `057ff305b`, byte-identical to published delta `1de45929aa634adfce34c28bd9a959ecb5820637`. Integrated proof: `698354c9d` and `268f0a926` via `23eb4dcdc`. This module was split from `utils.ts`. Rust keeps the implementation in `crates/pi-tui/src/utils.rs` with the shared ANSI tracker and width helpers; no forwarding module or dependency is needed.
 
 | TypeScript branch / export | Rust item | Proof |
 |---|---|---|
@@ -16,7 +16,7 @@ Pinned source: `packages/tui/src/wrap-ansi.ts` at the [common pin](../source-loc
 
 At width 3, executing `wrapTextWithAnsi` at parent `5a2e829f9` returned four rows for red `cat hello`, including a red-only row. At `1de45929a` it returned three (`cat`, `hel`, `lo`), but red `cat\n\nhello` still returned four. The native regressions compare complete rows, including SGR, BEL/ST link boundaries, and an OSC 133 marker followed by text containing the lone UTF-16 unit `0xD800`.
 
-Comparing the raw utility corpus at widths 0–5 against both sources found two changed wrap results: the styled and linked raw strings at width 1. `crates/pi-tui/tests/support/wrap-width-one-1de45929a.json` records those exact rows from the published module. `raw_utils.rs` still checks all other results against the live common pin.
+Comparing the raw utility corpus at widths 0–5 against both sources found two changed wrap results: the styled and linked raw strings at width 1. At the previous pin, `268f0a926:crates/pi-tui/tests/support/wrap-width-one-1de45929a.json` recorded those published rows. VERIFIED at `057ff305b`: the protected live raw oracle returns both rows exactly; `raw_utils.rs` now compares all fields to the live common pin without overrides.
 
 Rust tests: `crates/pi-tui/tests/wrap_ansi.rs`, existing `crates/pi-tui/tests/utils.rs`, and the pinned differential in `crates/pi-tui/tests/differential_utils.rs`. The oracle now imports `wrap-ansi.ts`, not the removed `utils.ts` export.
 
