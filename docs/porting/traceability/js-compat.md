@@ -5,6 +5,15 @@ refactoring source of truth: it replaces the duplicated helpers that grew inside
 `pi-ai`, `pi-agent-core`, `pi-tui`, and `pi-coding-agent`. There is no
 TypeScript module behind this crate.
 
+## Shared UTF-8 TextDecoder (`src/text_decoder.rs`)
+
+`Utf8StreamDecoder::default()` and `new()` start in the same state: both strip
+one leading BOM per stream, even when split across chunks, and preserve later
+BOMs. `finish()` flushes incomplete UTF-8 and resets BOM handling for reuse.
+Commit `04439c5de` adds native regression tests `default_decoder_strips_a_split_leading_bom`
+and `finish_resets_bom_handling_for_the_next_stream`. The separate Node.js shell
+decoder is outside this change.
+
 ## Node readline byte boundary
 
 `node_readline::LineBuffer` moves the existing agent-core CR/LF/CRLF, malformed-UTF8 and line-limit algorithm unchanged into one authority. Agent-core keeps early FIFO close/abort semantics; the existing FD reader reuses the byte parser without an idle-grace/capture substitution. [Contract and proof](../../specs/node-readline.md);37 actual-FD cases and file-limit/ending/FIFO regressions GREEN. Direct byte-chunk tests GREEN2/0 (`find-readline-byte-tests.log`); workspace all-target0 errors/0 warnings (`find-readline-workspace.*`), js-compat/agent-core all-target clippy -D warnings pass (`find-readline-deps-clippy.log`).
