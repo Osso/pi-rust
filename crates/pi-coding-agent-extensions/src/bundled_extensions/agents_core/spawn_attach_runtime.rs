@@ -1022,8 +1022,7 @@ async fn load_attach_session_target(
                 local_sessions
                     .into_iter()
                     .chain(all_sessions)
-                    .map(AttachSessionInfo::from)
-                    .collect(),
+                    .map(AttachSessionInfo::from),
             ))
         })
         .await
@@ -1046,7 +1045,7 @@ enum SessionMatch<'a> {
     NotFound,
 }
 
-fn dedupe_sessions_by_path(sessions: Vec<AttachSessionInfo>) -> Vec<AttachSessionInfo> {
+fn dedupe_sessions_by_path(sessions: impl Iterator<Item = AttachSessionInfo>) -> Vec<AttachSessionInfo> {
     let mut deduped: indexmap::IndexMap<JsString, AttachSessionInfo> = indexmap::IndexMap::new();
     for session in sessions {
         deduped.insert(session.path.clone(), session);
@@ -1059,41 +1058,27 @@ fn find_matching_session<'a>(
     name: Option<&JsString>,
     session_id: Option<&JsString>,
 ) -> SessionMatch<'a> {
-    if let Some(session_id) = session_id {
-        return find_matching_session_id(sessions, session_id);
-    }
-    let matches: Vec<&AttachSessionInfo> = sessions
-        .iter()
-        .filter(|session| session.name.as_ref() == name)
-        .collect();
-    if matches.len() > 1 {
-        return SessionMatch::Ambiguous(name.cloned().unwrap_or_else(|| "name".into()));
-    }
-    match matches.first() {
-        Some(session) => SessionMatch::Found(session),
-        None => SessionMatch::NotFound,
+    let Some(id) = session_id else {
+        return unique_session_match(sessions.iter().filter(|s| s.name.as_ref() == name), name);
+    };
+    let exact = unique_session_match(sessions.iter().filter(|s| s.id == *id), Some(id));
+    match exact {
+        SessionMatch::NotFound => unique_session_match(sessions.iter().filter(|s| s.id.starts_with(id)), Some(id)),
+        _ => exact,
     }
 }
 
-fn find_matching_session_id<'a>(sessions: &'a [AttachSessionInfo], session_id: &JsString) -> SessionMatch<'a> {
-    let exact: Vec<&AttachSessionInfo> = sessions.iter().filter(|session| session.id == *session_id).collect();
-    if exact.len() > 1 {
-        return SessionMatch::Ambiguous(session_id.into());
+fn unique_session_match<'a>(
+    mut matches: impl Iterator<Item = &'a AttachSessionInfo>,
+    selector: Option<&JsString>,
+) -> SessionMatch<'a> {
+    let Some(first) = matches.next() else {
+        return SessionMatch::NotFound;
+    };
+    if matches.next().is_some() {
+        return SessionMatch::Ambiguous(selector.cloned().unwrap_or_else(|| "name".into()));
     }
-    if let Some(session) = exact.first() {
-        return SessionMatch::Found(session);
-    }
-    let prefix: Vec<&AttachSessionInfo> = sessions
-        .iter()
-        .filter(|session| session.id.starts_with(session_id))
-        .collect();
-    if prefix.len() > 1 {
-        return SessionMatch::Ambiguous(session_id.into());
-    }
-    match prefix.first() {
-        Some(session) => SessionMatch::Found(session),
-        None => SessionMatch::NotFound,
-    }
+    SessionMatch::Found(first)
 }
 
 fn session_info_to_target(session: &AttachSessionInfo) -> AttachSessionTarget {

@@ -4278,10 +4278,9 @@ async fn attach_session_agent_finds_ids_in_the_default_session_tree() {
     ))
     .await
     .expect("exact attach");
-    assert_eq!(
-        exact.details.expect("details")["agent"]["transcript"]["sessionId"],
-        json!("repin-lookup-one")
-    );
+    let exact_details = exact.details.expect("details");
+    let transcript = &exact_details["agent"]["transcript"];
+    assert_eq!(transcript["sessionId"], json!("repin-lookup-one"));
 
     let prefix = pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::attach_session_agent(&attach(
         "repin-lookup-one-e",
@@ -4301,6 +4300,21 @@ async fn attach_session_agent_finds_ids_in_the_default_session_tree() {
     assert_eq!(
         text(&ambiguous),
         "Could not attach session: repin-lookup matches multiple sessions."
+    );
+
+    std::fs::copy(
+        transcript["path"].as_str().expect("transcript path"),
+        global_dir.path().join("copy_repin-lookup-one.jsonl"),
+    )
+    .expect("copy transcript with the same exact ID");
+    let duplicate = pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::attach_session_agent(
+        &attach("repin-lookup-one"),
+    )
+    .await
+    .expect("duplicate exact ID");
+    assert_eq!(
+        text(&duplicate),
+        "Could not attach session: repin-lookup-one matches multiple sessions."
     );
 }
 
