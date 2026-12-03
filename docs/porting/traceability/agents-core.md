@@ -35,7 +35,9 @@ The 4f9e6f8a4 whole-module audit completed 2026-10-25 under the approved lighter
 
 These changes read existing metadata; they do not change the control-DB or transcript format. The existing reciprocal session metadata proof remains in `attach_session_agent_uses_frozen_session_model_metadata_both_ways`.
 
-At `0da55c1d3`, frozen ID lookup awaits directory and header reads. Rust now runs the same ID lookup on the blocking pool; path and name attachment are unchanged. `blocking_session_scans::attach_by_id_scan_allows_runtime_progress` blocks opening an unindexed transcript with a Linux file lease. It checks that another task on the same runtime can release the reader before attachment returns the expected session ID and path.
+At `0da55c1d3`, frozen ID lookup awaits directory and header reads. Rust runs the same ID lookup on the blocking pool. `blocking_session_scans::attach_by_id_scan_allows_runtime_progress` blocks opening an unindexed transcript with a Linux file lease. It checks that another task on the same runtime can release the reader before attachment returns the expected session ID and path.
+
+Name lookup runs the same local and all-session listings, in the same order, on the blocking pool. `blocking_session_scans::attach_by_name_scan_allows_runtime_progress` holds a Linux lease on a separate, unindexed transcript in the target directory. Another task on the same runtime releases the lease, and the tool attaches the requested named session, not the leased file. This change does not alter which metadata rows or files the listings include.
 
 ## Re-pin delta e731bb033 — abort during child construction (2026-11-26)
 

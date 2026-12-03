@@ -21,7 +21,7 @@ use tokio::process::Command;
 
 use crate::shared_tool_context::TestContextBuilder;
 
-// The ID scanner skips non-regular files. A Linux lease blocks File::open on a real transcript.
+// A Linux lease blocks File::open on a real transcript, including scans that skip non-regular files.
 // The subprocess watchdog releases the lease even if the runtime is stuck in that open.
 const HOLD_TRANSCRIPT: &str = r#"
 import fcntl, select, signal, sys
@@ -142,6 +142,60 @@ async fn attach_by_id_scan_allows_runtime_progress() {
         .await
         .expect("attach by ID");
     let details = result.details.expect("attachment details");
+    assert_eq!(details["agent"]["transcript"]["sessionId"], json!(id));
+    assert_eq!(details["agent"]["transcript"]["path"], json!(path));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn attach_by_name_scan_allows_runtime_progress() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = decode_node_path(temp.path().as_os_str());
+    let db = get_control_db_path(dir.clone());
+    let mut parent = SessionManager::create(&dir, Some(&dir), None).expect("create parent session");
+    parent.persist_for_recovery().expect("persist parent session");
+    parent
+        .set_metadata_control_db_path(Some(&db), Default::default())
+        .expect("index parent session");
+    let store = Arc::new(MultiAgentStore::new(Default::default()));
+    store.set_persistence_session_manager(Some(&parent));
+    let mut saved = SessionManager::create(&dir, Some(&dir), None).expect("create named target session");
+    saved.persist_for_recovery().expect("persist target session");
+    saved
+        .set_metadata_control_db_path(Some(&db), Default::default())
+        .expect("index target metadata without marking the directory indexed");
+    let name = JsString::from("Saved lookup target");
+    saved.set_session_name(Some(&name), None).expect("name target session");
+    let id = saved.get_session_id();
+    let path = saved.get_session_file().expect("target session path");
+    // A cold directory lookup must backfill this unrelated unindexed transcript.
+    let mut unindexed = SessionManager::create(&dir, Some(&dir), None).expect("create unindexed session");
+    unindexed.persist_for_recovery().expect("persist unindexed session");
+    let blocked_path = unindexed.get_session_file().expect("unindexed session path");
+    let (_runner, ctx) = TestContextBuilder::new(&dir, Arc::new(Mutex::new(parent)))
+        .control_db_path(db)
+        .build()
+        .await;
+    let handles = create_multi_agent_runtime_handles();
+    let input = AttachSessionAgentRuntimeInput {
+        create_attached_session: None,
+        ctx,
+        desktop_notifier: Arc::new(SystemDesktopNotifier),
+        dispatches: handles.dispatches,
+        handles: Some(handles.sessions),
+        ownerships: handles.ownerships,
+        params: AttachSessionAgentParams {
+            name: Some(name.clone()),
+            ..Default::default()
+        },
+        store,
+        waiting_desktop_notifications: Arc::default(),
+    };
+
+    let result = run_with_blocked_transcript(blocked_path, attach_session_agent(&input))
+        .await
+        .expect("attach by name");
+    let details = result.details.expect("attachment details");
+    assert_eq!(details["agent"]["displayName"], json!(name));
     assert_eq!(details["agent"]["transcript"]["sessionId"], json!(id));
     assert_eq!(details["agent"]["transcript"]["path"], json!(path));
 }
