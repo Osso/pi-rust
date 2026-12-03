@@ -1,5 +1,9 @@
 # rpc-mode traceability
 
+## Warm `get_state` message count
+
+**VERIFIED (2026-12-03):** Release `1137c46a0` (master `cfc768046`) reads the length of the agent's message vector under the same lock instead of cloning it. `repin5_rpc_name_reminder_persists_once_per_unnamed_prompt` returned `messageCount` 4, 8 and 11 in both Rust and the pinned TypeScript process. On `agent-server`, isolated release binaries read a synthetic transcript of 256 messages with 16 KiB of text each, ending with a completed assistant reply. Both returned 256 on all 36 calls. Excluding five warmups, median RPC round-trip time was 0.257 ms at `57b57dc2b` and 0.035 ms at `1137c46a0`. This measures `get_state`, not Desktop attach time.
+
 ## Queued input image presence (w105)
 
 At `0da55c1d3`, `rpc-mode.ts:450–459` forwards `command.images` as-is for `steer` and `follow_up`. The Rust dispatch now passes `images.as_deref()` without defaulting absent images to an empty slice. `rpc_input_images_preserve_absent_empty_and_populated_extension_input` sends all three values to the frozen and native RPC processes for `prompt`, `steer`, and `follow_up`; it compares the registered hook's output and the RPC responses. The wire format is unchanged.
