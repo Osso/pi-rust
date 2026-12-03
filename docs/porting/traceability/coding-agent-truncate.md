@@ -19,12 +19,12 @@ Rust: `pi_coding_agent::core::tools::truncate`. Content/result text uses JsStrin
 
 | Capability | Implementation | Current-pin proof / remaining gap |
 |---|---|---|
-| Head/tail no-truncation and whole-line selection | Retain original UTF-16; Node byte counts determine limits | VERIFIED: `differential_coding_agent_truncate` compares 1,729 current-pin cases for nonnegative integer limits; focused tests prove full final-LF content and metadata |
+| Head/tail no-truncation and whole-line selection | Retain original UTF-16, count Node UTF-8 bytes without encoding each line, and join selected slices once | `differential_coding_agent_truncate` compares 1,731 cases, including U+00A0 (blank) and U+0085 (not blank) after an oversized line. Focused tests check final-LF metadata and lone surrogates. |
 | Partial final-line suffix | Frozen Buffer encoding/UTF-8-boundary decode | VERIFIED: integer-byte suffix cases pass. Fractional Buffer offsets can throw in the pinned source; this is the approved typed-domain gap above |
 | `truncateLine` and `sliceHead` | UTF-16 prefix via shared surrogate-safe slice helper, then marker | VERIFIED: Rust focused test matches the 499-ASCII-plus-emoji boundary; `lossless_session` no longer expects half a pair; grep differential passes |
-| Counts and metadata | Same source line counting and limit precedence | VERIFIED: full metadata matches in the 1,729-case current-pin differential; final-LF test confirms returned byte counts include the LF |
+| Counts and metadata | Same source line counting and limit precedence | Full metadata is compared in the current-pin differential; final-LF test confirms returned byte counts include the LF |
 | Constants and `formatSize` | Existing shared exports | See [constants](coding-agent-truncation-constants.md) and [format size](coding-agent-format-size.md) |
 
 ## Historical common-pin proof
 
-`truncation-red.jsonl` records an earlier focused-target compilation blocker. The old 1,741-case corpus included numeric values now outside the approved typed parity domain; the current 1,729-case differential uses nonnegative integer limits. Harness truncation remains a separate surface and is not claimed by this row.
+`truncation-red.jsonl` records an earlier focused-target compilation blocker. The old 1,741-case corpus included numeric values now outside the approved typed parity domain; the replacement corpus uses nonnegative integer limits. Harness truncation remains a separate surface and is not claimed by this row.
