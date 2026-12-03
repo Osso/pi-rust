@@ -54,6 +54,10 @@ fn transcript_errors(env: &TestEnv) -> Vec<serde_json::Value> {
 }
 
 async fn cooling_session() -> TestEnv {
+    cooling_session_with_elapsed_ms(0).await
+}
+
+async fn cooling_session_with_elapsed_ms(elapsed_ms: i64) -> TestEnv {
     let env = test_env_with_provider(false, Vec::new(), None, cooldown_provider).await;
     env.session
         .bind_extensions(ExtensionBindings {
@@ -62,12 +66,12 @@ async fn cooling_session() -> TestEnv {
         })
         .await
         .expect("bind coordination listener");
-    let now = pi_js_compat::date::js_now_millis() as i64;
-    let reset = pi_coding_agent::utils::iso_time::format_iso_millis(now + RETRY_AFTER_MS);
+    let failure_time = pi_js_compat::date::js_now_millis() as i64 - elapsed_ms;
+    let reset = pi_coding_agent::utils::iso_time::format_iso_millis(failure_time + RETRY_AFTER_MS);
     let error = format!(
         "Server requested 2792s retry delay (max: 60s). 429 rate_limit_error: All credentials for model {COOLING_MODEL} are cooling down via provider claude; reset at {reset} (reset after 2792s)."
     );
-    let mut failure = AssistantMessage::empty(env.faux.api.clone(), "claude", COOLING_MODEL, now as f64);
+    let mut failure = AssistantMessage::empty(env.faux.api.clone(), "claude", COOLING_MODEL, failure_time as f64);
     failure.stop_reason = StopReason::Error;
     failure.error_message = Some(error.clone().into());
     failure.retry_after_ms = Some(RETRY_AFTER_MS as f64);
@@ -104,6 +108,67 @@ async fn switch_model(env: &TestEnv) {
         .set_model(env.faux.get_model(Some(RECOVERY_MODEL)).expect("recovery model"))
         .await
         .expect("explicitly select another model");
+}
+
+fn assert_successful_response(env: &TestEnv, response: &str) {
+    let entry = transcript(env)
+        .into_iter()
+        .rev()
+        .find(|entry| entry["type"] == "message" && entry["message"]["role"] == "assistant")
+        .expect("persisted assistant response");
+    let message = &entry["message"];
+    assert_eq!(message["model"], COOLING_MODEL);
+    assert_eq!(message["stopReason"], "stop");
+    assert_eq!(message["content"][0]["text"], response);
+}
+
+#[tokio::test(start_paused = true)]
+async fn aggregate_cooldown_delivers_pending_mailbox_after_absolute_reset_on_same_model() {
+    // The original relative delay remains positive, but its absolute reset has passed.
+    let env = cooling_session_with_elapsed_ms(RETRY_AFTER_MS * 2).await;
+    let id = enqueue_stored_message(&env, "Update after reset", "after-reset", None);
+    let row = read_runtime_mailbox_message(&env.control_db, id).unwrap().unwrap();
+    assert_eq!(row.status, RuntimeMailboxMessageStatus::Pending);
+    let expected = format_runtime_mailbox_prompt(&row, session_id(&env)).unwrap();
+    let response = "Recovered after reset";
+    env.faux
+        .set_responses(vec![faux_assistant_message(response, Default::default()).into()]);
+
+    drain(&env).await;
+    drain(&env).await;
+
+    assert_eq!(env.session.model().id, COOLING_MODEL);
+    assert_eq!(provider_calls(&env), 2, "one recovery prompt, no duplicate delivery");
+    assert_eq!(transcript_errors(&env).len(), 1);
+    assert_eq!(user_texts(&env.session), vec!["Initial request".into(), expected]);
+    assert_successful_response(&env, response);
+    assert_receipts_accepted(&env, &[row.store_ref]);
+    assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
+    env.session.dispose();
+}
+
+#[tokio::test(start_paused = true)]
+async fn aggregate_cooldown_allows_explicit_user_prompt_on_same_model() {
+    let env = cooling_session().await;
+    let response = "Explicit request succeeded";
+    env.faux
+        .set_responses(vec![faux_assistant_message(response, Default::default()).into()]);
+
+    let prompt = "Retry my request now";
+    env.session
+        .prompt(prompt, PromptOptions::default())
+        .await
+        .expect("explicit prompt settles during cooldown");
+
+    assert_eq!(env.session.model().id, COOLING_MODEL);
+    assert_eq!(provider_calls(&env), 2, "explicit prompt must reach the cooling model");
+    assert_eq!(transcript_errors(&env).len(), 1);
+    assert_eq!(
+        user_texts(&env.session),
+        vec!["Initial request".into(), JsString::from(prompt)]
+    );
+    assert_successful_response(&env, response);
+    env.session.dispose();
 }
 
 #[tokio::test(start_paused = true)]
