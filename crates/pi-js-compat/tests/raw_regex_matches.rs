@@ -1,8 +1,46 @@
 use crate::shared_oracle_1 as oracle;
 
 use pi_js_compat::js_json::{JsString, parse_lossless};
-use pi_js_compat::js_regex::JsRegex;
+use pi_js_compat::js_regex::{JsCaptures, JsRegex};
 use serde_json::json;
+
+#[test]
+fn owned_capture_iteration_and_callbacks_preserve_raw_match_order() {
+    let units = [0xd83d, 0xde00, 0xd800];
+    for (pattern, flags, ranges) in [
+        ("(.)", "", vec![0..1, 1..2, 2..3]),
+        ("(.)", "u", vec![0..2, 2..3]),
+        ("(.)", "v", vec![0..2, 2..3]),
+        ("()", "", vec![0..0, 1..1, 2..2, 3..3]),
+        ("()", "u", vec![0..0, 2..2, 3..3]),
+        ("()", "v", vec![0..0, 2..2, 3..3]),
+    ] {
+        let expected: Vec<_> = ranges
+            .iter()
+            .map(|range| (range.clone(), JsString::from_utf16(units[range.clone()].to_vec())))
+            .collect();
+        let mut callbacks = Vec::new();
+        let captures: std::vec::IntoIter<JsCaptures> = {
+            let regex = JsRegex::with_flags(pattern, flags).unwrap();
+            let text = JsString::from_utf16(units.to_vec());
+            regex.replace_all_with(&text, |capture| {
+                callbacks.push(capture.clone());
+                JsString::default()
+            });
+            regex.captures_iter(&text)
+        };
+        for actual in [captures, callbacks.into_iter()] {
+            let groups: Vec<_> = actual
+                .map(|capture| {
+                    let group = capture.get(1).unwrap();
+                    assert_eq!(capture.get(0).unwrap().range(), group.range());
+                    (group.range(), group.text())
+                })
+                .collect();
+            assert_eq!(groups, expected, "pattern={pattern} flags={flags}");
+        }
+    }
+}
 
 #[test]
 fn native_capture_ranges_groups_and_replacements_match_node_regexp() {

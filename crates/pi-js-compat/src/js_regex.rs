@@ -126,20 +126,19 @@ impl JsRegex {
     }
 
     pub fn captures_iter(&self, text: impl Into<JsString>) -> std::vec::IntoIter<JsCaptures> {
-        let input = Arc::new(text.into());
-        let matches: Vec<_> = if self.unicode {
-            self.regex.find_from_utf16(input.units(), 0).collect()
-        } else {
-            self.regex.find_from_ucs2(input.units(), 0).collect()
+        self.collect_captures(&Arc::new(text.into())).into_iter()
+    }
+
+    fn collect_captures(&self, input: &Arc<JsString>) -> Vec<JsCaptures> {
+        let capture = |matched| JsCaptures {
+            input: input.clone(),
+            matched,
         };
-        matches
-            .into_iter()
-            .map(|matched| JsCaptures {
-                input: input.clone(),
-                matched,
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
+        if self.unicode {
+            self.regex.find_from_utf16(input.units(), 0).map(capture).collect()
+        } else {
+            self.regex.find_from_ucs2(input.units(), 0).map(capture).collect()
+        }
     }
 
     pub fn find_iter(&self, text: impl Into<JsString>) -> impl Iterator<Item = JsMatch> {
@@ -156,10 +155,10 @@ impl JsRegex {
         text: impl Into<JsString>,
         mut replace: impl FnMut(&JsCaptures) -> JsString,
     ) -> JsString {
-        let text = text.into();
+        let text = Arc::new(text.into());
         let mut result = JsString::default();
         let mut previous_end = 0;
-        for captures in self.captures_iter(&text) {
+        for captures in self.collect_captures(&text) {
             let range = &captures.matched.range;
             result.push_str(text.slice(previous_end, range.start));
             result.push_str(replace(&captures));
