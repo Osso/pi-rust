@@ -438,6 +438,29 @@ fn caps_and_formats_console_output() {
 }
 
 #[test]
+fn console_history_keeps_the_last_lines_and_counts_empty_entries() {
+    let older = CanonicalPyrunConsoleEntry::Text("discarded".into());
+    let empty = CanonicalPyrunConsoleEntry::Text("".into());
+    for ending in ["", "\n"] {
+        let retained = format!("{}last{ending}", "\n".repeat(298));
+        let message = format!("first\n{retained}");
+        let entries = [
+            older.clone(),
+            CanonicalPyrunConsoleEntry::Text(message.clone().into()),
+            empty.clone(),
+        ];
+        assert_eq!(
+            cap_console_history(&entries),
+            [CanonicalPyrunConsoleEntry::Text(retained.into()), empty.clone()]
+        );
+        assert_eq!(
+            append_capped_console_text(&"discarded\n".into(), &message.clone().into()),
+            message
+        );
+    }
+}
+
+#[test]
 fn formats_result_values_like_the_tool_output() {
     let mut result = CanonicalPyrunEvalResult {
         result_type: "completed".into(),

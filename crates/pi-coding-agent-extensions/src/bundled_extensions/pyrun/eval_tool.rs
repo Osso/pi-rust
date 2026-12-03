@@ -8,7 +8,7 @@ use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::{
     js_json as json,
-    js_json::{self, JsObject as Map, JsString, JsValue as Value, encode_node_utf8},
+    js_json::{self, JsObject as Map, JsString, JsValue as Value, encode_node_utf8, node_utf8_len},
 };
 
 use crate::core::extensions::types::{BoxFuture, ExtensionContext, HandlerError};
@@ -68,26 +68,15 @@ pub fn cap_console_text(text: &JsString, byte_limit: usize) -> JsString {
     while start < bytes.len() && (bytes[start] & 0xc0) == 0x80 {
         start += 1;
     }
-    String::from_utf8_lossy(&bytes[start..]).into_owned().into()
+    encoded[start..].into()
 }
 
 /// `appendCappedConsoleText`.
 pub fn append_capped_console_text(existing_text: &JsString, new_text: &JsString) -> JsString {
     let text = cap_console_text(existing_text, STREAMED_CONSOLE_BYTE_LIMIT)
         + cap_console_text(new_text, STREAMED_CONSOLE_BYTE_LIMIT);
-    let has_trailing_newline = text.ends_with("\n");
-    let mut lines: Vec<JsString> = text.split('\n').collect();
-    if has_trailing_newline {
-        lines.pop();
-    }
-    let start = lines.len().saturating_sub(STREAMED_CONSOLE_LINE_LIMIT);
-    let capped_text = JsString::join(lines[start..].iter(), "\n");
     cap_console_text(
-        &if has_trailing_newline {
-            capped_text + "\n"
-        } else {
-            capped_text
-        },
+        &cap_console_lines(text, STREAMED_CONSOLE_LINE_LIMIT),
         STREAMED_CONSOLE_BYTE_LIMIT,
     )
 }
@@ -146,26 +135,22 @@ pub fn format_console_entry(entry: &CanonicalPyrunConsoleEntry) -> JsString {
     }
 }
 
-fn count_console_lines(text: &JsString) -> usize {
-    let content = text.strip_suffix("\n").unwrap_or_else(|| text.clone());
-    content.split('\n').count()
+fn console_line_breaks(text: &JsString) -> impl DoubleEndedIterator<Item = usize> + '_ {
+    let units = text.units();
+    let lf = u16::from(b'\n');
+    // A final LF terminates the last line; it does not start another one.
+    let content = units.strip_suffix(&[lf]).unwrap_or(units);
+    content
+        .iter()
+        .enumerate()
+        .filter_map(move |(index, &unit)| (unit == lf).then_some(index))
 }
 
-fn cap_console_lines(text: &JsString, line_limit: usize) -> JsString {
-    let has_trailing_newline = text.ends_with("\n");
-    let mut lines: Vec<JsString> = text.split('\n').collect();
-    if has_trailing_newline {
-        lines.pop();
-    }
-    if lines.len() <= line_limit {
-        return text.to_owned();
-    }
-    let start = lines.len() - line_limit;
-    let capped_text = JsString::join(lines[start..].iter(), "\n");
-    if has_trailing_newline {
-        capped_text + "\n"
-    } else {
-        capped_text
+fn cap_console_lines(text: JsString, line_limit: usize) -> JsString {
+    let start = console_line_breaks(&text).rev().nth(line_limit - 1);
+    match start {
+        Some(newline) => text.slice(newline + 1, text.len()),
+        None => text,
     }
 }
 
@@ -179,12 +164,12 @@ pub fn cap_console_history(entries: &[CanonicalPyrunConsoleEntry]) -> Vec<Canoni
             break;
         }
         let entry_text = match entry {
-            CanonicalPyrunConsoleEntry::Text(text) => text.clone(),
-            CanonicalPyrunConsoleEntry::Leveled { message, .. } => message.clone(),
+            CanonicalPyrunConsoleEntry::Text(text) => text,
+            CanonicalPyrunConsoleEntry::Leveled { message, .. } => message,
         };
-        let text = cap_console_lines(&cap_console_text(&entry_text, remaining_bytes), remaining_lines);
-        remaining_bytes = remaining_bytes.saturating_sub(encode_node_utf8(&text).len());
-        remaining_lines = remaining_lines.saturating_sub(count_console_lines(&text));
+        let text = cap_console_lines(cap_console_text(entry_text, remaining_bytes), remaining_lines);
+        remaining_bytes = remaining_bytes.saturating_sub(node_utf8_len(text.units()));
+        remaining_lines -= 1 + console_line_breaks(&text).count();
         bounded.push(match entry {
             CanonicalPyrunConsoleEntry::Text(_) => CanonicalPyrunConsoleEntry::Text(text),
             CanonicalPyrunConsoleEntry::Leveled { level, .. } => CanonicalPyrunConsoleEntry::Leveled {
