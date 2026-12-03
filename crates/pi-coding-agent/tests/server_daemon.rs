@@ -1618,30 +1618,72 @@ async fn daemon_selects_only_global_exact_worker_executables_on_resume_and_resto
 async fn daemon_mapped_worker_executables_do_not_retry_with_shell_or_default_launcher() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();
-    fixture.seed_ended_session("broken");
-    fixture.seed_ended_session("text");
+    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("support/mapped-launch-bun.json")).unwrap();
+    let cwd = fixture.path("work");
+    let mut owned = Vec::new();
+    for case in &cases {
+        let id = case["sessionId"].as_str().unwrap();
+        fixture.seed_ended_session(id);
+        owned.push(json!({"sessionId":id,"cwd":cwd}));
+    }
     let missing = fixture.path("missing executable");
     let text = fixture.path("not-a-native-executable");
     std::fs::write(&text, "echo unexpected-shell > shell-marker\n").unwrap();
     std::fs::set_permissions(&text, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let settings = json!({"server":{"workerExecutables":{"broken":missing,"text":text,"unknown":missing}}});
+    let denied = fixture.path("no execute permission");
+    std::fs::copy(&text, &denied).unwrap();
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let settings =
+        json!({"server":{"workerExecutables":{"missing":missing,"format":text,"denied":denied,"unknown":missing}}});
     std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
     let (mut server, mut client) = fixture.start().await;
     let start = |id| json!({"id":"start","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id});
     let unknown = daemon_request(&mut client, start("unknown")).await;
     assert_eq!(unknown["error"]["code"], "not_found", "{unknown}");
-    let error = daemon_request(&mut client, start("broken")).await;
-    assert_eq!(error["success"], false, "{error}");
-    assert!(
-        error["error"]["message"].as_str().unwrap().contains("ENOENT"),
-        "{error}"
-    );
-    let bad_format = daemon_request(&mut client, start("text")).await;
-    assert_eq!(bad_format["success"], false, "{bad_format}");
+    for case in &cases {
+        let mut request = start(case["sessionId"].as_str().unwrap());
+        request["id"] = case["start"]["id"].clone();
+        assert_eq!(daemon_request(&mut client, request).await, case["start"]);
+    }
+    drop(client);
+    fixture.stop(&mut server).await;
+
+    assert_mapped_restore_warnings(&fixture, &owned, &cases).await;
     assert!(
         !fixture.path("work/shell-marker").exists(),
         "non-native file ran as shell code"
     );
+}
+
+async fn assert_mapped_restore_warnings(
+    fixture: &RealDaemonFixture,
+    owned: &[serde_json::Value],
+    cases: &[serde_json::Value],
+) {
+    let records = fixture.path("agent/server-sessions.json");
+    std::fs::write(&records, serde_json::to_vec(owned).unwrap()).unwrap();
+    let (mut server, client) = fixture.start().await;
+    let expected = cases
+        .iter()
+        .map(|case| case["restore"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
+            let warnings: Vec<_> = log
+                .lines()
+                .filter(|line| line.starts_with("pi server: not reopening session "))
+                .collect();
+            if warnings.len() >= expected.len() {
+                assert_eq!(warnings, expected);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("restore reports each rejected worker");
+    assert_eq!(std::fs::read_to_string(records).unwrap(), "[]\n");
     drop(client);
     fixture.stop(&mut server).await;
 }
