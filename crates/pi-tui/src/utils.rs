@@ -4,7 +4,7 @@
 //! Unicode 17.0 tables of `unicode-segmentation`; character-property and emoji
 //! tables are generated in `unicode_tables.rs` from the same Unicode version.
 
-use crate::text_units::{clear, graphemes, scalar_values};
+use crate::text_units::{clear, grapheme_ranges, graphemes, scalar_values};
 use pi_js_compat::js_json::JsString;
 
 use crate::unicode_tables::{east_asian_width, is_cjk_break, is_leading_non_printing, is_rgi_emoji, is_zero_width};
@@ -113,13 +113,12 @@ fn is_printable_ascii(value: &JsString) -> bool {
     value.units().iter().all(|unit| (0x20..=0x7e).contains(unit))
 }
 
-fn is_zero_width_segment(value: &JsString) -> bool {
-    !value.is_empty()
-        && char::decode_utf16(value.units().iter().copied()).all(|value| value.map_or(true, is_zero_width))
+fn is_zero_width_segment(units: &[u16]) -> bool {
+    !units.is_empty() && char::decode_utf16(units.iter().copied()).all(|value| value.map_or(true, is_zero_width))
 }
 
-fn could_be_emoji(segment: &JsString) -> bool {
-    let Some(first) = scalar_values(segment).next() else {
+fn could_be_emoji(segment: &[u16]) -> bool {
+    let Some(first) = char::decode_utf16(segment.iter().copied()).find_map(Result::ok) else {
         return false;
     };
     let code_point = first as u32;
@@ -127,13 +126,13 @@ fn could_be_emoji(segment: &JsString) -> bool {
         || (0x2300..=0x23ff).contains(&code_point)
         || (0x2600..=0x27bf).contains(&code_point)
         || (0x2b50..=0x2b55).contains(&code_point)
-        || segment.contains("\u{fe0f}")
-        || segment.encode_utf16().count() > 2
+        || segment.len() > 2
+        || segment.contains(&0xfe0f)
 }
 
 /// Terminal width of one grapheme cluster.
-fn grapheme_width(segment: &JsString) -> usize {
-    if segment == "\t" {
+fn grapheme_width(segment: &[u16]) -> usize {
+    if segment == [u16::from(b'\t')] {
         return 3;
     }
 
@@ -141,11 +140,12 @@ fn grapheme_width(segment: &JsString) -> usize {
         return 0;
     }
 
-    if could_be_emoji(segment) && segment.to_utf8().is_ok_and(|scalar| is_rgi_emoji(&scalar)) {
+    if could_be_emoji(segment) && String::from_utf16(segment).is_ok_and(|scalar| is_rgi_emoji(&scalar)) {
         return 2;
     }
 
-    let Some(first) = scalar_values(segment).find(|character| !is_leading_non_printing(*character)) else {
+    let mut scalars = char::decode_utf16(segment.iter().copied()).filter_map(Result::ok);
+    let Some(first) = scalars.find(|character| !is_leading_non_printing(*character)) else {
         return 0;
     };
 
@@ -156,7 +156,7 @@ fn grapheme_width(segment: &JsString) -> usize {
 
     let mut width = east_asian_width(first);
     // TS slices one UTF-16 unit from the original segment, not its stripped base.
-    for value in scalar_values(&segment.slice(1, segment.len())) {
+    for value in char::decode_utf16(segment[1..].iter().copied()).filter_map(Result::ok) {
         let next = value as u32;
         if (0xff00..=0xffef).contains(&next) {
             width += east_asian_width(value);
@@ -166,6 +166,10 @@ fn grapheme_width(segment: &JsString) -> usize {
     }
 
     width
+}
+
+fn grapheme_widths(units: &[u16]) -> impl Iterator<Item = usize> {
+    grapheme_ranges(units).map(|(start, end)| grapheme_width(&units[start..end]))
 }
 
 /// Calculate the visible width of a string in terminal columns.
@@ -185,7 +189,7 @@ pub fn visible_width(value: impl Into<JsString>) -> usize {
     };
     let clean = strip_terminal_sequences(expanded);
 
-    graphemes(&clean).map(|segment| grapheme_width(&segment)).sum()
+    grapheme_widths(clean.units()).sum()
 }
 
 /// Remove ANSI, OSC, and APC control sequences while preserving visible text.
@@ -228,8 +232,7 @@ pub fn get_grapheme_cell_range(line: impl Into<JsString>, column: usize) -> Opti
             text_end += next_char_len(line, text_end);
         }
 
-        for segment in graphemes(&line.slice(index, text_end)) {
-            let width = grapheme_width(&segment);
+        for width in grapheme_widths(&line.units()[index..text_end]) {
             if width > 0 && column >= current_col && column < current_col + width {
                 return Some(GraphemeCellRange {
                     start: current_col,
@@ -265,8 +268,7 @@ pub fn get_osc8_link_at_column(line: impl Into<JsString>, column: usize) -> Opti
             text_end += next_char_len(line, text_end);
         }
 
-        for segment in graphemes(&line.slice(index, text_end)) {
-            let width = grapheme_width(&segment);
+        for width in grapheme_widths(&line.units()[index..text_end]) {
             if column >= current_col && column < current_col + width {
                 return active_url;
             }
@@ -888,7 +890,7 @@ fn truncate_fragment_to_width(text: &JsString, max_width: usize) -> (JsString, u
         let mut result = JsString::default();
         let mut width = 0;
         for segment in graphemes(text) {
-            let segment_width = grapheme_width(&segment);
+            let segment_width = grapheme_width(segment.units());
             if width + segment_width > max_width {
                 break;
             }
@@ -931,7 +933,7 @@ fn truncate_fragment_to_width(text: &JsString, max_width: usize) -> (JsString, u
         }
 
         for segment in graphemes(&text.slice(index, end)) {
-            let segment_width = grapheme_width(&segment);
+            let segment_width = grapheme_width(segment.units());
             if width + segment_width > max_width {
                 return (result, width);
             }
@@ -1065,7 +1067,7 @@ fn truncate_complex_text(
     let exhausted_input = if !text.contains("\x1b") && !text.contains("\t") {
         graphemes(text)
             .into_iter()
-            .all(|segment| state.accept(&segment, grapheme_width(&segment)))
+            .all(|segment| state.accept(&segment, grapheme_width(segment.units())))
     } else {
         state.accept_ansi_text(text)
     };
@@ -1146,7 +1148,7 @@ impl TruncationState {
                 end += next_char_len(text, end);
             }
             for segment in graphemes(&text.slice(index, end)) {
-                if !self.accept(&segment, grapheme_width(&segment)) {
+                if !self.accept(&segment, grapheme_width(segment.units())) {
                     return false;
                 }
             }
@@ -1201,7 +1203,7 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
         }
 
         for segment in graphemes(&line.slice(index, text_end)) {
-            let width = grapheme_width(&segment);
+            let width = grapheme_width(segment.units());
             let in_range = current_col >= start_col && current_col < end_col;
             let fits = !strict || current_col + width <= end_col;
             if in_range && fits {
@@ -1273,7 +1275,7 @@ pub fn extract_segments(
         }
 
         for segment in graphemes(&line.slice(index, text_end)) {
-            let width = grapheme_width(&segment);
+            let width = grapheme_width(segment.units());
             if current_col < before_end && current_col + width <= before_end {
                 before.push_str(&pending_ansi_before);
                 clear(&mut pending_ansi_before);
