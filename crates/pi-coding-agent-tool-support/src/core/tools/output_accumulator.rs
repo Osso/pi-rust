@@ -5,6 +5,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::number::{js_math_max, js_slice_index};
+use pi_js_compat::string::is_js_whitespace_unit;
 use std::fs::File;
 use std::io::{self, Write};
 
@@ -262,8 +263,9 @@ impl OutputAccumulator {
             self.tail_starts_at_line_boundary = start.fract() == 0.0 && buffer[start as usize - 1] == b'\n';
         }
         let offset = js_slice_index(start, buffer.len());
-        self.tail_text = String::from_utf8_lossy(&buffer[offset..]).into_owned().into();
-        self.tail_bytes = encode_node_utf8(&self.tail_text).len();
+        let decoded = String::from_utf8_lossy(&buffer[offset..]);
+        self.tail_bytes = decoded.len();
+        self.tail_text = decoded.as_ref().into();
     }
 
     fn snapshot_text(&self) -> JsString {
@@ -276,7 +278,7 @@ impl OutputAccumulator {
             .find('\n')
             .map(|first_newline| self.tail_text.slice(first_newline + 1, self.tail_text.len()))
             .unwrap_or_default();
-        if clipped.trim().is_empty() {
+        if clipped.units().iter().copied().all(is_js_whitespace_unit) {
             self.tail_text.clone()
         } else {
             clipped
