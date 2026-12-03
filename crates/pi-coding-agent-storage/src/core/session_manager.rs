@@ -1856,7 +1856,7 @@ fn scan_most_recent_session(
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     entries.sort_by_key(|entry| entry.file_name());
-    let mut files: Vec<(JsString, f64)> = Vec::new();
+    let mut newest: Option<(JsString, f64)> = None;
     for entry in entries {
         let file_name = entry.file_name().to_string_lossy().into_owned();
         if !file_name.ends_with(".jsonl") {
@@ -1867,24 +1867,19 @@ fn scan_most_recent_session(
             continue;
         };
         if let Some(resolved_cwd) = resolved_cwd {
-            let metadata_cwd = if let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) {
-                match read_session_metadata(control_db_path.clone(), path.clone()) {
-                    Ok(metadata) => metadata.map(|metadata| metadata.cwd),
-                    Err(_) => return None,
-                }
-            } else {
-                None
-            };
+            let metadata_cwd = read_indexed_session_cwd(control_db_path, &path).ok()?;
             if !session_cwd_matches(metadata_cwd.as_ref().or_else(|| header.cwd()), resolved_cwd) {
                 continue;
             }
         }
         // statSync follows symlinks; DirEntry::metadata does not.
         let mtime = system_time_date(fs::metadata(entry.path()).ok()?.modified().ok()?);
-        files.push((path, mtime));
+        // Keep the first filename when Node rounds two mtimes to the same millisecond.
+        if newest.as_ref().is_none_or(|(_, best)| mtime.total_cmp(best).is_gt()) {
+            newest = Some((path, mtime));
+        }
     }
-    files.sort_by(|left, right| right.1.total_cmp(&left.1));
-    files.into_iter().next().map(|(path, _)| path)
+    newest.map(|(path, _)| path)
 }
 
 fn read_indexed_session_cwd(
