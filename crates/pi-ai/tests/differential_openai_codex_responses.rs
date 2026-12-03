@@ -3210,23 +3210,13 @@ async fn websocket_busy_entry_survives_idle_ttl_then_expires_at_maximum_age() {
     let session = pi_js_compat::js_json::JsString::from("diff-ws-age");
     let script: ServerScript =
         Arc::new(|connection, frame| completed_event(&format!("age_{connection}_{frame}"), Some("Hello"), None));
-    let source_gate = Arc::new(tokio::sync::Notify::new());
-    let source_server = start_ws_server_with_gate(
-        script.clone(),
-        Some(FrameGate {
-            connection: 0,
-            frame: 1,
-            release: source_gate.clone(),
-        }),
-    )
-    .await;
+    // The oracle advances its clock synchronously when it sends the second frame.
+    let source_server = start_ws_server(script.clone()).await;
     let source_url = source_server.url.clone();
     let source_call = tokio::task::spawn_blocking(move || {
         let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
         oracle.request(&json!({"id":"ws-age","operation":"ws_age","wsUrl":source_url}))
     });
-    wait_for_websocket_frames(&source_server, 2).await;
-    source_gate.notify_one();
     let expected = source_call.await.unwrap();
     assert_eq!(expected["ok"], true, "{expected}");
     wait_for_account_closes(&source_server).await;
