@@ -8,6 +8,7 @@ use crate::utils::paths::{PathError, node_dirname, node_is_absolute, node_join, 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::node_error::NativeNodeError;
+use pi_js_compat::number::js_slice_index;
 use std::io;
 use std::sync::Arc;
 
@@ -304,7 +305,7 @@ fn format_custom_find_output(
         return Ok(text_result("No files found matching pattern".to_owned(), None));
     }
     let result_limit_reached = results.len() as f64 > effective_limit;
-    let visible_count = find_result_prefix_len(effective_limit, results.len());
+    let visible_count = js_slice_index(effective_limit, results.len());
     let relativized = results
         .iter()
         .take(visible_count)
@@ -348,7 +349,7 @@ fn format_fd_output(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ToolError::new(error.message().clone()))?;
     let result_limit_reached = relativized.len() as f64 > effective_limit;
-    let visible_count = find_result_prefix_len(effective_limit, relativized.len());
+    let visible_count = js_slice_index(effective_limit, relativized.len());
     relativized.truncate(visible_count);
     Ok(format_find_results(
         relativized,
@@ -361,16 +362,6 @@ fn format_fd_output(
 fn normalize_find_limit(limit: Option<f64>) -> f64 {
     let limit = limit.unwrap_or(DEFAULT_LIMIT as f64).floor();
     pi_js_compat::number::js_math_max(1.0, limit)
-}
-
-fn find_result_prefix_len(effective_limit: f64, result_count: usize) -> usize {
-    if effective_limit.is_nan() {
-        return 0;
-    }
-    if effective_limit >= result_count as f64 {
-        return result_count;
-    }
-    effective_limit as usize
 }
 
 fn strip_leading_dot_segments(pattern: &JsString) -> JsString {
