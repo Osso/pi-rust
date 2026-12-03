@@ -20,6 +20,8 @@ fn search_slicing_and_replacement_operate_on_utf16_units() {
 fn trim_suffix_and_inclusive_lines_never_replace_unmatched_units() {
     let raw = JsString::from_utf16(vec![0xd800]);
     let value = JsString::from("\u{feff} ") + &raw + "\u{2029}";
+    assert_eq!(value.trim(), raw);
+    assert!(JsString::from("\u{feff} \u{2029}").trim().is_empty());
     assert_eq!(value.trim_start(), raw.clone() + "\u{2029}");
     assert_eq!(value.trim_end(), JsString::from("\u{feff} ") + &raw);
     assert_eq!(value.strip_suffix("\u{2029}"), Some(JsString::from("\u{feff} ") + &raw));

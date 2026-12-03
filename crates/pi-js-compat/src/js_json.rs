@@ -153,17 +153,6 @@ impl JsString {
     }
 
     pub fn trim(&self) -> Self {
-        self.clone().trim_js_whitespace()
-    }
-
-    /// `String.prototype.padEnd(width)`: pads with spaces to `width` UTF-16 units.
-    pub fn pad_end(&self, width: usize) -> Self {
-        let mut padded = self.clone();
-        padded.0.resize(width.max(self.len()), u16::from(b' '));
-        padded
-    }
-
-    fn trim_js_whitespace(self) -> Self {
         let start = self
             .0
             .iter()
@@ -176,6 +165,13 @@ impl JsString {
             (Some(start), Some(end)) => Self(self.0[start..=end].to_vec()),
             _ => Self::default(),
         }
+    }
+
+    /// `String.prototype.padEnd(width)`: pads with spaces to `width` UTF-16 units.
+    pub fn pad_end(&self, width: usize) -> Self {
+        let mut padded = self.clone();
+        padded.0.resize(width.max(self.len()), u16::from(b' '));
+        padded
     }
 
     pub fn join(texts: impl IntoIterator<Item = impl Into<Self>>, separator: &str) -> Self {

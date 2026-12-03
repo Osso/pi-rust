@@ -557,15 +557,14 @@ impl Editor {
     }
 
     pub fn add_to_history(&mut self, text: impl Into<JsString>) {
-        let text = &text.into();
-        let trimmed = text.trim();
+        let trimmed = text.into().trim();
         if trimmed.is_empty() {
             return;
         }
         if self.history.first().is_some_and(|first| *first == trimmed) {
             return;
         }
-        self.history.insert(0, trimmed.clone());
+        self.history.insert(0, trimmed);
         if self.history.len() > 100 {
             self.history.pop();
         }
@@ -578,7 +577,7 @@ impl Editor {
     pub fn set_history(&mut self, history: Vec<JsString>) {
         self.history = history
             .into_iter()
-            .map(|entry| entry.trim().clone())
+            .map(|entry| entry.trim())
             .filter(|entry| !entry.is_empty())
             .take(100)
             .collect();
