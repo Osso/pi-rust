@@ -414,7 +414,7 @@ async fn differential_codex_fast_handlers() {
     for (native, mut frozen) in actual.iter().zip(expected) {
         assert_eq!(frozen["commandDescription"], delta["frozen"]["commandDescription"]);
         assert_eq!(native["commandDescription"], delta["native"]["commandDescription"]);
-        if frozen["name"] == Value::from("toggle") {
+        if frozen["name"] == delta["frozen"]["name"] {
             assert_eq!(frozen, delta["frozen"]);
             assert_eq!(native, &delta["native"]);
         } else {
