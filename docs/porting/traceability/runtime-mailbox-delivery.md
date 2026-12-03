@@ -32,13 +32,14 @@ The selected-agent TUI path and RPC `steer_agent` mark persisted steering with l
 
 ## Approved automatic idle wake cooldown requirement (2026-12-03)
 
-[Spec](../../specs/lossless-runtime-mailbox.md#automatic-idle-wake-during-anthropic-proxy-cooldown). The prior Anthropic proxy aggregate credential-cooldown fix covers retries within one request only, not subsequent automatically started turns. Implementation and proof are pending.
+[Spec](../../specs/lossless-runtime-mailbox.md#automatic-idle-wake-during-anthropic-proxy-cooldown). The prior Anthropic proxy aggregate credential-cooldown fix covers retries within one request only, not subsequent automatically started turns. The session reads the last reply from its selected provider, API and model and uses the persisted absolute reset time. It does not restart the relative countdown on a signal, poll or worker restart.
 
 | Required behavior | Proof |
 |---|---|
-| Agent-originated runtime mailbox idle wake during the active, above-cap aggregate model-wide Anthropic proxy 429 cooldown for the same model/provider | Pending: repeated messages start no new turn or provider request; rows remain pending, without claims or acknowledgements. |
-| Agent-originated shared-channel idle wake under the same conditions | Pending: repeated messages start no new turn or provider request; no message loss, acknowledgement or cursor advancement. |
-| Cooldown expires | Pending: both paths resume normal delivery without loss or duplicate acceptance. |
-| Scope and exclusions | Pending: no alternative model, additional retry sleep, or change to user-initiated prompts. No generic cooldown policy. |
+| Agent-originated runtime mailbox idle wake during the active, above-cap aggregate model-wide Anthropic proxy 429 cooldown for the same model/provider | `aggregate_cooldown_defers_incoming_agent_messages_until_model_switch`: three deliveries caused three additional calls before the fix, none after. Rows remained pending, then were accepted once after the switch. |
+| Agent-originated shared-channel idle wake under the same conditions | `aggregate_cooldown_defers_shared_channel_posts_until_model_switch`: two posts caused two additional calls before the fix, none after. The cursor did not advance until delivery. |
+| Cooldown expires | The mailbox expiry fixture uses a past absolute deadline and positive `retryAfterMs` on the same model. Both paths also have a model-switch recovery fixture. |
+| Service traffic | A handled Pyrun control envelope is dispatched and accepted once with no model call; an unhandled one stays pending. The regular agent message in each fixture stays pending. Supervisor service mail uses the same dispatch boundary; ordinary Supervisor interrupts are deferred. |
+| Scope and exclusions | An explicit user prompt still runs on the same model during cooldown. No generic cooldown policy, automatic fallback or new retry timer. |
 
 Gap: adversarial typed inputs, exceptional OS/fsync faults and runtime races follow current parity exclusions; no new fault-carrier or scheduling emulation.

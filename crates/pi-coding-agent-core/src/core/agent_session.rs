@@ -1415,6 +1415,21 @@ struct DrainCoordinationOptions {
 enum MailboxDeliveryMode {
     Steer,
     Prompt,
+    Cooldown,
+}
+
+impl MailboxDeliveryMode {
+    fn can_claim(self, message: &RuntimeMailboxMessage) -> bool {
+        if self != Self::Cooldown || message.from_user == Some(true) {
+            return true;
+        }
+        // Service envelopes still need their normal extension handler and ownership checks.
+        let supervisor_mail = message.store_ref.session_path == crate::supervisor::mail::STORE_PATH
+            && !crate::supervisor::interrupt::is_supervisor_interrupt(message);
+        let pyrun_request = message.kind == crate::core::session_control_db::RuntimeMailboxMessageKind::System
+            && message.store_ref.message_id.starts_with("pyrun-request:");
+        supervisor_mail || pyrun_request
+    }
 }
 
 fn is_runtime_mailbox_message_due(
@@ -2972,14 +2987,13 @@ impl AgentSession {
                 .await;
         }
         let guard = self.inner.turn_start_lock.lock().await;
-        self.deliver_ready_runtime_mailbox_messages(
-            &control_db_path,
-            options,
-            MailboxDeliveryMode::Prompt,
-            Some(guard),
-            drain_guard,
-        )
-        .await
+        let mode = if self.model_cooldown_blocks_wake() {
+            MailboxDeliveryMode::Cooldown
+        } else {
+            MailboxDeliveryMode::Prompt
+        };
+        self.deliver_ready_runtime_mailbox_messages(&control_db_path, options, mode, Some(guard), drain_guard)
+            .await
     }
 
     fn own_multi_agent_lifecycle(&self) -> Option<AgentLifecycle> {
@@ -2995,7 +3009,7 @@ impl AgentSession {
         guard: Option<tokio::sync::MutexGuard<'_, ()>>,
         drain_guard: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, AgentSessionError> {
-        if mode == MailboxDeliveryMode::Prompt {
+        if mode != MailboxDeliveryMode::Steer {
             let model = self.inner.agent.model();
             if !self.inner.model_registry.has_configured_auth(&model)? {
                 return Ok(false);
@@ -3013,13 +3027,11 @@ impl AgentSession {
         {
             return Ok(false);
         }
-        let defer_automatic = mode == MailboxDeliveryMode::Prompt && self.model_cooldown_blocks_wake();
         let mut messages = crate::core::session_control_db::take_runtime_mailbox_messages_for_delivery(
             control_db_path,
             &recipient,
             |message| {
-                let allow_wake = !defer_automatic || message.from_user == Some(true);
-                Ok(allow_wake && is_runtime_mailbox_message_due(message, options, self.is_streaming()))
+                Ok(mode.can_claim(message) && is_runtime_mailbox_message_due(message, options, self.is_streaming()))
             },
             i64::MAX as usize,
         )?;
@@ -3049,7 +3061,11 @@ impl AgentSession {
         guard: Option<tokio::sync::MutexGuard<'_, ()>>,
         drain_guard: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, AgentSessionError> {
-        let prompt_messages = self.accept_intercepted_mailbox_messages(messages).await?;
+        let mut prompt_messages = self.accept_intercepted_mailbox_messages(messages).await?;
+        if mode == MailboxDeliveryMode::Cooldown {
+            // An unhandled service envelope stays pending; it cannot start a model turn.
+            prompt_messages.retain(|message| message.from_user == Some(true));
+        }
         if prompt_messages.is_empty() {
             return Ok(false);
         }
