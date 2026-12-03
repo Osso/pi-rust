@@ -38,7 +38,13 @@ fn coding_agent_read_tool_matches_the_pinned_typescript_source() {
 
     let long_line = temp.path().join("long-line.txt");
     std::fs::write(&long_line, "x".repeat(11_000)).unwrap();
+    let blanks = temp.path().join("blanks.txt");
+    std::fs::write(&blanks, "é\r\n\n🙂\n\n").unwrap();
     let cases = vec![
+        json!({"path":blanks.to_str().unwrap()}),
+        json!({"path":blanks.to_str().unwrap(),"offset":2,"limit":1}),
+        json!({"path":blanks.to_str().unwrap(),"offset":3,"limit":2}),
+        json!({"path":blanks.to_str().unwrap(),"offset":4,"limit":0}),
         json!({"path": fit.to_str().expect("utf-8 test path")}),
         json!({"path": numbered.to_str().expect("utf-8 test path"), "offset": 51}),
         json!({"path": numbered.to_str().expect("utf-8 test path"), "limit": 10}),

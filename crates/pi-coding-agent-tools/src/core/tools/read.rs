@@ -619,32 +619,43 @@ async fn read_full_file(
 }
 
 struct ReadLineState<'a> {
-    all_lines: Vec<&'a str>,
+    text: &'a str,
+    line_starts: Vec<usize>,
     line_count: usize,
     range_has_more_lines: bool,
     first_line_cut: bool,
 }
 
 fn split_read_lines(text: &str, range_limited: bool, buffer_size: usize, file_stat: Option<f64>) -> ReadLineState<'_> {
-    let mut all_lines = text.split('\n').collect::<Vec<_>>();
+    let mut line_starts: Vec<_> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(offset, _)| offset + 1))
+        .collect();
     let range_has_more_lines = file_stat != Some(buffer_size as f64);
-    let first_line_cut = range_limited && all_lines.len() == 1;
-    let last_line_empty = all_lines.last() == Some(&"");
-    let discard_last_line = range_has_more_lines || last_line_empty;
-    if range_limited && all_lines.len() > 1 && discard_last_line {
-        let _ = all_lines.pop();
+    let first_line_cut = range_limited && line_starts.len() == 1;
+    let ends_with_newline = text.ends_with('\n');
+    let mut text = text;
+    if range_limited && line_starts.len() > 1 && (range_has_more_lines || ends_with_newline) {
+        let discarded_start = line_starts.pop().expect("found a final line after LF");
+        text = &text[..discarded_start - 1];
     }
-    let ends_with_newline = !range_limited && all_lines.len() > 1 && last_line_empty;
-    let line_count = if ends_with_newline {
-        all_lines.len() - 1
-    } else {
-        all_lines.len()
-    };
+    let line_count = line_starts.len() - usize::from(!range_limited && ends_with_newline);
     ReadLineState {
-        all_lines,
+        text,
+        line_starts,
         line_count,
         range_has_more_lines,
         first_line_cut,
+    }
+}
+
+impl<'a> ReadLineState<'a> {
+    /// Equivalent to joining the selected lines with LF, including empty lines.
+    fn selected_text(&self, start: usize, end: usize) -> &'a str {
+        if start == end {
+            return "";
+        }
+        let end_byte = self.line_starts.get(end).map_or(self.text.len(), |next| next - 1);
+        &self.text[self.line_starts[start]..end_byte]
     }
 }
 
@@ -684,21 +695,17 @@ async fn read_text(
         buffer.file_stat,
     );
     let (start_line, start_line_display) = read_start_line(input, lines.line_count)?;
-    let selection = select_lines(&lines.all_lines, start_line, input.limit, lines.line_count);
-    let truncation_input = selection.build_truncation_input();
-    let truncation = truncate_head(&truncation_input, TruncationOptions::default());
+    let selection = select_lines(&lines, start_line, input.limit);
+    let truncation = truncate_head(selection.build_truncation_input(), TruncationOptions::default());
     let render_input = ReadRenderInput {
         input_path: &input.path,
         absolute_path,
         start_line_display,
         limit: input.limit,
-        line_count: lines.line_count,
-        all_lines: &lines.all_lines,
+        lines: &lines,
         selection: &selection,
         truncation: &truncation,
         range_limited: buffer.range_limited,
-        range_has_more_lines: lines.range_has_more_lines,
-        first_line_cut: lines.first_line_cut,
         file_stat: buffer.file_stat,
     };
     let (output_text, details) = render_read_output(&render_input)?;
@@ -737,17 +744,17 @@ fn can_use_stream_read(file_stat: Option<f64>, has_range_read: bool, offset: Opt
     super::read_stream::can_stream_range(offset, limit)
 }
 
-struct ReadSelection {
-    content: String,
+struct ReadSelection<'a> {
+    content: &'a str,
     end_line: f64,
     ends_on_blank_line: bool,
 }
 
-impl ReadSelection {
-    fn build_truncation_input(&self) -> String {
-        let mut content = self.content.clone();
+impl ReadSelection<'_> {
+    fn build_truncation_input(&self) -> JsString {
+        let mut content = JsString::from(self.content);
         if self.ends_on_blank_line {
-            content.push('\n');
+            content.push_unit(u16::from(b'\n'));
         }
         content
     }
@@ -781,17 +788,20 @@ fn is_shell_word_unit(unit: u16) -> bool {
         || SHELL_WORD_PUNCTUATION.contains(&unit)
 }
 
-fn select_lines(all_lines: &[&str], start_line: f64, limit: Option<f64>, line_count: usize) -> ReadSelection {
-    let start_index = slice_index(start_line, all_lines.len());
-    let end_line = limit.map_or(all_lines.len() as f64, |limit| {
-        pi_js_compat::number::js_math_min(start_line + limit, all_lines.len() as f64)
+fn select_lines<'a>(lines: &ReadLineState<'a>, start_line: f64, limit: Option<f64>) -> ReadSelection<'a> {
+    let len = lines.line_starts.len();
+    let start_index = slice_index(start_line, len);
+    let end_line = limit.map_or(len as f64, |limit| {
+        pi_js_compat::number::js_math_min(start_line + limit, len as f64)
     });
-    let end_index = slice_index(end_line, all_lines.len()).max(start_index);
-    let selected_lines = &all_lines[start_index..end_index];
+    let end_index = slice_index(end_line, len).max(start_index);
+    let ends_on_blank_line = end_line <= lines.line_count as f64
+        && start_index < end_index
+        && lines.selected_text(end_index - 1, end_index).is_empty();
     ReadSelection {
-        content: selected_lines.join("\n"),
+        content: lines.selected_text(start_index, end_index),
         end_line,
-        ends_on_blank_line: end_line <= line_count as f64 && selected_lines.last().is_some_and(|line| line.is_empty()),
+        ends_on_blank_line,
     }
 }
 
@@ -800,13 +810,10 @@ struct ReadRenderInput<'a> {
     absolute_path: &'a JsString,
     start_line_display: f64,
     limit: Option<f64>,
-    line_count: usize,
-    all_lines: &'a [&'a str],
-    selection: &'a ReadSelection,
+    lines: &'a ReadLineState<'a>,
+    selection: &'a ReadSelection<'a>,
     truncation: &'a TruncationResult,
     range_limited: bool,
-    range_has_more_lines: bool,
-    first_line_cut: bool,
     file_stat: Option<f64>,
 }
 
@@ -826,26 +833,26 @@ fn read_render_labels(input: &ReadRenderInput<'_>) -> ReadRenderLabels {
         total_lines: if input.range_limited {
             "file".to_owned()
         } else {
-            input.line_count.to_string()
+            input.lines.line_count.to_string()
         },
     }
 }
 
 fn render_read_output(input: &ReadRenderInput<'_>) -> Result<(JsString, Option<Value>), ToolError> {
     let labels = read_render_labels(input);
-    if input.truncation.first_line_exceeds_limit || input.first_line_cut {
+    if input.truncation.first_line_exceeds_limit || input.lines.first_line_cut {
         return render_oversized_first_line(input, &labels);
     }
-    if input.range_limited && input.range_has_more_lines && !input.truncation.truncated {
+    if input.range_limited && input.lines.range_has_more_lines && !input.truncation.truncated {
         return Ok(render_range_continuation(input, &labels));
     }
     if input.truncation.truncated {
         return Ok(render_truncated_read(input, &labels));
     }
-    if input.limit.is_some() && input.selection.end_line < input.line_count as f64 {
+    if input.limit.is_some() && input.selection.end_line < input.lines.line_count as f64 {
         return Ok(render_limited_read(input));
     }
-    Ok((JsString::from(input.selection.content.as_str()), None))
+    Ok((JsString::from(input.selection.content), None))
 }
 
 fn render_oversized_first_line(
@@ -853,19 +860,16 @@ fn render_oversized_first_line(
     labels: &ReadRenderLabels,
 ) -> Result<(JsString, Option<Value>), ToolError> {
     let index = input.start_line_display - 1.0;
-    let first_line = if index.fract() == 0.0 {
-        input.all_lines.get(index as usize).copied()
-    } else {
-        None
-    };
-    if first_line.is_none() && !input.first_line_cut {
+    let first_line = (index.fract() == 0.0 && index < input.lines.line_starts.len() as f64)
+        .then(|| input.lines.selected_text(index as usize, index as usize + 1));
+    if first_line.is_none() && !input.lines.first_line_cut {
         return Err(ToolError::new(js_format!(
             "Line {} is missing from {}",
             pi_js_compat::number::js_number_to_string(index),
             input.input_path
         )));
     }
-    let first_line_size = if input.first_line_cut {
+    let first_line_size = if input.lines.first_line_cut {
         format!("more than {}", format_size(DEFAULT_MAX_BYTES as f64))
     } else {
         format_size(first_line.map_or(0, str::len) as f64)
@@ -885,8 +889,7 @@ fn render_oversized_first_line(
 }
 
 fn render_range_continuation(input: &ReadRenderInput<'_>, labels: &ReadRenderLabels) -> (JsString, Option<Value>) {
-    let content = JsString::from(input.selection.content.as_str());
-    let output = content.clone()
+    let output = JsString::from(input.selection.content)
         + js_format!(
             "\n\n[Showing lines {}-{} of file ({} limit). Use offset={} to continue.]",
             labels.start,
@@ -894,7 +897,7 @@ fn render_range_continuation(input: &ReadRenderInput<'_>, labels: &ReadRenderLab
             format_size(DEFAULT_MAX_BYTES as f64),
             labels.next,
         );
-    let details = truncation_details(input.truncation, true, input.file_stat, Some(&input.selection.content));
+    let details = truncation_details(input.truncation, true, input.file_stat, Some(input.selection.content));
     (output, Some(details))
 }
 
@@ -928,9 +931,9 @@ fn truncation_notice(truncation: &TruncationResult, labels: &ReadRenderLabels) -
 }
 
 fn render_limited_read(input: &ReadRenderInput<'_>) -> (JsString, Option<Value>) {
-    let remaining = pi_js_compat::number::js_number_to_string(input.line_count as f64 - input.selection.end_line);
+    let remaining = pi_js_compat::number::js_number_to_string(input.lines.line_count as f64 - input.selection.end_line);
     let next = pi_js_compat::number::js_number_to_string(input.selection.end_line + 1.0);
-    let output = JsString::from(input.selection.content.as_str())
+    let output = JsString::from(input.selection.content)
         + format!("\n\n[{remaining} more lines in file. Use offset={next} to continue.]");
     (output, None)
 }
@@ -1242,12 +1245,12 @@ fn format_read_result_lines(
     };
     let lines = trim_trailing_empty_lines(rendered_lines);
     let max_lines = if options.expanded { lines.len() } else { 10 };
-    let display_lines = lines.iter().take(max_lines).collect::<Vec<_>>();
+    let display_lines = lines.iter().take(max_lines);
     let remaining = lines.len().saturating_sub(max_lines);
     let text = js_format!(
         "\n{}",
         JsString::join(
-            display_lines.iter().map(|line| match lang {
+            display_lines.map(|line| match lang {
                 Some(_) => replace_tabs(line),
                 None => theme.fg(ThemeColor::ToolOutput, replace_tabs(line)),
             }),
