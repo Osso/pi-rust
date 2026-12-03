@@ -132,6 +132,9 @@ fn could_be_emoji(segment: &[u16]) -> bool {
 
 /// Terminal width of one grapheme cluster.
 fn grapheme_width(segment: &[u16]) -> usize {
+    if matches!(segment, [0x20..=0x7e]) {
+        return 1;
+    }
     if segment == [u16::from(b'\t')] {
         return 3;
     }
@@ -795,14 +798,14 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
 
 fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker, prefix: JsString) -> Vec<JsString> {
     let mut lines: Vec<JsString> = Vec::new();
-    let mut current_line = prefix;
+    let mut current_line = prefix.units().to_vec();
     let mut current_width = 0;
 
     let mut index = 0;
     while index < word.len() {
         if let Some(ansi) = ansi_code_at(word, index) {
             tracker.process(&ansi.code);
-            current_line.push_str(ansi.code);
+            current_line.extend_from_slice(ansi.code.units());
             index += ansi.length;
             continue;
         }
@@ -817,18 +820,19 @@ fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker, 
                 continue;
             }
             if (current_width + columns) as i128 > width {
-                current_line.push_str(tracker.get_line_end_reset());
-                lines.push(std::mem::replace(&mut current_line, tracker.get_active_codes()));
+                current_line.extend_from_slice(tracker.get_line_end_reset().units());
+                lines.push(JsString::from_utf16(std::mem::take(&mut current_line)));
+                current_line.extend_from_slice(tracker.get_active_codes().units());
                 current_width = 0;
             }
-            current_line.push_str(word.slice(index + start, index + stop));
+            current_line.extend_from_slice(&units[start..stop]);
             current_width += columns;
         }
         index = end;
     }
 
     if !current_line.is_empty() {
-        lines.push(current_line);
+        lines.push(JsString::from_utf16(current_line));
     }
     if lines.is_empty() {
         vec![JsString::default()]
