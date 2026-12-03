@@ -257,7 +257,13 @@ async fn execute_grep(
     if matches.match_count == 0.0 {
         return Ok(text_result("No matches found".to_owned(), None));
     }
-    let (output_lines, lines_truncated) = format_match_entries(operations.as_ref(), &search, &matches.entries).await;
+    let (output_lines, lines_truncated) = format_match_entries(
+        operations.as_ref(),
+        &search.search_path,
+        search.is_directory,
+        &matches.entries,
+    )
+    .await;
     let raw_output = JsString::join(output_lines, "\n");
     let truncation = truncate_head(
         &raw_output,
@@ -276,15 +282,28 @@ async fn execute_grep(
 
 async fn format_match_entries(
     operations: &dyn GrepOperations,
-    search: &GrepSearch,
+    search_path: &JsString,
+    is_directory: bool,
     entries: &[MatchEntry],
 ) -> (Vec<JsString>, bool) {
     let mut lines = Vec::new();
     let mut lines_truncated = false;
     let mut file_cache = HashMap::new();
     for entry in entries {
-        let relative = format_path(&search.search_path, search.is_directory, &entry.file_path);
-        let (line, truncated) = format_grep_line(operations, &mut file_cache, &relative, entry).await;
+        let relative = format_path(search_path, is_directory, &entry.file_path);
+        let text = match &entry.line_text {
+            Some(text) => Some(text),
+            None => {
+                let lines = match file_cache.entry(&entry.file_path) {
+                    std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(read_grep_file_lines(operations, &entry.file_path).await)
+                    }
+                };
+                indexed_line(lines, entry.line_number)
+            }
+        };
+        let (line, truncated) = format_grep_line(&relative, entry, text);
         lines_truncated |= truncated;
         lines.push(line);
     }
@@ -667,42 +686,18 @@ fn throw_rg_pipe_error(error: io::Error) -> ! {
     ))
 }
 
-async fn read_cached_file_lines(
-    operations: &dyn GrepOperations,
-    file_path: &JsString,
-    cache: &mut HashMap<JsString, Arc<Vec<JsString>>>,
-) -> Arc<Vec<JsString>> {
-    if let Some(lines) = cache.get(file_path) {
-        return lines.clone();
-    }
-    let lines = match operations.read_file(file_path).await {
-        Ok(content) => {
-            let mut lines = content.replace("\r\n", "\n").split('\n').collect::<Vec<_>>();
-            if lines.len() > 1 && lines.last().is_some_and(JsString::is_empty) {
-                lines.pop();
-            }
-            lines
-        }
-        Err(_) => Vec::new(),
+async fn read_grep_file_lines(operations: &dyn GrepOperations, file_path: &JsString) -> Vec<JsString> {
+    let Ok(content) = operations.read_file(file_path).await else {
+        return Vec::new();
     };
-    let lines = Arc::new(lines);
-    cache.insert(file_path.clone(), lines.clone());
+    let mut lines = content.replace("\r\n", "\n").split('\n').collect::<Vec<_>>();
+    if lines.len() > 1 && lines.last().is_some_and(JsString::is_empty) {
+        lines.pop();
+    }
     lines
 }
 
-async fn format_grep_line(
-    operations: &dyn GrepOperations,
-    file_cache: &mut HashMap<JsString, Arc<Vec<JsString>>>,
-    relative_path: &JsString,
-    entry: &MatchEntry,
-) -> (JsString, bool) {
-    let line_text = match entry.line_text.as_ref() {
-        Some(text) => Some(text.clone()),
-        None => {
-            let file_lines = read_cached_file_lines(operations, &entry.file_path, file_cache).await;
-            indexed_line(&file_lines, entry.line_number)
-        }
-    };
+fn format_grep_line(relative_path: &JsString, entry: &MatchEntry, line_text: Option<&JsString>) -> (JsString, bool) {
     let Some(line_text) = line_text else {
         return (
             js_format!(
@@ -729,12 +724,12 @@ async fn format_grep_line(
     (output, truncated.was_truncated)
 }
 
-fn indexed_line(file_lines: &[JsString], line_number: f64) -> Option<JsString> {
+fn indexed_line(file_lines: &[JsString], line_number: f64) -> Option<&JsString> {
     let index = line_number - 1.0;
     if !index.is_finite() || index < 0.0 || index.fract() != 0.0 || index > usize::MAX as f64 {
         return None;
     }
-    file_lines.get(index as usize).cloned()
+    file_lines.get(index as usize)
 }
 
 fn format_search_error_notice(errors: &[JsString]) -> JsString {
@@ -915,7 +910,6 @@ mod lossless_context_tests {
             paths: Mutex::new(Vec::new()),
             content,
         };
-        let relative = format_path(&root, true, &full_path);
         let entries = [
             MatchEntry {
                 file_path: full_path.clone(),
@@ -936,13 +930,8 @@ mod lossless_context_tests {
                 line_text: None,
             },
         ];
-        let mut cache = HashMap::new();
-        let mut output = Vec::new();
-        for entry in &entries {
-            let (line, was_truncated) = format_grep_line(&operations, &mut cache, &relative, entry).await;
-            assert!(!was_truncated);
-            output.push(line);
-        }
+        let (output, was_truncated) = format_match_entries(&operations, &root, true, &entries).await;
+        assert!(!was_truncated);
         assert_eq!(*operations.paths.lock().unwrap(), vec![full_path]);
         assert_eq!(
             output,
