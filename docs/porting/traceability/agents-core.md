@@ -37,7 +37,7 @@ These changes read existing metadata; they do not change the control-DB or trans
 
 At `0da55c1d3`, frozen ID lookup awaits directory and header reads. Rust runs the same ID lookup on the blocking pool. `blocking_session_scans::attach_by_id_scan_allows_runtime_progress` blocks opening an unindexed transcript with a Linux file lease. It checks that another task on the same runtime can release the reader before attachment returns the expected session ID and path.
 
-**Expected; unverified:** Attach-by-name lookup must also keep blocking discovery and transcript reads off the async runtime worker, so other runtime tasks can progress while lookup waits. Indexed metadata rows remain authoritative for name selection. First backfill of a custom directory must still enumerate it and discover unindexed transcripts, without rereading transcripts already represented by indexed rows. Existing exact-root backfill marker semantics remain unchanged. No test result is claimed for this work.
+Name lookup runs the same local and all-session listings, in the same order, on the blocking pool. `blocking_session_scans::attach_by_name_scan_allows_runtime_progress` holds a Linux lease on a separate, unindexed transcript in the target directory. Another task on the same runtime releases the lease, and the tool attaches the requested named session, not the leased file. This change does not alter which metadata rows or files the listings include.
 
 ## Re-pin delta e731bb033 — abort during child construction (2026-11-26)
 
