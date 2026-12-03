@@ -113,14 +113,17 @@ fn capability_dependent_output_matches_the_source() {
     });
     let result = AgentToolResult {
         content: vec![
+            TextOrImageContent::Image(ImageContent::new(String::new(), "image/png")),
             TextOrImageContent::Text(TextContent::new("before")),
             TextOrImageContent::Image(ImageContent::new(String::new(), "image/unknown")),
+            TextOrImageContent::Text(TextContent::new("after")),
         ],
         details: None,
         is_error: None,
         terminate: None,
     };
-    assert_eq!(get_text_output(Some(&result), true), "before\n[Image: [image/unknown]]");
+    let fallback = "before\nafter\n[Image: [image/png]]\n[Image: [image/unknown]]";
+    assert_eq!(get_text_output(Some(&result), true), fallback);
     let styled = "\u{1b}[34mfile.txt\u{1b}[0m";
     assert_eq!(
         link_path(
@@ -137,11 +140,8 @@ fn capability_dependent_output_matches_the_source() {
         true_color: true,
         hyperlinks: true,
     });
-    assert_eq!(get_text_output(Some(&result), true), "before");
-    assert_eq!(
-        get_text_output(Some(&result), false),
-        "before\n[Image: [image/unknown]]"
-    );
+    assert_eq!(get_text_output(Some(&result), true), "before\nafter");
+    assert_eq!(get_text_output(Some(&result), false), fallback);
     assert_eq!(
         link_path(
             &JsString::from(styled),

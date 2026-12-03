@@ -179,40 +179,23 @@ pub fn get_text_output(result: Option<&AgentToolResult>, show_images: bool) -> J
     let Some(result) = result else {
         return JsString::default();
     };
-    let content = &result.content;
-    let text_blocks = content
-        .iter()
-        .filter_map(|block| match block {
-            TextOrImageContent::Text(text) => Some(text),
-            TextOrImageContent::Image(_) => None,
-        })
-        .collect::<Vec<_>>();
-    let image_blocks = content
-        .iter()
-        .filter_map(|block| match block {
-            TextOrImageContent::Image(image) => Some(image),
-            TextOrImageContent::Text(_) => None,
-        })
-        .collect::<Vec<_>>();
-
-    let mut output = JsString::join(text_blocks.iter().map(|text| normalize_display_text(&text.text)), "\n");
-
-    let capabilities = get_capabilities();
-    if !image_blocks.is_empty() && (capabilities.images.is_none() || !show_images) {
-        let image_indicators = JsString::join(
-            image_blocks.iter().map(|image| {
-                let dimensions = get_image_dimensions(&image.data, &image.mime_type);
-                image_fallback(&image.mime_type, dimensions, None)
-            }),
-            "\n",
-        );
-        output = if output.is_empty() {
-            image_indicators
-        } else {
-            js_format!("{}\n{}", output, image_indicators)
-        };
+    let texts = result.content.iter().filter_map(|block| match block {
+        TextOrImageContent::Text(text) => Some(normalize_display_text(&text.text)),
+        TextOrImageContent::Image(_) => None,
+    });
+    let mut output = JsString::join(texts, "\n");
+    if get_capabilities().images.is_some() && show_images {
+        return output;
     }
-
+    for block in &result.content {
+        if let TextOrImageContent::Image(image) = block {
+            if !output.is_empty() {
+                output.push_str("\n");
+            }
+            let dimensions = get_image_dimensions(&image.data, &image.mime_type);
+            output.push_str(image_fallback(&image.mime_type, dimensions, None));
+        }
+    }
     output
 }
 
