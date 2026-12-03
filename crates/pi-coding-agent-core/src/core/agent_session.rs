@@ -3013,10 +3013,14 @@ impl AgentSession {
         {
             return Ok(false);
         }
+        let defer_automatic = mode == MailboxDeliveryMode::Prompt && self.model_cooldown_blocks_wake();
         let mut messages = crate::core::session_control_db::take_runtime_mailbox_messages_for_delivery(
             control_db_path,
             &recipient,
-            |message| Ok(is_runtime_mailbox_message_due(message, options, self.is_streaming())),
+            |message| {
+                let allow_wake = !defer_automatic || message.from_user == Some(true);
+                Ok(allow_wake && is_runtime_mailbox_message_due(message, options, self.is_streaming()))
+            },
             i64::MAX as usize,
         )?;
         if options.include_next_model_call {
@@ -3686,6 +3690,9 @@ impl AgentSession {
                 &recipient,
                 last_message_id,
             )?;
+            return Ok(false);
+        }
+        if options.trigger_if_idle && !self.is_streaming() && self.model_cooldown_blocks_wake() {
             return Ok(false);
         }
         let prompt =
@@ -6017,6 +6024,13 @@ impl AgentSession {
     // =========================================================================
     // Retry
     // =========================================================================
+
+    fn model_cooldown_blocks_wake(&self) -> bool {
+        self.inner.agent.latest_model_reply_matches(|reply| {
+            pi_ai::utils::retry_after::model_credential_cooldown_until(reply)
+                .is_some_and(|deadline| deadline > now_millis() as f64)
+        })
+    }
 
     fn is_retryable_error(&self, message: &AssistantMessage) -> bool {
         let context_window = self.inner.agent.model().context_window;

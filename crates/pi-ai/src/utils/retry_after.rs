@@ -73,6 +73,25 @@ pub fn get_retry_after_ms_from_text(text: Option<&JsString>) -> Option<f64> {
     delay.is_finite().then_some(delay.max(0.0).round())
 }
 
+/// Absolute deadline emitted by the Anthropic provider for an above-cap, model-wide credential cooldown.
+/// Read the persisted deadline, not a fresh relative delay on each session wake or restart.
+pub fn model_credential_cooldown_until(message: &crate::types::AssistantMessage) -> Option<f64> {
+    if message.api != "anthropic-messages"
+        || message.stop_reason != crate::types::StopReason::Error
+        || !message.retry_after_ms.is_some_and(|delay| delay > 0.0)
+    {
+        return None;
+    }
+    let text = message.error_message.as_ref()?.to_utf8().ok()?;
+    let text = text.strip_prefix("Server requested ")?;
+    let (_, detail) = text.split_once("s). 429 rate_limit_error: All credentials for model ")?;
+    let (_, detail) = detail.split_once(" are cooling down via provider ")?;
+    let (_, detail) = detail.split_once("; reset at ")?;
+    let (reset, _) = detail.split_once(" (reset after ")?;
+    let deadline = date_parse(reset);
+    deadline.is_finite().then_some(deadline)
+}
+
 fn capture_number(captures: &pi_js_compat::js_regex::JsCaptures, index: usize) -> Option<f64> {
     let text = captures.get(index)?.text().to_utf8().ok()?;
     Some(parse_number(&text))

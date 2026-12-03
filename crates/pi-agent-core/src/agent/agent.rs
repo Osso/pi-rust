@@ -688,6 +688,19 @@ impl Agent {
         }
     }
 
+    /// Tests the latest reply from the selected model without copying transcript content.
+    pub fn latest_model_reply_matches(&self, predicate: impl FnOnce(&AssistantMessage) -> bool) -> bool {
+        let state = self.state_lock();
+        let model = &state.model;
+        state
+            .messages
+            .iter()
+            .rev()
+            .filter_map(AgentMessage::as_assistant)
+            .find(|reply| reply.model == model.id && reply.provider == model.provider && reply.api == model.api)
+            .is_some_and(predicate)
+    }
+
     /// Captures one stored message and its reference under the same state lock.
     pub fn find_last_message_with_identity(
         &self,
