@@ -408,6 +408,14 @@ fn wrap_cases() -> Vec<WrapCase> {
             width: 2,
         },
         WrapCase { text: "", width: 10 },
+        WrapCase {
+            text: "\x1b[4mA\x1b[31m界\x1b[32m中\x1b[0m B\x1b[33m🙂CD\x1b[0m",
+            width: 3,
+        },
+        WrapCase {
+            text: "word\tword",
+            width: 4,
+        },
     ]
 }
 

@@ -594,18 +594,33 @@ fn is_whitespace_token(token: &JsString) -> bool {
 enum TokenKind {
     Space,
     Word,
+    Cjk,
+}
+
+impl TokenKind {
+    fn from_grapheme(units: &[u16]) -> Self {
+        if units == [u16::from(b' ')] {
+            Self::Space
+        } else if char::decode_utf16(units.iter().copied())
+            .filter_map(Result::ok)
+            .any(is_cjk_break)
+        {
+            Self::Cjk
+        } else {
+            Self::Word
+        }
+    }
 }
 
 fn split_into_tokens_with_ansi(text: &JsString) -> Vec<JsString> {
-    let mut tokens: Vec<JsString> = Vec::new();
-    let mut current = JsString::default();
-    let mut pending_ansi = JsString::default();
-    let mut current_kind: Option<TokenKind> = None;
+    let mut tokens = Vec::new();
+    let mut token_start = 0;
+    let mut previous_end = 0;
+    let mut previous_kind = None;
     let mut index = 0;
 
     while index < text.len() {
         if let Some(ansi) = ansi_code_at(text, index) {
-            pending_ansi.push_str(&ansi.code);
             index += ansi.length;
             continue;
         }
@@ -614,49 +629,21 @@ fn split_into_tokens_with_ansi(text: &JsString) -> Vec<JsString> {
         while end < text.len() && ansi_code_at(text, end).is_none() {
             end += next_char_len(text, end);
         }
-
-        for segment in graphemes(&text.slice(index, end)) {
-            let segment_is_space = segment == " ";
-            if !segment_is_space && scalar_values(&segment).any(is_cjk_break) {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-                current_kind = None;
-                let mut token = std::mem::take(&mut pending_ansi);
-                token.push_str(&segment);
-                tokens.push(token);
-                continue;
+        let units = &text.units()[index..end];
+        for (start, stop) in grapheme_ranges(units) {
+            let kind = TokenKind::from_grapheme(&units[start..stop]);
+            if previous_kind.is_some_and(|previous| previous != kind || kind == TokenKind::Cjk) {
+                // Intervening ANSI codes belong to the following token.
+                tokens.push(text.slice(token_start, previous_end));
+                token_start = previous_end;
             }
-
-            let segment_kind = if segment_is_space {
-                TokenKind::Space
-            } else {
-                TokenKind::Word
-            };
-            if !current.is_empty() && current_kind != Some(segment_kind) {
-                tokens.push(std::mem::take(&mut current));
-            }
-            if !pending_ansi.is_empty() {
-                current.push_str(&pending_ansi);
-                clear(&mut pending_ansi);
-            }
-            current_kind = Some(segment_kind);
-            current.push_str(&segment);
+            previous_kind = Some(kind);
+            previous_end = index + stop;
         }
         index = end;
     }
-
-    if !pending_ansi.is_empty() {
-        if !current.is_empty() {
-            current.push_str(&pending_ansi);
-        } else if let Some(last) = tokens.last_mut() {
-            last.push_str(&pending_ansi);
-        } else {
-            current = pending_ansi;
-        }
-    }
-    if !current.is_empty() {
-        tokens.push(current);
+    if token_start < text.len() {
+        tokens.push(text.slice(token_start, text.len()));
     }
     tokens
 }
