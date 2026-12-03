@@ -1,5 +1,5 @@
 //! Native child-process transport for the frozen orchestrator RPC wrapper.
-use crate::ipc::protocol::encode_message;
+use crate::ipc::protocol::encode_message_utf8;
 use indexmap::IndexMap;
 use pi_js_compat::{
     js_format,
@@ -156,7 +156,7 @@ impl RpcProcessInstance {
             .stdin
             .lock()
             .await
-            .write_all(encode_node_utf8(&encode_message(value)).as_bytes())
+            .write_all(encode_message_utf8(value).as_bytes())
             .await
             .map_err(|error| {
                 let message = pi_js_compat::node_fs::node_pipe_write_error_record(&error).message;

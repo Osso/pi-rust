@@ -3,7 +3,7 @@ use crate::{
     config::{Config, VERSION},
     ipc::{
         client::send_ipc_request,
-        protocol::{encode_message, parse_rpc_client_message},
+        protocol::{encode_message_utf8, parse_rpc_client_message},
     },
 };
 use pi_js_compat::node_string_decoder::complete_utf8_prefix_len;
@@ -209,7 +209,7 @@ async fn connect_rpc_stream<E: AsyncWrite + Unpin>(
         .map_err(|error| pi_js_compat::node_fs::node_unix_connect_error(&error, path))?;
     let request = json!({"type":"rpc_stream","instanceId":id});
     socket
-        .write_all(encode_node_utf8(&encode_message(&request)).as_bytes())
+        .write_all(encode_message_utf8(&request).as_bytes())
         .await
         .map_err(|error| pi_js_compat::node_fs::node_pipe_write_error_record(&error).message)?;
     let status = js_format!(
@@ -230,7 +230,7 @@ async fn forward_line<E: AsyncWrite + Unpin>(
 ) -> Result<(), JsString> {
     match parse_rpc_client_message(line) {
         Ok(request) => socket
-            .write_all(encode_node_utf8(&encode_message(&request)).as_bytes())
+            .write_all(encode_message_utf8(&request).as_bytes())
             .await
             .map_err(|error| pi_js_compat::node_fs::node_pipe_write_error_record(&error).message),
         Err(error) => stderr

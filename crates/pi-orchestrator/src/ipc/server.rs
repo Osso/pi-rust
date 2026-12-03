@@ -1,5 +1,5 @@
 //! Unix JSONL server with the approved post-pin coalesced-frame drain fix.
-use super::protocol::{encode_message, error_response, parse_request_line, parse_rpc_client_message};
+use super::protocol::{encode_message_utf8, error_response, parse_request_line, parse_rpc_client_message};
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_json as json;
 use pi_js_compat::node_fs::exists_sync;
@@ -151,7 +151,7 @@ async fn serve_connection(mut socket: UnixStream, handler: Arc<dyn IpcRequestHan
 
 async fn write_message(socket: &mut UnixStream, message: &Value) -> Result<(), JsString> {
     socket
-        .write_all(encode_node_utf8(&encode_message(message)).as_bytes())
+        .write_all(encode_message_utf8(message).as_bytes())
         .await
         .map_err(|error| JsString::from(error.to_string()))
 }

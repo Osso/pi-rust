@@ -44,7 +44,13 @@ pub enum OrchestratorRequest {
 }
 
 pub fn encode_message(value: &Value) -> JsString {
-    js_format!("{}\n", js_json::stringify_lossless(value))
+    encode_message_utf8(value).into()
+}
+
+pub(crate) fn encode_message_utf8(value: &Value) -> String {
+    let mut line = js_json::stringify_lossless(value);
+    line.push('\n');
+    line
 }
 fn parse_json_object(line: &JsString, context: &str) -> Result<Value, JsString> {
     let value = js_json::parse_lossless(line.clone())

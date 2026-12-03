@@ -1,5 +1,5 @@
 //! One request per Unix socket, returning the first newline-delimited response.
-use super::protocol::{encode_message, parse_response_line};
+use super::protocol::{encode_message_utf8, parse_response_line};
 use pi_js_compat::{
     js_format,
     js_json::{JsString, JsValue as Value, encode_node_utf8},
@@ -14,7 +14,7 @@ pub async fn send_ipc_request(path: &JsString, request: &Value) -> Result<Value,
         .await
         .map_err(|error| pi_js_compat::node_fs::node_unix_connect_error(&error, path))?;
     socket
-        .write_all(encode_node_utf8(&encode_message(request)).as_bytes())
+        .write_all(encode_message_utf8(request).as_bytes())
         .await
         .map_err(|error| pi_js_compat::node_fs::node_pipe_write_error_record(&error).message)?;
     let read_error = |error| pi_js_compat::node_fs::node_stream_error_record(&error, "read").message;
