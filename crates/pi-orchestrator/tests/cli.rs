@@ -350,6 +350,8 @@ mod rpc_stream_socket {
         .await;
     }
 
+    const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+    const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(20);
     const FIRST: &str = "{\"type\":\"get_state\",\"id\":\"first\"}\n";
     const LAST: &str = "{\"type\":\"get_messages\",\"id\":\"中\u{2028}文\"}";
     const FIRST_REPLY: &str = "{\"type\":\"response\",\"id\":\"first\",\"command\":\"get_state\",\"success\":true}\n";
@@ -358,30 +360,35 @@ mod rpc_stream_socket {
 
     #[tokio::test]
     async fn forwards_final_command_once_and_accepts_the_late_reply_in_both_directions() {
-        timeout(Duration::from_secs(20), async {
-            let dir = tempfile::tempdir().unwrap();
-            let config = Config {
-                dir: dir.path().to_str().unwrap().into(),
-            };
-            let path = encode_node_utf8(&config.socket_path());
-            let listener = UnixListener::bind(&path).unwrap();
-            let mut child = spawn_reference(&config);
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            dir: dir.path().to_str().unwrap().into(),
+        };
+        let path = encode_node_utf8(&config.socket_path());
+        let listener = UnixListener::bind(&path).unwrap();
+        let mut child = spawn_reference(&config);
+        let (socket, _) = timeout(STARTUP_TIMEOUT, listener.accept())
+            .await
+            .expect("TypeScript CLI did not connect")
+            .unwrap();
+        let reference = timeout(EXCHANGE_TIMEOUT, async {
             let drive = write_commands_through_eof(child.stdin.take().unwrap(), child.stdout.take().unwrap());
-            let (stdout, ()) = tokio::join!(drive, reply_to_ts_commands(listener));
-            let reference = collect_output(child, stdout).await;
-            assert_eq!(
-                reference,
-                CliOutput {
-                    stdout: format!("{FIRST_REPLY}{LAST_REPLY}"),
-                    stderr: CONNECTED.into(),
-                    code: 0
-                }
-            );
-            std::fs::remove_file(path).unwrap();
-            assert_eq!(run_native_with_ts_peer(&config).await, reference);
+            let (stdout, ()) = tokio::join!(drive, reply_to_ts_commands(socket));
+            collect_output(child, stdout).await
         })
         .await
-        .expect("timed out driving EOF through the pipe and socket");
+        .expect("TypeScript CLI did not complete the EOF exchange");
+        assert_eq!(
+            reference,
+            CliOutput {
+                stdout: format!("{FIRST_REPLY}{LAST_REPLY}"),
+                stderr: CONNECTED.into(),
+                code: 0
+            }
+        );
+        drop(listener);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(run_native_with_ts_peer(&config).await, reference);
     }
 
     #[tokio::test]
@@ -446,9 +453,8 @@ mod rpc_stream_socket {
         }
     }
 
-    async fn reply_to_ts_commands(listener: UnixListener) {
+    async fn reply_to_ts_commands(mut socket: tokio::net::UnixStream) {
         use pi_orchestrator::ipc::protocol::{encode_message, parse_rpc_client_message};
-        let (mut socket, _) = listener.accept().await.unwrap();
         let mut opening = [0; OPEN_REQUEST.len()];
         socket.read_exact(&mut opening).await.unwrap();
         assert_eq!(opening, OPEN_REQUEST);
@@ -505,8 +511,17 @@ mod rpc_stream_socket {
             .unwrap();
         let mut errors = BufReader::new(peer.stderr.take().unwrap());
         let mut banner = String::new();
-        errors.read_line(&mut banner).await.unwrap();
+        timeout(STARTUP_TIMEOUT, errors.read_line(&mut banner))
+            .await
+            .expect("TypeScript peer did not announce readiness")
+            .unwrap();
         assert_eq!(banner, "ready\n");
+        timeout(EXCHANGE_TIMEOUT, exchange_with_ready_peer(config, peer))
+            .await
+            .expect("Rust CLI did not complete the EOF exchange")
+    }
+
+    async fn exchange_with_ready_peer(config: &Config, peer: tokio::process::Child) -> CliOutput {
         let (to_cli, stdin) = tokio::net::unix::pipe::pipe().unwrap();
         let (stdout, from_cli) = tokio::net::unix::pipe::pipe().unwrap();
         let mut stderr = Vec::new();
