@@ -1671,10 +1671,7 @@ fn mask_global(
     mut replacement: impl FnMut(&Captures) -> Option<JsString>,
 ) -> JsString {
     let mut cursor = 0usize;
-    loop {
-        let Some(caps) = regex.captures_from(&text, cursor) else {
-            break;
-        };
+    while let Some(caps) = regex.captures_from(&text, cursor) {
         let Some(matched) = caps.get(0) else {
             break;
         };
