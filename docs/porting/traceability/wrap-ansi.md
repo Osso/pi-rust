@@ -20,4 +20,6 @@ Comparing the raw utility corpus at widths 0–5 against both sources found two 
 
 Rust tests: `crates/pi-tui/tests/wrap_ansi.rs`, existing `crates/pi-tui/tests/utils.rs`, and the pinned differential in `crates/pi-tui/tests/differential_utils.rs`. The oracle now imports `wrap-ansi.ts`, not the removed `utils.ts` export.
 
+A local debug-build probe wrapped red `aé` repeated 16,384 times at width 64. All 11 calls per build produced the expected 512 styled rows, including the final reset. Median time for nine calls after two warmups: 42.531 ms at `8646de33a`, 48.069 ms at `3634a230e`, 27.586 ms at `11a6e73d5`, and 27.112 ms at `fba1f5821`. These timings cover wrapping one long word, not a full frame.
+
 The public Rust wrapper accepts `usize`; component-internal signed width arithmetic remains in `wrap_text_with_ansi_signed`. Text values remain `JsString`; wrapping does not convert through lossy UTF-8.
