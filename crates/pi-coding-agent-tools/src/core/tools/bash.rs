@@ -1105,14 +1105,11 @@ fn resolve_spawn_context(
     }
 }
 
-async fn execute_bash(
-    cwd: &JsString,
-    options: BashExecutionOptions,
-    tool_call_id: String,
-    params: JsValue,
-    signal: Option<AbortSignal>,
-    on_update: AgentToolUpdateCallback,
-) -> Result<AgentToolResult, ToolError> {
+/// Reads `command` and `timeout`, rejecting remote calls, and prepends any configured command prefix.
+fn parse_local_bash_params(
+    params: &JsValue,
+    command_prefix: Option<&JsString>,
+) -> Result<(JsString, Option<f64>), ToolError> {
     if params.get("host").is_some() {
         return Err(ToolError::new("Remote bash requires an extension context"));
     }
@@ -1122,10 +1119,22 @@ async fn execute_bash(
         .ok_or_else(|| ToolError::new("bash tool requires a string command"))?
         .to_owned();
     let timeout = params.get("timeout").and_then(Value::as_f64);
-    let resolved_command = match &options.command_prefix {
+    let resolved_command = match command_prefix {
         Some(prefix) if !prefix.is_empty() => JsString::from(prefix) + "\n" + command,
         _ => command,
     };
+    Ok((resolved_command, timeout))
+}
+
+async fn execute_bash(
+    cwd: &JsString,
+    options: BashExecutionOptions,
+    tool_call_id: String,
+    params: JsValue,
+    signal: Option<AbortSignal>,
+    on_update: AgentToolUpdateCallback,
+) -> Result<AgentToolResult, ToolError> {
+    let (resolved_command, timeout) = parse_local_bash_params(&params, options.command_prefix.as_ref())?;
     let spawn_context = resolve_spawn_context(resolved_command, cwd, options.spawn_hook.as_ref())?;
     let lifecycle = resolve_bash_background_lifecycle(options.background_jobs.as_deref())?;
     let detach_controller =
@@ -1157,7 +1166,13 @@ async fn execute_bash(
 
     let on_data = create_bash_output_callback(&output, &throttle, &accepting_output);
 
-    let use_detached_runner = !custom_operations && lifecycle.is_some() && detach.is_some();
+    // Custom operations always run in-process; otherwise a lifecycle plus detach options selects the runner.
+    let runner_target = if custom_operations {
+        None
+    } else {
+        detach.clone().zip(lifecycle)
+    };
+    let use_detached_runner = runner_target.is_some();
     let runner_activated = Arc::new(AtomicBool::new(false));
     let detach_subscription = detach_controller.as_ref().and_then(|signal| {
         options.detach_registry.as_ref().map(|registry| {
@@ -1168,14 +1183,14 @@ async fn execute_bash(
             }))
         })
     });
-    let result = if use_detached_runner {
+    let result = if let Some((detach, lifecycle)) = runner_target {
         execute_runner_owned_bash(
             &command,
             &spawn_context.cwd,
             RunnerOwnedOptions {
-                detach: detach.clone().expect("detach options"),
+                detach,
                 env: env.clone(),
-                lifecycle: lifecycle.clone().expect("lifecycle"),
+                lifecycle,
                 on_activated: Arc::new(move || runner_activated.store(true, Ordering::SeqCst)),
                 on_data: Arc::clone(&on_data),
                 shell_path: shell_path.clone(),
