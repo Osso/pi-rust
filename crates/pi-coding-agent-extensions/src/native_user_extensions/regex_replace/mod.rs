@@ -1,24 +1,14 @@
 //! Native port of `regex-replace-pi-tool`.
 
-mod cli_runner;
 mod operation;
 mod presentation;
 
-use pi_js_compat::node_os::homedir;
 use serde_json::json;
 use std::sync::Arc;
 
 use crate::core::extensions::{ExtensionApi, HandlerError, ToolDefinition, require_extension_context};
-use crate::utils::paths::node_join;
-use cli_runner::JsonCliRunner;
 
 pub fn regex_replace_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    let home = homedir().map_err(HandlerError::from)?;
-    let binary_path = node_join(home, ".local/bin/regex-replace-json");
-    let runner = JsonCliRunner {
-        pi: pi.clone(),
-        binary_path,
-    };
     pi.register_tool(ToolDefinition {
         name: "regex_replace".to_owned(),
         label: "Regex Replace".into(),
@@ -36,14 +26,13 @@ pub fn regex_replace_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         prepare_arguments: None,
         prepare_execution: None,
         execution_mode: None,
-        execute: Arc::new(move |_call_id, params, signal, _on_update, ctx| {
-            let runner = runner.clone();
+        execute: Arc::new(|_call_id, params, signal, _on_update, ctx| {
             Box::pin(async move {
                 if signal.as_ref().is_some_and(|signal| signal.aborted()) {
                     return Err(HandlerError::new("Regex replacement cancelled before planning"));
                 }
                 let ctx = require_extension_context(ctx)?;
-                let result = operation::run_regex_replace(&params, ctx.cwd()?, &runner, signal).await?;
+                let result = operation::run_regex_replace(&params, ctx.cwd()?, signal).await?;
                 presentation::tool_result(&result)
             })
         }),

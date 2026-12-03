@@ -42,6 +42,8 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 
 ### `pi-coding-agent`
 
+- `regex-replace-mcp = 0.1.0` (`pi-coding-agent-extensions` only; git revision `98ba11a9f8bd3fcc0ac42042430e0ed64c9e6739` from `https://github.com/Osso/regex-replace-mcp.git`) — links the shared regex replacement engine directly for bounded read-only planning and hash-checked apply. Replaces the installed executable and request-file protocol; no external runtime helper is needed. Upstream also declares MCP server dependencies in the same package, which Cargo resolves even though Pi calls only its library.
+
 - Internal exact `=0.0.0` path packages `pi-coding-agent-base`, `pi-coding-agent-data`, `pi-coding-agent-settings`, `pi-coding-agent-models`, `pi-coding-agent-storage`, `pi-coding-agent-packages`, `pi-coding-agent-tool-support`, `pi-coding-agent-tools`, `pi-coding-agent-core`, `pi-coding-agent-extensions`, and `pi-coding-agent-interactive` divide rebuild units. Data owns shared leaves; settings and models are independent higher branches; storage owns sessions/control DB; packages owns package management; tool-support owns shared algorithms/theme; tools owns tools/native extension contracts; core owns the session runtime. The facade retains every executable/integration target. Existing external pins/features move with their consumers; no external package or version is added. [Round-2 graph and boundary inventory](porting/crate-split-2.md).
 
 - `pi-coding-agent-tools` depends directly on internal `pi-coding-agent-settings = "=0.0.0"` so Supervisor availability can read merged settings with untrusted project settings disabled. This adds no external package or version.

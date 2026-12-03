@@ -10,6 +10,7 @@ use pi_js_compat::{
     js_json::{JsString, JsValue, is_truthy, stringify_lossless, to_js_string},
 };
 use pi_tui::{components::text::Text, tui::ComponentRef};
+use regex_replace_mcp::ReplaceResult;
 
 use crate::core::extensions::{HandlerError, ToolRenderContext, ToolRenderResultOptions};
 use crate::core::tools::truncate::{TruncationOptions, format_size, truncate_head};
@@ -20,26 +21,18 @@ const OUTPUT_MAX_LINES: usize = 1000;
 const DETAILS_MAX_BYTES: usize = 8 * 1024;
 const DETAILS_NOTICE: &str = "[Diff truncated in tool details.]";
 
-pub(super) fn tool_result(result: &JsValue) -> Result<AgentToolResult, HandlerError> {
-    let changes = result["changes"]
-        .as_array()
-        .ok_or_else(|| HandlerError::new("Invalid replacement changes"))?;
-    let diffs = changes
-        .iter()
-        .map(|change| {
-            change
-                .get("diff")
-                .and_then(JsValue::as_string)
-                .cloned()
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>();
+pub(super) fn tool_result(result: &ReplaceResult) -> Result<AgentToolResult, HandlerError> {
+    let diffs = result.changes.iter().map(|change| JsString::from(&change.diff));
     let diff = JsString::join(diffs, "\n");
+    let summary = js_json!({
+        "dryRun": result.dry_run, "totalReplacements": result.total_replacements,
+        "filesModified": result.files_modified, "planHash": result.plan_hash,
+    });
     Ok(AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(format_model_output(
-            result, &diff,
+            &summary, &diff,
         )?))],
-        details: Some(build_render_details(result, &diff)),
+        details: Some(build_render_details(&summary, &diff)),
         is_error: None,
         terminate: None,
     })

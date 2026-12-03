@@ -21,6 +21,7 @@ pi-tui = { version = "=0.0.0", path = "../pi-tui" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 regex = "=1.13.1"
+regex-replace-mcp = { version = "=0.1.0", git = "https://github.com/Osso/regex-replace-mcp.git", rev = "98ba11a9f8bd3fcc0ac42042430e0ed64c9e6739" }
 gethostname = "=1.1.0"
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 getrandom = "=0.4.3"
