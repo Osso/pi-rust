@@ -2,6 +2,8 @@
 
 pub mod bundled_extensions;
 pub mod native_user_extensions;
+#[path = "native_user_extensions/tps/mod.rs"]
+pub mod tps;
 
 #[cfg(test)]
 #[path = "test_support/executable_script.rs"]
