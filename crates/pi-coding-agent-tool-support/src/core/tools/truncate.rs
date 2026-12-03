@@ -70,16 +70,7 @@ pub fn truncate_head(content: impl Into<JsString>, options: TruncationOptions) -
     if output.len() as f64 >= options.max_lines && output_bytes as f64 <= options.max_bytes {
         truncated_by = TruncatedBy::Lines;
     }
-    let output_lines = output.len();
-    truncated_result(
-        JsString::join(output, "\n"),
-        output_lines,
-        truncated_by,
-        totals,
-        options,
-        false,
-        false,
-    )
+    truncated_result(output, output_bytes, truncated_by, totals, options, false)
 }
 
 /// Keeps complete lines from the end of the content, or a byte-safe suffix of the final line.
@@ -91,15 +82,13 @@ pub fn truncate_tail(content: impl Into<JsString>, options: TruncationOptions) -
     }
 
     let selection = collect_tail_lines(&content, options);
-    let output_lines = selection.lines.len();
     truncated_result(
-        JsString::join(selection.lines, "\n"),
-        output_lines,
+        selection.lines,
+        selection.bytes,
         selection.truncated_by,
         totals,
         options,
         selection.last_line_partial,
-        false,
     )
 }
 
@@ -145,6 +134,7 @@ impl Totals {
 
 struct TailSelection {
     lines: Vec<JsString>,
+    bytes: usize,
     truncated_by: TruncatedBy,
     last_line_partial: bool,
 }
@@ -169,7 +159,7 @@ fn collect_tail_lines(content: &JsString, options: TruncationOptions) -> TailSel
             if output.is_empty() || (only_blank_lines_follow && remaining_bytes > 0.0) {
                 let partial = truncate_string_to_bytes_from_end(&line, remaining_bytes);
                 let partial_bytes = encode_node_utf8(&partial).len();
-                output_bytes += line_bytes - line_byte_count + partial_bytes;
+                output_bytes += separator_bytes + partial_bytes;
                 output.push(partial);
                 last_line_partial = true;
             }
@@ -185,6 +175,7 @@ fn collect_tail_lines(content: &JsString, options: TruncationOptions) -> TailSel
     output.reverse();
     TailSelection {
         lines: output,
+        bytes: output_bytes,
         truncated_by,
         last_line_partial,
     }
@@ -231,17 +222,16 @@ fn empty_head_byte_result(totals: Totals, options: TruncationOptions) -> Truncat
 }
 
 fn truncated_result(
-    content: JsString,
-    output_lines: usize,
+    lines: Vec<JsString>,
+    output_bytes: usize,
     truncated_by: TruncatedBy,
     totals: Totals,
     options: TruncationOptions,
     last_line_partial: bool,
-    first_line_exceeds_limit: bool,
 ) -> TruncationResult {
-    let output_bytes = encode_node_utf8(&content).len();
+    let output_lines = lines.len();
     TruncationResult {
-        content,
+        content: JsString::join(lines, "\n"),
         truncated: true,
         truncated_by: Some(truncated_by),
         total_lines: totals.lines,
@@ -249,7 +239,7 @@ fn truncated_result(
         output_lines,
         output_bytes,
         last_line_partial,
-        first_line_exceeds_limit,
+        first_line_exceeds_limit: false,
         max_lines: options.max_lines,
         max_bytes: options.max_bytes,
     }

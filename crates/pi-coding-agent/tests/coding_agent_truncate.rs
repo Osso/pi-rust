@@ -70,6 +70,18 @@ fn tail_keeps_an_overlong_line_when_only_blank_lines_follow() {
 }
 
 #[test]
+fn truncated_byte_counts_include_replacement_bytes_and_newlines() {
+    let unpaired = JsString::from_utf16(vec![0xd800]);
+    let head = truncate_head(unpaired.clone() + "\nX\nlast", options(2, 20));
+    assert_eq!(head.output_bytes, 5);
+    assert_eq!(head.content, unpaired.clone() + "\nX");
+
+    let tail = truncate_tail(JsString::from("first\n") + unpaired.clone() + "\n\n", options(2, 20));
+    assert_eq!(tail.output_bytes, 4);
+    assert_eq!(tail.content, unpaired + "\n");
+}
+
+#[test]
 fn tail_classifies_the_line_limit() {
     let result = truncate_tail(
         "1\n2\n3\n4",
