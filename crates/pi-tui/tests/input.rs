@@ -599,12 +599,12 @@ fn set_value_clears_undo_from_previous_edits() {
 }
 
 #[test]
-fn paste_decodes_tmux_controls_and_drops_all_terminal_control_bytes() {
+fn single_line_paste_drops_tmux_newlines_unicode_separators_and_terminal_controls() {
     let mut input = input();
     input.handle_input(JsString::from(
-        "\x1b[200~line1\x1b[106;5uline2\x1b[106;5uline3\x1b[201~",
+        "\x1b[200~line1\x1b[106;5uline2\x1b[106;5uline3\u{2028}line4\u{2029}line5\x1b[201~",
     ));
-    assert_eq!(input.get_value(), "line1line2line3");
+    assert_eq!(input.get_value(), "line1line2line3line4line5");
 
     input.set_value("");
     input.handle_input(JsString::from("\x1b[200~a\x7fb\u{009b}2Jc\u{0085}d\x1b\te\x1b[201~"));

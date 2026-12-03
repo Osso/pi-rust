@@ -419,7 +419,7 @@ fn clean_pasted_text(pasted_text: &JsString) -> JsString {
             .units()
             .iter()
             .copied()
-            .filter(|unit| !is_terminal_control_unit(*unit))
+            .filter(|unit| !is_terminal_control_unit(*unit) && !matches!(unit, 0x2028 | 0x2029))
             .collect(),
     )
 }

@@ -45,6 +45,7 @@ Consolidation `e60b2edbe` moved this differential into `suite_core` with termina
 
 | TypeScript branch | Rust branch | Tests |
 |---|---|---|
+| `57306b4d8`: drop U+2028/U+2029 from single-line bracketed paste after decoding control keys and expanding tabs | `clean_pasted_text` in `Input` only | `input::single_line_paste_drops_tmux_newlines_unicode_separators_and_terminal_controls` matches the live TS `input.test.ts`; `editor_paste::multiline_paste_preserves_unicode_separators` checks that multiline paste still keeps both separators and LF. |
 | bracketed paste start marker resets buffer | `handle_paste_chunk` | `undoes_paste_atomically`, differential |
 | paste end marker extracts content + reprocesses remainder | same | paste differential |
 | `tui.select.cancel` → `onEscape` | `handle_input` | differential escape case |

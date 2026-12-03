@@ -376,6 +376,13 @@ fn does_not_get_stuck_moving_down_from_a_multi_visual_line_paste_marker() {
 }
 
 #[test]
+fn multiline_paste_preserves_unicode_separators() {
+    let (mut editor, _) = editor();
+    send(&mut editor, "\x1b[200~a\u{2028}b\nc\u{2029}d\x1b[201~");
+    assert_eq!(editor.get_text(), "a\u{2028}b\nc\u{2029}d");
+}
+
+#[test]
 fn pasted_c1_controls_are_removed_before_rendering() {
     let (mut editor, _) = editor();
     send(&mut editor, "\x1b[200~a\x7fb\u{009b}2Jc\u{0085}d\x1b[201~");

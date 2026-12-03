@@ -81,6 +81,11 @@ impl CommandEntry {
     }
 }
 
+fn display_hint(hint: &JsString) -> Option<JsString> {
+    let last = hint.units().iter().rposition(|unit| !matches!(unit, 0x0d | 0x0a))?;
+    Some(hint.slice(0, last + 1))
+}
+
 /// Suggestions for the current cursor position.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutocompleteSuggestions {
@@ -236,18 +241,17 @@ impl CombinedAutocompleteProvider {
             .iter()
             .map(|command| {
                 let (description, hint) = match command {
-                    // Frozen `cmd.argumentHint ? … : undefined`: an empty hint counts as absent.
                     CommandEntry::Command(command) => (
                         command.description.as_ref(),
-                        command.argument_hint.as_ref().filter(|hint| !hint.is_empty()),
+                        command.argument_hint.as_ref().and_then(display_hint),
                     ),
                     CommandEntry::Item(item) => (item.description.as_ref(), None),
                 };
                 let description = description.cloned().unwrap_or_default();
                 let full_description = match hint {
-                    Some(hint) if description.is_empty() => hint.clone(),
-                    Some(hint) => hint.clone() + " — " + &description,
-                    None => description.clone(),
+                    Some(hint) if description.is_empty() => hint,
+                    Some(hint) => hint + " — " + &description,
+                    None => description,
                 };
                 CommandItem {
                     name: command.name().clone(),
