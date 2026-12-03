@@ -43,6 +43,14 @@ VERIFIED: current-pin scenario42 supplies nonempty text/thinking/signature field
 - VERIFIED — `sensitive` stop reasons report the pinned error text; `anthropic_source_sensitive_stop_reports_error_text` and `preserves_refusal_and_sensitive_stop_reasons` pass.
 - VERIFIED — `anthropic_messages::` passes 34 tests (27 native behaviors and 7 current-source differentials) after this re-pin.
 
+## Approved scoped fix — model-wide proxy credential cooldown
+
+| Scope | Proof |
+|---|---|
+| Structured Anthropic proxy HTTP 429 reporting a model-wide credential cooldown with a retry delay above the configured cap | Pending — confirm that the request stops without retry, long sleep, or fallback; `AssistantMessage.retry_after_ms` retains the full provider delay; the visible error shows a concise reset time without the per-credential list. Confirm the default cap and other retry paths remain unchanged. No implementation or passing proof is claimed. |
+
+Contract: [Anthropic Messages spec](../../specs/anthropic-messages.md#streaming-and-errors).
+
 ## Recorded SDK/runtime gaps
 
 | Status | Boundary |
