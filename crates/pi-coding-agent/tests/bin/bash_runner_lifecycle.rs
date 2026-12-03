@@ -95,6 +95,7 @@ fn controller(
 async fn run_cases() {
     pi_js_compat::process_env::set("BASH_REMOVE", "inherited");
     let temp = tempfile::tempdir().unwrap();
+    check_completion_published_during_runner_exit(temp.path()).await;
     let cases = vec![
         json!({"mode":"plain","command":"printf foreground"}),
         json!({"mode":"environment-undefined","command":"printf '%s:%s' \"${BASH_REMOVE-absent}\" \"${BASH_KEEP-absent}\""}),
@@ -177,6 +178,24 @@ async fn run_cases() {
     assert!(failures.is_empty(), "{}", js_json::stringify_lossless(&json!(failures)));
     println!("real bash lifecycle differential: {} histories passed", cases.len());
 }
+async fn check_completion_published_during_runner_exit(root: &Path) {
+    // Opening the FIFO pairs with the observer's first read. Keep that read empty
+    // until the real runner has replaced the FIFO with its receipt and exited.
+    let command = r#"
+        receipt="$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed"
+        mkfifo "$receipt" && exec 3>"$receipt" || exit 1
+        timeout 10 tail --pid="$PPID" -s 0.01 -f /dev/null >&3 &
+        printf 'before-kill\n'; kill -TERM $$
+    "#;
+    let case = json!({"mode":"signal-exit", "command":command, "timeout":10});
+    let actual = execute_case(root, &case).await;
+    assert_eq!(
+        actual["result"],
+        json!({"ok":false,"error":"before-kill\n\n\nCommand exited with code 143"})
+    );
+    assert_eq!(actual["hasRunningAfter"], json!(false));
+}
+
 fn completion_case(mode: &str, body: &str) -> JsValue {
     json!({"mode":mode,"command":format!("printf '%s' '{body}' > \"$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed\"; sleep .2")})
 }

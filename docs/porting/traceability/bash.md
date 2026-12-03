@@ -2,6 +2,17 @@
 
 Re-pin `293fea626` (`0cc3331b7`): definition metadata now exposes `host` and optional remote `cwd`. The tool routes remote execution before local command-prefix, spawn-hook, accumulator or detach setup; omitted/local host uses the previous local path, and direct host calls without extension context fail explicitly. The two mixed peer tests in `server_remote` verify remote and local cwd/environment and offline-host result propagation. See [remote-host](remote-host.md).
 
+## Foreground receipt recheck (`5ff7bd972`)
+
+Port of `5ff7bd97271bad661897f8355a16027a0e10641c` (`packages/coding-agent/src/core/tools/bash-runner.ts`, SHA-256 `85f2ff4b30e80544cdf10e4da858ad739369928407fa42a8825aca98263dc794`). Only the foreground observer changes. The receipt writer, JSON format, and common pin do not change.
+
+| Case | Evidence and result |
+|---|---|
+| Original failure | `pi-rust-audit-bash-completion/target/receipt-audit/evidence.json` records gate case 20: Rust returned missing-result, TS returned 143, and both wrote the same SIGTERM receipt. With the original forced schedule **both** old observers returned missing-result; both unforced controls returned 143. |
+| Original forced replay | `fixture.rs` and the stored payload command were reused. `schedule.cjs` and `schedule.gdb` (only the breakpoint line moved) released the payload after the first miss. Published TS and fixed Rust both observed zombie runners with the same receipt (SHA-256 `06bec45124d5dc8c8f2defead96e6f6841999f4b2b90249769757b2538312b7c`) and returned `(no output)\n\nCommand exited with code 143`. Neither payload nor runner remained. |
+| Cancellation and timeout replay | Under that schedule both implementations drained `late` once before reporting `Command aborted` for SIGKILL with `cancelReason`, or `Command timed out after 2 seconds` for SIGTERM with `timedOut:true`. Killing the runner without a receipt or error still returned `Detached Bash runner exited without producing a result` in both. |
+| Committed regression | `check_completion_published_during_runner_exit` holds an empty FIFO read open while the real runner replaces it with its regular receipt and exits. RED: missing-result. GREEN: exact `before-kill\n\n\nCommand exited with code 143`, no running handle. `cargo test --locked -p pi-coding-agent --test bash-runner-lifecycle` also passed all 25 existing common-pin histories. |
+
 ## Current status
 
 The `4f9e6f8a4` common-pin baseline is closed under recorded project policies and the [accepted child-envp runtime gap](child-process.md#accepted-runtime-gap-child-envp-order), user decision 2026-10-24. This is not a whole-workspace parity/release claim: package-global lint debt remains explicit. The matrix below supersedes checkpoint-era open/partial wording later in this document.
