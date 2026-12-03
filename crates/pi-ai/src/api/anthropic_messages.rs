@@ -989,16 +989,16 @@ fn enforce_proxy_cooldown_cap(
 
 fn proxy_cooldown_limit(error: &ProviderError, max_ms: f64, now_ms: i64) -> Option<RetryDelayLimitError> {
     let (model, provider, duration) = proxy_cooldown_summary(error)?;
-    let aggregate_delay = get_retry_after_ms_from_text(Some(&format!("reset after {duration}").into()))?;
-    let delay_ms = get_retry_after_ms(Some(&error.headers)).unwrap_or(aggregate_delay);
+    let (delay_ms, relative) = if let Some(delay_ms) = get_retry_after_ms(Some(&error.headers)) {
+        (delay_ms, format!("{}s", delay_ms / 1000.0))
+    } else {
+        let duration = duration?;
+        let delay_ms = get_retry_after_ms_from_text(Some(&format!("reset after {duration}").into()))?;
+        (delay_ms, duration)
+    };
     if delay_ms <= max_ms {
         return None;
     }
-    let relative = if delay_ms == aggregate_delay {
-        duration
-    } else {
-        format!("{}s", delay_ms / 1000.0)
-    };
     let reset_time = pi_js_compat::date::to_iso_string_value(now_ms as f64 + delay_ms).ok();
     let reset = match reset_time {
         Some(time) => format!("reset at {time} (reset after {relative})"),
@@ -1014,7 +1014,7 @@ fn proxy_cooldown_limit(error: &ProviderError, max_ms: f64, now_ms: i64) -> Opti
     })
 }
 
-fn proxy_cooldown_summary(error: &ProviderError) -> Option<(String, String, String)> {
+fn proxy_cooldown_summary(error: &ProviderError) -> Option<(String, String, Option<String>)> {
     if error.status != Some(429.0) {
         return None;
     }
@@ -1030,9 +1030,10 @@ fn proxy_cooldown_summary(error: &ProviderError) -> Option<(String, String, Stri
     let summary = summary.strip_prefix("All credentials for model ")?;
     let (model, rest) = summary.split_once(" are cooling down via provider ")?;
     let (provider, tail) = rest.split_once(" (last error: ")?;
-    let (_, reset) = tail.rsplit_once(") (reset after ")?;
-    let duration = reset.strip_suffix(')')?;
-    Some((model.to_owned(), provider.to_owned(), duration.to_owned()))
+    let duration = tail
+        .rsplit_once(") (reset after ")
+        .and_then(|(_, reset)| reset.strip_suffix(')'));
+    Some((model.to_owned(), provider.to_owned(), duration.map(str::to_owned)))
 }
 
 async fn drive_stream(

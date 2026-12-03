@@ -873,7 +873,7 @@ async fn proxy_cooldown_above_cap_preserves_header_precedence_without_retry_budg
         vec![status_response(
             429,
             &[("retry-after-ms", "75000"), ("retry-after", "900")],
-            &proxy_cooldown_body(" (reset after 1h22m45s)"),
+            &proxy_cooldown_body(""),
         )],
         None,
     )
