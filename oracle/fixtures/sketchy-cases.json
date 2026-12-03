@@ -1,0 +1,8 @@
+{
+  "scene": "title Request <response>\ndir right\ngroup service Service\na Client\nb API in service !accent\nc Database (cylinder) in service\na -> b request\nb -> c query\nstep One: Send a request | a b a->b\nstep Two: Read the data | c b->c",
+  "edit": "b API v2 in service !accent\nd Cache\nb --> d lookup",
+  "badEdit": "remove missing",
+  "nextEdit": "remove d\nb API v3 in service",
+  "circuit": "title Parts\npart uno arduino-uno\npart lamp led color=green\nwire uno.D13 -> lamp.A red\nwire uno.GND -> lamp.C black",
+  "partQueries": [" led ", "arduino-uno", " oled ", "board", "zznomatchzz"]
+}
