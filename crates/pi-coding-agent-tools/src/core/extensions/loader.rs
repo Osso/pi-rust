@@ -440,7 +440,7 @@ fn read_native_extension_id(resolved_path: &JsString) -> JsString {
     }
     let filename = node_basename(resolved_path);
     let parent = node_dirname(resolved_path);
-    if (filename == "index.ts" || filename == "index.js") && node_basename(&node_dirname(&parent)) == "extensions" {
+    if (filename == "index.ts" || filename == "index.js") && node_basename(node_dirname(&parent)) == "extensions" {
         return js_format!("<native:extensions/{}/{}>", node_basename(&parent), filename);
     }
     let stem_end = filename

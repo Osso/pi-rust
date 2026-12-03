@@ -93,11 +93,8 @@ async fn viewer_authenticates_every_route_and_serves_exact_html_policy() {
     let other = Viewer::start().await.unwrap();
     assert_ne!(token, viewer_address(&other).1);
     other.close().await;
-    let wrong = if token.starts_with('0') {
-        format!("1{}", &token[1..])
-    } else {
-        format!("0{}", &token[1..])
-    };
+    let (first, rest) = token.split_at(1);
+    let wrong = format!("{}{rest}", if first == "0" { "1" } else { "0" });
     for path in [
         "/".to_owned(),
         "/events".to_owned(),
