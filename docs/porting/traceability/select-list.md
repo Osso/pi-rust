@@ -33,7 +33,7 @@ PageUp/PageDown and existing cases), `crates/pi-tui/tests/differential_component
 
 | TypeScript branch | Rust branch | Tests |
 |---|---|---|
-| empty filtered list → no-match line | `filtered_items.is_empty()` | `filtering_resets_selection_and_reports_no_match` |
+| empty filtered list → no-match line | `filtered_indices.is_empty()` | `filtering_resets_selection_and_reports_no_match` |
 | scroll window `selected - floor(maxVisible/2)` clamped | `saturating_sub`/`min` | `scrolls_window_and_renders_scroll_indicator` |
 | scroll indicator when start > 0 or end < len | same | scroll test, differential |
 | description path requires `width > 40` | `width > 40` | differential width 41/80 |
@@ -43,7 +43,7 @@ PageUp/PageDown and existing cases), `crates/pi-tui/tests/differential_component
 | unselected line styles only description | `description` over spacing+desc | differential |
 | no-description path `width - prefix - 2` | same | scroll test |
 | custom `truncatePrimary` then re-truncate | `truncate_primary` | override test, differential |
-| primary column width from widest item clamped to bounds | `get_primary_column_width` | min/max tests |
+| primary column width from widest filtered item clamped to bounds | `get_primary_column_width` (returns the bound directly when min = max) | default alignment and min/max tests, including filtering out the widest item |
 | min/max bound derivation (`rawMin/rawMax` swap) | `get_primary_column_bounds` | min/max tests |
 | label fallback to value, then CR/LF-run normalization | `get_display_value` | `uses_label_fallback_value_and_selected_theme`, `normalizes_multiline_labels_and_pages_selection` |
 | up/down wrap and notify | `handle_input` | wrap test, differential |
@@ -54,6 +54,7 @@ PageUp/PageDown and existing cases), `crates/pi-tui/tests/differential_component
 
 ## Behavioral notes
 
+- The Rust list keeps original items immutable and stores only their filtered indices in source order. Selection and callbacks resolve the original item by index, including duplicate values with distinct labels or descriptions.
 - Empty-list up/down: the source sets `selectedIndex = -1` transiently; Rust
   keeps index 0 because `usize` cannot be negative. No observable difference:
   no item, no callback, no render path uses the index while the list is empty.

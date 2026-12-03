@@ -76,10 +76,8 @@ fn keeps_descriptions_aligned_when_primary_text_is_truncated() {
     let mut list = list(items, 5);
     let rendered = list.render(80);
 
-    assert_eq!(
-        visible_index(&rendered[0], "short description"),
-        visible_index(&rendered[1], "long description")
-    );
+    assert_eq!(visible_index(&rendered[0], "short description"), 34);
+    assert_eq!(visible_index(&rendered[1], "long description"), 34);
 }
 
 #[test]
@@ -116,6 +114,9 @@ fn uses_configured_maximum_primary_column_width() {
 
     assert_eq!(visible_index(&rendered[0], "first"), 22);
     assert_eq!(visible_index(&rendered[1], "second"), 22);
+
+    list.set_filter("short");
+    assert_eq!(visible_index(&list.render(80)[0], "second"), 14);
 }
 
 #[test]
@@ -186,17 +187,42 @@ fn confirm_and_cancel_invoke_callbacks() {
 
 #[test]
 fn filtering_resets_selection_and_reports_no_match() {
-    let mut list = list(vec![item("alpha"), item("beta"), item("alphabet")], 5);
-    list.set_filter("ALPHA");
-    assert_eq!(list.get_selected_item().unwrap().value, "alpha");
+    let first = SelectItem::new("alpha", "First alpha");
+    let second = SelectItem::new("alpha", "Second alpha").with_description("Duplicate value");
+    let mut list = list(vec![item("beta"), first.clone(), item("alphabet"), second.clone()], 5);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&changes);
+    list.on_selection_change = Some(Rc::new(move |item| sink.borrow_mut().push(item.clone())));
+    let confirmed = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&confirmed);
+    list.on_select = Some(Rc::new(move |item| sink.borrow_mut().push(item.clone())));
 
-    list.set_selected_index(1);
-    list.handle_input(&pi_js_compat::js_json::JsString::from("\x1b[A"));
+    list.set_selected_index(3);
+    list.set_filter("ALPHA");
     assert_eq!(list.selected_index(), 0);
+    assert_eq!(list.get_selected_item(), Some(&first));
+    assert_eq!(list.render(40), vec!["→ First alpha", "  alphabet", "  Second alpha"]);
+
+    list.set_selected_index(99);
+    assert_eq!(list.selected_index(), 2);
+    assert_eq!(list.get_selected_item(), Some(&second));
+    list.handle_input(&JsString::from("\r"));
+    list.handle_input(&JsString::from("\x1b[B"));
+    assert_eq!(list.get_selected_item(), Some(&first));
+    list.handle_input(&JsString::from("\x1b[A"));
+    assert_eq!(list.get_selected_item(), Some(&second));
 
     list.set_filter("zzz");
+    list.set_selected_index(-1);
+    list.handle_input(&JsString::from("\r"));
+    list.handle_input(&JsString::from("\x1b[B"));
     assert!(list.get_selected_item().is_none());
     assert_eq!(list.render(80), vec!["  No matching commands"]);
+
+    list.set_filter("");
+    assert_eq!(list.get_selected_item(), Some(&item("beta")));
+    assert_eq!(*changes.borrow(), vec![first, second.clone()]);
+    assert_eq!(*confirmed.borrow(), vec![second]);
 }
 
 #[test]

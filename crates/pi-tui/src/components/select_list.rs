@@ -86,7 +86,7 @@ pub type SelectItemCallback = Rc<dyn Fn(&SelectItem)>;
 
 pub struct SelectList {
     items: Vec<SelectItem>,
-    filtered_items: Vec<SelectItem>,
+    filtered_indices: Vec<usize>,
     selected_index: usize,
     max_visible: usize,
     theme: SelectListTheme,
@@ -104,7 +104,7 @@ impl SelectList {
         layout: SelectListLayoutOptions,
     ) -> Self {
         Self {
-            filtered_items: items.clone(),
+            filtered_indices: (0..items.len()).collect(),
             items,
             selected_index: 0,
             max_visible,
@@ -118,22 +118,25 @@ impl SelectList {
 
     pub fn set_filter(&mut self, filter: impl Into<JsString>) {
         let filter = filter.into().to_lowercase();
-        self.filtered_items = self
+        self.filtered_indices = self
             .items
             .iter()
-            .filter(|item| item.value.to_lowercase().starts_with(&filter))
-            .cloned()
+            .enumerate()
+            .filter(|(_, item)| item.value.to_lowercase().starts_with(&filter))
+            .map(|(index, _)| index)
             .collect();
         self.selected_index = 0;
     }
 
     pub fn set_selected_index(&mut self, index: isize) {
-        let max_index = self.filtered_items.len() as isize - 1;
+        let max_index = self.filtered_indices.len() as isize - 1;
         self.selected_index = index.clamp(0, max_index.max(0)) as usize;
     }
 
     pub fn get_selected_item(&self) -> Option<&SelectItem> {
-        self.filtered_items.get(self.selected_index)
+        self.filtered_indices
+            .get(self.selected_index)
+            .map(|&index| &self.items[index])
     }
 
     pub fn selected_index(&self) -> usize {
@@ -165,10 +168,13 @@ impl SelectList {
 
     fn get_primary_column_width(&self) -> usize {
         let (min, max) = self.get_primary_column_bounds();
+        if min == max {
+            return min;
+        }
         let widest = self
-            .filtered_items
+            .filtered_indices
             .iter()
-            .map(|item| visible_width(Self::get_display_value(item)) + PRIMARY_COLUMN_GAP)
+            .map(|&index| visible_width(Self::get_display_value(&self.items[index])) + PRIMARY_COLUMN_GAP)
             .max()
             .unwrap_or(0);
         widest.clamp(min, max)
@@ -255,7 +261,7 @@ impl Component for SelectList {
     fn render(&mut self, width: usize) -> Vec<JsString> {
         let mut lines = Vec::new();
 
-        if self.filtered_items.is_empty() {
+        if self.filtered_indices.is_empty() {
             let message = truncate_to_width_with("  No matching commands", width, "", false);
             lines.push((self.theme.no_match)(&message));
             return lines;
@@ -265,11 +271,11 @@ impl Component for SelectList {
         let start_index = self
             .selected_index
             .saturating_sub(self.max_visible / 2)
-            .min(self.filtered_items.len().saturating_sub(self.max_visible));
-        let end_index = (start_index + self.max_visible).min(self.filtered_items.len());
+            .min(self.filtered_indices.len().saturating_sub(self.max_visible));
+        let end_index = (start_index + self.max_visible).min(self.filtered_indices.len());
 
         for index in start_index..end_index {
-            let item = &self.filtered_items[index];
+            let item = &self.items[self.filtered_indices[index]];
             let is_selected = index == self.selected_index;
             let description_single_line = item
                 .description
@@ -286,8 +292,8 @@ impl Component for SelectList {
             lines.push(truncate_to_width_with(line, width, "", false));
         }
 
-        if start_index > 0 || end_index < self.filtered_items.len() {
-            let scroll_text = format!("  ({}/{})", self.selected_index + 1, self.filtered_items.len());
+        if start_index > 0 || end_index < self.filtered_indices.len() {
+            let scroll_text = format!("  ({}/{})", self.selected_index + 1, self.filtered_indices.len());
             lines.push((self.theme.scroll_info)(&truncate_to_width_with(
                 &scroll_text,
                 width.saturating_sub(2),
@@ -302,17 +308,17 @@ impl Component for SelectList {
     fn handle_input(&mut self, data: &JsString) {
         let keybindings = get_keybindings();
         if keybindings.matches(data, "tui.select.up") {
-            if !self.filtered_items.is_empty() {
+            if !self.filtered_indices.is_empty() {
                 self.selected_index = if self.selected_index == 0 {
-                    self.filtered_items.len() - 1
+                    self.filtered_indices.len() - 1
                 } else {
                     self.selected_index - 1
                 };
             }
             self.notify_selection_change();
         } else if keybindings.matches(data, "tui.select.down") {
-            if !self.filtered_items.is_empty() {
-                self.selected_index = if self.selected_index == self.filtered_items.len() - 1 {
+            if !self.filtered_indices.is_empty() {
+                self.selected_index = if self.selected_index == self.filtered_indices.len() - 1 {
                     0
                 } else {
                     self.selected_index + 1
@@ -326,7 +332,7 @@ impl Component for SelectList {
             self.selected_index = self
                 .selected_index
                 .saturating_add(self.max_visible)
-                .min(self.filtered_items.len().saturating_sub(1));
+                .min(self.filtered_indices.len().saturating_sub(1));
             self.notify_selection_change();
         } else if keybindings.matches(data, "tui.select.confirm") {
             if let (Some(item), Some(callback)) = (self.get_selected_item(), &self.on_select) {
