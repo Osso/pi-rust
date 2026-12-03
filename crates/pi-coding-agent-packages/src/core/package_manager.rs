@@ -3099,26 +3099,12 @@ impl DefaultPackageManager {
         let project_dirs = resource_dirs(project_base_dir);
         let home = home_dir()?;
         let user_agents_skills_dir = node_join(&home, ".agents/skills");
-        let user_tool_skill_dirs: HashSet<JsString> = [".codex/skills", ".claude/skills"]
-            .iter()
-            .map(|child| node_join(&home, *child))
-            .collect();
         let project_trusted = self.settings.is_project_trusted();
-        let user_agents_resolved = resolve_input(&user_agents_skills_dir, &user_agents_skills_dir)?;
-        let mut project_agents_skill_dirs = Vec::new();
-        let mut project_tool_skill_dirs = Vec::new();
-        if project_trusted {
-            for dir in collect_ancestor_agents_skill_dirs(&self.cwd)? {
-                if resolve_input(&dir, &dir)? != user_agents_resolved {
-                    project_agents_skill_dirs.push(dir);
-                }
-            }
-            for dir in collect_ancestor_tool_skill_dirs(&self.cwd)? {
-                if !user_tool_skill_dirs.contains(&resolve_input(&dir, &dir)?) {
-                    project_tool_skill_dirs.push(dir);
-                }
-            }
-        }
+        let (project_agents_skill_dirs, project_tool_skill_dirs) = if project_trusted {
+            self.collect_project_skill_dirs(&home, &user_agents_skills_dir)?
+        } else {
+            (Vec::new(), Vec::new())
+        };
 
         if project_trusted {
             self.add_resources(
@@ -3182,6 +3168,32 @@ impl DefaultPackageManager {
             &user_agents_skills_dir,
         )?;
         Ok(())
+    }
+
+    /// Ancestor `.agents/skills` and tool skill dirs, excluding the user's own home skill dirs.
+    fn collect_project_skill_dirs(
+        &self,
+        home: &JsString,
+        user_agents_skills_dir: &JsString,
+    ) -> Result<(Vec<JsString>, Vec<JsString>), PackageManagerError> {
+        let user_agents_resolved = resolve_input(user_agents_skills_dir, user_agents_skills_dir)?;
+        let user_tool_skill_dirs: HashSet<JsString> = [".codex/skills", ".claude/skills"]
+            .iter()
+            .map(|child| node_join(home, *child))
+            .collect();
+        let mut agents_dirs = Vec::new();
+        for dir in collect_ancestor_agents_skill_dirs(&self.cwd)? {
+            if resolve_input(&dir, &dir)? != user_agents_resolved {
+                agents_dirs.push(dir);
+            }
+        }
+        let mut tool_dirs = Vec::new();
+        for dir in collect_ancestor_tool_skill_dirs(&self.cwd)? {
+            if !user_tool_skill_dirs.contains(&resolve_input(&dir, &dir)?) {
+                tool_dirs.push(dir);
+            }
+        }
+        Ok((agents_dirs, tool_dirs))
     }
 
     fn add_user_auto_discovered_resources(
