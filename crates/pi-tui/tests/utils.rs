@@ -132,6 +132,9 @@ fn strip_terminal_sequences_keeps_visible_text() {
     assert_eq!(strip_terminal_sequences("\x1b]8;;url\x07link\x1b]8;;\x07"), "link");
     assert_eq!(strip_terminal_sequences("\x1b_payload\x07text\x1b_"), "text\x1b_");
     assert_eq!(strip_terminal_sequences("a\x1bnot-ansi"), "a\x1bnot-ansi");
+    let visible = JsString::from_utf16(vec![0xd800, 0x1b, 0x78]);
+    let styled = visible.clone() + "\x1b[31m🦀\x1b[0m" + &visible;
+    assert_eq!(strip_terminal_sequences(styled), visible.clone() + "🦀" + visible);
 }
 
 #[test]

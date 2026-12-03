@@ -170,52 +170,46 @@ fn grapheme_width(segment: &JsString) -> usize {
 
 /// Calculate the visible width of a string in terminal columns.
 pub fn visible_width(value: impl Into<JsString>) -> usize {
-    let value = &value.into();
+    let value = value.into();
     if value.is_empty() {
         return 0;
     }
-    if is_printable_ascii(value) {
+    if is_printable_ascii(&value) {
         return value.len();
     }
 
-    let mut clean = value.replace("\t", "   ");
-    if clean.contains("\x1b") {
-        let mut stripped = JsString::default();
-        let mut index = 0;
-        while index < clean.len() {
-            if let Some(ansi) = ansi_code_at(&clean, index) {
-                index += ansi.length;
-            } else {
-                let length = next_char_len(&clean, index);
-                stripped.push_str(clean.slice(index, index + length));
-                index += length;
-            }
-        }
-        clean = stripped;
-    }
+    let expanded = if value.units().contains(&u16::from(b'\t')) {
+        value.replace("\t", "   ")
+    } else {
+        value
+    };
+    let clean = strip_terminal_sequences(expanded);
 
     graphemes(&clean).map(|segment| grapheme_width(&segment)).sum()
 }
 
 /// Remove ANSI, OSC, and APC control sequences while preserving visible text.
 pub fn strip_terminal_sequences(value: impl Into<JsString>) -> JsString {
-    let value = &value.into();
-    if !value.contains("\x1b") {
-        return value.clone();
-    }
-
-    let mut result = JsString::default();
-    let mut index = 0;
-    while index < value.len() {
-        if let Some(ansi) = ansi_code_at(value, index) {
-            index += ansi.length;
+    let value = value.into();
+    let units = value.units();
+    let mut result = Vec::new();
+    let mut scan = 0;
+    let mut visible_start = 0;
+    while let Some(offset) = units[scan..].iter().position(|&unit| unit == 0x1b) {
+        let escape = scan + offset;
+        if let Some(ansi) = ansi_code_at(&value, escape) {
+            result.extend_from_slice(&units[visible_start..escape]);
+            scan = escape + ansi.length;
+            visible_start = scan;
         } else {
-            let length = next_char_len(value, index);
-            result.push_str(value.slice(index, index + length));
-            index += length;
+            scan = escape + 1;
         }
     }
-    result
+    if visible_start == 0 {
+        return value;
+    }
+    result.extend_from_slice(&units[visible_start..]);
+    JsString::from_utf16(result)
 }
 
 /// Return the terminal-cell range occupied by the grapheme at a visible column.
