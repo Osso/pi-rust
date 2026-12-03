@@ -39,7 +39,7 @@ impl State {
         let end = if self.stderr_eof {
             self.stderr.len()
         } else {
-            crate::rpc_lines::complete_utf8_prefix_len(&self.stderr)
+            pi_js_compat::node_string_decoder::complete_utf8_prefix_len(&self.stderr)
         };
         JsString::from(String::from_utf8_lossy(&self.stderr[..end]).as_ref())
     }

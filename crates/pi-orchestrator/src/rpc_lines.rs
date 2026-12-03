@@ -2,19 +2,6 @@
 use pi_js_compat::{js_json::JsString, string::js_trim};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
-pub(crate) fn complete_utf8_prefix_len(bytes: &[u8]) -> usize {
-    // An incomplete UTF-8 scalar can only start in the final three bytes.
-    const MAX_PENDING: usize = 3;
-    for start in bytes.len().saturating_sub(MAX_PENDING)..bytes.len() {
-        if let Err(error) = std::str::from_utf8(&bytes[start..])
-            && error.error_len().is_none()
-        {
-            return start + error.valid_up_to();
-        }
-    }
-    bytes.len()
-}
-
 pub(crate) struct RpcLines<R> {
     stream: BufReader<R>,
     bytes: Vec<u8>,

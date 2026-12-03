@@ -17,7 +17,7 @@ impl NodeStringDecoder {
             pending.extend_from_slice(bytes);
             &pending
         };
-        let (complete, tail) = bytes.split_at(node_utf8_prefix_len(bytes));
+        let (complete, tail) = bytes.split_at(complete_utf8_prefix_len(bytes));
         self.pending.extend_from_slice(tail);
         String::from_utf8_lossy(complete).into_owned()
     }
@@ -29,8 +29,9 @@ impl NodeStringDecoder {
     }
 }
 
-// StringDecoder waits for a lead byte's indicated width, even when the prefix is already invalid.
-fn node_utf8_prefix_len(bytes: &[u8]) -> usize {
+/// Bytes that Node's UTF-8 StringDecoder can emit before EOF. It waits for a lead byte's
+/// indicated width even when the trailing prefix already contains an invalid sequence.
+pub fn complete_utf8_prefix_len(bytes: &[u8]) -> usize {
     for (offset, &byte) in bytes.iter().rev().take(3).enumerate() {
         let width = match byte {
             0x80..=0xbf => continue,

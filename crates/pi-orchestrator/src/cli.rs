@@ -1,5 +1,4 @@
 //! Library CLI entry, preserving frozen text/commands without registering a new bin.
-use crate::rpc_lines::complete_utf8_prefix_len;
 use crate::{
     config::{Config, VERSION},
     ipc::{
@@ -7,6 +6,7 @@ use crate::{
         protocol::{encode_message, parse_rpc_client_message},
     },
 };
+use pi_js_compat::node_string_decoder::complete_utf8_prefix_len;
 use pi_js_compat::{
     js_format, js_json as json,
     js_json::{JsString, JsValue as Value, encode_node_utf8},

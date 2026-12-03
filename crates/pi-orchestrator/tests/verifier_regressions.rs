@@ -270,7 +270,7 @@ async fn inherited_pipes_deliver_final_reply_before_close() {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let reference: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let closed = "RPC process exited (code=7 signal=null). Stderr: late diagnostic 中";
+    let closed = "RPC process exited (code=7 signal=null). Stderr: late diagnostic ��中";
     assert_eq!(
         reference,
         json!({"event":{"type":"draining"},"stopped":"RPC process is not running. Stderr: late diagnostic ",

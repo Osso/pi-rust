@@ -577,8 +577,12 @@ mod rpc_stream_socket {
         let mut output = vec![0; STDOUT_PREFIX.len()];
         // Wait for stdout before sending the UTF-8 continuation byte.
         stdout.read_exact(&mut output).await.unwrap();
+        let tail: &[u8] = match end {
+            SocketEnd::Eof => b"\xf0\x9f\x92",
+            SocketEnd::Reset => b"\xed\xa0",
+        };
         socket
-            .write_all(b"\xa9\"}}\n{\"message\":\"\xf0\x9f\x92")
+            .write_all(&[b"\xa9\"}}\n{\"message\":\"", tail].concat())
             .await
             .unwrap();
         output.resize(STDOUT_PREFIX.len() + STDOUT_SUFFIX.len(), 0);

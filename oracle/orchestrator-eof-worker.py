@@ -26,7 +26,7 @@ if sys.argv[1:] == ['--dispose']:
 answered = json.loads(sys.stdin.buffer.readline())
 missing = json.loads(sys.stdin.buffer.readline())
 assert [answered['id'], missing['id']] == ['a', 'b']
-os.write(2, b'late diagnostic \xe4')
+os.write(2, b'late diagnostic \xed\xa0')
 worker = Path(f'/proc/{os.getpid()}')
 if os.fork():
     os._exit(7)
@@ -40,5 +40,5 @@ wait_for(Path('release-stdout').exists)
 os.write(1, encoded[split:])
 os.close(1)
 wait_for(Path('release-stderr').exists)
-os.write(2, b'\xb8\xad')
+os.write(2, '中'.encode())
 os._exit(0)
