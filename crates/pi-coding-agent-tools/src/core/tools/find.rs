@@ -276,24 +276,19 @@ fn build_fd_arguments(
 
 fn build_fd_pattern_arguments(search_path: &JsString, pattern: &JsString) -> (Vec<JsString>, JsString) {
     let root_pattern = strip_leading_dot_segments(pattern);
-    let mut effective_pattern = root_pattern.clone();
-    let mut arguments = Vec::new();
-    if pattern.contains('/') {
-        arguments.push("--full-path".into());
-        if !root_pattern.starts_with('/') {
-            let escaped_root = escape_fd_glob_root(&normalize_posix_path(search_path));
-            let root = if escaped_root.ends_with('/') {
-                escaped_root.slice(0, escaped_root.len() - 1)
-            } else {
-                escaped_root
-            };
-            effective_pattern = root + "/" + &root_pattern;
-            if root_pattern.to_lowercase() == root_pattern {
-                arguments.push("--ignore-case".into());
-            }
-        }
+    if !pattern.contains('/') {
+        return (Vec::new(), root_pattern);
     }
-    (arguments, effective_pattern)
+    let mut arguments = vec!["--full-path".into()];
+    if root_pattern.starts_with('/') {
+        return (arguments, root_pattern);
+    }
+    if root_pattern.to_lowercase() == root_pattern {
+        arguments.push("--ignore-case".into());
+    }
+    let escaped_root = escape_fd_glob_root(&normalize_posix_path(search_path));
+    let root = escaped_root.strip_suffix('/').unwrap_or(escaped_root);
+    (arguments, root + "/" + root_pattern)
 }
 
 fn format_custom_find_output(
@@ -365,11 +360,11 @@ fn normalize_find_limit(limit: Option<f64>) -> f64 {
 }
 
 fn strip_leading_dot_segments(pattern: &JsString) -> JsString {
-    let mut root_pattern = pattern.clone();
-    while let Some(without_prefix) = root_pattern.strip_prefix("./") {
-        root_pattern = without_prefix;
+    let mut units = pattern.units();
+    while let Some(rest) = units.strip_prefix(&[u16::from(b'.'), u16::from(b'/')]) {
+        units = rest;
     }
-    root_pattern
+    JsString::from_utf16(units.to_vec())
 }
 
 fn normalize_posix_path(path: &JsString) -> JsString {
