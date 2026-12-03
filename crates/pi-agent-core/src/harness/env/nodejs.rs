@@ -725,32 +725,16 @@ struct Utf8StreamDecoder {
 
 impl Utf8StreamDecoder {
     fn push(&mut self, bytes: &[u8]) -> String {
-        self.pending.extend_from_slice(bytes);
-        let mut output = String::new();
-        loop {
-            match std::str::from_utf8(&self.pending) {
-                Ok(text) => {
-                    output.push_str(text);
-                    self.pending.clear();
-                    break;
-                }
-                Err(error) => {
-                    let valid = error.valid_up_to();
-                    output.push_str(std::str::from_utf8(&self.pending[..valid]).expect("valid UTF-8 prefix"));
-                    match error.error_len() {
-                        Some(length) => {
-                            output.push('\u{fffd}');
-                            self.pending.drain(..valid + length);
-                        }
-                        None => {
-                            self.pending.drain(..valid);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        output
+        let mut pending = std::mem::take(&mut self.pending);
+        let bytes = if pending.is_empty() {
+            bytes
+        } else {
+            pending.extend_from_slice(bytes);
+            &pending
+        };
+        let (complete, tail) = bytes.split_at(node_utf8_prefix_len(bytes));
+        self.pending.extend_from_slice(tail);
+        String::from_utf8_lossy(complete).into_owned()
     }
 
     fn finish(&mut self) -> String {
@@ -758,6 +742,25 @@ impl Utf8StreamDecoder {
         self.pending.clear();
         output
     }
+}
+
+// StringDecoder waits for a lead byte's indicated width, even when the prefix is already invalid.
+fn node_utf8_prefix_len(bytes: &[u8]) -> usize {
+    for (offset, &byte) in bytes.iter().rev().take(3).enumerate() {
+        let width = match byte {
+            0x80..=0xbf => continue,
+            0xc0..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf7 => 4,
+            _ => break,
+        };
+        let suffix_len = offset + 1;
+        if suffix_len < width {
+            return bytes.len() - suffix_len;
+        }
+        break;
+    }
+    bytes.len()
 }
 
 fn resolve_timeout_ms(timeout: Option<f64>) -> Result<Option<f64>, ExecutionError> {
@@ -1195,5 +1198,29 @@ fn node_normalize(path: &JsString) -> JsString {
         ".".into()
     } else {
         joined
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn shell_pipe_callback_preserves_bom_and_node_chunk_boundaries() {
+        let reader = b"\xef\xbb"
+            .as_slice()
+            .chain(b"\xbfA\xed\xa0".as_slice())
+            .chain(b"X\xf0\x9f".as_slice());
+        let output = Arc::new(Mutex::new(String::new()));
+        let callbacks = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&callbacks);
+        let callback: Arc<ShellOutputHandler> = Arc::new(move |text| {
+            observed.lock().unwrap().push(text.to_owned());
+            Ok(())
+        });
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        read_stream(reader, StreamKind::Stdout, Arc::clone(&output), Some(callback), sender).await;
+        assert_eq!(*callbacks.lock().unwrap(), ["\u{feff}A", "��X", "�"]);
+        assert_eq!(*output.lock().unwrap(), "\u{feff}A��X�");
     }
 }
