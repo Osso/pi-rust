@@ -1,6 +1,6 @@
 //! Hard storage and prompt caps for agent tool results.
 
-use pi_js_compat::js_json::{JsString, JsValue, stringify_lossless};
+use pi_js_compat::js_json::{JsString, JsValue, node_utf8_len, stringify_lossless};
 
 use super::types::AgentToolResult;
 use crate::harness::utils::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
@@ -74,9 +74,5 @@ fn capped_line_start(units: &[u16]) -> usize {
 
 fn exceeds_byte_cap(units: &[u16]) -> bool {
     // Each UTF-16 unit accounts for at least one UTF-8 byte, including unpaired surrogates.
-    units.len() > MAX_TOOL_RESULT_TEXT_BYTES
-        || char::decode_utf16(units.iter().copied())
-            .map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER).len_utf8())
-            .sum::<usize>()
-            > MAX_TOOL_RESULT_TEXT_BYTES
+    units.len() > MAX_TOOL_RESULT_TEXT_BYTES || node_utf8_len(units) > MAX_TOOL_RESULT_TEXT_BYTES
 }

@@ -377,6 +377,13 @@ pub fn encode_node_utf8(text: &JsString) -> String {
     String::from_utf16_lossy(text.units())
 }
 
+/// Counts Node UTF-8 bytes without allocating, including replacements for lone surrogates.
+pub fn node_utf8_len(units: &[u16]) -> usize {
+    char::decode_utf16(units.iter().copied())
+        .map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER).len_utf8())
+        .sum()
+}
+
 /// `node:sqlite` binds a JavaScript string as UTF-8 TEXT, replacing unpaired surrogates with U+FFFD.
 #[cfg(feature = "rusqlite")]
 impl rusqlite::ToSql for JsString {

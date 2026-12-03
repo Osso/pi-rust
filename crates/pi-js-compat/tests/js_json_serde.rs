@@ -22,6 +22,22 @@ fn utf16_helpers_and_node_write_boundary_preserve_distinct_authorities() {
 }
 
 #[test]
+fn node_utf8_len_counts_mixed_utf16_units() {
+    use pi_js_compat::js_json::{encode_node_utf8, node_utf8_len};
+
+    let units = [0x41, 0xe9, 0x20ac, 0xd83d, 0xde00, 0xd800, 0x42, 0xdfff];
+    assert_eq!(node_utf8_len(&[]), 0);
+    assert_eq!(node_utf8_len(&units), 17);
+    assert_eq!(node_utf8_len(&units[3..5]), 4);
+    assert_eq!(node_utf8_len(&units[5..6]), 3);
+    assert_eq!(node_utf8_len(&units[7..]), 3);
+    assert_eq!(
+        node_utf8_len(&units),
+        encode_node_utf8(&JsString::from_utf16(units.to_vec())).len()
+    );
+}
+
+#[test]
 fn object_fields_and_scalar_serde_value_inputs_are_exact() {
     #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
     struct Record {

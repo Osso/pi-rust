@@ -38,7 +38,7 @@ pub enum TruncatedBy {
     Bytes,
 }
 
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, node_utf8_len};
 const TRUNCATION_MARKER: &str = "... [truncated]";
 
 /// Truncated output and source-compatible metadata.
@@ -87,7 +87,7 @@ pub fn truncate_head(content: impl Into<JsString>, options: TruncationOptions) -
         return untruncated_result(content, totals, options);
     }
     let mut lines = counted_lines(&content).peekable();
-    if lines.peek().map_or(0, |line| utf8_len(line)) as f64 > options.max_bytes {
+    if lines.peek().map_or(0, |line| node_utf8_len(line)) as f64 > options.max_bytes {
         return empty_head_byte_result(totals, options);
     }
     let selected = select_lines(lines, options);
@@ -109,7 +109,7 @@ pub fn truncate_tail(content: impl Into<JsString>, options: TruncationOptions) -
         let line = last_line.expect("byte overflow requires a line");
         let partial = truncate_string_to_bytes_from_end(line, options.max_bytes);
         selected.lines = 1;
-        selected.bytes = utf8_len(partial.units());
+        selected.bytes = node_utf8_len(partial.units());
         selected.last_line_partial = true;
         return selected.into_result(partial, totals, options);
     }
@@ -169,7 +169,7 @@ impl Totals {
         let newlines = content.units().iter().filter(|&&unit| unit == LF).count();
         Self {
             lines: newlines + usize::from(!content.is_empty() && content.units().last() != Some(&LF)),
-            bytes: utf8_len(content.units()),
+            bytes: node_utf8_len(content.units()),
         }
     }
 
@@ -190,12 +190,6 @@ fn counted_lines(content: &JsString) -> impl DoubleEndedIterator<Item = &[u16]> 
         .units()
         .split_inclusive(|unit| *unit == LF)
         .map(|line| line.strip_suffix(&[LF]).unwrap_or(line))
-}
-
-fn utf8_len(units: &[u16]) -> usize {
-    char::decode_utf16(units.iter().copied())
-        .map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER).len_utf8())
-        .sum()
 }
 
 struct LineSelection {
@@ -219,7 +213,7 @@ fn select_lines<'a>(lines: impl Iterator<Item = &'a [u16]>, options: TruncationO
             break;
         }
         let separator = usize::from(selected.lines != 0);
-        let bytes = utf8_len(line) + separator;
+        let bytes = node_utf8_len(line) + separator;
         if (selected.bytes + bytes) as f64 > options.max_bytes {
             selected.truncated_by = TruncatedBy::Bytes;
             break;
