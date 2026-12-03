@@ -13,6 +13,7 @@ Rust loads registered native ports through existing settings extension paths, pa
 
 - The `pi` binary passes the native-port registry to every resource loader it builds (startup and project-trust bootstrap), so settings `packages` and auto-discovered extension files select native ports. Proof: `native_user_extensions_process` real-startup test (RED reproduced the user-reported invalid-factory errors).
 - The native [`regex_replace` tool](native-regex-replace.md) links its engine; package discovery does not require a separately installed replacement executable.
+- The [native Sketchy wrapper](native-sketchy.md) retains the installed Node engine and uses the hidden directory-entry identity `<native:extensions/sketchy/index.ts>`.
 
 ## Bundled Claude bridge coexistence
 
