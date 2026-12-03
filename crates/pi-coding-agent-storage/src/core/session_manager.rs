@@ -2378,13 +2378,10 @@ pub fn build_session_info(file_path: &JsString) -> Option<SessionInfo> {
 fn list_sessions_from_dir(
     dir: &JsString,
     progress: Option<&mut dyn FnMut(usize, usize)>,
-    progress_offset: usize,
-    progress_total: Option<usize>,
     indexed_paths: Option<&BTreeSet<JsString>>,
 ) -> Result<Vec<SessionInfo>, SessionManagerError> {
-    let mut sessions = Vec::new();
     let Ok(entries) = fs::read_dir(encode_node_utf8(dir)) else {
-        return Ok(sessions);
+        return Ok(Vec::new());
     };
     let mut names: Vec<_> = entries
         .flatten()
@@ -2392,15 +2389,23 @@ fn list_sessions_from_dir(
         .filter(|name| name.as_encoded_bytes().ends_with(b".jsonl"))
         .collect();
     names.sort_unstable();
-    let total = progress_total.unwrap_or(names.len());
-    let mut loaded = 0;
-    let mut progress = progress;
-    for name in names {
-        loaded += 1;
+    let files = names
+        .into_iter()
+        .map(|name| node_join(dir, name.to_string_lossy().as_ref()));
+    scan_session_files(files, progress, indexed_paths)
+}
+
+fn scan_session_files(
+    files: impl ExactSizeIterator<Item = JsString>,
+    mut progress: Option<&mut dyn FnMut(usize, usize)>,
+    indexed_paths: Option<&BTreeSet<JsString>>,
+) -> Result<Vec<SessionInfo>, SessionManagerError> {
+    let total = files.len();
+    let mut sessions = Vec::new();
+    for (index, file) in files.enumerate() {
         if let Some(progress) = progress.as_deref_mut() {
-            progress(progress_offset + loaded, total);
+            progress(index + 1, total);
         }
-        let file = node_join(dir, name.to_string_lossy().as_ref());
         if let Some(info) = read_unindexed_session_info(&file, indexed_paths)? {
             sessions.push(info);
         }
@@ -2448,20 +2453,10 @@ fn list_default_session_root(
     }
     // PathBuf compares components: directory name first, then filename, as in nested readdir.
     files.sort();
-    let total = files.len();
-    let mut loaded = 0;
-    let mut sessions = Vec::new();
-    let mut progress = progress;
-    for path in files {
-        loaded += 1;
-        if let Some(progress) = progress.as_deref_mut() {
-            progress(loaded, total);
-        }
-        let file = JsString::from(path.to_string_lossy().as_ref());
-        if let Some(info) = read_unindexed_session_info(&file, indexed_paths)? {
-            sessions.push(info);
-        }
-    }
+    let files = files
+        .into_iter()
+        .map(|path| JsString::from(path.to_string_lossy().as_ref()));
+    let mut sessions = scan_session_files(files, progress, indexed_paths)?;
     sort_session_infos(&mut sessions);
     Ok(sessions)
 }
@@ -4216,7 +4211,7 @@ impl SessionManager {
         if let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) {
             if custom_session_dir.is_some() {
                 backfill_session_index(control_db_path, &dir, |indexed_paths| {
-                    list_sessions_from_dir(&dir, progress, 0, None, Some(indexed_paths))
+                    list_sessions_from_dir(&dir, progress, Some(indexed_paths))
                 })?;
             } else {
                 let root = get_sessions_dir()?;
@@ -4235,7 +4230,7 @@ impl SessionManager {
         }
         let filter_cwd = custom_session_dir.is_some() && !uses_default_session_dir_for(cwd, &dir)?;
         let resolved_cwd = resolve(cwd)?;
-        let mut sessions = list_sessions_from_dir(&dir, progress, 0, None, None)?;
+        let mut sessions = list_sessions_from_dir(&dir, progress, None)?;
         if filter_cwd {
             sessions.retain(|session| session_cwd_matches(Some(&session.cwd), &resolved_cwd));
         }
@@ -4272,7 +4267,7 @@ impl SessionManager {
         if let Some(dir) = session_dir.map(resolve).transpose()?.filter(|dir| !dir.is_empty()) {
             if let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) {
                 backfill_session_index(control_db_path, &dir, |indexed_paths| {
-                    list_sessions_from_dir(&dir, progress, 0, None, Some(indexed_paths))
+                    list_sessions_from_dir(&dir, progress, Some(indexed_paths))
                 })?;
                 return list_metadata_sessions(
                     control_db_path,
@@ -4283,7 +4278,7 @@ impl SessionManager {
                     },
                 );
             }
-            let mut sessions = list_sessions_from_dir(&dir, progress, 0, None, None)?;
+            let mut sessions = list_sessions_from_dir(&dir, progress, None)?;
             sessions.retain(|session| !is_resident_session(session));
             sort_session_infos(&mut sessions);
             return Ok(sessions);

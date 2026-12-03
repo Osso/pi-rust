@@ -590,7 +590,11 @@ fn default_session_discovery_follows_directory_links_and_ignores_file_links() {
     assert!(expected_sessions.iter().any(|session| session["id"] == "regular-id"));
     assert!(!expected_sessions.iter().any(|session| session["id"] == "file-link-id"));
 
-    let native = SessionManager::list_all(None, None, None).unwrap();
+    let mut progress = Vec::new();
+    let native =
+        SessionManager::list_all(None, Some(&mut |loaded, total| progress.push([loaded, total])), None).unwrap();
+    assert!(progress.len() >= 2);
+    assert_eq!(json!(progress), expected["progress"]);
     let wanted = ["linked-id", "regular-id", "file-link-id"];
     let native_rows = native
         .into_iter()
