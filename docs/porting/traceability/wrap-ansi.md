@@ -16,6 +16,8 @@ Pinned source: `packages/tui/src/wrap-ansi.ts` at the [common pin](../source-loc
 
 At width 3, executing `wrapTextWithAnsi` at parent `5a2e829f9` returned four rows for red `cat hello`, including a red-only row. At `1de45929a` it returned three (`cat`, `hel`, `lo`), but red `cat\n\nhello` still returned four. The native regressions compare complete rows, including SGR, BEL/ST link boundaries, and an OSC 133 marker followed by text containing the lone UTF-16 unit `0xD800`.
 
+Comparing the raw utility corpus at widths 0–5 against both sources found two changed wrap results: the styled and linked raw strings at width 1. `crates/pi-tui/tests/support/wrap-width-one-1de45929a.json` records those exact rows from the published module. `raw_utils.rs` still checks all other results against the live common pin.
+
 Rust tests: `crates/pi-tui/tests/wrap_ansi.rs`, existing `crates/pi-tui/tests/utils.rs`, and the pinned differential in `crates/pi-tui/tests/differential_utils.rs`. The oracle now imports `wrap-ansi.ts`, not the removed `utils.ts` export.
 
 The public Rust wrapper accepts `usize`; component-internal signed width arithmetic remains in `wrap_text_with_ansi_signed`. Text values remain `JsString`; wrapping does not convert through lossy UTF-8.
