@@ -10,7 +10,7 @@ use pi_js_compat::js_json::JsValue;
 use std::cell::RefCell;
 use std::io;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use pi_agent_core::agent::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolError};
 use pi_ai::request::BoxFuture;
@@ -514,6 +514,30 @@ fn set_edit_preview(
     changed
 }
 
+// Only a rejected ownerless preview needs to wait. Successful previews still have no target.
+thread_local! {
+    static PREVIEW_TURN: RefCell<Option<Arc<Mutex<()>>>> = const { RefCell::new(None) };
+}
+
+/// Finish synchronous caller work before an ownerless preview can report a fatal error.
+/// Nested calls belong to the outer turn; independent caller threads do not block each other.
+pub(crate) fn with_edit_preview_turn<T>(work: impl FnOnce() -> T) -> T {
+    if PREVIEW_TURN.with_borrow(Option::is_some) {
+        return work();
+    }
+    struct ClearTurn;
+    impl Drop for ClearTurn {
+        fn drop(&mut self) {
+            PREVIEW_TURN.take();
+        }
+    }
+    let gate = Arc::new(Mutex::new(()));
+    let _hold = gate.lock().expect("new turn mutex");
+    PREVIEW_TURN.set(Some(gate.clone()));
+    let _clear = ClearTurn;
+    work()
+}
+
 fn request_edit_preview(
     state: &crate::core::extensions::types::ToolRenderState,
     path: JsString,
@@ -528,6 +552,7 @@ fn request_edit_preview(
         }
     });
     let executor = state.completion_executor();
+    let turn = PREVIEW_TURN.with_borrow(Clone::clone);
     let state = state.clone();
     std::thread::spawn(move || {
         let outcome = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -541,7 +566,9 @@ fn request_edit_preview(
                 apply_edit_preview_completion(&state, outcome, args_key, invalidate);
             }));
         } else if let Err(error) = outcome {
-            // Rejection remains observable even when successful completion has no target.
+            if let Some(gate) = turn {
+                drop(gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+            }
             crate::utils::uncaught::throw_callback_uncaught(*error);
         }
         // None has no successful rerender target: frozen export-html/index.ts:184-230.

@@ -153,6 +153,94 @@ fn default_preview_rejection_crashes_after_the_sync_turn_with_node_stderr() {
     }
 }
 
+#[tokio::test]
+#[ignore = "invoked by export process-boundary differential"]
+async fn export_rejected_preview_child() {
+    use pi_coding_agent::core::export_html::{
+        ExportOptions, ToolHtmlRendererDeps, create_tool_html_renderer, export_session_to_html,
+    };
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use pi_coding_agent::core::tools::edit::create_edit_tool_definition;
+
+    let Ok(input) = std::env::var("PI_EDIT_EXPORT_INPUT") else {
+        return;
+    };
+    uncaught::install_uncaught_handler();
+    let session = SessionManager::open_read_only(&input.into(), None).unwrap();
+    let cwd = session.get_cwd().clone();
+    let definition = create_edit_tool_definition(&cwd, Default::default());
+    let theme_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
+    let theme = load_theme_from_path(&theme_path.to_str().unwrap().into(), Some(ColorMode::Truecolor)).unwrap();
+    let renderer = create_tool_html_renderer(ToolHtmlRendererDeps {
+        get_tool_definition: Arc::new(move |name| (name == "custom-edit").then(|| definition.clone())),
+        theme: Arc::new(theme),
+        cwd,
+        width: None,
+        completion_executor: None,
+    });
+    let options = ExportOptions {
+        output_path: Some(std::env::var("PI_EDIT_EXPORT_OUTPUT").unwrap().into()),
+        tool_renderer: Some(renderer),
+        theme_name: None,
+    };
+    export_session_to_html(&session, None, Some(options)).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    panic!("preview rejection was lost");
+}
+
+#[test]
+fn no_owner_custom_edit_export_writes_html_before_fatal_rejection() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("session.jsonl");
+    let fixture = include_str!("fixtures/export-session.jsonl").replace(
+        r#""name":"custom","arguments":{"x":1}"#,
+        r#""name":"custom-edit","arguments":{"path":"file:///tmp/%","edits":[{"oldText":"before","newText":"after"}]}"#,
+    );
+    std::fs::write(&input, fixture).unwrap();
+    let lock = oracle::read_source_lock();
+    oracle::verify_source_head(&lock);
+    for frozen in [true, false] {
+        let html = dir.path().join(if frozen { "source.html" } else { "native.html" });
+        let env = [
+            ("PI_EDIT_EXPORT_INPUT", input.clone().into_os_string()),
+            ("PI_EDIT_EXPORT_OUTPUT", html.clone().into_os_string()),
+        ];
+        let output = if frozen {
+            oracle::spawn_oracle_process(
+                &lock,
+                "edit-preview-export-rejection.mts",
+                "packages/coding-agent/src/core",
+                &env,
+                std::process::Stdio::piped(),
+            )
+            .wait_with_output()
+            .unwrap()
+        } else {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "export_rejected_preview_child", "--nocapture"])
+                .envs(env)
+                .output()
+                .unwrap()
+        };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "frozen={frozen}: {stderr}");
+        assert!(
+            stderr.lines().any(|line| line == "URIError: URI malformed"),
+            "frozen={frozen}: {stderr}"
+        );
+        let written =
+            std::fs::read_to_string(html).unwrap_or_else(|error| panic!("missing export, frozen={frozen}: {error}"));
+        assert!(
+            written.trim_end().ends_with("</html>"),
+            "incomplete export, frozen={frozen}"
+        );
+        if !frozen {
+            let expected = std::fs::read_to_string(dir.path().join("source.html")).unwrap();
+            assert!(written == expected, "exported HTML differs from the frozen file");
+        }
+    }
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
