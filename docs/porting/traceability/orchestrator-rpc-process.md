@@ -20,16 +20,19 @@ The pinned source now ignores malformed JSON and parsed non-object/array child f
 
 Proof is bounded to the listed representable runtime/serialization cases; no exhaustive platform or mutation-coverage percentage is claimed.
 
-## EOF and close — `440651182`
+## EOF, close, and stderr snapshots — `440651182`, `8ab6a4817`
 
-| Phase | Source and native proof |
+The pinned wrapper accumulates decoded text from `stderr.setEncoding("utf8")`. For a live snapshot, Rust uses the shared Node decoder's prefix rule: it waits for the width indicated by the lead byte, even if the partial sequence is already invalid. Once stderr reaches EOF, Rust decodes all collected stderr bytes.
+
+| Phase | Behavioral proof |
 |---|---|
-| Child exits; descendant still owns the pipes | `inherited_pipes_deliver_final_reply_before_close`: new sends fail with only the UTF-8 stderr prefix decoded so far. Existing requests and exit listeners remain live. |
-| Stdout ends before stderr | The same fixture splits a final reply across writes and omits LF. Both process wrappers resolve that reply before releasing the stderr gate. See the [line-reader trace](orchestrator-rpc-lines.md). |
-| Both pipes close | The missing request and exit listener receive the same code, signal and final stderr, including the completed split scalar. A child-process error uses the immediate finish path instead. |
+| Child exits; descendant still owns the pipes | `verifier_regressions::inherited_pipes_deliver_final_reply_before_close` compares pinned TS and Rust. A new send fails with `RPC process is not running. Stderr: late diagnostic `: the live snapshot omits the pending bytes `ED A0`. Existing requests and exit listeners remain live. |
+| Stdout ends before stderr | The same fixture splits valid `中` across writes in the final stdout reply and omits LF. Both wrappers resolve the reply before stderr closes. See the [line-reader trace](orchestrator-rpc-lines.md). |
+| Both pipes close | The descendant writes a full `中` to stderr before it closes. The pending request and exit listener get the same error: `RPC process exited (code=7 signal=null). Stderr: late diagnostic ��中`. The two U+FFFD characters come from `ED A0`, not from `中`. A child-process error uses the immediate finish path instead. |
+| Valid scalar split across stderr writes | The `stderr_utf8` case in `rpc_process::child_jsonl_eof_and_utf8_decoding_match_frozen_node_streams` splits a valid `中` across stderr writes and compares the final error with pinned TS. |
 | Explicit disposal | `disposal_waits_for_exit_but_not_for_inherited_pipe_eof` holds the pipes past SIGTERM; `dispose` returns before the exit listener runs. |
 
-RED against the new pin: Rust rejected the final reply at exit. A second RED exposed a premature U+FFFD in the post-exit send error. The native wrapper now separates exit from close and reports only decoded stderr until EOF.
+RED for `440651182`: Rust rejected the final reply at exit. A second RED exposed a premature U+FFFD in the post-exit send error. The native wrapper separates exit from close; `8ab6a4817` extends the live snapshot rule to already-invalid partial sequences.
 
 ## Historical verifier correction (2026-10-21; exit timing superseded by `440651182`)
 

@@ -8,7 +8,7 @@ Status: **done** for the pinned CLI contract. Prior-pin proof: [Q3 proof and nat
 | printHelp; pinned package version `1.0.0`; no args/help/version/unknown/usage | actual frozen subprocess stdout/stderr/exit codes compared byte-for-byte: cli |
 | getFlagValue; list/spawn/status/stop/rpc; printResponse | first-flag semantics, default cwd and JSON request/pretty response bytes compared to frozen: cli |
 | rpcStream stdin | [Shared LF/EOF reader](orchestrator-rpc-lines.md); cross-language socket and pipe test checks both ordered commands, exactly one LF per command, replies after stdin EOF, output bytes and exit 0: `cli::rpc_stream_socket::forwards_final_command_once_and_accepts_the_late_reply_in_both_directions` |
-| rpcStream socket UTF-8 (`77953a261`) | real Unix socket and exact TypeScript/Rust stdout, stderr and exit code on clean EOF and Linux `ECONNRESET`: `tests/cli.rs::rpc_stream_socket` |
+| rpcStream socket UTF-8 (`77953a261`, `8ab6a4817`) | `tests/cli.rs::rpc_stream_socket` compares exact pinned TypeScript/Rust stdout, stderr, and exit code in separate clean EOF and Linux `ECONNRESET` fixtures. |
 | main serve and native propagated errors | Approved library run entry returns code rather than exiting; owned native/frozen subprocesses prove normal SIGINT/SIGTERM, live IPC, socket removal, and exact startup-error message/exit1. |
 
 ## Re-pin audit — 258073c32
@@ -19,11 +19,16 @@ The pinned source uses `parseRpcClientMessage` for one-shot and streamed RPC inp
 
 - `parity_unknown_command_prints_diagnostic_before_usage` checks exit 1 and exact merged output for `stats`. The native CLI flushes the stderr diagnostic before it writes usage to stdout.
 
-## Socket UTF-8 delta — `77953a261`
+## Socket UTF-8 — `77953a261`, `8ab6a4817`
 
-The [delta lock](../delta-lock.json) selects the unchanged CLI and upstream regression at `ca9ba92c48d03076d76e603d41c170fc814e9c91`. The peer waits for stdout before it sends the continuation byte of `é`. The comparisons also cover a leading BOM and an incomplete four-byte character at the end of the socket stream. Clean EOF emits one U+FFFD and exits `0`; a read reset drops the pending bytes, prints `read ECONNRESET` after the connection notice, and exits `1`.
+The [`77953a261` delta lock](../delta-lock.json) records the unchanged CLI and upstream regression at `ca9ba92c48d03076d76e603d41c170fc814e9c91`. The pinned CLI uses `socket.setEncoding("utf8")`; Rust uses the shared Node decoder's prefix rule to keep partial sequences out of live stdout. Both current socket fixtures preserve a leading BOM and split a valid `é` across writes: the peer waits for stdout before it sends the continuation byte.
 
-**RED:** Both socket tests matched the TypeScript expectations, then failed against Rust (`caf��`; an extra U+FFFD on reset). **GREEN:** `cargo test -p pi-orchestrator --test cli` passed 8/8 with Node v26.13.0, including both socket comparisons.
+| Socket termination | Current fixture and expected output |
+|---|---|
+| Clean EOF | `preserves_split_utf8_and_replaces_eof_tail` ends with `F0 9F 92` (an incomplete four-byte sequence). Stdout ends with one U+FFFD, stderr contains only the connection notice, and the CLI exits `0`. |
+| Linux reset | `reports_read_error_without_flushing_utf8_tail` ends with `ED A0` (an already-invalid prefix of the indicated three-byte sequence). The CLI drops those pending bytes without emitting U+FFFD, prints `read ECONNRESET` after the connection notice, and exits `1`. |
+
+**Historical `77953a261` proof:** Both socket tests matched the TypeScript expectations, then failed against Rust (`caf��`; an extra U+FFFD on reset). After the fix, `cargo test -p pi-orchestrator --test cli` passed 8/8 with Node v26.13.0. The reset fixture now uses `ED A0` rather than the clean EOF fixture's tail.
 
 ## Explicit proof gaps
 - Process-global CLI serve and error behavior is now proved in cli_serve_process.rs; the only ignored function is its parent-invoked child helper.
