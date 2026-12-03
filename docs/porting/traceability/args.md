@@ -5,7 +5,7 @@ Rust: `crates/pi-coding-agent-data/src/cli/args.rs`.
 
 ## `04c1895ef`: help text (prepared source `57306b4d8`)
 
-**VERIFIED (literal `printHelp([])` stdout, `NO_COLOR=1`):** Before the port, Rust differed from the prepared TypeScript output on exactly four lines: the `ask_questions` exclusion example and the `grep`, `find`, `ls` default descriptions. After the port all 10,503 bytes matched, including the final newline. `prints_help_with_and_without_extension_flags` checks the example and all three lines. This change does not alter tool selection. The common-pin help differential still reads the old wording until the source lock advances.
+**VERIFIED (literal `printHelp([])` stdout, `NO_COLOR=1`):** Before the port, Rust differed from the prepared TypeScript output on exactly four lines: the `ask_questions` exclusion example and the `grep`, `find`, `ls` default descriptions. After the port all 10,503 bytes matched, including the final newline. `prints_help_with_and_without_extension_flags` checks the example and all three lines. This change does not alter tool selection. At common pin `57306b4d8`, `help_output_matches_the_pinned_typescript_source` passed with and without extension flags.
 
 ## `367d0b41a` re-pin: required values
 

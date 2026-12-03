@@ -12,11 +12,11 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 ## Re-pin reconciliation (verified: 2026-12-02)
 
-VERIFIED (Git): `057ff305bdd1045932e4fc44924571d1f26bf816`, tree `7c265f84e1f7ab8cb493a092f68c253d40a773ca`, includes seven commits after `367d0b41a`. The base matrix is Rust commit `2667eab0c` (905 rows, 210,670 lines).
+VERIFIED (Git): `57306b4d8442e673e1ec8020da9bf534002983ef`, tree `f4367fab76bb3cc9b9f799e126fd2ad0a1606ad2`, includes seven commits after `057ff305b`. The base matrix is Rust commit `23dbcc7a5` (906 rows, 210,732 lines; 877 done, 29 gaps).
 
-VERIFIED (inventory): **906 unique files / 210,732 lines**: `done` 877, `gap` 29, `partial` 0, `todo` 0. See the [active re-pin proof inventory](repin-057ff305b-proof.md).
+VERIFIED (inventory): **906 unique files / 210,758 lines**: `done` 877, `gap` 29, `partial` 0, `todo` 0. The [re-pin proof](repin-57306b4d8-proof.md) records the five changed rows and their focused checks.
 
-VERIFIED (classification): the [21 package paths](repin-classification.json) match `git diff --name-status -M50% 367d0b41a 057ff305b -- packages`. Nine product rows changed (one added); four package documents and eight test/fixture paths do not enter the matrix. Two additional changed documents outside `packages/` are also excluded. The previous classification is at `2667eab0c:docs/porting/repin-classification.json`.
+VERIFIED (classification): the [16 package paths](repin-classification.json) match `git diff --name-status -M50% 057ff305b 57306b4d8 -- packages`: five product files, five tests and six documents. All are modified. One additional document outside `packages/` is excluded. The previous classification is at `23dbcc7a5:docs/porting/repin-classification.json`.
 
 ## Repeatable validation
 
