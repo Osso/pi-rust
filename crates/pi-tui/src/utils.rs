@@ -171,8 +171,15 @@ fn grapheme_width(segment: &[u16]) -> usize {
     width
 }
 
+fn measured_graphemes(units: &[u16]) -> impl Iterator<Item = (&[u16], usize)> {
+    grapheme_ranges(units).map(|(start, end)| {
+        let segment = &units[start..end];
+        (segment, grapheme_width(segment))
+    })
+}
+
 fn grapheme_widths(units: &[u16]) -> impl Iterator<Item = usize> {
-    grapheme_ranges(units).map(|(start, end)| grapheme_width(&units[start..end]))
+    measured_graphemes(units).map(|(_, width)| width)
 }
 
 /// Calculate the visible width of a string in terminal columns.
@@ -483,11 +490,6 @@ impl AnsiCodeTracker {
         self.strikethrough = false;
         self.fg_color = None;
         self.bg_color = None;
-    }
-
-    fn clear(&mut self) {
-        self.reset();
-        self.active_hyperlink = None;
     }
 
     fn get_active_codes(&self) -> JsString {
@@ -1128,7 +1130,6 @@ impl TruncationState {
 
 /// Extract a range of visible columns from a line. Handles ANSI codes and wide chars.
 pub fn slice_by_column(line: impl Into<JsString>, start_col: usize, length: usize, strict: bool) -> JsString {
-    let line = &line.into();
     slice_with_width(line, start_col, length, strict).text
 }
 
@@ -1146,20 +1147,19 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
         };
     }
     let end_col = start_col + length;
-    let mut result = JsString::default();
+    let mut result = Vec::new();
     let mut result_width = 0;
     let mut current_col = 0;
     let mut index = 0;
-    let mut pending_ansi = JsString::default();
+    let mut pending_ansi = Vec::new();
 
     while index < line.len() {
         if let Some(ansi) = ansi_code_at(line, index) {
             if current_col >= start_col && current_col < end_col {
-                result.push_str(&pending_ansi);
-                clear(&mut pending_ansi);
-                result.push_str(&ansi.code);
-            } else if current_col < start_col && !ansi.code.starts_with("\x1b_") {
-                pending_ansi.push_str(&ansi.code);
+                result.append(&mut pending_ansi);
+                result.extend_from_slice(ansi.code.units());
+            } else if current_col < start_col && !is_apc_sequence(&ansi.code) {
+                pending_ansi.extend_from_slice(ansi.code.units());
             }
             index += ansi.length;
             continue;
@@ -1170,14 +1170,12 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
             text_end += next_char_len(line, text_end);
         }
 
-        for segment in graphemes(&line.slice(index, text_end)) {
-            let width = grapheme_width(segment.units());
+        for (segment, width) in measured_graphemes(&line.units()[index..text_end]) {
             let in_range = current_col >= start_col && current_col < end_col;
             let fits = !strict || current_col + width <= end_col;
             if in_range && fits {
-                result.push_str(&pending_ansi);
-                clear(&mut pending_ansi);
-                result.push_str(&segment);
+                result.append(&mut pending_ansi);
+                result.extend_from_slice(segment);
                 result_width += width;
             }
             current_col += width;
@@ -1192,16 +1190,16 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
     }
 
     SliceWithWidth {
-        text: result,
+        text: JsString::from_utf16(result),
         width: result_width,
     }
 }
 
-/// Extract "before" and "after" segments from a line in a single pass.
 fn is_apc_sequence(code: &JsString) -> bool {
     code.units().get(1) == Some(&(b'_' as u16))
 }
 
+/// Extract "before" and "after" segments from a line in a single pass.
 pub fn extract_segments(
     line: impl Into<JsString>,
     before_end: usize,
@@ -1210,28 +1208,28 @@ pub fn extract_segments(
     strict_after: bool,
 ) -> Segments {
     let line = &line.into();
-    let mut before = JsString::default();
+    let mut before = Vec::new();
     let mut before_width = 0;
-    let mut after = JsString::default();
+    let mut after = Vec::new();
     let mut after_width = 0;
     let mut current_col = 0;
     let mut index = 0;
-    let mut pending_ansi_before = JsString::default();
+    let mut pending_ansi_before = Vec::new();
     let mut after_started = false;
     let after_end = after_start + after_len;
+    let stop_col = if after_len == 0 { before_end } else { after_end };
     let mut tracker = AnsiCodeTracker::default();
-    tracker.clear();
 
     while index < line.len() {
         if let Some(ansi) = ansi_code_at(line, index) {
             tracker.process(&ansi.code);
             if current_col < before_end {
-                pending_ansi_before.push_str(&ansi.code);
+                pending_ansi_before.extend_from_slice(ansi.code.units());
             } else if current_col >= after_start
                 && current_col < after_end
                 && (after_started || is_apc_sequence(&ansi.code))
             {
-                after.push_str(&ansi.code);
+                after.extend_from_slice(ansi.code.units());
             }
             index += ansi.length;
             continue;
@@ -1242,54 +1240,42 @@ pub fn extract_segments(
             text_end += next_char_len(line, text_end);
         }
 
-        for segment in graphemes(&line.slice(index, text_end)) {
-            let width = grapheme_width(segment.units());
+        for (segment, width) in measured_graphemes(&line.units()[index..text_end]) {
             if current_col < before_end && current_col + width <= before_end {
-                before.push_str(&pending_ansi_before);
-                clear(&mut pending_ansi_before);
-                before.push_str(&segment);
+                before.append(&mut pending_ansi_before);
+                before.extend_from_slice(segment);
                 before_width += width;
             } else if current_col < after_start && current_col + width > after_start && after_len > 0 {
                 let overlap_width = current_col + width - after_start;
-                after.push_str(" ".repeat(overlap_width));
+                after.extend(std::iter::repeat_n(u16::from(b' '), overlap_width));
                 after_width += overlap_width;
             } else if current_col >= after_start && current_col < after_end {
                 let fits = !strict_after || current_col + width <= after_end;
                 if fits {
                     if !after_started {
-                        after.push_str(tracker.get_active_codes());
+                        after.extend_from_slice(tracker.get_active_codes().units());
                         after_started = true;
                     }
-                    after.push_str(&segment);
+                    after.extend_from_slice(segment);
                     after_width += width;
                 }
             }
 
             current_col += width;
-            let done = if after_len == 0 {
-                current_col >= before_end
-            } else {
-                current_col >= after_end
-            };
-            if done {
+            if current_col >= stop_col {
                 break;
             }
         }
         index = text_end;
-        let done = if after_len == 0 {
-            current_col >= before_end
-        } else {
-            current_col >= after_end
-        };
-        if done {
+        if current_col >= stop_col {
             break;
         }
     }
 
     Segments {
-        before,
+        before: JsString::from_utf16(before),
         before_width,
-        after,
+        after: JsString::from_utf16(after),
         after_width,
     }
 }
