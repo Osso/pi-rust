@@ -258,11 +258,12 @@ async fn run_stdio_connector(_path: &Path) -> Result<(), JsString> {
 
 #[cfg(unix)]
 async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> Result<(), JsString> {
+    let default_worker_executable = std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?;
     let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
     let settings = load_server_settings()?;
     let host_id = server_host_id();
     let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
-    let state = initialize_server_state(&settings, &host_id, &clients)?;
+    let state = initialize_server_state(&settings, &host_id, &clients, default_worker_executable)?;
     let listener = bind_server_listener(&path, find_bind_worker).await?;
     let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
@@ -299,6 +300,7 @@ fn initialize_server_state(
     settings: &ServerSettings,
     host_id: &JsString,
     clients: &ServerClients,
+    default_worker_executable: PathBuf,
 ) -> Result<Arc<ServerState>, JsString> {
     let mut hub = (settings.hub.as_ref() == Some(host_id)).then(|| ServerHub::new(host_id.clone()));
     let workers = Arc::new(Mutex::new(IndexMap::new()));
@@ -322,6 +324,7 @@ fn initialize_server_state(
         revisions,
         publish_updates,
         hub: Mutex::new(hub),
+        default_worker_executable,
         worker_executables: settings.worker_executables.clone(),
         allow_remote_execution: settings.allow_remote_execution,
         hub_request: Mutex::new(None),

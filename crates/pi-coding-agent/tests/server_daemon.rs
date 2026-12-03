@@ -1609,6 +1609,154 @@ async fn dedicated_rust_daemon_default_worker_is_running_and_has_a_live_listener
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn daemon_regression_default_worker_uses_replaced_executable() {
+    use std::os::unix::fs::MetadataExt;
+
+    let mut fixture = RealDaemonFixture::new();
+    let binary = fixture.path("pi-rust");
+    let replacement = fixture.path("replacement");
+    std::fs::copy(&fixture.executable, &binary).unwrap();
+    std::fs::copy(&fixture.executable, &replacement).unwrap();
+    fixture.executable = binary.clone();
+    let (mut server, mut client) = fixture.start().await;
+    let original_inode = std::fs::metadata(&binary).unwrap().ino();
+    std::fs::rename(&replacement, &binary).unwrap();
+    let replacement_inode = std::fs::metadata(&binary).unwrap().ino();
+    assert_ne!(original_inode, replacement_inode);
+    let response = daemon_request(
+        &mut client,
+        serde_json::json!({"id":"start","type":"start_session","cwd":fixture.path("work")}),
+    )
+    .await;
+    let data = daemon_data(response);
+    let id = data["session"]["sessionId"].as_str().unwrap();
+    let pid = assert_worker_launch(&fixture, id, None, "pi-rust", "pi-rpc").await;
+    let worker_inode = std::fs::metadata(format!("/proc/{pid}/exe")).unwrap().ino();
+    assert_eq!(worker_inode, replacement_inode);
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+// The mapped workers hold get_state open until the test releases each one.
+fn write_gated_restore_worker(fixture: &RealDaemonFixture) -> std::path::PathBuf {
+    let worker = fixture.path("gated-worker");
+    std::fs::write(
+        &worker,
+        r#"#!/usr/bin/python3
+import json, pathlib, select, sys
+path = pathlib.Path(sys.argv[sys.argv.index('--session') + 1])
+session = path.stem
+stdin = select.poll()
+stdin.register(sys.stdin, select.POLLHUP)
+for line in sys.stdin:
+    request = json.loads(line)
+    assert request['type'] == 'get_state'
+    pathlib.Path(session + '.waiting').touch()
+    while not pathlib.Path(session + '.release').exists():
+        if stdin.poll(20):
+            sys.exit(0)
+    reported = 'wrong-id' if session == 'restore-fail' else session
+    print(json.dumps({'type':'response','command':'get_state','id':request['id'], 'success':True,
+                      'data':{'sessionId':reported,'sessionFile':str(path)}}), flush=True)
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    worker
+}
+
+async fn wait_for_restore_workers(fixture: &RealDaemonFixture, ids: &[&str]) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !ids
+            .iter()
+            .all(|id| fixture.path(&format!("work/{id}.waiting")).exists())
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|error| panic!("workers {ids:?} should await readiness together: {error}"));
+}
+
+#[tokio::test]
+async fn daemon_regression_restore_workers_overlap_with_bounded_readiness() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let worker = write_gated_restore_worker(&fixture);
+    let ids = [
+        "restore-1",
+        "restore-2",
+        "restore-3",
+        "restore-4",
+        "restore-5",
+        "restore-fail",
+    ];
+    let cwd = fixture.path("work");
+    let mut mappings = serde_json::Map::new();
+    let mut records = Vec::new();
+    for id in ids {
+        fixture.seed_ended_session(id);
+        mappings.insert(id.to_owned(), json!(worker));
+        // Registration replaces these original records with the normal fields.
+        records.push(json!({"sessionId":id,"cwd":cwd,"pending":true}));
+    }
+    records.push(json!({"sessionId":"missing","cwd":cwd}));
+    let manifest = fixture.path("agent/server-sessions.json");
+    std::fs::write(&manifest, serde_json::to_vec(&records).unwrap()).unwrap();
+    std::fs::write(
+        fixture.path("agent/settings.json"),
+        json!({"server":{"workerExecutables":mappings}}).to_string(),
+    )
+    .unwrap();
+
+    let (mut server, mut client) = fixture.start().await;
+    wait_for_restore_workers(&fixture, &ids[..1]).await;
+    wait_for_restore_workers(&fixture, &ids[..4]).await;
+    let data = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_sessions"})).await);
+    for (index, id) in ids.iter().enumerate() {
+        let session = data["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|session| session["sessionId"] == *id)
+            .unwrap();
+        if index < 4 {
+            assert_eq!(session["owner"], "server", "reserved before readiness: {session}");
+            assert_eq!(session["attachment"], "rpc");
+        } else {
+            assert_eq!(session["owner"], "external", "outside restore limit: {session}");
+        }
+    }
+    // Release the fourth worker first: a slow first worker must not block the next start.
+    std::fs::write(cwd.join("restore-4.release"), "").unwrap();
+    wait_for_restore_workers(&fixture, &ids[4..5]).await;
+    for id in ids {
+        std::fs::write(cwd.join(format!("{id}.release")), "").unwrap();
+    }
+    let expected: Vec<_> = ids[..5].iter().map(|id| json!({"sessionId":id,"cwd":cwd})).collect();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let mut actual: Vec<serde_json::Value> =
+                serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+            actual.sort_by(|left, right| left["sessionId"].as_str().cmp(&right["sessionId"].as_str()));
+            let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
+            if actual == expected
+                && log.contains("not reopening session restore-fail: Resumed worker opened wrong-id")
+                && log.contains("not reopening session missing: it is not in the session directory")
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("all successful workers registered; failed and missing records removed");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn daemon_selects_only_global_exact_worker_executables_on_resume_and_restore() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();
@@ -1693,18 +1841,20 @@ async fn assert_mapped_restore_warnings(
     let records = fixture.path("agent/server-sessions.json");
     std::fs::write(&records, serde_json::to_vec(owned).unwrap()).unwrap();
     let (mut server, client) = fixture.start().await;
-    let expected = cases
+    let mut expected = cases
         .iter()
         .map(|case| case["restore"].as_str().unwrap())
         .collect::<Vec<_>>();
+    expected.sort_unstable();
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
-            let warnings: Vec<_> = log
+            let mut warnings: Vec<_> = log
                 .lines()
                 .filter(|line| line.starts_with("pi server: not reopening session "))
                 .collect();
             if warnings.len() >= expected.len() {
+                warnings.sort_unstable();
                 assert_eq!(warnings, expected);
                 break;
             }

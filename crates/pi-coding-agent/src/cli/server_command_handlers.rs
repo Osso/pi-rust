@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use futures_util::FutureExt;
+use futures_util::{FutureExt, StreamExt, stream};
 use indexmap::IndexMap;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless, to_js_string};
@@ -32,6 +32,8 @@ use crate::cli::server_worker::{
 use crate::core::session_control_db::ControlDbError;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
 use pi_coding_agent_base::server_wire::server_host_id;
+
+const OWNED_SESSION_RESTORE_CONCURRENCY: usize = 4;
 
 /// Dispatches a received frame before the transport processes the next frame or closes the client.
 pub(super) fn dispatch_command(frame: JsObject, client: SharedClient, state: &Arc<ServerState>) {
@@ -418,6 +420,7 @@ async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), Js
         .as_ref()
         .and_then(|id| context.state.worker_executables.get(id));
     let worker = start_worker(
+        &context.state.default_worker_executable,
         request.cwd,
         request.resume_path,
         name,
@@ -609,27 +612,38 @@ fn remove_owned_worker(workers: &mut IndexMap<JsString, SharedWorker>, session_i
     }
 }
 
-/// Reopen the recorded sessions in order; the RPC worker resumes interrupted turns.
+/// Reopen up to four recorded sessions at a time; each RPC worker resumes its interrupted turn.
 pub async fn restore_owned_sessions(state: &ServerState) -> Result<(), JsString> {
     let path = owned_sessions_path()?;
-    for record in read_owned_sessions(&path)? {
-        let Some(session_id) = record.get("sessionId").and_then(JsValue::as_string) else {
-            continue;
-        };
-        let Some(cwd) = record.get("cwd").and_then(JsValue::as_string) else {
-            continue;
-        };
-        if find_worker(state, session_id).is_some() {
-            continue;
+    let records = read_owned_sessions(&path)?;
+    let path = &path;
+    let restores = records
+        .into_iter()
+        .map(|record| async move { restore_owned_record(state, path, &record).await });
+    // Drain even after a manifest write error so in-flight workers finish their registration.
+    stream::iter(restores)
+        .buffer_unordered(OWNED_SESSION_RESTORE_CONCURRENCY)
+        .fold(Ok(()), |first_error, result| async move { first_error.and(result) })
+        .await
+}
+
+async fn restore_owned_record(state: &ServerState, path: &JsString, record: &JsObject) -> Result<(), JsString> {
+    let Some(session_id) = record.get("sessionId").and_then(JsValue::as_string) else {
+        return Ok(());
+    };
+    let Some(cwd) = record.get("cwd").and_then(JsValue::as_string) else {
+        return Ok(());
+    };
+    if find_worker(state, session_id).is_some() {
+        return Ok(());
+    }
+    if let Err(error) = reopen_owned_session(state, session_id, cwd).await {
+        let workers = state.workers.lock().expect("server worker map lock");
+        if !workers.contains_key(session_id) {
+            forget_owned_session(path, session_id)?;
         }
-        if let Err(error) = reopen_owned_session(state, session_id, cwd).await {
-            let workers = state.workers.lock().expect("server worker map lock");
-            if !workers.contains_key(session_id) {
-                forget_owned_session(&path, session_id)?;
-            }
-            let warning = js_format!("pi server: not reopening session {}: {}", session_id, error);
-            eprintln!("{}", encode_node_utf8(&warning));
-        }
+        let warning = js_format!("pi server: not reopening session {}: {}", session_id, error);
+        eprintln!("{}", encode_node_utf8(&warning));
     }
     Ok(())
 }
@@ -647,6 +661,7 @@ async fn reopen_owned_session(state: &ServerState, session_id: &JsString, cwd: &
     }
     let executable = state.worker_executables.get(session_id);
     let worker = start_worker(
+        &state.default_worker_executable,
         cwd.clone(),
         Some(resume_path),
         None,

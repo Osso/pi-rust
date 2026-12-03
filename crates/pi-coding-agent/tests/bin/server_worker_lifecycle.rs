@@ -92,6 +92,7 @@ async fn run_test() {
     let resume_path = JsString::from("/sessions/resume.jsonl");
     let name = JsString::from("worker-name");
     let worker = start_worker(
+        &std::env::current_exe().unwrap(),
         JsString::from(cwd.path().display().to_string()),
         Some(resume_path.clone()),
         Some(name.clone()),
@@ -145,6 +146,7 @@ async fn run_test() {
 
     let missing_cwd = cwd.path().join("missing");
     let failed = start_worker(
+        &std::env::current_exe().unwrap(),
         JsString::from(missing_cwd.display().to_string()),
         None,
         None,
@@ -1857,6 +1859,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        default_worker_executable: std::env::current_exe().unwrap(),
         worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
