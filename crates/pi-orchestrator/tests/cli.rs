@@ -187,12 +187,7 @@ async fn cli_one_shot_request_outputs_match_frozen() {
 
 #[tokio::test]
 async fn rpc_stream_reports_malformed_final_stdin_record_and_receives_replies() {
-    tokio::time::timeout(
-        std::time::Duration::from_secs(20),
-        rpc_stream_socket::compare_malformed_final_record(),
-    )
-    .await
-    .expect("missing RPC command, final stdin diagnostic, or socket close");
+    rpc_stream_socket::compare_malformed_final_record().await;
 }
 
 #[tokio::test]
@@ -294,8 +289,15 @@ mod rpc_stream_socket {
     }
 
     async fn reply_and_wait_for_final_diagnostic(listener: &UnixListener, errors: impl AsyncRead + Unpin) -> String {
+        // Cold TS startup is not part of the socket exchange.
+        let (socket, _) = listener.accept().await.unwrap();
+        timeout(Duration::from_secs(20), exchange_malformed_record(socket, errors))
+            .await
+            .expect("missing RPC command, final stdin diagnostic, or socket close")
+    }
+
+    async fn exchange_malformed_record(mut socket: tokio::net::UnixStream, errors: impl AsyncRead + Unpin) -> String {
         use tokio::io::{AsyncBufReadExt, BufReader};
-        let (mut socket, _) = listener.accept().await.unwrap();
         let mut opening = [0; OPEN_REQUEST.len()];
         socket.read_exact(&mut opening).await.unwrap();
         assert_eq!(opening, OPEN_REQUEST);
