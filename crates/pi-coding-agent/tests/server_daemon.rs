@@ -15,6 +15,7 @@ use tokio::net::{UnixListener, UnixStream};
 
 struct RealDaemonFixture {
     root: tempfile::TempDir,
+    executable: std::path::PathBuf,
 }
 
 impl RealDaemonFixture {
@@ -23,7 +24,10 @@ impl RealDaemonFixture {
         for directory in ["runtime", "agent", "state", "work", "home", "kb", "state/sessions"] {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
         }
-        let fixture = Self { root };
+        let fixture = Self {
+            root,
+            executable: env!("CARGO_BIN_EXE_pi").into(),
+        };
         fixture.write_local_model(0);
         fixture
     }
@@ -81,7 +85,7 @@ impl RealDaemonFixture {
             .append(true)
             .open(self.path("daemon.log"))
             .unwrap();
-        tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        tokio::process::Command::new(&self.executable)
             .arg("server")
             .current_dir(self.path("work"))
             .env("XDG_RUNTIME_DIR", self.path("runtime"))
@@ -1575,6 +1579,32 @@ async fn assert_worker_launch(
             std::fs::read_to_string(fixture.path("daemon.log")).unwrap()
         )
     })
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn dedicated_rust_daemon_default_worker_is_running_and_has_a_live_listener() {
+    use pi_coding_agent::core::session_control_db::read_live_runtime_mailbox_session_agent_ids;
+    for entry in ["bin/pi-rust", "libexec/pi-rust/pi"] {
+        let mut fixture = RealDaemonFixture::new();
+        let binary = fixture.path("bin/pi-rust");
+        std::fs::create_dir(fixture.path("bin")).unwrap();
+        std::fs::create_dir_all(fixture.path("libexec/pi-rust")).unwrap();
+        std::fs::copy(&fixture.executable, &binary).unwrap();
+        std::os::unix::fs::symlink("../../bin/pi-rust", fixture.path("libexec/pi-rust/pi")).unwrap();
+        fixture.executable = fixture.path(entry);
+        let (mut server, mut client) = fixture.start().await;
+        let session = start_daemon_session(&fixture, &mut client).await;
+        let id = session["sessionId"].as_str().unwrap();
+        let listeners = read_live_runtime_mailbox_session_agent_ids(fixture.db(), id).unwrap();
+        assert_eq!(session["status"], "running", "{entry}: {session}");
+        assert_eq!(session["checkStatus"], "ok", "{entry}");
+        assert_eq!(session["eligibleToReceive"], true, "{entry}");
+        assert_eq!(listeners, vec![None], "{entry}: expected the main listener");
+        assert_worker_launch(&fixture, id, None, "pi-rust", "pi-rpc").await;
+        drop(client);
+        fixture.stop(&mut server).await;
+    }
 }
 
 #[cfg(target_os = "linux")]

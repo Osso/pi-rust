@@ -565,15 +565,15 @@ pub async fn start_worker(
     subagent_of: Option<JsString>,
     mapped: Option<(&std::path::Path, MappedLaunch)>,
 ) -> Result<SharedWorker, JsString> {
-    let mut command = match mapped {
-        Some((path, _)) => {
-            // Keep the mailbox runtime recognizable even when the native file has another name.
-            let mut command = Command::new(path);
-            command.arg0("pi-rpc");
-            command
-        }
-        None => Command::new(std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?),
+    let executable = match mapped {
+        Some((path, _)) => path.to_owned(),
+        None => std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?,
     };
+    let mut command = Command::new(&executable);
+    // current_exe resolves the libexec/pi-rust/pi symlink to bin/pi-rust on Linux.
+    if mapped.is_some() || executable.ends_with("pi-rust") {
+        command.arg0("pi-rpc");
+    }
     command
         .arg("--mode")
         .arg("rpc")
