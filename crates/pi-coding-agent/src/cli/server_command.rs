@@ -89,6 +89,7 @@ pub struct ServerState {
     pub hub: Mutex<Option<ServerHub>>,
     /// `server.allowRemoteExecution`; false requires a grant for hub-link tool or sub-agent starts.
     pub allow_remote_execution: bool,
+    pub worker_executables: IndexMap<JsString, std::path::PathBuf>,
     pub hub_request: Mutex<Option<HubRequest>>,
 }
 

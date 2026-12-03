@@ -413,7 +413,18 @@ async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), Js
         return Ok(());
     };
     let name = context.frame.get("name").and_then(JsValue::as_string).cloned();
-    let worker = start_worker(request.cwd, request.resume_path, name, request.subagent_of).await?;
+    let executable = request
+        .resume_session_id
+        .as_ref()
+        .and_then(|id| context.state.worker_executables.get(id));
+    let worker = start_worker(
+        request.cwd,
+        request.resume_path,
+        name,
+        request.subagent_of,
+        executable.map(|p| p.as_path()),
+    )
+    .await?;
     {
         let mut worker = worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         worker.tool_session = tool_session;
@@ -634,7 +645,15 @@ async fn reopen_owned_session(state: &ServerState, session_id: &JsString, cwd: &
     if saved.get("status").and_then(JsValue::as_string) != Some(&"ended".into()) {
         return Err("it has a live writer".into());
     }
-    let worker = start_worker(cwd.clone(), Some(resume_path), None, None).await?;
+    let executable = state.worker_executables.get(session_id);
+    let worker = start_worker(
+        cwd.clone(),
+        Some(resume_path),
+        None,
+        None,
+        executable.map(|p| p.as_path()),
+    )
+    .await?;
     register_started_worker(state, worker, Some(session_id)).await?;
     Ok(())
 }

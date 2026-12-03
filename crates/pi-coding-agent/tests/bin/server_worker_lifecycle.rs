@@ -96,6 +96,7 @@ async fn run_test() {
         Some(resume_path.clone()),
         Some(name.clone()),
         None,
+        None,
     )
     .await
     .expect("native worker starts");
@@ -143,9 +144,15 @@ async fn run_test() {
     worker_start_failure_and_daemon_shutdown_send_sigterm().await;
 
     let missing_cwd = cwd.path().join("missing");
-    let failed = start_worker(JsString::from(missing_cwd.display().to_string()), None, None, None)
-        .await
-        .expect("spawn failure remains a worker result");
+    let failed = start_worker(
+        JsString::from(missing_cwd.display().to_string()),
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("spawn failure remains a worker result");
     // Node answers the first command with the spawn error; later commands find stdin closed.
     let response = rpc_command(&failed, command("get_state"))
         .await
@@ -1850,6 +1857,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
     };

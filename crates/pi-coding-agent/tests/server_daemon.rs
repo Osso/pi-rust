@@ -75,14 +75,13 @@ impl RealDaemonFixture {
         path
     }
 
-    async fn start(&self) -> (tokio::process::Child, tokio::io::BufReader<UnixStream>) {
-        let socket = self.path("runtime/pi/server.sock");
+    fn spawn_server(&self) -> tokio::process::Child {
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.path("daemon.log"))
             .unwrap();
-        let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
             .arg("server")
             .current_dir(self.path("work"))
             .env("XDG_RUNTIME_DIR", self.path("runtime"))
@@ -96,7 +95,12 @@ impl RealDaemonFixture {
             .stderr(log)
             .kill_on_drop(true)
             .spawn()
-            .unwrap();
+            .unwrap()
+    }
+
+    async fn start(&self) -> (tokio::process::Child, tokio::io::BufReader<UnixStream>) {
+        let mut server = self.spawn_server();
+        let socket = self.path("runtime/pi/server.sock");
         let client = tokio::io::BufReader::new(connect_to_starting_daemon(&mut server, &socket).await);
         (server, client)
     }
@@ -1503,10 +1507,152 @@ async fn daemon_reopens_owned_sessions_and_does_not_restore_explicitly_stopped_s
 }
 
 #[tokio::test]
+async fn daemon_rejects_malformed_global_worker_executables_before_listening() {
+    use serde_json::json;
+    for (value, expected) in [
+        (json!(null), "server.workerExecutables must be an object"),
+        (json!([]), "server.workerExecutables must be an object"),
+        (
+            json!({"key\"":false}),
+            r#"server.workerExecutables["key\""] must be an absolute executable path"#,
+        ),
+        (
+            json!({"a":"./pi"}),
+            r#"server.workerExecutables["a"] must be an absolute executable path"#,
+        ),
+    ] {
+        let fixture = RealDaemonFixture::new();
+        std::fs::write(
+            fixture.path("agent/settings.json"),
+            json!({"server":{"workerExecutables":value}}).to_string(),
+        )
+        .unwrap();
+        let mut daemon = fixture.spawn_server();
+        let status = tokio::time::timeout(Duration::from_secs(5), daemon.wait())
+            .await
+            .expect("invalid settings must stop startup")
+            .unwrap();
+        assert_eq!(status.code(), Some(1));
+        assert_eq!(
+            std::fs::read_to_string(fixture.path("daemon.log")).unwrap(),
+            format!("pi server: {expected}\n")
+        );
+        assert!(!fixture.path("runtime/pi/server.sock").exists());
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn assert_worker_launch(
+    fixture: &RealDaemonFixture,
+    session_id: &str,
+    previous_pid: Option<u32>,
+    name: &str,
+    argv0: &str,
+) -> u32 {
+    use pi_coding_agent::core::session_control_db::{RuntimeMailboxAddress, read_runtime_mailbox_listener};
+    let recipient = RuntimeMailboxAddress {
+        session_id: session_id.into(),
+        agent_id: None,
+    };
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(listener) = read_runtime_mailbox_listener(fixture.db(), &recipient).unwrap()
+                && Some(listener.pid) != previous_pid
+                && let Ok(comm) = std::fs::read_to_string(format!("/proc/{}/comm", listener.pid))
+            {
+                assert_eq!(comm.trim_end(), name);
+                let argv = std::fs::read(format!("/proc/{}/cmdline", listener.pid)).unwrap();
+                assert_eq!(argv.split(|byte| *byte == 0).next(), Some(argv0.as_bytes()));
+                return listener.pid;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|error| {
+        panic!(
+            "live worker name for {session_id}: {error}; daemon: {}",
+            std::fs::read_to_string(fixture.path("daemon.log")).unwrap()
+        )
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn daemon_selects_only_global_exact_worker_executables_on_resume_and_restore() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let mapped = "6a13c054-2370-4f93-86ee-4aa900000001";
+    let unmapped = "6a13c054-2370-4f93-86ee-4aa900000002";
+    for id in [mapped, unmapped] {
+        fixture.seed_ended_session(id);
+    }
+    let default = std::fs::canonicalize(env!("CARGO_BIN_EXE_pi")).unwrap();
+    let alternate = fixture.path("worker alt;pi");
+    std::os::unix::fs::symlink(&default, &alternate).unwrap();
+    let missing = fixture.path("missing executable");
+    let settings = json!({"server":{"workerExecutables":{(mapped):alternate}}});
+    std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
+    std::fs::create_dir_all(fixture.path("work/.pi")).unwrap();
+    let project = json!({"server":{"workerExecutables":{(mapped):missing,(unmapped):missing}}});
+    std::fs::write(fixture.path("work/.pi/settings.json"), project.to_string()).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let start = |id| json!({"id":"start","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id,"workerExecutable":missing});
+    let default_argv0 = default.to_str().unwrap();
+    daemon_data(daemon_request(&mut client, start(mapped)).await);
+    let mapped_pid = assert_worker_launch(&fixture, mapped, None, "worker alt;pi", "pi-rpc").await;
+    daemon_data(daemon_request(&mut client, start(unmapped)).await);
+    let default_pid = assert_worker_launch(&fixture, unmapped, None, "pi", default_argv0).await;
+    let new = start_daemon_session(&fixture, &mut client).await;
+    assert_worker_launch(&fixture, new["sessionId"].as_str().unwrap(), None, "pi", default_argv0).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+    let (mut server, client) = fixture.start().await;
+    assert_worker_launch(&fixture, mapped, Some(mapped_pid), "worker alt;pi", "pi-rpc").await;
+    assert_worker_launch(&fixture, unmapped, Some(default_pid), "pi", default_argv0).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn daemon_mapped_worker_executables_do_not_retry_with_shell_or_default_launcher() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("broken");
+    fixture.seed_ended_session("text");
+    let missing = fixture.path("missing executable");
+    let text = fixture.path("not-a-native-executable");
+    std::fs::write(&text, "echo unexpected-shell > shell-marker\n").unwrap();
+    std::fs::set_permissions(&text, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let settings = json!({"server":{"workerExecutables":{"broken":missing,"text":text,"unknown":missing}}});
+    std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let start = |id| json!({"id":"start","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id});
+    let unknown = daemon_request(&mut client, start("unknown")).await;
+    assert_eq!(unknown["error"]["code"], "not_found", "{unknown}");
+    let error = daemon_request(&mut client, start("broken")).await;
+    assert_eq!(error["success"], false, "{error}");
+    assert!(
+        error["error"]["message"].as_str().unwrap().contains("ENOENT"),
+        "{error}"
+    );
+    let bad_format = daemon_request(&mut client, start("text")).await;
+    assert_eq!(bad_format["success"], false, "{bad_format}");
+    assert!(
+        !fixture.path("work/shell-marker").exists(),
+        "non-native file ran as shell code"
+    );
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn daemon_restore_rejects_a_worker_reporting_a_different_session_id() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();
     let path = fixture.seed_ended_session("requested-session");
+    let settings = json!({"server":{"workerExecutables":{"requested-session":env!("CARGO_BIN_EXE_pi")}}});
+    std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
     let (mut server, mut client) = fixture.start().await;
     daemon_data(
         daemon_request(

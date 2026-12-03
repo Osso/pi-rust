@@ -71,6 +71,7 @@ async fn restore_keeps_a_session_already_reserved_by_a_client() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
     };
@@ -406,6 +407,7 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }),
         hub: Mutex::new(None),
+        worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
     };
@@ -647,6 +649,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
     };
@@ -728,6 +731,7 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
     };
@@ -933,6 +937,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         })),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
     };
@@ -1131,6 +1136,7 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
         })),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
     };
@@ -1213,6 +1219,7 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
     };
@@ -1322,6 +1329,7 @@ async fn remote_start_tools_and_parent_sessions_match_frozen_refusal() {
             revisions: Arc::new(Mutex::new(RevisionCounters::default())),
             publish_updates: Arc::new(|| {}),
             hub: Mutex::new(None),
+            worker_executables: Default::default(),
             allow_remote_execution: false,
             hub_request: Mutex::new(None),
         };
@@ -1542,6 +1550,7 @@ async fn run_refused_move(frame: Value, worker: Option<Worker>) -> JsValue {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(Some(HubRequest::new(|_| panic!("refused move contacted its target")))),
     };
@@ -1627,6 +1636,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
         })),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
     };
