@@ -502,6 +502,22 @@ fn reads_files_and_headers() {
 }
 
 #[test]
+fn reads_long_session_header_with_or_without_a_final_newline() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long-header.jsonl");
+    let id = "界".repeat(4096);
+    let header = header_json(&id, "/tmp").to_string();
+    let session_path = JsString::from(path.to_str().unwrap());
+    for tail in ["", "\r\nnot part of the header"] {
+        fs::write(&path, format!("{header}{tail}")).unwrap();
+        assert_eq!(
+            read_session_header(&session_path).unwrap().id(),
+            &JsString::from(id.as_str())
+        );
+    }
+}
+
+#[test]
 fn most_recent_session_uses_the_symlink_target_mtime() {
     let dir = temp_dir("session-recent-symlink");
     let elsewhere = temp_dir("session-recent-symlink-target");

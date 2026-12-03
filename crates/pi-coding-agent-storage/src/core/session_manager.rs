@@ -1786,43 +1786,20 @@ pub fn load_session_context_entries(file_path: &JsString) -> Result<LoadedSessio
     })
 }
 
-fn read_first_line(file_path: &JsString) -> Option<String> {
+/// Read only the session header.
+pub fn read_session_header(file_path: &JsString) -> Option<SessionHeader> {
     super::session_transcript_spool::with_seekable_session_transcript(file_path, |plain| {
-        Ok(read_plain_first_line(plain))
+        Ok(read_plain_session_header(plain))
     })
     .ok()
     .flatten()
 }
-fn read_plain_first_line(file_path: &JsString) -> Option<String> {
-    let mut file = create_session_transcript_read_stream(file_path).ok()?;
-    let mut chunks: Vec<u8> = Vec::new();
-    let mut buffer = [0_u8; HEADER_READ_BUFFER_SIZE];
-    loop {
-        let bytes_read = file.read(&mut buffer).ok()?;
-        if bytes_read == 0 {
-            break;
-        }
-        let bytes = &buffer[..bytes_read];
-        match bytes.iter().position(|byte| *byte == b'\n') {
-            Some(index) => {
-                chunks.extend_from_slice(&bytes[..index]);
-                break;
-            }
-            None => {
-                chunks.extend_from_slice(bytes);
-            }
-        }
-    }
-    if chunks.is_empty() {
-        return None;
-    }
-    Some(decode_utf8_lossy(&chunks))
-}
 
-/// Read only the session header.
-pub fn read_session_header(file_path: &JsString) -> Option<SessionHeader> {
-    let line = read_first_line(file_path)?;
-    let header: SessionHeader = serde_json::from_str(&line).ok()?;
+fn read_plain_session_header(file_path: &JsString) -> Option<SessionHeader> {
+    let file = create_session_transcript_read_stream(file_path).ok()?;
+    let reader = BufReader::with_capacity(HEADER_READ_BUFFER_SIZE, file);
+    let line = reader.split(b'\n').next()?.ok()?;
+    let header: SessionHeader = serde_json::from_str(&String::from_utf8_lossy(&line)).ok()?;
     header.fields.get("id").and_then(JsValue::as_string)?;
     Some(header)
 }
