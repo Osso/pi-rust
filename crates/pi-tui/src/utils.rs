@@ -742,13 +742,13 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
         let is_whitespace = is_whitespace_token(&token);
 
         if token_visible_length as i128 > width && !is_whitespace {
-            if !current_line.is_empty() {
+            if current_visible_length > 0 {
                 let line_to_wrap = current_line.trim_end().clone() + tracker.get_line_end_reset();
                 wrapped.push(line_to_wrap);
-                current_line = JsString::default();
+                current_line = tracker.get_active_codes();
             }
 
-            let broken = break_long_word(&token, width, &mut tracker);
+            let broken = break_long_word(&token, width, &mut tracker, std::mem::take(&mut current_line));
             if let Some((last_line, previous_lines)) = broken.split_last() {
                 wrapped.extend(previous_lines.iter().cloned());
                 current_line = last_line.clone();
@@ -802,9 +802,9 @@ enum WordSegment {
     Grapheme(JsString),
 }
 
-fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker) -> Vec<JsString> {
+fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker, prefix: JsString) -> Vec<JsString> {
     let mut lines: Vec<JsString> = Vec::new();
-    let mut current_line = tracker.get_active_codes();
+    let mut current_line = prefix;
     let mut current_width = 0;
 
     let mut segments: Vec<WordSegment> = Vec::new();
