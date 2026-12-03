@@ -195,11 +195,7 @@ async fn execute_ls(
 
 fn normalize_entry_limit(limit: Option<f64>) -> f64 {
     let limit = limit.unwrap_or(DEFAULT_LIMIT as f64).floor();
-    if limit.is_nan() {
-        limit
-    } else {
-        limit.max(MINIMUM_ENTRY_LIMIT as f64)
-    }
+    pi_js_compat::number::js_math_max(MINIMUM_ENTRY_LIMIT as f64, limit)
 }
 
 async fn list_with_operations(
@@ -210,11 +206,11 @@ async fn list_with_operations(
 ) -> Result<AgentToolResult, ToolError> {
     let (dir_path, entries) = read_ls_directory(operations, cwd, path).await?;
     let (results, entry_limit_reached) =
-        stat_and_limit_ls_entries(operations, &dir_path, &entries, effective_limit).await;
+        stat_and_limit_ls_entries(operations, &dir_path, entries, effective_limit).await;
     if results.is_empty() {
         return Ok(text_result("(empty directory)".to_owned(), None));
     }
-    let raw_output = JsString::join(&results, "\n");
+    let raw_output = JsString::join(results, "\n");
     Ok(format_ls_listing(&raw_output, effective_limit, entry_limit_reached))
 }
 
@@ -249,28 +245,25 @@ async fn read_ls_directory(
 async fn stat_and_limit_ls_entries(
     operations: &dyn LsOperations,
     dir_path: &JsString,
-    entries: &[JsString],
+    entries: Vec<JsString>,
     effective_limit: f64,
 ) -> (Vec<JsString>, bool) {
     let mut results = Vec::new();
-    let mut entry_limit_reached = false;
-    for entry in entries {
-        let full_path = node_join(dir_path, entry);
+    for mut entry in entries {
+        let full_path = node_join(dir_path, &entry);
         let is_directory = match operations.is_directory(&full_path).await {
             Ok(is_directory) => is_directory,
             Err(_) => continue,
         };
         if results.len() as f64 >= effective_limit {
-            entry_limit_reached = true;
-            break;
+            return (results, true);
         }
-        results.push(if is_directory {
-            js_format!("{}/", entry)
-        } else {
-            entry.clone()
-        });
+        if is_directory {
+            entry.push_unit(b'/' as u16);
+        }
+        results.push(entry);
     }
-    (results, entry_limit_reached)
+    (results, false)
 }
 
 fn format_ls_listing(raw_output: &JsString, effective_limit: f64, entry_limit_reached: bool) -> AgentToolResult {
