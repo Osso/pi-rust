@@ -35,8 +35,8 @@ fn sandbox(root: &Path, output: &Path) -> Command {
     let mut command = Command::new("bwrap");
     command
         .args([
-            "--unshare-net",
             "--die-with-parent",
+            "--unshare-user",
             "--ro-bind",
             "/",
             "/",
@@ -86,7 +86,8 @@ fn compare_installed() {
         reference.join("engine/build/standalone.html").is_file(),
         "prepare the pinned engine first"
     );
-    let output = tempfile::tempdir_in(reference).unwrap();
+    // The mandatory cargo runner makes the repository read-only and provides a private TMPDIR.
+    let output = tempfile::tempdir().unwrap();
     let output = output.path();
     fs::create_dir(output.join("home")).unwrap();
     write_browser_fake(output);
