@@ -1182,7 +1182,6 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
     ];
     let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
-    let hub = ServerHub::new("hub-host".into());
     let home =
         pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_os::homedir().expect("server home directory"));
     let machine_snapshot = json!([{
@@ -1221,7 +1220,7 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
         server_instance_id: "server-instance".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
-        hub: Mutex::new(Some(hub)),
+        hub: Mutex::new(Some(ServerHub::new("hub-host".into()))),
         default_worker_executable: std::env::current_exe().unwrap(),
         worker_executables: Default::default(),
         allow_remote_execution: true,

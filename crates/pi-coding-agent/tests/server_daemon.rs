@@ -1643,15 +1643,18 @@ fn write_gated_restore_worker(fixture: &RealDaemonFixture) -> std::path::PathBuf
     std::fs::write(
         &worker,
         r#"#!/usr/bin/python3
-import json, pathlib, sys, time
+import json, pathlib, select, sys
 path = pathlib.Path(sys.argv[sys.argv.index('--session') + 1])
 session = path.stem
+stdin = select.poll()
+stdin.register(sys.stdin, select.POLLHUP)
 for line in sys.stdin:
     request = json.loads(line)
     assert request['type'] == 'get_state'
     pathlib.Path(session + '.waiting').touch()
     while not pathlib.Path(session + '.release').exists():
-        time.sleep(0.02)
+        if stdin.poll(20):
+            sys.exit(0)
     reported = 'wrong-id' if session == 'restore-fail' else session
     print(json.dumps({'type':'response','command':'get_state','id':request['id'], 'success':True,
                       'data':{'sessionId':reported,'sessionFile':str(path)}}), flush=True)
