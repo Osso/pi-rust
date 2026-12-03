@@ -174,11 +174,13 @@ impl JsString {
     }
 
     pub fn join(texts: impl IntoIterator<Item = impl Into<Self>>, separator: &str) -> Self {
-        let mut result = Self::default();
-        for (index, text) in texts.into_iter().enumerate() {
-            if index != 0 {
-                result.push_str(separator);
-            }
+        let mut texts = texts.into_iter();
+        let Some(first) = texts.next() else {
+            return Self::default();
+        };
+        let mut result = first.into();
+        for text in texts {
+            result.0.extend(separator.encode_utf16());
             result.push_str(text);
         }
         result
@@ -736,6 +738,32 @@ impl From<&Value> for JsValue {
 #[cfg(test)]
 #[path = "../tests/support/js_json_error_units.rs"]
 mod error_tests;
+
+#[cfg(test)]
+mod join_tests {
+    use super::JsString;
+
+    #[test]
+    fn join_empty_and_sole_item() {
+        assert!(JsString::join(std::iter::empty::<JsString>(), "🚀").is_empty());
+        let sole = JsString::from_utf16(vec![0xd800, 0x0061, 0xdc00]);
+        assert_eq!(JsString::join([sole], "🚀").units(), &[0xd800, 0x0061, 0xdc00]);
+    }
+
+    #[test]
+    fn join_preserves_raw_units_and_empty_items() {
+        let high = JsString::from_utf16(vec![0xd800]);
+        let low = JsString::from_utf16(vec![0xdc00]);
+        assert_eq!(
+            JsString::join([high.clone(), JsString::default(), low.clone()], "").units(),
+            &[0xd800, 0xdc00]
+        );
+        assert_eq!(
+            JsString::join([JsString::default(), high, low, JsString::default()], "🚀").units(),
+            &[0xd83d, 0xde80, 0xd800, 0xd83d, 0xde80, 0xdc00, 0xd83d, 0xde80]
+        );
+    }
+}
 
 const CONTEXT_CHARACTERS: usize = 10;
 const SPECIAL_SOURCES: [&str; 4] = ["[object Object]", "undefined", "Infinity", "NaN"];
