@@ -1064,103 +1064,99 @@ fn truncate_complex_text(
     ellipsis_width: usize,
     pad: bool,
 ) -> JsString {
-    let target_width = max_width - ellipsis_width;
-    let mut result = JsString::default();
-    let mut pending_ansi = JsString::default();
-    let mut visible_so_far = 0;
-    let mut kept_width = 0;
-    let mut keep_contiguous_prefix = true;
-    let mut overflowed = false;
-    let has_ansi = text.contains("\x1b");
-    let has_tabs = text.contains("\t");
-
-    let exhausted_input = if !has_ansi && !has_tabs {
-        for segment in graphemes(text) {
-            let width = grapheme_width(&segment);
-            if keep_contiguous_prefix && kept_width + width <= target_width {
-                result.push_str(&segment);
-                kept_width += width;
-            } else {
-                keep_contiguous_prefix = false;
-            }
-            visible_so_far += width;
-            if visible_so_far > max_width {
-                overflowed = true;
-                break;
-            }
-        }
-        !overflowed
+    let mut state = TruncationState::new(max_width - ellipsis_width, max_width);
+    let exhausted_input = if !text.contains("\x1b") && !text.contains("\t") {
+        graphemes(text)
+            .into_iter()
+            .all(|segment| state.accept(&segment, grapheme_width(&segment)))
     } else {
-        let mut index = 0;
-        while index < text.len() {
-            if let Some(ansi) = extract_ansi_code(text, index) {
-                pending_ansi.push_str(&ansi.code);
-                index += ansi.length;
-                continue;
-            }
-
-            if text.units()[index] == 9 {
-                if keep_contiguous_prefix && kept_width + 3 <= target_width {
-                    result.push_str(&pending_ansi);
-                    clear(&mut pending_ansi);
-                    result.push_str("\t");
-                    kept_width += 3;
-                } else {
-                    keep_contiguous_prefix = false;
-                    clear(&mut pending_ansi);
-                }
-                visible_so_far += 3;
-                if visible_so_far > max_width {
-                    overflowed = true;
-                    break;
-                }
-                index += 1;
-                continue;
-            }
-
-            let mut end = index;
-            while end < text.len() && text.units()[end] != 9 {
-                if extract_ansi_code(text, end).is_some() {
-                    break;
-                }
-                end += next_char_len(text, end);
-            }
-
-            for segment in graphemes(&text.slice(index, end)) {
-                let width = grapheme_width(&segment);
-                if keep_contiguous_prefix && kept_width + width <= target_width {
-                    result.push_str(&pending_ansi);
-                    clear(&mut pending_ansi);
-                    result.push_str(&segment);
-                    kept_width += width;
-                } else {
-                    keep_contiguous_prefix = false;
-                    clear(&mut pending_ansi);
-                }
-
-                visible_so_far += width;
-                if visible_so_far > max_width {
-                    overflowed = true;
-                    break;
-                }
-            }
-            if overflowed {
-                break;
-            }
-            index = end;
-        }
-        index >= text.len()
+        state.accept_ansi_text(text)
     };
 
-    if !overflowed && exhausted_input {
+    if exhausted_input {
         return if pad {
-            text.clone() + " ".repeat(max_width.saturating_sub(visible_so_far))
+            text.clone() + " ".repeat(max_width.saturating_sub(state.visible_width))
         } else {
             text.clone()
         };
     }
+    finalize_truncated_result(
+        &state.result,
+        state.kept_width,
+        ellipsis,
+        ellipsis_width,
+        max_width,
+        pad,
+    )
+}
 
-    finalize_truncated_result(&result, kept_width, ellipsis, ellipsis_width, max_width, pad)
+/// Keeps the longest visible prefix that fits `target_width` while measuring up to `max_width`.
+struct TruncationState {
+    result: JsString,
+    pending_ansi: JsString,
+    visible_width: usize,
+    kept_width: usize,
+    keep_contiguous_prefix: bool,
+    target_width: usize,
+    max_width: usize,
+}
+
+impl TruncationState {
+    fn new(target_width: usize, max_width: usize) -> Self {
+        Self {
+            result: JsString::default(),
+            pending_ansi: JsString::default(),
+            visible_width: 0,
+            kept_width: 0,
+            keep_contiguous_prefix: true,
+            target_width,
+            max_width,
+        }
+    }
+
+    /// Adds one visible segment; returns false once the text overflows `max_width`.
+    fn accept(&mut self, segment: &JsString, width: usize) -> bool {
+        if self.keep_contiguous_prefix && self.kept_width + width <= self.target_width {
+            self.result.push_str(&self.pending_ansi);
+            self.result.push_str(segment);
+            self.kept_width += width;
+        } else {
+            self.keep_contiguous_prefix = false;
+        }
+        clear(&mut self.pending_ansi);
+        self.visible_width += width;
+        self.visible_width <= self.max_width
+    }
+
+    /// Walks ANSI codes, tabs (width 3) and grapheme runs; returns true when all input fit.
+    fn accept_ansi_text(&mut self, text: &JsString) -> bool {
+        let mut index = 0;
+        while index < text.len() {
+            if let Some(ansi) = extract_ansi_code(text, index) {
+                self.pending_ansi.push_str(&ansi.code);
+                index += ansi.length;
+                continue;
+            }
+            if text.units()[index] == 9 {
+                if !self.accept(&JsString::from("\t"), 3) {
+                    return false;
+                }
+                index += 1;
+                continue;
+            }
+            let mut end = index;
+            while end < text.len() && text.units()[end] != 9 && extract_ansi_code(text, end).is_none() {
+                end += next_char_len(text, end);
+            }
+            for segment in graphemes(&text.slice(index, end)) {
+                if !self.accept(&segment, grapheme_width(&segment)) {
+                    return false;
+                }
+            }
+            index = end;
+        }
+        true
+    }
 }
 
 /// Extract a range of visible columns from a line. Handles ANSI codes and wide chars.
