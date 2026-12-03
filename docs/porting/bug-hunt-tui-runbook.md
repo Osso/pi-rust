@@ -1,6 +1,6 @@
 # Pi Bug Hunt: Rust worker under the shared TS server
 
-Bug Hunt uses the normal server-owned RPC session on `agent-server`. The shared TypeScript Pi server and default Pi executable remain unchanged. Attach to the existing session; do not start another daemon, terminal, or transcript writer.
+This is the historical Bug Hunt pilot. For the subsequent `osso` Rust daemon and default CLI deployment, see the [agent-server deployment receipt](agent-server-acddd2083-proof.md). The pilot used one server-owned RPC session; do not start a second transcript writer.
 
 ## Live verification receipt — 2026-12-02
 
