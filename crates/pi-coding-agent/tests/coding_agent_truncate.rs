@@ -86,11 +86,14 @@ fn tail_classifies_the_line_limit() {
 
 #[test]
 fn untruncated_content_preserves_the_trailing_line_feed() {
-    let result = truncate_head("a\nb\n", TruncationOptions::default());
-
-    assert_eq!(result.content, "a\nb\n");
-    assert!(!result.truncated);
-    assert_eq!(result.output_lines, 2);
+    let content = JsString::from_utf16(vec![0xd800, 10, 10, 0xd83d, 0xde00, 10]);
+    let limits = options(3, 9);
+    for result in [truncate_head(&content, limits), truncate_tail(&content, limits)] {
+        assert_eq!(result.content, content);
+        assert!(!result.truncated);
+        assert_eq!((result.total_lines, result.output_lines), (3, 3));
+        assert_eq!((result.total_bytes, result.output_bytes), (10, 10));
+    }
 }
 
 #[test]

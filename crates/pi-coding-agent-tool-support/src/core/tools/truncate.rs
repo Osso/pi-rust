@@ -39,14 +39,13 @@ pub struct TruncatedLine {
 /// Keeps complete lines from the start of the content.
 pub fn truncate_head(content: impl Into<JsString>, options: TruncationOptions) -> TruncationResult {
     let content = content.into();
-    let content = &content;
-    let lines = split_lines_for_counting(content);
-    let totals = Totals::new(content, &lines);
+    let totals = Totals::new(&content);
     if totals.fit(options) {
         return untruncated_result(content, totals, options);
     }
 
-    let first_line_bytes = lines.first().map_or(0, |line| encode_node_utf8(line).len());
+    let mut lines = counted_lines(&content).peekable();
+    let first_line_bytes = lines.peek().map_or(0, |line| encode_node_utf8(line).len());
     if first_line_bytes as f64 > options.max_bytes {
         return empty_head_byte_result(totals, options);
     }
@@ -54,17 +53,17 @@ pub fn truncate_head(content: impl Into<JsString>, options: TruncationOptions) -
     let mut output = Vec::new();
     let mut output_bytes = 0;
     let mut truncated_by = TruncatedBy::Lines;
-    for (index, line) in lines.iter().enumerate() {
+    for (index, line) in lines.enumerate() {
         let within_limit = (index as f64) < options.max_lines;
         if !within_limit {
             break;
         }
-        let line_bytes = encode_node_utf8(line).len() + usize::from(index > 0);
+        let line_bytes = encode_node_utf8(&line).len() + usize::from(index > 0);
         if (output_bytes + line_bytes) as f64 > options.max_bytes {
             truncated_by = TruncatedBy::Bytes;
             break;
         }
-        output.push(line.clone());
+        output.push(line);
         output_bytes += line_bytes;
     }
 
@@ -86,17 +85,16 @@ pub fn truncate_head(content: impl Into<JsString>, options: TruncationOptions) -
 /// Keeps complete lines from the end of the content, or a byte-safe suffix of the final line.
 pub fn truncate_tail(content: impl Into<JsString>, options: TruncationOptions) -> TruncationResult {
     let content = content.into();
-    let content = &content;
-    let lines = split_lines_for_counting(content);
-    let totals = Totals::new(content, &lines);
+    let totals = Totals::new(&content);
     if totals.fit(options) {
         return untruncated_result(content, totals, options);
     }
 
-    let selection = collect_tail_lines(&lines, options);
+    let selection = collect_tail_lines(&content, options);
+    let output_lines = selection.lines.len();
     truncated_result(
-        JsString::join(&selection.lines, "\n"),
-        selection.lines.len(),
+        JsString::join(selection.lines, "\n"),
+        output_lines,
         selection.truncated_by,
         totals,
         options,
@@ -129,11 +127,13 @@ struct Totals {
 }
 
 impl Totals {
-    fn new(content: &JsString, lines: &[JsString]) -> Self {
+    fn new(content: &JsString) -> Self {
+        let ends_with_lf = content.ends_with('\n');
+        let newlines = content.units().iter().filter(|&&unit| unit == u16::from(b'\n')).count();
         Self {
-            lines: lines.len(),
+            lines: newlines + usize::from(!content.is_empty() && !ends_with_lf),
             bytes: encode_node_utf8(content).len(),
-            ends_with_lf: content.ends_with('\n'),
+            ends_with_lf,
         }
     }
 
@@ -149,17 +149,17 @@ struct TailSelection {
     last_line_partial: bool,
 }
 
-fn collect_tail_lines(lines: &[JsString], options: TruncationOptions) -> TailSelection {
+fn collect_tail_lines(content: &JsString, options: TruncationOptions) -> TailSelection {
     let mut output: Vec<JsString> = Vec::new();
     let mut output_bytes = 0;
     let mut truncated_by = TruncatedBy::Lines;
     let mut last_line_partial = false;
-    for line in lines.iter().rev() {
+    for line in counted_lines(content).rev() {
         let within_limit = (output.len() as f64) < options.max_lines;
         if !within_limit {
             break;
         }
-        let line_byte_count = encode_node_utf8(line).len();
+        let line_byte_count = encode_node_utf8(&line).len();
         let separator_bytes = usize::from(!output.is_empty());
         let line_bytes = line_byte_count + separator_bytes;
         if (output_bytes + line_bytes) as f64 > options.max_bytes {
@@ -167,7 +167,7 @@ fn collect_tail_lines(lines: &[JsString], options: TruncationOptions) -> TailSel
             let remaining_bytes = options.max_bytes - output_bytes as f64 - separator_bytes as f64;
             let only_blank_lines_follow = !line.trim().is_empty() && output.iter().all(|after| after.trim().is_empty());
             if output.is_empty() || (only_blank_lines_follow && remaining_bytes > 0.0) {
-                let partial = truncate_string_to_bytes_from_end(line, remaining_bytes);
+                let partial = truncate_string_to_bytes_from_end(&line, remaining_bytes);
                 let partial_bytes = encode_node_utf8(&partial).len();
                 output_bytes += line_bytes - line_byte_count + partial_bytes;
                 output.push(partial);
@@ -175,7 +175,7 @@ fn collect_tail_lines(lines: &[JsString], options: TruncationOptions) -> TailSel
             }
             break;
         }
-        output.push((*line).to_owned());
+        output.push(line);
         output_bytes += line_bytes;
     }
 
@@ -190,21 +190,17 @@ fn collect_tail_lines(lines: &[JsString], options: TruncationOptions) -> TailSel
     }
 }
 
-fn split_lines_for_counting(content: &JsString) -> Vec<JsString> {
-    if content.is_empty() {
-        return Vec::new();
-    }
-
-    let mut lines = content.split('\n').collect::<Vec<_>>();
-    if content.ends_with('\n') {
-        lines.pop();
-    }
-    lines
+fn counted_lines(content: &JsString) -> impl DoubleEndedIterator<Item = JsString> + '_ {
+    let lf = u16::from(b'\n');
+    content
+        .units()
+        .split_inclusive(move |unit| *unit == lf)
+        .map(move |line| JsString::from_utf16(line.strip_suffix(&[lf]).unwrap_or(line).to_vec()))
 }
 
-fn untruncated_result(content: &JsString, totals: Totals, options: TruncationOptions) -> TruncationResult {
+fn untruncated_result(content: JsString, totals: Totals, options: TruncationOptions) -> TruncationResult {
     TruncationResult {
-        content: content.to_owned(),
+        content,
         truncated: false,
         truncated_by: None,
         total_lines: totals.lines,
