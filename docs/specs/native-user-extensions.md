@@ -11,7 +11,7 @@ Rust loads registered native ports through existing settings extension paths, pa
 - Tool approval follows the [AgentSession tool approval contract](agent-session-tool-approval.md).
 
 - The `pi` binary passes the native-port registry to every resource loader it builds (startup and project-trust bootstrap), so settings `packages` and auto-discovered extension files select native ports. Proof: `native_user_extensions_process` real-startup test (RED reproduced the user-reported invalid-factory errors).
-- regex-replace OS I/O failures (temp dir create/write/remove) report native error text, not Node's: OS-fault gap.
+- The native [`regex_replace` tool](native-regex-replace.md) links its engine; package discovery does not require a separately installed replacement executable.
 
 ## Bundled Claude bridge coexistence
 
