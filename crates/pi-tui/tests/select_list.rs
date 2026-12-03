@@ -26,6 +26,32 @@ fn visible_index(line: &JsString, text: &str) -> usize {
     visible_width(line.slice(0, index))
 }
 
+#[tokio::test]
+async fn slash_hint_description_fits_at_width_53() {
+    use pi_tui::autocomplete::{CombinedAutocompleteProvider, CommandEntry, SlashCommand};
+
+    let command = SlashCommand {
+        argument_hint: Some("<PR-URL>\n".into()),
+        description: Some("Review".into()),
+        ..SlashCommand::new("pr")
+    };
+    let provider = CombinedAutocompleteProvider::new(vec![CommandEntry::Command(command)], ".", None);
+    let suggestions = provider
+        .get_suggestions(&["/pr".into()], 0, 3, Default::default())
+        .await
+        .unwrap();
+    let items = suggestions
+        .items
+        .into_iter()
+        .map(|item| SelectItem {
+            value: item.value,
+            label: item.label,
+            description: item.description,
+        })
+        .collect();
+    assert!(list(items, 1).render(53)[0].ends_with("<PR-URL> — Review"));
+}
+
 #[test]
 fn normalizes_multiline_descriptions_to_single_line() {
     let items = vec![SelectItem::new("test", "test").with_description("Line one\nLine two\nLine three")];
