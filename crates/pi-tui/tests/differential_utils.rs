@@ -317,8 +317,7 @@ fn wrap_cases() -> Vec<WrapCase> {
     let underline_off = "\x1b[24m";
     let url = "https://example.com/very/long/path/that/will/wrap";
     let cjk = "This is an example 中文汉字测试段落内容中文汉字测试段落内容.";
-    let oauth_url = format!("https://example.com/oauth/{}", "a".repeat(32));
-    vec![
+    let mut cases = vec![
         WrapCase {
             text: "first\nsecond\r\nthird\rfourth",
             width: 80,
@@ -361,22 +360,6 @@ fn wrap_cases() -> Vec<WrapCase> {
             width: 20,
         },
         WrapCase {
-            text: Box::leak(
-                "\x1b]8;;https://example.com\x1b\\0123456789\x1b]8;;\x1b\\"
-                    .to_string()
-                    .into_boxed_str(),
-            ),
-            width: 6,
-        },
-        WrapCase {
-            text: Box::leak(format!("\x1b]8;;{oauth_url}\x07{oauth_url}\x1b]8;;\x07").into_boxed_str()),
-            width: 20,
-        },
-        WrapCase {
-            text: "before \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ after",
-            width: 80,
-        },
-        WrapCase {
             text: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             width: 10,
         },
@@ -415,6 +398,26 @@ fn wrap_cases() -> Vec<WrapCase> {
         WrapCase {
             text: "word\tword",
             width: 4,
+        },
+    ];
+    cases.extend(hyperlink_wrap_cases());
+    cases
+}
+
+fn hyperlink_wrap_cases() -> [WrapCase; 3] {
+    const OAUTH_URL: &str = "https://example.com/oauth/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    [
+        WrapCase {
+            text: "\x1b]8;;https://example.com\x1b\\0123456789\x1b]8;;\x1b\\",
+            width: 6,
+        },
+        WrapCase {
+            text: Box::leak(format!("\x1b]8;;{OAUTH_URL}\x07{OAUTH_URL}\x1b]8;;\x07").into_boxed_str()),
+            width: 20,
+        },
+        WrapCase {
+            text: "before \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ after",
+            width: 80,
         },
     ]
 }
