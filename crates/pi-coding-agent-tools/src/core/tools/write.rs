@@ -4,6 +4,7 @@
 use crate::core::tools::check_aborted;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, node_utf8_len};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::io;
 use std::rc::Rc;
@@ -196,12 +197,13 @@ impl WriteCallRenderComponent {
 
     fn update(&mut self, args: &JsValue, theme: &Theme, context: &ToolRenderContext) -> Result<(), HandlerError> {
         let raw_path = render_args_path(args);
-        match str_value(args.get("content")) {
+        let content = str_value(args.get("content"));
+        match content.as_ref() {
             None => self.cache = None,
             Some(content) if context.args_complete => {
-                self.cache = rebuild_write_highlight_cache_full(raw_path, &content)?
+                self.cache = rebuild_write_highlight_cache_full(raw_path, content)?
             }
-            Some(content) => update_write_highlight_cache_incremental(&mut self.cache, raw_path, &content)?,
+            Some(content) => update_write_highlight_cache_incremental(&mut self.cache, raw_path, content)?,
         }
         let options = ToolRenderResultOptions {
             expanded: context.expanded,
@@ -209,6 +211,7 @@ impl WriteCallRenderComponent {
         };
         self.text.set_text(format_write_call(
             args,
+            content.as_ref(),
             &options,
             theme,
             self.cache.as_ref(),
@@ -284,7 +287,10 @@ fn update_write_highlight_cache_incremental(
         *cache = rebuild_write_highlight_cache_full(raw_path, content)?;
         return Ok(());
     };
-    if existing.lang != lang || existing.raw_path != raw_path || !content.starts_with(&existing.raw_content) {
+    if existing.lang != lang
+        || existing.raw_path != raw_path
+        || !content.units().starts_with(existing.raw_content.units())
+    {
         *cache = rebuild_write_highlight_cache_full(raw_path, content)?;
         return Ok(());
     }
@@ -292,7 +298,7 @@ fn update_write_highlight_cache_incremental(
         return Ok(());
     }
     let delta = content.slice(existing.raw_content.len(), content.len());
-    existing.raw_content = content.clone();
+    existing.raw_content.push_str(&delta);
     append_write_highlight_delta(existing, &delta)
 }
 
@@ -315,15 +321,17 @@ fn append_write_highlight_delta(cache: &mut WriteHighlightCache, delta: &JsStrin
     refresh_write_highlight_prefix(cache)
 }
 
-fn trim_trailing_empty_lines(mut lines: Vec<JsString>) -> Vec<JsString> {
-    while lines.last().is_some_and(JsString::is_empty) {
-        lines.pop();
-    }
-    lines
+fn trim_trailing_empty_lines(lines: &[JsString]) -> &[JsString] {
+    let end = lines
+        .iter()
+        .rposition(|line| !line.is_empty())
+        .map_or(0, |index| index + 1);
+    &lines[..end]
 }
 
 fn format_write_call(
     args: &JsValue,
+    content: Option<&JsString>,
     options: &ToolRenderResultOptions,
     theme: &Theme,
     cache: Option<&WriteHighlightCache>,
@@ -336,7 +344,7 @@ fn format_write_call(
         theme.fg(ThemeColor::ToolTitle, theme.bold("write")),
         path_display
     );
-    let Some(file_content) = str_value(args.get("content")) else {
+    let Some(file_content) = content else {
         text.push_str(js_format!(
             "\n\n{}",
             theme.fg(ThemeColor::Error, "[invalid content arg - expected string]")
@@ -347,15 +355,16 @@ fn format_write_call(
         return Ok(text);
     }
     let lang = raw_path.as_ref().and_then(get_language_from_path);
-    let rendered_lines = match lang.as_ref() {
-        Some(lang) => match cache {
-            Some(cache) => cache.highlighted_lines.clone(),
-            None => highlight_code(&replace_tabs(&normalize_display_text(&file_content)), Some(lang))?,
-        },
-        None => normalize_display_text(&file_content).split('\n').collect(),
+    let rendered_lines: Cow<'_, [JsString]> = match (lang.as_ref(), cache) {
+        (Some(_), Some(cache)) => Cow::Borrowed(&cache.highlighted_lines),
+        (Some(lang), None) => Cow::Owned(highlight_code(
+            &replace_tabs(&normalize_display_text(file_content)),
+            Some(lang),
+        )?),
+        (None, _) => Cow::Owned(normalize_display_text(file_content).split('\n').collect()),
     };
-    let lines = trim_trailing_empty_lines(rendered_lines);
-    append_write_preview(&mut text, &lines, lang.is_some(), options.expanded, theme);
+    let lines = trim_trailing_empty_lines(&rendered_lines);
+    append_write_preview(&mut text, lines, lang.is_some(), options.expanded, theme);
     Ok(text)
 }
 
