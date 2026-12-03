@@ -14,7 +14,7 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 VERIFIED (Git): `057ff305bdd1045932e4fc44924571d1f26bf816`, tree `7c265f84e1f7ab8cb493a092f68c253d40a773ca`, includes seven commits after `367d0b41a`. The base matrix is Rust commit `2667eab0c` (905 rows, 210,670 lines).
 
-VERIFIED (inventory): **906 unique files / 210,732 lines**: `done` 874, `gap` 29, `partial` 3, `todo` 0. See the [active re-pin proof inventory](repin-057ff305b-proof.md).
+VERIFIED (inventory): **906 unique files / 210,732 lines**: `done` 877, `gap` 29, `partial` 0, `todo` 0. See the [active re-pin proof inventory](repin-057ff305b-proof.md).
 
 VERIFIED (classification): the [21 package paths](repin-classification.json) match `git diff --name-status -M50% 367d0b41a 057ff305b -- packages`. Nine product rows changed (one added); four package documents and eight test/fixture paths do not enter the matrix. Two additional changed documents outside `packages/` are also excluded. The previous classification is at `2667eab0c:docs/porting/repin-classification.json`.
 

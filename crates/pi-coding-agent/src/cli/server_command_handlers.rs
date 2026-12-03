@@ -26,8 +26,8 @@ use crate::cli::server_session_admin::{
     handle_archive_session, handle_list_archived_sessions, handle_rename_session, handle_unarchive_session,
 };
 use crate::cli::server_worker::{
-    control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_summaries, session_summary_for_id,
-    start_worker, write_worker_line,
+    MappedLaunch, control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_summaries,
+    session_summary_for_id, start_worker, write_worker_line,
 };
 use crate::core::session_control_db::ControlDbError;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
@@ -422,7 +422,7 @@ async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), Js
         request.resume_path,
         name,
         request.subagent_of,
-        executable.map(|p| p.as_path()),
+        executable.map(|p| (p.as_path(), MappedLaunch::Request)),
     )
     .await?;
     {
@@ -651,7 +651,7 @@ async fn reopen_owned_session(state: &ServerState, session_id: &JsString, cwd: &
         Some(resume_path),
         None,
         None,
-        executable.map(|p| p.as_path()),
+        executable.map(|p| (p.as_path(), MappedLaunch::Restore)),
     )
     .await?;
     register_started_worker(state, worker, Some(session_id)).await?;

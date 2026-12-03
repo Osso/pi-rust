@@ -550,16 +550,23 @@ fn prepare_client_event(
     Some(Arc::clone(&client.send))
 }
 
+/// The compiled server reports mapped spawn failures differently during startup restore.
+#[derive(Clone, Copy)]
+pub enum MappedLaunch {
+    Request,
+    Restore,
+}
+
 /// Starts a native `pi --mode rpc` worker and supervises its standard streams and exit.
 pub async fn start_worker(
     cwd: JsString,
     resume_path: Option<JsString>,
     name: Option<JsString>,
     subagent_of: Option<JsString>,
-    executable: Option<&std::path::Path>,
+    mapped: Option<(&std::path::Path, MappedLaunch)>,
 ) -> Result<SharedWorker, JsString> {
-    let mut command = match executable {
-        Some(path) => {
+    let mut command = match mapped {
+        Some((path, _)) => {
             // Keep the mailbox runtime recognizable even when the native file has another name.
             let mut command = Command::new(path);
             command.arg0("pi-rpc");
@@ -583,13 +590,14 @@ pub async fn start_worker(
         command.arg("--subagent-of").arg(encode_node_utf8(parent));
     }
 
-    spawn_worker_command(&mut command, cwd, name).await
+    spawn_worker_command(&mut command, cwd, name, mapped.map(|(_, launch)| launch)).await
 }
 
 async fn spawn_worker_command(
     command: &mut Command,
     cwd: JsString,
     name: Option<JsString>,
+    mapped: Option<MappedLaunch>,
 ) -> Result<SharedWorker, JsString> {
     command
         .stdin(std::process::Stdio::piped())
@@ -599,7 +607,7 @@ async fn spawn_worker_command(
         Ok(child) => child,
         Err(error) => {
             let program = JsString::from(command.as_std().get_program().to_string_lossy().as_ref());
-            let message = pi_js_compat::node_fs::node_spawn_error_record(&error, &program).message;
+            let message = worker_spawn_diagnostic(&error, &program, mapped)?;
             return failed_worker(cwd, name, message);
         }
     };
@@ -623,6 +631,26 @@ async fn spawn_worker_command(
 
     supervise_worker_process(child, stdout, stderr, termination, exited, &worker);
     Ok(worker)
+}
+
+/// Ok supplies stderr for the pending get_state reply; Err fails startup directly.
+fn worker_spawn_diagnostic(
+    error: &std::io::Error,
+    program: &JsString,
+    mapped: Option<MappedLaunch>,
+) -> Result<JsString, JsString> {
+    use nix::errno::Errno;
+    match (mapped, error.raw_os_error().map(Errno::from_raw)) {
+        (Some(_), Some(Errno::ENOEXEC)) => Err("ENOEXEC: unknown error, posix_spawn 'pi-rpc'".into()),
+        (Some(MappedLaunch::Restore), Some(Errno::ENOENT | Errno::EACCES)) => Err("RPC worker stdin is closed".into()),
+        (Some(MappedLaunch::Request), Some(Errno::ENOENT)) => {
+            Ok("ENOENT: no such file or directory, posix_spawn 'pi-rpc'".into())
+        }
+        (Some(MappedLaunch::Request), Some(Errno::EACCES)) => {
+            Ok("EACCES: permission denied, posix_spawn 'pi-rpc'".into())
+        }
+        _ => Ok(pi_js_compat::node_fs::node_spawn_error_record(error, program).message),
+    }
 }
 
 fn supervise_worker_process(
@@ -859,7 +887,7 @@ mod tests {
             ])
             .env("PI_SERVER_WORKER_FIXTURE", mode)
             .current_dir(&cwd);
-        spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None)
+        spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None, None)
             .await
             .expect("fixture worker starts")
     }
@@ -869,7 +897,7 @@ mod tests {
         let cwd = std::env::current_dir().expect("test current directory");
         let mut command = Command::new("/pi-missing-worker");
         command.current_dir(&cwd);
-        let worker = spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None)
+        let worker = spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None, None)
             .await
             .expect("a failed spawn still yields a worker");
         let response = rpc_command(&worker, rpc_frame("get_state"))

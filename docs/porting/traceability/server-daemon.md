@@ -62,4 +62,4 @@ Approved `4f65f9034` uses the same publisher, polling interval, two-second per-s
 
 ## Re-pin `057ff305b` — global server settings
 
-The post-pin worker map validation above is now part of the common pin. `load_server_settings` reads the map from global settings before bind; the merged hub/remote settings are equivalent to global here because the manager is created with `project_trusted: false`, no overrides and no sandbox-profile override. State propagation and restore lookup match the new source. The setting parser is traced in [server-settings](server-settings.md); downstream mapped failure text remains open in [server-launch](server-launch.md).
+The post-pin worker map validation above is now part of the common pin. `load_server_settings` reads the map from global settings before bind; the merged hub/remote settings are equivalent to global here because the manager is created with `project_trusted: false`, no overrides and no sandbox-profile override. State propagation and restore lookup match the new source. The setting parser is traced in [server-settings](server-settings.md); downstream mapped failure text is covered in [server-launch](server-launch.md).
