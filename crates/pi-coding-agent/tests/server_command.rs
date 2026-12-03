@@ -630,10 +630,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         remote_tool_grant_hash: None,
         spawn_error: false,
     }));
-    let workers = Arc::new(Mutex::new(IndexMap::from([(
-        JsString::from("s1"),
-        Arc::clone(&worker),
-    )])));
+    let workers = Arc::new(Mutex::new(IndexMap::from([("s1".into(), Arc::clone(&worker))])));
     let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
     let response_sink = Arc::clone(&responses);
     let client = Arc::new(Mutex::new(Client {
