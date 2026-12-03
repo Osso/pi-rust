@@ -578,8 +578,7 @@ fn is_whitespace_token(token: &JsString) -> bool {
         if let Some(ansi) = ansi_code_at(token, index) {
             index += ansi.length;
         } else {
-            let character = token.slice(index, index + 1);
-            if !character.trim().is_empty() {
+            if !pi_js_compat::string::is_js_whitespace_unit(token.units()[index]) {
                 return false;
             }
             index += 1;
@@ -742,16 +741,14 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
 
         if token_visible_length as i128 > width && !is_whitespace {
             if current_visible_length > 0 {
-                let line_to_wrap = current_line.trim_end().clone() + tracker.get_line_end_reset();
+                let line_to_wrap = current_line.trim_end() + tracker.get_line_end_reset();
                 wrapped.push(line_to_wrap);
                 current_line = tracker.get_active_codes();
             }
 
-            let broken = break_long_word(&token, width, &mut tracker, std::mem::take(&mut current_line));
-            if let Some((last_line, previous_lines)) = broken.split_last() {
-                wrapped.extend(previous_lines.iter().cloned());
-                current_line = last_line.clone();
-            }
+            let mut broken = break_long_word(&token, width, &mut tracker, std::mem::take(&mut current_line));
+            current_line = broken.pop().unwrap_or_default();
+            wrapped.extend(broken);
             current_visible_length = visible_width(&current_line);
             continue;
         }
@@ -766,7 +763,7 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
             if is_whitespace {
                 update_tracker_from_text(&token, &mut tracker);
             }
-            let line_to_wrap = current_line.trim_end().clone() + dropped_codes + tracker.get_line_end_reset();
+            let line_to_wrap = current_line.trim_end() + dropped_codes + tracker.get_line_end_reset();
             wrapped.push(line_to_wrap);
             if is_whitespace {
                 current_line = tracker.get_active_codes();
@@ -792,13 +789,8 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
     if wrapped.is_empty() {
         vec![JsString::default()]
     } else {
-        wrapped.iter().map(|line| line.trim_end().clone()).collect()
+        wrapped.iter().map(JsString::trim_end).collect()
     }
-}
-
-enum WordSegment {
-    Ansi(JsString),
-    Grapheme(JsString),
 }
 
 fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker, prefix: JsString) -> Vec<JsString> {
@@ -806,48 +798,33 @@ fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker, 
     let mut current_line = prefix;
     let mut current_width = 0;
 
-    let mut segments: Vec<WordSegment> = Vec::new();
     let mut index = 0;
     while index < word.len() {
         if let Some(ansi) = ansi_code_at(word, index) {
-            segments.push(WordSegment::Ansi(ansi.code));
+            tracker.process(&ansi.code);
+            current_line.push_str(ansi.code);
             index += ansi.length;
-        } else {
-            let mut end = index;
-            while end < word.len() && ansi_code_at(word, end).is_none() {
-                end += next_char_len(word, end);
-            }
-            for segment in graphemes(&word.slice(index, end)) {
-                segments.push(WordSegment::Grapheme(segment));
-            }
-            index = end;
+            continue;
         }
-    }
-
-    for segment in segments {
-        match segment {
-            WordSegment::Ansi(value) => {
-                current_line.push_str(&value);
-                tracker.process(&value);
-            }
-            WordSegment::Grapheme(grapheme) => {
-                if grapheme.is_empty() {
-                    continue;
-                }
-                let grapheme_width = visible_width(&grapheme);
-                if grapheme_width as i128 > width {
-                    continue;
-                }
-                if (current_width + grapheme_width) as i128 > width {
-                    current_line.push_str(tracker.get_line_end_reset());
-                    lines.push(std::mem::take(&mut current_line));
-                    current_line = tracker.get_active_codes();
-                    current_width = 0;
-                }
-                current_line.push_str(&grapheme);
-                current_width += grapheme_width;
-            }
+        let mut end = index;
+        while end < word.len() && ansi_code_at(word, end).is_none() {
+            end += next_char_len(word, end);
         }
+        let units = &word.units()[index..end];
+        for (start, stop) in grapheme_ranges(units) {
+            let columns = grapheme_width(&units[start..stop]);
+            if columns as i128 > width {
+                continue;
+            }
+            if (current_width + columns) as i128 > width {
+                current_line.push_str(tracker.get_line_end_reset());
+                lines.push(std::mem::replace(&mut current_line, tracker.get_active_codes()));
+                current_width = 0;
+            }
+            current_line.push_str(word.slice(index + start, index + stop));
+            current_width += columns;
+        }
+        index = end;
     }
 
     if !current_line.is_empty() {
