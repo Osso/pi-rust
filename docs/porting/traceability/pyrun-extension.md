@@ -15,6 +15,13 @@ Registered as `<first-party:pyrun>` through the native extension API.
 | validate sender, running agent, supervisor/owner and process PID/start ticks | real runner-process bridge test validates current ownership and rejects stale process identity |
 | enqueue result/null/undefined/error response | three frozen/native exact SQLite response byte cases, including arbitrary JSON with a lone UTF-16 unit |
 
+Approved behavior difference: `index.rs::handle_detached_pyrun_bridge_request`
+consumes a previously queued request without dispatch or response when the recorded
+job is `Completed`, `Aborted`, or `Failed` and the owner and runner identity match.
+Other nonrunning jobs, missing records and mismatched identities remain errors.
+Pinned TypeScript throws for the matching terminal-job case. This changes request
+handling, not the wire format. No test proof is claimed for this difference.
+
 RED/GREEN fixed `createdAt`'s position in persisted message objects. A legacy
 manifest lacking toolCallId still omits it; the bridge parser rejects that request
 as frozen does. Wrong-typed/exotic identity shapes and random/SQLite OS-fault shapes

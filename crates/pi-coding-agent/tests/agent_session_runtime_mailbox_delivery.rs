@@ -1,12 +1,26 @@
 use super::finalize::oracle;
 use super::*;
+use pi_coding_agent::bundled_extensions::pyrun::detached_bridge::{
+    EnqueueDetachedPyrunBridgeRequestInput, enqueue_detached_pyrun_bridge_request,
+};
+use pi_coding_agent::bundled_extensions::pyrun::index::{
+    PyrunExtensionOptions, PyrunPiRequestHandler, install_pyrun_extension,
+};
+use pi_coding_agent::core::detached_job_runner::{
+    DetachedJobAgentType, DetachedJobLifecycleController, DetachedJobLifecycleControllerOptions, DetachedJobOwnership,
+    RegisterDetachedJobInput, create_detached_job_terminal_input,
+};
 use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
 use pi_coding_agent::core::extensions::types::{
     ExtensionContext, LoadExtensionsResult, RuntimeMailboxEvent, RuntimeMailboxEventResult,
 };
 use pi_coding_agent::core::extensions::{ExtensionFactory, create_extension_runtime, load_extension_from_factory};
 use pi_coding_agent::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted;
-use pi_coding_agent::core::session_control_db::RuntimeMailboxStoreRef;
+use pi_coding_agent::core::session_control_db::{
+    DetachedJobOutcome, DetachedJobOwnershipIdentity, FinalizeDetachedJobInput, FinalizeDetachedJobResult,
+    RuntimeMailboxMessage, RuntimeMailboxStoreRef, finalize_detached_job, list_runtime_mailbox_messages,
+    read_multi_agent_agent,
+};
 use pi_js_compat::js_json::{JsValue, from_value};
 use serde_json::{Value, json};
 
@@ -242,6 +256,242 @@ async fn mailbox_interceptor_failure_releases_unaccepted_claim() {
         RuntimeMailboxMessageStatus::Pending
     );
     assert!(user_texts(&env.session).is_empty());
+}
+
+struct PyrunMailboxFixture {
+    env: TestEnv,
+    controller: DetachedJobLifecycleController,
+    dispatched: Arc<std::sync::Mutex<Vec<JsValue>>>,
+}
+
+impl PyrunMailboxFixture {
+    async fn new() -> Self {
+        let dispatched = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = dispatched.clone();
+        let runtime = create_extension_runtime();
+        let factory: ExtensionFactory = Arc::new(move |api| {
+            let recorded = recorded.clone();
+            let options = PyrunExtensionOptions {
+                pi_request_handlers: vec![PyrunPiRequestHandler {
+                    dispatch: Arc::new(move |request, _, _, _| {
+                        recorded.lock().unwrap().push(request.params);
+                        Box::pin(async { Ok(Some(JsValue::String("dispatched".into()))) })
+                    }),
+                    dispose: None,
+                }],
+                ..Default::default()
+            };
+            // Register the real mailbox hook without requiring an installed Python runner.
+            let command = pi_js_compat::process_env::get("PI_PYRUN_RUNNER_COMMAND");
+            pi_js_compat::process_env::set("PI_PYRUN_RUNNER_COMMAND", "/bin/true");
+            let installed = install_pyrun_extension(api, options);
+            match command {
+                Some(command) => pi_js_compat::process_env::set("PI_PYRUN_RUNNER_COMMAND", &command),
+                None => pi_js_compat::process_env::remove("PI_PYRUN_RUNNER_COMMAND"),
+            }
+            Box::pin(async move { installed })
+        });
+        let extension = load_extension_from_factory(
+            factory,
+            &"/fixture".into(),
+            Arc::new(EventBusController::new()),
+            runtime.clone(),
+            &"/fixture/pyrun.rs".into(),
+        )
+        .await
+        .expect("load Pyrun extension");
+        let env = test_env_with_resources(
+            false,
+            Vec::new(),
+            Some(LoadExtensionsResult {
+                extensions: vec![extension],
+                errors: Vec::new(),
+                runtime,
+            }),
+        )
+        .await;
+        env.session
+            .bind_extensions(ExtensionBindings {
+                control_db_path: Some(env.control_db.clone().into()),
+                ..Default::default()
+            })
+            .await
+            .expect("bind mailbox");
+        env.faux
+            .set_responses(vec![faux_assistant_message("done", Default::default()).into()]);
+        let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+        store.set_persistence_session_manager(Some(&TestPersistence {
+            control_db_path: env.control_db.clone(),
+            session_path: session_path(&env),
+        }));
+        let controller = DetachedJobLifecycleController::new(DetachedJobLifecycleControllerOptions {
+            artifact_root: env.cwd.clone().into(),
+            control_db_path: env.control_db.clone().into(),
+            coordinator: create_lifecycle_coordinator(&store).expect("lifecycle coordinator"),
+            owner_agent_id: None,
+            owner_session_id: session_id(&env),
+            session_path: session_path(&env),
+            store,
+            write_bash_launch_manifest: None,
+        });
+        Self {
+            env,
+            controller,
+            dispatched,
+        }
+    }
+
+    fn register_job(&self, job_id: &str) -> DetachedJobOwnership {
+        self.controller
+            .register(&RegisterDetachedJobInput {
+                agent_type: DetachedJobAgentType::Pyrun,
+                cwd: self.env.cwd.clone().into(),
+                display_name: "Pyrun evaluation".into(),
+                job_id: job_id.into(),
+                process_identity: pi_coding_agent::core::runtime_process::read_process_identity(std::process::id())
+                    .expect("runner process identity"),
+                worker_handle_id: "pyrun".into(),
+                tool_call_id: Some("pyrun-call".into()),
+                detached: Some(true),
+                file_refs: None,
+            })
+            .expect("register detached Pyrun job")
+    }
+
+    fn enqueue_request(&self, identity: &DetachedJobOwnershipIdentity) -> RuntimeMailboxMessage {
+        let owner_session_id = session_id(&self.env);
+        let request_id = enqueue_detached_pyrun_bridge_request(EnqueueDetachedPyrunBridgeRequestInput {
+            control_db_path: self.env.control_db.clone().into(),
+            identity: identity.clone(),
+            method: "test.record".into(),
+            params: JsValue::String(identity.job_id.clone()),
+            runner_address: RuntimeMailboxAddress {
+                agent_id: Some(identity.job_id.clone()),
+                session_id: owner_session_id.clone(),
+            },
+            session_path: session_path(&self.env),
+            tool_call_id: Some("pyrun-call".into()),
+            supervisor_address: RuntimeMailboxAddress {
+                agent_id: None,
+                session_id: owner_session_id,
+            },
+        })
+        .expect("enqueue bridge request");
+        let message_id = pi_js_compat::js_format!("pyrun-request:{}:{}", identity.job_id, request_id);
+        list_runtime_mailbox_messages(&self.env.control_db)
+            .unwrap()
+            .into_iter()
+            .find(|message| message.store_ref.message_id == message_id)
+            .expect("durable queued bridge request")
+    }
+
+    fn abort_job(&self, job: &DetachedJobOwnership) {
+        std::fs::write(pi_js_compat::js_json::encode_node_utf8(&job.artifacts.output_path), "").unwrap();
+        let terminal = create_detached_job_terminal_input(
+            &job.artifacts,
+            &job.identity,
+            DetachedJobOutcome::Aborted { reason: None },
+            &pi_coding_agent::utils::iso_time::now_iso_string().into(),
+            Some(10),
+            Some(&"pyrun-call".into()),
+        )
+        .expect("build terminal outcome");
+        let result = finalize_detached_job(
+            &self.env.control_db,
+            &FinalizeDetachedJobInput {
+                session_path: session_path(&self.env),
+                terminal,
+            },
+        )
+        .unwrap();
+        assert!(matches!(result, FinalizeDetachedJobResult::Ok { .. }), "{result:?}");
+        let persisted = read_multi_agent_agent(&self.env.control_db, &session_path(&self.env), &job.identity.job_id)
+            .unwrap()
+            .expect("persisted job");
+        assert_eq!(persisted.lifecycle, AgentLifecycle::Aborted);
+    }
+
+    fn responses_to(&self, request: &RuntimeMailboxMessage) -> Vec<RuntimeMailboxMessage> {
+        let request =
+            pi_coding_agent::bundled_extensions::pyrun::detached_bridge::parse_detached_pyrun_bridge_request(request)
+                .expect("parse queued request");
+        let message_id = pi_js_compat::js_format!("pyrun-response:{}:{}", request.identity.job_id, request.request_id);
+        list_runtime_mailbox_messages(&self.env.control_db)
+            .unwrap()
+            .into_iter()
+            .filter(|message| message.store_ref.message_id == message_id)
+            .collect()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn detached_pyrun_bridge_consumes_own_request_aborted_before_delivery() {
+    let fixture = PyrunMailboxFixture::new().await;
+    let job = fixture.register_job("pyrun_1");
+    assert_eq!(job.agent.lifecycle, AgentLifecycle::Running);
+    let request = fixture.enqueue_request(&job.identity);
+    assert_eq!(request.status, RuntimeMailboxMessageStatus::Pending);
+    fixture.abort_job(&job);
+    let next_job = fixture.register_job("pyrun_2");
+    let next_request = fixture.enqueue_request(&next_job.identity);
+
+    fixture
+        .env
+        .session
+        .drain_runtime_coordination()
+        .await
+        .expect("consume the aborted job's queued request without blocking the following live request");
+
+    assert!(
+        read_runtime_mailbox_message(&fixture.env.control_db, request.id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        read_runtime_mailbox_message(&fixture.env.control_db, next_request.id)
+            .unwrap()
+            .is_none()
+    );
+    assert_receipts_accepted(
+        &fixture.env,
+        &[request.store_ref.clone(), next_request.store_ref.clone()],
+    );
+    assert!(fixture.responses_to(&request).is_empty());
+    assert_eq!(
+        *fixture.dispatched.lock().unwrap(),
+        vec![JsValue::String(next_job.identity.job_id)]
+    );
+    assert_eq!(fixture.responses_to(&next_request).len(), 1);
+
+    fixture.env.session.drain_runtime_coordination().await.unwrap();
+    assert!(fixture.responses_to(&request).is_empty());
+    assert_eq!(fixture.dispatched.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn detached_pyrun_bridge_rejects_mismatched_ownership_even_after_abort() {
+    let fixture = PyrunMailboxFixture::new().await;
+    let job = fixture.register_job("pyrun_1");
+    let mut stale = job.identity.clone();
+    stale.process_identity.start_time_ticks += 1;
+    let request = fixture.enqueue_request(&stale);
+    fixture.abort_job(&job);
+
+    let error = fixture.env.session.drain_runtime_coordination().await.unwrap_err();
+
+    assert!(
+        error
+            .message()
+            .starts_with("Detached Pyrun bridge request is stale or foreign:")
+    );
+    let queued = read_runtime_mailbox_message(&fixture.env.control_db, request.id)
+        .unwrap()
+        .expect("rejected request remains queued");
+    assert_eq!(queued.status, RuntimeMailboxMessageStatus::Pending);
+    let entries = lock_session_manager(&fixture.env.session_manager).get_entries();
+    assert!(!is_mailbox_store_ref_accepted(&entries, &request.store_ref).unwrap());
+    assert!(fixture.dispatched.lock().unwrap().is_empty());
+    assert!(fixture.responses_to(&request).is_empty());
 }
 
 #[tokio::test(start_paused = true)]

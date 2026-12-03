@@ -91,6 +91,20 @@ pub struct ValidateDetachedPyrunBridgeRequestInput<'a> {
 pub fn validate_detached_pyrun_bridge_request(
     input: ValidateDetachedPyrunBridgeRequestInput<'_>,
 ) -> Result<bool, JsString> {
+    Ok(read_bridge_request_state(input)? == BridgeRequestState::Running)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BridgeRequestState {
+    Running,
+    Terminal,
+    Invalid,
+}
+
+pub(super) fn read_bridge_request_state(
+    input: ValidateDetachedPyrunBridgeRequestInput<'_>,
+) -> Result<BridgeRequestState, JsString> {
+    use crate::core::multi_agent_store::AgentLifecycle;
     let identity = &input.request.identity;
     if !input
         .message
@@ -99,29 +113,31 @@ pub fn validate_detached_pyrun_bridge_request(
         .as_ref()
         .is_some_and(|id| id == &identity.job_id)
     {
-        return Ok(false);
+        return Ok(BridgeRequestState::Invalid);
     }
     let agent = read_multi_agent_agent(input.control_db_path, input.session_path, &identity.job_id)
         .map_err(|error| error.message().clone())?;
     let ownership = read_multi_agent_runtime_ownership(input.control_db_path, input.session_path, &identity.job_id)
         .map_err(|error| error.message().clone())?;
-    let Some(agent) = agent else {
-        return Ok(false);
-    };
-    let Some(ownership) = ownership else {
-        return Ok(false);
+    let (Some(agent), Some(ownership)) = (agent, ownership) else {
+        return Ok(BridgeRequestState::Invalid);
     };
     let Some(process_identity) = ownership.process_identity.as_ref() else {
-        return Ok(false);
+        return Ok(BridgeRequestState::Invalid);
     };
-    Ok(
-        agent.lifecycle == crate::core::multi_agent_store::AgentLifecycle::Running
-            && &identity.owner.session_id == input.supervisor_session_id
-            && ownership.owner.session_id.as_ref() == Some(&identity.owner.session_id)
-            && ownership.owner.agent_id == identity.owner.agent_id
-            && process_identity.pid == identity.process_identity.pid
-            && process_identity.start_time_ticks == identity.process_identity.start_time_ticks,
-    )
+    let matches_owner = &identity.owner.session_id == input.supervisor_session_id
+        && ownership.owner.session_id.as_ref() == Some(&identity.owner.session_id)
+        && ownership.owner.agent_id == identity.owner.agent_id;
+    let matches_runner = process_identity.pid == identity.process_identity.pid
+        && process_identity.start_time_ticks == identity.process_identity.start_time_ticks;
+    if !matches_owner || !matches_runner {
+        return Ok(BridgeRequestState::Invalid);
+    }
+    Ok(match agent.lifecycle {
+        AgentLifecycle::Running => BridgeRequestState::Running,
+        AgentLifecycle::Completed | AgentLifecycle::Failed | AgentLifecycle::Aborted => BridgeRequestState::Terminal,
+        _ => BridgeRequestState::Invalid,
+    })
 }
 
 pub struct EnqueueDetachedPyrunBridgeResponseInput {

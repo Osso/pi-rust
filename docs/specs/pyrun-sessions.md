@@ -32,6 +32,7 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 - [x] Write version-4 launch manifests with an optional `sessionSocketPath` and validate their checksum, version and required field shapes.
 - [x] Match a restored tool call while ignoring only its volatile `params.pi` snapshot.
 - [x] Dispatch foreground Pi bridge requests without blocking detached-job observation, and stop response polling when the evaluation has settled.
+- Consume a previously queued bridge request without dispatching it or sending a response if the recorded job is terminal (`Completed`, `Aborted`, or `Failed`) and its owner and runner identity match. Reject requests for other nonrunning jobs, missing records or mismatched identities as errors. This is an approved behavior difference from pinned TypeScript, which throws for the matching terminal-job case. The wire format is unchanged.
 
 ## How it works
 

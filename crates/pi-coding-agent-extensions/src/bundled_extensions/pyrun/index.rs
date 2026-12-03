@@ -964,8 +964,8 @@ async fn handle_detached_pyrun_bridge_request(
     dispatch: PyrunPiRequestDispatcher,
 ) -> Result<crate::core::extensions::types::RuntimeMailboxEventResult, HandlerError> {
     use super::detached_bridge::{
-        ValidateDetachedPyrunBridgeRequestInput, parse_detached_pyrun_bridge_request,
-        validate_detached_pyrun_bridge_request,
+        BridgeRequestState, ValidateDetachedPyrunBridgeRequestInput, parse_detached_pyrun_bridge_request,
+        read_bridge_request_state,
     };
     let Some(request) = parse_detached_pyrun_bridge_request(&event.message) else {
         return Ok(crate::core::extensions::types::RuntimeMailboxEventResult { handled: false });
@@ -975,18 +975,25 @@ async fn handle_detached_pyrun_bridge_request(
         .filter(|path| !path.is_empty())
         .ok_or_else(|| HandlerError::new("Detached Pyrun bridge requires the control database"))?;
     let session_path = &event.message.store_ref.session_path;
-    if !validate_detached_pyrun_bridge_request(ValidateDetachedPyrunBridgeRequestInput {
+    let state = read_bridge_request_state(ValidateDetachedPyrunBridgeRequestInput {
         control_db_path: &control_db_path,
         message: &event.message,
         request: &request,
         session_path,
         supervisor_session_id: &ctx.session_manager()?.get_session_id(),
     })
-    .map_err(HandlerError::new)?
-    {
-        return Err(HandlerError::new(
-            JsString::from("Detached Pyrun bridge request is stale or foreign: ") + &request.request_id,
-        ));
+    .map_err(HandlerError::new)?;
+    match state {
+        BridgeRequestState::Running => {}
+        // The job settled after queueing this request; its runner can no longer receive a reply.
+        BridgeRequestState::Terminal => {
+            return Ok(crate::core::extensions::types::RuntimeMailboxEventResult { handled: true });
+        }
+        BridgeRequestState::Invalid => {
+            return Err(HandlerError::new(
+                JsString::from("Detached Pyrun bridge request is stale or foreign: ") + &request.request_id,
+            ));
+        }
     }
     respond_to_detached_pyrun_bridge_request(
         &control_db_path,
