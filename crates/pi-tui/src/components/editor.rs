@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use crate::editor_columns::max_cursor_column;
 use crate::grapheme_boundary::grapheme_start_at;
 use crate::paste_control_keys::{decode_pasted_control_keys, is_terminal_control_unit};
-use crate::text_units::{clear, grapheme_indices, grapheme_ranges, graphemes, remove_first, repeat, scalar_values};
+use crate::text_units::{clear, grapheme_ranges, graphemes, remove_first, repeat, scalar_values};
 use crate::typed_text::decode_typed_text;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_regex::{JsCaptures, JsRegex as Regex};
@@ -2096,13 +2096,7 @@ impl Editor {
     }
 
     fn segment_graphemes(&self, text: &JsString) -> Vec<TextSegment> {
-        let base: Vec<TextSegment> = grapheme_indices(text)
-            .map(|(index, grapheme)| TextSegment {
-                text: grapheme.clone(),
-                index,
-            })
-            .collect();
-        merge_paste_markers(text, base, &self.pastes)
+        merge_paste_markers(text, split_text_segments(text), &self.pastes)
     }
 
     fn word_segments(&self, text: &JsString) -> Vec<WordSegment> {
@@ -2735,6 +2729,15 @@ fn paste_marker_spans(text: &JsString, pastes: &BTreeMap<i64, JsString>) -> Vec<
         .collect()
 }
 
+fn split_text_segments(text: &JsString) -> Vec<TextSegment> {
+    grapheme_ranges(text.units())
+        .map(|(index, end)| TextSegment {
+            text: text.slice(index, end),
+            index,
+        })
+        .collect()
+}
+
 /// Split a line into word-wrapped chunks.
 pub fn word_wrap_line(line: &JsString, max_width: usize, pre_segmented: Option<&[TextSegment]>) -> Vec<TextChunk> {
     if line.is_empty() || max_width == 0 {
@@ -2751,17 +2754,14 @@ pub fn word_wrap_line(line: &JsString, max_width: usize, pre_segmented: Option<&
             end_index: line.len(),
         }];
     }
-    let segments: Vec<TextSegment> = pre_segmented.map_or_else(
-        || {
-            grapheme_indices(line)
-                .map(|(index, grapheme)| TextSegment {
-                    text: grapheme.clone(),
-                    index,
-                })
-                .collect()
-        },
-        <[TextSegment]>::to_vec,
-    );
+    let generated;
+    let segments = match pre_segmented {
+        Some(segments) => segments,
+        None => {
+            generated = split_text_segments(line);
+            &generated
+        }
+    };
     let mut chunks = Vec::new();
     let mut current_width = 0;
     let mut chunk_start = 0;
@@ -2779,7 +2779,7 @@ pub fn word_wrap_line(line: &JsString, max_width: usize, pre_segmented: Option<&
                 && current_width - opportunity_width + grapheme_width <= max_width
             {
                 chunks.push(TextChunk {
-                    text: line.slice(chunk_start, opportunity_index).clone(),
+                    text: line.slice(chunk_start, opportunity_index),
                     start_index: chunk_start,
                     end_index: opportunity_index,
                 });
@@ -2787,7 +2787,7 @@ pub fn word_wrap_line(line: &JsString, max_width: usize, pre_segmented: Option<&
                 current_width -= opportunity_width;
             } else if chunk_start < char_index {
                 chunks.push(TextChunk {
-                    text: line.slice(chunk_start, char_index).clone(),
+                    text: line.slice(chunk_start, char_index),
                     start_index: chunk_start,
                     end_index: char_index,
                 });
@@ -2799,7 +2799,7 @@ pub fn word_wrap_line(line: &JsString, max_width: usize, pre_segmented: Option<&
 
         // Only merged segments can be split further. An indivisible grapheme
         // overflows alone rather than recursing without progress.
-        if grapheme_width > max_width && graphemes(grapheme).nth(1).is_some() {
+        if grapheme_width > max_width && grapheme_ranges(grapheme.units()).nth(1).is_some() {
             let sub_chunks = word_wrap_line(grapheme, max_width, None);
             for sub_chunk in &sub_chunks[..sub_chunks.len() - 1] {
                 chunks.push(TextChunk {
@@ -2832,7 +2832,7 @@ pub fn word_wrap_line(line: &JsString, max_width: usize, pre_segmented: Option<&
     }
 
     chunks.push(TextChunk {
-        text: line.slice(chunk_start, line.len()).clone(),
+        text: line.slice(chunk_start, line.len()),
         start_index: chunk_start,
         end_index: line.len(),
     });
