@@ -1116,22 +1116,17 @@ impl Component for Markdown {
 }
 
 fn strip_html_comments(html: &JsString) -> JsString {
-    let mut output = JsString::default();
-    let mut remaining = html.clone();
-    loop {
-        let Some(comment_start) = remaining.find(HTML_COMMENT_START) else {
-            output.push_str(&remaining);
-            return output;
+    let mut output = Vec::new();
+    let mut start = 0;
+    while let Some(open) = html.find_from(HTML_COMMENT_START, start) {
+        output.extend_from_slice(&html.units()[start..open]);
+        let Some(close) = html.find_from(HTML_COMMENT_END, open + HTML_COMMENT_START.len()) else {
+            return JsString::from_utf16(output);
         };
-        output.push_str(remaining.slice(0, comment_start));
-        let after_start = comment_start + HTML_COMMENT_START.len();
-        let comment_tail = remaining.slice(after_start, remaining.len());
-        let Some(comment_end) = comment_tail.find(HTML_COMMENT_END) else {
-            return output;
-        };
-        let after_comment = after_start + comment_end + HTML_COMMENT_END.len();
-        remaining = remaining.slice(after_comment, remaining.len()).clone();
+        start = close + HTML_COMMENT_END.len();
     }
+    output.extend_from_slice(&html.units()[start..]);
+    JsString::from_utf16(output)
 }
 
 fn contains_wide_grapheme(text: &JsString) -> bool {
@@ -1160,10 +1155,11 @@ fn has_partial_closing_fence(raw: &JsString) -> bool {
         return false;
     }
 
-    let Some(last_line) = raw.split('\n').last() else {
-        return false;
-    };
-    let last_units = last_line.units();
+    let line_start = units
+        .iter()
+        .rposition(|&unit| unit == u16::from(b'\n'))
+        .map_or(0, |lf| lf + 1);
+    let last_units = &units[line_start..];
     let closing_indent = last_units
         .iter()
         .take(MAX_FENCE_INDENT)
@@ -1177,7 +1173,7 @@ fn has_partial_closing_fence(raw: &JsString) -> bool {
 
 fn trim_partial_closing_fence_text(text: &JsString) -> JsString {
     match text.units().iter().rposition(|unit| *unit == b'\n' as u16) {
-        Some(newline) => text.slice(0, newline).clone(),
+        Some(newline) => text.slice(0, newline),
         None => JsString::default(),
     }
 }

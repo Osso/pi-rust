@@ -61,6 +61,8 @@ x
 x|y",
             ),
             ("<span>", "</span>"),
+            ("<div><!-- first -->", "<!-- hidden -->tail<!-- unfinished"),
+            ("```text\n", "\n``"),
             (
                 "[x]: /", "
 
