@@ -1057,6 +1057,23 @@ async fn walk_directory_with_fd(
     let scope = relative_project_scope(project_dir, base_dir).unwrap_or_default();
     let in_project = !scope.is_empty() && !scope.starts_with("..");
     let fd_root = if in_project { project_dir } else { base_dir };
+    let args = build_fd_args(fd_root, &scope, in_project, query, max_results);
+    if signal.is_some_and(AbortSignal::aborted) {
+        return Vec::new();
+    }
+    let Some(stdout) = run_fd(fd_path, &args, signal).await else {
+        return Vec::new();
+    };
+    parse_fd_output(&stdout, &scope, in_project)
+}
+
+fn build_fd_args(
+    fd_root: &JsString,
+    scope: &JsString,
+    in_project: bool,
+    query: &JsString,
+    max_results: usize,
+) -> Vec<JsString> {
     let mut args: Vec<JsString> = vec![
         JsString::from("--base-directory"),
         fd_root.clone(),
@@ -1097,11 +1114,11 @@ async fn walk_directory_with_fd(
             args.push(scope.clone());
         }
     }
+    args
+}
 
-    if signal.is_some_and(AbortSignal::aborted) {
-        return Vec::new();
-    }
-
+/// Runs fd and returns its stdout, or `None` when it fails, is aborted, or prints nothing.
+async fn run_fd(fd_path: &JsString, args: &[JsString], signal: Option<&AbortSignal>) -> Option<JsString> {
     let mut command = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(encode_node_utf8(
         fd_path,
     )));
@@ -1111,12 +1128,8 @@ async fn walk_directory_with_fd(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    let Ok(mut child) = command.spawn() else {
-        return Vec::new();
-    };
-    let Some(mut stdout) = child.stdout.take() else {
-        return Vec::new();
-    };
+    let mut child = command.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
     let reader = tokio::spawn(async move {
         let mut output = Vec::new();
         let _ = stdout.read_to_end(&mut output).await;
@@ -1130,24 +1143,18 @@ async fn walk_directory_with_fd(
                 let _ = child.start_kill();
                 let _ = child.wait().await;
                 let _ = reader.await;
-                return Vec::new();
+                return None;
             }
         },
         None => child.wait().await,
     };
-    let Ok(status) = status else {
-        return Vec::new();
-    };
+    let status = status.ok()?;
     let stdout = reader.await.unwrap_or_default();
-    if !status.success() || stdout.is_empty() {
-        return Vec::new();
-    }
+    (status.success() && !stdout.is_empty()).then_some(stdout)
+}
 
+fn parse_fd_output(stdout: &JsString, scope: &JsString, in_project: bool) -> Vec<FdEntry> {
     let trimmed = stdout.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
-
     let mut results = Vec::new();
     for line in trimmed.split('\n').filter(|line| !line.is_empty()) {
         let normalized_line = to_display_path(&line);
