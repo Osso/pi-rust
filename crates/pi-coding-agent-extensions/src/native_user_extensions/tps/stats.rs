@@ -1,5 +1,8 @@
 use pi_agent_core::agent::AgentMessage;
-use pi_js_compat::{js_json::encode_node_utf8, number::to_fixed, number_locale::to_locale_string};
+use pi_js_compat::{
+    js_json::encode_node_utf8,
+    number::{to_fixed, to_locale_string},
+};
 use std::collections::HashMap;
 
 const OVERHEAD_FLOOR_MS: i64 = 500;
@@ -35,6 +38,13 @@ pub(super) struct Loop {
 }
 
 impl Loop {
+    pub fn started(start: i64) -> Self {
+        Self {
+            start: Some(start),
+            ..Self::default()
+        }
+    }
+
     pub fn finish_request(&mut self, now: &super::Clock) {
         let Some(request) = self.pending.take() else { return };
         self.requests.push(Span {

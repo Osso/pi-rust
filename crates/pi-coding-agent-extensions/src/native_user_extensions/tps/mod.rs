@@ -21,10 +21,7 @@ fn install(api: &ExtensionApi, now: Clock) -> Result<(), HandlerError> {
         now,
     };
     api.on_agent_start(observer.record(|state, _, now| {
-        *state = Loop {
-            start: Some(now()),
-            ..Loop::default()
-        };
+        *state = Loop::started(now());
     }))?;
     api.on_model_request_start(observer.record(|state, _, now| {
         state.pending = Some(Request {
