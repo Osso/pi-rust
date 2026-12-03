@@ -422,6 +422,13 @@ fn late_truncated_archive_header_does_not_hide_decode_failure() {
     let path = created["path"].as_str().unwrap();
     let archive = call(&mut ts, json!({"op":"archive","db":db,"path":path}));
     let archive = archive.as_str().unwrap();
+    for reference in [path, archive] {
+        let header = read_session_header(&JsString::from(reference)).unwrap();
+        assert_eq!(
+            serde_json::to_value(header).unwrap(),
+            call(&mut ts, json!({"op":"header","path":reference}))
+        );
+    }
     let mut bytes = std::fs::read(archive).unwrap();
     bytes.truncate(bytes.len() - 2);
     std::fs::write(archive, &bytes).unwrap();

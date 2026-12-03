@@ -1796,7 +1796,7 @@ pub fn read_session_header(file_path: &JsString) -> Option<SessionHeader> {
 }
 
 fn read_plain_session_header(file_path: &JsString) -> Option<SessionHeader> {
-    let file = create_session_transcript_read_stream(file_path).ok()?;
+    let file = File::open(encode_node_utf8(file_path)).ok()?;
     let reader = BufReader::with_capacity(HEADER_READ_BUFFER_SIZE, file);
     let line = reader.split(b'\n').next()?.ok()?;
     let header: SessionHeader = serde_json::from_str(&String::from_utf8_lossy(&line)).ok()?;

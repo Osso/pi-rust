@@ -13,16 +13,14 @@ pub fn is_session_transcript_file(path: impl Into<JsString>) -> bool {
     path.ends_with(".jsonl") || path.ends_with(".jsonl.zst")
 }
 
-/// Pure string selection; only the two existence probes cross the filesystem binding.
+/// Prefer the plain path; check its archived sibling only when a `.jsonl` path is missing.
 pub fn read_session_transcript_path(path: impl Into<JsString>) -> JsString {
     let path = path.into();
-    let archived = path.clone() + ".zst";
-    let plain_exists = exists_sync(&path);
-    if !plain_exists && path.ends_with(".jsonl") && exists_sync(&archived) {
-        archived
-    } else {
-        path
+    if exists_sync(&path) || !path.ends_with(".jsonl") {
+        return path;
     }
+    let archived = path.clone() + ".zst";
+    if exists_sync(&archived) { archived } else { path }
 }
 
 /// Byte stream; callers decode UTF-8 across read boundaries, never per chunk.
