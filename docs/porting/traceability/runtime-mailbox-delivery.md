@@ -30,4 +30,15 @@ Rust exports `has_pending_runtime_mailbox_message` from `session_control_db::mai
 
 The selected-agent TUI path and RPC `steer_agent` mark persisted steering with literal `fromUser: true`. The prompt formatter sends only the body, and AgentSession creates the user message with `InputSource::Interactive`; ordinary agent-tool steering keeps its envelope and extension source. `agent_session_runtime_mailbox::selected_agent_steering_reaches_child_as_interactive_user_message`, `steering_delivery_marks_the_store_message_and_completes_the_agent`, the 15-case formatter differential, and `repin_storage_control_steering` prove delivery and reciprocal JSON bytes.
 
+## Approved automatic idle wake cooldown requirement (2026-12-03)
+
+[Spec](../../specs/lossless-runtime-mailbox.md#automatic-idle-wake-during-anthropic-proxy-cooldown). The prior Anthropic proxy aggregate credential-cooldown fix covers retries within one request only, not subsequent automatically started turns. Implementation and proof are pending.
+
+| Required behavior | Proof |
+|---|---|
+| Agent-originated runtime mailbox idle wake during the active, above-cap aggregate model-wide Anthropic proxy 429 cooldown for the same model/provider | Pending: repeated messages start no new turn or provider request; rows remain pending, without claims or acknowledgements. |
+| Agent-originated shared-channel idle wake under the same conditions | Pending: repeated messages start no new turn or provider request; no message loss, acknowledgement or cursor advancement. |
+| Cooldown expires | Pending: both paths resume normal delivery without loss or duplicate acceptance. |
+| Scope and exclusions | Pending: no alternative model, additional retry sleep, or change to user-initiated prompts. No generic cooldown policy. |
+
 Gap: adversarial typed inputs, exceptional OS/fsync faults and runtime races follow current parity exclusions; no new fault-carrier or scheduling emulation.

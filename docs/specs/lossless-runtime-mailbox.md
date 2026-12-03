@@ -11,4 +11,10 @@ Frozen source: `4f9e6f8a4`; mailbox migration starts at `c92e00f5`.
 - Detached control response results, errors and cancellation reasons are parsed losslessly from mailbox JSON. Missing result and explicit JSON null remain distinct. Process/ownership/request-ID metadata keeps its checked scalar contract.
 - Session-name normalization has one UTF-16 authority (collapse CR/LF runs to one space, then JS trim). In-memory names retain raw units; SQL name binding alone performs Node UTF-8 replacement. SQL metadata remains scalar.
 
-Excluded: parent `agent_session.rs` integration, other tools/extensions/modes, unmerged Q16 and host-relay API reconciliation. No full-parity claim; proof and outstanding boundaries: [traceability](../porting/traceability/lossless-runtime-mailbox.md).
+## Automatic idle wake during Anthropic proxy cooldown
+
+When the last failure for the same model and provider is a structured Anthropic proxy aggregate model-wide credential-cooldown 429 above the configured retry cap, repeated agent-originated runtime mailbox and shared-channel messages must not start another automatic idle turn while that cooldown remains active. Pause before claiming or committing delivery: retain the pending messages and channel cursor without loss, acknowledgement or advancement. Resume normal automatic delivery when the cooldown expires. Do not select an alternative model, add retry sleep, or change user-initiated prompt behavior.
+
+The prior fix covers retries within one request only; it does not cover subsequent automatic idle turns. This requirement is specific to that failure and these wake paths. Implementation and behavioral proof are pending; see [delivery traceability](../porting/traceability/runtime-mailbox-delivery.md).
+
+Excluded from the lossless content port: parent `agent_session.rs` integration, other tools/extensions/modes, unmerged Q16 and host-relay API reconciliation. No full-parity claim; proof and outstanding boundaries: [traceability](../porting/traceability/lossless-runtime-mailbox.md).
