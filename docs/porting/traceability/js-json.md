@@ -32,6 +32,12 @@ whole-source special values. Comparisons are byte-for-byte on `JSON.stringify(va
 
 A local debug-build probe serialized an `args` object containing 2,048 `{id, text}` rows. All 11 outputs per revision matched the independently constructed 70,589-byte string. Excluding two warmups, median serialization time fell from 0.826 ms at `82391ec54` to 0.410 ms at `3141fa38a`. This measures encoding only, not persistence or transport.
 
+## Parsing string runs
+
+`parse_lossless` retains UTF-16 values and keys. The legacy `parse` replaces lone surrogates in keys before object insertion so duplicate keys collide in the original order; string values need replacement only at conversion to `serde_json::Value`. The mixed-key/value fixture in `js_json_lossless` checks both paths.
+
+A local debug-build probe parsed a 196,624-byte object containing two long runs of `α界😀xyz` separated by an escaped newline. Each build returned the expected full string on all 13 calls per path. After two warmups, the median legacy parse time fell from 0.991 ms at `34d25d91a` to 0.533 ms at `b28ecc3a3`; the lossless median was 0.318 ms on both builds. No I/O was timed.
+
 ## Shared ToNumber (2026-10-24)
 
 `to_js_number` performs ToNumber over the representable JsValue domain. Nonprimitive JSON values cannot contain callable own conversion methods; ordinary number-hint conversion therefore reaches the same string primitive as shared `to_js_string`. StringNumericLiteral parsing delegates to shared `number::parse_number`; an unpaired unit yields NaN, never replacement or a scalar-boundary error. Native primitive numbers retain their bits, including negative zero/nonfinite values; shadowed conversion methods fail explicitly. `tests/to_js_number.rs` compares Node Number(JSON.parse(text)) finite/zero/infinity bits, NaN classification and exact TypeError messages for primitive/nested/object/UTF16 cases. Generator catalog numeric conversion and Codex HTTP error-body reset calculations delegate here. Node-focused bits/error/UTF16 proof passes; caller HTTP coercion matrix independently covers the source uses/defaults/catch boundary.
