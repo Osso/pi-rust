@@ -4,6 +4,10 @@ Frozen: `packages/agent-core/src/harness/env/nodejs.ts`, immutable `4f9e6f8a4`. 
 
 The existing readline `LineBuffer` now lives unchanged in [pi-js-compat](../../specs/node-readline.md), shared with the FD tool. File reader early-limit return calls finish only after a completed line (pending bytes empty), preserving the previous direct lines return. `repin_node_lines` keeps the45 limit/ending combinations and FIFO early-close/abort boundaries GREEN (`find-shared-readline-regression.log`). No file-reader algorithm/lifetime change.
 
+## Shell pipe UTF-8 callback boundaries
+
+Frozen `nodejs.ts:349–350` calls `setEncoding("utf8")` on both stdout and stderr before appending decoded chunks and invoking callbacks. `d6072ce64` matches Node's StringDecoder behavior: a trailing `ED A0` waits for the next chunk despite being an invalid UTF-8 prefix; a following ASCII `X` emits `��X` together. A split UTF-8 BOM is preserved, and pending incomplete bytes are flushed at EOF. `stream_tests::shell_pipe_callback_preserves_bom_and_node_chunk_boundaries` asserts callback groups `["\uFEFFA", "��X", "�"]` separately from joined output `"\uFEFFA��X�"`: identical joined text alone does not prove callback grouping for the same input chunks.
+
 ## Assigned tmpdir authority correction
 
 Frozen `nodejs.ts:548` explicitly invokes `mkdtemp(join(tmpdir(), prefix))`; `createTempFile` calls it at555. Only this native base-directory getter is routed through shared [POSIX tmpdir](../../specs/node-tmpdir.md). `differential_tmpdir_consumers::node_environment_uses_mutable_node_tmpdir_for_directories_and_files` compares actual frozen/native created-directory parent, empty-file parent/bytes and random-name shape across TMPDIR/TMP/TEMP/trailing-slash mutations. `tmpdir-node-red.log` proves the previous std getter ignored those mutations. Other filesystem behavior is unchanged; All four histories GREEN at ea60354a (`tmpdir-consumers-green.log`); [Integration checkpoint](node-os.md#tmpdir-checkpoint-eabd39b5).
