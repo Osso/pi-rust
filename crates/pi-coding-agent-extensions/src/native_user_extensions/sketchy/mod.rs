@@ -125,8 +125,8 @@ impl ToolMetadata {
             approval_kind: None,
             parameters: json!({
                 "type": "object",
-                "properties": { (self.field): { "type": "string", "description": self.field_description } },
                 "required": [self.field],
+                "properties": { (self.field): { "type": "string", "description": self.field_description } },
             }),
             render_shell: None,
             prepare_arguments: None,
@@ -429,6 +429,18 @@ fn text_result(text: String, details: Value) -> Result<AgentToolResult, HandlerE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schema_bytes_follow_typebox_object() {
+        let metadata = DrawMode::Sketch.metadata();
+        let definition = metadata.definition(Arc::new(|_, _, _, _, _| {
+            Box::pin(async { Err(HandlerError::new("Unused test tool")) })
+        }));
+        assert_eq!(
+            definition.parameters.to_string(),
+            r#"{"type":"object","required":["scene"],"properties":{"scene":{"type":"string","description":"Complete Sketchy scene in compact line syntax."}}}"#
+        );
+    }
 
     #[test]
     fn result_details_and_visible_render_text_follow_installed_wrapper() {
