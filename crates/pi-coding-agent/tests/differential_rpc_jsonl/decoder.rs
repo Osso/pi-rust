@@ -49,6 +49,10 @@ fn fixtures() -> Vec<Fixture> {
             ],
         ),
         bytes("incomplete UTF-8 at end", &[&[0xe2, 0x82]]),
+        Fixture {
+            name: "string record before buffered malformed bytes flush at EOF",
+            chunks: vec![Chunk::Bytes(vec![0xed, 0xa0]), Chunk::String("next\n".to_owned())],
+        },
         bytes("BOM and empty chunk", &[&[], &[0xef, 0xbb, 0xbf, b'x', b'\n']]),
         Fixture {
             name: "string chunk with pending bytes",

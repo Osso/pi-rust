@@ -21,6 +21,7 @@ pub mod node_fs;
 pub mod node_ignore;
 pub mod node_os;
 pub mod node_readline;
+pub mod node_string_decoder;
 pub mod node_timers;
 pub mod node_url;
 pub mod number;

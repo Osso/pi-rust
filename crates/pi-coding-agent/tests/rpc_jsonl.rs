@@ -90,6 +90,15 @@ fn decoder_replaces_malformed_utf8_and_incomplete_end_sequences() {
 }
 
 #[test]
+fn pending_count_excludes_malformed_prefix_until_node_would_emit_it() {
+    let mut decoder = JsonlLineDecoder::new();
+    assert!(decoder.push_bytes(&[b'a', 0xed, 0xa0]).is_empty());
+    assert_eq!(decoder.pending_bytes(), 1);
+    assert_eq!(decoder.push_str("b\n"), ["ab"]);
+    assert_eq!(decoder.end(), ["��"]);
+}
+
+#[test]
 fn decoder_preserves_bom_empty_chunks_and_unterminated_lines() {
     let mut decoder = JsonlLineDecoder::new();
 

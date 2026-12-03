@@ -668,7 +668,7 @@ async fn read_stream<R>(
 ) where
     R: AsyncRead + Unpin,
 {
-    let mut decoder = Utf8StreamDecoder::default();
+    let mut decoder = pi_js_compat::node_string_decoder::NodeStringDecoder::new();
     let mut buffer = [0u8; 8192];
     loop {
         match reader.read(&mut buffer).await {
@@ -716,51 +716,6 @@ fn deliver_chunk(
             complete: false,
         });
     }
-}
-
-#[derive(Default)]
-struct Utf8StreamDecoder {
-    pending: Vec<u8>,
-}
-
-impl Utf8StreamDecoder {
-    fn push(&mut self, bytes: &[u8]) -> String {
-        let mut pending = std::mem::take(&mut self.pending);
-        let bytes = if pending.is_empty() {
-            bytes
-        } else {
-            pending.extend_from_slice(bytes);
-            &pending
-        };
-        let (complete, tail) = bytes.split_at(node_utf8_prefix_len(bytes));
-        self.pending.extend_from_slice(tail);
-        String::from_utf8_lossy(complete).into_owned()
-    }
-
-    fn finish(&mut self) -> String {
-        let output = String::from_utf8_lossy(&self.pending).into_owned();
-        self.pending.clear();
-        output
-    }
-}
-
-// StringDecoder waits for a lead byte's indicated width, even when the prefix is already invalid.
-fn node_utf8_prefix_len(bytes: &[u8]) -> usize {
-    for (offset, &byte) in bytes.iter().rev().take(3).enumerate() {
-        let width = match byte {
-            0x80..=0xbf => continue,
-            0xc0..=0xdf => 2,
-            0xe0..=0xef => 3,
-            0xf0..=0xf7 => 4,
-            _ => break,
-        };
-        let suffix_len = offset + 1;
-        if suffix_len < width {
-            return bytes.len() - suffix_len;
-        }
-        break;
-    }
-    bytes.len()
 }
 
 fn resolve_timeout_ms(timeout: Option<f64>) -> Result<Option<f64>, ExecutionError> {

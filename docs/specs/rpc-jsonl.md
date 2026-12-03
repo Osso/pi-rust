@@ -18,7 +18,7 @@ RPC JSONL framing ports `packages/coding-agent/src/modes/rpc/jsonl.ts` from the 
 - [x] Accept arbitrary byte chunks and buffer incomplete UTF-8 sequences across pushes.
 - [x] Match Node `StringDecoder("utf8")` replacement behavior for malformed bytes and incomplete final sequences.
 - [x] Preserve a UTF-8 BOM and treat empty chunks as no-ops.
-- [x] Accept already-decoded string chunks without consuming pending byte-decoder state.
+- [x] Accept already-decoded string chunks without consuming pending byte-decoder state. Bytes held by Node's `StringDecoder` do not count toward `pending_bytes` and do not enter a record emitted by an intervening string chunk.
 - [x] Split records only on LF and emit every complete record in arrival order.
 - [x] Strip exactly one trailing CR from each emitted record while preserving bare or internal CR characters.
 - [x] Emit consecutive empty records, but do not invent an additional record after a terminal LF.
@@ -39,7 +39,9 @@ RPC JSONL framing ports `packages/coding-agent/src/modes/rpc/jsonl.ts` from the 
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent/src/modes/rpc/jsonl.rs` — compact JSON serialization and incremental line decoder.
+- `crates/pi-coding-agent/src/modes/rpc/jsonl.rs` — compact JSON serialization and RPC reader integration.
+- `crates/pi-coding-agent-base/src/jsonl.rs` — LF framing and decoded pending-byte count.
+- `crates/pi-js-compat/src/node_string_decoder.rs` — Node UTF-8 chunk decoding shared with shell pipe callbacks.
 - `crates/pi-coding-agent/src/modes/rpc/mod.rs` — public RPC-mode exports.
 - `crates/pi-coding-agent/tests/rpc_jsonl.rs` — focused serialization and decoder behavior.
 - `oracle/rpc-jsonl-oracle.ts` — persistent adapter over the pinned TypeScript JSONL functions.
