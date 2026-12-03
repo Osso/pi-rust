@@ -20,7 +20,10 @@ consumes a previously queued request without dispatch or response when the recor
 job is `Completed`, `Aborted`, or `Failed` and the owner and runner identity match.
 Other nonrunning jobs, missing records and mismatched identities remain errors.
 Pinned TypeScript throws for the matching terminal-job case. This changes request
-handling, not the wire format. No test proof is claimed for this difference.
+handling, not the wire format. Proof: `agent_session_runtime_mailbox_delivery.rs`
+`detached_pyrun_bridge_consumes_own_request_aborted_before_delivery` (real mailbox
+drain; aborted request accepted without dispatch/response, next live request served
+once, no retry) and `detached_pyrun_bridge_rejects_mismatched_ownership_even_after_abort`.
 
 RED/GREEN fixed `createdAt`'s position in persisted message objects. A legacy
 manifest lacking toolCallId still omits it; the bridge parser rejects that request
