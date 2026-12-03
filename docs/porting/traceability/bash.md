@@ -4,7 +4,7 @@ Re-pin `293fea626` (`0cc3331b7`): definition metadata now exposes `host` and opt
 
 ## Foreground receipt recheck (`5ff7bd972`)
 
-Port of `5ff7bd97271bad661897f8355a16027a0e10641c` (`packages/coding-agent/src/core/tools/bash-runner.ts`, SHA-256 `85f2ff4b30e80544cdf10e4da858ad739369928407fa42a8825aca98263dc794`). Only the foreground observer changes. The receipt writer, JSON format, and common pin do not change.
+Port of `5ff7bd97271bad661897f8355a16027a0e10641c` (`packages/coding-agent/src/core/tools/bash-runner.ts`, SHA-256 `85f2ff4b30e80544cdf10e4da858ad739369928407fa42a8825aca98263dc794`). Only the foreground observer changed in the original delta; the receipt writer and JSON format did not change. Re-pin `057ff305b` contains the same module bytes; the earlier proof carries through `c74526468` / `2667eab0c`.
 
 | Case | Evidence and result |
 |---|---|

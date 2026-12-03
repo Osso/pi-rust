@@ -59,3 +59,7 @@ Discrepancy (frozen bug, not ported) 2026-11-29: an invalid configured `hubComma
 Approved `b06cd0ccc` requires no publisher logic change: ordered summaries already form the snapshot fingerprint and the payload of `session_updated`. The real mixed hub/spoke summary-model tests observe the initial omission and later added main model, verify order alongside a separate child model, and compare the forwarded frame and cached list byte-for-byte. [Proof](../deltas/session-summary-model.json).
 
 Approved `4f65f9034` uses the same publisher, polling interval, two-second per-session throttle, revision counter and event envelopes. The live mixed-link tests wait for the idle update after responding to the held model request without making a list request to trigger publication; they compare the forwarded `session_updated` and ordered hub cache in both directions. See [turn activity proof](../deltas/turn-activity.json).
+
+## Re-pin `057ff305b` — global server settings
+
+The post-pin worker map validation above is now part of the common pin. `load_server_settings` reads the map from global settings before bind; the merged hub/remote settings are equivalent to global here because the manager is created with `project_trusted: false`, no overrides and no sandbox-profile override. State propagation and restore lookup match the new source. The setting parser is traced in [server-settings](server-settings.md); downstream mapped failure text remains open in [server-launch](server-launch.md).

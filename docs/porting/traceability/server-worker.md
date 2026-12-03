@@ -31,3 +31,7 @@ Approved `b06cd0ccc`: `summarizeEntries` uses the existing resumable metadata fo
 ## Approved `4f65f9034` — turn activity
 
 `startWorker` initializes `Worker.turn` to idle with the wall-clock ISO timestamp. `parseWorkerLine` maps only `agent_start` and `agent_settled` to busy/idle; `update_worker_turn` changes the timestamp only on a transition, before the unchanged event forwarding. `collect_owned_workers` copies the turn and runtime ID under the same lock; both summary paths project it immediately after `runtimeInstanceId`, with `busy` then `since`, only when the owner exists and directory status is not ended. `turn_activity_delta_only_changes_on_busy_transitions` checks repeated events, intermediate `agent_end`/`turn_end`, exact forwarded packets and ended-but-still-owned omission. The real process tests prove startup, the busy interval across a queued goal continuation, and live bidirectional TS/Rust list/update ordering. [Delta proof](../deltas/turn-activity.json).
+
+## Re-pin `057ff305b` — worker executable selection
+
+The post-pin mapped worker selection implementation in `f00c7672c` is now within the common pin. Success paths retain the arguments, environment, pipes and process liveness identity; existing native daemon tests above cover these branches. **OPEN:** the Node POSIX mapped child execve failure is returned as child stderr, rather than the direct spawn error used by native `failed_worker`. This changes startup RPC error text; see [mapped launch audit](../repin-057ff305b-proof.md#mapped-launch-discrepancy).
