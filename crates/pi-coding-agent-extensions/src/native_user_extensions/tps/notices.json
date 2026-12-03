@@ -1,0 +1,37 @@
+[
+  [
+    2400,
+    "info",
+    "TPS 50.0 tok/s (50 tok in 1.0s of requests) · TTFT p50 0.3s max 0.4s · tools 0.8s · other 0.7s · 2 req · out 50, in 1,022, total 1,472 · loop 2.4s"
+  ],
+  [
+    3499,
+    "info",
+    "TPS n/a · 0 req · out 50, in 1,022, total 1,472 · loop 0.5s"
+  ],
+  [
+    4500,
+    "info",
+    "TPS n/a · other 0.5s · 0 req · out 50, in 1,022, total 1,472 · loop 0.5s"
+  ],
+  [
+    7400,
+    "info",
+    "TPS 450.0 tok/s (45 tok in 0.1s of requests) · TTFT p50 0.0s max 0.0s · 1 req · out 50, in 1,022, total 1,472 · loop 0.4s"
+  ],
+  [
+    8530,
+    "info",
+    "TPS n/a · other 0.5s · 0 req · out 50, in 1,022, total 1,472 · loop 0.5s"
+  ],
+  [
+    10500,
+    "info",
+    "TPS 128.6 tok/s (45 tok in 0.3s of requests) · 2 req · out 50, in 1,022, total 1,472 · loop 0.5s"
+  ],
+  [
+    11600,
+    "info",
+    "TPS n/a · other 0.6s · 1 req · out 50, in 1,022, total 1,472 · loop 0.6s"
+  ]
+]
