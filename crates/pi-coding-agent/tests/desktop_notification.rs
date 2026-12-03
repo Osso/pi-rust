@@ -34,11 +34,11 @@ fn probe_with_sessions(
     fs::create_dir(&bin).unwrap();
     write_script(
         &bin.join("notify-send"),
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PI_NOTIFY_LOG\"\nprintf ' 42\\n'\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PI_NOTIFY_LOG\" && : > \"$PI_NOTIFY_LOG.done\"\nprintf ' 42\\n'\n",
     );
     write_script(
         &bin.join("busctl"),
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$PI_NOTIFY_LOG.busctl\"\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$PI_NOTIFY_LOG.busctl\" && : > \"$PI_NOTIFY_LOG.busctl.done\"\n",
     );
     let log = directory.path().join("notify.log");
     let mut env = vec![
@@ -325,9 +325,11 @@ fn desktop_notification_probe_child() {
     }
     let log = std::env::var("PI_NOTIFY_LOG").unwrap();
     let busctl_log = format!("{log}.busctl");
-    let close_immediately = std::env::var("PI_CLOSE_IMMEDIATELY").unwrap() == "1";
-    wait_for_file(Path::new(&log), close_immediately.then_some(Path::new(&busctl_log)));
-    let notify = fs::read_to_string(&log).unwrap_or_default();
+    wait_for_log_write(Path::new(&log));
+    if close_immediately {
+        wait_for_log_write(Path::new(&busctl_log));
+    }
+    let notify = fs::read_to_string(&log).unwrap();
     let busctl = fs::read_to_string(&busctl_log).unwrap_or_default();
     // Node reaps its detached close child; exited helpers must not stay as zombies.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -371,14 +373,15 @@ fn parse_session(value: &str) -> DesktopNotificationSession {
     }
 }
 
-fn wait_for_file(log: &Path, also: Option<&Path>) {
+fn wait_for_log_write(log: &Path) {
+    let done = log.with_added_extension("done");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while std::time::Instant::now() < deadline {
-        let log_ready = log.exists();
-        let also_ready = also.is_none_or(|path| path.exists());
-        if log_ready && also_ready {
-            return;
-        }
+    while !done.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {}",
+            done.display()
+        );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
