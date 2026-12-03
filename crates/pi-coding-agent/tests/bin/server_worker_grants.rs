@@ -48,6 +48,7 @@ impl Receiver {
             revisions: Arc::new(Mutex::new(RevisionCounters::default())),
             publish_updates: Arc::new(|| {}),
             hub: Mutex::new(None),
+            default_worker_executable: std::env::current_exe().unwrap(),
             worker_executables: Default::default(),
             allow_remote_execution,
             hub_request: Mutex::new(None),
