@@ -472,7 +472,7 @@ impl JsValue {
     }
 
     pub fn get_mut(&mut self, key: &str) -> Option<&mut Self> {
-        self.as_object_mut()?.get_mut(&JsString::from(key))
+        self.as_object_mut()?.get_mut(key)
     }
 
     pub fn as_object_mut(&mut self) -> Option<&mut JsObject> {
@@ -503,7 +503,7 @@ impl JsValue {
     }
 
     pub fn get(&self, key: &str) -> Option<&Self> {
-        self.as_object()?.get(&JsString::from(key))
+        self.as_object()?.get(key)
     }
 
     pub fn as_object(&self) -> Option<&JsObject> {

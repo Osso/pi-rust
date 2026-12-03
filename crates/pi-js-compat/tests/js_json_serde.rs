@@ -42,6 +42,15 @@ fn object_fields_and_scalar_serde_value_inputs_are_exact() {
 }
 
 #[test]
+fn scalar_key_lookup_and_mutation_do_not_alias_a_lone_surrogate() {
+    let mut value = parse_lossless(r#"{"\ud800":1,"�":2,"😀":3}"#).unwrap();
+    assert!(value.get("missing").is_none());
+    *value.get_mut("�").unwrap() = JsValue::Number(4.0);
+    assert_eq!(value["😀"], JsValue::Number(3.0));
+    assert_eq!(stringify_lossless(&value), r#"{"\ud800":1,"�":4,"😀":3}"#);
+}
+
+#[test]
 fn lossless_json_macro_builds_nested_values_without_serde_value_projection() {
     let key = JsString::from_utf16(vec![0xd800]);
     let text = JsString::from_utf16(vec![0xdfff]);
