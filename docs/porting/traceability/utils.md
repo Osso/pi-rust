@@ -40,6 +40,8 @@ A local debug-build probe timed `strip_terminal_sequences` with 32,768 ASCII `x`
 
 A separate debug-build probe measured `visible_width` on 4,096 repetitions of `a界e\u0301👩‍💻` (combining acute after `e`). Each of 11 calls returned 24,576 columns. Excluding two warmups, the median changed from 6.997 ms at `ce65d7e9a` to 5.940 ms at `993d5282a`. This times width calculation only.
 
+A local debug-build probe timed two calls together on `ESC[31m` + `界a` repeated 8,192 times + `ESC[0m`: `slice_with_width(line, 0, 1, false)` and `extract_segments(line, 2, 3, 3, true)`. All returned the expected styled text and widths (slice: 2; before/after: 2/3). The median of nine pairs after two warmups was 2.925 ms at `895b89528`, 0.858 ms at `a9948c06f`, and 0.218 ms at `e35459169`. This measures narrow column extraction near the start of a long line, not a full overlay render.
+
 No new dependency was added. Rust uses `JsString` for exact UTF-16 strings; invalid JavaScript runtime input types remain outside typed API scope.
 
 ## Re-pin e731bb033 delta (2026-11-26)
