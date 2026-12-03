@@ -4303,7 +4303,7 @@ async fn attach_session_agent_finds_ids_in_the_default_session_tree() {
     );
 
     std::fs::copy(
-        transcript["path"].as_str().expect("transcript path"),
+        pi_js_compat::js_json::encode_node_utf8(transcript["path"].as_string().expect("transcript path")),
         global_dir.path().join("copy_repin-lookup-one.jsonl"),
     )
     .expect("copy transcript with the same exact ID");
