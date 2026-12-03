@@ -78,8 +78,10 @@ if (process.argv[4] === "listener_mutation") {
         rpc.onExit(lateExit);
     });
     removeExit = rpc.onExit(() => exits.push("removed"));
+    const closed = new Promise(resolve => rpc.onExit(resolve));
     await rpc.send({ type: "get_state", id: "one" });
     await rpc.dispose();
+    await closed;
     process.stdout.write(`${JSON.stringify({events,exits})}\n`);
     process.exit(0);
 }

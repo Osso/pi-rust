@@ -367,7 +367,12 @@ async fn callback_mutation_matches_frozen_live_set_iteration() {
     let trace = events.clone();
     let late_event: Listener = Arc::new(move |_| trace.lock().unwrap().push("late"));
     let trace = exits.clone();
-    let late_exit: ExitListener = Arc::new(move |_| trace.lock().unwrap().push("late"));
+    let closed = Arc::new(tokio::sync::Notify::new());
+    let close_signal = closed.clone();
+    let late_exit: ExitListener = Arc::new(move |_| {
+        trace.lock().unwrap().push("late");
+        close_signal.notify_one();
+    });
     let trace = events.clone();
     let remove = event_remove.clone();
     let process = rpc.clone();
@@ -391,6 +396,9 @@ async fn callback_mutation_matches_frozen_live_set_iteration() {
     rpc.send(json!({"type":"get_state","id":"one"})).await.unwrap();
     rpc.remove_event_listener(first_event);
     rpc.dispose().await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), closed.notified())
+        .await
+        .expect("late RPC close listener did not run");
     rpc.remove_exit_listener(first_exit);
     assert_eq!(
         json!({"events":*events.lock().unwrap(),"exits":*exits.lock().unwrap()}),
