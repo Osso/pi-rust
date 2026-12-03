@@ -421,6 +421,7 @@ async fn repeated_callback_identity_matches_frozen_set_subscriptions() {
         .unwrap();
     assert!(output.status.success());
     let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(expected, json!({"first":1,"events":1,"exits":1}));
     let dir = tempfile::tempdir().unwrap();
     let mut command = tokio::process::Command::new("node");
     command.arg(fake);
@@ -443,11 +444,18 @@ async fn repeated_callback_identity_matches_frozen_set_subscriptions() {
     rpc.on_event(callback);
     rpc.on_exit(exit.clone());
     rpc.on_exit(exit);
+    // Register last: close dispatch must pass both subscriptions before sampling.
+    let closed = Arc::new(tokio::sync::Notify::new());
+    let close_signal = closed.clone();
+    rpc.on_exit(Arc::new(move |_| close_signal.notify_one()));
     rpc.send(json!({"type":"get_state","id":"one"})).await.unwrap();
     let first = events.load(Ordering::SeqCst);
     rpc.remove_event_listener(token);
     rpc.send(json!({"type":"get_state","id":"two"})).await.unwrap();
     rpc.dispose().await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), closed.notified())
+        .await
+        .expect("RPC close listener did not run");
     assert_eq!(
         json!({"first":first,"events":events.load(Ordering::SeqCst),"exits":exits.load(Ordering::SeqCst)}),
         expected

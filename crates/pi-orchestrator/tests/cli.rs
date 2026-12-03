@@ -1,6 +1,6 @@
 use pi_js_compat::{
     js_json as json,
-    js_json::{JsString, JsValue as Value, encode_node_utf8},
+    js_json::{JsString, encode_node_utf8},
 };
 use pi_orchestrator::cli::{CliAction, parse_args};
 fn args(args: &[&str]) -> Vec<JsString> {
@@ -187,84 +187,12 @@ async fn cli_one_shot_request_outputs_match_frozen() {
 
 #[tokio::test]
 async fn rpc_stream_reports_malformed_final_stdin_record_and_receives_replies() {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let dir = tempfile::tempdir().unwrap();
-    let config = pi_orchestrator::config::Config {
-        dir: JsString::from(dir.path().to_str().expect("utf-8 test path")),
-    };
-    let listener = tokio::net::UnixListener::bind(encode_node_utf8(&config.socket_path())).unwrap();
-    let task = tokio::spawn(async move {
-        let mut all_requests = vec![];
-        for _ in 0..2 {
-            let (socket, _) = listener.accept().await.unwrap();
-            let (read, mut write) = socket.into_split();
-            let mut read = BufReader::new(read);
-            let mut line = String::new();
-            read.read_line(&mut line).await.unwrap();
-            write
-                .write_all(b"{\"type\":\"rpc_ready\",\"ok\":true,\"instance\":{\"id\":\"i\"}}\n")
-                .await
-                .unwrap();
-            let mut requests = vec![];
-            loop {
-                line.clear();
-                if tokio::time::timeout(std::time::Duration::from_millis(100), read.read_line(&mut line))
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
-                let request: Value = serde_json::from_str(&line).unwrap();
-                requests.push(request);
-                write
-                    .write_all(b"{\"type\":\"response\",\"success\":true}\n")
-                    .await
-                    .unwrap();
-            }
-            write.shutdown().await.unwrap();
-            all_requests.push(requests);
-        }
-        all_requests
-    });
-    let input = "\u{feff}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\n[]\n\u{feff}{\"type\":\"abort\",\"id\":\"complete\"}\u{feff}\n{\"type\":\"get_state\",\"id\":".as_bytes();
-    let mut stdout = vec![];
-    let mut stderr = vec![];
-    assert_eq!(
-        pi_orchestrator::cli::run_cli(
-            &args(&["rpc-stream", "i"]),
-            &JsString::from("/tmp"),
-            config.clone(),
-            input,
-            &mut stdout,
-            &mut stderr
-        )
-        .await,
-        0
-    );
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let lock: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(root.join("docs/porting/source-lock.json")).unwrap()).unwrap();
-    let source = std::path::Path::new(lock["worktree"].as_str().unwrap());
-    let mut child = tokio::process::Command::new(source.join("node_modules/.bin/tsx"))
-        .arg("--tsconfig")
-        .arg(source.join("tsconfig.json"))
-        .arg(source.join("packages/orchestrator/src/cli.ts"))
-        .args(["rpc-stream", "i"])
-        .env("PI_ORCHESTRATOR_DIR", encode_node_utf8(&config.dir))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(input).await.unwrap();
-    let output = child.wait_with_output().await.unwrap();
-    assert!(output.status.success());
-    assert_eq!(stdout, output.stdout);
-    assert_eq!(stderr, output.stderr);
-    assert!(String::from_utf8(stderr).unwrap().contains("Invalid RPC command JSON:"));
-    let expected = vec![json!({"type":"abort","id":"complete"})];
-    assert_eq!(task.await.unwrap(), vec![expected.clone(), expected]);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        rpc_stream_socket::compare_malformed_final_record(),
+    )
+    .await
+    .expect("missing RPC command, final stdin diagnostic, or socket close");
 }
 
 #[tokio::test]
@@ -328,6 +256,72 @@ mod rpc_stream_socket {
         "\u{feff}{\"type\":\"rpc_ready\",\"ok\":true,\"instance\":{\"id\":\"i\",\"label\":\"caf";
     const STDOUT_SUFFIX: &str = "é\"}}\n{\"message\":\"";
     const CONNECTED: &str = "connected to rpc stream i; send JSONL RpcCommand or extension_ui_response on stdin\n";
+
+    const READY: &str = "{\"type\":\"rpc_ready\",\"ok\":true,\"instance\":{\"id\":\"i\"}}\n";
+    const REPLY: &str = "{\"type\":\"response\",\"success\":true}\n";
+
+    pub(super) async fn compare_malformed_final_record() {
+        let input = concat!(
+            "\u{feff}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\n",
+            "[]\n\u{feff}{\"type\":\"abort\",\"id\":\"complete\"}\u{feff}\n{\"type\":\"get_state\",\"id\":"
+        ).as_bytes();
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            dir: dir.path().to_str().unwrap().into(),
+        };
+        let listener = UnixListener::bind(encode_node_utf8(&config.socket_path())).unwrap();
+        let mut stdout = vec![];
+        let (stderr, errors) = tokio::io::duplex(1024);
+        let command = args(&["rpc-stream", "i"]);
+        let (code, native_errors) = tokio::join!(
+            run_cli(&command, &config.dir, config.clone(), input, &mut stdout, stderr),
+            reply_and_wait_for_final_diagnostic(&listener, errors),
+        );
+        assert_eq!(code, 0);
+        assert_eq!(stdout, format!("{READY}{REPLY}").as_bytes());
+
+        let mut child = spawn_reference(&config);
+        child.stdin.take().unwrap().write_all(input).await.unwrap();
+        let errors = child.stderr.take().unwrap();
+        let (output, frozen_errors) = tokio::join!(
+            child.wait_with_output(),
+            reply_and_wait_for_final_diagnostic(&listener, errors)
+        );
+        let output = output.unwrap();
+        assert!(output.status.success(), "{frozen_errors}");
+        assert_eq!(stdout, output.stdout);
+        assert_eq!(native_errors, frozen_errors);
+    }
+
+    async fn reply_and_wait_for_final_diagnostic(listener: &UnixListener, errors: impl AsyncRead + Unpin) -> String {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut opening = [0; OPEN_REQUEST.len()];
+        socket.read_exact(&mut opening).await.unwrap();
+        assert_eq!(opening, OPEN_REQUEST);
+        socket.write_all(READY.as_bytes()).await.unwrap();
+        let mut socket = BufReader::new(socket);
+        let mut command = String::new();
+        socket.read_line(&mut command).await.unwrap();
+        assert_eq!(command, "{\"type\":\"abort\",\"id\":\"complete\"}\n");
+        socket.get_mut().write_all(REPLY.as_bytes()).await.unwrap();
+
+        let mut errors = BufReader::new(errors);
+        let mut stderr = String::new();
+        while !stderr.contains("Invalid RPC command JSON:") {
+            assert_ne!(
+                errors.read_line(&mut stderr).await.unwrap(),
+                0,
+                "early stderr EOF: {stderr}"
+            );
+        }
+        socket.get_mut().shutdown().await.unwrap();
+        let mut extra = Vec::new();
+        socket.read_to_end(&mut extra).await.unwrap();
+        assert!(extra.is_empty(), "unexpected RPC bytes: {extra:?}");
+        errors.read_to_string(&mut stderr).await.unwrap();
+        stderr
+    }
 
     enum SocketEnd {
         Eof,
