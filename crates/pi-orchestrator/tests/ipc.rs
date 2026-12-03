@@ -187,16 +187,19 @@ async fn observe_dialog_queue(path: &std::path::Path) -> Vec<Value> {
     assert_eq!(frames[1]["type"], json!("dialog_waiting"));
 
     write
-        .write_all(b"[]\n{\"type\":\"get_state\",\"id\":\"queued\"}\n")
+        .write_all(b"{\n[]\n{\"type\":\"get_state\",\"id\":\"queued\"}\n")
         .await
         .unwrap();
-    line.clear();
-    tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line))
-        .await
-        .expect("parser error must not wait for the pending command")
-        .unwrap();
-    frames.push(serde_json::from_str::<Value>(&line).unwrap());
-    assert_eq!(frames[2]["type"], json!("error"));
+    for _ in 0..2 {
+        line.clear();
+        tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line))
+            .await
+            .expect("parser error must not wait for the pending command")
+            .unwrap();
+        let error: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(error["type"], json!("error"));
+        frames.push(error);
+    }
 
     write
         .write_all(b"{\"type\":\"extension_ui_response\",\"id\":\"dialog\"}\n")
