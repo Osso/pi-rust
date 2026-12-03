@@ -311,8 +311,12 @@ fn format_custom_find_output(
         .map(|path| relativize_custom_result_path(path, search_path))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ToolError::new(error.message().clone()))?;
-    let (result_output, details) = relativize_output(relativized, effective_limit, result_limit_reached, false);
-    Ok(text_result(result_output, details))
+    Ok(format_find_results(
+        relativized,
+        effective_limit,
+        result_limit_reached,
+        false,
+    ))
 }
 
 fn format_fd_output(
@@ -320,15 +324,20 @@ fn format_fd_output(
     search_path: &JsString,
     effective_limit: f64,
 ) -> Result<AgentToolResult, ToolError> {
-    let raw_output = output.lines.join("\n");
-    if raw_output.is_empty() {
+    // Joining two empty lines produces a newline, which counts as stdout even on failure.
+    let has_stdout = match output.lines.as_slice() {
+        [] => false,
+        [line] => !line.is_empty(),
+        _ => true,
+    };
+    if !has_stdout {
         if let Some(failure) = output.failure {
             return Err(ToolError::new(failure));
         }
         return Ok(text_result("No files found matching pattern".to_owned(), None));
     }
 
-    let relativized = output
+    let mut relativized = output
         .lines
         .iter()
         .filter_map(|raw_line| {
@@ -340,9 +349,13 @@ fn format_fd_output(
         .map_err(|error| ToolError::new(error.message().clone()))?;
     let result_limit_reached = relativized.len() as f64 > effective_limit;
     let visible_count = find_result_prefix_len(effective_limit, relativized.len());
-    let visible_results = relativized.into_iter().take(visible_count).collect();
-    let (result_output, details) = relativize_output(visible_results, effective_limit, result_limit_reached, true);
-    Ok(text_result(result_output, details))
+    relativized.truncate(visible_count);
+    Ok(format_find_results(
+        relativized,
+        effective_limit,
+        result_limit_reached,
+        true,
+    ))
 }
 
 fn normalize_find_limit(limit: Option<f64>) -> f64 {
@@ -411,13 +424,13 @@ fn relativize_fd_result_path(result_path: &JsString, search_path: &JsString) -> 
     Ok(relative)
 }
 
-fn relativize_output(
-    relativized: Vec<JsString>,
+fn format_find_results(
+    paths: Vec<JsString>,
     effective_limit: f64,
     result_limit_reached: bool,
     include_refine_hint: bool,
-) -> (JsString, Option<Value>) {
-    let raw_output = JsString::join(&relativized, "\n");
+) -> AgentToolResult {
+    let raw_output = JsString::join(paths, "\n");
     let truncation = truncate_head(
         &raw_output,
         TruncationOptions {
@@ -450,7 +463,7 @@ fn relativize_output(
     if !notices.is_empty() {
         output.push_str(format!("\n\n[{}]", notices.join(". ")));
     }
-    (output, (!details.is_empty()).then_some(Value::Object(details)))
+    text_result(output, (!details.is_empty()).then_some(Value::Object(details)))
 }
 
 async fn inside_git_repo(search_path: &JsString) -> bool {

@@ -60,6 +60,7 @@ fn process_cases(root: &Path) -> Vec<JsValue> {
         json!({"stdout":"relative.txt\n"}),
         json!({"stdout":format!("{search}/tail\\\n")}),
         json!({"stdout":format!("{search}/one\r{search}/two\r")}),
+        json!({"stdout":"\n","stderr":"single empty line","code":3}),
         json!({"stdout":"\n\n","stderr":"ignored diagnostic","code":3}),
         json!({"bytes":invalid_line}),
         json!({"pattern":JsString::from("bad\0") + JsString::from_utf16(vec![0xd800])}),
