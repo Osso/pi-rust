@@ -257,9 +257,6 @@ fn build_rules() -> Rules {
     }
 }
 
-fn utf16_len(value: impl Into<JsString>) -> usize {
-    value.into().len()
-}
 fn slice_utf16(value: impl Into<JsString>, start: isize, end: Option<isize>) -> JsString {
     let value = value.into();
     let len = value.len() as isize;
@@ -529,7 +526,7 @@ impl Lexer {
 
             if let Some(token) = self.space(&source) {
                 let raw_length = token.raw().len();
-                source = source.slice(raw_length, source.len()).clone();
+                source = source.slice(raw_length, source.len());
                 if raw_length == 1
                     && let Some(last) = tokens.last_mut()
                 {
@@ -541,7 +538,7 @@ impl Lexer {
             }
 
             if let Some(token) = self.code(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
+                source = source.slice(token.raw().len(), source.len());
                 let merge = tokens
                     .last()
                     .is_some_and(|last| matches!(last, Token::Paragraph { .. } | Token::Text { .. }));
@@ -564,26 +561,25 @@ impl Lexer {
                 .or_else(|| self.list(&source))
                 .or_else(|| self.html(&source))
             {
-                source = source.slice(token.raw().len(), source.len()).clone();
+                source = source.slice(token.raw().len(), source.len());
                 tokens.push(token);
                 continue;
             }
 
             if let Some(token) = self.def(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
+                source = source.slice(token.raw().len(), source.len());
                 self.merge_definition_token(tokens, token);
                 continue;
             }
 
             if let Some(token) = self.table(&source).or_else(|| self.lheading(&source)) {
-                source = source.slice(token.raw().len(), source.len()).clone();
+                source = source.slice(token.raw().len(), source.len());
                 tokens.push(token);
                 continue;
             }
 
-            let cut_source = source.clone();
             if self.top
-                && let Some(token) = self.paragraph(&cut_source)
+                && let Some(token) = self.paragraph(&source)
             {
                 let raw_length = token.raw().len();
                 let merge = last_paragraph_clipped
@@ -598,13 +594,13 @@ impl Lexer {
                 } else {
                     tokens.push(token);
                 }
-                last_paragraph_clipped = cut_source.len() != source.len();
-                source = source.slice(raw_length, source.len()).clone();
+                last_paragraph_clipped = false;
+                source = source.slice(raw_length, source.len());
                 continue;
             }
 
             if let Some(token) = self.text(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
+                source = source.slice(token.raw().len(), source.len());
                 let merge = tokens.last().is_some_and(|last| matches!(last, Token::Text { .. }));
                 if merge {
                     let last = tokens.last_mut().expect("checked above");
@@ -789,7 +785,7 @@ impl Lexer {
                     raw.push_str(&new_raw);
                     text = text.slice(0, text.len() - old_raw.len());
                     text.push_str(&new_raw);
-                    let remaining = new_text.slice(new_raw.len(), new_text.len()).clone();
+                    let remaining = new_text.slice(new_raw.len(), new_text.len());
                     *tokens.last_mut().expect("checked above") = new_token;
                     lines = remaining.split('\n').collect();
                     continue;
@@ -841,7 +837,7 @@ impl Lexer {
             let cap1 = cap.get(1)?.text();
             let cap2 = cap.get(2)?.text();
             raw.push_str(&cap_raw);
-            source = source.slice(cap_raw.len(), source.len()).clone();
+            source = source.slice(cap_raw.len(), source.len());
 
             let first_line = cap2.split('\n').next().unwrap_or_default();
             let line = expand_tabs(first_line, cap1.len());
@@ -854,7 +850,7 @@ impl Lexer {
                 raw.push_str(&next_line);
                 raw.push_str("\n");
                 let consumed = (next_line.len() + 1).min(source.len());
-                source = source.slice(consumed, source.len()).clone();
+                source = source.slice(consumed, source.len());
                 end_early = true;
             }
 
@@ -989,7 +985,7 @@ impl Lexer {
             raw.push_str(&raw_line);
             raw.push_str("\n");
             let consumed = (raw_line.len() + 1).min(source.len());
-            *source = source.slice(consumed, source.len()).clone();
+            *source = source.slice(consumed, source.len());
             line = slice_utf16(&next_without_tabs, indent, None).clone();
         }
     }
@@ -1256,8 +1252,8 @@ impl Lexer {
         }
         masked = mask_global(masked, &self.rules.any_punctuation, |_| Some(JsString::from("++")));
         masked = mask_global(masked, &self.rules.block_skip, |caps| {
-            let length = caps.get(0).map(|m| utf16_len(m.text())).unwrap_or(0);
-            let offset = caps.get(2).map(|m| utf16_len(m.text())).unwrap_or(0);
+            let length = caps.get(0).map_or(0, |m| m.range().len());
+            let offset = caps.get(2).map_or(0, |m| m.range().len());
             let repeated = length.saturating_sub(offset + 2);
             Some(JsString::from("[") + JsString::from("a".repeat(repeated)) + JsString::from("]"))
         });
@@ -1278,13 +1274,13 @@ impl Lexer {
                 .or_else(|| self.tag(&source))
                 .or_else(|| self.link(&source))
             {
-                source = source.slice(token.raw().len(), source.len()).clone();
+                source = source.slice(token.raw().len(), source.len());
                 tokens.push(token);
                 continue;
             }
 
             if let Some(token) = self.reflink(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
+                source = source.slice(token.raw().len(), source.len());
                 let merge = matches!(token, Token::Text { .. })
                     && tokens.last().is_some_and(|last| matches!(last, Token::Text { .. }));
                 if merge {
@@ -1306,14 +1302,17 @@ impl Lexer {
                 .or_else(|| self.autolink(&source))
                 .or_else(|| if self.in_link { None } else { self.url(&source) })
             {
-                source = source.slice(token.raw().len(), source.len()).clone();
+                source = source.slice(token.raw().len(), source.len());
                 tokens.push(token);
                 continue;
             }
 
-            let cut_source = clip_inline_text(&source);
-            if let Some(token) = self.inline_text(&cut_source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
+            let text_token = match next_inline_math_start(&source) {
+                Some(end) => self.inline_text(&source.slice(0, end)),
+                None => self.inline_text(&source),
+            };
+            if let Some(token) = text_token {
+                source = source.slice(token.raw().len(), source.len());
                 let raw = token.raw().clone();
                 if !raw.ends_with('_')
                     && let Some(last) = raw.units().last().copied()
@@ -1383,7 +1382,7 @@ impl Lexer {
             }
             let without_close = slice_utf16(&trimmed_url, 0, Some(-1));
             let rtrim_slash = rtrim(without_close, '\\');
-            if (utf16_len(&trimmed_url) - utf16_len(rtrim_slash)).is_multiple_of(2) {
+            if (trimmed_url.len() - rtrim_slash.len()).is_multiple_of(2) {
                 return None;
             }
         } else {
@@ -1393,7 +1392,7 @@ impl Lexer {
             }
             if last_paren > -1 {
                 let start = if raw.starts_with('!') { 5 } else { 4 };
-                let link_len = start + utf16_len(&label) + last_paren as usize;
+                let link_len = start + label.len() + last_paren as usize;
                 href = slice_utf16(&href, 0, Some(last_paren)).clone();
                 raw = trim(slice_utf16(&raw, 0, Some(link_len as isize))).clone();
                 title = None;
@@ -1494,14 +1493,14 @@ impl Lexer {
             &self.rules.em_strong_r_delim_und
         };
 
-        let sliced = slice_utf16(masked, -(utf16_len(source) as isize) + l_length as isize, None);
+        let sliced = slice_utf16(masked, -(source.len() as isize) + l_length as isize, None);
         let mut cursor = 0usize;
         loop {
             let start_unit = cursor;
             let caps = end_regex.captures_from(&sliced, start_unit)?;
             let matched = caps.get(0)?;
             let match_index = matched.start();
-            let match_end = match_index + utf16_len(matched.text());
+            let match_end = matched.end();
             let r_delim = (1..=6).find_map(|index| caps.get(index).map(|m| m.text()));
             let Some(r_delim) = r_delim else {
                 cursor = match_end;
@@ -1657,19 +1656,13 @@ impl Lexer {
     }
 }
 
-fn clip_inline_text(source: &JsString) -> JsString {
-    let temp = slice_utf16(source, 1, None);
-    let mut start: Option<usize> = None;
-    for needle in ["$", "\\(", "\\["] {
-        if let Some(byte) = temp.find(needle) {
-            let index = byte;
-            start = Some(start.map_or(index, |current: usize| current.min(index)));
-        }
-    }
-    match start {
-        Some(start) => slice_utf16(source, 0, Some(start as isize + 1)).clone(),
-        None => source.clone(),
-    }
+/// The inline text rule must consume at least one UTF-16 unit before a math opener.
+fn next_inline_math_start(source: &JsString) -> Option<usize> {
+    let units = source.units();
+    (1..units.len()).find(|&index| {
+        units[index] == u16::from(b'$')
+            || (units[index] == u16::from(b'\\') && matches!(units.get(index + 1), Some(0x28 | 0x5b)))
+    })
 }
 
 fn mask_global(
@@ -1679,28 +1672,22 @@ fn mask_global(
 ) -> JsString {
     let mut cursor = 0usize;
     loop {
-        let start_unit = cursor;
-        let Some(caps) = regex.captures_from(&text, start_unit) else {
+        let Some(caps) = regex.captures_from(&text, cursor) else {
             break;
         };
         let Some(matched) = caps.get(0) else {
             break;
         };
         let match_start = matched.start();
-        let match_end = match_start + utf16_len(matched.text());
-        match replacement(&caps) {
-            Some(value) => {
-                let next =
-                    text.slice(0, matched.start()) + JsString::from(&value) + text.slice(matched.end(), text.len());
-                text = next;
-                cursor = match_start + utf16_len(&value);
-            }
-            None => {
-                cursor = match_end;
-            }
+        let match_end = matched.end();
+        if let Some(value) = replacement(&caps) {
+            cursor = match_start + value.len();
+            text.replace_range(match_start..match_end, value);
+        } else {
+            cursor = match_end;
         }
         if match_start == match_end {
-            if cursor >= utf16_len(&text) {
+            if cursor >= text.len() {
                 break;
             }
             cursor += 1;
@@ -1718,7 +1705,7 @@ fn mask_reflinks(text: JsString, regex: &Regex, links: &HashMap<JsString, LinkDe
         if !links.contains_key(&label) {
             return None;
         }
-        Some(JsString::from("[") + JsString::from("a".repeat(utf16_len(raw).saturating_sub(2))) + JsString::from("]"))
+        Some(JsString::from("[") + JsString::from("a".repeat(raw.len().saturating_sub(2))) + JsString::from("]"))
     })
 }
 

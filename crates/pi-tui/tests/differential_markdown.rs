@@ -694,6 +694,8 @@ pub(crate) const SPEC_CORPUS: &[&str] = &[
     "$$x$$",
     "a $x$ b",
     "a$x$b",
+    "😀 pre \\(a\\) and $b$ then \\[c\\] after",
+    "[ref]: /example\n\n**😀 `masked_*` [ref] \\* tail**",
     "$ x$",
     "$x $",
     "$5",
