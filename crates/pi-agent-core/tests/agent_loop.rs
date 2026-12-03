@@ -2158,6 +2158,20 @@ async fn caps_tool_result_text_by_utf16_code_units() {
     assert_eq!(tool_result_text(&result), expected);
 }
 
+#[test]
+fn tool_result_cap_counts_unpaired_surrogates_and_final_empty_lines() {
+    use pi_agent_core::is_tool_result_text_too_large;
+
+    let mut at_byte_cap = JsString::from("x".repeat(11_261));
+    at_byte_cap.push_unit(0xd800); // Node encodes the unpaired surrogate in three bytes.
+    assert!(!is_tool_result_text_too_large(&at_byte_cap));
+    at_byte_cap.push_str("x");
+    assert!(is_tool_result_text_too_large(&at_byte_cap));
+
+    assert!(!is_tool_result_text_too_large(&"\n".repeat(2_009).into()));
+    assert!(is_tool_result_text_too_large(&"\n".repeat(2_010).into()));
+}
+
 #[tokio::test]
 async fn caps_tool_result_details_with_a_capped_preview() {
     let medium_details = json!({"diff": "+".repeat(50_000)});

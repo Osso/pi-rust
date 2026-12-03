@@ -1,6 +1,6 @@
 //! Hard storage and prompt caps for agent tool results.
 
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossless};
+use pi_js_compat::js_json::{JsString, JsValue, stringify_lossless};
 
 use super::types::AgentToolResult;
 use crate::harness::utils::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
@@ -12,8 +12,7 @@ const MAX_TOOL_RESULT_DETAILS_BYTES: usize = 1024 * 1024;
 
 /// Whether the agent loop must cap text that a tool returned.
 pub fn is_tool_result_text_too_large(text: &JsString) -> bool {
-    text.units().split(|unit| *unit == u16::from(b'\n')).count() > MAX_TOOL_RESULT_TEXT_LINES
-        || node_utf8_len(text) > MAX_TOOL_RESULT_TEXT_BYTES
+    exceeds_byte_cap(text.units()) || capped_line_start(text.units()) != 0
 }
 
 pub(crate) fn cap_tool_result(mut result: AgentToolResult) -> AgentToolResult {
@@ -46,24 +45,16 @@ fn cap_tool_result_details(details: Option<JsValue>) -> Option<JsValue> {
 }
 
 fn cap_tool_result_text(text: JsString) -> JsString {
-    if !is_tool_result_text_too_large(&text) {
-        return text;
-    }
-
-    let lines: Vec<_> = text.units().split(|unit| *unit == u16::from(b'\n')).collect();
-    let first_kept_line = lines.len().saturating_sub(MAX_TOOL_RESULT_TEXT_LINES);
-    let line_capped = JsString::join(
-        lines[first_kept_line..]
-            .iter()
-            .map(|line| JsString::from_utf16(line.to_vec())),
-        "\n",
-    );
-    let mut units = line_capped.units();
-    while node_utf8_len(&JsString::from_utf16(units.to_vec())) > MAX_TOOL_RESULT_TEXT_BYTES {
+    let start = capped_line_start(text.units());
+    let mut units = &text.units()[start..];
+    while exceeds_byte_cap(units) {
         let cut = std::cmp::max(1, units.len() / 10);
         units = &units[cut..];
     }
 
+    if units.len() == text.len() {
+        return text;
+    }
     let mut capped = JsString::from(format!(
         "[tool output truncated: max {MAX_TOOL_RESULT_TEXT_BYTES} bytes / {MAX_TOOL_RESULT_TEXT_LINES} lines]\n"
     ));
@@ -71,6 +62,21 @@ fn cap_tool_result_text(text: JsString) -> JsString {
     capped
 }
 
-fn node_utf8_len(text: &JsString) -> usize {
-    encode_node_utf8(text).len()
+fn capped_line_start(units: &[u16]) -> usize {
+    units
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, unit)| **unit == u16::from(b'\n'))
+        .nth(MAX_TOOL_RESULT_TEXT_LINES - 1)
+        .map_or(0, |(index, _)| index + 1)
+}
+
+fn exceeds_byte_cap(units: &[u16]) -> bool {
+    // Each UTF-16 unit accounts for at least one UTF-8 byte, including unpaired surrogates.
+    units.len() > MAX_TOOL_RESULT_TEXT_BYTES
+        || char::decode_utf16(units.iter().copied())
+            .map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER).len_utf8())
+            .sum::<usize>()
+            > MAX_TOOL_RESULT_TEXT_BYTES
 }
