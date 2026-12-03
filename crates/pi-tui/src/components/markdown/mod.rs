@@ -16,7 +16,7 @@ use pi_js_compat::js_json::JsString;
 use super::padded_lines::render_padded_lines;
 use crate::terminal_controls::strip_terminal_controls;
 use crate::terminal_image::{get_capabilities, hyperlink, is_image_line};
-use crate::text_units::graphemes;
+use crate::text_units::grapheme_ranges;
 use crate::tui::Component;
 use crate::utils::{apply_background_to_line, visible_width, wrap_text_with_ansi};
 
@@ -793,19 +793,21 @@ impl Markdown {
         })
     }
 
-    fn get_longest_word_width(text: &JsString, max_width: Option<usize>) -> usize {
-        let longest = text
+    fn longest_table_word_width(text: &JsString, limit: usize) -> usize {
+        let mut widest = 0;
+        for word in text
             .units()
             .split(|unit| pi_js_compat::string::is_js_whitespace_unit(*unit))
-            .map(|units| JsString::from_utf16(units.to_vec()))
-            .filter(|word| !word.is_empty())
-            .map(|word| visible_width(&word))
-            .max()
-            .unwrap_or(0);
-        match max_width {
-            Some(max_width) => longest.min(max_width),
-            None => longest,
+        {
+            if word.is_empty() {
+                continue;
+            }
+            widest = widest.max(visible_width(JsString::from_utf16(word.to_vec())));
+            if widest >= limit {
+                return limit;
+            }
         }
+        widest
     }
 
     fn wrap_cell_text(&self, text: &JsString, max_width: usize, style_prefix: Option<&JsString>) -> Vec<JsString> {
@@ -898,22 +900,19 @@ impl Markdown {
 
         const MAX_UNBROKEN_WORD_WIDTH: usize = 30;
         let mut natural_widths: Vec<usize> = vec![0; num_cols];
-        let mut min_word_widths: Vec<usize> = vec![0; num_cols];
+        let mut min_word_widths = vec![MIN_TABLE_COLUMN_WIDTH; num_cols];
         let mut has_wide_characters = vec![false; num_cols];
-        for (index, cell) in header.iter().enumerate() {
-            let text = self.render_inline_tokens(&cell.tokens, style_context);
-            natural_widths[index] = visible_width(&text);
-            min_word_widths[index] =
-                Self::get_longest_word_width(&text, Some(MAX_UNBROKEN_WORD_WIDTH)).max(MIN_TABLE_COLUMN_WIDTH);
-            has_wide_characters[index] = contains_wide_grapheme(&text);
-        }
-        for row in rows {
+        for row in std::iter::once(header).chain(rows) {
             for (index, cell) in row.iter().enumerate() {
                 let text = self.render_inline_tokens(&cell.tokens, style_context);
                 natural_widths[index] = natural_widths[index].max(visible_width(&text));
-                min_word_widths[index] =
-                    min_word_widths[index].max(Self::get_longest_word_width(&text, Some(MAX_UNBROKEN_WORD_WIDTH)));
-                has_wide_characters[index] |= contains_wide_grapheme(&text);
+                if min_word_widths[index] < MAX_UNBROKEN_WORD_WIDTH {
+                    min_word_widths[index] =
+                        min_word_widths[index].max(Self::longest_table_word_width(&text, MAX_UNBROKEN_WORD_WIDTH));
+                }
+                if !has_wide_characters[index] {
+                    has_wide_characters[index] = contains_wide_grapheme(&text);
+                }
             }
         }
 
@@ -1130,7 +1129,7 @@ fn strip_html_comments(html: &JsString) -> JsString {
 }
 
 fn contains_wide_grapheme(text: &JsString) -> bool {
-    graphemes(text).any(|grapheme| visible_width(&grapheme) == 2)
+    grapheme_ranges(text.units()).any(|(start, end)| visible_width(text.slice(start, end)) == 2)
 }
 
 fn has_partial_closing_fence(raw: &JsString) -> bool {

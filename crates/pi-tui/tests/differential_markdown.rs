@@ -841,6 +841,12 @@ fn render_cases() -> Vec<Value> {
         ("unclosed-html-comment", "<div>visible<!-- unclosed\nhidden", 80, false),
         ("csi-controls", "hello\x1b[1A\x1b[?25lworld", 80, false),
         (
+            "wide-cell-after-word-cap",
+            "| Header | B |\n| --- | --- |\n| 012345678901234567890123456789012345 | x |\n| 界 | more words here |",
+            10,
+            false,
+        ),
+        (
             "wide-table-cell",
             "| File | 状 |\n| --- | --- |\n| very-long-fixture-filename.txt | 済 |",
             10,
