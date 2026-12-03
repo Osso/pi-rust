@@ -26,6 +26,10 @@ whole-source special values. Comparisons are byte-for-byte on `JSON.stringify(va
 | Whole-source `NaN`/`Infinity`/`undefined`/`[object Object]` report `"x" is not valid JSON` | `SPECIAL_SOURCES`; differential suite |
 | Escapes: `\uXXXX`, surrogate pairs, `\/` | `parse_unicode_escape`; `string_escapes_decode_surrogate_pairs` |
 
+## Object key enumeration
+
+The scalar and UTF-16 paths classify each key once. Only canonical numeric indices are sorted; all other keys keep insertion order. A local debug-build probe enumerated 4,096 lossless entries. For half numeric keys and half `model-…` names in permuted order, median time was 183 µs at `1a250c8e0` and 31 µs at `debb07cf1`. With names only, medians were 7 and 4 µs. Each sample checked every key against independently ordered expected keys after timing. Medians exclude two warmups and include 13 samples; JSON encoding was not timed.
+
 ## Borrowed object serialization
 
 `serialize_object` writes a borrowed object through the iterative lossless JSON writer, without cloning its descendants. `JsString` serde uses the same quoting routine as object keys and string values. `js_json_serde` checks exact raw bytes, numeric key order, and round trips inside derived records.
