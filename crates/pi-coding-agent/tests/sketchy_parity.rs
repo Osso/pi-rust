@@ -21,6 +21,7 @@ pub mod shared_bundled_extensions;
 use shared_bundled_extensions as support;
 
 const ENGINE: &str = "/home/osso/Repos/sketchy";
+const FROZEN_PI: &str = "/home/osso/.worktrees/pi-rust-source-57306b4d8";
 const CHILD_ARTIFACTS: &str = "SKETCHY_TEST_ARTIFACTS";
 
 fn repo() -> PathBuf {
@@ -45,6 +46,12 @@ fn sandbox(root: &Path, output: &Path) -> Command {
             "--proc",
             "/proc",
         ])
+        // The cargo runner hides /home and provides read-only reference mounts.
+        // Recreate only the isolated namespace home to add the installed engine path.
+        .args(["--tmpfs", "/home/osso", "--ro-bind"])
+        .arg(root)
+        .arg(root)
+        .args(["--ro-bind", FROZEN_PI, FROZEN_PI])
         .arg("--bind")
         .arg(output)
         .arg(output)
