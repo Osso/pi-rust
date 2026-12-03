@@ -30,7 +30,7 @@ Tests: `crates/pi-tui/tests/differential_components.rs::box_render_matches_types
 | no children → `[]` | early return | differential empty-child case |
 | horizontal padding clamps to `min(paddingX, floor((width - 1) / 2))` before child render | `render` | `box_shrinks_padding_at_narrow_widths`, differential |
 | no child lines → `[]` | early return | empty-child case |
-| cache match on width/child lines/bg sample | `match_cache` | differential repeated render |
+| cache match on width/child lines/bg sample | `render` compares child output before adding the left margin. The margin is identical for equal widths. | differential repeated render |
 | `setBgFn` does not invalidate; sample detects change | `set_bg_fn` + `bg_sample` | differential background-change case |
 | background padding vs plain padding | `apply_bg` | differential |
 | top/bottom padding lines | `render` | differential |

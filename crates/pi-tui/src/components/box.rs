@@ -88,12 +88,9 @@ impl Component for BoxComponent {
 
         let padding_x = self.padding_x.min(width.saturating_sub(1) / 2);
         let content_width = width.saturating_sub(padding_x * 2).max(1);
-        let left_pad = " ".repeat(padding_x);
         let mut child_lines = Vec::new();
         for child in &self.children {
-            for line in child.borrow_mut().render(content_width) {
-                child_lines.push(JsString::from(&left_pad) + line);
-            }
+            child_lines.extend(child.borrow_mut().render(content_width));
         }
         if child_lines.is_empty() {
             return Vec::new();
@@ -112,8 +109,10 @@ impl Component for BoxComponent {
         for _ in 0..self.padding_y {
             result.push(self.apply_bg(&JsString::default(), width));
         }
+        let left_pad = JsString::from(" ".repeat(padding_x));
         for line in &child_lines {
-            result.push(self.apply_bg(line, width));
+            let padded = left_pad.clone() + line;
+            result.push(self.apply_bg(&padded, width));
         }
         for _ in 0..self.padding_y {
             result.push(self.apply_bg(&JsString::default(), width));

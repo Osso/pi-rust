@@ -376,6 +376,7 @@ fn box_render_matches_typescript() {
         {"paddingX": 1, "paddingY": 1, "background": false, "childLines": ["a", "bb"], "width": 8, "setBackgroundAfterFirstRender": false},
         {"paddingX": 0, "paddingY": 2, "background": true, "childLines": ["alpha"], "width": 6, "setBackgroundAfterFirstRender": false},
         {"paddingX": 1, "paddingY": 0, "background": true, "childLines": ["x"], "width": 5, "setBackgroundAfterFirstRender": true},
+        {"paddingX": 2, "paddingY": 1, "background": true, "childLines": ["", " 界", "\u{001b}[31m界\u{001b}[0m"], "width": 7, "setBackgroundAfterFirstRender": false},
         {"paddingX": 1, "paddingY": 1, "background": false, "childLines": [], "width": 5, "setBackgroundAfterFirstRender": false}
     ]);
     let mut oracle = TsOracle::spawn("tui-components-oracle.ts", SOURCE_DIRECTORY);
