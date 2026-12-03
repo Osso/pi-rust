@@ -956,6 +956,12 @@ impl Parser {
     /// Parses `"key"` and the following `:`, leaving the cursor at the property value.
     fn parse_property_key(&mut self) -> Result<JsString, JsonParseError> {
         let key = self.parse_string()?;
+        // Legacy keys must collide before insertion; string values are projected at the serde boundary.
+        let key = if self.lossless {
+            key
+        } else {
+            JsString::from(key.to_utf8_lossy())
+        };
         self.skip_whitespace();
         self.expect(0x3a, "Expected ':' after property name in JSON")?;
         self.skip_whitespace();
@@ -1028,29 +1034,25 @@ impl Parser {
 
     fn parse_string(&mut self) -> Result<JsString, JsonParseError> {
         self.index += 1;
-        let mut units: Vec<u16> = Vec::new();
+        let mut units = Vec::new();
         loop {
-            let Some(character) = self.peek() else {
+            let tail = &self.source.units()[self.index..];
+            let Some(end) = tail.iter().position(|unit| matches!(*unit, 0x22 | 0x5c | 0x00..=0x1f)) else {
+                self.index = self.source.len();
                 return Err(self.error_at("Unterminated string in JSON"));
             };
-            match character {
+            units.extend_from_slice(&tail[..end]);
+            self.index += end;
+            match tail[end] {
                 0x22 => {
                     self.index += 1;
-                    return Ok(if self.lossless {
-                        JsString::from_utf16(units)
-                    } else {
-                        JsString::from(String::from_utf16_lossy(&units).as_str())
-                    });
+                    return Ok(JsString::from_utf16(units));
                 }
                 0x5c => {
                     self.index += 1;
                     self.parse_escape(&mut units)?;
                 }
-                0x00..=0x1f => return Err(self.error_at("Bad control character in string literal in JSON")),
-                _ => {
-                    units.push(character);
-                    self.index += 1;
-                }
+                _ => return Err(self.error_at("Bad control character in string literal in JSON")),
             }
         }
     }

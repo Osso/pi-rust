@@ -59,6 +59,12 @@ fn legacy_parse_replaces_before_collisions_and_preserves_original_slot() {
         parse_lossless(text).unwrap().into_serde_lossy(),
         json!({"�":2,"b":0,"nested":["�"]})
     );
+    let mixed = r#"{"a\ud800":"first","a�":"\ud800middle\udfff","tail":"\ud83d\ude00"}"#;
+    assert_eq!(parse(mixed).unwrap(), json!({"a�":"�middle�", "tail":"😀"}));
+    assert_eq!(
+        stringify_lossless(&parse_lossless(mixed).unwrap()),
+        r#"{"a\ud800":"first","a�":"\ud800middle\udfff","tail":"😀"}"#
+    );
     let numbers = parse("[1e400,-0,9007199254740993,true,false,null]").unwrap();
     assert_eq!(stringify(&numbers), "[null,0,9007199254740992,true,false,null]");
 }
