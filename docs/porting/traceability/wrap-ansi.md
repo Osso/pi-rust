@@ -1,6 +1,6 @@
 # `wrap-ansi.ts` traceability
 
-Pinned source: `packages/tui/src/wrap-ansi.ts` (299 lines), commit `258073c32`. This module was split from `utils.ts`. Rust keeps the implementation in `crates/pi-tui/src/utils.rs` with the shared ANSI tracker and width helpers; no forwarding module or dependency is needed.
+Pinned source: `packages/tui/src/wrap-ansi.ts` at the [common pin](../source-lock.json), plus published delta `1de45929aa634adfce34c28bd9a959ecb5820637`. This module was split from `utils.ts`. Rust keeps the implementation in `crates/pi-tui/src/utils.rs` with the shared ANSI tracker and width helpers; no forwarding module or dependency is needed.
 
 | TypeScript branch / export | Rust item | Proof |
 |---|---|---|
@@ -12,7 +12,12 @@ Pinned source: `packages/tui/src/wrap-ansi.ts` (299 lines), commit `258073c32`. 
 | trim whitespace before adding underline, strikethrough, or OSC 8 line-end closures | `AnsiCodeTracker::get_line_end_reset`, `wrap_single_line` | trimming, underline, strikethrough, and hyperlink tests |
 | reopen active styles/links on continuation lines, preserving BEL or ST | `AnsiCodeTracker::get_active_codes`, `format_osc8_hyperlink` | `wrapped_hyperlinks_close_and_reopen_with_their_original_terminator`, differential corpus |
 | constrain styled overlong whitespace to the requested width | `wrap_single_line` | `styled_whitespace_never_exceeds_the_line_width` |
+| flush visible text before a long word; carry a zero-width prefix into its first fragment | `wrap_single_line`, `break_long_word` | `carries_style_into_a_long_word_but_preserves_an_explicit_blank_row`, `carries_link_into_a_long_word_without_an_empty_link_row`, `keeps_a_semantic_marker_and_raw_utf16_on_the_first_word_fragment` |
 
-Rust tests: `crates/pi-tui/tests/wrap_ansi.rs` (7 behavioral tests), existing `crates/pi-tui/tests/utils.rs`, and the pinned differential in `crates/pi-tui/tests/differential_utils.rs`. The oracle now imports `wrap-ansi.ts`, not the removed `utils.ts` export.
+At width 3, executing `wrapTextWithAnsi` at parent `5a2e829f9` returned four rows for red `cat hello`, including a red-only row. At `1de45929a` it returned three (`cat`, `hel`, `lo`), but red `cat\n\nhello` still returned four. The native regressions compare complete rows, including SGR, BEL/ST link boundaries, and an OSC 133 marker followed by text containing the lone UTF-16 unit `0xD800`.
+
+Comparing the raw utility corpus at widths 0–5 against both sources found two changed wrap results: the styled and linked raw strings at width 1. `crates/pi-tui/tests/support/wrap-width-one-1de45929a.json` records those exact rows from the published module. `raw_utils.rs` still checks all other results against the live common pin.
+
+Rust tests: `crates/pi-tui/tests/wrap_ansi.rs`, existing `crates/pi-tui/tests/utils.rs`, and the pinned differential in `crates/pi-tui/tests/differential_utils.rs`. The oracle now imports `wrap-ansi.ts`, not the removed `utils.ts` export.
 
 The public Rust wrapper accepts `usize`; component-internal signed width arithmetic remains in `wrap_text_with_ansi_signed`. Text values remain `JsString`; wrapping does not convert through lossy UTF-8.

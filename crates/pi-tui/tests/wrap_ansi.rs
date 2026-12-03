@@ -1,4 +1,39 @@
+use pi_js_compat::js_json::JsString;
 use pi_tui::utils::{visible_width, wrap_text_with_ansi};
+
+#[test]
+fn carries_style_into_a_long_word_but_preserves_an_explicit_blank_row() {
+    assert_eq!(
+        wrap_text_with_ansi("\x1b[31mcat hello\x1b[0m", 3),
+        ["\x1b[31mcat", "\x1b[31mhel", "\x1b[31mlo\x1b[0m"]
+    );
+    assert_eq!(
+        wrap_text_with_ansi("\x1b[31mcat\n\nhello\x1b[0m", 3),
+        ["\x1b[31mcat", "\x1b[31m", "\x1b[31mhel", "\x1b[31mlo\x1b[0m"]
+    );
+}
+
+#[test]
+fn carries_link_into_a_long_word_without_an_empty_link_row() {
+    for terminator in ["\x07", "\x1b\\"] {
+        let open = format!("\x1b]8;;https://example.test{terminator}");
+        let close = format!("\x1b]8;;{terminator}");
+        let input = format!("{open}cat hello{close}");
+        let expected = ["cat", "hel", "lo"].map(|part| format!("{open}{part}{close}"));
+        assert_eq!(wrap_text_with_ansi(input, 3), expected.map(JsString::from));
+    }
+}
+
+#[test]
+fn keeps_a_semantic_marker_and_raw_utf16_on_the_first_word_fragment() {
+    let marker = JsString::from("\x1b]133;A\x07");
+    let surrogate = JsString::from_utf16(vec![0xd800]);
+    let input = marker.clone() + "    he" + &surrogate + "lo";
+    assert_eq!(
+        wrap_text_with_ansi(input, 3),
+        [marker + "he" + &surrogate + "l", JsString::from("o")]
+    );
+}
 
 #[test]
 fn omits_a_grapheme_that_is_wider_than_the_line() {

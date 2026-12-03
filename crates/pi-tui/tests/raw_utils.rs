@@ -29,6 +29,8 @@ struct Output {
 #[test]
 fn raw_ansi_width_wrap_slice_and_truncate_match_native_source_strings() {
     let mut oracle = oracle::TsOracle::spawn("raw-tui-oracle.ts", "packages/tui/src");
+    // Only these width-one wraps changed after the common pin. All other fields still use the live oracle.
+    let wrap_delta = parse_lossless(include_str!("support/wrap-width-one-1de45929a.json")).unwrap();
     let mut corpus = vec![
         vec![0xd800],
         vec![0xdc00],
@@ -51,7 +53,12 @@ fn raw_ansi_width_wrap_slice_and_truncate_match_native_source_strings() {
                 let response =
                     oracle.request(&json!({"operation":"utils", "units": units, "width":width, "start":start}));
                 assert_eq!(response["ok"], true, "{response}");
-                let expected = parse_lossless(response["json"].as_str().unwrap()).unwrap();
+                let mut expected = parse_lossless(response["json"].as_str().unwrap()).unwrap();
+                if width == 1
+                    && let Some(rows) = wrap_delta.as_object().unwrap().get(&text)
+                {
+                    *expected.get_mut("wrap").unwrap() = rows.clone();
+                }
                 let segments = extract_segments(&text, start, start + 1, width, true);
                 let actual = Output {
                     width: visible_width(&text),

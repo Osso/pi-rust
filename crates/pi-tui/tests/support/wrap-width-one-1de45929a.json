@@ -1,0 +1,10 @@
+{
+  "\u001b[31m\ud800a \udc00😀b\u001b[0m": [
+    "\u001b[31m\ud800a",
+    "\u001b[31m\udc00b\u001b[0m"
+  ],
+  "\u001b]8;;https://host/\ud800a \udc00😀b\u0007\ud800a \udc00😀b\u001b]8;;\u0007": [
+    "\u001b]8;;https://host/\ud800a \udc00😀b\u0007\ud800a\u001b]8;;\u0007",
+    "\u001b]8;;https://host/\ud800a \udc00😀b\u0007\udc00b\u001b]8;;\u0007"
+  ]
+}

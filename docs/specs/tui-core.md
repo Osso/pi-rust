@@ -6,7 +6,7 @@ Reference: [source lock](../porting/source-lock.json), `4f9e6f8a4`.
 - StdinBuffer uses one timeout, default 10ms, for every incomplete sequence; paste accumulation, duplicate printable suppression and explicit flush preserve frozen event order.
 - Terminal Shift+Enter normalization applies only to Apple Terminal. Protocol negotiation preserves complete input ordering. Progress clear writes OSC `9;4;0;` terminated by BEL.
 - Color scheme reports accept one strictly framed report, never concatenated reports.
-- Width uses frozen base-grapheme semantics, not later terminal-spacing-mark/conjunct corrections. Normalization decomposes Thai/Lao AM only, preserves tabs. Wrapping splits LF only. Truncation does not add an OSC8 close absent from frozen.
+- Width uses frozen base-grapheme semantics, not later terminal-spacing-mark/conjunct corrections. Normalization decomposes Thai/Lao AM only, preserves tabs. Wrapping preserves explicit blank rows across LF, CRLF, and CR. Truncation does not add an OSC8 close absent from frozen.
 
 Internal later-only component/interactive helpers remain pending Q2/Q13; they are not frozen package-root exports.
 
@@ -41,6 +41,10 @@ Tests: Markdown 93 native + 2 differential; utility 5 filtered `suite_core` test
 - [x] On a differential redraw, delete an old Kitty placement in the changed rows before drawing its replacement.
 
 [Capture-terminal proof](../porting/traceability/tui.md#empty-prior-frame-on-termux-resize).
+
+## Long words after zero-width prefixes (`1de45929a`)
+
+A pending zero-width prefix must appear on the first fragment of a long word, not on a separate row. Preserve semantic markers and raw UTF-16 units. Reopen active styles and OSC 8 links across fragments, retaining the original link terminator. Do not remove an explicit blank row even if it contains only style codes. See the [exact-output tests](../porting/traceability/wrap-ansi.md).
 
 ## Core identity and failure contracts
 
