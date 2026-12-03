@@ -92,3 +92,8 @@ Pin `e731bb033` adds `packages/tui/src/autocomplete-tokens.ts` (48 lines) and ch
 
 The port now splits path tokens on ECMAScript whitespace and CJK punctuation, recognizes `@` and paths after unmatched opening prose wrappers, retains wrappers that close inside the path, quotes paths containing any autocomplete separator, and replaces matching token text only up to the first whitespace or CJK punctuation after the cursor. `differential_autocomplete` covers the explicit punctuation set, additional CJK punctuation, Unicode whitespace, wrapper and quoted-path prefixes, and a CJK-punctuation suffix after the cursor. Verification is pending.
 - Bug-hunt fix (w36): an empty `argumentHint` counts as absent (frozen truthiness), so no ` — ` separator. Test `empty_argument_hint_adds_no_description_separator`. Shared TS defect reported: selecting a different attachment at an interior cursor keeps the unmatched token remainder.
+
+## Approved deltas 5893d781e and 9ef1b03bc (2026-12-03)
+
+TS master after the `57306b4d8` pin adds `matchingTokenSuffixLength` to `autocomplete-tokens.ts`. When a path sits inside prose wrappers such as `(`, `[`, `` ` `` or nested `((`, `applyCompletion` replaces only the filename text before the closers and keeps the closers, even when the filename itself ends in the same punctuation. Approved as deltas without a re-pin (supervisor decision 2026-12-03). Rust: private `matching_token_suffix_length` in `crates/pi-tui/src/autocomplete.rs`. Proof: `tests/autocomplete.rs::path_completion_keeps_surrounding_wrappers` runs all 16 cases of TS `autocomplete-wrapped-path.test.ts` at `9ef1b03bc`; 14 failed before the port.
+

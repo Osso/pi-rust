@@ -296,22 +296,8 @@ impl CombinedAutocompleteProvider {
         let before_prefix = current_line.slice(0, before_end);
         let after_cursor = current_line.slice(clamp_boundary(&current_line, cursor_col), current_line.len());
 
-        let is_quoted_prefix = prefix.starts_with("\"") || prefix.starts_with("@\"");
-        let token_rest_end = if is_quoted_prefix {
-            after_cursor
-                .units()
-                .iter()
-                .position(|unit| *unit == u16::from(b'\"'))
-                .map_or(0, |index| index + 1)
-        } else {
-            find_autocomplete_separator_start(&after_cursor).unwrap_or(after_cursor.len())
-        };
-        let token_rest = after_cursor.slice(0, token_rest_end);
-        let adjusted_after_cursor = if item.value.ends_with(&token_rest) {
-            after_cursor.slice(token_rest.len(), after_cursor.len())
-        } else {
-            after_cursor
-        };
+        let overlap = matching_token_suffix_length(&item.value, &after_cursor, prefix, &before_prefix);
+        let adjusted_after_cursor = after_cursor.slice(overlap, after_cursor.len());
 
         let is_slash_command =
             prefix.starts_with("/") && before_prefix.trim().is_empty() && !prefix.slice(1, prefix.len()).contains("/");
@@ -784,6 +770,61 @@ fn path_wrapper_closer(unit: u16) -> Option<u16> {
         _ => return None,
     };
     Some(closer as u16)
+}
+
+/// Approved TS delta `matchingTokenSuffixLength` (5893d781e, 9ef1b03bc): length of the filename
+/// suffix already after the cursor, excluding closers of the prose wrappers before the token.
+fn matching_token_suffix_length(
+    value: &JsString,
+    after_cursor: &JsString,
+    prefix: &JsString,
+    before_prefix: &JsString,
+) -> usize {
+    let quoted = prefix.starts_with("\"") || prefix.starts_with("@\"");
+    let end = if quoted {
+        after_cursor
+            .units()
+            .iter()
+            .position(|unit| *unit == u16::from(b'"'))
+            .map_or(0, |index| index + 1)
+    } else {
+        find_autocomplete_separator_start(after_cursor).unwrap_or(after_cursor.len())
+    };
+    let token_rest = after_cursor.slice(0, end);
+    let unwrapped_overlap = if value.ends_with(&token_rest) {
+        token_rest.len()
+    } else {
+        0
+    };
+    if quoted || token_rest.is_empty() {
+        return unwrapped_overlap;
+    }
+    let mut closers = JsString::default();
+    for closer in before_prefix
+        .units()
+        .iter()
+        .rev()
+        .map_while(|unit| path_wrapper_closer(*unit))
+    {
+        closers.push_unit(closer);
+    }
+    if closers.is_empty() || (unwrapped_overlap > 0 && !token_rest.ends_with(&closers)) {
+        return unwrapped_overlap;
+    }
+    // Reserve the closing wrappers even if the selected filename ends in the same punctuation.
+    let Some(wrapper_start) = last_index_of_units(token_rest.units(), closers.units()) else {
+        return unwrapped_overlap;
+    };
+    let existing = token_rest.slice(0, wrapper_start);
+    if value.ends_with(&existing) || value.starts_with(prefix.clone() + &existing) {
+        existing.len()
+    } else {
+        0
+    }
+}
+
+fn last_index_of_units(haystack: &[u16], needle: &[u16]) -> Option<usize> {
+    haystack.windows(needle.len()).rposition(|window| window == needle)
 }
 
 fn strip_leading_wrappers(token: &JsString) -> JsString {

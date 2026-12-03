@@ -682,3 +682,53 @@ fn futures_lite_block_on<F: std::future::Future>(future: F) -> F::Output {
         .expect("runtime")
         .block_on(future)
 }
+
+/// Approved TS deltas 5893d781e and 9ef1b03bc (`autocomplete-wrapped-path.test.ts`); `|` marks the cursor.
+#[tokio::test]
+async fn path_completion_keeps_surrounding_wrappers() {
+    let cases = [
+        ("see (src/ma|in.ts)", "src/main.ts", "see (src/main.ts|)"),
+        ("see (src/ma|.ts).", "src/main.ts", "see (src/main.ts|)."),
+        ("see (src/ma|) next", "src/main.ts", "see (src/main.ts|) next"),
+        ("see (src/ma|other)", "src/main.ts", "see (src/main.ts|other)"),
+        ("see [src/ma|in.ts]", "src/main.ts", "see [src/main.ts|]"),
+        ("see {src/ma|in.ts}", "src/main.ts", "see {src/main.ts|}"),
+        ("see <src/ma|in.ts>", "src/main.ts", "see <src/main.ts|>"),
+        ("see `src/ma|in.ts`", "src/main.ts", "see `src/main.ts|`"),
+        ("see ((src/ma|in.ts))", "src/main.ts", "see ((src/main.ts|))"),
+        ("see (`src/ma|in.ts`) next", "src/main.ts", "see (`src/main.ts|`) next"),
+        ("see [src/ma|in[1].ts]", "src/main[1].ts", "see [src/main[1].ts|]"),
+        ("see [src/ma|in].ts]", "src/main].ts", "see [src/main].ts|]"),
+        ("see [src/ma|in]", "src/main]", "see [src/main]|]"),
+        ("see [src/ma|]", "src/main]", "see [src/main]|]"),
+        ("see [src/ma|in]]", "src/main]", "see [src/main]|]"),
+        ("see ((src/ma|in))", "src/main)", "see ((src/main)|))"),
+    ];
+    let mut failures = Vec::new();
+    for (input, filename, expected) in cases {
+        let base = TempDir::new().expect("temp dir");
+        setup_folder(base.path(), &["src"], &[(filename, "export {};\n")]);
+        let provider = provider(Vec::new(), base.path().to_str().unwrap(), None);
+        let cursor = input.find('|').unwrap();
+        let line = input.replace('|', "");
+        let result = suggestions(&provider, &[line.as_str()], 0, cursor, true)
+            .await
+            .unwrap_or_else(|| panic!("suggestions for {input}"));
+        let selected = result
+            .items
+            .iter()
+            .find(|item| item.value == filename)
+            .unwrap_or_else(|| panic!("suggestion {filename} for {input}"));
+        let applied = provider.apply_completion(&[line.as_str().into()], 0, cursor, selected, &result.prefix);
+        let actual = (
+            applied.lines[0].to_utf8_lossy(),
+            applied.cursor_line,
+            applied.cursor_col,
+        );
+        let wanted = (expected.replace('|', ""), 0, expected.find('|').unwrap());
+        if actual != wanted {
+            failures.push(format!("{input}: got {actual:?}, want {wanted:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
