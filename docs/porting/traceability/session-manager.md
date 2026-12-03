@@ -78,6 +78,8 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED (2026-11-24):** Rust now returns a vector for resume queries and calls `backfill_session_index` from non-archived `SessionManager::list`/`list_all`. `repin_session_storage` passes 33/33 (`/tmp/pi-rust-repin2/storage5/session-storage-backfill-postcommit.log`): `listing_backfills_native_unindexed_custom_root_before_scoped_query` covers existing/missing transcript paths, metadata preservation, subagent exclusion and no rescan; `listing_backfills_root_when_metadata_has_no_matching_rows` covers an index populated only by another root. The direct empty-query differential passes 1/1 (`/tmp/pi-rust-repin2/storage5/empty-resume-postcommit.log`). The `session-index-backfill` row is closed; the full `session-manager.ts` row is closed by the whole re-pin audit above.
 
+**Pending proof (2026-12-03):** On first-listing backfill, skip transcript-body reads for normalized paths already present in metadata. Read previously unindexed transcripts so discovery still works. Preserve existing listing results, progress counts and notifications, and root-marker timing. The earlier backfill proof does not establish the absence of body reads; verification of this I/O change is pending.
+
 ## Re-pin delta: append persistence lifecycle (2026-11-24)
 
 **VERIFIED:** Source commits `c8d96ead1`, `9f4d9b564`, and `4dfd0739b` persist the first user or assistant message, roll back an appended in-memory entry and leaf when transcript persistence fails, and repair a loaded transcript's final line before its first append. A valid unterminated JSON record gets a newline; an incomplete tail is truncated. If the path has been removed, the `stat` error propagates instead of recreating the file.
