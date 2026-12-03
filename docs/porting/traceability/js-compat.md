@@ -11,8 +11,11 @@ TypeScript module behind this crate.
 one leading BOM per stream, even when split across chunks, and preserve later
 BOMs. `finish()` flushes incomplete UTF-8 and resets BOM handling for reuse.
 Commit `04439c5de` adds native regression tests `default_decoder_strips_a_split_leading_bom`
-and `finish_resets_bom_handling_for_the_next_stream`. The separate Node.js shell
-decoder is outside this change.
+and `finish_resets_bom_handling_for_the_next_stream`. `with_bom_preserved()`
+matches `TextDecoder({ ignoreBOM: true })`, retaining the mode across `finish()`;
+`preserving_decoder_keeps_split_boms_and_replaces_malformed_utf8_across_resets`
+covers both BOM positions, split malformed/incomplete sequences and reset.
+The separate Node.js shell decoder is outside this change.
 
 ## Node readline byte boundary
 

@@ -63,6 +63,8 @@ Source commit `266c3cd73` adds optional `createReadStream`, `canUseStreamRead`, 
 
 `crates/pi-coding-agent-tools/src/core/tools/read_stream.rs` is included in the implementation inventory for the new selector. The old `read_tool::` count in the 258073c32 proof is historical.
 
+Current pin 57306b4d8, read.ts:226: streamed reads reuse the [shared UTF-8 decoder](js-compat.md#shared-utf-8-textdecoder-srctext_decoderrs) in BOM-preserving mode (`ignoreBOM: true`). Native `read_stream::tests` cover split BOM and malformed/incomplete UTF-8, selected-byte accounting, read error propagation and abort before reading.
+
 ## Complete-head EOF delta (`b2ecd4ef8`, `ca9ba92c4`)
 
 `split_read_lines` checks the raw buffer length against the file size. A bounded head read drops a cut trailing entry or the empty entry after a final newline, but keeps a complete final line with no newline at EOF.

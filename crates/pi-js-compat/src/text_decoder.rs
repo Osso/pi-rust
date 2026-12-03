@@ -1,4 +1,4 @@
-//! Streaming UTF-8 TextDecoder semantics, shared by bash output collectors.
+//! Shared streaming UTF-8 TextDecoder semantics.
 
 const REPLACEMENT_CHARACTER: char = '\u{FFFD}';
 
@@ -14,11 +14,20 @@ pub fn decode_utf8_body(bytes: &[u8]) -> String {
 pub struct Utf8StreamDecoder {
     pending: Vec<u8>,
     seen_first_scalar: bool,
+    preserve_bom: bool,
 }
 
 impl Utf8StreamDecoder {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Match `TextDecoder` with `ignoreBOM: true`, including after `finish()`.
+    pub fn with_bom_preserved() -> Self {
+        Self {
+            preserve_bom: true,
+            ..Self::default()
+        }
     }
 
     pub fn decode(&mut self, chunk: &[u8]) -> String {
@@ -50,7 +59,7 @@ impl Utf8StreamDecoder {
         }
         if !self.seen_first_scalar && !decoded.is_empty() {
             self.seen_first_scalar = true;
-            if decoded.starts_with('\u{FEFF}') {
+            if !self.preserve_bom && decoded.starts_with('\u{FEFF}') {
                 decoded.remove(0);
             }
         }
@@ -97,6 +106,25 @@ mod tests {
         assert_eq!(decoder.decode(b"\xef\xbb\xbf"), "\u{feff}");
         assert_eq!(decoder.finish(), "");
         assert_eq!(decoder.decode(b"\xef\xbb\xbfB"), "B");
+        assert_eq!(decoder.decode(b"\xe2\x82"), "");
+        assert_eq!(decoder.finish(), "�");
+        assert_eq!(decoder.decode(b"\xef\xbb"), "");
+        assert_eq!(decoder.decode(b"\xbfC"), "C");
+    }
+
+    #[test]
+    fn preserving_decoder_keeps_split_boms_and_replaces_malformed_utf8_across_resets() {
+        let mut decoder = Utf8StreamDecoder::with_bom_preserved();
+        assert_eq!(decoder.decode(b"\xef\xbb"), "");
+        assert_eq!(decoder.decode(b"\xbfA\xe2\x82"), "\u{feff}A");
+        assert_eq!(decoder.decode(b"X\xed\xa0\x80\xf0\x9f"), "�X���");
+        assert_eq!(decoder.decode(b"\x98\x80\xef\xbb\xbf"), "😀\u{feff}");
+        assert_eq!(decoder.finish(), "");
+        assert_eq!(decoder.decode(b"\xef"), "");
+        assert_eq!(decoder.decode(b"\xbb\xbfB\xe2\x82"), "\u{feff}B");
+        assert_eq!(decoder.finish(), "�");
+        assert_eq!(decoder.finish(), "");
+        assert_eq!(decoder.decode(b"\xef\xbb\xbfC"), "\u{feff}C");
     }
 
     #[test]

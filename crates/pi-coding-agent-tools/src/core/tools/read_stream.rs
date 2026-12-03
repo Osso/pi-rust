@@ -1,6 +1,7 @@
 //! Bounded line selection for oversized streamed reads.
 
 use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::text_decoder::Utf8StreamDecoder;
 use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -26,7 +27,7 @@ where
     R: AsyncRead + Unpin + Send + ?Sized,
 {
     let mut selector = LineSelector::new(start_line, limit);
-    let mut decoder = Utf8Decoder::default();
+    let mut decoder = Utf8StreamDecoder::with_bom_preserved();
     let mut buffer = vec![0_u8; STREAM_READ_CHUNK_BYTES];
 
     loop {
@@ -37,59 +38,11 @@ where
         if read == 0 {
             break;
         }
-        selector.select(&decoder.decode(&buffer[..read], false)?);
+        selector.select(&decoder.decode(&buffer[..read]));
     }
-    selector.select(&decoder.decode(&[], true)?);
+    selector.select(&decoder.finish());
 
     Ok(selector.finish())
-}
-
-#[derive(Default)]
-struct Utf8Decoder {
-    pending: Vec<u8>,
-}
-
-impl Utf8Decoder {
-    fn decode(&mut self, bytes: &[u8], end_of_input: bool) -> io::Result<String> {
-        let mut input = std::mem::take(&mut self.pending);
-        input.extend_from_slice(bytes);
-        let mut decoded = String::new();
-        self.decode_input(&input, end_of_input, &mut decoded)?;
-        Ok(decoded)
-    }
-
-    fn decode_input(&mut self, input: &[u8], end_of_input: bool, decoded: &mut String) -> io::Result<()> {
-        let mut offset = 0;
-        while offset < input.len() {
-            match std::str::from_utf8(&input[offset..]) {
-                Ok(valid) => {
-                    decoded.push_str(valid);
-                    break;
-                }
-                Err(error) => {
-                    let valid_end = offset + error.valid_up_to();
-                    let valid_prefix = std::str::from_utf8(&input[offset..valid_end]).map_err(io::Error::other)?;
-                    decoded.push_str(valid_prefix);
-                    offset = valid_end;
-                    match error.error_len() {
-                        Some(invalid_len) => {
-                            decoded.push('\u{FFFD}');
-                            offset += invalid_len;
-                        }
-                        None if end_of_input => {
-                            decoded.push('\u{FFFD}');
-                            offset = input.len();
-                        }
-                        None => {
-                            self.pending.extend_from_slice(&input[offset..]);
-                            offset = input.len();
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 struct LineSelector {
@@ -258,4 +211,59 @@ fn is_integer(value: f64) -> bool {
 
 fn is_non_negative_integer(value: f64) -> bool {
     is_integer(value) && value >= 0.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::select_lines_from_stream;
+    use pi_js_compat::abort::AbortSignal;
+    use std::io;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
+
+    #[tokio::test]
+    async fn preserves_split_bom_and_malformed_utf8_in_selected_lines() {
+        let mut reader = (&b"\xef"[..])
+            .chain(&b"\xbb"[..])
+            .chain(&b"\xbfA\xe2\x82"[..])
+            .chain(&b"\nB\xf0\x9f"[..]);
+        let selection = select_lines_from_stream(&mut reader, 0, None, None)
+            .await
+            .expect("stream selection");
+
+        assert_eq!(selection.selected_content, "\u{feff}A�\nB�");
+        assert_eq!(selection.first_line_bytes, 7);
+        assert_eq!(selection.total_file_lines, 2);
+        assert_eq!(selection.truncation.total_bytes, 12);
+    }
+
+    struct FailingReader;
+
+    impl AsyncRead for FailingReader {
+        fn poll_read(self: Pin<&mut Self>, _: &mut Context<'_>, _: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, "stream failed")))
+        }
+    }
+
+    #[tokio::test]
+    async fn propagates_read_errors_with_incomplete_utf8_pending() {
+        let mut reader = (&b"\xe2\x82"[..]).chain(FailingReader);
+        let error = select_lines_from_stream(&mut reader, 0, None, None)
+            .await
+            .err()
+            .expect("read failure");
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(error.to_string(), "stream failed");
+    }
+
+    #[tokio::test]
+    async fn aborts_before_reading() {
+        let signal = AbortSignal::abort(None);
+        let error = select_lines_from_stream(&mut FailingReader, 0, None, Some(&signal))
+            .await
+            .err()
+            .expect("abort failure");
+        assert_eq!(error.to_string(), "Operation aborted");
+    }
 }
