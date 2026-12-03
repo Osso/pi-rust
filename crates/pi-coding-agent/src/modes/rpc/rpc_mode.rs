@@ -362,7 +362,7 @@ fn session_state(
         session_id: session.session_id(),
         session_name: session.session_name(),
         auto_compaction_enabled: session.auto_compaction_enabled(),
-        message_count: session.messages().len() as f64,
+        message_count: session.agent().message_count() as f64,
         pending_message_count: session.pending_message_count() as f64,
         extension_statuses: extension_statuses.clone(),
     }
