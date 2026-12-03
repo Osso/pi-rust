@@ -32,10 +32,19 @@ if (["unterminated","malformed_final","invalid_utf8","stderr_utf8"].includes(pro
 }
 if (process.argv[4] === "listener_identity") {
     let events = 0, exits = 0;
-    const event = () => events++, exit = () => exits++;
-    const unsubscribe = rpc.onEvent(event);rpc.onEvent(event);rpc.onExit(exit);rpc.onExit(exit);
-    await rpc.send({type:"get_state",id:"one"});const first = events;
-    unsubscribe();await rpc.send({type:"get_state",id:"two"});await rpc.dispose();
+    const event = () => events++;
+    const exit = () => exits++;
+    const unsubscribe = rpc.onEvent(event);
+    rpc.onEvent(event);
+    rpc.onExit(exit);
+    rpc.onExit(exit);
+    const closed = new Promise(resolve => rpc.onExit(resolve));
+    await rpc.send({type:"get_state",id:"one"});
+    const first = events;
+    unsubscribe();
+    await rpc.send({type:"get_state",id:"two"});
+    await rpc.dispose();
+    await closed;
     process.stdout.write(`${JSON.stringify({first,events,exits})}\n`);process.exit(0);
 }
 if (process.argv[4] === "pending_order") {
