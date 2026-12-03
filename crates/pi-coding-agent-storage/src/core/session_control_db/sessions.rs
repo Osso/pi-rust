@@ -1018,6 +1018,16 @@ pub fn list_session_metadata(control_db_path: impl Into<JsString>) -> Result<Vec
     list_session_metadata_by_archive_state(&control_db_path.into(), None)
 }
 
+/// Paths of all existing metadata rows, including archived and subagent sessions.
+pub(crate) fn list_session_metadata_paths(control_db_path: &JsString) -> Result<Vec<JsString>, ControlDbError> {
+    with_control_db(control_db_path, |db| {
+        let mut statement = db.prepare("SELECT session_path FROM session_metadata")?;
+        Ok(statement
+            .query_map([], |row| Ok(JsString::from(row.get::<_, String>(0)?)))?
+            .collect::<Result<Vec<_>, _>>()?)
+    })
+}
+
 /// `isSessionRootIndexed`.
 pub fn is_session_root_indexed(
     control_db_path: impl Into<JsString>,

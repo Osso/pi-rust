@@ -108,6 +108,7 @@ pub use requests::{
     read_supervisor_request, recover_supervisor_requests, renew_architect_request_claims, requeue_supervisor_request,
     revise_question_answer,
 };
+pub(crate) use sessions::list_session_metadata_paths;
 pub use sessions::{
     EmptyMainSessionCandidate, LastControlMessage, ResumeSessionMetadataOptions, SessionMetadata, SessionNameState,
     SessionNameWriteResult, WritableSessionMetadata, archive_session, archive_sessions_older_than,
