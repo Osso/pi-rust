@@ -556,9 +556,17 @@ pub async fn start_worker(
     resume_path: Option<JsString>,
     name: Option<JsString>,
     subagent_of: Option<JsString>,
+    executable: Option<&std::path::Path>,
 ) -> Result<SharedWorker, JsString> {
-    let executable = std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?;
-    let mut command = Command::new(executable);
+    let mut command = match executable {
+        Some(path) => {
+            // Keep the mailbox runtime recognizable even when the native file has another name.
+            let mut command = Command::new(path);
+            command.arg0("pi-rpc");
+            command
+        }
+        None => Command::new(std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?),
+    };
     command
         .arg("--mode")
         .arg("rpc")

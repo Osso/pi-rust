@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
 use nix::sys::select::{FD_SETSIZE, FdSet, select};
-use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
+use pi_js_compat::js_json::{
+    JsObject, JsString, JsValue, encode_node_utf8, object_entries_lossless, stringify_lossless,
+};
 use rustix::fs::{FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat};
 use rustix::net::{SocketAddrUnix, bind, listen};
 use rustix::process::umask;
@@ -83,6 +85,7 @@ struct UpdateSnapshots {
 }
 
 struct ServerSettings {
+    worker_executables: IndexMap<JsString, PathBuf>,
     hub: Option<JsString>,
     hub_command: Option<Vec<JsString>>,
     allow_remote_execution: bool,
@@ -319,6 +322,7 @@ fn initialize_server_state(
         revisions,
         publish_updates,
         hub: Mutex::new(hub),
+        worker_executables: settings.worker_executables.clone(),
         allow_remote_execution: settings.allow_remote_execution,
         hub_request: Mutex::new(None),
     });
@@ -449,8 +453,10 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
             project_trusted: Some(false),
         },
     )
-    .map_err(|error| error.message().clone())?
-    .get_merged_settings();
+    .map_err(|error| error.message().clone())?;
+    let global = settings.get_global_settings();
+    let worker_executables = load_worker_executables(global.get("server").and_then(|s| s.get("workerExecutables")))?;
+    let settings = settings.get_merged_settings();
     let server = settings.get("server").and_then(JsValue::as_object);
     let hub = server
         .and_then(|server| server.get("hub"))
@@ -461,10 +467,30 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
         .is_some_and(|value| value == &JsValue::Bool(false));
     let hub_command = load_server_hub_command(server)?;
     Ok(ServerSettings {
+        worker_executables,
         hub,
         hub_command,
         allow_remote_execution,
     })
+}
+
+fn load_worker_executables(value: Option<&JsValue>) -> Result<IndexMap<JsString, PathBuf>, JsString> {
+    let Some(value) = value else {
+        return Ok(IndexMap::new());
+    };
+    let entries = value
+        .as_object()
+        .ok_or_else(|| JsString::from("server.workerExecutables must be an object"))?;
+    let mut executables = IndexMap::new();
+    for (id, value) in object_entries_lossless(entries) {
+        let path = value.as_string().map(encode_node_utf8).map(PathBuf::from);
+        let Some(path) = path.filter(|path| path.is_absolute()) else {
+            let key = stringify_lossless(&JsValue::String(id.clone()));
+            return Err(format!("server.workerExecutables[{key}] must be an absolute executable path").into());
+        };
+        executables.insert(id.clone(), path);
+    }
+    Ok(executables)
 }
 
 fn load_server_hub_command(server: Option<&JsObject>) -> Result<Option<Vec<JsString>>, JsString> {
