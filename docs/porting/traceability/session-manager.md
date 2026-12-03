@@ -80,6 +80,8 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **Verified 2026-12-03:** `repin_session_storage::cold_root_backfill_skips_indexed_transcript_bodies` measured 9,165,024 bytes read before `24bf43389` and 824,795 after it with an 8 MiB indexed transcript. The custom-root test also checks discovery of the missing transcript, all five progress notifications, root-marker timing, and preservation of existing and concurrently added metadata. The default-root path uses the same filter; it was audited, not measured.
 
+**VERIFIED (2026-12-03):** With one already-indexed transcript and 20,000 metadata rows for another root, `59c5b3ca8` reduced median debug CLI lookup time from 89.9 to 62.7 ms (five samples per binary, same private DB, root marker cleared before each lookup). Every lookup reported the same missing session and restored the root marker. The metadata count was 20,001 before and after the run. Scans with missing transcripts still reread the path index before writing. This measures a cold index marker, not a cold OS cache or Desktop attach latency.
+
 ## Re-pin delta: append persistence lifecycle (2026-11-24)
 
 **VERIFIED:** Source commits `c8d96ead1`, `9f4d9b564`, and `4dfd0739b` persist the first user or assistant message, roll back an appended in-memory entry and leaf when transcript persistence fails, and repair a loaded transcript's final line before its first append. A valid unterminated JSON record gets a newline; an incomplete tail is truncated. If the path has been removed, the `stat` error propagates instead of recreating the file.
