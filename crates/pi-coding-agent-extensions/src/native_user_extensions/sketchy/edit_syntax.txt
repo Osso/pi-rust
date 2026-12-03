@@ -1,0 +1,4 @@
+Change the drawing from the last sketch call without resending it. Same line syntax as sketch; prefer this tool for follow-up changes.
+A line for an id that exists replaces that element; a new id adds one. Arrows are matched by their two ends. Give the whole element line.
+remove <id> | remove <a> -> <b> | remove <drawing>[<shape name or number, counted from 1>] | remove steps
+Inside "draw <id>" lines, named shapes are replaced, an unnamed text with the same words is moved, others are added. Any step line replaces all steps. Other figures are replaced whole.

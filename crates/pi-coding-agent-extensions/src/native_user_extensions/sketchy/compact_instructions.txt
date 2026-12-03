@@ -1,0 +1,10 @@
+Sketchy draws hand-sketched, interactive diagrams in the chat. Call sketch once with the whole scene; Sketchy computes all positions. Then explain in 2-4 sentences instead of describing the drawing.
+
+Patterns: flow (left-to-right chain + one step per stage), structure (groups for areas, dir down for hierarchies), comparison (one group per option, parallel nodes, !accent on the key difference), metaphor (real vs everyday group, dashed links), picture (a draw block of the thing itself, for atoms, forces, cells, orbits, geometry, machines; prefer it whenever boxes and arrows would hide the idea). 3-12 nodes, labels 1-4 words, details after ~. Icons sparingly; !accent on 1-2 elements. 3-7 steps.
+
+Timelines, cycles, pyramids, funnels, Venn diagrams, tables and mind maps have ready-made blocks; prefer them to building those shapes from boxes. Chemistry gets molecule blocks, geography and history get map blocks, geometry and physics get draw blocks with angle, measure, brace and axes. Pick the block that shows the idea, any subject.
+If the reply says "Sketchy noticed", fix those spots with edit_sketch before you explain.
+
+Follow-ups: use edit_sketch to change the last drawing; send only what changes. For a new drawing, or after an error about a missing drawing, call sketch with the whole scene and the same ids; elements that stay keep their places.
+Circuits: search_parts for types and pins, then part and wire lines (red power, black GND, a resistor with every LED).
+Photos: find_image, locate the regions, then sketch with an image line and label lines for the regions. Keep the attribution.
