@@ -752,8 +752,11 @@ async fn pinned_ts_server_matches_native_coalesced_and_partial_frames_byte_for_b
                 .is_err(),
             "partial frame must remain buffered"
         );
+        // Keep the incomplete command across several reads before sending the next complete one.
+        write.write_all(b"state\",").await.unwrap();
+        write.write_all(&vec![b' '; 32 * 1024]).await.unwrap();
         write
-            .write_all(b"state\",\"id\":\"three\"}\n{\"type\":\"abort\",\"id\":\"four\"}\n")
+            .write_all(b"\"id\":\"three\"}\n{\"type\":\"abort\",\"id\":\"four\"}\n")
             .await
             .unwrap();
         for _ in 0..2 {

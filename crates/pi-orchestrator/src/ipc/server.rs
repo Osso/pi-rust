@@ -104,22 +104,41 @@ async fn remove_stale_socket(path: &JsString) -> Result<(), JsString> {
     }
 }
 
-fn take_line(buffer: &mut Vec<u8>) -> Option<String> {
-    loop {
-        let end = buffer.iter().position(|byte| *byte == b'\n')?;
-        let line = {
-            let decoded = String::from_utf8_lossy(&buffer[..end]);
-            pi_js_compat::string::js_trim(&decoded).to_owned()
-        };
-        buffer.drain(..=end);
-        if !line.is_empty() {
-            return Some(line);
+#[derive(Default)]
+struct RequestFrames {
+    bytes: Vec<u8>,
+    start: usize,
+    scanned: usize,
+}
+
+impl RequestFrames {
+    fn append(&mut self, chunk: &[u8]) {
+        if self.start != 0 {
+            self.bytes.drain(..self.start);
+            self.scanned -= self.start;
+            self.start = 0;
         }
+        self.bytes.extend_from_slice(chunk);
+    }
+
+    fn next(&mut self) -> Option<JsString> {
+        while let Some(offset) = self.bytes[self.scanned..].iter().position(|&byte| byte == b'\n') {
+            let end = self.scanned + offset;
+            let decoded = String::from_utf8_lossy(&self.bytes[self.start..end]);
+            let line = pi_js_compat::string::js_trim(&decoded);
+            self.start = end + 1;
+            self.scanned = self.start;
+            if !line.is_empty() {
+                return Some(JsString::from(line));
+            }
+        }
+        self.scanned = self.bytes.len();
+        None
     }
 }
 
 async fn serve_connection(mut socket: UnixStream, handler: Arc<dyn IpcRequestHandler>) -> Result<(), JsString> {
-    let mut buffer = Vec::new();
+    let mut buffer = RequestFrames::default();
     let mut chunk = [0; 8192];
     loop {
         let count = socket
@@ -129,11 +148,11 @@ async fn serve_connection(mut socket: UnixStream, handler: Arc<dyn IpcRequestHan
         if count == 0 {
             return Ok(());
         }
-        buffer.extend_from_slice(&chunk[..count]);
-        let Some(line) = take_line(&mut buffer) else {
+        buffer.append(&chunk[..count]);
+        let Some(line) = buffer.next() else {
             continue;
         };
-        let request = match parse_request_line(&JsString::from(line)) {
+        let request = match parse_request_line(&line) {
             Ok(request) => request,
             Err(error) => return send_and_end(socket, error_response(error)).await,
         };
@@ -176,7 +195,7 @@ async fn serve_rpc_stream(
     handler: Arc<dyn IpcRequestHandler>,
     request: Value,
     response: Value,
-    mut buffer: Vec<u8>,
+    mut buffer: RequestFrames,
 ) -> Result<(), JsString> {
     let (responses, mut receiver) = mpsc::unbounded_channel();
     let responses_for_requests = responses.clone();
@@ -230,13 +249,13 @@ fn spawn_ui_response(stream: Arc<dyn RpcStream>, request: Value, responses: mpsc
 
 async fn route_complete_requests(
     socket: &mut UnixStream,
-    buffer: &mut Vec<u8>,
+    buffer: &mut RequestFrames,
     requests: &mpsc::UnboundedSender<Value>,
     stream: &Arc<dyn RpcStream>,
     responses: &mpsc::UnboundedSender<Value>,
 ) -> Result<(), JsString> {
-    while let Some(line) = take_line(buffer) {
-        let request = match parse_rpc_client_message(&JsString::from(line)) {
+    while let Some(line) = buffer.next() {
+        let request = match parse_rpc_client_message(&line) {
             Ok(request) => request,
             Err(error) => {
                 write_message(socket, &error_response(error)).await?;
@@ -256,7 +275,7 @@ async fn route_complete_requests(
 
 async fn pump_stream_socket(
     socket: &mut UnixStream,
-    buffer: &mut Vec<u8>,
+    buffer: &mut RequestFrames,
     requests: &mpsc::UnboundedSender<Value>,
     stream: &Arc<dyn RpcStream>,
     responses: &mpsc::UnboundedSender<Value>,
@@ -271,7 +290,7 @@ async fn pump_stream_socket(
             result = socket.read(&mut chunk) => {
                 let count = result.map_err(|e| JsString::from(e.to_string()))?;
                 if count == 0 { return Ok(()); }
-                buffer.extend_from_slice(&chunk[..count]);
+                buffer.append(&chunk[..count]);
                 route_complete_requests(socket, buffer, requests, stream, responses).await?;
             }
         }
