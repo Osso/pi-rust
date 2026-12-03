@@ -708,11 +708,15 @@ fn format_grep_line(relative_path: &JsString, entry: &MatchEntry, line_text: Opt
             false,
         );
     };
-    let mut sanitized = line_text.replace("\r\n", "\n").replace("\r", "");
-    if sanitized.ends_with('\n') {
-        sanitized = sanitized.slice(0, sanitized.len() - 1);
-    }
-    let truncated = truncate_line(&sanitized, None);
+    let mut units = line_text
+        .units()
+        .iter()
+        .copied()
+        .filter(|&unit| unit != u16::from(b'\r'));
+    let last = units.next_back().filter(|&unit| unit != u16::from(b'\n'));
+    // Retain one extra unit so the shared truncator detects overflow.
+    let prefix = units.chain(last).take(GREP_MAX_LINE_LENGTH + 1);
+    let truncated = truncate_line(JsString::from_utf16(prefix.collect()), None);
     let separator = if entry.is_match { ":" } else { "-" };
     let output = js_format!(
         "{}{}{}{} ",

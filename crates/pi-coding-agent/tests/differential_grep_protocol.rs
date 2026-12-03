@@ -148,6 +148,19 @@ fn cases() -> Vec<JsValue> {
         limit_with_buffered_stderr_case(),
         json!({"stdout":wire(&[event("/repo/search/a.txt".into(),3.0,Some("needle\n".into()))],"\n"),"stderr":format!("rg: {}locked: Permission denied (os error 13)\n","d".repeat(220)),"code":2}),
     ];
+    // Normalization precedes the 500 UTF-16 unit truncation boundary.
+    let raw_pair = JsString::from_utf16(vec![0xd83e, 0xdd80]);
+    let lone_high = JsString::from_utf16(vec![0xd800]);
+    for text in [
+        JsString::from("one\r\r\nembedded\r\nline\n\n\r\r"),
+        JsString::from("\r\r\n\r"),
+        JsString::from("\r\r"),
+        JsString::from("\n\n"),
+        JsString::from("x".repeat(499)) + lone_high + "\r\n\r",
+        JsString::from("x".repeat(499)) + "\r" + raw_pair + "z\r".repeat(4096) + "\n\r",
+    ] {
+        cases.push(json!({"stdout":wire(&[event("/repo/search/a.txt".into(),3.0,Some(text))],"\n")}));
+    }
     for path in [
         json!(42),
         json!(true),
