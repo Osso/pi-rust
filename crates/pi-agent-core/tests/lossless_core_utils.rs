@@ -57,6 +57,8 @@ fn native_units_and_empty_line_metadata_match_frozen() {
     let values = [
         JsString::default(),
         JsString::from("a\n"),
+        JsString::from("\n界a\n\n"),
+        JsString::from_utf16(vec![0xdfff, 0xa, 0xa, 0xd800, 0xa]),
         JsString::from("😀tail"),
         JsString::from_utf16(vec![0xd800, 0xa, 0xdc00, 0x1, 0xd83d, 0xde00, 0xfff9]),
         JsString::from_utf16(vec![0x61, 0xdfff]),
