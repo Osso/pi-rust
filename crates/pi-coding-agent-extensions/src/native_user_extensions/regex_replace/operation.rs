@@ -133,7 +133,9 @@ async fn run_apply(request: ReplaceRequest) -> Result<ReplaceResult, HandlerErro
         if *cancelled {
             return Err(HandlerError::new("Regex replacement cancelled before apply"));
         }
-        execute_replacement(request)
+        let result = execute_replacement(request);
+        drop(cancelled);
+        result
     })
     .await
     .map_err(|error| HandlerError::new(error.to_string()))?
@@ -149,5 +151,51 @@ struct ApplyScope {
 impl Drop for ApplyScope {
     fn drop(&mut self) {
         *self.cancelled.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pi_js_compat::js_json;
+    use std::fs;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn dropping_queued_apply_never_writes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("target.txt");
+        fs::write(&path, "old\n").unwrap();
+        let params = js_json!({"files":"target.txt", "pattern":"old", "replacement":"new", "expectedMatches":1});
+        let cwd = JsString::from(directory.path().to_str().unwrap());
+        let mut request = build_plan_request(&params, cwd).unwrap();
+        let plan = replace(request.clone()).unwrap();
+        request.dry_run = false;
+        request.expected_plan_hash = Some(plan.plan_hash);
+        request.target_files = Some(vec![path.clone()]);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let (release, blocked) = mpsc::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(10)).unwrap();
+            });
+            ready.await.unwrap();
+            let mut apply = Box::pin(run_apply(request));
+            assert!(futures_util::poll!(&mut apply).is_pending());
+            drop(apply);
+            assert_eq!(fs::read(&path).unwrap(), b"old\n");
+            release.send(()).unwrap();
+            blocker.await.unwrap();
+            // Drain the scheduled apply on the only blocking thread before checking bytes.
+            tokio::task::spawn_blocking(|| {}).await.unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"old\n");
+        });
     }
 }
