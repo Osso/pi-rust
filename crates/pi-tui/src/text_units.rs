@@ -3,12 +3,18 @@
 use icu_segmenter::GraphemeClusterSegmenter;
 use pi_js_compat::js_json::JsString;
 
+/// UTF-16 ranges without copying grapheme text.
+pub(crate) fn grapheme_ranges(units: &[u16]) -> impl Iterator<Item = (usize, usize)> {
+    GraphemeClusterSegmenter::new()
+        .segment_utf16(units)
+        .skip(1) // The first boundary is zero.
+        .scan(0, |start, end| Some((std::mem::replace(start, end), end)))
+}
+
 /// Owned segments retain the original units, including unmatched surrogates.
 pub fn grapheme_indices(text: &JsString) -> impl DoubleEndedIterator<Item = (usize, JsString)> {
-    let boundaries: Vec<usize> = GraphemeClusterSegmenter::new().segment_utf16(text.units()).collect();
-    boundaries
-        .windows(2)
-        .map(|pair| (pair[0], text.slice(pair[0], pair[1])))
+    grapheme_ranges(text.units())
+        .map(|(start, end)| (start, text.slice(start, end)))
         .collect::<Vec<_>>()
         .into_iter()
 }

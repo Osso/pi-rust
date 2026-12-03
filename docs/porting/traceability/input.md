@@ -62,7 +62,7 @@ Consolidation `e60b2edbe` moved this differential into `suite_core` with termina
 | control-character rejection (C0, DEL, C1) | `has_control_characters` | differential `\u{1}` |
 | word-character undo coalescing | `last_action == TypeWord` | undo tests |
 | whitespace starts a new undo unit | `is_whitespace_char` | `undoes_spaces_one_at_a_time` |
-| masked value/cursor rendering | `get_masked_value`, `get_masked_cursor` | mask test, differential |
+| masked value/cursor rendering | `get_masked_value`, `get_masked_cursor` count graphemes in UTF-16 ranges | `differential_input` compares masked text, cursor rendering and deletion with combining marks, a ZWJ emoji and a flag |
 | horizontal scrolling (near start/end/middle, end-of-value reservation) | `render` window calculation | CJK render tests, differential |
 | fake cursor + hardware cursor marker | `CURSOR_MARKER` when focused | CJK render tests |
 | prompt-width guard (`availableWidth <= 0`) | `prompt.slice(0, width)` | `clips_prompt_to_the_available_narrow_width` for widths 0, 1, and 2 |

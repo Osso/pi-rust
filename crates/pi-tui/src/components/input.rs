@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use crate::grapheme_boundary::grapheme_start_at;
 use crate::paste_control_keys::{decode_pasted_control_keys, is_terminal_control_unit};
-use crate::text_units::{clear, grapheme_indices, graphemes, insert, remove_first, truncate};
+use crate::text_units::{clear, grapheme_ranges, graphemes, insert, remove_first, truncate};
 use pi_js_compat::js_json::JsString;
 
 use crate::keybindings::get_keybindings;
@@ -89,10 +89,7 @@ impl Input {
     fn replace_value(&mut self, value: JsString) {
         let cursor = self.cursor.min(value.len());
         self.value = value;
-        self.cursor = grapheme_start_at(
-            grapheme_indices(&self.value).map(|(start, grapheme)| (start, start + grapheme.len())),
-            cursor,
-        );
+        self.cursor = grapheme_start_at(grapheme_ranges(self.value.units()), cursor);
     }
 
     pub fn cursor(&self) -> usize {
@@ -113,29 +110,19 @@ impl Input {
         self.last_action = Some(LastAction::TypeWord);
         insert(&mut self.value, self.cursor, character);
         let cursor = self.cursor + character.len();
-        self.cursor = grapheme_start_at(
-            grapheme_indices(&self.value).map(|(start, grapheme)| (start, start + grapheme.len())),
-            cursor,
-        );
+        self.cursor = grapheme_start_at(grapheme_ranges(self.value.units()), cursor);
     }
 
     fn previous_grapheme_start(&self) -> Option<usize> {
-        if self.cursor == 0 {
-            return None;
-        }
-        let mut start = 0;
-        for (index, _) in grapheme_indices(&self.value.slice(0, self.cursor)) {
-            start = index;
-        }
-        Some(start)
+        grapheme_ranges(&self.value.units()[..self.cursor])
+            .last()
+            .map(|(start, _)| start)
     }
 
     fn next_grapheme_end(&self) -> Option<usize> {
-        if self.cursor >= self.value.len() {
-            return None;
-        }
-        let grapheme = graphemes(&self.value.slice(self.cursor, self.value.len())).next()?;
-        Some(self.cursor + grapheme.len())
+        grapheme_ranges(&self.value.units()[self.cursor..])
+            .next()
+            .map(|(_, end)| self.cursor + end)
     }
 
     fn handle_backspace(&mut self) {
@@ -270,18 +257,15 @@ impl Input {
         let clean_text = clean_pasted_text(pasted_text);
         insert(&mut self.value, self.cursor, &clean_text);
         let cursor = self.cursor + clean_text.len();
-        self.cursor = grapheme_start_at(
-            grapheme_indices(&self.value).map(|(start, grapheme)| (start, start + grapheme.len())),
-            cursor,
-        );
+        self.cursor = grapheme_start_at(grapheme_ranges(self.value.units()), cursor);
     }
 
     fn get_masked_value(&self) -> JsString {
-        JsString::from("•".repeat(graphemes(&self.value).count()))
+        JsString::from("•".repeat(grapheme_ranges(self.value.units()).count()))
     }
 
     fn get_masked_cursor(&self) -> usize {
-        graphemes(&self.value.slice(0, self.cursor)).count()
+        grapheme_ranges(&self.value.units()[..self.cursor]).count()
     }
 
     fn handle_paste_chunk(&mut self, data: &JsString) {

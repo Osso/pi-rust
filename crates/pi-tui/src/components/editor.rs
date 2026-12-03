@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use crate::editor_columns::max_cursor_column;
 use crate::grapheme_boundary::grapheme_start_at;
 use crate::paste_control_keys::{decode_pasted_control_keys, is_terminal_control_unit};
-use crate::text_units::{clear, grapheme_indices, graphemes, remove_first, repeat, scalar_values};
+use crate::text_units::{clear, grapheme_indices, grapheme_ranges, graphemes, remove_first, repeat, scalar_values};
 use crate::typed_text::decode_typed_text;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_regex::{JsCaptures, JsRegex as Regex};
@@ -757,7 +757,7 @@ impl Editor {
             return true;
         }
         if keybindings.matches(data, "tui.editor.deleteCharBackward") {
-            let end = grapheme_indices(&self.history_search_query)
+            let end = grapheme_ranges(self.history_search_query.units())
                 .last()
                 .map_or(0, |(index, _)| index);
             self.history_search_query = self.history_search_query.slice(0, end);

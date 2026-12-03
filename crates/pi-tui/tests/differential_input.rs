@@ -87,11 +87,12 @@ const CASES: &[Case] = &[
         mask: true,
         focused: true,
         steps: &[
-            Step::SetValue("s3cr3t"),
+            Step::SetValue("e\u{301}👩‍💻🇮🇹"),
             Step::Render(20),
             Step::Key("\x01"),
             Step::Key("\x1b[C"),
             Step::Key("x"),
+            Step::Key("\x04"),
             Step::Render(12),
             Step::Value,
         ],
