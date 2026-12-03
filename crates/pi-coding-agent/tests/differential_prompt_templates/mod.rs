@@ -160,6 +160,7 @@ fn compare_expand(oracle: &mut oracle::TsOracle) {
         template("arg-test", "- arg1: $1\n- rest: ${@:2}"),
         template("plain", "Plain content"),
         template("greet", "[$1]"),
+        template("defaults", "${1:-first}|${@:-all}|${ARGUMENTS:-all}|$@|$ARGUMENTS|$*"),
     ];
     let cases = [
         ("/arg-test label-2\n\nHere is some description #2.", templates.clone()),
@@ -170,6 +171,9 @@ fn compare_expand(oracle: &mut oracle::TsOracle) {
         ("/plain", templates.clone()),
         ("/plain   ", templates.clone()),
         (r#"/greet "hello "#, templates.clone()),
+        (r#"/defaults "" ''"#, templates.clone()),
+        (r#"/defaults " ""#, templates.clone()),
+        (r#"/defaults '' a '' b ''"#, templates.clone()),
     ];
 
     for (index, (text, templates)) in cases.iter().enumerate() {

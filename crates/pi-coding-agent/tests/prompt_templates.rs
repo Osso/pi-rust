@@ -70,6 +70,24 @@ fn substitutes_defaults_for_all_arguments() {
 }
 
 #[test]
+fn distinguishes_empty_arguments_from_supplied_spaces() {
+    let content = "${1:-first}|${@:-all}|${ARGUMENTS:-all}|$@|$ARGUMENTS|${@:1}|$*|${*:-all}".into();
+    for (args, expected) in [
+        (vec![], "first|all|all||||$*|${*:-all}"),
+        (vec![""], "first|all|all||||$*|${*:-all}"),
+        (vec!["", ""], "first|all|all| | | |$*|${*:-all}"),
+        (vec![" "], " | | | | | |$*|${*:-all}"),
+        (
+            vec!["", "a", "", "b", ""],
+            "first| a  b | a  b | a  b | a  b | a  b |$*|${*:-all}",
+        ),
+    ] {
+        let values: Vec<_> = args.iter().copied().map(JsString::from).collect();
+        assert_eq!(substitute_args(&content, &values), expected, "args: {args:?}");
+    }
+}
+
+#[test]
 fn substitutes_positional_wildcards_and_slices() {
     let args = ["cmd", "arg1", "arg2", "arg3"].map(JsString::from);
     assert_eq!(

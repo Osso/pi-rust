@@ -5,7 +5,8 @@ This feature parses command arguments, substitutes them into prompt templates, a
 ## What it must do
 
 - [x] Keep quoted empty arguments; escape only a matching quote inside a quoted argument; keep apostrophes inside words; treat unmatched opening quotes as text.
-- [x] Support `${@:-default}` and `${ARGUMENTS:-default}` using the joined argument list, with the default when that list is empty.
+- [x] Use the default in `${@:-default}` and `${ARGUMENTS:-default}` when there are no arguments or every argument is empty. Otherwise join all arguments with one space, keeping empty positions and supplied whitespace.
+- [x] `${N:-default}` tests only argument `N`. `$@`, `$ARGUMENTS`, and slices join without a default. `$*` and `${*:-default}` remain literal text.
 - [x] Return loaded templates with warning diagnostics for file read or YAML parse failures; continue loading valid sibling templates.
 - [x] For directory and explicit-file discovery, skip a `.md` file whose basename contains ASCII space (U+0020). Before reading the file, emit one `warning` with its resolved path and the message `Prompt template filenames must not contain spaces.` Keep warnings in discovery order.
 - [x] Accept spaces in parent directories, tabs and nonbreaking spaces in filenames, and the filename `.md` (template name `.md`). Do not apply the filename check to programmatic templates.

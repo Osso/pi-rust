@@ -24,9 +24,13 @@ Source baseline: `packages/coding-agent/src/core/prompt-templates.ts` at `4f9e6f
   equal to the file's parent (or the directory itself for directory inputs).
 - Missing explicit paths and non-`.md` files are skipped; read/parse failures produce warning diagnostics and do not block valid siblings.
 - Quotes open only at argument boundaries; matching escaped quotes remain text, unmatched opening quotes are literal, and quoted empty strings remain arguments.
-- `${@:-default}` and `${ARGUMENTS:-default}` use the joined argument list and select the default when that list is empty.
+- At `367d0b41a`, `${@:-default}` and `${ARGUMENTS:-default}` test argument content before joining. A separator between empty arguments is not content; a space supplied in an argument is.
 - Substitution never re-scans replacement text, matching the single-pass `String.replace` callback.
 - `[0-9]` replaces JavaScript `\d`; `is_js_whitespace` matches the ECMAScript whitespace set.
+
+## Re-pin `367d0b41a`
+
+`distinguishes_empty_arguments_from_supplied_spaces` compares positional defaults, both list defaults, both plain list forms, a slice, and literal star forms for zero, one empty, two empty, one space, and mixed arguments. The `compare_expand` fixture sends quoted empty, quoted space, and mixed arguments to the pinned `expandPromptTemplate` and compares Rust output exactly. Before the fix, `/defaults "" ''` returned `first| | | | |$*` instead of `first|all|all| | |$*`.
 
 ## Re-pin `6610f7afd`
 
