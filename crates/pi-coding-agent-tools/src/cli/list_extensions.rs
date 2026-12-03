@@ -1,10 +1,12 @@
 //! `pi extensions` inventory output (`cli/list-extensions.ts`).
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use pi_js_compat::collator::locale_compare_utf16;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_regex::JsRegex;
 
 use crate::core::extensions::ExtensionState;
 use crate::core::extensions::types::Extension;
@@ -109,10 +111,22 @@ fn disambiguate_extension_labels(rows: &mut [ExtensionInventoryRow]) {
         *counts.entry(extension_label_key(row)).or_insert(0) += 1;
     }
     for row in rows {
-        if matches!(counts.get(&extension_label_key(row)), Some(count) if *count > 1) {
-            row.extension = row.path.clone();
-        }
+        let label = if counts[&extension_label_key(row)] > 1 {
+            &row.path
+        } else {
+            &row.extension
+        };
+        row.extension = escape_inventory_label(label);
     }
+}
+
+fn escape_inventory_label(label: &JsString) -> JsString {
+    static AMBIGUOUS_BACKSLASHES: LazyLock<JsRegex> =
+        LazyLock::new(|| JsRegex::new(r"\\+(?=[t\t])").expect("valid inventory label pattern"));
+    if std::path::MAIN_SEPARATOR == '\\' {
+        return label.replace("\t", r"\t");
+    }
+    AMBIGUOUS_BACKSLASHES.replace_all(label, "$&$&").replace("\t", r"\t")
 }
 
 fn scope_label(extension: &ExtensionState) -> JsString {

@@ -696,7 +696,12 @@ fn prints_help_with_and_without_extension_flags() {
     assert!(help.contains("\nUsage:\n  pi [options] [@files...] [messages...]\n"));
     assert!(help.contains("  --help, -h                     Show this help\n"));
     assert!(!help.contains("Extension CLI Flags:"));
-    assert!(help.ends_with("  ls     - List directory contents (read-only, off by default)\n\n"));
+    assert!(help.contains("\n  pi --exclude-tools ask_questions\n"));
+    assert!(help.ends_with(concat!(
+        "  grep   - Search file contents (read-only, on by default)\n",
+        "  find   - Find files by glob pattern (read-only, on by default)\n",
+        "  ls     - List directory contents (read-only, on by default)\n\n",
+    )));
 
     let with_flags = print_help(&[
         ExtensionFlag {

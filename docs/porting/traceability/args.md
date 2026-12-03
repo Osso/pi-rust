@@ -3,6 +3,10 @@
 Frozen source: `packages/coding-agent/src/cli/args.ts` at `367d0b41a054c3394797b32b53334aa57bb9d6a5` (610 lines).
 Rust: `crates/pi-coding-agent-data/src/cli/args.rs`.
 
+## `04c1895ef`: help text (prepared source `57306b4d8`)
+
+**VERIFIED (literal `printHelp([])` stdout, `NO_COLOR=1`):** Before the port, Rust differed from the prepared TypeScript output on exactly four lines: the `ask_questions` exclusion example and the `grep`, `find`, `ls` default descriptions. After the port all 10,503 bytes matched, including the final newline. `prints_help_with_and_without_extension_flags` checks the example and all three lines. This change does not alter tool selection. The common-pin help differential still reads the old wording until the source lock advances.
+
 ## `367d0b41a` re-pin: required values
 
 `fc1277827` is the complete `args.ts` delta from `6610f7afd`. `parse_required_value` handles the [17 required flag spellings](../../specs/main-startup.md#what-it-must-do), including `-t` and `-xt`. A missing token adds an error without changing an earlier field or the unknown-flag map. A supplied token reaches the existing scalar, list, append, or thinking-level behavior. The optional flags retain their own consumption rules.

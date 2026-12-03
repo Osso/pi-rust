@@ -4,6 +4,10 @@ Pinned source: `packages/coding-agent/src/cli/list-extensions.ts` at `258073c32c
 
 Rust: `crates/pi-coding-agent-tools/src/cli/list_extensions.rs`; the coding-agent facade re-exports this implementation. CLI and interactive consumers use the same formatter.
 
+## `d55631b7b`: escape display labels (prepared source `57306b4d8`)
+
+**VERIFIED (Linux, literal formatter output):** `inventory_escapes_tabs_after_selecting_the_display_label` compares the complete seven-row table with output from the prepared TypeScript formatter. Before the port, tabs reached the table and numeric columns did not match. After the port the table matched, including CJK padding, literal `\t`, repeated backslashes before `t`, a backslash before a tab, an unrelated backslash, and duplicate labels expanded to full paths. Escaping follows duplicate detection and precedes width calculation. Sorting and the loader still use the original paths. The Windows separator branch follows the source but was not run on Windows.
+
 ## Current-pin deltas
 
 **VERIFIED (pinned source diff):** Non-first-party paths whose basename matches `index.[cm]?[jt]s` use `basename(dirname(path))/<filename>` as the extension label. If multiple rows share `(scope, source, extension)`, each label becomes its full path. Column widths and padding use `visibleWidth`, not UTF-16 string length.
