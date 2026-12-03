@@ -115,7 +115,7 @@ struct Fixture {
     artifact: PathBuf,
 }
 
-async fn discover_extension(output: &Path) -> pi_coding_agent::core::extensions::loader::LoadExtensionsResult {
+async fn discover_extension(output: &Path) -> pi_coding_agent::core::extensions::types::LoadExtensionsResult {
     let home = output.join("home");
     let agent_dir = home.join(".config/pi/agent");
     let extension_path = agent_dir.join("extensions/sketchy/index.ts");
