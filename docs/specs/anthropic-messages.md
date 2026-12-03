@@ -12,7 +12,7 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 - [x] Keep message-start usage when a `message_delta` event omits usage.
 - [x] Report the provider error text for the `sensitive` stop reason.
 - [x] Expose retry delay from a `Retry-After` response header in milliseconds, and parse a supported retry-delay phrase from the error text when the header is absent.
-- [ ] For a structured Anthropic proxy HTTP 429 that reports a model-wide credential cooldown with a retry delay above the configured cap, stop the request without retrying, sleeping for that delay, or falling back. Retain the full provider retry delay in `AssistantMessage.retry_after_ms` and display a concise reset time without the per-credential list. Leave the default cap and all other retry paths unchanged.
+- [x] For a structured Anthropic proxy HTTP 429 `rate_limit_error` that reports a model-wide credential cooldown with a retry delay above the configured positive cap, stop the request without retrying, sleeping for that delay, or falling back. Prefer retry headers to the aggregate reset duration. Retain the full delay in `AssistantMessage.retry_after_ms`, keep rate-limit classification, and display the model and UTC reset time without the per-credential list. Leave the default cap and all other retry paths unchanged.
 
 ## How it works
 - [Anthropic Messages traceability](../porting/traceability/anthropic-messages.md)
@@ -29,8 +29,6 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 - `crates/pi-ai/tests/anthropic_messages.rs`
 
 ## Known gaps (current cycle)
-- [ ] Proof pending for the approved model-wide credential-cooldown 429 behavior above; do not mark it complete until behavior is confirmed.
-
 SDK injection and runtime-specific cancellation/body boundaries remain recorded in [traceability](../porting/traceability/anthropic-messages.md).
 
 ## Out of scope

@@ -810,6 +810,132 @@ async fn retries_retryable_statuses_and_reports_final_http_error() {
     );
 }
 
+fn proxy_cooldown_body(reset: &str) -> String {
+    let message = format!(
+        "All credentials for model claude-opus-5-5 are cooling down via provider claude (last error: rate_limit_error: Please try again later.){reset} [credential errors: account-a: rate_limit_error: (cooling down, 20h37m37s left); account-b: rate_limit_error: (cooling down, 3h17m42s left)]"
+    );
+    json!({"type":"error","error":{"type":"rate_limit_error","message":message}}).to_string()
+}
+
+#[tokio::test(start_paused = true)]
+async fn proxy_cooldown_above_configured_cap_stops_before_retry() {
+    let before = pi_ai::request::now_millis();
+    let started = tokio::time::Instant::now();
+    let (events, result, requests) = run_stream(
+        model("proxy", "claude-opus-5-5", None),
+        context(json!([user(json!("hi"))]), None, None),
+        json!({"apiKey":"test-key","maxRetries":2,"maxRetryDelayMs":60000}),
+        vec![
+            status_response(429, &[], &proxy_cooldown_body(" (reset after 1h22m45s)")),
+            sse_response(sse(&minimal_events(None))),
+        ],
+        None,
+    )
+    .await;
+    let after = pi_ai::request::now_millis();
+    assert_eq!(requests.len(), 1, "must not retry the model during cooldown");
+    assert_eq!(started.elapsed(), Duration::ZERO, "must not sleep");
+    assert_eq!(result["stopReason"], "error");
+    assert_eq!(result["retryAfterMs"], 4_965_000.0);
+    let error = result["errorMessage"].as_str().unwrap();
+    assert!(error.contains("claude-opus-5-5"), "{error}");
+    assert!(error.contains("1h22m45s"), "{error}");
+    assert!(
+        !error.contains("credential errors") && !error.contains("account-a"),
+        "{error}"
+    );
+    let reset = error
+        .split_once("reset at ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    assert!(reset.ends_with('Z'), "{reset}");
+    let reset_ms = pi_js_compat::date::date_parse(reset);
+    assert!(
+        (before as f64 + 4_965_000.0..=after as f64 + 4_965_000.0).contains(&reset_ms),
+        "{reset}"
+    );
+    let message = serde_json::from_value(result.clone()).unwrap();
+    assert!(pi_ai::utils::retry::is_rate_limit_error(&message));
+    assert_eq!(events, vec![json!({"type":"error","reason":"error","error":result})]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn proxy_cooldown_above_cap_preserves_header_precedence_without_retry_budget() {
+    let before = pi_ai::request::now_millis();
+    let started = tokio::time::Instant::now();
+    let (_, result, requests) = run_stream(
+        model("proxy", "claude-opus-5-5", None),
+        context(json!([user(json!("hi"))]), None, None),
+        json!({"apiKey":"test-key","maxRetries":0,"maxRetryDelayMs":60000}),
+        vec![status_response(
+            429,
+            &[("retry-after-ms", "75000"), ("retry-after", "900")],
+            &proxy_cooldown_body(" (reset after 1h22m45s)"),
+        )],
+        None,
+    )
+    .await;
+    let after = pi_ai::request::now_millis();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    assert_eq!(result["retryAfterMs"], 75_000.0);
+    let error = result["errorMessage"].as_str().unwrap();
+    assert!(error.contains("reset after 75s"), "{error}");
+    assert!(!error.contains("1h22m45s") && !error.contains("account-a"), "{error}");
+    let reset = error
+        .split_once("reset at ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let reset_ms = pi_js_compat::date::date_parse(reset);
+    assert!(
+        (before as f64 + 75_000.0..=after as f64 + 75_000.0).contains(&reset_ms),
+        "{reset}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn proxy_cooldown_preserves_other_sdk_retry_paths() {
+    let long = proxy_cooldown_body(" (reset after 1h22m45s)");
+    let short = proxy_cooldown_body(" (reset after 2s)");
+    let absent = proxy_cooldown_body("");
+    let ordinary =
+        r#"{"type":"error","error":{"type":"rate_limit_error","message":"Rate limit reached (reset after 1h22m45s)"}}"#;
+    let cases = [
+        ("short body hint", 60_000, status_response(429, &[], &short)),
+        ("no body hint", 60_000, status_response(429, &[], &absent)),
+        ("unlimited cap", 0, status_response(429, &[], &long)),
+        ("larger configured cap", 5_000_000, status_response(429, &[], &long)),
+        (
+            "short header before long body hint",
+            60_000,
+            status_response(429, &[("retry-after-ms", "1"), ("retry-after", "900")], &long),
+        ),
+        (
+            "ordinary 429",
+            1,
+            status_response(429, &[("retry-after-ms", "2")], ordinary),
+        ),
+    ];
+    for (name, cap, response) in cases {
+        let (_, result, requests) = run_stream(
+            model("proxy", "claude-opus-5-5", None),
+            context(json!([user(json!("hi"))]), None, None),
+            json!({"apiKey":"test-key","maxRetries":1,"maxRetryDelayMs":cap}),
+            vec![response, sse_response(sse(&minimal_events(None)))],
+            None,
+        )
+        .await;
+        assert_eq!(requests.len(), 2, "{name}");
+        assert_eq!(result["stopReason"], "stop", "{name}");
+    }
+}
+
 #[tokio::test]
 async fn aborting_before_response_headers_emits_sdk_error_message() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

@@ -41,8 +41,10 @@ use crate::utils::json_parse::{
     parse_json_with_repair, parse_streaming_tool_arguments, parse_tool_call_argument_parts,
 };
 use crate::utils::provider_env::resolve_cache_retention;
-use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
-use crate::utils::retry_after::{get_retry_after_ms_from_text, provider_request_retry_after_ms};
+use crate::utils::provider_retry::{
+    ProviderError, ProviderRequestError, ProviderRetryOptions, RetryDelayLimitError, retry_provider_request,
+};
+use crate::utils::retry_after::{get_retry_after_ms, get_retry_after_ms_from_text, provider_request_retry_after_ms};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::number::js_number_value;
 
@@ -948,6 +950,7 @@ async fn send_with_retries(
         signal: options.request.signal.clone(),
     };
     let signal = options.request.signal.clone();
+    let configured_cap = options.request.max_retry_delay_ms;
     let mut retry_count = 0;
     retry_provider_request(
         || {
@@ -955,11 +958,81 @@ async fn send_with_retries(
             retry_count += 1;
             let fetch = Arc::clone(&fetch);
             let signal = signal.clone();
-            async move { anthropic_sdk::execute(&request, fetch, signal).await }
+            async move {
+                anthropic_sdk::execute(&request, fetch, signal)
+                    .await
+                    .map_err(|error| enforce_proxy_cooldown_cap(error, configured_cap))
+            }
         },
         retry_options,
     )
     .await
+}
+
+/// Reject a model-wide proxy cooldown before the SDK retry policy can sleep.
+/// Other errors retain the pinned SDK's retry behavior (including its unused cap).
+fn enforce_proxy_cooldown_cap(
+    error: ProviderRequestError<CallbackError>,
+    configured_cap: Option<f64>,
+) -> ProviderRequestError<CallbackError> {
+    let ProviderRequestError::Provider(provider_error) = &error else {
+        return error;
+    };
+    let Some(max_ms) = configured_cap.filter(|cap| *cap > 0.0) else {
+        return error;
+    };
+    if let Some(limit) = proxy_cooldown_limit(provider_error, max_ms, now_millis()) {
+        return ProviderRequestError::RetryDelayLimit(limit);
+    }
+    error
+}
+
+fn proxy_cooldown_limit(error: &ProviderError, max_ms: f64, now_ms: i64) -> Option<RetryDelayLimitError> {
+    let (model, provider, duration) = proxy_cooldown_summary(error)?;
+    let aggregate_delay = get_retry_after_ms_from_text(Some(&format!("reset after {duration}").into()))?;
+    let delay_ms = get_retry_after_ms(Some(&error.headers)).unwrap_or(aggregate_delay);
+    if delay_ms <= max_ms {
+        return None;
+    }
+    let relative = if delay_ms == aggregate_delay {
+        duration
+    } else {
+        format!("{}s", delay_ms / 1000.0)
+    };
+    let reset_time = pi_js_compat::date::to_iso_string_value(now_ms as f64 + delay_ms).ok();
+    let reset = match reset_time {
+        Some(time) => format!("reset at {time} (reset after {relative})"),
+        None => format!("reset after {relative}"),
+    };
+    Some(RetryDelayLimitError {
+        delay_ms,
+        max_ms,
+        provider_message: format!(
+            "429 rate_limit_error: All credentials for model {model} are cooling down via provider {provider}; {reset}."
+        )
+        .into(),
+    })
+}
+
+fn proxy_cooldown_summary(error: &ProviderError) -> Option<(String, String, String)> {
+    if error.status != Some(429.0) {
+        return None;
+    }
+    let inner = error.inner_error.as_ref()?;
+    if inner.get("type")?.as_string()? != "rate_limit_error" {
+        return None;
+    }
+    let message = inner.get("message")?.as_string()?.to_utf8().ok()?;
+    // Ignore retry hints from the last error and the per-credential list.
+    let summary = message
+        .split_once(" [credential errors:")
+        .map_or(message.as_str(), |(summary, _)| summary);
+    let summary = summary.strip_prefix("All credentials for model ")?;
+    let (model, rest) = summary.split_once(" are cooling down via provider ")?;
+    let (provider, tail) = rest.split_once(" (last error: ")?;
+    let (_, reset) = tail.rsplit_once(") (reset after ")?;
+    let duration = reset.strip_suffix(')')?;
+    Some((model.to_owned(), provider.to_owned(), duration.to_owned()))
 }
 
 async fn drive_stream(
@@ -994,7 +1067,10 @@ async fn drive_stream(
     let response = match send_with_retries(&request, options, retry_header_overridden).await {
         Ok(response) => response,
         Err(error) => {
-            output.retry_after_ms = provider_request_retry_after_ms(&error);
+            output.retry_after_ms = match &error {
+                ProviderRequestError::RetryDelayLimit(limit) => Some(limit.delay_ms),
+                _ => provider_request_retry_after_ms(&error),
+            };
             return Err(provider_request_error_message(error));
         }
     };
