@@ -1,10 +1,10 @@
 //! Ported from `packages/tui/src/components/text.ts`.
 //!
 //! Multi-line text with word wrapping, padding, and optional background styling.
-//! The TypeScript cache is keyed by text and width; the Rust port keeps the same
-//! three-field cache so repeated renders return the previously built lines.
+//! Cache the last width and rendered lines. Setters handle cache invalidation.
 
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::string::is_js_whitespace_unit;
 use std::rc::Rc;
 
 use super::padded_lines::render_padded_lines;
@@ -19,9 +19,7 @@ pub struct Text {
     padding_x: usize,
     padding_y: usize,
     custom_bg_fn: Option<StyleFn>,
-    cached_text: Option<JsString>,
-    cached_width: Option<usize>,
-    cached_lines: Option<Vec<JsString>>,
+    cache: Option<(usize, Vec<JsString>)>,
 }
 
 impl Default for Text {
@@ -37,9 +35,7 @@ impl Text {
             padding_x,
             padding_y,
             custom_bg_fn: None,
-            cached_text: None,
-            cached_width: None,
-            cached_lines: None,
+            cache: None,
         }
     }
 
@@ -114,25 +110,19 @@ impl Text {
 
 impl Component for Text {
     fn render(&mut self, width: usize) -> Vec<JsString> {
-        if let (Some(lines), Some(cached_width), Some(cached_text)) =
-            (&self.cached_lines, self.cached_width, &self.cached_text)
-            && cached_width == width
-            && *cached_text == self.text
+        if let Some((cached_width, lines)) = &self.cache
+            && *cached_width == width
         {
             return lines.clone();
         }
 
-        if self.text.trim().is_empty() {
-            self.cached_text = Some(self.text.clone());
-            self.cached_width = Some(width);
-            self.cached_lines = Some(Vec::new());
+        if self.text.encode_utf16().all(is_js_whitespace_unit) {
+            self.cache = Some((width, Vec::new()));
             return Vec::new();
         }
 
         let result = self.build_lines(width);
-        self.cached_text = Some(self.text.clone());
-        self.cached_width = Some(width);
-        self.cached_lines = Some(result.clone());
+        self.cache = Some((width, result.clone()));
         if result.is_empty() {
             vec![JsString::default()]
         } else {
@@ -141,9 +131,7 @@ impl Component for Text {
     }
 
     fn invalidate(&mut self) {
-        self.cached_text = None;
-        self.cached_width = None;
-        self.cached_lines = None;
+        self.cache = None;
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {

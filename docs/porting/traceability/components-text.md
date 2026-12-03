@@ -17,7 +17,8 @@ Tests: `crates/pi-tui/tests/text.rs`,
 |---|---|---|
 | `class Text` | `struct Text` | `tests/text.rs` (all), differential |
 | `constructor(text = "", paddingX = 1, paddingY = 1, customBgFn?)` | `Text::default()` (`""`, 1, 1), `Text::new(text, padding_x, padding_y)`, `Text::with_background(...)` | padding/background tests, differential |
-| `setText` | `Text::set_text` | `caches_render_until_text_or_width_changes` |
+| `setText` | `Text::set_text` | `caches_render_until_text_or_width_changes` (including same text) |
+| `setPadding` | `Text::set_padding` | `padding_change_invalidates_cache_only_when_changed` |
 | `setCustomBgFn` | `Text::set_custom_bg_fn` | `background_change_invalidates_cache` |
 | `invalidate` | `Component::invalidate` | cache tests |
 | `render(width)` | `Component::render` | all |
@@ -26,8 +27,8 @@ Tests: `crates/pi-tui/tests/text.rs`,
 
 | TypeScript branch | Rust branch | Tests |
 |---|---|---|
-| cache hit on text + width | `cached_lines/cached_width/cached_text` check | `caches_render_until_text_or_width_changes` |
-| empty or whitespace-only text returns `[]` | `text.trim().is_empty()` | `renders_nothing_for_empty_or_whitespace_text` |
+| cache hit on text + width | `Option<(usize, Vec<JsString>)>` stores the last width and lines; private text changes only through invalidating setters | `caches_render_until_text_or_width_changes`, `padding_change_invalidates_cache_only_when_changed`, `background_change_invalidates_cache` |
+| empty or whitespace-only text returns `[]` | `text.encode_utf16().all(is_js_whitespace_unit)` (no trim allocation) | `renders_nothing_for_empty_or_whitespace_text` |
 | tabs replaced by three spaces | `replace('\t', "   ")` | `wraps_words_and_expands_tabs`, differential |
 | Fit margins to wrapped rows, including the two-column probe at `59bd7eefb` | `build_lines` → [`render_padded_lines`](padded-lines.md) | `suite_core::padded_lines`, `text_render_matches_typescript` |
 | word wrap via `wrapTextWithAnsi` | `wrap_text_with_ansi` | `wraps_words_and_expands_tabs`, differential |
@@ -39,6 +40,8 @@ Tests: `crates/pi-tui/tests/text.rs`,
 
 - Differential cases cover padding 0/1/2, background on/off, tabs, CJK, and
   embedded newlines; rendered lines are compared byte-for-byte.
+- Cache hits return owned copies without calling the background callback. Same-text
+  and same-background setters invalidate the cache; unchanged padding does not.
 - `Text::default()` matches the source defaults; `Text::new` requires explicit
   padding values because Rust has no optional arguments.
 
