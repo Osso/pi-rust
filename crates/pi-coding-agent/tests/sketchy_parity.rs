@@ -59,6 +59,7 @@ fn sandbox(root: &Path, output: &Path) -> Command {
         .arg(engine)
         .arg(ENGINE)
         .env("HOME", output.join("home"))
+        .env("TMPDIR", output)
         .env("XDG_STATE_HOME", output.join("native-state"))
         .env("SKETCHY_EDITOR", "")
         .env("SKETCHY_TEST_MOUNT", "1")
