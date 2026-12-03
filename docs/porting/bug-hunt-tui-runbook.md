@@ -1,6 +1,6 @@
 # Pi Bug Hunt: temporary Rust TUI on agent-server
 
-Status (2026-12-02): operator procedure, not a live cutover report. The shared TypeScript `pi-server.service` and default Pi executable must stay unchanged. Only Pi Bug Hunt changes runtime. Do not start a second daemon: a separate socket does not isolate the shared restore manifest.
+Live cutover verified for UUID `8b16b6e4-5ae8-4dc0-96bc-cfb9ea75bde7`: the previous server worker exited, the installed Rust release started as an external terminal, and the same session returned `amber-bridge-367d` from its TypeScript history with the fresh mailbox nonce `CUTOVER-419`. All four native add-ons loaded from their normal paths. The shared TypeScript `pi-server.service` retained PID `2035315`, and the default `pi` still resolved to `~/.local/share/pi/pi`. Only Pi Bug Hunt changed runtime. Do not start a second daemon: a separate socket does not isolate the shared restore manifest.
 
 ## Evidence and acceptance
 
@@ -9,7 +9,7 @@ Status (2026-12-02): operator procedure, not a live cutover report. The shared T
 | Resume the same TS history with Rust | `f6628c643`, `rpc_persisted_branch::typescript_branch_resumes_in_real_rpc_without_inference` | Disposable TS-created branches in real Rust RPC; not the live transcript or TUI. |
 | Project prompt URL widget, redraw counter, token throughput, and tracker watcher | `3ace6cf17`, `b1c7661bf`, `566ac9f5a`, `aeae9645e`; [widget](traceability/prompt-url-widget.md), [TPS](traceability/local-tps.md), [watcher](traceability/lt-watch.md) | Native ports; individual tests do not prove live integration. |
 | All four add-ons selected with the normal extension set | `788136dae`, `bug_hunt_addons_load_together_with_the_normal_extension_set` | Startup fixture, not a live session. |
-| Safe ownership transfer | Read-only installed TS server inspection on 2026-12-02: `stop_session` checks the runtime instance, removes the worker from the restore list and waits for exit without deleting the transcript. See installed `~/.local/share/pi/docs/server.md` and [server contract](../specs/server.md). | Live handoff and rollback not yet verified. |
+| Safe ownership transfer | Read-only installed TS server inspection on 2026-12-02: `stop_session` checks the runtime instance, removes the worker from the restore list and waits for exit without deleting the transcript. See installed `~/.local/share/pi/docs/server.md` and [server contract](../specs/server.md). | Live handoff verified by the matching history marker and a two-way mailbox exchange; rollback is a procedure, not a claimed live test. |
 
 The four add-ons are ported normally: `prompt-url-widget.ts`, `redraws.ts`, `tps.ts`, and `lt-watch.ts`. Use their normal configured paths and native registrations. Do not disable extensions or substitute a reduced extension set. Before transfer, verify the candidate binary includes the listed commits and passes the relevant tests. After transfer, check the same UUID, normal extension startup, TUI operation, and ownership before sending ordinary work. Record actual results and any failure separately; source inspection and disposable tests alone do not establish a live cutover.
 
