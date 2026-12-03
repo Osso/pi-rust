@@ -138,6 +138,20 @@ fn targeted_cases() -> Vec<Case> {
         Case::Tail(String::new(), None),
         Case::Head(big.clone(), None),
         Case::Tail(big, None),
+        Case::Tail(
+            "abcdefgh界\n\u{a0}\n\n".into(),
+            Some(TruncationOptions {
+                max_lines: 4.0,
+                max_bytes: 8.0,
+            }),
+        ),
+        Case::Tail(
+            "abcdefgh界\n\u{85}\n\n".into(),
+            Some(TruncationOptions {
+                max_lines: 4.0,
+                max_bytes: 8.0,
+            }),
+        ),
         Case::Head(wide.clone(), None),
         Case::Tail(wide, None),
         Case::Head("a\nb\n".to_owned(), None),
