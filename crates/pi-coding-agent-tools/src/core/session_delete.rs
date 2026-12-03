@@ -224,3 +224,21 @@ fn exit_status_text(status: std::process::ExitStatus) -> String {
     }
     status.code().map_or_else(|| "null".to_owned(), |code| code.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunk_session_paths_accepts_exact_byte_budget_and_splits_one_byte_over() {
+        // Each path occupies 32,759 UTF-8 bytes plus 9 bytes of argument overhead.
+        let ascii = format!("/{}", "a".repeat(32_758));
+        let mut multibyte = format!("/{}", "é".repeat(16_379));
+        let exact = [JsString::from(ascii.as_str()), JsString::from(multibyte.as_str())];
+        assert_eq!(chunk_session_paths(&exact), vec![&exact[..]]);
+
+        multibyte.push('x');
+        let over = [exact[0].clone(), JsString::from(multibyte.as_str())];
+        assert_eq!(chunk_session_paths(&over), vec![&over[..1], &over[1..]]);
+    }
+}
