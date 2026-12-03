@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use pi_js_compat::abort::AbortSignal;
-use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::js_json::JsString;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use super::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, truncate_tail};
@@ -62,6 +62,9 @@ impl CaptureState {
     }
 
     fn retain_chunk(&mut self, text: JsString) {
+        if text.is_empty() {
+            return;
+        }
         self.retained_units += text.len();
         self.chunks.push_back(text);
         // DISCREPANCY: frozen calls this outputBytes but counts UTF-16 units, not bytes.
@@ -154,7 +157,7 @@ fn capture_chunk_handler(
         let text = sanitize_binary_output(chunk).replace("\r", "");
         {
             let mut state = state.lock().expect("capture state lock");
-            state.raw_bytes += encode_node_utf8(&JsString::from(chunk)).len();
+            state.raw_bytes += chunk.len();
             if state.capture_error.is_none() {
                 let operation = if state.raw_bytes > DEFAULT_MAX_BYTES && !state.full_output_requested {
                     state.full_output_requested = true;

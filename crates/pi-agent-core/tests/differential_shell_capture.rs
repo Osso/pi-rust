@@ -220,6 +220,9 @@ async fn chunk_retention_spill_errors_callbacks_and_cancellation_match_frozen() 
     let cases = [
         json!({"chunks":["a\rb\u{0001}c"]}),
         json!({"chunks":["\u{0001}".repeat(11000)]}),
+        // Each stripped U+FFF9 is three raw UTF-8 bytes. The CR takes the second case over 10 KiB.
+        json!({"chunks":["\u{fff9}".repeat(3413),"x"]}),
+        json!({"chunks":["\u{fff9}".repeat(3413),"x","\r",""]}),
         json!({"chunks":["x".repeat(15000),"y".repeat(10000),"z"]}),
         json!({"chunks":["x\n".repeat(2100)]}),
         json!({"chunks":[spill.clone(),"later"],"failCreate":true}),
