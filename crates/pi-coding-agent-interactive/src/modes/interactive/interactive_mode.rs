@@ -2539,6 +2539,12 @@ struct InteractiveUiTuiBackend {
 }
 
 impl ExtensionUiTuiBackend for InteractiveUiTuiBackend {
+    fn full_redraws(&self) -> Option<usize> {
+        with_mode(self.mode_id, |mode| match mode.ui.renderer() {
+            Renderer::Main(tui) => tui.full_redraws(),
+        })
+    }
+
     fn create_fixed_cell(&self) -> Rc<dyn pi_tui::components::editor::EditorFixedCell> {
         with_mode(self.mode_id, |mode| {
             pi_tui::components::editor::EditorHost::create_fixed_cell(&InteractiveTuiHost(Rc::clone(&mode.ui)))
@@ -27077,6 +27083,73 @@ mod ui_tests {
                 assert!(!mode.settings(|settings| settings.get_show_terminal_progress()));
                 assert_eq!(terminal.borrow().progress.last(), Some(&false));
                 mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    async fn redraws_loader() -> Arc<StaticResourceLoader> {
+        use crate::core::extensions::{LoadExtensionsResult, create_extension_runtime, load_extension_from_factory};
+        let runtime = create_extension_runtime();
+        let extension = load_extension_from_factory(
+            pi_coding_agent_extensions::native_user_extensions::redraws::factory(),
+            &"/project".into(),
+            Arc::new(crate::core::event_bus::EventBusController::new()),
+            runtime.clone(),
+            &"/project/.pi/extensions/redraws.ts".into(),
+        )
+        .await
+        .unwrap();
+        Arc::new(StaticResourceLoader {
+            extensions: Some(LoadExtensionsResult {
+                extensions: vec![extension],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        })
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn redraws_command_is_silent_before_ui_binding() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode_with_loader(redraws_loader().await, None).await;
+                let runner = mode.session().extension_runner();
+                let ctx = runner.create_command_context();
+                assert!(!ctx.has_ui().unwrap());
+                let command = runner.get_command("tui").unwrap();
+                assert_eq!(command.description, Some("Show TUI stats".into()));
+                (command.handler)("ignored".into(), ctx).await.unwrap();
+                assert!(terminal.borrow().output().is_empty());
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn redraws_command_reports_live_renderer_after_resize() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode_with_loader(redraws_loader().await, None).await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+                assert!(mode.is_extension_command(&"/tui".into()));
+                let Renderer::Main(renderer) = mode.ui.renderer();
+                let initial = renderer.full_redraws();
+                assert!(initial > 0);
+                for resize in [false, true] {
+                    if resize {
+                        terminal.borrow_mut().columns += 8;
+                        terminal.borrow_mut().events.push(TerminalEvent::Resize);
+                        mode.ui.process_events();
+                        mode.ui.flush_pending().unwrap();
+                        assert!(renderer.full_redraws() > initial);
+                    }
+                    let notice = format!("TUI full redraws: {}", renderer.full_redraws());
+                    terminal.borrow_mut().send_input("/tui");
+                    mode.ui.process_events();
+                    terminal.borrow_mut().send_input("\r");
+                    pump(&mode, &mut events, &terminal, |output| output.contains(notice.as_str())).await;
+                }
             })
             .await;
     }

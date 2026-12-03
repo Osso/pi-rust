@@ -6,6 +6,7 @@ use crate::core::extensions::ExtensionRegistry;
 
 pub mod claude_bridge;
 pub mod pi_atlas;
+pub mod redraws;
 pub mod regex_replace;
 
 /// Register native user ports without loading them until a user path selects them.
