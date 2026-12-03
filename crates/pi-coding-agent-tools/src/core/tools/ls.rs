@@ -106,8 +106,7 @@ pub struct LsToolOptions {
 pub struct LsTool {
     cwd: JsString,
     parameters: SchemaValue,
-    operations: Arc<dyn LsOperations>,
-    can_use_rtk: bool,
+    operations: Option<Arc<dyn LsOperations>>,
 }
 
 impl LsTool {
@@ -116,12 +115,10 @@ impl LsTool {
     }
 
     pub fn with_options(cwd: impl Into<JsString>, options: LsToolOptions) -> Self {
-        let can_use_rtk = options.operations.is_none();
         Self {
             cwd: cwd.into(),
             parameters: ls_schema(),
-            operations: options.operations.unwrap_or_else(|| Arc::new(LocalLsOperations)),
-            can_use_rtk,
+            operations: options.operations,
         }
     }
 }
@@ -169,11 +166,10 @@ impl AgentTool for LsTool {
         _execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         let cwd = self.cwd.clone();
-        let operations = Arc::clone(&self.operations);
-        let can_use_rtk = self.can_use_rtk;
+        let operations = self.operations.clone();
         let producer_signal = signal.clone();
         Box::pin(super::abortable::observe_tool_producer(
-            async move { execute_ls(&cwd, operations, can_use_rtk, params, producer_signal).await },
+            async move { execute_ls(&cwd, operations.as_deref(), params, producer_signal).await },
             signal,
         ))
     }
@@ -183,17 +179,19 @@ static DESCRIPTION: std::sync::LazyLock<String> = std::sync::LazyLock::new(descr
 
 async fn execute_ls(
     cwd: &JsString,
-    operations: Arc<dyn LsOperations>,
-    can_use_rtk: bool,
+    operations: Option<&dyn LsOperations>,
     params: JsValue,
     signal: Option<AbortSignal>,
 ) -> Result<AgentToolResult, ToolError> {
     let path = params.get("path").and_then(Value::as_string);
     let effective_limit = normalize_entry_limit(params.get("limit").and_then(Value::as_f64));
-    if can_use_rtk && let Some(result) = execute_rtk_ls(cwd, path, effective_limit, signal.as_ref()).await? {
+    if let Some(operations) = operations {
+        return list_with_operations(operations, cwd, path, effective_limit).await;
+    }
+    if let Some(result) = execute_rtk_ls(cwd, path, effective_limit, signal.as_ref()).await? {
         return Ok(result);
     }
-    list_with_operations(operations.as_ref(), cwd, path, effective_limit).await
+    list_with_operations(&LocalLsOperations, cwd, path, effective_limit).await
 }
 
 fn normalize_entry_limit(limit: Option<f64>) -> f64 {
