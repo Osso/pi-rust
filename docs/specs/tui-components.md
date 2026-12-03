@@ -35,6 +35,10 @@ Tests: `crates/pi-tui/tests/differential_autocomplete.rs`, `editor_history.rs`, 
 - [x] The main editor and single-line Input use `tui.editor.deleteCharBackward` (`backspace`, `shift+backspace`) and `tui.editor.deleteCharForward` (`delete`, `shift+delete`, `ctrl+d`). The shifted aliases accept Kitty and modifyOtherKeys Backspace sequences and CSI and legacy Delete sequences.
 - [x] A custom deletion binding replaces all of that action's default keys. Active aliases delete one grapheme in the configured direction and participate in undo. See `crates/pi-tui/tests/shifted_delete.rs` and the [editor traceability](../porting/traceability/editor.md#re-pin-6490d9fac-shared-character-deletion).
 
+## Ctrl+R history preview delta `5a2e829f9`
+
+- [x] Highlight the first occurrence of the lowercased query in the lowercased preview, but display the original spelling. In `İ / i̇`, a query of `i̇` highlights `İ`; in `ΟΣ / ς`, a query of `ς` highlights `Σ`. Filtering and newest-first result order do not change. See the [history search trace](../porting/traceability/editor-history-search.md).
+
 ## Approved Rio terminal delta `d3e64b6bf`
 
 - [x] An exact, case-insensitive `TERM_PROGRAM=rio` enables Kitty graphics, true color, and OSC 8 hyperlinks. `TERM` and `TERMINAL_EMULATOR` alone do not identify Rio.
