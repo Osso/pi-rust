@@ -36,3 +36,9 @@ Approved discrepancy, August 12, 2026: `serialize_json_line` uses exact-pinned `
 ## Re-pin 293fea626 — 42e8ca4cd
 
 `JsonlLineDecoder` in `pi-coding-agent-base/src/jsonl.rs` only scans the new decoded chunk, appends its tail to the accumulated line, and transfers the complete line when it encounters LF. `pending_bytes` reports the UTF-8 length of the decoded tail, excluding incomplete UTF-8 bytes. The existing stream adapter reuses it and preserves detach and EOF delivery. `decoder_reads_long_chunked_lines_with_unicode_separators_in_linear_time`, `decoder_reports_pending_decoded_bytes`, and the pinned `differential_rpc_jsonl` fixtures exercise the change. `readJsonlLines` maps to Rust owning `BufRead::split` iteration over the transcript file; early return drops its file (no separate generator required).
+
+## Node pending-byte boundaries — 7f89a30a9
+
+- RPC JSONL and Node shell pipe callbacks now share `pi_js_compat::node_string_decoder::NodeStringDecoder`. Unlike the separate WHATWG `TextDecoder`, it preserves BOMs and defers incomplete byte prefixes even when they are already malformed.
+- `rpc_jsonl::pending_count_excludes_malformed_prefix_until_node_would_emit_it` asserts that bytes `61 ED A0` produce no line and a decoded `pending_bytes()` count of 1; the string chunk `b\n` emits `ab`, and EOF emits `��`.
+- `differential_rpc_jsonl/decoder.rs` adds a pinned-source comparison for bytes `ED A0` followed by the string `next\n`: the expected records are `next` then `��` at EOF. The existing mixed-chunk fixture covers a valid four-byte scalar completed after an intervening string record.
