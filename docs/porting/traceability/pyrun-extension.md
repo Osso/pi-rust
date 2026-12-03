@@ -124,6 +124,8 @@ cancelling-settlement tests, and `pyrun_detached_lifecycle`.
 
 ## eval-tool
 
+`console_history_keeps_the_last_lines_and_counts_empty_entries` checks the 300-line limit with and without a final LF. An empty history entry consumes one line; the LF that ends a nonempty entry does not consume another line.
+
 Re-pin `e731bb033`: `3b4fdc59a` builds final console history from the bounded text
 already sent as progress; `db3cc5876` includes streamed text when the runner exits
 without a result; `f6a242203` applies the same contract to durable results. The
