@@ -64,6 +64,17 @@ pub struct TextChunk {
     pub end_index: usize,
 }
 
+impl TextChunk {
+    fn cursor_offset(&self, column: usize, last_chunk: bool) -> Option<usize> {
+        let offset = column.checked_sub(self.start_index)?;
+        if last_chunk {
+            Some(offset)
+        } else {
+            (column < self.end_index).then(|| offset.min(self.text.len()))
+        }
+    }
+}
+
 /// Editor colors and prompt prefix.
 #[derive(Clone)]
 pub struct EditorTheme {
@@ -165,7 +176,6 @@ impl EditorState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LayoutLine {
     text: JsString,
-    has_cursor: bool,
     cursor_pos: Option<usize>,
 }
 
@@ -2109,7 +2119,6 @@ impl Editor {
         if self.state.lines.is_empty() || (self.state.lines.len() == 1 && self.state.lines[0].is_empty()) {
             layout_lines.push(LayoutLine {
                 text: JsString::default(),
-                has_cursor: true,
                 cursor_pos: Some(0),
             });
             return layout_lines;
@@ -2119,38 +2128,22 @@ impl Editor {
             if visible_width(line) <= content_width {
                 layout_lines.push(LayoutLine {
                     text: line.clone(),
-                    has_cursor: is_current_line,
                     cursor_pos: is_current_line.then_some(self.state.cursor_col),
                 });
                 continue;
             }
             let segments = self.segment_graphemes(line);
             let chunks = wrap_overflowing_line(line, content_width, Some(&segments));
-            for (chunk_index, chunk) in chunks.iter().enumerate() {
-                let is_last_chunk = chunk_index + 1 == chunks.len();
-                let cursor_pos = self.state.cursor_col;
-                let (has_cursor_in_chunk, adjusted_cursor_pos) = if is_current_line {
-                    if is_last_chunk {
-                        (
-                            cursor_pos >= chunk.start_index,
-                            cursor_pos.saturating_sub(chunk.start_index),
-                        )
-                    } else {
-                        let has = cursor_pos >= chunk.start_index && cursor_pos < chunk.end_index;
-                        let adjusted = if has {
-                            (cursor_pos - chunk.start_index).min(chunk.text.len())
-                        } else {
-                            0
-                        };
-                        (has, adjusted)
-                    }
+            let chunk_count = chunks.len();
+            for (index, chunk) in chunks.into_iter().enumerate() {
+                let cursor_pos = if is_current_line {
+                    chunk.cursor_offset(self.state.cursor_col, index + 1 == chunk_count)
                 } else {
-                    (false, 0)
+                    None
                 };
                 layout_lines.push(LayoutLine {
-                    text: chunk.text.clone(),
-                    has_cursor: has_cursor_in_chunk,
-                    cursor_pos: has_cursor_in_chunk.then_some(adjusted_cursor_pos),
+                    text: chunk.text,
+                    cursor_pos,
                 });
             }
         }
@@ -2167,9 +2160,7 @@ impl Editor {
         let mut display_text = layout_line.text.clone();
         let mut line_visible_width = visible_width(&layout_line.text);
         let mut cursor_in_padding = false;
-        if layout_line.has_cursor
-            && let Some(cursor_pos) = layout_line.cursor_pos
-        {
+        if let Some(cursor_pos) = layout_line.cursor_pos {
             let before = display_text.slice(0, cursor_pos);
             let after = display_text.slice(cursor_pos, display_text.len());
             let marker = if emit_cursor_marker { CURSOR_MARKER } else { "" };
@@ -2384,7 +2375,10 @@ impl Component for Editor {
 
         let terminal_rows = self.tui.terminal_rows();
         let max_visible_lines = 5.max(terminal_rows * 3 / 10);
-        let cursor_line_index = layout_lines.iter().position(|line| line.has_cursor).unwrap_or(0);
+        let cursor_line_index = layout_lines
+            .iter()
+            .position(|line| line.cursor_pos.is_some())
+            .unwrap_or(0);
         if cursor_line_index < self.scroll_offset {
             self.scroll_offset = cursor_line_index;
         } else if cursor_line_index >= self.scroll_offset + max_visible_lines {
@@ -2393,12 +2387,8 @@ impl Component for Editor {
         let max_scroll_offset = layout_lines.len().saturating_sub(max_visible_lines);
         self.scroll_offset = self.scroll_offset.min(max_scroll_offset);
 
-        let visible_lines: Vec<LayoutLine> = layout_lines
-            .iter()
-            .skip(self.scroll_offset)
-            .take(max_visible_lines)
-            .cloned()
-            .collect();
+        let visible_end = (self.scroll_offset + max_visible_lines).min(layout_lines.len());
+        let visible_lines = &layout_lines[self.scroll_offset..visible_end];
 
         let mut result = Vec::new();
         let mut prompt_position = None;
@@ -2439,9 +2429,7 @@ impl Component for Editor {
             result.push(JsString::from(&left_padding) + prompt_text + display_text + &padding + line_right_padding);
         }
 
-        let lines_below = layout_lines
-            .len()
-            .saturating_sub(self.scroll_offset + visible_lines.len());
+        let lines_below = layout_lines.len() - visible_end;
         if lines_below > 0 {
             result.push((self.border_color)(&create_scroll_border("↓", lines_below, width)));
         } else {
