@@ -55,7 +55,10 @@ struct ActiveHyperlink {
 
 /// Extract an ANSI, OSC, or APC sequence at a UTF-16 unit offset.
 pub fn extract_ansi_code(value: impl Into<JsString>, pos: usize) -> Option<AnsiCode> {
-    let value = &value.into();
+    ansi_code_at(&value.into(), pos)
+}
+
+pub(crate) fn ansi_code_at(value: &JsString, pos: usize) -> Option<AnsiCode> {
     if value.units().get(pos) != Some(&0x1b) {
         return None;
     }
@@ -180,7 +183,7 @@ pub fn visible_width(value: impl Into<JsString>) -> usize {
         let mut stripped = JsString::default();
         let mut index = 0;
         while index < clean.len() {
-            if let Some(ansi) = extract_ansi_code(&clean, index) {
+            if let Some(ansi) = ansi_code_at(&clean, index) {
                 index += ansi.length;
             } else {
                 let length = next_char_len(&clean, index);
@@ -204,7 +207,7 @@ pub fn strip_terminal_sequences(value: impl Into<JsString>) -> JsString {
     let mut result = JsString::default();
     let mut index = 0;
     while index < value.len() {
-        if let Some(ansi) = extract_ansi_code(value, index) {
+        if let Some(ansi) = ansi_code_at(value, index) {
             index += ansi.length;
         } else {
             let length = next_char_len(value, index);
@@ -221,13 +224,13 @@ pub fn get_grapheme_cell_range(line: impl Into<JsString>, column: usize) -> Opti
     let mut current_col = 0;
     let mut index = 0;
     while index < line.len() {
-        if let Some(ansi) = extract_ansi_code(line, index) {
+        if let Some(ansi) = ansi_code_at(line, index) {
             index += ansi.length;
             continue;
         }
 
         let mut text_end = index;
-        while text_end < line.len() && extract_ansi_code(line, text_end).is_none() {
+        while text_end < line.len() && ansi_code_at(line, text_end).is_none() {
             text_end += next_char_len(line, text_end);
         }
 
@@ -253,7 +256,7 @@ pub fn get_osc8_link_at_column(line: impl Into<JsString>, column: usize) -> Opti
     let mut current_col = 0;
     let mut index = 0;
     while index < line.len() {
-        if let Some(ansi) = extract_ansi_code(line, index) {
+        if let Some(ansi) = ansi_code_at(line, index) {
             match parse_osc8_url(&ansi.code) {
                 Some(Some(url)) => active_url = Some(url),
                 Some(None) => active_url = None,
@@ -264,7 +267,7 @@ pub fn get_osc8_link_at_column(line: impl Into<JsString>, column: usize) -> Opti
         }
 
         let mut text_end = index;
-        while text_end < line.len() && extract_ansi_code(line, text_end).is_none() {
+        while text_end < line.len() && ansi_code_at(line, text_end).is_none() {
             text_end += next_char_len(line, text_end);
         }
 
@@ -286,7 +289,7 @@ pub fn normalize_terminal_output(value: impl Into<JsString>) -> JsString {
     let mut normalized = Vec::with_capacity(value.units().len());
     let mut index = 0;
     while index < value.len() {
-        if let Some(ansi) = extract_ansi_code(&value, index) {
+        if let Some(ansi) = ansi_code_at(&value, index) {
             normalized.extend_from_slice(ansi.code.units());
             index += ansi.length;
             continue;
@@ -550,7 +553,7 @@ impl AnsiCodeTracker {
 fn update_tracker_from_text(text: &JsString, tracker: &mut AnsiCodeTracker) {
     let mut index = 0;
     while index < text.len() {
-        if let Some(ansi) = extract_ansi_code(text, index) {
+        if let Some(ansi) = ansi_code_at(text, index) {
             tracker.process(&ansi.code);
             index += ansi.length;
         } else {
@@ -563,7 +566,7 @@ fn extract_ansi_codes(token: &JsString) -> JsString {
     let mut codes = JsString::default();
     let mut index = 0;
     while index < token.len() {
-        if let Some(ansi) = extract_ansi_code(token, index) {
+        if let Some(ansi) = ansi_code_at(token, index) {
             codes.push_str(&ansi.code);
             index += ansi.length;
         } else {
@@ -576,7 +579,7 @@ fn extract_ansi_codes(token: &JsString) -> JsString {
 fn is_whitespace_token(token: &JsString) -> bool {
     let mut index = 0;
     while index < token.len() {
-        if let Some(ansi) = extract_ansi_code(token, index) {
+        if let Some(ansi) = ansi_code_at(token, index) {
             index += ansi.length;
         } else {
             let character = token.slice(index, index + 1);
@@ -603,14 +606,14 @@ fn split_into_tokens_with_ansi(text: &JsString) -> Vec<JsString> {
     let mut index = 0;
 
     while index < text.len() {
-        if let Some(ansi) = extract_ansi_code(text, index) {
+        if let Some(ansi) = ansi_code_at(text, index) {
             pending_ansi.push_str(&ansi.code);
             index += ansi.length;
             continue;
         }
 
         let mut end = index;
-        while end < text.len() && extract_ansi_code(text, end).is_none() {
+        while end < text.len() && ansi_code_at(text, end).is_none() {
             end += next_char_len(text, end);
         }
 
@@ -810,12 +813,12 @@ fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker, 
     let mut segments: Vec<WordSegment> = Vec::new();
     let mut index = 0;
     while index < word.len() {
-        if let Some(ansi) = extract_ansi_code(word, index) {
+        if let Some(ansi) = ansi_code_at(word, index) {
             segments.push(WordSegment::Ansi(ansi.code));
             index += ansi.length;
         } else {
             let mut end = index;
-            while end < word.len() && extract_ansi_code(word, end).is_none() {
+            while end < word.len() && ansi_code_at(word, end).is_none() {
                 end += next_char_len(word, end);
             }
             for segment in graphemes(&word.slice(index, end)) {
@@ -907,7 +910,7 @@ fn truncate_fragment_to_width(text: &JsString, max_width: usize) -> (JsString, u
     let mut pending_ansi = JsString::default();
 
     while index < text.len() {
-        if let Some(ansi) = extract_ansi_code(text, index) {
+        if let Some(ansi) = ansi_code_at(text, index) {
             pending_ansi.push_str(&ansi.code);
             index += ansi.length;
             continue;
@@ -927,7 +930,7 @@ fn truncate_fragment_to_width(text: &JsString, max_width: usize) -> (JsString, u
 
         let mut end = index;
         while end < text.len() && text.units()[end] != 9 {
-            if extract_ansi_code(text, end).is_some() {
+            if ansi_code_at(text, end).is_some() {
                 break;
             }
             end += next_char_len(text, end);
@@ -963,7 +966,7 @@ fn finalize_truncated_result(
         .units()
         .windows(hyperlink_start.len())
         .rposition(|units| units == hyperlink_start.as_slice())
-        .and_then(|start| extract_ansi_code(prefix, start))
+        .and_then(|start| ansi_code_at(prefix, start))
         .and_then(|ansi| parse_osc8_hyperlink(&ansi.code).flatten());
     let mut result = prefix.clone();
     if let Some(hyperlink) = active_hyperlink {
@@ -1132,7 +1135,7 @@ impl TruncationState {
     fn accept_ansi_text(&mut self, text: &JsString) -> bool {
         let mut index = 0;
         while index < text.len() {
-            if let Some(ansi) = extract_ansi_code(text, index) {
+            if let Some(ansi) = ansi_code_at(text, index) {
                 self.pending_ansi.push_str(&ansi.code);
                 index += ansi.length;
                 continue;
@@ -1145,7 +1148,7 @@ impl TruncationState {
                 continue;
             }
             let mut end = index;
-            while end < text.len() && text.units()[end] != 9 && extract_ansi_code(text, end).is_none() {
+            while end < text.len() && text.units()[end] != 9 && ansi_code_at(text, end).is_none() {
                 end += next_char_len(text, end);
             }
             for segment in graphemes(&text.slice(index, end)) {
@@ -1186,7 +1189,7 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
     let mut pending_ansi = JsString::default();
 
     while index < line.len() {
-        if let Some(ansi) = extract_ansi_code(line, index) {
+        if let Some(ansi) = ansi_code_at(line, index) {
             if current_col >= start_col && current_col < end_col {
                 result.push_str(&pending_ansi);
                 clear(&mut pending_ansi);
@@ -1199,7 +1202,7 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
         }
 
         let mut text_end = index;
-        while text_end < line.len() && extract_ansi_code(line, text_end).is_none() {
+        while text_end < line.len() && ansi_code_at(line, text_end).is_none() {
             text_end += next_char_len(line, text_end);
         }
 
@@ -1256,7 +1259,7 @@ pub fn extract_segments(
     tracker.clear();
 
     while index < line.len() {
-        if let Some(ansi) = extract_ansi_code(line, index) {
+        if let Some(ansi) = ansi_code_at(line, index) {
             tracker.process(&ansi.code);
             if current_col < before_end {
                 pending_ansi_before.push_str(&ansi.code);
@@ -1271,7 +1274,7 @@ pub fn extract_segments(
         }
 
         let mut text_end = index;
-        while text_end < line.len() && extract_ansi_code(line, text_end).is_none() {
+        while text_end < line.len() && ansi_code_at(line, text_end).is_none() {
             text_end += next_char_len(line, text_end);
         }
 

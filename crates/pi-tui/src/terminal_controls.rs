@@ -2,7 +2,7 @@
 
 use pi_js_compat::js_json::JsString;
 
-use crate::utils::{AnsiCode, extract_ansi_code};
+use crate::utils::{AnsiCode, ansi_code_at};
 
 pub(crate) fn strip_terminal_controls(text: &JsString) -> JsString {
     if !text.units().iter().copied().any(is_terminal_control) {
@@ -33,7 +33,7 @@ fn extract_terminal_sequence(text: &JsString, index: usize) -> Option<AnsiCode> 
     if let Some(csi) = extract_csi(text, index) {
         return Some(csi);
     }
-    extract_ansi_code(text, index)
+    ansi_code_at(text, index)
 }
 
 fn extract_csi(text: &JsString, index: usize) -> Option<AnsiCode> {
