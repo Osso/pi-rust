@@ -777,12 +777,10 @@ impl Editor {
         let matches = self.get_history_search_matches();
         let match_position = matches
             .iter()
-            .position(|index| *index as i64 == self.history_search_index)
-            .map(|index| index as i64)
-            .unwrap_or(-1);
+            .position(|index| *index as i64 == self.history_search_index);
         let counter = JsString::from(format!(
             "{}/{}",
-            if match_position < 0 { 0 } else { match_position + 1 },
+            match_position.map_or(0, |index| index + 1),
             matches.len()
         ));
         if matches.is_empty() {
@@ -790,38 +788,29 @@ impl Editor {
             let line = truncate_to_width_with("> ", available, "...", true) + " " + &counter;
             return vec![truncate_to_width(&line, width)];
         }
-        let start = 0.max(match_position.min(matches.len() as i64 - HISTORY_SEARCH_MAX_RENDERED_ROWS as i64)) as usize;
-        let end = (start + HISTORY_SEARCH_MAX_RENDERED_ROWS).min(matches.len());
-        let mut lines = Vec::new();
-        for visible_index in start..end {
-            let index = visible_index;
-            let history_index = matches[index];
-            let marker = if history_index as i64 == self.history_search_index {
-                ">"
-            } else {
-                " "
-            };
-            let suffix = if index as i64 == match_position {
-                counter.clone()
-            } else {
-                JsString::default()
-            };
-            let available = width.saturating_sub(suffix.len() + usize::from(!suffix.is_empty()));
-            let first_line = history_search_preview_line(
-                &self.history.get(history_index).cloned().unwrap_or_default(),
-                &self.history_search_query,
-            );
-            let preview =
-                JsString::from(marker) + " " + highlight_history_search_match(&first_line, &self.history_search_query);
-            let preview_cell = truncate_to_width_with(&preview, available, "...", true);
-            let line = if suffix.is_empty() {
-                truncate_to_width_with(&preview, width, "...", true)
-            } else {
-                preview_cell + " " + &suffix
-            };
-            lines.push(truncate_to_width(&line, width));
-        }
-        lines
+        let last_start = matches.len().saturating_sub(HISTORY_SEARCH_MAX_RENDERED_ROWS);
+        let start = match_position.unwrap_or(0).min(last_start);
+        matches
+            .into_iter()
+            .enumerate()
+            .skip(start)
+            .take(HISTORY_SEARCH_MAX_RENDERED_ROWS)
+            .map(|(index, history_index)| {
+                let selected = Some(index) == match_position;
+                let marker = if selected { "> " } else { "  " };
+                let first_line = history_search_preview_line(&self.history[history_index], &self.history_search_query);
+                let preview =
+                    JsString::from(marker) + highlight_history_search_match(&first_line, &self.history_search_query);
+                let available = if selected {
+                    width.saturating_sub(counter.len() + 1)
+                } else {
+                    width
+                };
+                let cell = truncate_to_width_with(&preview, available, "...", true);
+                let line = if selected { cell + " " + &counter } else { cell };
+                truncate_to_width(&line, width)
+            })
+            .collect()
     }
 
     fn set_text_internal(&mut self, text: &JsString, placement: CursorPlacement) {
