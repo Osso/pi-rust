@@ -4370,6 +4370,9 @@ fn backfill_session_index(
     }
     let indexed_paths = indexed_session_paths(control_db_path)?;
     let sessions = scan(&indexed_paths)?;
+    if sessions.is_empty() {
+        return mark_session_root_indexed(control_db_path, root).map_err(control_db_error);
+    }
     // Another runtime may have written metadata while transcripts were being read.
     let indexed_paths = indexed_session_paths(control_db_path)?;
     let normalized_sessions = sessions
