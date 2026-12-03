@@ -26,7 +26,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - [ ] Verify equivalent directory-junction behavior on Windows.
 - [x] Audit all 25 `258073c32` manager source commits and 11 changed manager test files. Behavioral deltas have focused or reciprocal frozen proof; type-only edits preserve runtime behavior.
 - [x] With a control DB, backfill each unindexed non-archived root once before listing. Write only normalized transcript paths absent from metadata, preserve indexed and metadata-only rows, exclude subagents, then mark the root. Return an empty list for no matches; do not rescan a root after it is indexed.
-- [ ] During first-listing backfill, check normalized transcript paths against existing metadata before reading transcript bodies. Read previously unindexed transcripts to discover missing sessions. Preserve listing results and existing progress counts and notifications.
+- [x] During first-listing backfill, check normalized transcript paths against existing metadata before reading transcript bodies. Read previously unindexed transcripts to discover missing sessions. Preserve listing results and existing progress counts and notifications.
 
 ## How it works
 
