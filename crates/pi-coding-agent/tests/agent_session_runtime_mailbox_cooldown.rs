@@ -1,10 +1,16 @@
 //! Aggregate provider cooldowns must not consume autonomous coordination work.
 use super::*;
 use pi_ai::types::{AssistantMessage, StopReason};
-use pi_coding_agent::core::session_control_db::{
-    PostSharedChannelMessageInput, initialize_shared_channel_cursor_at_tail, post_shared_channel_message,
-    read_shared_channel_cursor,
+use pi_coding_agent::core::event_bus::EventBusController;
+use pi_coding_agent::core::extensions::types::{
+    ExtensionContext, HandlerError, LoadExtensionsResult, RuntimeMailboxEvent, RuntimeMailboxEventResult,
 };
+use pi_coding_agent::core::extensions::{ExtensionFactory, create_extension_runtime, load_extension_from_factory};
+use pi_coding_agent::core::session_control_db::{
+    EnqueueStoredRuntimeMailboxMessageInput, PostSharedChannelMessageInput, enqueue_stored_runtime_mailbox_message,
+    initialize_shared_channel_cursor_at_tail, post_shared_channel_message, read_shared_channel_cursor,
+};
+use std::sync::Mutex;
 
 const COOLING_MODEL: &str = "claude-opus-5-5";
 const RECOVERY_MODEL: &str = "claude-sonnet-fixture";
@@ -58,7 +64,11 @@ async fn cooling_session() -> TestEnv {
 }
 
 async fn cooling_session_with_elapsed_ms(elapsed_ms: i64) -> TestEnv {
-    let env = test_env_with_provider(false, Vec::new(), None, cooldown_provider).await;
+    cooling_session_with_extensions(elapsed_ms, None).await
+}
+
+async fn cooling_session_with_extensions(elapsed_ms: i64, extensions: Option<LoadExtensionsResult>) -> TestEnv {
+    let env = test_env_with_provider(false, Vec::new(), extensions, cooldown_provider).await;
     env.session
         .bind_extensions(ExtensionBindings {
             control_db_path: Some(env.control_db.clone().into()),
@@ -168,6 +178,140 @@ async fn aggregate_cooldown_allows_explicit_user_prompt_on_same_model() {
         vec!["Initial request".into(), JsString::from(prompt)]
     );
     assert_successful_response(&env, response);
+    env.session.dispose();
+}
+
+const CONTROL_REQUEST_ID: &str = "pyrun-request:pyrun_1:request_1";
+
+async fn cooling_session_with_control_interceptor(handle_request: bool) -> (TestEnv, Arc<Mutex<Vec<JsString>>>) {
+    let dispatched = Arc::new(Mutex::new(Vec::new()));
+    let recorded = dispatched.clone();
+    let runtime = create_extension_runtime();
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let recorded = recorded.clone();
+        api.on_runtime_mailbox(move |event: RuntimeMailboxEvent, _context: ExtensionContext| {
+            let recorded = recorded.clone();
+            Box::pin(async move {
+                let request = event.message;
+                let is_control = request.kind == RuntimeMailboxMessageKind::System
+                    && request.store_ref.message_id == CONTROL_REQUEST_ID;
+                if is_control {
+                    recorded.lock().unwrap().push(request.store_ref.message_id);
+                }
+                Ok(Some(RuntimeMailboxEventResult {
+                    handled: is_control && handle_request,
+                }))
+            })
+                as pi_ai::request::BoxFuture<'static, Result<Option<RuntimeMailboxEventResult>, HandlerError>>
+        })
+        .expect("register control interceptor");
+        Box::pin(async { Ok(()) })
+    });
+    let extension = load_extension_from_factory(
+        factory,
+        &"/fixture".into(),
+        Arc::new(EventBusController::new()),
+        runtime.clone(),
+        &"/fixture/control.rs".into(),
+    )
+    .await
+    .expect("load control extension");
+    let env = cooling_session_with_extensions(
+        0,
+        Some(LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime,
+        }),
+    )
+    .await;
+    (env, dispatched)
+}
+
+fn enqueue_control_request(env: &TestEnv) -> i64 {
+    enqueue_stored_runtime_mailbox_message(
+        &env.control_db,
+        &EnqueueStoredRuntimeMailboxMessageInput {
+            recipient_host: None,
+            recipient: RuntimeMailboxAddress {
+                agent_id: None,
+                session_id: session_id(env),
+            },
+            sender: RuntimeMailboxAddress {
+                agent_id: Some("pyrun_1".into()),
+                session_id: session_id(env),
+            },
+            kind: RuntimeMailboxMessageKind::System,
+            store_ref: mailbox_store_ref(env, CONTROL_REQUEST_ID),
+            message: json!({
+                "id": CONTROL_REQUEST_ID,
+                "kind": "system",
+                "status": "pending",
+                "fromAgentId": "pyrun_1",
+                "toAgentId": "main",
+                "body": "Pyrun bridge request",
+            }),
+            updated_at: None,
+        },
+    )
+    .expect("enqueue system control request")
+}
+
+fn assert_pending_without_receipt(env: &TestEnv, id: i64) {
+    let row = read_runtime_mailbox_message(&env.control_db, id)
+        .unwrap()
+        .expect("unaccepted mailbox row remains");
+    assert_eq!(row.status, RuntimeMailboxMessageStatus::Pending);
+    let entries = lock_session_manager(&env.session_manager).get_entries();
+    assert!(!is_mailbox_store_ref_accepted(&entries, &row.store_ref).unwrap());
+}
+
+fn assert_no_additional_model_turn(env: &TestEnv) {
+    assert_eq!(provider_calls(env), 1, "control drain must not call the cooling model");
+    assert_eq!(transcript_errors(env).len(), 1);
+    assert_eq!(user_texts(&env.session), vec![JsString::from("Initial request")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn aggregate_cooldown_dispatches_handled_control_request_once_without_model_turn() {
+    let (env, dispatched) = cooling_session_with_control_interceptor(true).await;
+    let regular_id = enqueue_stored_message(&env, "Regular agent update", "regular", None);
+    let control_id = enqueue_control_request(&env);
+
+    drain(&env).await;
+    drain(&env).await;
+
+    assert_no_additional_model_turn(&env);
+    assert_pending_without_receipt(&env, regular_id);
+    assert_eq!(
+        *dispatched.lock().unwrap(),
+        vec![JsString::from(CONTROL_REQUEST_ID)],
+        "control request must reach the extension exactly once during cooldown"
+    );
+    assert_receipts_accepted(&env, &[mailbox_store_ref(&env, CONTROL_REQUEST_ID)]);
+    assert!(
+        read_runtime_mailbox_message(&env.control_db, control_id)
+            .unwrap()
+            .is_none()
+    );
+    env.session.dispose();
+}
+
+#[tokio::test(start_paused = true)]
+async fn aggregate_cooldown_leaves_unhandled_control_request_pending_without_model_turn() {
+    let (env, dispatched) = cooling_session_with_control_interceptor(false).await;
+    let regular_id = enqueue_stored_message(&env, "Regular agent update", "regular", None);
+    let control_id = enqueue_control_request(&env);
+
+    drain(&env).await;
+
+    assert_no_additional_model_turn(&env);
+    assert_pending_without_receipt(&env, regular_id);
+    assert_pending_without_receipt(&env, control_id);
+    assert!(
+        dispatched.lock().unwrap().contains(&JsString::from(CONTROL_REQUEST_ID)),
+        "extension must have declined the control request"
+    );
     env.session.dispose();
 }
 
