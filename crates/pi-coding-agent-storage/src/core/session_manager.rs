@@ -28,9 +28,9 @@ use crate::core::resident_session::is_resident_session;
 use crate::core::session_control_db::{
     ResumeSessionMetadataOptions, SessionMetadata, SessionNameWriteResult, WritableSessionMetadata,
     clear_session_sandbox_profile, get_control_db_path, is_session_root_indexed, list_resume_session_metadata,
-    list_session_metadata, list_session_metadata_paths, mark_session_root_indexed, normalize_session_name,
-    read_session_goal, read_session_metadata, read_session_name_state, read_session_sandbox_profile,
-    write_session_goal, write_session_metadata, write_session_model, write_session_name, write_session_sandbox_profile,
+    list_session_metadata_paths, mark_session_root_indexed, normalize_session_name, read_session_goal,
+    read_session_metadata, read_session_name_state, read_session_sandbox_profile, write_session_goal,
+    write_session_metadata, write_session_model, write_session_name, write_session_sandbox_profile,
     write_session_thinking_level,
 };
 use crate::core::session_tool_output::serialize_session_entry_for_persistence;
@@ -4241,7 +4241,7 @@ impl SessionManager {
         if filter_cwd {
             sessions.retain(|session| session_cwd_matches(Some(&session.cwd), &resolved_cwd));
         }
-        let mut sessions = exclude_known_subagent_sessions(control_db_path, sessions)?;
+        sessions.retain(|session| !is_resident_session(session));
         sort_session_infos(&mut sessions);
         Ok(sessions)
     }
@@ -4285,8 +4285,8 @@ impl SessionManager {
                     },
                 );
             }
-            let sessions = list_sessions_from_dir(&dir, progress, 0, None, None)?;
-            let mut sessions = exclude_known_subagent_sessions(control_db_path, sessions)?;
+            let mut sessions = list_sessions_from_dir(&dir, progress, 0, None, None)?;
+            sessions.retain(|session| !is_resident_session(session));
             sort_session_infos(&mut sessions);
             return Ok(sessions);
         }
@@ -4304,8 +4304,9 @@ impl SessionManager {
                 },
             );
         }
-        let sessions = list_default_session_root(progress, None)?;
-        exclude_known_subagent_sessions(control_db_path, sessions)
+        let mut sessions = list_default_session_root(progress, None)?;
+        sessions.retain(|session| !is_resident_session(session));
+        Ok(sessions)
     }
 }
 
@@ -4396,35 +4397,6 @@ fn indexed_session_paths(control_db_path: &JsString) -> Result<BTreeSet<JsString
         .into_iter()
         .map(normalize)
         .collect()
-}
-
-fn exclude_known_subagent_sessions(
-    control_db_path: Option<&JsString>,
-    sessions: Vec<SessionInfo>,
-) -> Result<Vec<SessionInfo>, SessionManagerError> {
-    let sessions: Vec<_> = sessions
-        .into_iter()
-        .filter(|session| !is_resident_session(session))
-        .collect();
-    let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) else {
-        return Ok(sessions);
-    };
-    let mut subagent_paths: Vec<JsString> = Vec::new();
-    for metadata in list_session_metadata(control_db_path).map_err(control_db_error)? {
-        if metadata.is_subagent == Some(true) {
-            subagent_paths.push(normalize(metadata.session_path)?);
-        }
-    }
-    if subagent_paths.is_empty() {
-        return Ok(sessions);
-    }
-    let mut filtered = Vec::new();
-    for session in sessions {
-        if !subagent_paths.contains(&normalize(&session.path)?) {
-            filtered.push(session);
-        }
-    }
-    Ok(filtered)
 }
 
 fn cache_session_metadata(
