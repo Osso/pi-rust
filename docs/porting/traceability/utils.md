@@ -38,6 +38,8 @@ Source: `packages/tui/src/utils.ts`. Rust: `crates/pi-tui/src/utils.rs` plus gen
 
 A local debug-build probe timed `strip_terminal_sequences` with 32,768 ASCII `x` characters between `ESC[31m` and `ESC[0m`. All 11 outputs per build matched the plain text; median of nine calls after two warmups: 25.156 ms at `e9523f275`, 1.760 ms after borrowing the input for each ANSI check, and 0.051 ms at `9bbcd4a99` after copying visible runs. This measures stripping one styled line, not rendering a frame.
 
+A separate debug-build probe measured `visible_width` on 4,096 repetitions of `a界e\u0301👩‍💻` (combining acute after `e`). Each of 11 calls returned 24,576 columns. Excluding two warmups, the median changed from 6.997 ms at `ce65d7e9a` to 5.940 ms at `993d5282a`. This times width calculation only.
+
 No new dependency was added. Rust uses `JsString` for exact UTF-16 strings; invalid JavaScript runtime input types remain outside typed API scope.
 
 ## Re-pin e731bb033 delta (2026-11-26)
