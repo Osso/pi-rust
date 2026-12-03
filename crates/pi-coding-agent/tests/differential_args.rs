@@ -129,6 +129,7 @@ fn every_builtin_flag_matches_frozen_with_ordinary_next_tokens() {
         "--append-system-prompt",
         "--name",
         "-n",
+        "--subagent-of",
         "--no-session",
         "--no-supervisor",
         "--session",
@@ -642,6 +643,7 @@ fn args_json(args: &Args) -> Value {
             .as_ref()
             .map(|session| session.to_utf8().expect("argv fixtures are well-formed")),
     );
+    insert_string(&mut output, "subagentOf", &args.subagent_of);
     insert_string(&mut output, "sessionId", &args.session_id);
     insert_string(&mut output, "fork", &args.fork);
     insert_string(&mut output, "sessionDir", &args.session_dir);

@@ -207,8 +207,9 @@ pub fn parse_args(args: &[String]) -> Args {
             break;
         }
 
-        if parse_session_flags(arg, next, &mut index, &mut result)
-            || parse_model_and_tool_flags(args, arg, next, &mut index, &mut result)
+        if parse_required_value(arg, next, &mut index, &mut result)
+            || parse_session_flags(arg, next, &mut index, &mut result)
+            || parse_tool_and_approval_flags(args, arg, next, &mut index, &mut result)
             || parse_output_and_resource_flags(arg, next, &mut index, &mut result)
         {
             continue;
@@ -253,6 +254,50 @@ pub fn parse_args(args: &[String]) -> Args {
     result
 }
 
+fn parse_required_value(arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {
+    let store: fn(&mut Args, &str) = match arg {
+        "--provider" => |args, value| args.provider = Some(value.to_owned()),
+        "--model" => |args, value| args.model = Some(value.to_owned()),
+        "--api-key" => |args, value| args.api_key = Some(value.to_owned()),
+        "--system-prompt" => |args, value| args.system_prompt = Some(value.to_owned()),
+        "--append-system-prompt" => {
+            |args, value| args.append_system_prompt.get_or_insert_default().push(value.to_owned())
+        }
+        "--subagent-of" => |args, value| args.subagent_of = Some(value.to_owned()),
+        "--session" => |args, value| args.session = Some(JsString::from(value)),
+        "--session-id" => |args, value| args.session_id = Some(value.to_owned()),
+        "--fork" => |args, value| args.fork = Some(value.to_owned()),
+        "--session-dir" => |args, value| args.session_dir = Some(value.to_owned()),
+        "--models" => |args, value| args.models = Some(split_non_empty_list(value)),
+        "--tools" | "-t" => |args, value| args.tools = Some(split_non_empty_list(value)),
+        "--exclude-tools" | "-xt" => |args, value| args.exclude_tools = Some(split_non_empty_list(value)),
+        "--thinking" => store_thinking_level,
+        "--export" => |args, value| args.export = Some(value.to_owned()),
+        _ => return false,
+    };
+    if let Some(value) = next {
+        store(result, value);
+        *index += 1;
+    } else {
+        result.diagnostics.push(error(format!("{arg} requires a value")));
+    }
+    true
+}
+
+fn store_thinking_level(result: &mut Args, level: &str) {
+    match parse_thinking_level(level) {
+        Some(thinking) => result.thinking = Some(thinking),
+        None => result.diagnostics.push(warning(format!(
+            "Invalid thinking level \"{level}\". Valid values: {}",
+            VALID_THINKING_LEVELS
+                .iter()
+                .map(|valid_level| valid_level.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
 fn parse_session_flags(arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {
     match arg {
         "--help" | "-h" => result.help = Some(true),
@@ -273,29 +318,6 @@ fn parse_session_flags(arg: &str, next: Option<&str>, index: &mut usize, result:
         }
         "--continue" | "-c" => result.continue_session = Some(true),
         "--resume" | "-r" => result.resume = Some(true),
-        "--provider" if next.is_some() => {
-            result.provider = next.map(str::to_owned);
-            *index += 1;
-        }
-        "--model" if next.is_some() => {
-            result.model = next.map(str::to_owned);
-            *index += 1;
-        }
-        "--api-key" if next.is_some() => {
-            result.api_key = next.map(str::to_owned);
-            *index += 1;
-        }
-        "--system-prompt" if next.is_some() => {
-            result.system_prompt = next.map(str::to_owned);
-            *index += 1;
-        }
-        "--append-system-prompt" if next.is_some() => {
-            result
-                .append_system_prompt
-                .get_or_insert_with(Vec::new)
-                .push(next.expect("guarded").to_owned());
-            *index += 1;
-        }
         "--name" | "-n" => match next {
             Some(value) => {
                 result.name = Some(value.to_owned());
@@ -303,28 +325,8 @@ fn parse_session_flags(arg: &str, next: Option<&str>, index: &mut usize, result:
             }
             None => result.diagnostics.push(error("--name requires a value")),
         },
-        "--subagent-of" if next.is_some() => {
-            result.subagent_of = next.map(str::to_owned);
-            *index += 1;
-        }
         "--no-session" => result.no_session = Some(true),
         "--no-supervisor" => result.no_supervisor = Some(true),
-        "--session" if next.is_some() => {
-            result.session = next.map(JsString::from);
-            *index += 1;
-        }
-        "--session-id" if next.is_some() => {
-            result.session_id = next.map(str::to_owned);
-            *index += 1;
-        }
-        "--fork" if next.is_some() => {
-            result.fork = next.map(str::to_owned);
-            *index += 1;
-        }
-        "--session-dir" if next.is_some() => {
-            result.session_dir = next.map(str::to_owned);
-            *index += 1;
-        }
         "--worktree" | "-w" => match next {
             Some(value) => {
                 result.worktree = Some(value.to_owned());
@@ -337,7 +339,7 @@ fn parse_session_flags(arg: &str, next: Option<&str>, index: &mut usize, result:
     true
 }
 
-fn parse_model_and_tool_flags(
+fn parse_tool_and_approval_flags(
     args: &[String],
     arg: &str,
     next: Option<&str>,
@@ -345,20 +347,8 @@ fn parse_model_and_tool_flags(
     result: &mut Args,
 ) -> bool {
     match arg {
-        "--models" if next.is_some() => {
-            result.models = Some(split_non_empty_list(next.expect("guarded")));
-            *index += 1;
-        }
         "--no-tools" | "-nt" => result.no_tools = Some(true),
         "--no-builtin-tools" | "-nbt" => result.no_builtin_tools = Some(true),
-        "--tools" | "-t" if next.is_some() => {
-            result.tools = Some(split_non_empty_list(next.expect("guarded")));
-            *index += 1;
-        }
-        "--exclude-tools" | "-xt" if next.is_some() => {
-            result.exclude_tools = Some(split_non_empty_list(next.expect("guarded")));
-            *index += 1;
-        }
         "--permission-prompt-tool" => match next {
             Some(value) => {
                 result.permission_prompt_tool = Some(value.to_owned());
@@ -375,21 +365,6 @@ fn parse_model_and_tool_flags(
             parse_approval_policy(args, index, result);
         }
         "--dangerously-bypass-approvals" => result.approval_preset = Some(ApprovalPresetName::AutoApprove),
-        "--thinking" if next.is_some() => {
-            let level = next.expect("guarded");
-            match parse_thinking_level(level) {
-                Some(thinking) => result.thinking = Some(thinking),
-                None => result.diagnostics.push(warning(format!(
-                    "Invalid thinking level \"{level}\". Valid values: {}",
-                    VALID_THINKING_LEVELS
-                        .iter()
-                        .map(|valid_level| valid_level.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ))),
-            }
-            *index += 1;
-        }
         _ => return false,
     }
     true
@@ -434,10 +409,6 @@ fn parse_output_and_resource_flags(arg: &str, next: Option<&str>, index: &mut us
                     .diagnostics
                     .push(error("--export-columns requires a positive integer"));
             }
-        }
-        "--export" if next.is_some() => {
-            result.export = next.map(str::to_owned);
-            *index += 1;
         }
         "--no-extensions" | "-ne" => result.no_extensions = Some(true),
         "--no-skills" | "-ns" => result.no_skills = Some(true),
