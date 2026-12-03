@@ -21,7 +21,9 @@ use serde_json::Value as SchemaValue;
 use tokio::io::AsyncReadExt;
 
 use super::path_utils::{path_exists, resolve_to_cwd};
-use super::render_utils::{invalid_arg_text, render_listing_preview, set_text_component, shorten_path, str_value};
+use super::render_utils::{
+    invalid_arg_text, render_listing_preview, render_search_location, set_text_component, str_value,
+};
 use super::tool_definition_wrapper::create_tool_definition_from_agent_tool;
 use super::tool_definition_wrapper::wrap_agent_tool;
 use super::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, TruncationResult, format_size, truncate_head};
@@ -563,29 +565,16 @@ async fn wait_for_fd_exit(
 
 fn format_find_call(args: &JsValue, theme: &Theme) -> Result<JsString, NativeNodeError> {
     let pattern = str_value(args.get("pattern"));
-    let raw_path = str_value(args.get("path"));
-    let path = raw_path
-        .map(|path| {
-            if path.is_empty() {
-                shorten_path(&JsString::from("."))
-            } else {
-                shorten_path(&path)
-            }
-        })
-        .transpose()?;
+    let path = render_search_location(args.get("path"), theme)?;
     let limit = args.get("limit").and_then(Value::as_f64);
-    let invalid_arg = invalid_arg_text(theme);
     let mut text = js_format!(
         "{} {}{}",
         theme.fg(ThemeColor::ToolTitle, theme.bold("find")),
         match pattern {
-            None => invalid_arg.clone(),
+            None => invalid_arg_text(theme),
             Some(pattern) => theme.fg(ThemeColor::Accent, &pattern),
         },
-        theme.fg(
-            ThemeColor::ToolOutput,
-            js_format!(" in {}", path.unwrap_or(invalid_arg))
-        )
+        path
     );
     if let Some(limit) = limit {
         text.push_str(theme.fg(

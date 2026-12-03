@@ -86,6 +86,16 @@ pub fn str_value(value: Option<&JsValue>) -> Option<JsString> {
     }
 }
 
+/// Format the search directory for find and grep, including the invalid-argument marker.
+pub(super) fn render_search_location(path: Option<&JsValue>, theme: &Theme) -> Result<JsString, NativeNodeError> {
+    let path = match str_value(path) {
+        None => invalid_arg_text(theme),
+        Some(path) if path.is_empty() => shorten_path(&".".into())?,
+        Some(path) => shorten_path(&path)?,
+    };
+    Ok(theme.fg(ThemeColor::ToolOutput, js_format!(" in {}", path)))
+}
+
 /// Frozen `str(args?.file_path ?? args?.path)` for tool renderers.
 pub(super) fn render_args_path(args: &JsValue) -> Option<JsString> {
     let path = args.get("file_path").filter(|value| !value.is_null());
