@@ -92,11 +92,14 @@ fn sorted_targets(plan: &ReplaceResult) -> Vec<String> {
 }
 
 fn execute_replacement(request: ReplaceRequest) -> Result<ReplaceResult, HandlerError> {
-    // Match the old CLI's complete anyhow error chain.
-    replace(request).map_err(|error| HandlerError::new(format!("{error:#}")))
+    // Match the old CLI's complete, trimmed anyhow error chain.
+    replace(request).map_err(|error| HandlerError::new(format!("{error:#}").trim()))
 }
 
 async fn run_plan(request: ReplaceRequest, signal: AbortSignal) -> Result<ReplaceResult, HandlerError> {
+    if signal.aborted() {
+        return Err(HandlerError::new("Regex replacement cancelled during planning"));
+    }
     let mut worker = tokio::task::spawn_blocking(move || execute_replacement(request));
     tokio::select! {
         biased;
@@ -124,7 +127,7 @@ fn apply_with_file_queues(
 
 async fn run_apply(request: ReplaceRequest) -> Result<ReplaceResult, HandlerError> {
     let scope = ApplyScope::default();
-    let cancelled = scope.0.clone();
+    let cancelled = scope.cancelled.clone();
     tokio::task::spawn_blocking(move || {
         let cancelled = cancelled.lock().unwrap_or_else(PoisonError::into_inner);
         if *cancelled {
@@ -139,10 +142,12 @@ async fn run_apply(request: ReplaceRequest) -> Result<ReplaceResult, HandlerErro
 /// Dropping the caller prevents a queued worker from writing or waits for an active worker to
 /// finish. The write scope must end before the enclosing file queues are released.
 #[derive(Default)]
-struct ApplyScope(Arc<Mutex<bool>>);
+struct ApplyScope {
+    cancelled: Arc<Mutex<bool>>,
+}
 
 impl Drop for ApplyScope {
     fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        *self.cancelled.lock().unwrap_or_else(PoisonError::into_inner) = true;
     }
 }
