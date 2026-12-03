@@ -264,6 +264,9 @@ fn truncate_cases() -> Vec<TruncateCase> {
         ("   ", 2, "...", false),
         ("\x1b[41m背景\x1b[0m", 3, "…", true),
         ("👨‍👩‍👧‍👦family", 6, "…", false),
+        ("a\x1b[31m\t\u{301}界b", 4, "…", true),
+        ("a界\x1b[32m\u{200b}bc", 3, "…", true),
+        ("abcdef", 3, "\x1b[4m界\x1b[0m界", true),
     ]
     .into_iter()
     .map(|(text, max_width, ellipsis, pad)| TruncateCase {

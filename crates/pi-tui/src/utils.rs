@@ -4,7 +4,7 @@
 //! Unicode 17.0 tables of `unicode-segmentation`; character-property and emoji
 //! tables are generated in `unicode_tables.rs` from the same Unicode version.
 
-use crate::text_units::{clear, grapheme_ranges, graphemes, scalar_values};
+use crate::text_units::{grapheme_ranges, scalar_values};
 use pi_js_compat::js_json::JsString;
 
 use crate::unicode_tables::{east_asian_width, is_cjk_break, is_leading_non_printing, is_rgi_emoji, is_zero_width};
@@ -840,78 +840,47 @@ pub(crate) fn is_punctuation_char_value(character: char) -> bool {
     PUNCTUATION.contains(character)
 }
 
-fn truncate_fragment_to_width(text: &JsString, max_width: usize) -> (JsString, usize) {
-    if max_width == 0 || text.is_empty() {
-        return (JsString::default(), 0);
-    }
+/// The kept prefix ends after its last visible grapheme. Codes that follow it
+/// are not included unless another grapheme fits.
+#[derive(Default)]
+struct MeasuredPrefix {
+    end: usize,
+    width: usize,
+    measured_width: usize,
+}
 
-    if is_printable_ascii(text) {
-        let clipped = text.slice(0, max_width.min(text.len()));
-        return (clipped.clone(), clipped.len());
-    }
-
-    let has_ansi = text.contains("\x1b");
-    let has_tabs = text.contains("\t");
-    if !has_ansi && !has_tabs {
-        let mut result = JsString::default();
-        let mut width = 0;
-        for segment in graphemes(text) {
-            let segment_width = grapheme_width(segment.units());
-            if width + segment_width > max_width {
-                break;
-            }
-            result.push_str(&segment);
-            width += segment_width;
-        }
-        return (result, width);
-    }
-
-    let mut result = JsString::default();
-    let mut width = 0;
+fn measure_prefix(text: &JsString, target_width: usize, max_width: usize) -> MeasuredPrefix {
+    let mut prefix = MeasuredPrefix::default();
     let mut index = 0;
-    let mut pending_ansi = JsString::default();
-
     while index < text.len() {
-        if let Some(ansi) = ansi_code_at(text, index) {
-            pending_ansi.push_str(&ansi.code);
-            index += ansi.length;
+        if let Some(end) = ansi_end_at(text.units(), index) {
+            index = end;
             continue;
         }
-
-        if text.units()[index] == 9 {
-            if width + 3 > max_width {
-                break;
+        let end = text_run_end(text.units(), index);
+        let units = &text.units()[index..end];
+        for (start, stop) in grapheme_ranges(units) {
+            prefix.measured_width += grapheme_width(&units[start..stop]);
+            if prefix.measured_width > max_width {
+                return prefix;
             }
-            result.push_str(&pending_ansi);
-            clear(&mut pending_ansi);
-            result.push_str("\t");
-            width += 3;
-            index += 1;
-            continue;
-        }
-
-        let mut end = index;
-        while end < text.len() && text.units()[end] != 9 {
-            if ansi_code_at(text, end).is_some() {
-                break;
+            if prefix.measured_width <= target_width {
+                prefix.end = index + stop;
+                prefix.width = prefix.measured_width;
             }
-            end += next_char_len(text, end);
-        }
-
-        for segment in graphemes(&text.slice(index, end)) {
-            let segment_width = grapheme_width(segment.units());
-            if width + segment_width > max_width {
-                return (result, width);
-            }
-            result.push_str(&pending_ansi);
-            clear(&mut pending_ansi);
-            result.push_str(&segment);
-            width += segment_width;
         }
         index = end;
     }
+    prefix
+}
 
-    (result, width)
+fn truncate_fragment_to_width(text: &JsString, max_width: usize) -> (JsString, usize) {
+    if is_printable_ascii(text) {
+        let width = max_width.min(text.len());
+        return (text.slice(0, width), width);
+    }
+    let prefix = measure_prefix(text, max_width, max_width);
+    (text.slice(0, prefix.end), prefix.width)
 }
 
 fn finalize_truncated_result(
@@ -947,7 +916,6 @@ fn finalize_truncated_result(
 
 /// Truncate text to `max_width` with the default `"..."` ellipsis and no padding.
 pub fn truncate_to_width(text: impl Into<JsString>, max_width: usize) -> JsString {
-    let text = &text.into();
     truncate_to_width_with(text, max_width, "...", false)
 }
 
@@ -1029,99 +997,22 @@ fn truncate_complex_text(
     ellipsis_width: usize,
     pad: bool,
 ) -> JsString {
-    let mut state = TruncationState::new(max_width - ellipsis_width, max_width);
-    let exhausted_input = if !text.contains("\x1b") && !text.contains("\t") {
-        graphemes(text)
-            .into_iter()
-            .all(|segment| state.accept(&segment, grapheme_width(segment.units())))
-    } else {
-        state.accept_ansi_text(text)
-    };
-
-    if exhausted_input {
+    let prefix = measure_prefix(text, max_width - ellipsis_width, max_width);
+    if prefix.measured_width <= max_width {
         return if pad {
-            text.clone() + " ".repeat(max_width.saturating_sub(state.visible_width))
+            text.clone() + " ".repeat(max_width - prefix.measured_width)
         } else {
             text.clone()
         };
     }
     finalize_truncated_result(
-        &state.result,
-        state.kept_width,
+        &text.slice(0, prefix.end),
+        prefix.width,
         ellipsis,
         ellipsis_width,
         max_width,
         pad,
     )
-}
-
-/// Keeps the longest visible prefix that fits `target_width` while measuring up to `max_width`.
-struct TruncationState {
-    result: JsString,
-    pending_ansi: JsString,
-    visible_width: usize,
-    kept_width: usize,
-    keep_contiguous_prefix: bool,
-    target_width: usize,
-    max_width: usize,
-}
-
-impl TruncationState {
-    fn new(target_width: usize, max_width: usize) -> Self {
-        Self {
-            result: JsString::default(),
-            pending_ansi: JsString::default(),
-            visible_width: 0,
-            kept_width: 0,
-            keep_contiguous_prefix: true,
-            target_width,
-            max_width,
-        }
-    }
-
-    /// Adds one visible segment; returns false once the text overflows `max_width`.
-    fn accept(&mut self, segment: &JsString, width: usize) -> bool {
-        if self.keep_contiguous_prefix && self.kept_width + width <= self.target_width {
-            self.result.push_str(&self.pending_ansi);
-            self.result.push_str(segment);
-            self.kept_width += width;
-        } else {
-            self.keep_contiguous_prefix = false;
-        }
-        clear(&mut self.pending_ansi);
-        self.visible_width += width;
-        self.visible_width <= self.max_width
-    }
-
-    /// Walks ANSI codes, tabs (width 3) and grapheme runs; returns true when all input fit.
-    fn accept_ansi_text(&mut self, text: &JsString) -> bool {
-        let mut index = 0;
-        while index < text.len() {
-            if let Some(ansi) = ansi_code_at(text, index) {
-                self.pending_ansi.push_str(&ansi.code);
-                index += ansi.length;
-                continue;
-            }
-            if text.units()[index] == 9 {
-                if !self.accept(&JsString::from("\t"), 3) {
-                    return false;
-                }
-                index += 1;
-                continue;
-            }
-            let mut end = index;
-            while end < text.len() && text.units()[end] != 9 && ansi_code_at(text, end).is_none() {
-                end += next_char_len(text, end);
-            }
-            for segment in graphemes(&text.slice(index, end)) {
-                if !self.accept(&segment, grapheme_width(segment.units())) {
-                    return false;
-                }
-            }
-            index = end;
-        }
-        true
-    }
 }
 
 /// Extract a range of visible columns from a line. Handles ANSI codes and wide chars.
