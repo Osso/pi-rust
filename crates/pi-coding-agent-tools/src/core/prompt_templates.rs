@@ -33,34 +33,28 @@ pub fn parse_command_args(args_string: impl Into<JsString>) -> Vec<JsString> {
     let units = args_string.units();
     let mut args = Vec::new();
     let mut current = JsString::default();
-    let mut quote = None;
     let mut in_arg = false;
     let mut index = 0;
 
     while index < units.len() {
         let unit = units[index];
-        match quote {
-            Some(active) if unit == u16::from(b'\\') && units.get(index + 1) == Some(&active) => {
-                current.push_unit(active);
-                index += 2;
-                continue;
+        if !in_arg
+            && is_quote_unit(unit)
+            && let Some((value, closing)) = read_quoted_argument(units, index)
+        {
+            current = value;
+            index = closing + 1;
+            in_arg = true;
+            continue;
+        }
+        if is_js_whitespace_unit(unit) {
+            if in_arg {
+                args.push(std::mem::take(&mut current));
+                in_arg = false;
             }
-            Some(active) if unit == active => quote = None,
-            Some(_) => current.push_unit(unit),
-            None if !in_arg && is_quote_unit(unit) && has_matching_quote(units, index, unit) => {
-                quote = Some(unit);
-                in_arg = true;
-            }
-            None if is_js_whitespace_unit(unit) => {
-                if in_arg {
-                    args.push(std::mem::take(&mut current));
-                    in_arg = false;
-                }
-            }
-            None => {
-                current.push_unit(unit);
-                in_arg = true;
-            }
+        } else {
+            current.push_unit(unit);
+            in_arg = true;
         }
         index += 1;
     }
@@ -75,19 +69,27 @@ fn is_quote_unit(unit: u16) -> bool {
     unit == u16::from(b'"') || unit == u16::from(b'\'')
 }
 
-fn has_matching_quote(units: &[u16], opening_index: usize, quote: u16) -> bool {
-    let mut index = opening_index + 1;
-    while index < units.len() {
-        if units[index] == u16::from(b'\\') && units.get(index + 1) == Some(&quote) {
-            index += 2;
-            continue;
+fn read_quoted_argument(units: &[u16], opening: usize) -> Option<(JsString, usize)> {
+    let quote = units[opening];
+    let mut value = Vec::new();
+    let mut start = opening + 1;
+    while let Some(offset) = units[start..].iter().position(|&unit| unit == quote) {
+        let closing = start + offset;
+        let text = &units[start..closing];
+        let slashes = text.iter().rev().take_while(|&&unit| unit == u16::from(b'\\')).count();
+        let (removed, escaped) = if quote == u16::from(b'"') {
+            (slashes.div_ceil(2), !slashes.is_multiple_of(2))
+        } else {
+            (slashes.min(1), slashes != 0)
+        };
+        value.extend_from_slice(&text[..text.len() - removed]);
+        if !escaped {
+            return Some((JsString::from_utf16(value), closing));
         }
-        if units[index] == quote {
-            return true;
-        }
-        index += 1;
+        value.push(quote);
+        start = closing + 1;
     }
-    false
+    None
 }
 
 /// Substitutes `$1`, `$@`, `$ARGUMENTS`, defaults, and bash-style slices.

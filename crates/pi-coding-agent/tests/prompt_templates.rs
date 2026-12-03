@@ -54,6 +54,15 @@ fn parses_quotes_empty_arguments_and_unclosed_quotes() {
 }
 
 #[test]
+fn expands_odd_and_even_backslash_runs_before_double_quotes() {
+    let templates = [template("parity", "$1|$2|$3")];
+    assert_eq!(
+        expand_prompt_template(r#"/parity "🎉\\" "é\\\" 終" tail"#, &templates),
+        r#"🎉\|é\" 終|tail"#
+    );
+}
+
+#[test]
 fn substitutes_defaults_for_all_arguments() {
     let content = JsString::from("${@:-default}\n${ARGUMENTS:-default}");
     assert_eq!(substitute_args(&content, &[]), "default\ndefault");

@@ -4,7 +4,8 @@ This feature parses command arguments, substitutes them into prompt templates, a
 
 ## What it must do
 
-- [x] Keep quoted empty arguments; escape only a matching quote inside a quoted argument; keep apostrophes inside words; treat unmatched opening quotes as text.
+- [x] Inside double quotes, each pair of backslashes immediately before `"` gives one literal backslash. An odd final backslash makes the quote literal; an even count lets it close the argument. Keep backslashes before other characters unchanged.
+- [x] Inside single quotes, only the last backslash before `'` escapes it; keep preceding backslashes. Outside quotes, keep backslashes literal. Preserve quoted empty arguments, apostrophes inside words, and unmatched opening quotes as text.
 - [x] Use the default in `${@:-default}` and `${ARGUMENTS:-default}` when there are no arguments or every argument is empty. Otherwise join all arguments with one space, keeping empty positions and supplied whitespace.
 - [x] `${N:-default}` tests only argument `N`. `$@`, `$ARGUMENTS`, and slices join without a default. `$*` and `${*:-default}` remain literal text.
 - [x] Return loaded templates with warning diagnostics for file read or YAML parse failures; continue loading valid sibling templates.

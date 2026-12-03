@@ -7,7 +7,7 @@ Source baseline: `packages/coding-agent/src/core/prompt-templates.ts` at `4f9e6f
 | TS symbol | Rust item | Tests |
 | --- | --- | --- |
 | `PromptTemplate` | `PromptTemplate` (`camelCase` serde, optional `argumentHint`) | differential `load` compares every field |
-| `parseCommandArgs` | `parse_command_args` | differential `parse_args` (26 cases: empty quotes, escaped quotes, apostrophes, unmatched quotes, whitespace, Unicode, and backslashes) |
+| `parseCommandArgs` | `parse_command_args` | differential `compare_parse_args` (empty quotes, backslash parity, apostrophes, unmatched quotes, whitespace, and Unicode) |
 | `substituteArgs` | `substitute_args` | differential `substitute` (62 cases: `$N`, `$@`, `$ARGUMENTS`, defaults, slices, no recursion) |
 | `LoadPromptTemplatesOptions` | `LoadPromptTemplatesOptions` | differential `load` |
 | `loadPromptTemplates` | `load_prompt_templates` (`LoadPromptTemplatesResult`; `Result` for `resolvePath` failures) | differential `load` compares templates and diagnostics, including invalid YAML frontmatter |
@@ -27,6 +27,12 @@ Source baseline: `packages/coding-agent/src/core/prompt-templates.ts` at `4f9e6f
 - At `367d0b41a`, `${@:-default}` and `${ARGUMENTS:-default}` test argument content before joining. A separator between empty arguments is not content; a space supplied in an argument is.
 - Substitution never re-scans replacement text, matching the single-pass `String.replace` callback.
 - `[0-9]` replaces JavaScript `\d`; `is_js_whitespace` matches the ECMAScript whitespace set.
+
+## Double-quote parity (`aa2e06a2c` at `57306b4d8`)
+
+VERIFIED: `compare_parse_args` called the prepared TypeScript `parseCommandArgs` with zero through five backslashes before `"`, single quotes, unrelated backslashes, an unmatched quote, and Unicode text after a closing quote. Before the fix Rust kept the opening quote in `"a\\" tail`; TypeScript returned `a\` and `tail`.
+
+VERIFIED: `compare_expand` called the same endpoint's `expandPromptTemplate`. For `/parity "a\\" "b\\\" c" tail` with `$1|$2|$3`, TypeScript returned `a\|b\" c|tail`. Both differential comparisons and the native Unicode expansion regression failed before the fix and passed after it. The focused run passed all 11 tests (two live differential comparisons and nine native tests).
 
 ## Re-pin `367d0b41a`
 
