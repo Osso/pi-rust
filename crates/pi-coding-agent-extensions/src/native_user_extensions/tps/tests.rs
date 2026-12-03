@@ -68,6 +68,14 @@ struct Sequence {
     steps: Vec<(i64, String)>,
 }
 
+async fn emit_session_event(runner: &ExtensionRunner, mut event: ExtensionEvent) {
+    if let ExtensionEvent::MessageEnd(message) = event {
+        assert!(runner.emit_message_end(message).await.is_none());
+    } else {
+        runner.emit(&mut event).await;
+    }
+}
+
 #[tokio::test]
 async fn runner_replays_local_ts_sequence() {
     let sequence: Sequence = serde_json::from_str(include_str!("sequence.json")).unwrap();
@@ -80,9 +88,7 @@ async fn runner_replays_local_ts_sequence() {
             "reload" => runner = load_runner(&ui).await,
             "headless" => runner.set_ui_context(None, ExtensionMode::Tui),
             "ui" => runner.set_ui_context(Some(ui.clone()), ExtensionMode::Tui),
-            _ => {
-                runner.emit(&mut sequence.events[&key].clone()).await;
-            }
+            _ => emit_session_event(&runner, sequence.events[&key].clone()).await,
         }
     }
     assert_eq!(*ui.notices.lock().unwrap(), expected);
