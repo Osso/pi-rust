@@ -1,6 +1,8 @@
 //! Behavioral tests for the agent-session runtime mailbox timers and steering
 //! completion (`core/agent-session.ts`).
 
+#[path = "agent_session_runtime_mailbox_cooldown.rs"]
+mod cooldown;
 #[path = "agent_session_runtime_mailbox_delivery.rs"]
 mod delivery;
 #[path = "agent_session_runtime_mailbox_detach.rs"]
@@ -97,7 +99,7 @@ fn faux() -> FauxProviderHandle {
 async fn faux_runtime(faux: &FauxProviderHandle) -> ModelRegistry {
     let mut data = serde_json::Map::new();
     data.insert(
-        "faux".to_owned(),
+        faux.provider.id().to_owned(),
         serde_json::json!({"type": "api_key", "key": "faux-key"}),
     );
     let runtime = ModelRegistry::in_memory(AuthStorage::in_memory(data)).unwrap();
@@ -122,6 +124,15 @@ async fn test_env_with_resources(
     custom_tool_definitions: Vec<pi_coding_agent::core::extensions::types::ToolDefinition>,
     extensions: Option<pi_coding_agent::core::extensions::types::LoadExtensionsResult>,
 ) -> TestEnv {
+    test_env_with_provider(with_store, custom_tool_definitions, extensions, faux).await
+}
+
+async fn test_env_with_provider(
+    with_store: bool,
+    custom_tool_definitions: Vec<pi_coding_agent::core::extensions::types::ToolDefinition>,
+    extensions: Option<pi_coding_agent::core::extensions::types::LoadExtensionsResult>,
+    provider: fn() -> FauxProviderHandle,
+) -> TestEnv {
     let registry_guard = REGISTRY_FIXTURE.lock().await;
     let dir = tempfile::tempdir().expect("temp dir");
     let cwd = dir.path().join("repo").to_str().expect("utf-8 test path").to_owned();
@@ -142,7 +153,7 @@ async fn test_env_with_resources(
     ))
     .to_utf8()
     .expect("fixture control path is scalar");
-    let faux = faux();
+    let faux = provider();
     let runtime = faux_runtime(&faux).await;
     let model = faux.get_model(None).expect("model");
     let mut manager = SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
