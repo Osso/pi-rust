@@ -1,6 +1,10 @@
 [
   ["M", ["packages/coding-agent/CHANGELOG.md"]],
+  ["M", ["packages/coding-agent/README.md"]],
   ["M", ["packages/coding-agent/docs/prompt-templates.md"]],
+  ["M", ["packages/coding-agent/docs/usage.md"]],
+  ["M", ["packages/coding-agent/src/cli/args.ts"]],
   ["M", ["packages/coding-agent/src/core/prompt-templates.ts"]],
+  ["A", ["packages/coding-agent/test/args-required-values.test.ts"]],
   ["M", ["packages/coding-agent/test/prompt-templates.test.ts"]]
 ]
