@@ -40,7 +40,17 @@ fn coding_agent_read_tool_matches_the_pinned_typescript_source() {
     std::fs::write(&long_line, "x".repeat(11_000)).unwrap();
     let blanks = temp.path().join("blanks.txt");
     std::fs::write(&blanks, "é\r\n\n🙂\n\n").unwrap();
+    let streamed = temp.path().join("streamed.txt");
+    let mut bytes = b"\xef\xbb\xbfhead\n".to_vec();
+    bytes.resize(65_534, b'x');
+    bytes.push(b'\n');
+    // The emoji starts in the final byte of the first 64 KiB chunk. EOF cuts the next scalar short.
+    bytes.extend_from_slice("🙂".as_bytes());
+    bytes.extend_from_slice(&[0xe2, 0x82]);
+    std::fs::write(&streamed, bytes).unwrap();
     let cases = vec![
+        json!({"path":streamed.to_str().unwrap(),"limit":1}),
+        json!({"path":streamed.to_str().unwrap(),"offset":3,"limit":1}),
         json!({"path":blanks.to_str().unwrap()}),
         json!({"path":blanks.to_str().unwrap(),"offset":2,"limit":1}),
         json!({"path":blanks.to_str().unwrap(),"offset":3,"limit":2}),
