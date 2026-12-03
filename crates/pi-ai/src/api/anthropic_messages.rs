@@ -919,6 +919,49 @@ fn update_usage_field(target: &mut f64, usage: &JsValue, key: &str) {
     }
 }
 
+/// Frozen `onPayload`: a returned value replaces the params; `undefined` keeps them.
+async fn apply_on_payload(
+    options: &StreamOptions,
+    model: &Model,
+    params: JsValue,
+) -> Result<JsValue, pi_js_compat::js_json::JsString> {
+    let Some(on_payload) = &options.request.on_payload else {
+        return Ok(params);
+    };
+    match on_payload(params.clone(), model.clone()).await {
+        Ok(Some(next)) => Ok(next),
+        Ok(None) => Ok(params),
+        Err(error) => Err(append_callback_cause(&error.error_or_json_message(), &error)),
+    }
+}
+
+/// Sends the request with SDK-style retries, numbering each attempt in `x-stainless-retry-count`.
+async fn send_with_retries(
+    request: &SdkRequest,
+    options: &StreamOptions,
+    retry_header_overridden: bool,
+) -> Result<crate::request::HttpResponse, ProviderRequestError<CallbackError>> {
+    let fetch = options.request.fetch.clone().unwrap_or_else(default_fetch);
+    let retry_options = ProviderRetryOptions {
+        max_retries: max_retries(options.request.max_retries),
+        max_retry_delay_ms: Some(0.0),
+        signal: options.request.signal.clone(),
+    };
+    let signal = options.request.signal.clone();
+    let mut retry_count = 0;
+    retry_provider_request(
+        || {
+            let request = sdk_request_for_attempt(request, retry_count, retry_header_overridden);
+            retry_count += 1;
+            let fetch = Arc::clone(&fetch);
+            let signal = signal.clone();
+            async move { anthropic_sdk::execute(&request, fetch, signal).await }
+        },
+        retry_options,
+    )
+    .await
+}
+
 async fn drive_stream(
     sender: &AssistantMessageEventSender,
     model: &Model,
@@ -936,14 +979,7 @@ async fn drive_stream(
         .flatten();
     let client = create_client_headers(model, context, options, anthropic, api_key, is_oauth, session_id);
     let params = build_params(model, context, is_oauth, anthropic, options)?;
-    let mut params = match &options.request.on_payload {
-        Some(on_payload) => match on_payload(params.clone(), model.clone()).await {
-            Ok(Some(next)) => next,
-            Ok(None) => params,
-            Err(error) => return Err(append_callback_cause(&error.error_or_json_message(), &error)),
-        },
-        None => params,
-    };
+    let mut params = apply_on_payload(options, model, params).await?;
     // Frozen `client.messages.create({ ...params, stream: true })`.
     if let JsValue::Object(params) = &mut params {
         params.insert("stream".into(), JsValue::Bool(true));
@@ -951,30 +987,11 @@ async fn drive_stream(
     let request: SdkRequest =
         anthropic_sdk::build_request(model, &params, client.auth, &client.headers, options.request.timeout_ms)
             .map_err(|error| append_callback_cause(&error.error_or_json_message(), &error))?;
-    let fetch = options.request.fetch.clone().unwrap_or_else(default_fetch);
-    let retry_options = ProviderRetryOptions {
-        max_retries: max_retries(options.request.max_retries),
-        max_retry_delay_ms: Some(0.0),
-        signal: options.request.signal.clone(),
-    };
-    let signal = options.request.signal.clone();
     let retry_header_overridden = client
         .headers
         .keys()
         .any(|name| name.eq_ignore_ascii_case("x-stainless-retry-count"));
-    let mut retry_count = 0;
-    let response = match retry_provider_request(
-        || {
-            let request = sdk_request_for_attempt(&request, retry_count, retry_header_overridden);
-            retry_count += 1;
-            let fetch = Arc::clone(&fetch);
-            let signal = signal.clone();
-            async move { anthropic_sdk::execute(&request, fetch, signal).await }
-        },
-        retry_options,
-    )
-    .await
-    {
+    let response = match send_with_retries(&request, options, retry_header_overridden).await {
         Ok(response) => response,
         Err(error) => {
             output.retry_after_ms = provider_request_retry_after_ms(&error);
