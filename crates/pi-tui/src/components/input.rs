@@ -100,7 +100,7 @@ impl Input {
     }
 
     fn push_undo(&mut self) {
-        self.undo_stack.push(&InputState {
+        self.undo_stack.push_owned(InputState {
             value: self.value.clone(),
             cursor: self.cursor,
         });

@@ -23,6 +23,11 @@ impl<S> UndoStack<S> {
         self.stack.is_empty()
     }
 
+    /// Store a snapshot that the caller already detached from the live state.
+    pub(crate) fn push_owned(&mut self, snapshot: S) {
+        self.stack.push(snapshot);
+    }
+
     /// Remove all snapshots.
     pub fn clear(&mut self) {
         self.stack.clear();
@@ -32,7 +37,7 @@ impl<S> UndoStack<S> {
 impl<S: Clone> UndoStack<S> {
     /// Push a clone of the given state onto the stack.
     pub fn push(&mut self, state: &S) {
-        self.stack.push(state.clone());
+        self.push_owned(state.clone());
     }
 
     /// Pop and return the most recent snapshot, or `None` if empty.

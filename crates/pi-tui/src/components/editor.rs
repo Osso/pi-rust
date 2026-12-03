@@ -710,23 +710,20 @@ impl Editor {
         } else {
             None
         };
-        let draft = self.history_search_draft.take();
-        clear(&mut self.history_search_query);
-        self.history_search_index = -1;
+        let draft = self.exit_history_search();
         if let Some(selected) = selected {
             self.set_text_internal(&selected, CursorPlacement::End);
         }
         if let Some(draft) = draft
             && draft != self.state
         {
-            self.undo_stack.push(&draft);
+            self.undo_stack.push_owned(draft);
         }
         self.tui.request_render();
     }
 
     fn cancel_history_search(&mut self) {
-        let draft = self.history_search_draft.clone();
-        self.exit_history_search();
+        let draft = self.exit_history_search();
         self.tui.request_render();
         if let Some(draft) = draft {
             self.state = draft;
@@ -737,13 +734,11 @@ impl Editor {
         }
     }
 
-    fn exit_history_search(&mut self) {
-        if self.history_search_draft.is_none() {
-            return;
-        }
+    fn exit_history_search(&mut self) -> Option<EditorState> {
+        let draft = self.history_search_draft.take()?;
         clear(&mut self.history_search_query);
         self.history_search_index = -1;
-        self.history_search_draft = None;
+        Some(draft)
     }
 
     fn handle_history_search_input(&mut self, data: &JsString, keybindings: &KeybindingsManager) -> bool {
