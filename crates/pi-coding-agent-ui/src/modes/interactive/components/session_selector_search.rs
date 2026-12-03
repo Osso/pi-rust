@@ -105,112 +105,85 @@ fn matches_name_filter(session: &SessionInfo, filter: NameFilter) -> bool {
 pub fn parse_search_query(query: &JsString) -> ParsedSearchQuery {
     let trimmed = query.trim();
     if trimmed.is_empty() {
-        return ParsedSearchQuery {
-            mode: SearchMode::Tokens,
-            tokens: Vec::new(),
-            regex: None,
-            error: None,
-        };
+        return token_query(Vec::new());
     }
-
-    if let Some(rest) = trimmed.strip_prefix("re:") {
-        let pattern = rest.trim();
-        if pattern.is_empty() {
-            return ParsedSearchQuery {
-                mode: SearchMode::Regex,
-                tokens: Vec::new(),
-                regex: None,
-                error: Some("Empty regex".into()),
-            };
-        }
-        return match JsRegex::with_flags(pattern, "i") {
-            Ok(regex) => ParsedSearchQuery {
-                mode: SearchMode::Regex,
-                tokens: Vec::new(),
-                regex: Some(regex),
-                error: None,
-            },
-            Err(error) => ParsedSearchQuery {
-                mode: SearchMode::Regex,
-                tokens: Vec::new(),
-                regex: None,
-                error: Some(error.message().clone()),
-            },
-        };
+    match trimmed.strip_prefix("re:") {
+        Some(rest) => parse_regex_query(&rest.trim()),
+        None => token_query(parse_search_tokens(&trimmed)),
     }
+}
 
-    let mut tokens: Vec<SearchToken> = Vec::new();
-    let mut buffer = JsString::default();
-    let mut in_quote = false;
-    let mut had_unclosed_quote = false;
-
-    fn flush(tokens: &mut Vec<SearchToken>, buffer: &mut JsString, kind: SearchTokenKind) {
-        let value = buffer.trim().to_owned();
-        *buffer = JsString::default();
-        if value.is_empty() {
-            return;
-        }
-        tokens.push(SearchToken { kind, value });
-    }
-
-    for character in trimmed.units().iter().copied() {
-        if character == 0x22 {
-            if in_quote {
-                flush(&mut tokens, &mut buffer, SearchTokenKind::Phrase);
-                in_quote = false;
-            } else {
-                flush(&mut tokens, &mut buffer, SearchTokenKind::Fuzzy);
-                in_quote = true;
-            }
-            continue;
-        }
-
-        if !in_quote && is_js_whitespace_unit(character) {
-            flush(&mut tokens, &mut buffer, SearchTokenKind::Fuzzy);
-            continue;
-        }
-
-        buffer.push_unit(character);
-    }
-
-    if in_quote {
-        had_unclosed_quote = true;
-    }
-
-    if had_unclosed_quote {
-        let tokens = split_js_whitespace(&trimmed)
-            .into_iter()
-            .map(|token| token.trim())
-            .filter(|token| !token.is_empty())
-            .map(|token| SearchToken {
-                kind: SearchTokenKind::Fuzzy,
-                value: token.to_owned(),
-            })
-            .collect();
-        return ParsedSearchQuery {
-            mode: SearchMode::Tokens,
-            tokens,
-            regex: None,
-            error: None,
-        };
-    }
-
-    flush(
-        &mut tokens,
-        &mut buffer,
-        if in_quote {
-            SearchTokenKind::Phrase
-        } else {
-            SearchTokenKind::Fuzzy
-        },
-    );
-
+fn token_query(tokens: Vec<SearchToken>) -> ParsedSearchQuery {
     ParsedSearchQuery {
         mode: SearchMode::Tokens,
         tokens,
         regex: None,
         error: None,
     }
+}
+
+fn parse_regex_query(pattern: &JsString) -> ParsedSearchQuery {
+    let (regex, error) = if pattern.is_empty() {
+        (None, Some("Empty regex".into()))
+    } else {
+        match JsRegex::with_flags(pattern, "i") {
+            Ok(regex) => (Some(regex), None),
+            Err(error) => (None, Some(error.message().clone())),
+        }
+    };
+    ParsedSearchQuery {
+        mode: SearchMode::Regex,
+        tokens: Vec::new(),
+        regex,
+        error,
+    }
+}
+
+/// Splits on whitespace outside double quotes; quoted text becomes a phrase.
+/// An unclosed quote makes every whitespace-separated word a fuzzy token.
+fn parse_search_tokens(trimmed: &JsString) -> Vec<SearchToken> {
+    let mut tokens: Vec<SearchToken> = Vec::new();
+    let mut buffer = JsString::default();
+    let mut in_quote = false;
+    for character in trimmed.units().iter().copied() {
+        if character == 0x22 {
+            let kind = if in_quote {
+                SearchTokenKind::Phrase
+            } else {
+                SearchTokenKind::Fuzzy
+            };
+            flush_search_token(&mut tokens, &mut buffer, kind);
+            in_quote = !in_quote;
+        } else if !in_quote && is_js_whitespace_unit(character) {
+            flush_search_token(&mut tokens, &mut buffer, SearchTokenKind::Fuzzy);
+        } else {
+            buffer.push_unit(character);
+        }
+    }
+    if in_quote {
+        return split_fuzzy_tokens(trimmed);
+    }
+    flush_search_token(&mut tokens, &mut buffer, SearchTokenKind::Fuzzy);
+    tokens
+}
+
+fn flush_search_token(tokens: &mut Vec<SearchToken>, buffer: &mut JsString, kind: SearchTokenKind) {
+    let value = std::mem::take(buffer).trim().to_owned();
+    if !value.is_empty() {
+        tokens.push(SearchToken { kind, value });
+    }
+}
+
+fn split_fuzzy_tokens(text: &JsString) -> Vec<SearchToken> {
+    split_js_whitespace(text)
+        .into_iter()
+        .map(|token| token.trim())
+        .filter(|token| !token.is_empty())
+        .map(|token| SearchToken {
+            kind: SearchTokenKind::Fuzzy,
+            value: token.to_owned(),
+        })
+        .collect()
 }
 
 fn is_literal_token_query_match(parsed: &ParsedSearchQuery, text: &JsString) -> bool {
