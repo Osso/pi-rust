@@ -1655,15 +1655,20 @@ fn drain_and_settle_foreground_bash_runner(
     aborted: bool,
     timeout: Option<f64>,
 ) -> Result<Option<BashRunnerResult>, ToolError> {
-    let completion = read_foreground_bash_completion(&runner.foreground_completion_path);
+    let path = &runner.foreground_completion_path;
+    let mut completion = read_foreground_bash_completion(path);
+    if completion.is_none() {
+        if is_process_identity_alive(&runner.process_identity) {
+            return Ok(None);
+        }
+        // The runner can publish its receipt between the first read and the exit check.
+        completion = read_foreground_bash_completion(path);
+    }
     if let Some(completion) = completion {
         observation
             .forward_output(runner, on_data)
             .map_err(|error| ToolError::new(error.message))?;
         return result_from_foreground_bash_completion(&completion, aborted, timeout).map(Some);
-    }
-    if is_process_identity_alive(&runner.process_identity) {
-        return Ok(None);
     }
     let runner_error_path = js_format!("{}.runner-error", runner.manifest_path);
     if exists_sync(&runner_error_path) {
