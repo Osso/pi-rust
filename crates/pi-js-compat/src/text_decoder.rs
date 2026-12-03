@@ -13,15 +13,12 @@ pub fn decode_utf8_body(bytes: &[u8]) -> String {
 #[derive(Debug, Default)]
 pub struct Utf8StreamDecoder {
     pending: Vec<u8>,
-    at_stream_start: bool,
+    seen_first_scalar: bool,
 }
 
 impl Utf8StreamDecoder {
     pub fn new() -> Self {
-        Self {
-            pending: Vec::new(),
-            at_stream_start: true,
-        }
+        Self::default()
     }
 
     pub fn decode(&mut self, chunk: &[u8]) -> String {
@@ -51,8 +48,8 @@ impl Utf8StreamDecoder {
                 }
             }
         }
-        if self.at_stream_start && !decoded.is_empty() {
-            self.at_stream_start = false;
+        if !self.seen_first_scalar && !decoded.is_empty() {
+            self.seen_first_scalar = true;
             if decoded.starts_with('\u{FEFF}') {
                 decoded.remove(0);
             }
@@ -60,7 +57,9 @@ impl Utf8StreamDecoder {
         decoded
     }
 
+    /// Flush an incomplete scalar and reset BOM handling for the next stream.
     pub fn finish(&mut self) -> String {
+        self.seen_first_scalar = false;
         let pending = std::mem::take(&mut self.pending);
         if pending.is_empty() {
             return String::new();
@@ -82,6 +81,22 @@ mod tests {
         assert_eq!(decoder.decode(b"X\xed\xa0\x80\xf0"), "�X���");
         assert_eq!(decoder.finish(), "�");
         assert_eq!(decoder.finish(), "");
+    }
+
+    #[test]
+    fn default_decoder_strips_a_split_leading_bom() {
+        let mut decoder = Utf8StreamDecoder::default();
+        assert_eq!(decoder.decode(b"\xef"), "");
+        assert_eq!(decoder.decode(b"\xbb\xbfA"), "A");
+    }
+
+    #[test]
+    fn finish_resets_bom_handling_for_the_next_stream() {
+        let mut decoder = Utf8StreamDecoder::new();
+        assert_eq!(decoder.decode(b"\xef\xbb\xbfA"), "A");
+        assert_eq!(decoder.decode(b"\xef\xbb\xbf"), "\u{feff}");
+        assert_eq!(decoder.finish(), "");
+        assert_eq!(decoder.decode(b"\xef\xbb\xbfB"), "B");
     }
 
     #[test]
