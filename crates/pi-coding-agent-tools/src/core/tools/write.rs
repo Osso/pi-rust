@@ -3,7 +3,7 @@
 
 use crate::core::tools::check_aborted;
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, node_utf8_len};
 use std::cell::RefCell;
 use std::io;
 use std::rc::Rc;
@@ -155,7 +155,7 @@ async fn execute_write(
             .await
             .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
         check_aborted(signal.as_ref())?;
-        let content_byte_length = encode_node_utf8(content).len();
+        let content_byte_length = node_utf8_len(content.units());
         Ok(AgentToolResult {
             content: vec![TextOrImageContent::Text(TextContent::new(js_format!(
                 "Successfully wrote {} bytes to {}",

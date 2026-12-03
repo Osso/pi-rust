@@ -2,7 +2,7 @@
 use std::process::Stdio;
 
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossless};
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, node_utf8_len, stringify_lossless};
 use pi_js_compat::node_fs::exists_sync;
 use serde::{Serialize, Serializer};
 use tokio::io::AsyncReadExt;
@@ -81,7 +81,7 @@ fn chunk_session_paths(paths: &[JsString]) -> Vec<&[JsString]> {
     let mut start = 0;
     let mut bytes = 0;
     for (index, path) in paths.iter().enumerate() {
-        let path_bytes = encode_node_utf8(path).len() + 1 + 8;
+        let path_bytes = node_utf8_len(path.units()) + 1 + 8;
         if index > start && bytes + path_bytes > BYTE_BUDGET {
             chunks.push(&paths[start..index]);
             start = index;
