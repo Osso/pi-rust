@@ -30,6 +30,7 @@ type Worker = {
 };
 type ServerState = {
 	workers: Map<string, Worker>;
+	workerExecutables: ReadonlyMap<string, string>;
 	serverInstanceId: string;
 	revisions: { sessions: number; questions: number };
 	publishUpdates: () => void;
@@ -223,6 +224,7 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 	let publishCount = 0;
 	const state: ServerState = {
 		workers,
+		workerExecutables: new Map(),
 		serverInstanceId: "server-instance",
 		revisions: { sessions: 3, questions: 4 },
 		publishUpdates: () => { publishCount++; },

@@ -48,6 +48,7 @@ async function command(frame: Frame) {
 	};
 	const state = {
 		workers: new Map(),
+		workerExecutables: new Map(),
 		serverInstanceId: "server-instance",
 		revisions: { sessions: 3, questions: 4 },
 		publishUpdates() {},
