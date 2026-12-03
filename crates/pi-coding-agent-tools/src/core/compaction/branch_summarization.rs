@@ -335,26 +335,7 @@ pub async fn generate_branch_summary(
     }
 
     let context = build_branch_summary_context(&messages, options)?;
-    let request_options = SimpleStreamOptions {
-        stream: StreamOptions {
-            request: ProviderRequestOptions {
-                signal: options.signal.clone(),
-                api_key: options.api_key.clone(),
-                headers: options.headers.clone(),
-                env: options.env.clone(),
-                ..ProviderRequestOptions::default()
-            },
-            max_tokens: Some(4096.0_f64.min(if options.model.max_tokens > 0.0 {
-                options.model.max_tokens
-            } else {
-                f64::INFINITY
-            })),
-            session_id: options.session_id.clone(),
-            cache_retention: Some(pi_ai::types::CacheRetention::None),
-            ..StreamOptions::default()
-        },
-        ..SimpleStreamOptions::default()
-    };
+    let request_options = branch_summary_request_options(options);
     // Frozen branch summarization sends one request; only compaction retries transient failures.
     let response = complete_summary_once(
         options.model.clone(),
@@ -364,31 +345,8 @@ pub async fn generate_branch_summary(
     )
     .await?;
 
-    if response.stop_reason == StopReason::Aborted {
-        return Ok(BranchSummaryResult {
-            aborted: Some(true),
-            ..BranchSummaryResult::default()
-        });
-    }
-    if response.stop_reason == StopReason::Error {
-        return Ok(BranchSummaryResult {
-            error: Some(
-                response
-                    .error_message
-                    .clone()
-                    .filter(|message| !message.is_empty())
-                    .unwrap_or_else(|| "Summarization failed".into()),
-            ),
-            ..BranchSummaryResult::default()
-        });
-    }
-    if response.stop_reason == StopReason::Length {
-        return Ok(BranchSummaryResult {
-            error: Some(
-                "Branch summarization failed: generation hit the token cap and the summary is incomplete".into(),
-            ),
-            ..BranchSummaryResult::default()
-        });
+    if let Some(failure) = unsuccessful_summary_result(&response) {
+        return Ok(failure);
     }
 
     let mut summary = JsString::join(
@@ -413,6 +371,54 @@ pub async fn generate_branch_summary(
         }),
         read_files: Some(file_lists.read_files),
         modified_files: Some(file_lists.modified_files),
+        ..BranchSummaryResult::default()
+    })
+}
+
+fn branch_summary_request_options(options: &GenerateBranchSummaryOptions<'_>) -> SimpleStreamOptions {
+    SimpleStreamOptions {
+        stream: StreamOptions {
+            request: ProviderRequestOptions {
+                signal: options.signal.clone(),
+                api_key: options.api_key.clone(),
+                headers: options.headers.clone(),
+                env: options.env.clone(),
+                ..ProviderRequestOptions::default()
+            },
+            max_tokens: Some(4096.0_f64.min(if options.model.max_tokens > 0.0 {
+                options.model.max_tokens
+            } else {
+                f64::INFINITY
+            })),
+            session_id: options.session_id.clone(),
+            cache_retention: Some(pi_ai::types::CacheRetention::None),
+            ..StreamOptions::default()
+        },
+        ..SimpleStreamOptions::default()
+    }
+}
+
+/// Maps aborted, failed and truncated responses to their frozen results.
+fn unsuccessful_summary_result(response: &pi_ai::types::AssistantMessage) -> Option<BranchSummaryResult> {
+    let error = match response.stop_reason {
+        StopReason::Aborted => {
+            return Some(BranchSummaryResult {
+                aborted: Some(true),
+                ..BranchSummaryResult::default()
+            });
+        }
+        StopReason::Error => response
+            .error_message
+            .clone()
+            .filter(|message| !message.is_empty())
+            .unwrap_or_else(|| "Summarization failed".into()),
+        StopReason::Length => {
+            "Branch summarization failed: generation hit the token cap and the summary is incomplete".into()
+        }
+        _ => return None,
+    };
+    Some(BranchSummaryResult {
+        error: Some(error),
         ..BranchSummaryResult::default()
     })
 }
