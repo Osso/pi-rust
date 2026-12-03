@@ -386,6 +386,37 @@ async fn split_utf8_client_response_matches_frozen_peer() {
 }
 
 #[tokio::test]
+async fn client_requires_a_nonblank_terminated_first_response() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ipc.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let address = JsString::from(path.to_str().unwrap());
+    for response in [
+        "{\"type\":\"list_result\",\"ok\":true}",
+        " \r\n{\"type\":\"list_result\",\"ok\":true}\n",
+    ] {
+        let serve = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut request = String::new();
+            socket.read_line(&mut request).await.unwrap();
+            socket.get_mut().write_all(response.as_bytes()).await.unwrap();
+            socket.get_mut().shutdown().await.unwrap();
+        };
+        let request = json!({"type":"list"});
+        let (result, ()) = tokio::join!(send_ipc_request(&address, &request), serve);
+        assert_eq!(
+            result.unwrap_err(),
+            format!(
+                "Orchestrator socket closed before a response was received: {}",
+                path.display()
+            )
+        );
+    }
+}
+
+#[tokio::test]
 async fn frozen_ts_client_to_rust_server() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("orchestrator.sock");
