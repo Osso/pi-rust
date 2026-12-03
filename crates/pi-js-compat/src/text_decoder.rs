@@ -25,18 +25,31 @@ impl Utf8StreamDecoder {
     }
 
     pub fn decode(&mut self, chunk: &[u8]) -> String {
-        let mut bytes = std::mem::take(&mut self.pending);
-        bytes.extend_from_slice(chunk);
-        let mut decoded = String::new();
-        let mut index = 0;
-        while index < bytes.len() {
-            let (text, consumed) = decode_scalar(&bytes[index..]);
-            if consumed == 0 {
-                self.pending.extend_from_slice(&bytes[index..]);
-                break;
+        let mut pending = std::mem::take(&mut self.pending);
+        let mut bytes = if pending.is_empty() {
+            chunk
+        } else {
+            pending.extend_from_slice(chunk);
+            &pending
+        };
+        let mut decoded = String::with_capacity(bytes.len());
+        while !bytes.is_empty() {
+            match std::str::from_utf8(bytes) {
+                Ok(text) => {
+                    decoded.push_str(text);
+                    break;
+                }
+                Err(error) => {
+                    let (valid, tail) = bytes.split_at(error.valid_up_to());
+                    decoded.push_str(std::str::from_utf8(valid).expect("valid_up_to marks a UTF-8 prefix"));
+                    let Some(invalid_len) = error.error_len() else {
+                        self.pending.extend_from_slice(tail);
+                        break;
+                    };
+                    decoded.push(REPLACEMENT_CHARACTER);
+                    bytes = &tail[invalid_len..];
+                }
             }
-            decoded.push_str(&text);
-            index += consumed;
         }
         if self.at_stream_start && !decoded.is_empty() {
             self.at_stream_start = false;
@@ -56,58 +69,20 @@ impl Utf8StreamDecoder {
     }
 }
 
-/// Decodes one scalar from the head of `bytes`.
-///
-/// Returns the text and the number of bytes consumed. Incomplete trailing
-/// sequences consume nothing; invalid sequences consume one byte per error,
-/// matching the WHATWG UTF-8 decoder.
-fn decode_scalar(bytes: &[u8]) -> (String, usize) {
-    let first = bytes[0];
-    let (length, second_range) = match first {
-        0x00..=0x7F => return ((first as char).to_string(), 1),
-        0xC2..=0xDF => (2, 0x80..=0xBF),
-        0xE0 => (3, 0xA0..=0xBF),
-        0xE1..=0xEC | 0xEE..=0xEF => (3, 0x80..=0xBF),
-        0xED => (3, 0x80..=0x9F),
-        0xF0 => (4, 0x90..=0xBF),
-        0xF1..=0xF3 => (4, 0x80..=0xBF),
-        0xF4 => (4, 0x80..=0x8F),
-        _ => return (REPLACEMENT_CHARACTER.to_string(), 1),
-    };
-
-    if bytes.len() == 1 {
-        return (String::new(), 0);
-    }
-    if !second_range.contains(&bytes[1]) {
-        return (REPLACEMENT_CHARACTER.to_string(), 1);
-    }
-    for index in 2..length {
-        if bytes.len() <= index {
-            return (String::new(), 0);
-        }
-        if !is_continuation(bytes[index]) {
-            // One error consumes the lead byte and the continuations before the bad byte.
-            return (REPLACEMENT_CHARACTER.to_string(), index);
-        }
-    }
-
-    let mut value = u32::from(first & (0x7F >> length));
-    for byte in &bytes[1..length] {
-        value = (value << 6) | u32::from(byte & 0x3F);
-    }
-    match char::from_u32(value) {
-        Some(character) => (character.to_string(), length),
-        None => (REPLACEMENT_CHARACTER.to_string(), 1),
-    }
-}
-
-fn is_continuation(byte: u8) -> bool {
-    (byte & 0xC0) == 0x80
-}
-
 #[cfg(test)]
 mod tests {
-    use super::decode_utf8_body;
+    use super::{Utf8StreamDecoder, decode_utf8_body};
+
+    #[test]
+    fn streaming_replaces_invalid_sequences_but_waits_for_incomplete_ones() {
+        let mut decoder = Utf8StreamDecoder::new();
+        assert_eq!(decoder.decode(b"\xef\xbb"), "");
+        assert_eq!(decoder.decode(b"\xbfA\xf0\x9f"), "A");
+        assert_eq!(decoder.decode(b"\x98\x80\xe2\x82"), "😀");
+        assert_eq!(decoder.decode(b"X\xed\xa0\x80\xf0"), "�X���");
+        assert_eq!(decoder.finish(), "�");
+        assert_eq!(decoder.finish(), "");
+    }
 
     #[test]
     fn body_decode_drops_one_leading_bom_and_replaces_invalid_bytes() {
