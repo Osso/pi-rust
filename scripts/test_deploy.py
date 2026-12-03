@@ -23,6 +23,8 @@ class DeployTest(unittest.TestCase):
                 subprocess.run([ROOT / "deploy.sh", prefix], cwd=tmp, check=True)
                 self.assertTrue(os.path.samefile(original.fileno(), default))
                 self.assertEqual(original.read(), b"default pi")
+            compatible = prefix / "libexec/pi-rust/pi"
+            self.assertTrue(compatible.samefile(installed))
             self.assertFalse(installed.is_symlink())
             self.assertTrue(os.access(installed, os.X_OK))
             self.assertEqual(set(bindir.iterdir()), {installed, default})

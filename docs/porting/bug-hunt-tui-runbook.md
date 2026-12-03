@@ -20,7 +20,7 @@ Use one shell as `osso`. Keep Bug Hunt idle, with no active child agents. Do not
 ```sh
 id=8b16b6e4-5ae8-4dc0-96bc-cfb9ea75bde7
 cwd=/home/osso/Repos/pi
-rust=/home/osso/Projects/pi-rust/target/debug/pi
+rust="$HOME/.local/libexec/pi-rust/pi"  # installed Rust binary, argv[0] recognized by the TS server
 unit=pi-bughunt-8b16b6e4.service
 sock="$XDG_RUNTIME_DIR/pi-bughunt-8b16b6e4.sock"
 file="$HOME/.config/pi/agent/sessions/--home-osso-Repos-pi--/2026-11-20T09-06-46-575Z_$id.jsonl"
