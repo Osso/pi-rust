@@ -1012,17 +1012,22 @@ async fn load_attach_session_target(
         .await
         .map_err(|error| HandlerError::new(error.to_string()))??
     } else {
-        let local_sessions = SessionManager::list(&ctx.cwd()?, Some(&session_dir), None, control_db_path.as_ref())
-            .map_err(|error| HandlerError::new(error.to_string()))?;
-        let all_sessions = SessionManager::list_all(Some(&session_dir), None, control_db_path.as_ref())
-            .map_err(|error| HandlerError::new(error.to_string()))?;
-        dedupe_sessions_by_path(
-            local_sessions
-                .into_iter()
-                .chain(all_sessions)
-                .map(AttachSessionInfo::from)
-                .collect(),
-        )
+        let cwd = ctx.cwd()?;
+        tokio::task::spawn_blocking(move || -> Result<_, HandlerError> {
+            let local_sessions = SessionManager::list(&cwd, Some(&session_dir), None, control_db_path.as_ref())
+                .map_err(|error| HandlerError::new(error.to_string()))?;
+            let all_sessions = SessionManager::list_all(Some(&session_dir), None, control_db_path.as_ref())
+                .map_err(|error| HandlerError::new(error.to_string()))?;
+            Ok(dedupe_sessions_by_path(
+                local_sessions
+                    .into_iter()
+                    .chain(all_sessions)
+                    .map(AttachSessionInfo::from)
+                    .collect(),
+            ))
+        })
+        .await
+        .map_err(|error| HandlerError::new(error.to_string()))??
     };
     Ok(
         match find_matching_session(&sessions, selectors.0.as_ref(), selectors.2.as_ref()) {
