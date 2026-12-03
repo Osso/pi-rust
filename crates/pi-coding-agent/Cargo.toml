@@ -310,6 +310,10 @@ name = "server_worker"
 path = "tests/server_worker.rs"
 
 [[test]]
+name = "sketchy_parity"
+path = "tests/sketchy_parity.rs"
+
+[[test]]
 name = "server_worker_lifecycle"
 path = "tests/bin/server_worker_lifecycle.rs"
 harness = false

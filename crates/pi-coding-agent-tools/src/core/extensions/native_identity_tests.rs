@@ -73,6 +73,39 @@ async fn project_extension_entries_have_distinct_native_factories() {
 }
 
 #[tokio::test]
+async fn manifestless_directory_entry_keeps_its_extension_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = dir.path().join("agent");
+    for name in ["sketchy", "unregistered"] {
+        let subdir = agent.join("extensions").join(name);
+        fs::create_dir_all(&subdir).unwrap();
+        fs::write(subdir.join("index.ts"), "").unwrap();
+    }
+    let mut registry = ExtensionRegistry::new();
+    registry.register_hidden("<native:extensions/sketchy/index.ts>", factory());
+    let result = registry
+        .discover_and_load_extensions(
+            &[],
+            &dir.path().to_str().unwrap().into(),
+            &agent.to_str().unwrap().into(),
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.extensions.len(), 1);
+    assert_eq!(
+        result.extensions[0].read().path,
+        agent.join("extensions/sketchy/index.ts").to_str().unwrap()
+    );
+    assert_eq!(result.errors.len(), 1);
+    assert_eq!(
+        result.errors[0].path,
+        agent.join("extensions/unregistered/index.ts").to_str().unwrap()
+    );
+}
+
+#[tokio::test]
 async fn native_file_stem_loads_discovered_extension() {
     let dir = tempfile::tempdir().unwrap();
     let agent = dir.path().join("agent");
