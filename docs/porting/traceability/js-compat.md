@@ -178,7 +178,7 @@ Added in `2f83d590`, merged in `69696cba`.
 
 | Source behavior | Rust helper | Proof |
 |---|---|---|
-| Global nonempty literal-pattern replacement with no captures; `$$`, `$&`, prefix and suffix expand relative to each original match; `$1` remains literal | `string::replace_global`, reuses `expand_replacement`; nonempty search precondition explicit | `tests/string_replace.rs::globally_expands_against_each_original_match`: two matches with distinct original prefixes/suffixes, no match, replacement containing matched text; [subagent proof](extension-examples-n.md#batch-n-fidelity-corrections-f1f4-u3) compares actual chained child tasks/results to pinned TS |
+| Global nonempty literal-pattern replacement with no captures; `$$`, `$&`, prefix and suffix expand relative to each original match; `$1` remains literal | `string::replace_global`, shares `append_substitution` with first-match replacement; nonempty search precondition explicit | `tests/string_replace.rs::globally_expands_against_each_original_match`: two matches with distinct original prefixes/suffixes, no match, replacement containing matched text; [subagent proof](extension-examples-n.md#batch-n-fidelity-corrections-f1f4-u3) compares actual chained child tasks/results to pinned TS |
 
 This narrow helper does not claim empty-pattern UTF-16 regex or capture-group
 semantics. `string-RED.log` used the existing first-only helper as the behavioral
@@ -279,6 +279,8 @@ SSH path replacement now returns native text; its quote helper serializes native
 JsValue into a JSON wire literal, without a checked/lossy projection. Inline-bash
 replacement output now matches its already-native event text authority. Legacy
 example modules still have separate pre-existing Q18 adaptation gaps.
+
+A local debug-build probe replaced `${value}` with `界` in `key=${value};` repeated 4,096 times. Every call produced 4,096 copies of `key=界;`. The median of nine calls after two warmups was 4.646 ms at `9f1a148b1` and 0.064 ms at `77138dc68`. This measures literal global replacement, not regex replacement or application runtime.
 
 Proof ledger (mandatory cargo runner, -j4):
 - replace-red.log: new raw-unit API fixture rejected by the old scalar signature
