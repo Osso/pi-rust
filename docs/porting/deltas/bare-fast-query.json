@@ -2,6 +2,7 @@
   "classification": "frozen-baseline-with-approved-delta",
   "approved": "2026-12-03",
   "base": "57306b4d8442e673e1ec8020da9bf534002983ef",
+  "approvedDeltaCommit": "a9baeb0a2",
   "test": "differential_codex_fast_handlers",
   "frozen": {
     "name": "toggle",
@@ -15,7 +16,7 @@
   },
   "native": {
     "name": "toggle",
-    "commandDescription": "Show fast mode or set Codex priority or ultrafast processing from the main thread",
+    "commandDescription": "Show Codex fast mode, or set it from the main thread (on|off|ultra)",
     "serviceTier": null,
     "notifications": [["Fast mode: off", "info"], ["Fast mode: off", "info"]],
     "statuses": [],

@@ -30,7 +30,7 @@ Common pin: `4f9e6f8a4`. Source: `packages/coding-agent/extensions/codex-fast/sr
 ## Approved bare `/fast` query (2026-12-03)
 
 - Empty or whitespace-only arguments report the shared authority's `Fast mode: off|on|ultra` and clear the editor, including in children and without a supported model. No authority write, custom entry, status update, or model message. The explicit setters retain the existing child and provider guards, persistence, and status behavior.
-- [Approved delta](../deltas/bare-fast-query.json) records the frozen toggle result, the native query result, and the changed command description. The same differential retains all 15 cases and compares all other fields to the unchanged frozen oracle. Native tests cover all three query results, whitespace, missing model, and shared child authority. Runtime proof is pending because the locked reference checkouts are absent in this environment.
+- [Approved delta](../deltas/bare-fast-query.json) records the frozen toggle result, the native query result, and the changed command description from TS counterpart `a9baeb0a2`. The same differential retains all 15 cases and compares all other fields to the unchanged frozen oracle. Native tests cover all three query results, whitespace, missing model, and shared child authority. Runtime proof is pending because the locked reference checkouts are absent in this environment.
 
 ## Re-pin to `258073c32` (2026-11-24)
 
