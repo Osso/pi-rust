@@ -1641,6 +1641,30 @@ fn stabilizes_partial_closing_fence_rendering() {
 }
 
 #[test]
+fn identical_text_keeps_render_cache_but_append_and_resize_refresh_it() {
+    let color = Rc::new(std::cell::Cell::new(44));
+    let background = color.clone();
+    let style = DefaultTextStyle {
+        bg_color: Some(Box::new(move |text| {
+            JsString::from(format!("\x1b[{}m", background.get())) + text + "\x1b[49m"
+        })),
+        ..DefaultTextStyle::default()
+    };
+    let mut md = markdown_with("first", 0, 0, Some(style), MarkdownOptions::default());
+    let mut lines = md.render(8);
+    assert_eq!(lines, ["\x1b[44mfirst   \x1b[49m"]);
+    lines.clear();
+
+    color.set(45);
+    md.set_text("first");
+    assert_eq!(md.render(8), ["\x1b[44mfirst   \x1b[49m"]);
+    md.set_text("first!");
+    assert_eq!(md.render(8), ["\x1b[45mfirst!  \x1b[49m"]);
+    color.set(46);
+    assert_eq!(md.render(9), ["\x1b[46mfirst!   \x1b[49m"]);
+}
+
+#[test]
 fn incremental_text_change_updates_rendered_output() {
     let _guard = lock();
     let mut markdown = markdown("first paragraph");

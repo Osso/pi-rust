@@ -115,9 +115,7 @@ pub struct Markdown {
     theme: Rc<dyn MarkdownTheme>,
     default_text_style: Option<DefaultTextStyle>,
     options: MarkdownOptions,
-    cached_text: Option<JsString>,
-    cached_width: Option<usize>,
-    cached_lines: Option<Vec<JsString>>,
+    render_cache: Option<(usize, Vec<JsString>)>,
     previous_token_caches: Vec<TokenRenderCache>,
     mermaid_enabled: bool,
     mermaid_streaming: bool,
@@ -152,9 +150,7 @@ impl Markdown {
             theme,
             default_text_style,
             options,
-            cached_text: None,
-            cached_width: None,
-            cached_lines: None,
+            render_cache: None,
             previous_token_caches: Vec::new(),
             mermaid_enabled: false,
             mermaid_streaming: false,
@@ -198,33 +194,29 @@ impl Markdown {
     }
 
     fn clear_render_cache(&mut self) {
-        self.cached_text = None;
-        self.cached_width = None;
-        self.cached_lines = None;
+        self.render_cache = None;
     }
 
     fn render_cached_tokens(&mut self, tokens: &[Token], width: usize) -> Vec<JsString> {
+        let mut previous_caches = std::mem::take(&mut self.previous_token_caches).into_iter();
         let mut caches = Vec::with_capacity(tokens.len());
         let mut lines = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
             let next_type = tokens.get(index + 1).map(lexer::type_name);
             let fingerprint = serde_json::to_string(token).expect("Markdown token serialization");
-            let previous = self.previous_token_caches.get(index).filter(|cache| {
+            let previous = previous_caches.next().filter(|cache| {
                 cache.width == width
                     && cache.next_token_type.as_deref() == next_type
                     && cache.fingerprint == fingerprint
             });
-            let wrapped_lines = match previous {
-                Some(cache) => cache.wrapped_lines.clone(),
-                None => self.render_and_wrap_token(token, width, next_type),
-            };
-            lines.extend(wrapped_lines.iter().cloned());
-            caches.push(TokenRenderCache {
+            let cache = previous.unwrap_or_else(|| TokenRenderCache {
                 next_token_type: next_type.map(str::to_string),
                 width,
                 fingerprint,
-                wrapped_lines,
+                wrapped_lines: self.render_and_wrap_token(token, width, next_type),
             });
+            lines.extend(cache.wrapped_lines.iter().cloned());
+            caches.push(cache);
         }
         self.previous_token_caches = caches;
         lines
@@ -1106,17 +1098,14 @@ fn distribute_remaining_column_growth(column_widths: &mut [usize], natural_width
 
 impl Component for Markdown {
     fn render(&mut self, width: usize) -> Vec<JsString> {
-        if self.cached_lines.is_some()
-            && self.cached_text.as_ref() == Some(&self.text)
-            && self.cached_width == Some(width)
+        if let Some((cached_width, lines)) = &self.render_cache
+            && *cached_width == width
         {
-            return self.cached_lines.clone().unwrap_or_default();
+            return lines.clone();
         }
 
         let result = self.render_content(width);
-        self.cached_text = Some(self.text.clone());
-        self.cached_width = Some(width);
-        self.cached_lines = Some(result.clone());
+        self.render_cache = Some((width, result.clone()));
         result
     }
 
