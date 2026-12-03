@@ -2406,7 +2406,6 @@ fn list_sessions_from_dir(
             sessions.push(info);
         }
     }
-    sort_session_infos(&mut sessions);
     Ok(sessions)
 }
 

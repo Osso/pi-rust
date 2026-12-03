@@ -1208,6 +1208,46 @@ fn listing_backfills_native_unindexed_custom_root_before_scoped_query() {
     assert_eq!(json!(session_info_values(native_all)), source_all);
 }
 
+#[test]
+fn custom_root_backfill_writes_in_scan_order_and_lists_newest_first() {
+    fn stored_ids(db: &std::path::Path) -> Vec<String> {
+        let db = rusqlite::Connection::open(db).unwrap();
+        db.prepare("SELECT id FROM session_metadata ORDER BY rowid")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("sessions");
+    std::fs::create_dir(&dir).unwrap();
+    let cwd = dir.to_str().unwrap();
+    for (id, timestamp) in [("a", "2026-01-01T00:00:00.000Z"), ("b", "2026-02-01T00:00:00.000Z")] {
+        let header = json!({"type":"session","version":3,"id":id,"timestamp":timestamp,"cwd":cwd});
+        let message = json!({"type":"message","id":"user","parentId":null,"timestamp":timestamp,
+            "message":{"role":"user","content":id,"timestamp":0}});
+        std::fs::write(dir.join(format!("{id}.jsonl")), format!("{header}\n{message}\n")).unwrap();
+    }
+    let source_db = tmp.path().join("source.sqlite");
+    let native_db = tmp.path().join("native.sqlite");
+    let mut ts = oracle::TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
+    let source = call(&mut ts, json!({"op":"list","dir":cwd,"cwd":cwd,"db":source_db}));
+    assert_eq!((&source[0]["id"], &source[1]["id"]), (&json!("b"), &json!("a")));
+    let cwd = JsString::from(cwd);
+    let native = SessionManager::list(
+        &cwd,
+        Some(&cwd),
+        None,
+        Some(&JsString::from(native_db.to_str().unwrap())),
+    )
+    .unwrap();
+    assert_eq!(json!(session_info_values(native)), source);
+    assert_eq!(stored_ids(&source_db), ["a", "b"]);
+    assert_eq!(stored_ids(&native_db), stored_ids(&source_db));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn cold_root_backfill_skips_indexed_transcript_bodies() {

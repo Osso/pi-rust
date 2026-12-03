@@ -82,6 +82,8 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED (2026-12-03):** With one already-indexed transcript and 20,000 metadata rows for another root, `59c5b3ca8` reduced median debug CLI lookup time from 89.9 to 62.7 ms (five samples per binary, same private DB, root marker cleared before each lookup). Every lookup reported the same missing session and restored the root marker. The metadata count was 20,001 before and after the run. Scans with missing transcripts still reread the path index before writing. This measures a cold index marker, not a cold OS cache or Desktop attach latency.
 
+**VERIFIED (2026-12-03):** `custom_root_backfill_writes_in_scan_order_and_lists_newest_first` compares two transcripts against the frozen runtime. Both list newest first (`b`, `a`). Before the fix, Rust also inserted the SQLite rows in that order; TypeScript inserted them in directory scan order (`a`, `b`). The custom-directory scanner now leaves display sorting to the listing callers. The default-root scanner is unchanged.
+
 ## Re-pin delta: append persistence lifecycle (2026-11-24)
 
 **VERIFIED:** Source commits `c8d96ead1`, `9f4d9b564`, and `4dfd0739b` persist the first user or assistant message, roll back an appended in-memory entry and leaf when transcript persistence fails, and repair a loaded transcript's final line before its first append. A valid unterminated JSON record gets a newline; an incomplete tail is truncated. If the path has been removed, the `stat` error propagates instead of recreating the file.
