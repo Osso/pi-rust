@@ -824,6 +824,35 @@ fn render_cases() -> Vec<Value> {
             }));
         }
     }
+    add_focused_render_cases(&mut cases);
+    let long_url = format!("https://example.com/path,data:{}", "x".repeat(20_000));
+    cases.push(json!({
+        "name": "e731-long-bare-url",
+        "markdown": long_url,
+        "width": 80,
+        "paddingX": 0,
+        "paddingY": 0,
+        "hyperlinks": true,
+    }));
+    for (index, markdown) in SPEC_CORPUS.iter().enumerate() {
+        for width in [25usize, 60] {
+            cases.push(json!({
+                "name": format!("spec-render-{index}-{width}"),
+                "markdown": markdown,
+                "width": width,
+                "paddingX": 0,
+                "paddingY": 0,
+                "hyperlinks": false,
+            }));
+        }
+    }
+    add_styled_corpus_cases(&mut cases);
+    add_render_option_cases(&mut cases);
+    add_render_style_cases(&mut cases);
+    cases
+}
+
+fn add_focused_render_cases(cases: &mut Vec<Value>) {
     let focused_cases = [
         (
             "reference-link-backslash",
@@ -863,27 +892,9 @@ fn render_cases() -> Vec<Value> {
             "hyperlinks": hyperlinks,
         }));
     }
-    let long_url = format!("https://example.com/path,data:{}", "x".repeat(20_000));
-    cases.push(json!({
-        "name": "e731-long-bare-url",
-        "markdown": long_url,
-        "width": 80,
-        "paddingX": 0,
-        "paddingY": 0,
-        "hyperlinks": true,
-    }));
-    for (index, markdown) in SPEC_CORPUS.iter().enumerate() {
-        for width in [25usize, 60] {
-            cases.push(json!({
-                "name": format!("spec-render-{index}-{width}"),
-                "markdown": markdown,
-                "width": width,
-                "paddingX": 0,
-                "paddingY": 0,
-                "hyperlinks": false,
-            }));
-        }
-    }
+}
+
+fn add_styled_corpus_cases(cases: &mut Vec<Value>) {
     for (index, markdown) in LEX_CORPUS.iter().enumerate().step_by(7) {
         cases.push(json!({
             "name": format!("render-hyperlinks-{index}"),
@@ -909,9 +920,6 @@ fn render_cases() -> Vec<Value> {
             "defaultTextStyle": { "bgColor": "bgBlue" }
         }));
     }
-    add_render_option_cases(&mut cases);
-    add_render_style_cases(&mut cases);
-    cases
 }
 
 fn add_render_option_cases(cases: &mut Vec<Value>) {
