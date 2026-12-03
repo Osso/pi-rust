@@ -487,7 +487,14 @@ pub async fn export_session_to_html(
     state: Option<&AgentState>,
     options: Option<ExportOptions>,
 ) -> Result<JsString, ExportError> {
-    let options = options.unwrap_or_default();
+    crate::core::tools::edit::with_edit_preview_turn(|| write_session_html(sm, state, options.unwrap_or_default()))
+}
+
+fn write_session_html(
+    sm: &SessionManager,
+    state: Option<&AgentState>,
+    options: ExportOptions,
+) -> Result<JsString, ExportError> {
     let session_file = sm
         .get_session_file()
         .ok_or_else(|| ExportError::Message("Cannot export in-memory session to HTML".into()))?
