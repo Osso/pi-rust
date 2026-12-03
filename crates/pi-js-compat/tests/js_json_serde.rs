@@ -31,8 +31,8 @@ fn object_fields_and_scalar_serde_value_inputs_are_exact() {
         )]
         args: JsObject,
     }
-    let source = r#"{"args":{"ascii":1,"\ud800":"\udfff"}}"#;
-    let record: Record = serde_json::from_str(source).unwrap();
+    let source = r#"{"args":{"2":[],"10":{},"ascii":1,"\ud800":"\udfff"}}"#;
+    let record: Record = serde_json::from_str(r#"{"args":{"ascii":1,"10":{},"\ud800":"\udfff","2":[]}}"#).unwrap();
     assert_eq!(record.args.get("ascii"), Some(&JsValue::Number(1.0)));
     assert!(record.args.contains_key(&JsString::from_utf16(vec![0xd800])));
     assert_eq!(serde_json::to_string(&record).unwrap(), source);
@@ -81,6 +81,11 @@ fn serde_string_does_not_replace_lone_surrogates() {
     assert_eq!(text.units(), &[0xd800, 0x78, 0xdfff]);
     assert_eq!(serde_json::to_string(&text).unwrap(), r#""\ud800x\udfff""#);
     assert!(text.to_utf8().is_err());
+
+    let mixed = JsString::from_utf16(vec![0xd800, 0x22, 0x5c, 8, 12, 10, 13, 9, 0x1a, 0xd83d, 0xde00, 0xdfff]);
+    let expected = r#""\ud800\"\\\b\f\n\r\t\u001a😀\udfff""#;
+    assert_eq!(serde_json::to_vec(&mixed).unwrap(), expected.as_bytes());
+    assert_eq!(serde_json::from_str::<JsString>(expected).unwrap(), mixed);
 }
 
 #[test]

@@ -269,7 +269,9 @@ fn find_unit_sequence_with_prefixes(text: &[u16], pattern: &[u16], prefixes: &[u
 /// Other serde formats are unsupported: their string model cannot represent lone surrogates.
 impl serde::Serialize for JsString {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        JsValue::String(self.clone()).serialize(serializer)
+        let mut output = String::new();
+        write_string(&mut output, self);
+        serialize_fragment(output, serializer)
     }
 }
 
@@ -403,10 +405,13 @@ pub enum JsValue {
 
 impl serde::Serialize for JsValue {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let raw =
-            serde_json::value::RawValue::from_string(stringify_lossless(self)).map_err(serde::ser::Error::custom)?;
-        raw.serialize(serializer)
+        serialize_fragment(stringify_lossless(self), serializer)
     }
+}
+
+fn serialize_fragment<S: serde::Serializer>(json: String, serializer: S) -> Result<S::Ok, S::Error> {
+    let raw = serde_json::value::RawValue::from_string(json).map_err(serde::ser::Error::custom)?;
+    serde::Serialize::serialize(&raw, serializer)
 }
 
 /// Requires a serde_json text/bytes deserializer; see [`JsString`]'s serde contract.
@@ -443,7 +448,7 @@ impl<'de> serde::Deserialize<'de> for JsValue {
 /// carry lone surrogates through serde's map-key interface, so emit the whole
 /// object through the shared lossless value serializer.
 pub fn serialize_object<S: serde::Serializer>(object: &JsObject, serializer: S) -> Result<S::Ok, S::Error> {
-    serde::Serialize::serialize(&JsValue::Object(object.clone()), serializer)
+    serialize_fragment(write_json(WriteStep::Object(object, 0), None), serializer)
 }
 
 pub fn deserialize_object<'de, D: serde::Deserializer<'de>>(d: D) -> Result<JsObject, D::Error> {
@@ -770,30 +775,22 @@ fn parse_with_string_boundary(text: JsString, lossless: bool) -> Result<JsValue,
 
 /// `JSON.stringify(value)`.
 pub fn stringify(value: &Value) -> String {
-    let mut output = String::new();
-    write_value(&mut output, &JsValue::from(value), None, 0);
-    output
+    write_json(WriteStep::Value(&JsValue::from(value), 0), None)
 }
 
 /// `JSON.stringify(value, null, 2)`.
 pub fn stringify_pretty(value: &Value) -> String {
-    let mut output = String::new();
-    write_value(&mut output, &JsValue::from(value), Some(2), 0);
-    output
+    write_json(WriteStep::Value(&JsValue::from(value), 0), Some(2))
 }
 
 /// `JSON.stringify(value)` retaining lone surrogate escapes.
 pub fn stringify_lossless(value: &JsValue) -> String {
-    let mut output = String::new();
-    write_value(&mut output, value, None, 0);
-    output
+    write_json(WriteStep::Value(value, 0), None)
 }
 
 /// `JSON.stringify(value, null, 2)` retaining lone surrogate escapes.
 pub fn stringify_lossless_pretty(value: &JsValue) -> String {
-    let mut output = String::new();
-    write_value(&mut output, value, Some(2), 0);
-    output
+    write_json(WriteStep::Value(value, 0), Some(2))
 }
 
 /// `Object.entries(object)` for UTF-16 keys: array indices first, then insertion order.
@@ -1173,77 +1170,78 @@ impl Parser {
 }
 
 /// Iterative so a deeply nested value cannot exhaust the stack; output matches `JSON.stringify`.
-fn write_value(output: &mut String, value: &JsValue, indent: Option<usize>, depth: usize) {
+fn write_json(root: WriteStep<'_>, indent: Option<usize>) -> String {
+    let mut output = String::new();
     let separator = if indent.is_some() { ": " } else { ":" };
-    let mut pending = vec![WriteStep::Value(value, depth)];
+    let mut pending = vec![root];
     while let Some(step) = pending.pop() {
         match step {
             WriteStep::Text(text) => output.push_str(text),
-            WriteStep::LineBreak(depth) => push_line_break(output, indent, depth),
+            WriteStep::LineBreak(spaces) => {
+                output.push('\n');
+                output.extend(std::iter::repeat_n(' ', spaces));
+            }
             WriteStep::Key(key) => {
-                write_string(output, key);
+                write_string(&mut output, key);
                 output.push_str(separator);
             }
-            WriteStep::Value(value, depth) => write_scalar_or_open(output, value, depth, &mut pending),
+            WriteStep::Object(object, depth) | WriteStep::Value(JsValue::Object(object), depth) => {
+                output.push('{');
+                let entries = object_entries_lossless(object)
+                    .into_iter()
+                    .map(|(key, value)| (Some(key), value));
+                schedule_members(&mut pending, entries, "}", depth, indent);
+            }
+            WriteStep::Value(JsValue::Array(items), depth) => {
+                output.push('[');
+                schedule_members(&mut pending, items.iter().map(|item| (None, item)), "]", depth, indent);
+            }
+
+            WriteStep::Value(JsValue::Null, _) => output.push_str("null"),
+            WriteStep::Value(JsValue::Bool(flag), _) => output.push_str(if *flag { "true" } else { "false" }),
+            WriteStep::Value(JsValue::Number(number), _) if number.is_finite() => {
+                output.push_str(&js_number_to_string(*number))
+            }
+            WriteStep::Value(JsValue::Number(_), _) => output.push_str("null"),
+            WriteStep::Value(JsValue::String(text), _) => write_string(&mut output, text),
         }
     }
+    output
 }
 
 enum WriteStep<'a> {
     Value(&'a JsValue, usize),
+    Object(&'a JsObject, usize),
     Key(&'a JsString),
     Text(&'static str),
     LineBreak(usize),
 }
 
-/// Writes a scalar, or opens a container and schedules its members and closing bracket.
-fn write_scalar_or_open<'a>(output: &mut String, value: &'a JsValue, depth: usize, pending: &mut Vec<WriteStep<'a>>) {
-    let members: Vec<(Option<&'a JsString>, &'a JsValue)> = match value {
-        JsValue::Null => return output.push_str("null"),
-        JsValue::Bool(flag) => return output.push_str(if *flag { "true" } else { "false" }),
-        JsValue::Number(number) => {
-            if number.is_finite() {
-                output.push_str(&js_number_to_string(*number));
-            } else {
-                output.push_str("null");
-            }
-            return;
-        }
-        JsValue::String(text) => return write_string(output, text),
-        JsValue::Array(items) => items.iter().map(|item| (None, item)).collect(),
-        JsValue::Object(object) => object_entries_lossless(object)
-            .into_iter()
-            .map(|(key, value)| (Some(key), value))
-            .collect(),
-    };
-    let (open, close) = if matches!(value, JsValue::Array(_)) {
-        ("[", "]")
-    } else {
-        ("{", "}")
-    };
-    output.push_str(open);
-    if members.is_empty() {
-        output.push_str(close);
+fn schedule_members<'a>(
+    pending: &mut Vec<WriteStep<'a>>,
+    members: impl DoubleEndedIterator<Item = (Option<&'a JsString>, &'a JsValue)> + ExactSizeIterator,
+    close: &'static str,
+    depth: usize,
+    indent: Option<usize>,
+) {
+    pending.push(WriteStep::Text(close));
+    if members.len() == 0 {
         return;
     }
-    pending.push(WriteStep::Text(close));
-    pending.push(WriteStep::LineBreak(depth));
-    for (position, (key, member)) in members.into_iter().enumerate().rev() {
-        pending.push(WriteStep::Value(member, depth + 1));
+    if let Some(width) = indent {
+        pending.push(WriteStep::LineBreak(width * depth));
+    }
+    for (position, (key, value)) in members.enumerate().rev() {
+        pending.push(WriteStep::Value(value, depth + 1));
         if let Some(key) = key {
             pending.push(WriteStep::Key(key));
         }
-        pending.push(WriteStep::LineBreak(depth + 1));
-        if position > 0 {
+        if let Some(width) = indent {
+            pending.push(WriteStep::LineBreak(width * (depth + 1)));
+        }
+        if position != 0 {
             pending.push(WriteStep::Text(","));
         }
-    }
-}
-
-fn push_line_break(output: &mut String, indent: Option<usize>, depth: usize) {
-    if let Some(width) = indent {
-        output.push('\n');
-        output.push_str(&" ".repeat(width * depth));
     }
 }
 
