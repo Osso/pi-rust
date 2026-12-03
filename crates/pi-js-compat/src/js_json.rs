@@ -82,8 +82,9 @@ impl JsString {
             output.extend_from_slice(replacement.units());
             return Self(output);
         }
+        let prefixes = build_unit_prefix_table(pattern.units());
         let mut start = 0;
-        while let Some(offset) = find_unit_sequence(&self.0[start..], pattern.units()) {
+        while let Some(offset) = find_unit_sequence_with_prefixes(&self.0[start..], pattern.units(), &prefixes) {
             let index = start + offset;
             output.extend_from_slice(&self.0[start..index]);
             output.extend_from_slice(replacement.units());
@@ -244,6 +245,10 @@ fn find_unit_sequence(text: &[u16], pattern: &[u16]) -> Option<usize> {
         return Some(0);
     }
     let prefixes = build_unit_prefix_table(pattern);
+    find_unit_sequence_with_prefixes(text, pattern, &prefixes)
+}
+
+fn find_unit_sequence_with_prefixes(text: &[u16], pattern: &[u16], prefixes: &[usize]) -> Option<usize> {
     let mut matched = 0;
     for (index, unit) in text.iter().enumerate() {
         while matched > 0 && *unit != pattern[matched] {

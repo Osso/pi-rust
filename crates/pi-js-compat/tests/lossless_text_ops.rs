@@ -8,6 +8,10 @@ fn search_slicing_and_replacement_operate_on_utf16_units() {
     assert_eq!(value.find_from(&low, 2), Some(4));
     assert_eq!(value.slice(1, 2), low);
     assert_eq!(value.replace(&low, "z").units(), &[0xd83d, 0x7a, 0x78, 0xd83d, 0x7a]);
+    let overlapping = JsString::from_utf16(vec![0x61, 0xd800, 0x61, 0xd800, 0x61, 0x61, 0xd800, 0x61]);
+    let pattern = JsString::from_utf16(vec![0x61, 0xd800, 0x61]);
+    assert_eq!(overlapping.replace(&pattern, "z").units(), &[0x7a, 0xd800, 0x61, 0x7a]);
+    assert_eq!(low.replace("", "z").units(), &[0x7a, 0xde00, 0x7a]);
     let mut edited = value.clone();
     edited.replace_range(1..2, "z");
     assert_eq!(edited.units(), &[0xd83d, 0x7a, 0x78, 0xd83d, 0xde00]);
