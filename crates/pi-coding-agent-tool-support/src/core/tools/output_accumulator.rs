@@ -122,7 +122,7 @@ impl OutputAccumulator {
 
         self.total_raw_bytes += data.len();
         let decoded = self.decoder.decode(data);
-        self.append_decoded_text(JsString::from(decoded));
+        self.append_decoded_text(&decoded);
 
         if self.temp_file.is_some() || self.should_use_temp_file() {
             self.ensure_temp_file()?;
@@ -140,7 +140,7 @@ impl OutputAccumulator {
         }
         self.finished = true;
         let decoded = self.decoder.finish();
-        self.append_decoded_text(JsString::from(decoded));
+        self.append_decoded_text(&decoded);
         if self.should_use_temp_file() {
             self.ensure_temp_file()?;
         }
@@ -214,45 +214,34 @@ impl OutputAccumulator {
         self.current_line_bytes
     }
 
-    fn append_decoded_text(&mut self, text: JsString) {
+    fn append_decoded_text(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
 
-        let bytes = encode_node_utf8(&text).len();
-        self.total_decoded_bytes += bytes;
-        self.tail_text.push_str(&text);
-        self.tail_bytes += bytes;
+        self.total_decoded_bytes += text.len();
+        self.tail_text.push_str(text);
+        self.tail_bytes += text.len();
         if self.tail_bytes as f64 > self.max_rolling_bytes * 2.0 {
             self.trim_tail();
         }
-        self.update_line_counters(&text, bytes);
+        self.update_line_counters(text);
     }
 
-    fn update_line_counters(&mut self, text: &JsString, bytes: usize) {
-        let open_line_bytes = if self.has_open_line { self.current_line_bytes } else { 0 };
-        let Some(last_newline) = text.units().iter().rposition(|unit| *unit == 0x0a) else {
-            self.current_line_bytes = open_line_bytes + bytes;
-            self.has_open_line = true;
-            self.total_lines = self.completed_lines + 1;
-            return;
-        };
-
-        let newlines = text.units().iter().filter(|unit| **unit == 0x0a).count();
-        self.completed_lines += newlines;
-        let tail = text.slice(last_newline + 1, text.len());
-        if tail.is_empty() {
-            let ended_line_start = text.units()[..last_newline]
-                .iter()
-                .rposition(|unit| *unit == 0x0a)
-                .map_or(0, |index| index + 1);
-            let ended_line = text.slice(ended_line_start, last_newline);
-            let continuing_line_bytes = if newlines == 1 { open_line_bytes } else { 0 };
-            self.current_line_bytes = continuing_line_bytes + encode_node_utf8(&ended_line).len();
-        } else {
-            self.current_line_bytes = encode_node_utf8(&tail).len();
+    fn update_line_counters(&mut self, text: &str) {
+        for segment in text.split_inclusive('\n') {
+            if !self.has_open_line {
+                self.current_line_bytes = 0;
+            }
+            if let Some(ended) = segment.strip_suffix('\n') {
+                self.current_line_bytes += ended.len();
+                self.completed_lines += 1;
+                self.has_open_line = false;
+            } else {
+                self.current_line_bytes += segment.len();
+                self.has_open_line = true;
+            }
         }
-        self.has_open_line = !tail.is_empty();
         self.total_lines = self.completed_lines + usize::from(self.has_open_line);
     }
 
