@@ -186,7 +186,7 @@ async fn load_fixture(
     )
     .await
     .unwrap();
-    let models = ModelRegistry::in_memory(AuthStorage::in_memory(Default::default())).unwrap();
+    let models = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
     let mut runner = ExtensionRunner::new(
         vec![extension.clone()],
         runtime,
