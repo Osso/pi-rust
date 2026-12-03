@@ -659,6 +659,118 @@ async fn parent_search_omits_abandoned_branch_entries() {
     assert_eq!(details(&abandoned)["totalMatches"], json!(0));
 }
 
+const LARGE_PARENT_ENTRIES: usize = 2000;
+const LARGE_PARENT_ENTRY_BYTES: usize = 64 * 1024;
+const LARGE_PARENT_MATCH_EVERY: usize = 100;
+/// The 128 MiB transcript must stream: peak growth stays well below the file size.
+const LARGE_PARENT_MAX_PEAK_GROWTH_KIB: u64 = 64 * 1024;
+
+/// Appends a long active branch to a persisted parent transcript without holding it in memory.
+fn append_large_parent_branch(path: &JsString) {
+    use std::io::Write;
+    let path = path.to_utf8().expect("parent path");
+    let transcript = std::fs::read_to_string(&path).expect("parent transcript");
+    let last_line = transcript.lines().last().expect("parent entry");
+    let last: serde_json::Value = serde_json::from_str(last_line).expect("parent entry JSON");
+    let mut parent_id = last["id"].as_str().expect("parent entry id").to_owned();
+    let mut file = std::io::BufWriter::new(
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("open parent transcript"),
+    );
+    let padding = "hay ".repeat(LARGE_PARENT_ENTRY_BYTES / 4);
+    for index in 0..LARGE_PARENT_ENTRIES {
+        let word = if index % LARGE_PARENT_MATCH_EVERY == 0 {
+            "needle"
+        } else {
+            "straw"
+        };
+        let id = format!("large{index:05}");
+        let entry = serde_json::json!({
+            "type": "message",
+            "id": id,
+            "parentId": parent_id,
+            "timestamp": "2026-01-01T00:00:00.000Z",
+            "message": {"role": "user", "content": format!("{word} {index} {padding}"), "timestamp": index},
+        });
+        serde_json::to_writer(&mut file, &entry).expect("write parent entry");
+        file.write_all(b"\n").expect("write parent newline");
+        parent_id = id;
+    }
+    file.flush().expect("flush parent transcript");
+}
+
+/// Resets and reads this process's peak resident set (Linux `clear_refs` value 5).
+fn reset_peak_rss() {
+    std::fs::write("/proc/self/clear_refs", "5").expect("reset peak RSS");
+}
+
+fn read_rss_kib(field: &str) -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").expect("process status");
+    let line = status
+        .lines()
+        .find(|line| line.starts_with(field))
+        .expect("memory field");
+    line.split_whitespace()
+        .nth(1)
+        .expect("memory value")
+        .parse()
+        .expect("memory KiB")
+}
+
+#[tokio::test]
+async fn parent_search_streams_a_large_transcript_without_loading_it() {
+    let (_temp_dir, mut manager) = manager_fixture();
+    manager
+        .append_message(user_message("parent root", 0))
+        .expect("append parent root");
+    manager.persist_for_recovery().expect("persist parent");
+    let path = manager.get_session_file().cloned().expect("parent path");
+    drop(manager);
+    append_large_parent_branch(&path);
+    let context = parent_context(Some(path), Some("child")).await;
+    reset_peak_rss();
+    let baseline = read_rss_kib("VmRSS:");
+
+    let result = search_parent(json!({"query":"NEEDLE", "limit": 2, "context_entries": 1}), context)
+        .await
+        .expect("search large parent");
+
+    let peak_growth = read_rss_kib("VmHWM:").saturating_sub(baseline);
+    assert!(
+        peak_growth < LARGE_PARENT_MAX_PEAK_GROWTH_KIB,
+        "parent search grew peak RSS by {peak_growth} KiB"
+    );
+    assert_eq!(
+        details(&result)["totalMatches"],
+        json!(LARGE_PARENT_ENTRIES / LARGE_PARENT_MATCH_EVERY)
+    );
+    let ids = details(&result)["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| {
+            (
+                entry["id"].as_string().expect("id").to_utf8().expect("id"),
+                entry["matched"].as_bool(),
+            )
+        })
+        .collect::<Vec<_>>();
+    // Oldest first: the root entry is large00000's context neighbor.
+    let expected = [
+        ("large00000", Some(true)),
+        ("large00001", Some(false)),
+        ("large00099", Some(false)),
+        ("large00100", Some(true)),
+        ("large00101", Some(false)),
+    ]
+    .map(|(id, matched)| (id.to_owned(), matched));
+    assert_eq!(ids.len(), expected.len() + 1, "{ids:?}");
+    assert_eq!(ids[0].1, Some(false));
+    assert_eq!(ids[1..], expected);
+}
+
 #[tokio::test]
 async fn parent_search_requires_child_identity_and_a_persisted_parent() {
     let (_temp_dir, _manager, path) = timestamped_fixture(2);

@@ -21,11 +21,10 @@ use crate::core::extensions::types::{
     ExtensionContext, ToolDefinition, ToolRenderContext, ToolRenderResultOptions, infallible_render_call,
     infallible_render_result,
 };
-use crate::core::session_history::{
-    SessionFileHistoryReverse, SessionHistoryReverse, read_session_file_history_reverse, read_session_history_reverse,
-};
-use crate::core::session_manager::SessionEntry;
+use crate::core::session_history::{read_session_file_history_reverse, read_session_history_reverse};
+use crate::core::session_manager::{SessionEntry, SessionManagerError};
 use crate::modes::interactive::theme::{Theme, ThemeColor};
+use std::collections::{BTreeMap, HashMap};
 
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 50;
@@ -114,9 +113,23 @@ impl SearchSourceKind {
     }
 }
 
+/// Where to re-read history from; each search pass streams it newest first.
 enum HistorySession {
-    Current(SessionHistoryReverse),
-    Parent(SessionFileHistoryReverse),
+    Current { branch: Vec<SessionEntry>, path: JsString },
+    Parent { path: JsString },
+}
+
+/// One bounded searchable entry, remembered between the matching and page-reading passes.
+struct IndexedEntry {
+    matched: bool,
+    location: EntryLocation,
+}
+
+enum EntryLocation {
+    /// Found again by ID in the page-reading pass.
+    Id(JsString),
+    /// Entries without an ID are kept whole; `None` once moved into the page.
+    Retained(Option<Box<SearchableSessionEntry>>),
 }
 
 struct HistorySearchSource {
@@ -583,10 +596,12 @@ fn resolve_current_history_source(context: &ExtensionContext) -> Result<HistoryS
         .iter()
         .filter_map(|entry| entry.id().cloned())
         .collect();
-    let history = read_session_history_reverse(session.get_branch(None), Some(path));
     Ok(HistorySearchSource {
         kind: SearchSourceKind::CurrentSession,
-        session: HistorySession::Current(history),
+        session: HistorySession::Current {
+            branch: session.get_branch(None),
+            path,
+        },
         context_entry_ids: Some(context_entry_ids),
     })
 }
@@ -610,7 +625,9 @@ fn resolve_parent_history_source(context: &ExtensionContext) -> Result<HistorySe
         .ok_or_else(|| ToolError::new("search_parent_session_history requires a persisted parent session"))?;
     Ok(HistorySearchSource {
         kind: SearchSourceKind::ParentSession,
-        session: HistorySession::Parent(read_session_file_history_reverse(parent_session_path)),
+        session: HistorySession::Parent {
+            path: parent_session_path,
+        },
         context_entry_ids: None,
     })
 }
@@ -631,14 +648,38 @@ fn resolve_history_source(
     }
 }
 
-impl HistorySearchSource {
-    fn read_history_reverse(&mut self) -> Result<Vec<SessionEntry>, ToolError> {
-        match &mut self.session {
-            HistorySession::Current(history) => history.collect::<Result<_, _>>(),
-            HistorySession::Parent(history) => history.collect::<Result<_, _>>(),
+impl HistorySession {
+    /// Reads history newest first, holding one entry at a time; `visit` returns false to stop.
+    fn read_history_reverse(&self, mut visit: impl FnMut(&SessionEntry) -> bool) -> Result<(), ToolError> {
+        type Entries = Box<dyn Iterator<Item = Result<SessionEntry, SessionManagerError>>>;
+        let entries: Entries = match self {
+            Self::Current { branch, path } => {
+                Box::new(read_session_history_reverse(branch.clone(), Some(path.clone())))
+            }
+            Self::Parent { path } => Box::new(read_session_file_history_reverse(path.clone())),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|cause| ToolError::new(cause.message()))?;
+            if !visit(&entry) {
+                break;
+            }
         }
-        .map_err(|cause| ToolError::new(cause.message()))
+        Ok(())
     }
+}
+
+/// Streams in-bounds searchable entries newest first; `visit` returns false to stop.
+fn read_searchable_entries(
+    source: &HistorySearchSource,
+    options: &HistorySearchOptions,
+    mut visit: impl FnMut(SearchableSessionEntry) -> bool,
+) -> Result<(), ToolError> {
+    source.session.read_history_reverse(|entry| {
+        let searchable = is_within_bounds(entry, options)
+            .then(|| searchable_entry(entry))
+            .flatten();
+        searchable.is_none_or(&mut visit)
+    })
 }
 
 fn encode_bounded_cursor(options: &HistorySearchOptions, remaining_matches: usize) -> JsString {
@@ -651,32 +692,35 @@ fn encode_bounded_cursor(options: &HistorySearchOptions, remaining_matches: usiz
     base64.replace('+', "-").replace('/', "_").trim_end_matches('=').into()
 }
 
-fn read_searchable_entries(
-    source: &mut HistorySearchSource,
+/// First pass: remember only each entry's ID and match flag, in result order.
+fn index_searchable_entries(
+    source: &HistorySearchSource,
     options: &HistorySearchOptions,
-) -> Result<Vec<SearchableSessionEntry>, ToolError> {
-    let history = source.read_history_reverse()?;
-    let mut entries = history
-        .iter()
-        .filter(|entry| is_within_bounds(entry, options))
-        .filter_map(searchable_entry)
-        .collect::<Vec<_>>();
+) -> Result<Vec<IndexedEntry>, ToolError> {
+    let mut entries = Vec::new();
+    read_searchable_entries(source, options, |searchable| {
+        let matched = searchable
+            .search_texts
+            .iter()
+            .any(|text| text.to_lowercase().contains(&options.normalized_query));
+        let location = match searchable.entry.id().cloned() {
+            Some(id) => EntryLocation::Id(id),
+            None => EntryLocation::Retained(Some(Box::new(searchable))),
+        };
+        entries.push(IndexedEntry { matched, location });
+        true
+    })?;
     if !options.newest_first {
         entries.reverse();
     }
     Ok(entries)
 }
 
-fn find_match_indexes(entries: &[SearchableSessionEntry], query: &JsString) -> Vec<usize> {
+fn find_match_indexes(entries: &[IndexedEntry]) -> Vec<usize> {
     entries
         .iter()
         .enumerate()
-        .filter(|(_, entry)| {
-            entry
-                .search_texts
-                .iter()
-                .any(|text| text.to_lowercase().contains(query))
-        })
+        .filter(|(_, entry)| entry.matched)
         .map(|(index, _)| index)
         .collect()
 }
@@ -695,34 +739,70 @@ fn select_page(match_indexes: &[usize], options: &HistorySearchOptions, has_curs
     SearchPage { offset, match_indexes }
 }
 
-fn select_page_entries(
+/// Second pass: re-read history and keep only the page's entries and their context.
+fn read_page_entries(
     source: &HistorySearchSource,
-    searchable_entries: &[SearchableSessionEntry],
+    indexed: &mut [IndexedEntry],
     options: &HistorySearchOptions,
     page: &SearchPage,
-) -> Vec<SessionHistorySearchEntry> {
-    let included_indexes = selected_indexes(&page.match_indexes, options.context_entries, searchable_entries.len());
+) -> Result<Vec<SessionHistorySearchEntry>, ToolError> {
+    let included_indexes = selected_indexes(&page.match_indexes, options.context_entries, indexed.len());
     let matched_indexes: HashSet<usize> = page.match_indexes.iter().copied().collect();
-    searchable_entries
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| included_indexes.contains(index))
-        .map(|(index, searchable)| {
-            let entry_id = searchable.entry.id().cloned().unwrap_or_default();
-            SessionHistorySearchEntry {
-                id: entry_id.clone(),
-                timestamp: searchable.entry.timestamp().cloned().unwrap_or_default(),
-                entry_type: searchable.entry.entry_type().to_owned(),
-                role: searchable.role.clone(),
-                content: searchable.content.clone(),
-                matched: matched_indexes.contains(&index),
-                compacted: source
-                    .context_entry_ids
-                    .as_ref()
-                    .map(|context_entry_ids| !context_entry_ids.contains(&entry_id)),
+    let mut selected = BTreeMap::new();
+    let mut wanted = HashMap::new();
+    for &index in &included_indexes {
+        match &mut indexed[index].location {
+            EntryLocation::Id(id) => {
+                wanted.insert(id.clone(), index);
             }
-        })
-        .collect()
+            EntryLocation::Retained(searchable) => {
+                if let Some(searchable) = searchable.take() {
+                    selected.insert(index, *searchable);
+                }
+            }
+        }
+    }
+    if !wanted.is_empty() {
+        read_searchable_entries(source, options, |searchable| {
+            let found = searchable.entry.id().and_then(|id| wanted.remove(id));
+            if let Some(index) = found {
+                selected.insert(index, searchable);
+            }
+            !wanted.is_empty()
+        })?;
+    }
+    if !wanted.is_empty() {
+        return Err(ToolError::new(format!(
+            "{} entries disappeared from history during the search",
+            source.kind.name()
+        )));
+    }
+    let entries = selected
+        .into_iter()
+        .map(|(index, searchable)| build_search_entry(source, searchable, matched_indexes.contains(&index)))
+        .collect();
+    Ok(entries)
+}
+
+fn build_search_entry(
+    source: &HistorySearchSource,
+    searchable: SearchableSessionEntry,
+    matched: bool,
+) -> SessionHistorySearchEntry {
+    let entry_id = searchable.entry.id().cloned().unwrap_or_default();
+    let compacted = source
+        .context_entry_ids
+        .as_ref()
+        .map(|context_entry_ids| !context_entry_ids.contains(&entry_id));
+    SessionHistorySearchEntry {
+        id: entry_id,
+        timestamp: searchable.entry.timestamp().cloned().unwrap_or_default(),
+        entry_type: searchable.entry.entry_type().to_owned(),
+        role: searchable.role,
+        content: searchable.content,
+        matched,
+        compacted,
+    }
 }
 
 fn next_cursor(options: &HistorySearchOptions, total_matches: usize, page: &SearchPage) -> Option<JsString> {
@@ -762,7 +842,7 @@ fn build_search_result(
 }
 
 fn execute_search(
-    mut source: HistorySearchSource,
+    source: HistorySearchSource,
     params: SearchCurrentSessionHistoryParams,
 ) -> Result<AgentToolResult, ToolError> {
     let query = params.query.trim();
@@ -773,10 +853,10 @@ fn execute_search(
         )));
     }
     let options = parse_search_options(source.kind.name(), &params)?;
-    let searchable_entries = read_searchable_entries(&mut source, &options)?;
-    let match_indexes = find_match_indexes(&searchable_entries, &options.normalized_query);
+    let mut indexed = index_searchable_entries(&source, &options)?;
+    let match_indexes = find_match_indexes(&indexed);
     let page = select_page(&match_indexes, &options, params.cursor.is_some());
-    let entries = select_page_entries(&source, &searchable_entries, &options, &page);
+    let entries = read_page_entries(&source, &mut indexed, &options, &page)?;
     let cursor = next_cursor(&options, match_indexes.len(), &page);
     build_search_result(&source, query, match_indexes.len(), &page, cursor, entries)
 }

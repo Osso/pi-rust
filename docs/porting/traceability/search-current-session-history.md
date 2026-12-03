@@ -54,3 +54,7 @@ Do not treat earlier `4f9e6f8a4` history-search evidence as proof for this delta
 ## Runtime progress at `0da55c1d3`
 
 The frozen tools await transcript I/O. Both Rust history tools now run the reverse scan and search on the blocking pool. Current-session search captures the branch, file path, and context IDs before the handoff. `blocking_session_scans::history_scan_allows_runtime_progress` blocks opening a compacted transcript with a Linux file lease. It checks that another task on the same runtime can release the reader before the tool returns the compacted match.
+
+## Streaming search (2026-12-03)
+
+A child's `search_parent_session_history` over a 434 MB parent transcript grew one worker to 11 GB and triggered a host OOM kill. The search now makes two streaming passes: the first keeps only each in-bounds entry's ID and match flag; the second re-reads history and keeps only the page entries and their context neighbors. Entries without an ID are retained from the first pass. If a selected ID disappears between passes, the tool fails explicitly instead of returning a partial page. Results, ordering and cursors are unchanged; all 17 native and 43 session-tool differential tests pass. `parent_search_streams_a_large_transcript_without_loading_it` searches a 128 MiB parent transcript: peak RSS growth was 1,248,652 KiB before the change and is below the 64 MiB limit after it.
