@@ -102,13 +102,11 @@ pub fn replace(input: impl Into<JsString>, search: impl Into<JsString>, replacem
     let input = input.into();
     let search = search.into();
     let replacement = replacement.into();
-    let Some(index) = input.find(&search) else {
+    let length = search.len();
+    let Some(index) = input.find(search) else {
         return input;
     };
-    let end = index + search.len();
-    let prefix = input.slice(0, index);
-    let suffix = input.slice(end, input.len());
-    prefix.clone() + expand_replacement(&replacement, &search, &prefix, &suffix) + suffix
+    replace_at_indices(&input, std::iter::once(index), length, &replacement)
 }
 
 /// Global literal-pattern replacement with ECMAScript replacement expansion.
@@ -122,45 +120,51 @@ pub fn replace_global(
     let search = search.into();
     let replacement = replacement.into();
     assert!(!search.is_empty(), "global replacement requires a nonempty search");
-    let mut output = JsString::default();
-    let mut previous_end = 0;
-    while let Some(index) = input.find_from(&search, previous_end) {
-        let end = index + search.len();
-        output.push_str(input.slice(previous_end, index));
-        output.push_str(expand_replacement(
-            &replacement,
-            &search,
-            &input.slice(0, index),
-            &input.slice(end, input.len()),
-        ));
-        previous_end = end;
-    }
-    output.push_str(input.slice(previous_end, input.len()));
-    output
+    let matches = crate::js_json::nonempty_match_indices(input.units(), search.units());
+    replace_at_indices(&input, matches, search.len(), &replacement)
 }
 
-fn expand_replacement(replacement: &JsString, matched: &JsString, prefix: &JsString, suffix: &JsString) -> JsString {
-    let mut output = JsString::default();
-    let mut index = 0;
-    while index < replacement.len() {
-        let unit = replacement.units()[index];
-        if unit != b'$' as u16 {
-            output.push_unit(unit);
-            index += 1;
+fn replace_at_indices(
+    input: &JsString,
+    matches: impl Iterator<Item = usize>,
+    search_len: usize,
+    replacement: &JsString,
+) -> JsString {
+    let text = input.units();
+    let expand = replacement.units().contains(&u16::from(b'$'));
+    let mut output = Vec::with_capacity(text.len());
+    let mut previous_end = 0;
+    for start in matches {
+        let end = start + search_len;
+        output.extend_from_slice(&text[previous_end..start]);
+        if expand {
+            append_substitution(&mut output, replacement.units(), text, start..end);
+        } else {
+            output.extend_from_slice(replacement.units());
+        }
+        previous_end = end;
+    }
+    output.extend_from_slice(&text[previous_end..]);
+    JsString::from_utf16(output)
+}
+
+fn append_substitution(output: &mut Vec<u16>, replacement: &[u16], input: &[u16], matched: std::ops::Range<usize>) {
+    let mut units = replacement.iter().copied().peekable();
+    while let Some(unit) = units.next() {
+        if unit != u16::from(b'$') {
+            output.push(unit);
             continue;
         }
-        match replacement.units().get(index + 1) {
-            Some(0x24) => output.push_unit(b'$' as u16),
-            Some(0x26) => output.push_str(matched),
-            Some(0x60) => output.push_str(prefix),
-            Some(0x27) => output.push_str(suffix),
+        match units.peek() {
+            Some(0x24) => output.push(unit),
+            Some(0x26) => output.extend_from_slice(&input[matched.clone()]),
+            Some(0x60) => output.extend_from_slice(&input[..matched.start]),
+            Some(0x27) => output.extend_from_slice(&input[matched.end..]),
             _ => {
-                output.push_unit(unit);
-                index += 1;
+                output.push(unit);
                 continue;
             }
         }
-        index += 2;
+        units.next();
     }
-    output
 }

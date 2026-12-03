@@ -8,6 +8,7 @@ fn matches_node_replace_and_replace_all_on_raw_units() {
         JsString::from_utf16(vec![0xd800, 88, 0xdc00]),
         JsString::from("😀😀"),
         JsString::from("abc"),
+        JsString::from_utf16(vec![0xd800, 88, 0xd83d, 0xde00, 88, 0xdfff]),
         JsString::from_utf16(vec![0xd800, 0xd800]),
     ];
     let searches = [
@@ -22,6 +23,7 @@ fn matches_node_replace_and_replace_all_on_raw_units() {
         JsString::from_utf16(vec![0xdc01]),
         JsString::from(""),
         JsString::from("$"),
+        JsString::from("literal"),
         JsString::from("😀"),
     ];
     let mut cases = Vec::new();

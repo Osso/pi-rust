@@ -82,10 +82,8 @@ impl JsString {
             output.extend_from_slice(replacement.units());
             return Self(output);
         }
-        let prefixes = build_unit_prefix_table(pattern.units());
         let mut start = 0;
-        while let Some(offset) = find_unit_sequence_with_prefixes(&self.0[start..], pattern.units(), &prefixes) {
-            let index = start + offset;
+        for index in nonempty_match_indices(self.units(), pattern.units()) {
             output.extend_from_slice(&self.0[start..index]);
             output.extend_from_slice(replacement.units());
             start = index + pattern.len();
@@ -238,6 +236,19 @@ fn build_unit_prefix_table(pattern: &[u16]) -> Vec<usize> {
         prefixes[index] = matched;
     }
     prefixes
+}
+
+/// Offsets of non-overlapping matches in the original UTF-16 input.
+pub(crate) fn nonempty_match_indices<'a>(text: &'a [u16], pattern: &'a [u16]) -> impl Iterator<Item = usize> + 'a {
+    assert!(!pattern.is_empty());
+    let prefixes = build_unit_prefix_table(pattern);
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        let offset = find_unit_sequence_with_prefixes(&text[start..], pattern, &prefixes)?;
+        let index = start + offset;
+        start = index + pattern.len();
+        Some(index)
+    })
 }
 
 fn find_unit_sequence(text: &[u16], pattern: &[u16]) -> Option<usize> {
