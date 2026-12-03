@@ -1,0 +1,27 @@
+{
+  "classification": "frozen-baseline-with-approved-delta",
+  "approved": "2026-12-03",
+  "base": "57306b4d8442e673e1ec8020da9bf534002983ef",
+  "approvedDeltaCommit": "a9baeb0a2",
+  "test": "differential_codex_fast_handlers",
+  "frozen": {
+    "name": "toggle",
+    "commandDescription": "Toggle Codex priority or ultrafast processing from the main thread",
+    "serviceTier": null,
+    "notifications": [["Fast mode: on", "info"], ["Fast mode: off", "info"]],
+    "statuses": [["codex-fast", "fast"], ["codex-fast", null]],
+    "editor": ["", ""],
+    "entries": [["codex-fast-mode", {"serviceTier": "priority"}], ["codex-fast-mode", {"serviceTier": null}]],
+    "handlerResult": null
+  },
+  "native": {
+    "name": "toggle",
+    "commandDescription": "Show Codex fast mode, or set it from the main thread (on|off|ultra)",
+    "serviceTier": null,
+    "notifications": [["Fast mode: off", "info"], ["Fast mode: off", "info"]],
+    "statuses": [],
+    "editor": ["", ""],
+    "entries": [],
+    "handlerResult": null
+  }
+}

@@ -408,7 +408,20 @@ async fn differential_codex_fast_handlers() {
     let expected: Vec<Value> =
         pi_js_compat::js_json::from_value(&response["output"]["results"].clone()).expect("oracle results");
     let actual = rust_fast_results(&cases).await;
-    assert_eq!(actual, expected);
+    assert_eq!(actual.len(), expected.len());
+    let delta = json::parse(include_str!("../../../docs/porting/deltas/bare-fast-query.json"))
+        .expect("approved fast query delta");
+    for (native, mut frozen) in actual.iter().zip(expected) {
+        assert_eq!(frozen["commandDescription"], delta["frozen"]["commandDescription"]);
+        assert_eq!(native["commandDescription"], delta["native"]["commandDescription"]);
+        if frozen["name"] == "toggle" {
+            assert_eq!(frozen, delta["frozen"]);
+            assert_eq!(native, &delta["native"]);
+        } else {
+            frozen["commandDescription"] = delta["native"]["commandDescription"].clone();
+            assert_eq!(native, &frozen);
+        }
+    }
 }
 
 #[tokio::test]

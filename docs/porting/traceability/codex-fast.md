@@ -5,17 +5,17 @@ Common pin: `4f9e6f8a4`. Source: `packages/coding-agent/extensions/codex-fast/sr
 
 | TypeScript symbol / branch | Rust item | Proof |
 |---|---|---|
-| `default` factory with `CodexFastOptions.authority` | `codex_fast_extension`, `CodexFastOptions`, `register` | `bundled_commands.rs::fast_toggles_priority_and_updates_status`; differential `toggle` |
-| `FastModeAuthority` shared across runtimes | `FastModeAuthority` (`Arc<Mutex<Option<FastServiceTier>>>`) | `fast_shares_authority_and_blocks_child_commands`; differential `child` |
+| `default` factory with `CodexFastOptions.authority` | `codex_fast_extension`, `CodexFastOptions`, `register` | `bundled_commands.rs::fast_queries_current_mode_without_side_effects`; differential description delta |
+| `FastModeAuthority` shared across runtimes | `FastModeAuthority` (`Arc<Mutex<Option<FastServiceTier>>>`) | `fast_shares_authority_and_blocks_child_setters`; differential `child` |
 | `supportsFastMode` (three Codex providers, plus non-built-in providers using `openai-responses`) | `supports_fast_mode` | differential built-in cases; targeted custom-relay API/provider matrix |
-| `requestedFastMode` (`""`, `on`, `ultra`, `off`, invalid) | `requested_fast_mode` | differential `toggle`, `explicit`, `ultra`; behavioral command tests |
+| `requestedFastMode` (`""`, `on`, `ultra`, `off`, invalid) | `handle_fast_command` (query), `requested_fast_mode` (setters) | approved `toggle` delta; differential `explicit`, `ultra`, `invalid-command`; behavioral command tests |
 | `fastModeLabel` | `fast_mode_label` | differential notifications/statuses |
 | `parsePersistedServiceTier` (`null`, `priority`, `ultrafast`, other) | `parse_persisted_service_tier` | differential `restore-ultrafast`, `persisted-null-over-config` |
 | `readPersistedFastMode` (newest valid custom entry wins, including compacted ancestors) | `read_persisted_fast_mode` | differential `restore-ultrafast`, `persisted-null-over-config`; compacted-session test added |
 | `readConfiguredFastMode` (`defaultCodexFastMode`) | `read_configured_fast_mode` | differential `restore-configured` |
 | `persistFastMode` (`codex-fast-mode`, `{serviceTier}`) | `persist_fast_mode` | differential `explicit`, `ultra` |
 | `updateFastStatus` (`fast`, `fast ultra`, unset) | `update_fast_status` | differential statuses; `codex_fast_status_reads_current_authority_and_display_override` checks live authority and supported/unsupported/missing display model |
-| `handleFastCommand` (child guard, usage, provider guard, toggle, notify, editor clear) | `handle_fast_command` | differential command cases; behavioral tests |
+| `handleFastCommand` (child guard, usage, provider guard, frozen toggle, notify, editor clear) | `handle_fast_command`, `report_fast_mode` | differential command cases, approved query delta; behavioral tests |
 | `session_start` and `session_tree` restore + status | `restore_fast_mode` in `codex_fast_extension` | differential `restore-*`; `fast_restores_the_branch_selected_by_session_tree` |
 | `model_select` status refresh | `on_model_select` handler | differential `model-switch` |
 | `before_provider_request` injection uses the request's `event.model` and warns on non-object payloads | handler in `codex_fast_extension` | differential `ultra`, `non-object-payload`, and `pool-request-model` |
@@ -26,6 +26,11 @@ Common pin: `4f9e6f8a4`. Source: `packages/coding-agent/extensions/codex-fast/sr
   `serviceTier: null` match.
 - Settings are read through `SettingsManager::get_merged_settings` (the Rust
   equivalent of `getMergedSettings`).
+
+## Approved bare `/fast` query (2026-12-03)
+
+- Empty or whitespace-only arguments report the shared authority's `Fast mode: off|on|ultra` and clear the editor, including in children and without a supported model. No authority write, custom entry, status update, or model message. The explicit setters retain the existing child and provider guards, persistence, and status behavior.
+- [Approved delta](../deltas/bare-fast-query.json) records the frozen toggle result, the native query result, and the changed command description from TS counterpart `a9baeb0a2`. The same differential retains all 15 cases and compares all other fields to the unchanged frozen oracle. Native tests cover all three query results, whitespace, missing model, and shared child authority. Runtime proof is pending because the locked reference checkouts are absent in this environment.
 
 ## Re-pin to `258073c32` (2026-11-24)
 

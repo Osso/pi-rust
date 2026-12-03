@@ -7,8 +7,8 @@ use pi_ai::types::Model;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::core::extensions::types::{
-    BeforeProviderRequestEvent, BoxFuture, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError,
-    ModelSelectEvent, NotifyType, SessionTreeEvent,
+    BeforeProviderRequestEvent, BoxFuture, ExtensionApi, ExtensionCommandContext, ExtensionContext, ExtensionUiContext,
+    HandlerError, ModelSelectEvent, NotifyType, SessionTreeEvent,
 };
 use crate::core::session_history::read_session_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
@@ -86,17 +86,8 @@ pub fn supports_fast_mode(model: Option<&Model>) -> bool {
             .any(|provider| provider == &model.provider)
 }
 
-pub fn requested_fast_mode(
-    args: impl Into<JsString>,
-    current_tier: Option<FastServiceTier>,
-) -> Option<RequestedFastMode> {
+pub fn requested_fast_mode(args: impl Into<JsString>) -> Option<RequestedFastMode> {
     let requested = args.into().trim().to_lowercase();
-    if requested.is_empty() {
-        return Some(match current_tier {
-            None => RequestedFastMode::Tier(FastServiceTier::Priority),
-            Some(_) => RequestedFastMode::Off,
-        });
-    }
     match &requested {
         value if value == "on" => Some(RequestedFastMode::Tier(FastServiceTier::Priority)),
         value if value == "ultra" => Some(RequestedFastMode::Tier(FastServiceTier::Ultrafast)),
@@ -214,6 +205,15 @@ fn persist_fast_mode(pi: &ExtensionApi, authority: &FastModeAuthority) -> Result
     pi.append_entry(&FAST_MODE_ENTRY.into(), Some(JsValue::Object(data)))
 }
 
+fn report_fast_mode(ui: &dyn ExtensionUiContext, authority: &FastModeAuthority) -> Result<(), HandlerError> {
+    ui.notify(
+        &format!("Fast mode: {}", fast_mode_label(authority.service_tier())).into(),
+        Some(NotifyType::Info),
+    )?;
+    ui.set_editor_text(&JsString::default())?;
+    Ok(())
+}
+
 pub async fn handle_fast_command(
     args: impl Into<JsString>,
     ctx: &ExtensionCommandContext,
@@ -221,6 +221,10 @@ pub async fn handle_fast_command(
     authority: &FastModeAuthority,
 ) -> Result<(), HandlerError> {
     let ui = ctx.ui()?;
+    let args = args.into().trim();
+    if args.is_empty() {
+        return report_fast_mode(ui.as_ref(), authority);
+    }
     if is_child_runtime(ctx)? {
         ui.notify(
             &"Fast mode is controlled by the main thread".into(),
@@ -229,7 +233,7 @@ pub async fn handle_fast_command(
         ui.set_editor_text(&JsString::default())?;
         return Ok(());
     }
-    let Some(requested) = requested_fast_mode(args, authority.service_tier()) else {
+    let Some(requested) = requested_fast_mode(args) else {
         ui.notify(&"Usage: /fast [on|off|ultra]".into(), Some(NotifyType::Warning))?;
         ui.set_editor_text(&JsString::default())?;
         return Ok(());
@@ -248,12 +252,7 @@ pub async fn handle_fast_command(
     });
     persist_fast_mode(pi, authority)?;
     update_fast_status(ctx, authority, ctx.model()?.as_ref())?;
-    ui.notify(
-        &format!("Fast mode: {}", fast_mode_label(authority.service_tier())).into(),
-        Some(NotifyType::Info),
-    )?;
-    ui.set_editor_text(&JsString::default())?;
-    Ok(())
+    report_fast_mode(ui.as_ref(), authority)
 }
 
 fn restore_fast_mode(ctx: &ExtensionContext, authority: &FastModeAuthority) -> Result<(), HandlerError> {
@@ -273,7 +272,7 @@ pub fn codex_fast_extension(pi: &ExtensionApi, options: &CodexFastOptions) -> Re
     let authority = options.authority.clone();
     pi.register_command(
         "fast",
-        Some("Toggle Codex priority or ultrafast processing from the main thread".into()),
+        Some("Show Codex fast mode, or set it from the main thread (on|off|ultra)".into()),
         None,
         {
             let authority = authority.clone();
