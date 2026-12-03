@@ -34,6 +34,34 @@ fn run_startup(agent: &Path, temp: &Path) -> (i32, String) {
 }
 
 #[test]
+fn bug_hunt_addons_load_together_with_the_normal_extension_set() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    let agent = temp.path().join("agent");
+    write(&root.join("package.json"), r#"{"name":"pi-monorepo"}"#);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    for file in ["prompt-url-widget.ts", "redraws.ts", "tps.ts"] {
+        let path = root.join(".pi/extensions").join(file);
+        write(&path, "export default function () {}\n");
+        command.arg("-e").arg(path);
+    }
+    write(&agent.join("extensions/lt-watch.ts"), "export default function () {}\n");
+    let output = command
+        .args(["--list-models", "claude-bridge"])
+        .current_dir(root)
+        .env("HOME", temp.path())
+        .env("PI_CODING_AGENT_DIR", agent)
+        .env("PI_CODING_AGENT_STATE_DIR", temp.path().join("state"))
+        .env("PI_OFFLINE", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(!stderr.contains("Failed to load extension"), "{stderr}");
+    assert!(String::from_utf8(output.stdout).unwrap().contains("claude-bridge"));
+}
+
+#[test]
 fn startup_rejects_removed_disable_broadcast_extension() {
     let temp = tempfile::tempdir().expect("temp dir");
     let agent = temp.path().join("agent");

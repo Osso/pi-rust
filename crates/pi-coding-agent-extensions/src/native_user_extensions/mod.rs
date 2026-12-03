@@ -5,13 +5,31 @@ use std::sync::Arc;
 use crate::core::extensions::ExtensionRegistry;
 
 pub mod claude_bridge;
+pub mod lt_watch;
 pub mod pi_atlas;
+pub mod prompt_url_widget;
 pub mod redraws;
 pub mod regex_replace;
 
 /// Register native user ports without loading them until a user path selects them.
 pub fn register(registry: &mut ExtensionRegistry) {
     claude_bridge::register(registry);
+    lt_watch::register(registry);
+    registry.register_hidden("<native:pi-monorepo/.pi/extensions/redraws.ts>", redraws::factory());
+    registry.register_hidden(
+        "<native:pi-monorepo/.pi/extensions/tps.ts>",
+        Arc::new(|api| {
+            let result = crate::tps::extension(api);
+            Box::pin(async move { result })
+        }),
+    );
+    registry.register_hidden(
+        "<native:pi-monorepo/.pi/extensions/prompt-url-widget.ts>",
+        Arc::new(|api| {
+            let result = prompt_url_widget::extension(api);
+            Box::pin(async move { result })
+        }),
+    );
     registry.register_hidden(
         "<native:@mohndoe/pi-atlas>",
         Arc::new(|api| {
