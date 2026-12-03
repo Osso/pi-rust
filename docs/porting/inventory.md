@@ -14,9 +14,9 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 VERIFIED (Git): `367d0b41a054c3394797b32b53334aa57bb9d6a5`, tree `755a567b9f8eb9455ea7e2d9d373f94120caa63d`, is two commits after `6610f7afd`. The base matrix is Rust commit `e526a1c42` (905 rows, 210,656 lines), after the [prompt filename warning closure](repin-6610f7afd-proof.md#implementation-closure).
 
-VERIFIED (inventory): the matrix has **905 unique files / 210,670 lines**: `done` 874, `gap` 29, `partial` 0, `todo` 2. See the [active re-pin proof inventory](repin-367d0b41a-proof.md).
+VERIFIED (inventory): the matrix has **905 unique files / 210,670 lines**: `done` 876, `gap` 29, `partial` 0, `todo` 0. See the [active re-pin proof inventory](repin-367d0b41a-proof.md).
 
-VERIFIED (classification): the [eight package paths](repin-classification.json) match `git diff --name-status -M50% 6610f7afd 367d0b41a -- packages`. Only `coding-agent/src/cli/args.ts` and `coding-agent/src/core/prompt-templates.ts` reopen. Four documents and two test files do not enter the matrix. The previous classification is at `e526a1c42:docs/porting/repin-classification.json`.
+VERIFIED (classification): the [eight package paths](repin-classification.json) match `git diff --name-status -M50% 6610f7afd 367d0b41a -- packages`. Only `coding-agent/src/cli/args.ts` and `coding-agent/src/core/prompt-templates.ts` reopened; both are now closed. Four documents and two test files do not enter the matrix. The previous classification is at `e526a1c42:docs/porting/repin-classification.json`.
 
 ## Repeatable validation
 
