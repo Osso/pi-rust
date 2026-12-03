@@ -307,9 +307,7 @@ async fn login_anthropic(
                 .to_owned()).into(),
         ),
     }) {
-        server.close();
-        manual_abort.abort(None);
-        return Err(AuthError::from(error));
+        return Err(abandon_login(server, &manual_abort, AuthError::from(error)));
     }
 
     let manual_prompt = interaction.manual_code_input(AuthPrompt {
@@ -356,9 +354,7 @@ async fn login_anthropic(
         );
     }
     if let Some(Err(error)) = &manual {
-        server.close();
-        manual_abort.abort(None);
-        return Err(AuthError::from(error.clone()));
+        return Err(abandon_login(server, &manual_abort, AuthError::from(error.clone())));
     }
 
     let (code, state, server) = resolve_anthropic_callback_code(
@@ -374,15 +370,20 @@ async fn login_anthropic(
     if let Err(error) = interaction.notify(AuthEvent::Progress {
         message: ("Exchanging authorization code for tokens...".to_owned()).into(),
     }) {
-        server.close();
-        manual_abort.abort(None);
-        return Err(AuthError::from(error));
+        return Err(abandon_login(server, &manual_abort, AuthError::from(error)));
     }
     // Frozen returns the exchange promise without awaiting it inside the server-close finally.
     server.close();
     let credential = exchange_authorization_code(runtime, &code, &state, &pkce.verifier, REDIRECT_URI).await;
     manual_abort.abort(None);
     credential.map_err(AuthError::from)
+}
+
+/// Closes the callback server and cancels the manual prompt before failing login.
+fn abandon_login(server: CallbackServer, manual_abort: &AbortController, error: AuthError) -> AuthError {
+    server.close();
+    manual_abort.abort(None);
+    error
 }
 
 async fn resolve_anthropic_callback_code(
@@ -399,9 +400,7 @@ async fn resolve_anthropic_callback_code(
             Some(input) => match resolve_manual_input(&input, verifier) {
                 Ok(resolved) => resolved,
                 Err(error) => {
-                    server.close();
-                    manual_abort.abort(None);
-                    return Err(error);
+                    return Err(abandon_login(server, manual_abort, error));
                 }
             },
             None => (None, None),
@@ -425,21 +424,23 @@ async fn resolve_anthropic_callback_code(
         match resolved {
             Ok(resolved) => (code, state) = resolved,
             Err(error) => {
-                server.close();
-                manual_abort.abort(None);
-                return Err(error);
+                return Err(abandon_login(server, manual_abort, error));
             }
         }
     }
     let Some(code) = code.filter(|code| !code.is_empty()) else {
-        server.close();
-        manual_abort.abort(None);
-        return Err(AuthError::failed("Missing authorization code"));
+        return Err(abandon_login(
+            server,
+            manual_abort,
+            AuthError::failed("Missing authorization code"),
+        ));
     };
     let Some(state) = state.filter(|state| !state.is_empty()) else {
-        server.close();
-        manual_abort.abort(None);
-        return Err(AuthError::failed("Missing OAuth state"));
+        return Err(abandon_login(
+            server,
+            manual_abort,
+            AuthError::failed("Missing OAuth state"),
+        ));
     };
     Ok((code, state, server))
 }
