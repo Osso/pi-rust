@@ -5,15 +5,21 @@ Frozen `packages/agent-core/src/harness/utils/truncate.ts:1–344`, 4f9e6f8a4. R
 | Frozen symbol / branches | Proof |
 |---|---|
 | constants/options/result types (1–53) | `truncate::constants_and_default_options_match_source`, full result comparisons |
-| UTF-8 length and replacement helpers (55–110) | `lossless_core_utils` 20-case raw-unit differential matrix, retained `differential_truncate` tail corpus and Buffer-unavailable oracle |
+| UTF-8 length and replacement helpers (55–110) | `lossless_core_utils` raw-unit differential matrix, retained `differential_truncate` tail corpus and Buffer-unavailable oracle |
 | `formatSize` (115–123) | eight integer threshold differential cases plus 11 full-number-domain cases: fractional/negative/negative-zero, NaN, infinities, exponent notation and rounding thresholds |
 | `truncateHead` (133–210) | Final LF is excluded from line/fit-byte limits; empty content has zero lines; keeps complete lines and drops a final LF only when truncating |
-| `truncateTail` (220–284), byte suffix helper (291–330) | Final LF is excluded from line/fit-byte limits; differential byte-tail corpus, partial/whole lines, zero limits and 20 native matrix cases; raw unpaired units preserved when untouched, Node UTF-8 replacement when encoded for a truncated suffix |
+| `truncateTail` (220–284), byte suffix helper (291–330) | Final LF is excluded from line/fit-byte limits; differential byte-tail corpus, partial/whole lines, zero limits and native raw-unit cases; raw unpaired units preserved when untouched, Node UTF-8 replacement when encoded for a truncated suffix |
 | `truncateLine` (336–344) | Counts UTF-16 units and uses exported `sliceHead`; cuts do not split valid surrogate pairs. Covered by focused and frozen raw-unit cases |
 
 Historical RED against the 4f baseline: `differential_truncate` found a head trailing-empty-line mismatch (Rust 2 vs TS 3). The 258073c32 source now excludes that terminal split item; the current-pin differential passes after this port. Earlier logs: `/tmp/pi-rust-repin-delta-agent-core/{utils-green,utility-loader-green,utils-native-green}.log`.
 
 Numeric RED→GREEN: `utils-number-red.log` exposed usize truncation of 1.5 and incorrect byte/line limit cause; `negative-fraction-red.log` exposed ToIntegerOrInfinity(-0.5) before slicing. `TruncationOptions`, emitted numeric limits, `format_size` and `truncate_line` limits now use f64. The current numeric oracle covers fractions, negatives, NaN, infinities, exponent notation, and negative zero; byte/line results match for non-empty content.
+
+## Borrowed line selection
+
+`truncate_head` and `truncate_tail` count bytes and lines without making a string per line, then copy the selected contiguous UTF-16 range. A partial final line still uses Node-compatible UTF-8 suffix decoding. The raw-unit oracle includes consecutive empty lines and terminal LF. Coding-agent tail truncation has different behavior for an oversized line followed by blank lines and is not part of this change.
+
+A local debug-build probe requested the first and last two lines of `first\n` + 60,000 copies of `x界\n` + `last\n` (300,011 UTF-8 bytes). All 11 call pairs per build returned `first\nx界` and `x界\nlast`. The median of nine measured pairs after two warmups fell from 14.807 ms at `eb58b5959` to 7.724 ms at `d4f822186`; no shell execution or I/O was timed.
 
 ## Re-pin 258073c32 delta
 
