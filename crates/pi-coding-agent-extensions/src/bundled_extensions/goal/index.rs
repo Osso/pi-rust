@@ -733,6 +733,43 @@ fn create_completion_scheduler(
     )
 }
 
+type IdleWaitCallback = Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>;
+
+struct IdleWaitTarget {
+    scheduler: GoalScheduler<Goal, ReviewedGoalResponse>,
+    status: Arc<SupervisorStatusController>,
+    append_status: AppendSupervisorStatus,
+    ctx: ExtensionContext,
+    goal: Goal,
+    terminal_turn: super::goal_scheduling::TerminalTurn,
+}
+
+/// A `wait` decision waits for running agents, then schedules the next idle review.
+fn idle_wait_callback(target: IdleWaitTarget) -> IdleWaitCallback {
+    Arc::new(move |message: JsString| {
+        let scheduler = target.scheduler.clone();
+        let ctx = target.ctx.clone();
+        let goal = target.goal.clone();
+        let turn = target.terminal_turn.clone();
+        let wake_ctx = ctx.clone();
+        let status = target.status.clone();
+        let callbacks = create_wait_status_callbacks(
+            target.append_status.clone(),
+            ctx.clone(),
+            message,
+            Arc::new(move || {
+                status.clear_session(&wake_ctx.session_manager()?.get_session_id());
+                Ok(())
+            }),
+        );
+        Box::pin(async move {
+            scheduler
+                .wait_for_agents_or_schedule_review(ctx, goal, turn, callbacks)
+                .await
+        })
+    })
+}
+
 fn create_idle_goal_scheduler(
     pi: &ExtensionApi,
     review_goal: &GoalEvidenceReview,
@@ -767,33 +804,14 @@ fn create_idle_goal_scheduler(
             let append = status.append_callback();
             let grouped: AppendSupervisorStatus =
                 Arc::new(move |ctx, message, review_at, _| append(ctx, message, review_at, display_id.as_ref()));
-            let on_wait: Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync> = {
-                let grouped = grouped.clone();
-                let ctx = ctx.clone();
-                let goal = goal.clone();
-                Arc::new(move |message: JsString| {
-                    let scheduler = scheduler.clone();
-                    let ctx = ctx.clone();
-                    let goal = goal.clone();
-                    let turn = terminal_turn.clone();
-                    let wake_ctx = ctx.clone();
-                    let status = status.clone();
-                    let callbacks = create_wait_status_callbacks(
-                        grouped.clone(),
-                        ctx.clone(),
-                        message,
-                        Arc::new(move || {
-                            status.clear_session(&wake_ctx.session_manager()?.get_session_id());
-                            Ok(())
-                        }),
-                    );
-                    Box::pin(async move {
-                        scheduler
-                            .wait_for_agents_or_schedule_review(ctx, goal, turn, callbacks)
-                            .await
-                    }) as BoxFuture<'static, Result<(), HandlerError>>
-                })
-            };
+            let on_wait = idle_wait_callback(IdleWaitTarget {
+                scheduler,
+                status,
+                append_status: grouped.clone(),
+                ctx: ctx.clone(),
+                goal: goal.clone(),
+                terminal_turn,
+            });
             let is_error = matches!(reviewed.decision, GoalSupervisorResponse::Error { .. });
             apply_goal_idle_decision(
                 reviewed.decision,
