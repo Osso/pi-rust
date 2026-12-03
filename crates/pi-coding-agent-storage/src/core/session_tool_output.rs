@@ -6,7 +6,9 @@ use std::io::Write;
 use pi_ai::utils::random_uuid::random_uuid;
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value, encode_node_utf8, stringify_lossless};
+use pi_js_compat::js_json::{
+    JsObject, JsString, JsValue as Value, encode_node_utf8, node_utf8_len, stringify_lossless,
+};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::node_fs::{
     exists_sync, node_file_write_error_record, node_fs_dest_error, node_fs_error, node_read_error, node_rm_error,
@@ -36,15 +38,13 @@ pub struct ToolResultSessionMigrationReport {
     pub errors: Vec<JsString>,
 }
 
-fn utf8_bytes(text: impl Into<JsString>) -> usize {
-    encode_node_utf8(&text.into()).len()
+fn utf8_prefix(text: &JsString, max_bytes: usize) -> JsString {
+    prefix_from_encoded(text, &encode_node_utf8(text), max_bytes)
 }
 
-fn utf8_prefix(text: impl Into<JsString>, max_bytes: usize) -> JsString {
-    let text = text.into();
-    let encoded = encode_node_utf8(&text);
+fn prefix_from_encoded(original: &JsString, encoded: &str, max_bytes: usize) -> JsString {
     if encoded.len() <= max_bytes {
-        return text;
+        return original.clone();
     }
     let mut end = max_bytes;
     while end > 0 && !encoded.is_char_boundary(end) {
@@ -71,18 +71,22 @@ fn serialized_content_bytes(content: &[Value]) -> usize {
 }
 
 fn cap_text_content(content: &[Value]) -> Vec<Value> {
-    let total_bytes: usize = content.iter().filter_map(text_block).map(utf8_bytes).sum();
+    let total_bytes: usize = content
+        .iter()
+        .filter_map(text_block)
+        .map(|text| node_utf8_len(text.units()))
+        .sum();
     if total_bytes <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
         return content.to_vec();
     }
-    let mut remaining_bytes = MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES - utf8_bytes(TOOL_RESULT_TRUNCATION_MARKER);
+    let mut remaining_bytes = MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES - TOOL_RESULT_TRUNCATION_MARKER.len();
     content
         .iter()
         .map(|item| {
             let Some(text) = text_block(item) else {
                 return item.clone();
             };
-            let item_bytes = utf8_bytes(text);
+            let item_bytes = node_utf8_len(text.units());
             if item_bytes <= remaining_bytes {
                 remaining_bytes -= item_bytes;
                 return item.clone();
@@ -102,17 +106,18 @@ fn cap_text_content(content: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn cap_serialized_content(content: &[Value]) -> Vec<Value> {
-    if serialized_content_bytes(content) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
-        return content.to_vec();
+fn cap_serialized_content(content: Vec<Value>) -> Vec<Value> {
+    if serialized_content_bytes(&content) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
+        return content;
     }
     let text = JsString::join(content.iter().filter_map(text_block), "\n");
+    let encoded = encode_node_utf8(&text);
     let mut low = 0;
-    let mut high = utf8_bytes(&text);
+    let mut high = encoded.len();
     let mut best = JsString::from(TOOL_RESULT_TRUNCATION_MARKER);
     while low <= high {
         let middle = (low + high) / 2;
-        let candidate = utf8_prefix(&text, middle) + TOOL_RESULT_TRUNCATION_MARKER;
+        let candidate = prefix_from_encoded(&text, &encoded, middle) + TOOL_RESULT_TRUNCATION_MARKER;
         if serialized_content_bytes(&[text_value(candidate.clone())]) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
             best = candidate;
             low = middle + 1;
@@ -145,15 +150,18 @@ fn fit_tool_result_candidate(entry: &JsObject, message: &JsObject, content: &[Va
         .filter(|item| text_block(item).is_none())
         .cloned()
         .collect();
+    let encoded = encode_node_utf8(&text);
     let mut low = 0;
-    let mut high = utf8_bytes(&text);
+    let mut high = encoded.len();
     let mut initial = non_text.clone();
     initial.push(text_value(TOOL_RESULT_TRUNCATION_MARKER.into()));
     let mut best = build_tool_result_candidate(entry, message, initial);
     while low <= high {
         let middle = (low + high) / 2;
         let mut blocks = non_text.clone();
-        blocks.push(text_value(utf8_prefix(&text, middle) + TOOL_RESULT_TRUNCATION_MARKER));
+        blocks.push(text_value(
+            prefix_from_encoded(&text, &encoded, middle) + TOOL_RESULT_TRUNCATION_MARKER,
+        ));
         let candidate = build_tool_result_candidate(entry, message, blocks);
         if entry_bytes(&candidate) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
             best = candidate;
@@ -196,7 +204,7 @@ fn cap_tool_result_entry(
     message: &JsObject,
     content: &[Value],
 ) -> Result<JsObject, Box<NativeNodeError>> {
-    let capped_content = cap_serialized_content(&cap_text_content(content));
+    let capped_content = cap_serialized_content(cap_text_content(content));
     let initial = build_tool_result_candidate(entry, message, capped_content.clone());
     if entry_bytes(&initial) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
         return Ok(initial);
