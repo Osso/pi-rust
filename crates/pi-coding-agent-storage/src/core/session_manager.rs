@@ -4364,18 +4364,13 @@ fn backfill_session_index(
     }
     // Another runtime may have written metadata while transcripts were being read.
     let indexed_paths = indexed_session_paths(control_db_path)?;
-    let normalized_sessions = sessions
-        .into_iter()
-        .map(|session| {
-            let path = normalize(&session.path)?;
-            Ok((session, path))
-        })
-        .collect::<Result<Vec<_>, SessionManagerError>>()?;
-    let unindexed_sessions = normalized_sessions
-        .into_iter()
-        .filter_map(|(session, path)| (!indexed_paths.contains(&path)).then_some(session))
-        .collect::<Vec<_>>();
-    cache_session_metadata(Some(control_db_path), &unindexed_sessions)?;
+    let mut missing = Vec::new();
+    for session in sessions {
+        if !indexed_paths.contains(&normalize(&session.path)?) {
+            missing.push(session);
+        }
+    }
+    cache_session_metadata(control_db_path, missing)?;
     mark_session_root_indexed(control_db_path, root).map_err(control_db_error)
 }
 
@@ -4387,22 +4382,16 @@ fn indexed_session_paths(control_db_path: &JsString) -> Result<BTreeSet<JsString
         .collect()
 }
 
-fn cache_session_metadata(
-    control_db_path: Option<&JsString>,
-    sessions: &[SessionInfo],
-) -> Result<(), SessionManagerError> {
-    let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) else {
-        return Ok(());
-    };
+fn cache_session_metadata(control_db_path: &JsString, sessions: Vec<SessionInfo>) -> Result<(), SessionManagerError> {
     for session in sessions {
         write_session_metadata(
             control_db_path,
             &WritableSessionMetadata {
-                session_path: session.path.clone(),
-                id: session.id.clone(),
-                cwd: session.cwd.clone(),
-                name: session.name.clone(),
-                parent_session_path: session.parent_session_path.clone(),
+                session_path: session.path,
+                id: session.id,
+                cwd: session.cwd,
+                name: session.name,
+                parent_session_path: session.parent_session_path,
                 archived_at: None,
                 is_archived: session.is_archived,
                 is_subagent: None,
@@ -4413,7 +4402,7 @@ fn cache_session_metadata(
                 created_at: pi_js_compat::date::to_iso_string_value(session.created)?.into(),
                 modified_at: pi_js_compat::date::to_iso_string_value(session.modified)?.into(),
                 message_count: i64::try_from(session.message_count).unwrap_or(i64::MAX),
-                first_message: session.first_message.clone(),
+                first_message: session.first_message,
             },
         )
         .map_err(control_db_error)?;
