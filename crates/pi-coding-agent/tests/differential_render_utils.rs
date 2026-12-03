@@ -1,7 +1,7 @@
 use crate::shared_oracle as oracle;
 
 use pi_agent_core::agent::AgentToolResult;
-use pi_ai::types::{TextContent, TextOrImageContent};
+use pi_ai::types::{ImageContent, TextContent, TextOrImageContent};
 use pi_coding_agent::core::tools::render_utils::{
     get_text_output, invalid_arg_text, normalize_display_text, render_tool_path, replace_tabs, shorten_path, str_value,
 };
@@ -29,6 +29,7 @@ fn coding_agent_render_utils_matches_the_pinned_typescript_source() {
     let home = std::env::var("HOME").expect("HOME");
     let theme = dark_theme();
     let mut cases = text_and_path_render_cases(&home);
+    cases.extend(hidden_image_cases());
     for request in [
         json!({"kind":"lineRange", "offset":25, "limit":13}),
         json!({"kind":"lineRange", "offset":"25", "limit":"13"}),
@@ -147,6 +148,31 @@ fn text_and_path_render_cases(home: &str) -> Vec<(Value, Value)> {
         ));
     }
     cases
+}
+
+fn hidden_image_cases() -> Vec<(Value, Value)> {
+    let image = TextOrImageContent::Image(ImageContent::new(String::new(), "image/png"));
+    let text = |value: &str| TextOrImageContent::Text(TextContent::new(value));
+    [
+        vec![image.clone(), text("first"), image.clone(), text("second")],
+        vec![text(""), image.clone()],
+        vec![text(""), image, text("")],
+    ]
+    .into_iter()
+    .map(|content| {
+        let request = json!({"kind":"textOutput", "content":content, "showImages":false});
+        let result = AgentToolResult {
+            content,
+            details: None,
+            is_error: None,
+            terminate: None,
+        };
+        (
+            request,
+            json!({"ok":true, "value":get_text_output(Some(&result), false)}),
+        )
+    })
+    .collect()
 }
 
 fn path_result(path: &str) -> Value {
