@@ -298,7 +298,7 @@ fn build_grep_result(
     lines_truncated: bool,
 ) -> AgentToolResult {
     let (notices, details) = grep_notices(matches, effective_limit, &truncation, lines_truncated);
-    let mut output = truncation.content.clone();
+    let mut output = truncation.content;
     if !notices.is_empty() {
         output.push_str(JsString::from("\n\n[") + JsString::join(notices, ". ") + "]");
     }
@@ -371,31 +371,24 @@ struct MatchCollection {
     match_count: f64,
     match_limit_reached: bool,
     killed_due_to_limit: bool,
-    trailing_context_end: Option<f64>,
-    last_file: Option<JsString>,
+    trailing_context: Option<(JsString, f64)>,
     search_errors: Vec<JsString>,
 }
 
 impl MatchCollection {
     fn add(&mut self, entry: MatchEntry, limit: f64, context: f64) -> bool {
-        let Some(trailing_context_end) = self.trailing_context_end else {
-            self.entries.push(MatchEntry {
-                file_path: entry.file_path.clone(),
-                line_number: entry.line_number,
-                is_match: entry.is_match,
-                line_text: entry.line_text,
-            });
-            self.last_file = Some(entry.file_path);
+        let Some((file, end_line)) = &self.trailing_context else {
             if entry.is_match {
                 self.match_count += 1.0;
                 if self.match_count >= limit {
-                    self.trailing_context_end = Some(entry.line_number + context);
+                    self.trailing_context = Some((entry.file_path.clone(), entry.line_number + context));
                 }
             }
+            self.entries.push(entry);
             return false;
         };
 
-        let in_window = self.last_file.as_ref() == Some(&entry.file_path) && entry.line_number <= trailing_context_end;
+        let in_window = file == &entry.file_path && entry.line_number <= *end_line;
         if in_window {
             self.entries.push(MatchEntry {
                 is_match: false,
@@ -405,7 +398,7 @@ impl MatchCollection {
         if entry.is_match && !in_window {
             self.match_limit_reached = true;
         }
-        self.match_limit_reached && !(in_window && entry.line_number < trailing_context_end)
+        self.match_limit_reached && !(in_window && entry.line_number < *end_line)
     }
 }
 
@@ -573,8 +566,7 @@ async fn drain_rg_child(
         match_count: 0.0,
         match_limit_reached: false,
         killed_due_to_limit: false,
-        trailing_context_end: None,
-        last_file: None,
+        trailing_context: None,
         search_errors: Vec::new(),
     };
     let mut reader = LineBuffer::default();
