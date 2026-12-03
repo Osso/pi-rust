@@ -21,12 +21,11 @@ use serde_json::Value as SchemaValue;
 use tokio::io::AsyncReadExt;
 
 use super::path_utils::{path_exists, resolve_to_cwd};
-use super::render_utils::{get_text_output, invalid_arg_text, set_text_component, shorten_path, str_value};
+use super::render_utils::{invalid_arg_text, render_listing_preview, set_text_component, shorten_path, str_value};
 use super::tool_definition_wrapper::create_tool_definition_from_agent_tool;
 use super::tool_definition_wrapper::wrap_agent_tool;
 use super::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, TruncationResult, format_size, truncate_head};
 use crate::core::extensions::types::{HandlerError, ToolDefinition, ToolRenderContext, ToolRenderResultOptions};
-use crate::modes::interactive::components::keybinding_hints::key_hint;
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use crate::utils::child_process::{node_spawn_error_message, read_utf8_chunks};
 use crate::utils::tools_manager::{Tool, ensure_tool};
@@ -603,29 +602,7 @@ fn format_find_result(
     theme: &Theme,
     show_images: bool,
 ) -> JsString {
-    let output = get_text_output(Some(result), show_images).trim().to_owned();
-    let mut text = JsString::default();
-    if !output.is_empty() {
-        let lines = output.split('\n').collect::<Vec<_>>();
-        let max_lines = if options.expanded { lines.len() } else { 20 };
-        let display_lines = lines.iter().take(max_lines).collect::<Vec<_>>();
-        let remaining = lines.len().saturating_sub(max_lines);
-        text.push_str(js_format!(
-            "\n{}",
-            JsString::join(
-                display_lines.iter().map(|line| theme.fg(ThemeColor::ToolOutput, *line)),
-                "\n"
-            )
-        ));
-        if remaining > 0 {
-            text.push_str(js_format!(
-                "{} {}{}",
-                theme.fg(ThemeColor::Muted, format!("\n... ({remaining} more lines,")),
-                key_hint("app.tools.expand", "to expand"),
-                theme.fg(ThemeColor::Muted, ")")
-            ));
-        }
-    }
+    let mut text = render_listing_preview(result, theme, show_images, options.expanded, 20);
     let details = result.details.as_ref();
     let result_limit = details
         .and_then(|details| details.get("resultLimitReached"))

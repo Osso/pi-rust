@@ -40,6 +40,37 @@ pub(super) fn set_text_component(
     Ok(component)
 }
 
+/// Render listing output and its expand hint. Each tool appends its own truncation warnings.
+pub(super) fn render_listing_preview(
+    result: &AgentToolResult,
+    theme: &Theme,
+    show_images: bool,
+    expanded: bool,
+    collapsed_lines: usize,
+) -> JsString {
+    let output = get_text_output(Some(result), show_images).trim();
+    let mut text = JsString::default();
+    if output.is_empty() {
+        return text;
+    }
+    let mut lines = output.split('\n');
+    let limit = if expanded { usize::MAX } else { collapsed_lines };
+    for line in lines.by_ref().take(limit) {
+        text.push_str("\n");
+        text.push_str(theme.fg(ThemeColor::ToolOutput, line));
+    }
+    let remaining = lines.count();
+    if remaining > 0 {
+        text.push_str(js_format!(
+            "{} {}{}",
+            theme.fg(ThemeColor::Muted, format!("\n... ({remaining} more lines,")),
+            crate::modes::interactive::components::keybinding_hints::key_hint("app.tools.expand", "to expand"),
+            theme.fg(ThemeColor::Muted, ")")
+        ));
+    }
+    text
+}
+
 /// `shortenPath`: replace the home-directory prefix with `~` at a path boundary.
 pub fn shorten_path(path: &JsString) -> Result<JsString, NativeNodeError> {
     let home = pi_js_compat::node_os::homedir()?;
