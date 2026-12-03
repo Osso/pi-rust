@@ -14,43 +14,17 @@ struct RegexFixture {
 
 impl RegexFixture {
     async fn new() -> Self {
+        let home = std::env::var_os("PI_TEST_REGEX_REPLACE_HOME").expect("run via isolated fixture parent");
+        assert_eq!(std::env::var_os("HOME"), Some(home));
         let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("scenario.json"), "{}").unwrap();
+        Self::load(temp).await
+    }
+
+    async fn load(temp: tempfile::TempDir) -> Self {
         std::fs::create_dir_all(temp.path().join("extensions")).unwrap();
-        std::fs::create_dir_all(temp.path().join("target/release")).unwrap();
         std::fs::write(temp.path().join("package.json"), r#"{"name":"regex-replace-pi-tool"}"#).unwrap();
         std::fs::write(temp.path().join("extensions/regex-replace.ts"), "").unwrap();
-        std::fs::write(temp.path().join("scenario.json"), "{}").unwrap();
-        let binary = temp.path().join("target/release/regex-replace-json");
-        executable_script::write_executable_script(
-            &binary,
-            r#"#!/usr/bin/python3
-import json, os, pathlib, sys, time
-root = pathlib.Path(__file__).resolve().parents[2]
-request = json.loads(pathlib.Path(sys.argv[1]).read_text())
-with (root / 'requests.jsonl').open('a') as log:
-    log.write(json.dumps({'request': request, 'cwd': os.getcwd(), 'requestPath': sys.argv[1]}) + '\n')
-scenario = json.loads((root / 'scenario.json').read_text())
-if scenario.get('sleepPlan') and request['action'] == 'plan':
-    (root / 'planning').write_text('started')
-    time.sleep(scenario['sleepPlan'])
-if 'errorCode' in scenario:
-    sys.stderr.write(scenario.get('stderr', ''))
-    sys.exit(scenario['errorCode'])
-if scenario.get('malformed'):
-    print('{')
-    sys.exit(0)
-if scenario.get('invalid'):
-    print('{}')
-    sys.exit(0)
-if request['action'] == 'apply':
-    (root / 'applying').write_text('started')
-    time.sleep(scenario.get('sleepApply', 0))
-    (root / 'applied').write_text('done')
-paths = [str(root / name) for name in ['z.txt', 'a.txt', 'z.txt']]
-changes = [{'absolutePath': path, 'path': pathlib.Path(path).name, 'originalHash': 'original', 'replacements': 1, 'diff': scenario.get('diff', '-old\n+new'), 'lineChanges': []} for path in paths]
-print(json.dumps({'dryRun': request['action'] == 'plan', 'planHash': 'plan-123', 'matchedFiles': 2, 'totalReplacements': 3, 'filesModified': 2, 'changes': changes}))
-"#,
-        );
         let cwd = temp.path().to_str().unwrap();
         let mut registry = ExtensionRegistry::new();
         pi_coding_agent_extensions::native_user_extensions::register(&mut registry);
@@ -105,7 +79,66 @@ print(json.dumps({'dryRun': request['action'] == 'plan', 'planHash': 'plan-123',
     }
 }
 
+fn install_fixture_helper(home: &std::path::Path) {
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    executable_script::write_executable_script(
+        &bin.join("regex-replace-json"),
+        r#"#!/usr/bin/python3
+import json, os, pathlib, sys, time
+root = pathlib.Path.cwd()
+request = json.loads(pathlib.Path(sys.argv[1]).read_text())
+with (root / 'requests.jsonl').open('a') as log:
+    log.write(json.dumps({'request': request, 'cwd': os.getcwd(), 'requestPath': sys.argv[1]}) + '\n')
+scenario = json.loads((root / 'scenario.json').read_text())
+if scenario.get('sleepPlan') and request['action'] == 'plan':
+    (root / 'planning').write_text('started')
+    time.sleep(scenario['sleepPlan'])
+if 'errorCode' in scenario:
+    sys.stderr.write(scenario.get('stderr', ''))
+    sys.exit(scenario['errorCode'])
+if scenario.get('malformed'):
+    print('{')
+    sys.exit(0)
+if scenario.get('invalid'):
+    print('{}')
+    sys.exit(0)
+if request['action'] == 'apply':
+    (root / 'applying').write_text('started')
+    time.sleep(scenario.get('sleepApply', 0))
+    (root / 'applied').write_text('done')
+paths = [str(root / name) for name in ['z.txt', 'a.txt', 'z.txt']]
+changes = [{'absolutePath': path, 'path': pathlib.Path(path).name, 'originalHash': 'original', 'replacements': 1, 'diff': scenario.get('diff', '-old\n+new'), 'lineChanges': []} for path in paths]
+print(json.dumps({'dryRun': request['action'] == 'plan', 'planHash': 'plan-123', 'matchedFiles': 2, 'totalReplacements': 3, 'filesModified': 2, 'changes': changes}))
+"#,
+    );
+}
+
+// Run the fake-helper tests in a child process so HOME never changes in the shared suite.
+#[test]
+fn native_regex_replace_isolated_fixture() {
+    let home = tempfile::tempdir().unwrap();
+    install_fixture_helper(home.path());
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "native_user_extensions::native_regex_replace_",
+            "--nocapture",
+        ])
+        .env("HOME", home.path())
+        .env("PI_TEST_REGEX_REPLACE_HOME", home.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[tokio::test]
+#[ignore = "isolated HOME child"]
 async fn native_regex_replace_plans_applies_and_cleans_request_files() {
     let fixture = RegexFixture::new().await;
     let result = fixture.execute(fixture.params(false), None).await.unwrap();
@@ -142,6 +175,7 @@ async fn native_regex_replace_plans_applies_and_cleans_request_files() {
 }
 
 #[tokio::test]
+#[ignore = "isolated HOME child"]
 async fn native_regex_replace_dry_run_and_explicit_limits() {
     let fixture = RegexFixture::new().await;
     fixture.execute(js_json!({"files":"@@*.txt","pattern":"old","replacement":"$1","expectedMatches":3,"dryRun":true,"maxFiles":4,"maxTotalBytes":99,"maxMatches":7}), None).await.unwrap();
@@ -155,6 +189,7 @@ async fn native_regex_replace_dry_run_and_explicit_limits() {
 }
 
 #[tokio::test]
+#[ignore = "isolated HOME child"]
 async fn native_regex_replace_errors_and_precancelled_signal() {
     let fixture = RegexFixture::new().await;
     let signal = pi_js_compat::abort::AbortSignal::abort(None);
@@ -176,6 +211,7 @@ async fn native_regex_replace_errors_and_precancelled_signal() {
 }
 
 #[tokio::test]
+#[ignore = "isolated HOME child"]
 async fn native_regex_replace_planning_abort_and_malformed_json_fail_without_apply() {
     use pi_js_compat::abort::AbortController;
     use std::time::Duration;
@@ -205,6 +241,7 @@ async fn native_regex_replace_planning_abort_and_malformed_json_fail_without_app
 }
 
 #[tokio::test]
+#[ignore = "isolated HOME child"]
 async fn native_regex_replace_renderers_keep_call_summary_diff_and_error_text() {
     use pi_coding_agent::modes::interactive::theme::{ColorMode, ColorValue, REQUIRED_COLORS, Theme, ThemeColor};
     use pi_coding_agent::utils::ansi::strip_ansi;
@@ -308,6 +345,7 @@ async fn native_regex_replace_renderers_keep_call_summary_diff_and_error_text() 
 }
 
 #[tokio::test]
+#[ignore = "isolated HOME child"]
 async fn native_regex_replace_schema_and_prompt_contract() {
     let fixture = RegexFixture::new().await;
     assert_eq!(fixture.tool.name, "regex_replace");
@@ -347,6 +385,7 @@ async fn native_regex_replace_schema_and_prompt_contract() {
 }
 
 #[tokio::test]
+#[ignore = "isolated HOME child"]
 async fn native_regex_replace_bounds_output_and_render_details() {
     let fixture = RegexFixture::new().await;
     let diff = "line \"quote\" and unicode é\n".repeat(1500);
@@ -371,6 +410,7 @@ async fn native_regex_replace_bounds_output_and_render_details() {
 }
 
 #[tokio::test]
+#[ignore = "isolated HOME child"]
 async fn native_regex_replace_file_queue_and_operation_mutex_preserve_order() {
     use pi_coding_agent::core::tools::file_mutation_queue::with_file_mutation_queue;
     use std::time::Duration;
@@ -426,6 +466,7 @@ async fn native_regex_replace_file_queue_and_operation_mutex_preserve_order() {
 }
 
 #[tokio::test]
+#[ignore = "isolated HOME child"]
 async fn native_regex_replace_apply_ignores_late_abort() {
     use pi_js_compat::abort::AbortController;
     use std::time::Duration;
@@ -447,4 +488,28 @@ async fn native_regex_replace_apply_ignores_late_abort() {
     let (result, ()) = tokio::join!(&mut operation, abort);
     result.unwrap();
     assert!(fixture.temp.path().join("applied").exists());
+}
+
+#[tokio::test]
+#[ignore = "requires the real installed ~/.local/bin/regex-replace-json helper"]
+async fn installed_regex_replace_dry_run_and_apply() {
+    let temp = tempfile::tempdir().unwrap();
+    let target = temp.path().join("sample.txt");
+    let initial = b"old old\nold\nkeep\n";
+    std::fs::write(&target, initial).unwrap();
+    let fixture = RegexFixture::load(temp).await;
+
+    let preview = fixture.execute(fixture.params(true), None).await.unwrap();
+    let details = preview.details.unwrap();
+    assert_eq!(details["dryRun"], js_json!(true));
+    assert_eq!(details["totalReplacements"], js_json!(3));
+    assert_eq!(details["filesModified"], js_json!(1));
+    assert_eq!(std::fs::read(&target).unwrap(), initial);
+
+    let applied = fixture.execute(fixture.params(false), None).await.unwrap();
+    let details = applied.details.unwrap();
+    assert_eq!(details["dryRun"], js_json!(false));
+    assert_eq!(details["totalReplacements"], js_json!(3));
+    assert_eq!(details["filesModified"], js_json!(1));
+    assert_eq!(std::fs::read(&target).unwrap(), b"new new\nnew\nkeep\n");
 }

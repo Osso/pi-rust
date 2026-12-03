@@ -4,16 +4,17 @@ mod cli_runner;
 mod operation;
 mod presentation;
 
+use pi_js_compat::node_os::homedir;
 use serde_json::json;
 use std::sync::Arc;
 
 use crate::core::extensions::{ExtensionApi, HandlerError, ToolDefinition, require_extension_context};
-use crate::utils::paths::{node_dirname, node_join, node_normalize};
+use crate::utils::paths::node_join;
 use cli_runner::JsonCliRunner;
 
 pub fn regex_replace_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    let extension_directory = node_dirname(pi.resolved_path());
-    let binary_path = node_normalize(node_join(&extension_directory, "../target/release/regex-replace-json"));
+    let home = homedir().map_err(HandlerError::from)?;
+    let binary_path = node_join(home, ".local/bin/regex-replace-json");
     let runner = JsonCliRunner {
         pi: pi.clone(),
         binary_path,
