@@ -435,7 +435,8 @@ async fn loop_command_reports_usage_and_missing_prompt() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn fast_toggles_priority_and_updates_status() {
+async fn fast_queries_current_mode_without_side_effects() {
+    use pi_coding_agent::bundled_extensions::codex_fast::FastServiceTier;
     let authority = pi_coding_agent::bundled_extensions::codex_fast::FastModeAuthority::new();
     let runtime = create_extension_runtime();
     let extension = load_fast(&runtime, "/repo", &authority).await;
@@ -450,24 +451,35 @@ async fn fast_toggles_priority_and_updates_status() {
         .handler
         .clone();
 
-    command(String::new().into(), harness.command_context())
-        .await
-        .expect("toggle on");
-    assert_eq!(
-        harness.ui.last_notification(),
-        Some((JsString::from("Fast mode: on"), Some(NotifyType::Info)))
-    );
-    assert_eq!(harness.ui.status("codex-fast"), Some(JsString::from("fast")));
-
-    command(String::new().into(), harness.command_context())
-        .await
-        .expect("toggle off");
-    assert_eq!(
-        harness.ui.last_notification(),
-        Some((JsString::from("Fast mode: off"), Some(NotifyType::Info)))
-    );
-    assert_eq!(harness.ui.status("codex-fast"), None);
-    assert_eq!(harness.ui.editor_texts.lock().unwrap().len(), 2);
+    for (setter, tier, notification) in [
+        ("off", None, "Fast mode: off"),
+        ("on", Some(FastServiceTier::Priority), "Fast mode: on"),
+        ("ultra", Some(FastServiceTier::Ultrafast), "Fast mode: ultra"),
+    ] {
+        *harness.model.lock().unwrap() = Some(test_model(true));
+        command(setter.into(), harness.command_context())
+            .await
+            .expect("set mode");
+        let entries = harness.actions.entries.lock().unwrap().clone();
+        let statuses = harness.ui.status_calls.lock().unwrap().clone();
+        let editor_count = harness.ui.editor_texts.lock().unwrap().len();
+        for (args, model) in [("", Some(test_model(true))), (" \t\n", None)] {
+            *harness.model.lock().unwrap() = model;
+            command(args.into(), harness.command_context())
+                .await
+                .expect("query mode");
+            assert_eq!(
+                harness.ui.last_notification(),
+                Some((notification.into(), Some(NotifyType::Info)))
+            );
+            assert_eq!(authority.service_tier(), tier);
+            assert_eq!(*harness.actions.entries.lock().unwrap(), entries);
+            assert_eq!(*harness.ui.status_calls.lock().unwrap(), statuses);
+            assert!(harness.actions.messages.lock().unwrap().is_empty());
+            assert!(harness.actions.user_messages.lock().unwrap().is_empty());
+        }
+        assert_eq!(&harness.ui.editor_texts.lock().unwrap()[editor_count..], ["", ""]);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -675,7 +687,7 @@ async fn fast_skips_non_object_payload_without_losing_mode() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn fast_shares_authority_and_blocks_child_commands() {
+async fn fast_shares_authority_and_blocks_child_setters() {
     let authority = pi_coding_agent::bundled_extensions::codex_fast::FastModeAuthority::new();
     let main_runtime = create_extension_runtime();
     let main = load_fast(&main_runtime, "/repo", &authority).await;
@@ -702,6 +714,21 @@ async fn fast_shares_authority_and_blocks_child_commands() {
             .await,
         json!({"model": "test-model", "service_tier": "priority"})
     );
+
+    for args in ["", " \t"] {
+        child_command(args.into(), child.command_context())
+            .await
+            .expect("child query");
+        assert_eq!(
+            child.ui.last_notification(),
+            Some(("Fast mode: on".into(), Some(NotifyType::Info)))
+        );
+        assert!(child.actions.entries.lock().unwrap().is_empty());
+        assert!(child.ui.status_calls.lock().unwrap().is_empty());
+        assert!(child.actions.messages.lock().unwrap().is_empty());
+        assert!(child.actions.user_messages.lock().unwrap().is_empty());
+    }
+    assert_eq!(child.ui.editor_texts.lock().unwrap().as_slice(), ["", ""]);
 
     child_command("off".to_owned().into(), child.command_context())
         .await
