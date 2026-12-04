@@ -6207,22 +6207,18 @@ impl InteractiveMode {
         themes: &crate::core::resource_loader::LoadedThemes,
         expanded: bool,
     ) -> ResourceDisplayResult<()> {
-        let custom_themes: Vec<(JsString, Option<SourceInfo>, JsString)> = themes
+        let custom_themes: Vec<_> = themes
             .themes
             .iter()
             .filter_map(|theme| {
-                let source_path = theme.source_path.as_ref()?;
-                Some((
-                    source_path.clone(),
-                    theme.source_info.clone(),
-                    theme.name.clone().unwrap_or_default(),
-                ))
+                let path = theme.source_path.as_ref().filter(|path| !path.is_empty())?;
+                Some((path, theme))
             })
             .collect();
         if !custom_themes.is_empty() {
-            let groups = build_scope_groups(custom_themes.iter().map(|(path, source_info, _)| ScopeGroupItem {
+            let groups = build_scope_groups(custom_themes.iter().map(|&(path, theme)| ScopeGroupItem {
                 path: path.clone(),
-                source_info: source_info.clone(),
+                source_info: theme.source_info.clone(),
             }));
             let expanded_body = format_scope_groups(
                 &groups,
@@ -6230,13 +6226,10 @@ impl InteractiveMode {
                 |item, _source| get_short_path(&item.path, item.source_info.as_ref()),
             )?;
             let compact_items = custom_themes
-                .iter()
-                .map(|(path, source_info, name)| {
-                    if name.is_empty() {
-                        get_compact_path_label(path, source_info.as_ref())
-                    } else {
-                        Ok(name.clone())
-                    }
+                .into_iter()
+                .map(|(path, theme)| match &theme.name {
+                    Some(name) => Ok(name.clone()),
+                    None => get_compact_path_label(path, theme.source_info.as_ref()),
                 })
                 .collect::<ResourceDisplayResult<Vec<_>>>()?;
             self.add_loaded_section(
@@ -18343,6 +18336,40 @@ mod ui_tests {
                 }
                 assert!(actual.iter().any(|line| line.units().contains(&0xdc00)));
                 mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn loaded_theme_labels_distinguish_missing_names_from_empty_names_and_paths() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode_with_loader(StaticResourceLoader::new(), None).await;
+                init_zero_index_theme();
+                let themes = [
+                    ("", Some("hidden")),
+                    ("/tmp/empty-name.json", Some("")),
+                    ("/tmp/inferred.json", None),
+                    ("/tmp/explicit.json", Some("custom")),
+                ]
+                .map(|(path, name)| {
+                    with_theme(|current| {
+                        let mut theme = current.clone();
+                        theme.source_path = Some(path.into());
+                        theme.name = name.map(JsString::from);
+                        theme
+                    })
+                });
+                let loaded = crate::core::resource_loader::LoadedThemes {
+                    themes: Vec::from(themes),
+                    diagnostics: vec![],
+                };
+                mode.show_theme_section(&loaded, false).unwrap();
+                let rows = mode.loaded_resources_container.borrow_mut().render(120);
+                let plain = pi_tui::utils::strip_terminal_sequences(JsString::join(rows, "\n"));
+                assert!(plain.contains("custom, inferred.json"), "{plain:?}");
+                assert!(!plain.contains("hidden"));
+                assert!(!plain.contains("empty-name.json"));
             })
             .await;
     }
