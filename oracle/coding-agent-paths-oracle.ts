@@ -12,6 +12,7 @@ type Case =
 	| { kind: "is_local"; name: string; input: string }
 	| { kind: "normalize"; name: string; input: string; options?: Options }
 	| { kind: "resolve"; name: string; input: string; baseDir: string; options?: Options }
+	| { kind: "shorten_home"; name: string; path: string; home: string }
 	| { kind: "relative"; name: string; filePath: string; cwd: string }
 	| { kind: "format_relative"; name: string; filePath: string; cwd: string }
 	| { kind: "canonicalize"; name: string; path: string };
@@ -26,6 +27,7 @@ void runOracle((api, request) => {
 		filePath: string,
 		cwd: string,
 	) => string;
+	const shortenHomePath = api.shortenHomePath as (path: string, home: string) => string;
 	const canonicalizePath = api.canonicalizePath as (value: string) => string;
 
 	return {
@@ -43,6 +45,8 @@ void runOracle((api, request) => {
 							ok: true,
 							value: resolvePath(input.input, input.baseDir, input.options),
 						};
+					case "shorten_home":
+						return { name: input.name, ok: true, value: shortenHomePath(input.path, input.home) };
 					case "relative":
 						return { name: input.name, ok: true, value: getCwdRelativePath(input.filePath, input.cwd) ?? null };
 					case "format_relative":

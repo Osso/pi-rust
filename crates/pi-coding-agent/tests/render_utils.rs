@@ -35,26 +35,44 @@ fn shorten_path_replaces_the_home_prefix() {
 #[test]
 fn shorten_home_path_only_abbreviates_directory_descendants() {
     let home = JsString::from("/home/alex");
-    assert_eq!(shorten_home_path(&home, &home), "~");
+    assert_eq!(shorten_home_path(&home, &home).unwrap(), "~");
     assert_eq!(
-        shorten_home_path(&JsString::from("/home/alex/notes.txt"), &home),
+        shorten_home_path(&JsString::from("/home/alex/notes.txt"), &home).unwrap(),
         "~/notes.txt"
     );
     assert_eq!(
-        shorten_home_path(&JsString::from("/home/alex-other/notes.txt"), &home),
+        shorten_home_path(&JsString::from("/home/alex-other/notes.txt"), &home).unwrap(),
         "/home/alex-other/notes.txt"
     );
     assert_eq!(
-        shorten_home_path(&JsString::from("/home/alexander"), &home),
+        shorten_home_path(&JsString::from("/home/alexander"), &home).unwrap(),
         "/home/alexander"
     );
     assert_eq!(
-        shorten_home_path(&JsString::from("src/notes.txt"), &home),
+        shorten_home_path(&JsString::from("src/notes.txt"), &home).unwrap(),
         "src/notes.txt"
     );
     assert_eq!(
-        shorten_home_path(&JsString::from("/home/alex/../alex/project"), &home),
+        shorten_home_path(&JsString::from("/home/alex/../alex/project"), &home).unwrap(),
         "~/project"
+    );
+}
+
+#[test]
+fn relative_home_is_resolved_from_the_process_directory() {
+    let cwd = pi_js_compat::process_cwd::cwd().unwrap();
+    let path = cwd.clone() + "/notes.txt";
+    let home = JsString::from(".");
+    assert_eq!(shorten_home_path(&path, &home).unwrap(), "~/notes.txt");
+    assert_eq!(shorten_home_path(&cwd, &home).unwrap(), "~");
+    let outside = JsString::from("/relative-home-test/../elsewhere");
+    assert_eq!(
+        shorten_home_path(&outside, &"relative-home-test".into()).unwrap(),
+        outside
+    );
+    assert_eq!(
+        shorten_home_path(&path, &"/".into()).unwrap(),
+        JsString::from("~") + &path
     );
 }
 

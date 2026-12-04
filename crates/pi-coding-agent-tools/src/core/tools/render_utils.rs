@@ -75,7 +75,7 @@ pub(super) fn render_listing_preview(
 /// `shortenPath`: replace the home-directory prefix with `~` at a path boundary.
 pub fn shorten_path(path: &JsString) -> Result<JsString, NativeNodeError> {
     let home = pi_js_compat::node_os::homedir()?;
-    Ok(crate::utils::paths::shorten_home_path(path, &home))
+    crate::utils::paths::shorten_home_path(path, &home)
 }
 
 /// `str`: strings pass through, `null`/`undefined` become `""`, other types become `null`.

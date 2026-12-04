@@ -334,17 +334,19 @@ pub fn node_join(base: impl Into<JsString>, tail: impl Into<JsString>) -> JsStri
 }
 
 pub fn node_resolve(base: impl Into<JsString>, tail: impl Into<JsString>) -> Result<JsString, PathError> {
-    let base = base.into();
-    let tail = tail.into();
-    let joined = if node_is_absolute(&tail) || base.is_empty() {
+    resolve_posix(base.into(), tail.into()).map_err(PathError::from)
+}
+
+fn resolve_posix(base: JsString, tail: JsString) -> Result<JsString, NativeNodeError> {
+    let joined = if tail.units().first() == Some(&SLASH_UNIT) || base.is_empty() {
         tail
     } else {
         base + "/" + tail
     };
-    let joined = if node_is_absolute(&joined) {
+    let joined = if joined.units().first() == Some(&SLASH_UNIT) {
         joined
     } else {
-        process_cwd()? + "/" + joined
+        pi_js_compat::process_cwd::cwd()? + "/" + joined
     };
     let normalized = node_normalize(joined);
     Ok(if normalized.len() > 1 && normalized.ends_with('/') {
@@ -354,43 +356,54 @@ pub fn node_resolve(base: impl Into<JsString>, tail: impl Into<JsString>) -> Res
     })
 }
 
-/// Replaces a home-directory prefix only when `path` is the home directory or a descendant.
-pub fn shorten_home_path(path: &JsString, home_dir: &JsString) -> JsString {
-    if home_dir.is_empty() || !node_is_absolute(path) {
-        return path.clone();
-    }
+const SLASH_UNIT: u16 = b'/' as u16;
 
-    let normalized_home = node_normalize(home_dir);
-    let normalized_path = node_normalize(path);
-    let home_parts: Vec<_> = normalized_home.split('/').filter(|part| !part.is_empty()).collect();
-    let path_parts: Vec<_> = normalized_path.split('/').filter(|part| !part.is_empty()).collect();
-    let common = home_parts
-        .iter()
-        .zip(&path_parts)
-        .take_while(|(home, path)| home == path)
-        .count();
-    if common != home_parts.len() {
-        return path.clone();
+/// Replace the resolved home directory with `~`. A relative home is resolved against cwd.
+pub fn shorten_home_path(path: &JsString, home_dir: &JsString) -> Result<JsString, NativeNodeError> {
+    if home_dir.is_empty() || path.units().first() != Some(&SLASH_UNIT) {
+        return Ok(path.clone());
     }
-
-    let relative = JsString::join(path_parts.into_iter().skip(common), "/");
-    if relative.is_empty() {
-        "~".into()
-    } else {
-        JsString::from("~/") + relative
+    let home = resolve_posix(JsString::default(), home_dir.clone())?;
+    let target = resolve_posix(JsString::default(), path.clone())?;
+    if target == home {
+        return Ok("~".into());
     }
+    // Root already ends in a slash. All other resolved paths have no trailing slash.
+    let prefix = home.units().strip_suffix(&[SLASH_UNIT]).unwrap_or(home.units());
+    let child = target
+        .units()
+        .strip_prefix(prefix)
+        .and_then(|rest| rest.strip_prefix(&[SLASH_UNIT]));
+    Ok(match child {
+        Some(child) => JsString::from("~/") + JsString::from_utf16(child.to_vec()),
+        None => path.clone(),
+    })
 }
 
 pub fn relative_path(from: impl Into<JsString>, to: impl Into<JsString>) -> Result<JsString, PathError> {
     let from = node_resolve("", from)?;
     let to = node_resolve("", to)?;
-    let from: Vec<_> = from.split('/').filter(|part| !part.is_empty()).collect();
-    let to: Vec<_> = to.split('/').filter(|part| !part.is_empty()).collect();
-    let common = from.iter().zip(&to).take_while(|(left, right)| left == right).count();
-    Ok(JsString::join(
-        std::iter::repeat_n(JsString::from(".."), from.len() - common).chain(to.into_iter().skip(common)),
-        "/",
-    ))
+    let mut from_parts = posix_components(&from).peekable();
+    let mut to_parts = posix_components(&to).peekable();
+    while from_parts.peek().is_some() && from_parts.peek() == to_parts.peek() {
+        from_parts.next();
+        to_parts.next();
+    }
+    let parent = [b'.' as u16; 2];
+    let mut result = Vec::new();
+    for part in from_parts.map(|_| parent.as_slice()).chain(to_parts) {
+        if !result.is_empty() {
+            result.push(SLASH_UNIT);
+        }
+        result.extend_from_slice(part);
+    }
+    Ok(JsString::from_utf16(result))
+}
+
+fn posix_components(path: &JsString) -> impl Iterator<Item = &[u16]> {
+    path.units()
+        .split(|&unit| unit == SLASH_UNIT)
+        .filter(|part| !part.is_empty())
 }
 
 pub fn node_dirname(path: impl Into<JsString>) -> JsString {

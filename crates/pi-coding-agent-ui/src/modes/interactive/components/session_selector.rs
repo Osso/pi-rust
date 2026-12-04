@@ -76,7 +76,7 @@ fn now_millis() -> i64 {
 
 pub(super) fn shorten_path(path: &JsString) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
     let home = pi_js_compat::node_os::homedir()?;
-    Ok(shorten_home_path(path, &home))
+    shorten_home_path(path, &home)
 }
 
 fn format_session_date(modified_ms: f64, now_ms: i64) -> JsString {

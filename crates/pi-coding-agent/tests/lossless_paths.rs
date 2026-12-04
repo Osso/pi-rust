@@ -107,6 +107,40 @@ fn native_posix_path_helpers_match_node_with_raw_components() {
 }
 
 #[test]
+fn relative_home_labels_match_frozen_without_changing_outside_paths() {
+    use pi_coding_agent::utils::paths::shorten_home_path;
+    let cwd = pi_js_compat::process_cwd::cwd().unwrap();
+    let raw = JsString::from_utf16(vec![0xd800]);
+    let pairs = [
+        (cwd.clone(), JsString::from(".")),
+        (cwd.clone() + "/work/" + &raw, "work/".into()),
+        (cwd.clone() + "/work/../outside", "work".into()),
+        (cwd.clone() + "/workbench", "work".into()),
+        (cwd.clone() + "/work/..name", "work".into()),
+        (JsString::from("/relative/file"), "relative".into()),
+        (cwd, "/".into()),
+    ];
+    let cases = pairs
+        .iter()
+        .map(|(path, home)| pi_js_compat::js_json!({"kind":"shorten_home","name":"label","path":path,"home":home}))
+        .collect();
+    let mut oracle = oracle::TsOracle::spawn(
+        "coding-agent-paths-oracle.ts",
+        "packages/coding-agent/src/utils/paths.ts",
+    );
+    let response = oracle.request(&pi_js_compat::js_json!({"id":2,"cases":JsValue::Array(cases)}));
+    let expected = response["output"]["results"].as_array().unwrap();
+    assert_eq!(pairs.len(), expected.len());
+    for ((path, home), expected) in pairs.iter().zip(expected) {
+        assert_eq!(
+            JsValue::String(shorten_home_path(path, home).unwrap()),
+            expected["value"],
+            "path={path:?}, home={home:?}"
+        );
+    }
+}
+
+#[test]
 fn path_operations_keep_native_units_until_explicit_url_or_filesystem_boundaries() {
     let mut oracle = oracle::TsOracle::spawn(
         "coding-agent-paths-oracle.ts",

@@ -93,7 +93,7 @@ enum FlatEntry {
 
 fn format_base_dir(base_dir: &JsString) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
     let home_dir = pi_js_compat::node_os::homedir()?;
-    let display_path = shorten_home_path(base_dir, &home_dir).replace('\\', "/");
+    let display_path = shorten_home_path(base_dir, &home_dir)?.replace('\\', "/");
     Ok(if display_path.ends_with('/') {
         display_path
     } else {
