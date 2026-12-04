@@ -115,14 +115,21 @@ impl JsRegex {
         self.captures_from(text, 0)
     }
     pub fn captures_from(&self, text: impl Into<JsString>, start: usize) -> Option<JsCaptures> {
-        let input = Arc::new(text.into());
-        let start = self.normalize_start(&input, start);
+        self.captures_from_shared(&Arc::new(text.into()), start)
+    }
+
+    /// Search an already-shared input without copying its UTF-16 units.
+    pub fn captures_from_shared(&self, input: &Arc<JsString>, start: usize) -> Option<JsCaptures> {
+        let start = self.normalize_start(input, start);
         let matched = if self.unicode {
             self.regex.find_from_utf16(input.units(), start).next()
         } else {
             self.regex.find_from_ucs2(input.units(), start).next()
         }?;
-        Some(JsCaptures { input, matched })
+        Some(JsCaptures {
+            input: Arc::clone(input),
+            matched,
+        })
     }
 
     pub fn captures_iter(&self, text: impl Into<JsString>) -> std::vec::IntoIter<JsCaptures> {

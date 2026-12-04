@@ -46,6 +46,14 @@ Each `LanguageEntry` owns its own `OnceLock<CompiledLanguage>`. Compilation occu
 
 Default auto-detection iterates `grammar_file().languages` directly in generated registration order, without building a separate list of names or iterating aliases. An explicit subset resolves its names in subset order, omitting unknown names. Both paths call `highlight_auto_candidate`, which excludes `disable_autodetect` entries before requesting their compiled grammar. That exclusion applies only to auto-detection, not explicit named highlights.
 
+## Shared input and rule selection
+
+Named highlighting and top-level auto-detection each create one `Arc<JsString>` from the input. `highlight_compiled` and `Highlighter` borrow that handle. In `exec_from`, each rule searches the same UTF-16 buffer with [`JsRegex::captures_from_shared`](js-regex.md), without a full input clone per rule.
+
+`build_rules` orders child begin rules in `contains` order, then the end rule and the illegal rule when present. `exec_from` scans from the requested rule index and retains the match with the earliest UTF-16 start offset. A later rule replaces the retained match only if it starts strictly earlier, preserving rule priority at equal positions. Once a match starts at the requested input offset, the scan stops: no subsequent rule can start earlier. Match text and group slices are materialized when a candidate becomes the best match. `exec_matcher` retains the existing resume scan: if a nonzero rule index yields no match at the current input offset, it restarts from rule zero at the next input unit.
+
+`highlight_auto_internal` passes the same shared input to every eligible default or explicit-subset candidate through `highlight_auto_candidate`. The plaintext emitter and rendered results still own their output text. For embedded languages, `process_sub_language` takes the accumulated mode buffer and moves it into a new `Arc`; named embedded highlights use that buffer directly, and embedded auto-detection shares it among its candidates.
+
 ## Auto-detection and embedded languages
 
 Verified against the common pin's `node_modules/highlight.js` version 10.7.3 (`package.json`):

@@ -276,7 +276,13 @@ pub(crate) fn supports_language(name: &JsString) -> bool {
 pub(crate) fn highlight(language: &JsString, code: &JsString, ignore_illegals: bool) -> Option<HighlightResult> {
     let entry = resolve_language(language)?;
     let mut continuations = HashMap::new();
-    let result = highlight_compiled(entry.compiled(), code, ignore_illegals, None, &mut continuations);
+    let result = highlight_compiled(
+        entry.compiled(),
+        &Arc::new(code.clone()),
+        ignore_illegals,
+        None,
+        &mut continuations,
+    );
     Some(HighlightResult {
         value: result.value,
         relevance: result.relevance,
@@ -287,12 +293,12 @@ pub(crate) fn highlight(language: &JsString, code: &JsString, ignore_illegals: b
 
 /// Mirrors `hljs.highlightAuto(code, languageSubset)`.
 pub(crate) fn highlight_auto(code: &JsString, subset: Option<&[JsString]>) -> HighlightResult {
-    highlight_auto_internal(code, subset).0
+    highlight_auto_internal(&Arc::new(code.clone()), subset).0
 }
 
-fn highlight_auto_internal(code: &JsString, subset: Option<&[JsString]>) -> (HighlightResult, Emitter) {
+fn highlight_auto_internal(code: &Arc<JsString>, subset: Option<&[JsString]>) -> (HighlightResult, Emitter) {
     let mut plaintext_emitter = Emitter::new();
-    plaintext_emitter.add_text(code.clone());
+    plaintext_emitter.add_text(code.as_ref().clone());
     let mut results = vec![(
         HighlightResult {
             value: escape_html(code),
@@ -325,7 +331,7 @@ fn highlight_auto_internal(code: &JsString, subset: Option<&[JsString]>) -> (Hig
     results.remove(0)
 }
 
-fn highlight_auto_candidate(code: &JsString, entry: &LanguageEntry) -> Option<(HighlightResult, Emitter)> {
+fn highlight_auto_candidate(code: &Arc<JsString>, entry: &LanguageEntry) -> Option<(HighlightResult, Emitter)> {
     if entry.disable_autodetect {
         return None;
     }
@@ -786,18 +792,15 @@ struct MatcherState {
 fn exec_matcher(
     mode: &CompiledMode,
     state: &mut MatcherState,
-    code: &JsString,
+    code: &Arc<JsString>,
     last_index: usize,
     case_insensitive: bool,
 ) -> Option<MatchInfo> {
-    let (mut result, mut regex_index) = exec_from(mode, state, code, last_index, state.regex_index, case_insensitive);
-    if state.regex_index != 0 {
-        let at_position = result.as_ref().is_some_and(|found| found.index == last_index);
-        if !at_position {
-            let (fallback, _) = exec_from(mode, state, code, last_index + 1, 0, case_insensitive);
-            result = fallback;
-            regex_index = 0;
-        }
+    let mut regex_index = state.regex_index;
+    let mut result = exec_from(mode, state, code, last_index, regex_index, case_insensitive);
+    if regex_index != 0 && result.as_ref().is_none_or(|found| found.index != last_index) {
+        regex_index = 0;
+        result = exec_from(mode, state, code, last_index + 1, regex_index, case_insensitive);
     }
     let found = result?;
     let count = mode.rules.iter().filter(|rule| rule.kind == RuleKind::Begin).count();
@@ -812,54 +815,47 @@ fn exec_matcher(
 fn exec_from(
     mode: &CompiledMode,
     state: &mut MatcherState,
-    code: &JsString,
+    code: &Arc<JsString>,
     last_index: usize,
     regex_index: usize,
     case_insensitive: bool,
-) -> (Option<MatchInfo>, usize) {
+) -> Option<MatchInfo> {
     if regex_index >= mode.rules.len() {
-        return (None, regex_index);
+        return None;
     }
     if state.regexes.len() < mode.rules.len() {
         state.regexes.resize_with(mode.rules.len(), || None);
     }
-    let mut best: Option<(usize, usize, MatchInfo)> = None;
+    let mut best: Option<MatchInfo> = None;
     for offset in 0..mode.rules.len() - regex_index {
         let rule_index = regex_index + offset;
         let rule = &mode.rules[rule_index];
-        if state.regexes[rule_index].is_none() {
-            state.regexes[rule_index] = Some(compile_cached_regex(&rule.pattern, case_insensitive));
-        }
-        let Some(regex) = state.regexes[rule_index].as_ref() else {
-            continue;
-        };
-        let Some(found) = regex.captures_from(code, last_index) else {
+        let regex =
+            state.regexes[rule_index].get_or_insert_with(|| compile_cached_regex(&rule.pattern, case_insensitive));
+        let Some(found) = regex.captures_from_shared(code, last_index) else {
             continue;
         };
         let whole = found.get(0).expect("whole regex match");
         let start = whole.start();
-        if best.as_ref().is_some_and(|(best_index, _, _)| start >= *best_index) {
+        if best.as_ref().is_some_and(|matched| start >= matched.index) {
             continue;
         }
-        best = Some((
-            start,
-            offset,
-            MatchInfo {
-                index: start,
-                text: whole.text(),
-                groups: (1..found.len())
-                    .map(|index| found.get(index).map(|group| group.text()))
-                    .collect(),
-                kind: rule.kind,
-                mode: rule.mode,
-                position: offset,
-            },
-        ));
+        best = Some(MatchInfo {
+            index: start,
+            text: whole.text(),
+            groups: (1..found.len())
+                .map(|index| found.get(index).map(|group| group.text()))
+                .collect(),
+            kind: rule.kind,
+            mode: rule.mode,
+            position: offset,
+        });
+        // No later rule can start earlier; the first rule wins an equal-position match.
+        if start == last_index {
+            break;
+        }
     }
-    match best {
-        Some((_, _, matched)) => (Some(matched), regex_index),
-        None => (None, regex_index),
-    }
+    best
 }
 
 enum Child {
@@ -1025,7 +1021,7 @@ enum Lexeme {
 
 struct Highlighter<'a> {
     language: &'a CompiledLanguage,
-    code: &'a JsString,
+    code: &'a Arc<JsString>,
     ignore_illegals: bool,
     states: HashMap<usize, MatcherState>,
     continuations: HashMap<String, usize>,
@@ -1043,7 +1039,7 @@ struct Highlighter<'a> {
 
 fn highlight_compiled(
     language: &CompiledLanguage,
-    code: &JsString,
+    code: &Arc<JsString>,
     ignore_illegals: bool,
     continuation: Option<usize>,
     continuations: &mut HashMap<String, usize>,
@@ -1439,7 +1435,13 @@ impl Highlighter<'_> {
                 };
                 let continuation = self.continuations.get(&entry.key).copied();
                 let mut continuations = std::mem::take(&mut self.continuations);
-                let result = highlight_compiled(entry.compiled(), &buffer, true, continuation, &mut continuations);
+                let result = highlight_compiled(
+                    entry.compiled(),
+                    &Arc::new(buffer),
+                    true,
+                    continuation,
+                    &mut continuations,
+                );
                 self.continuations = continuations;
                 self.continuations.insert(entry.key.clone(), result.top);
                 Highlighted {
@@ -1451,7 +1453,7 @@ impl Highlighter<'_> {
                 // An empty embedded list means all languages; an empty caller subset means none.
                 let candidates =
                     (!subset.is_empty()).then(|| subset.into_iter().map(JsString::from).collect::<Vec<_>>());
-                let (auto, emitter) = highlight_auto_internal(&buffer, candidates.as_deref());
+                let (auto, emitter) = highlight_auto_internal(&Arc::new(buffer), candidates.as_deref());
                 Highlighted {
                     value: auto.value,
                     relevance: auto.relevance,

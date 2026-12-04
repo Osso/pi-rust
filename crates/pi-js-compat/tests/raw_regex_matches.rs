@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::shared_oracle_1 as oracle;
 
 use pi_js_compat::js_json::{JsString, parse_lossless};
@@ -39,6 +41,27 @@ fn owned_capture_iteration_and_callbacks_preserve_raw_match_order() {
                 .collect();
             assert_eq!(groups, expected, "pattern={pattern} flags={flags}");
         }
+    }
+}
+
+#[test]
+fn shared_capture_search_preserves_utf16_offsets_and_groups() {
+    let units = [0x61, 0xd83d, 0xde00, 0xd800];
+    for (flags, range) in [("", 2..3), ("u", 1..3), ("v", 1..3)] {
+        let regex = JsRegex::with_flags("(?<letter>.)(z)?", flags).unwrap();
+        let input = Arc::new(JsString::from_utf16(units.to_vec()));
+        assert!(regex.captures_from_shared(&input, units.len()).is_none());
+        let captures = regex.captures_from_shared(&input, 2).unwrap();
+        drop(input);
+
+        assert_eq!(captures.len(), 3);
+        let expected = JsString::from_utf16(units[range.clone()].to_vec());
+        for group in [captures.get(0), captures.get(1), captures.name("letter")] {
+            let group = group.unwrap();
+            assert_eq!(group.range(), range);
+            assert_eq!(group.text(), expected);
+        }
+        assert!(captures.get(2).is_none());
     }
 }
 
