@@ -408,13 +408,10 @@ fn update_claimed_canonical_mailbox_message(
             return Ok(false);
         };
         let message = parse_canonical_mailbox_payload(&row)?;
-        let current_status = to_runtime_mailbox_message_status(
-            message
-                .get("status")
-                .and_then(Value::as_string)
-                .cloned()
-                .unwrap_or_else(|| "failed".into()),
-        );
+        let current_status = message
+            .get("status")
+            .and_then(Value::as_string)
+            .map_or(RuntimeMailboxMessageStatus::Failed, to_runtime_mailbox_message_status);
         if current_status == status {
             return Ok(true);
         }

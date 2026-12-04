@@ -561,6 +561,70 @@ fn session_scoped_mailbox_listing_matches_frozen_both_ways() {
     assert_eq!(ts_rows_from_native[1]["status"], json!("failed"));
 }
 #[test]
+fn runtime_mailbox_read_projects_kind_status_and_checkpoint_like_frozen() {
+    let t = tempfile::tempdir().unwrap();
+    let db_path = t.path().join("control.sqlite");
+    let db = db_path.to_str().expect("utf-8 test path");
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let id = call(
+        &mut ts,
+        "enqueueStoredRuntimeMailboxMessage",
+        json!([db, input("projection")]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    let patch_payload = |ts: &mut oracle::TsOracle, patch: &Value| {
+        let patch = js_json::stringify_lossless(patch);
+        let sql = "UPDATE multi_agent_mailbox_messages SET data=json_patch(data,?) WHERE rowid=? RETURNING rowid";
+        assert_eq!(
+            step(ts, "fixtureSql", json!([db, sql, [patch, id]])),
+            json!([{"rowid": id}])
+        );
+    };
+    let read = "readRuntimeMailboxMessage";
+    let known = [
+        ("message", "pending", None),
+        ("ask", "claimed", None),
+        ("reply", "failed", None),
+        ("parent_request", "pending", None),
+        ("system", "pending", None),
+        ("steer", "pending", Some("next_model_call")),
+        ("steer", "pending", Some("after_tool_result")),
+        ("steer", "pending", Some("when_waiting")),
+        ("steer", "pending", None),
+    ];
+    let cases = known
+        .into_iter()
+        .map(|fields| (fields, fields))
+        .chain([(("通知", "échec", None), ("message", "failed", None))]);
+    for ((stored_kind, stored_status, stored_checkpoint), (kind, status, checkpoint)) in cases {
+        let patch = json!({"kind": stored_kind, "status": stored_status, "targetCheckpoint": stored_checkpoint});
+        patch_payload(&mut ts, &patch);
+        let source = call(&mut ts, read, json!([db, id]));
+        let native = read_runtime_mailbox_message(db, id).unwrap().unwrap();
+        assert_eq!(source["kind"], json!(kind), "{patch:?}");
+        assert_eq!(source["status"], json!(status), "{patch:?}");
+        assert_eq!(
+            source.get("targetCheckpoint").cloned(),
+            checkpoint.map(|value| json!(value)),
+            "{patch:?}"
+        );
+        assert_eq!(js_json::to_value(&native).unwrap(), source, "{patch:?}");
+    }
+
+    patch_payload(
+        &mut ts,
+        &json!({"kind":"steer", "status":"pending", "targetCheckpoint":"inconnu"}),
+    );
+    let response = ts.request(&json!({"id":1,"steps":[{"op":"call","args":[read,[db,id]]}]}));
+    let result = &response["output"][0];
+    assert_eq!(result["ok"], json!(false), "{response:?}");
+    let expected =
+        JsString::from("Invalid steering checkpoint at multi_agent_mailbox_messages:/fixture/source.jsonl#projection");
+    assert_eq!(result["error"]["message"].as_string(), Some(&expected));
+    assert_eq!(read_runtime_mailbox_message(db, id).unwrap_err().message(), &expected);
+}
+#[test]
 fn invalid_thread_id_error_matches_frozen_source() {
     let t = tempfile::tempdir().unwrap();
     let db = t

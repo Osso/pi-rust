@@ -327,6 +327,8 @@ Approved `b06cd0ccc`: `writeSessionModel` / `write_session_model` adds the NULL-
 
 ## Runtime mailbox status and types
 
+**VERIFIED:** When projecting a canonical mailbox payload, an unknown `kind` becomes `message`, and an unknown `status` becomes `failed`. The projection omits an absent `targetCheckpoint` and rejects a present invalid value.
+
 `9b2d3e951` extracts the status/list/read/update module without a behavior change. `a47cd475b` adds optional `threadId`; `78cef9927` adds optional literal-true `fromUser` for user-originated steering. Rust projects and serializes both fields. The waiting-for-input notice must remain pending when coordination delivery filters ordinary mail.
 
 | Source behavior | Rust mapping | Proof |

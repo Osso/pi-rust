@@ -795,15 +795,9 @@ pub(crate) fn parse_steering_checkpoint(
         return Ok(None);
     };
     match value {
-        JsValue::String(value) => match value.to_utf8().as_deref() {
-            Ok("next_model_call") => Ok(Some(SteeringCheckpoint::NextModelCall)),
-            Ok("after_tool_result") => Ok(Some(SteeringCheckpoint::AfterToolResult)),
-            Ok("when_waiting") => Ok(Some(SteeringCheckpoint::WhenWaiting)),
-            _ => Err(ControlDbError::new(js_format!(
-                "Invalid steering checkpoint at {}",
-                context
-            ))),
-        },
+        JsValue::String(tag) if tag == "next_model_call" => Ok(Some(SteeringCheckpoint::NextModelCall)),
+        JsValue::String(tag) if tag == "after_tool_result" => Ok(Some(SteeringCheckpoint::AfterToolResult)),
+        JsValue::String(tag) if tag == "when_waiting" => Ok(Some(SteeringCheckpoint::WhenWaiting)),
         _ => Err(ControlDbError::new(js_format!(
             "Invalid steering checkpoint at {}",
             context
@@ -811,8 +805,7 @@ pub(crate) fn parse_steering_checkpoint(
     }
 }
 
-pub(crate) fn to_runtime_mailbox_message_kind(value: impl Into<JsString>) -> RuntimeMailboxMessageKind {
-    let value = value.into();
+pub(crate) fn to_runtime_mailbox_message_kind<T: PartialEq<str> + ?Sized>(value: &T) -> RuntimeMailboxMessageKind {
     [
         ("message", RuntimeMailboxMessageKind::Message),
         ("ask", RuntimeMailboxMessageKind::Ask),
@@ -826,12 +819,13 @@ pub(crate) fn to_runtime_mailbox_message_kind(value: impl Into<JsString>) -> Run
     .map_or(RuntimeMailboxMessageKind::Message, |(_, kind)| kind)
 }
 
-pub(crate) fn to_runtime_mailbox_message_status(value: impl Into<JsString>) -> RuntimeMailboxMessageStatus {
-    match value.into().to_utf8().as_deref() {
-        Ok("pending") => RuntimeMailboxMessageStatus::Pending,
-        Ok("claimed") => RuntimeMailboxMessageStatus::Claimed,
-        Ok("failed") => RuntimeMailboxMessageStatus::Failed,
-        _ => RuntimeMailboxMessageStatus::Failed,
+pub(crate) fn to_runtime_mailbox_message_status<T: PartialEq<str> + ?Sized>(value: &T) -> RuntimeMailboxMessageStatus {
+    if value == "pending" {
+        RuntimeMailboxMessageStatus::Pending
+    } else if value == "claimed" {
+        RuntimeMailboxMessageStatus::Claimed
+    } else {
+        RuntimeMailboxMessageStatus::Failed
     }
 }
 
