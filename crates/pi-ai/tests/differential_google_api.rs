@@ -1352,6 +1352,55 @@ async fn payload_replacement_part_backend_fields_match_frozen() {
 }
 
 #[tokio::test]
+async fn payload_replacement_function_declaration_behavior_matches_frozen() {
+    const MODEL: &str = "gemini-2.5-flash";
+    const STUDIO: &str = "google-generative-ai";
+    const VERTEX: &str = "google-vertex";
+    const UNSUPPORTED: &str =
+        "behavior parameter is not supported in Gemini Enterprise Agent Platform (previously known as Vertex AI).";
+
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let response = sse_events_response(&text_events("ok"));
+    let cases = [
+        (STUDIO, json!("NON_BLOCKING"), json!({})),
+        (STUDIO, Value::Null, json!({})),
+        // Vertex must reject behavior before it checks toolConfig.
+        (VERTEX, Value::Null, json!({"includeServerSideToolInvocations": true})),
+        (VERTEX, json!("NON_BLOCKING"), json!({})),
+    ];
+    for (id, (api, behavior, tool_config)) in (537..).zip(cases) {
+        let model = if api == VERTEX {
+            vertex_model(MODEL)
+        } else {
+            gemini_model(MODEL)
+        };
+        let tools = json!([{"functionDeclarations": [{"name": "lookup", "behavior": behavior}]}]);
+        let scenario = Scenario::new(id, api, model)
+            .on_payload_patch(json!({
+                "model": MODEL,
+                "contents": [{"role": "user", "parts": [{"text": "patched"}]}],
+                "config": {"tools": tools, "toolConfig": tool_config},
+            }))
+            .responses(vec![response.clone()]);
+        let capture = run_scenario(&mut oracle, scenario).await;
+        let result = &capture["result"];
+        if api == VERTEX {
+            assert_eq!(capture["requests"], json!([]), "{api}: {behavior}");
+            assert_eq!(result["stopReason"], "error", "{api}: {behavior}");
+            assert_eq!(result["errorMessage"], UNSUPPORTED, "{api}: {behavior}");
+            continue;
+        }
+
+        assert_eq!(result["stopReason"], "stop", "{api}: {behavior}");
+        let requests = capture["requests"].as_array().expect("recorded requests");
+        assert_eq!(requests.len(), 1, "{api}: {behavior}");
+        let raw_body = requests[0]["body"].as_str().expect("recorded request body");
+        let body: Value = serde_json::from_str(raw_body).expect("request JSON");
+        assert_eq!(body["tools"], tools, "{api}: {behavior}");
+    }
+}
+
+#[tokio::test]
 async fn supplied_tool_ids_that_look_generated_remain_exact() {
     let id = "caller_1234567890123_7";
     let events = vec![json!({"candidates":[{"content":{"parts":[{"functionCall":{

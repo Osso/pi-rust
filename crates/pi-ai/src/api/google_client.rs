@@ -847,10 +847,11 @@ fn request_body(vertexai: bool, params: &JsValue) -> Result<JsObject, GoogleRequ
         );
     }
     if let Some(tools) = config.get("tools").and_then(JsValue::as_array) {
-        body.insert(
-            "tools".into(),
-            JsValue::Array(tools.iter().map(|tool| transform_tool(vertexai, tool)).collect()),
-        );
+        let tools = tools
+            .iter()
+            .map(|tool| transform_tool(vertexai, tool))
+            .collect::<Result<_, _>>()?;
+        body.insert("tools".into(), JsValue::Array(tools));
     }
     validate_backend_config(vertexai, config)?;
     if let Some(tool_config) = config.get("toolConfig").filter(|value| !value.is_null()) {
@@ -966,29 +967,26 @@ fn transform_system_instruction(vertexai: bool, instruction: &JsValue) -> Result
     ]))
 }
 
-fn transform_tool(vertexai: bool, tool: &JsValue) -> JsValue {
+fn transform_tool(vertexai: bool, tool: &JsValue) -> Result<JsValue, GoogleRequestError> {
     let mut result = JsObject::new();
     if let Some(declarations) = tool.get("functionDeclarations").and_then(JsValue::as_array) {
-        result.insert(
-            "functionDeclarations".into(),
-            JsValue::Array(
-                declarations
-                    .iter()
-                    .map(|declaration| {
-                        if vertexai {
-                            transform_function_declaration(declaration)
-                        } else {
-                            declaration.clone()
-                        }
-                    })
-                    .collect(),
-            ),
-        );
+        let declarations = if vertexai {
+            declarations
+                .iter()
+                .map(transform_vertex_declaration)
+                .collect::<Result<_, _>>()?
+        } else {
+            declarations.clone()
+        };
+        result.insert("functionDeclarations".into(), JsValue::Array(declarations));
     }
-    JsValue::Object(result)
+    Ok(JsValue::Object(result))
 }
 
-fn transform_function_declaration(declaration: &JsValue) -> JsValue {
+fn transform_vertex_declaration(declaration: &JsValue) -> Result<JsValue, GoogleRequestError> {
+    if declaration.get("behavior").is_some() {
+        return Err(unsupported_field(true, "behavior"));
+    }
     let mut result = JsObject::new();
     for key in [
         "description",
@@ -1000,7 +998,7 @@ fn transform_function_declaration(declaration: &JsValue) -> JsValue {
     ] {
         copy_non_null_field(&mut result, declaration, key);
     }
-    JsValue::Object(result)
+    Ok(JsValue::Object(result))
 }
 
 fn unsupported_field(vertexai: bool, field: &str) -> GoogleRequestError {
