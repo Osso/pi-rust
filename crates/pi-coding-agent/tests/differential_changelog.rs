@@ -158,6 +158,31 @@ fn changelog_links_parse_and_compare_match_the_pinned_typescript_module() {
 }
 
 #[test]
+fn packaged_changelog_entries_match_the_pinned_typescript_module() {
+    let path = oracle::read_source_lock()
+        .worktree
+        .join("packages/coding-agent/CHANGELOG.md");
+    let mut oracle = TsOracle::spawn("changelog-oracle.ts", "packages/coding-agent/src/utils/changelog.ts");
+    let response = oracle.request(&json!({"id": 1, "op": "parse", "path": path}));
+    let expected = response["output"]["entries"]
+        .as_array()
+        .expect("frozen release entries");
+    assert!(!expected.is_empty(), "the packaged changelog must contain releases");
+    let entries = parse_changelog(path.to_str().unwrap());
+    assert_eq!(entries.len(), expected.len());
+    for (entry, expected) in entries.iter().zip(expected) {
+        assert_eq!(
+            entry_json(entry),
+            *expected,
+            "release {}.{}.{}",
+            entry.major,
+            entry.minor,
+            entry.patch
+        );
+    }
+}
+
+#[test]
 fn parse_changelog_reads_sections_and_ignores_unversioned_headers() {
     let dir = temp_dir();
     let path = dir.join("CHANGELOG.md");
