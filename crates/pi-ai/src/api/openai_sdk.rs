@@ -539,9 +539,13 @@ impl SseJsonStream {
             }
             match body.next_chunk().await {
                 Some(Ok(chunk)) => self.buffer.extend_from_slice(&chunk),
-                Some(Err(_)) if self.signal.as_ref().is_some_and(AbortSignal::aborted) => {
-                    // The SDK swallows abort errors while iterating a stream.
+                Some(Err(error))
+                    if stainless_fetch::is_stream_abort(&error)
+                        || self.signal.as_ref().is_some_and(AbortSignal::aborted) =>
+                {
+                    self.buffer.clear();
                     self.eof = true;
+                    return Ok(());
                 }
                 Some(Err(error)) => return Err(SdkError::Message(error.message)),
                 None => self.eof = true,
@@ -828,6 +832,50 @@ mod tests {
             .await
             .expect_err("reader must surface the late body rejection instead of ending successfully");
         assert_eq!(format_sdk_error(&error, None), "body failed after marker");
+    }
+
+    #[tokio::test]
+    async fn sse_classifies_body_rejections_without_caller_signal() {
+        let expo_message = "native fetch: FetchRequestCanceledException: request canceled";
+        let error = |name, message| AbortReason::Error(NativeNodeError::new(name, message));
+        let cases = [
+            ("named AbortError", error("AbortError", "body canceled"), true),
+            ("Error with Expo message", error("Error", expo_message), true),
+            (
+                "raw object named AbortError",
+                AbortReason::Value(pi_js_compat::js_json!({"name":"AbortError"})),
+                true,
+            ),
+            (
+                "raw object with Expo message",
+                AbortReason::Value(pi_js_compat::js_json!({"message":expo_message})),
+                true,
+            ),
+            ("ordinary Error", error("Error", "body failed"), false),
+            (
+                "raw Expo string",
+                AbortReason::Value(JsValue::String(expo_message.into())),
+                false,
+            ),
+        ];
+        let prefix = pi_js_compat::js_json!({"id":"prefix"});
+        for (case, rejection, ends_normally) in cases {
+            let body = ScriptedBody(VecDeque::from([
+                Ok(b"data: {\"id\":\"prefix\"}\n\n".to_vec()),
+                // No complete separator, but the mixed newline dispatches the tail on an EOF flush.
+                Ok(b"data: {\"id\":\"tail\"}\r\n\r".to_vec()),
+                Err(CallbackError::from_rejection(rejection)),
+            ]));
+            let mut stream = SseJsonStream::new(Some(Box::new(body)), None, vec![]);
+            assert_eq!(stream.next_event().await.unwrap().as_ref(), Some(&prefix), "{case}");
+
+            let result = stream.next_event().await;
+            if ends_normally {
+                assert_eq!(result.unwrap(), None, "{case}");
+            } else {
+                assert!(result.is_err(), "{case}: expected rejection, got {result:?}");
+            }
+        }
     }
 
     struct BadRequestFetch(CallbackError);

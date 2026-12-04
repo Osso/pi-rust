@@ -77,9 +77,25 @@ pub(super) fn cast_to_error(error: &CallbackError) -> pi_js_compat::node_error::
     }
 }
 
+const EXPO_FETCH_CANCELLATION: &str = "FetchRequestCanceledException";
+
+pub(super) fn is_stream_abort(error: &CallbackError) -> bool {
+    if let Some(AbortReason::Value(value)) = error.rejection.as_deref() {
+        return value
+            .get("name")
+            .and_then(JsValue::as_string)
+            .is_some_and(|name| name == "AbortError")
+            || value
+                .get("message")
+                .and_then(|message| pi_js_compat::js_json::to_js_string(message).ok())
+                .is_some_and(|message| message.contains(EXPO_FETCH_CANCELLATION));
+    }
+    error.name == "AbortError" || error.message.contains(EXPO_FETCH_CANCELLATION)
+}
+
 fn is_connection_timeout(error: &CallbackError) -> Result<bool, CallbackError> {
     let error = cast_to_error(error);
-    if error.name == "AbortError" || error.message.contains("FetchRequestCanceledException") {
+    if error.name == "AbortError" || error.message.contains(EXPO_FETCH_CANCELLATION) {
         return Ok(true);
     }
     let description = format_error_description(&error)?;

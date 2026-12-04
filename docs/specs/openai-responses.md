@@ -12,6 +12,7 @@ The OpenAI Responses and Azure OpenAI Responses adapters build streaming Respons
 - [x] For every `response.incomplete`, finalize response metadata and set `length` before checking the reason; return an error for reasons other than `max_output_tokens`, even when status is absent.
 - [x] After a successful terminal event, drop unfinished tool calls only for `length`; otherwise return the frozen unfinished-call error.
 - [x] Send `session-id` and `x-client-request-id` for nonempty cache-affinity session IDs, unless compat disables `session-id`.
+- [x] End SSE iteration without yielding a partial frame when the transport rejects with an `AbortError` object or an object whose message contains `FetchRequestCanceledException`, even without a caller abort signal. A bare string with that marker is not an abort.
 - [x] Stop yielding events at `[DONE]`, but keep reading the HTTP body until EOF. Ignore later event payloads; do not report success if a subsequent body read fails with a non-abort error.
 - [x] Strip one leading UTF-8 byte order mark from each decoded SSE line before interpreting its field. Preserve byte order marks inside field values.
 - [x] If an HTTP error body fails during reading, discard the partial bytes and interpret the read error's message as the response text. Keep the HTTP status and headers.
