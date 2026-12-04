@@ -258,10 +258,7 @@ fn convert_thinking_block(same_provider_and_model: bool, thinking: &crate::types
 
 fn convert_tool_call_block(model: &Model, same_provider_and_model: bool, call: &crate::types::ToolCall) -> JsValue {
     let signature = resolve_thought_signature(same_provider_and_model, call.thought_signature.as_deref());
-    let model_id = model.id.to_lowercase();
-    let thinking_model = model.reasoning || model_id.contains("gemini-3") || model_id.contains("gemini-2.5");
-    let requires_sentinel = model.api == "google-generative-ai" && thinking_model;
-    let signature = signature.or_else(|| requires_sentinel.then(|| SKIP_THOUGHT_SIGNATURE.to_owned()));
+    let signature = signature.or_else(|| unsigned_call_signature(model));
     let mut function_call = JsObject::new();
     function_call.insert("name".into(), JsValue::String(call.name.clone().into()));
     function_call.insert("args".into(), JsValue::Object(call.arguments.clone()));
@@ -272,6 +269,17 @@ fn convert_tool_call_block(model: &Model, same_provider_and_model: bool, call: &
     part.insert("functionCall".into(), JsValue::Object(function_call));
     insert_signature(&mut part, signature);
     JsValue::Object(part)
+}
+
+fn unsigned_call_signature(model: &Model) -> Option<&'static str> {
+    if model.api != "google-generative-ai" {
+        return None;
+    }
+    if model.reasoning {
+        return Some(SKIP_THOUGHT_SIGNATURE);
+    }
+    let id = model.id.to_lowercase();
+    (id.contains("gemini-3") || id.contains("gemini-2.5")).then_some(SKIP_THOUGHT_SIGNATURE)
 }
 
 fn convert_tool_result(model: &Model, result: &ToolResultMessage, contents: &mut Vec<GoogleContent>) {
@@ -365,16 +373,13 @@ fn append_function_response(contents: &mut Vec<GoogleContent>, part: JsValue) {
     }
 }
 
-fn insert_signature(part: &mut JsObject, signature: Option<String>) {
+fn insert_signature(part: &mut JsObject, signature: Option<&str>) {
     if let Some(signature) = signature {
         part.insert("thoughtSignature".into(), JsValue::String(signature.into()));
     }
 }
 
-fn is_valid_thought_signature(signature: Option<&str>) -> bool {
-    let Some(signature) = signature else {
-        return false;
-    };
+fn is_valid_thought_signature(signature: &str) -> bool {
     if signature.is_empty() || signature == SKIP_THOUGHT_SIGNATURE || signature.len() % 4 != 0 {
         return false;
     }
@@ -387,12 +392,8 @@ fn is_valid_thought_signature(signature: Option<&str>) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'_' | b'-'))
 }
 
-fn resolve_thought_signature(same_provider_and_model: bool, signature: Option<&str>) -> Option<String> {
-    if same_provider_and_model && is_valid_thought_signature(signature) {
-        signature.map(str::to_owned)
-    } else {
-        None
-    }
+fn resolve_thought_signature(same_provider_and_model: bool, signature: Option<&str>) -> Option<&str> {
+    signature.filter(|value| same_provider_and_model && is_valid_thought_signature(value))
 }
 
 const JSON_SCHEMA_META_DECLARATIONS: [&str; 8] = [

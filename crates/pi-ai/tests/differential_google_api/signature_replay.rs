@@ -141,3 +141,20 @@ async fn google_studio_non_thinking_signature_replay_matches_frozen() {
     model["reasoning"] = json!(false);
     compare_signature_replay("google-generative-ai", model, None).await;
 }
+
+#[tokio::test]
+async fn google_reasoning_signature_fallback_matches_frozen() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let model_id = "gemini-2.0-flash";
+    let cases = [
+        ("google-generative-ai", gemini_model(model_id), Some(SENTINEL)),
+        ("google-vertex", vertex_model(model_id), None),
+    ];
+    for (index, (api, mut model, fallback)) in cases.into_iter().enumerate() {
+        model["reasoning"] = json!(true);
+        let context = replay_context(&model, None);
+        let scenario = Scenario::new(index as u32, api, model).context(context);
+        let parts = replay_parts(&mut oracle, scenario).await;
+        assert_same_model_parts(&parts, None, fallback);
+    }
+}

@@ -39,6 +39,8 @@ The source accepts `[A-Za-z0-9+/_-]+={0,2}` with total length divisible by four,
 
 VERIFIED: RED on the first `-_8A` request for all three model cases (Studio Gemini 3, Vertex Gemini 3, non-thinking Studio); GREEN for all 78 request scenarios. `cargo test -p pi-ai --test suite_core_1 differential_google_` passed 36 tests with 2 isolated child entries ignored; `cargo test -p pi-ai --test suite_core_2 google_` passed 41 tests. No live provider requests.
 
+[`google_reasoning_signature_fallback_matches_frozen`](../../../crates/pi-ai/tests/differential_google_api/signature_replay.rs) sets `reasoning: true` on `gemini-2.0-flash`, an ID that matches neither name pattern. An unsigned call gets `skip_thought_signature_validator` on AI Studio and no `thoughtSignature` on Vertex.
+
 ## Oracle process reuse (2026-12-02)
 
 VERIFIED: each of the eight existing `differential_google_shared::` tests owns one oracle. A Node preload recorded distinct launcher and runner PIDs and copied runner stdin bytes in separate diagnostic runs. Both runs passed 8/8. Launchers fell from 15 to 8, and `google-shared-oracle.ts` runners fell from 15 to 8. The candidate runners processed 18, 3, 1, 3, 1, 3, 3 and 1 requests in libtest order. Both input streams were byte-identical: 33 JSONL requests (18 helpers, 12 messages, 3 tools), 13,391 bytes, SHA-256 `e2c7de0b6aac4222bfb016d423755b62f9c9aa155a4525a393246703931bfd1f`. The assertions and the per-request clock (`1234`, restored in `finally`) did not change.
