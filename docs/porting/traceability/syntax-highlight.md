@@ -8,6 +8,8 @@ Frozen source: `packages/coding-agent/src/utils/syntax-highlight.ts` at `57306b4
 | --- | --- | --- |
 | highlight with a named language or alias | `highlight` / `highlight_html` | existing themed differential; all 189 generated grammar keys, raw HTML differential |
 | empty/missing language selects auto | `HighlightOptions.language` | raw-unit differential with plaintext subset |
+| explicit empty top-level auto subset selects plaintext only | `highlight_auto_internal(code, Some(&[]))` | source audit; direct empty-subset differential still needed |
+| empty embedded sublanguage list selects default auto candidates | `process_sub_language` passes `None` to `highlight_auto_internal` | source audit; HTTP JSON-body differential cases present for both `ignoreIllegals` values, not run for this update |
 | nonempty unknown language throws Error | `Result<JsString, HighlightError>`; exact `message: JsString` | unknown scalar/raw language names; no escaped-text fallback or panic |
 | registered name/alias lookup | `supports_language(&JsString)` | existing supports cases, raw unknown names |
 | legacy UTF-16 RegExp with `m` / `mi` | shared `JsRegex` directly | all-grammar differential; raw code in 19 languages/aliases and 5-language insertion matrix |
@@ -35,6 +37,14 @@ Debug-build first compile+match times on the same multi-construct snippet, gramm
 | SAS | 91.63 ms | 65.11 ms |
 
 New all-189 differential: 4.63 s including TS oracle; previous engine's native all-189 loop: 16.05 s. SAS's bounded slowdown is reported, not hidden behind an alternate matcher.
+
+## Auto-detection and embedded languages
+
+Verified against the common pin's `node_modules/highlight.js` version 10.7.3 (`package.json`):
+
+- `lib/core.js:2090ff`, `highlightAuto`: `languageSubset || options.languages || Object.keys(languages)`. JavaScript treats `[]` as truthy, so a direct `highlightAuto(code, [])` evaluates no language candidates and returns escaped plaintext with relevance zero. An omitted or null subset instead uses configured languages or the registered languages. Native `highlight_auto_internal` preserves the distinction between `Some(&[])` and `None` (default generated grammar candidates).
+- `lib/core.js:1690–1710`, `processSubLanguage`: an empty mode buffer returns immediately. A named embedded language uses `_highlight` with `ignoreIllegals=true` and its continuation; a list uses `highlightAuto(modeBuffer, top.subLanguage.length ? top.subLanguage : null)`. Thus an empty embedded list requests default auto-detection, not plaintext-only. Auto candidates use `ignoreIllegals=false` independently of the outer highlight call. Native `process_sub_language` implements this distinction at the embedded call site.
+- `lib/languages/http.js` sets `starts: { subLanguage: [], endsWithParent: true }` after the blank line separating headers from the body. The HTTP response fixture in `crates/pi-coding-agent/tests/differential_syntax_highlight.rs` uses `Content-Type: application/json` and body `{"answer": 42, "ready": true}` with outer `ignoreIllegals=true` and `false`. Both exercise default embedded auto-detection rather than an empty candidate set; the header does not select JSON explicitly. The fixture is present; no runtime result is claimed for this documentation update.
 
 ## Raw HTML emission
 

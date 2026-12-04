@@ -169,6 +169,10 @@ fn cases() -> Vec<Case> {
         ("diff", DIFF),
         ("java", JAVA),
         ("plaintext", PLAINTEXT),
+        (
+            "http",
+            "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"answer\": 42, \"ready\": true}",
+        ),
     ];
     for (language, code) in snippets {
         for ignore_illegals in [true, false] {
@@ -245,6 +249,13 @@ fn cases() -> Vec<Case> {
         language: None,
         ignore_illegals: false,
         subset: Some(vec!["plaintext".to_owned()]),
+    });
+    cases.push(Case::Highlight {
+        name: "auto-empty-subset".to_owned(),
+        code: JSON.to_owned(),
+        language: None,
+        ignore_illegals: false,
+        subset: Some(vec![]),
     });
     cases.push(Case::Highlight {
         name: "auto-json-subset".to_owned(),

@@ -1467,10 +1467,10 @@ impl Highlighter<'_> {
                 }
             }
             Some(SubLanguage::Many(subset)) => {
-                let (auto, emitter) = highlight_auto_internal(
-                    &buffer,
-                    Some(&subset.into_iter().map(JsString::from).collect::<Vec<_>>()),
-                );
+                // An empty embedded list means all languages; an empty caller subset means none.
+                let candidates =
+                    (!subset.is_empty()).then(|| subset.into_iter().map(JsString::from).collect::<Vec<_>>());
+                let (auto, emitter) = highlight_auto_internal(&buffer, candidates.as_deref());
                 Highlighted {
                     value: auto.value,
                     relevance: auto.relevance,
