@@ -351,7 +351,8 @@ fn resolve_member(reference: &str, models: &[Model]) -> Option<Model> {
     }
     models
         .iter()
-        .find(|model| model.provider == provider && model.id == id && model.provider != "pool" && model.api != "pool")
+        .find(|model| model.provider == provider && model.id == id)
+        .filter(|model| model.provider != "pool" && model.api != "pool")
         .cloned()
 }
 

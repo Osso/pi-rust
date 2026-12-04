@@ -4,7 +4,7 @@ Frozen source: `packages/coding-agent/src/core/model-pool.ts` at pin `258073c32`
 
 ## Behavior and native mapping
 
-- `ModelPools::configure` resolves exact `provider/model` references from the filtered registry catalog, excludes nested pool models, preserves member order, omits pools with no resolved members, and returns diagnostics.
+- `ModelPools::configure` resolves exact `provider/model` references from the filtered registry catalog, selects the first matching identity, then rejects it if its provider or API is `pool`; it does not search later duplicates. It preserves member order, omits pools with no resolved members, and returns diagnostics.
 - Synthetic models use provider/API `pool`, configured IDs/names, minimum member context/output limits, intersected input/reasoning/thinking support, and the first member's cost rates.
 - Pool auth is true when any configured member has usable auth. Each attempt resolves that member's auth and passes the member model and request through the normal SDK path.
 - Before visible output, quota/rate-limit/over-cap retry errors rotate to the next eligible member. Start events are buffered until the first non-start event. Later events are forwarded; streams without a final event become errors.
@@ -25,9 +25,16 @@ Frozen source: `packages/coding-agent/src/core/model-pool.ts` at pin `258073c32`
 | No rotation after partial output; missing-final-event error | `pool_stream_does_not_rotate_after_partial_output`; `pool_stream_reports_a_member_that_ends_without_a_final_event` | VERIFIED: both child probes pass |
 | Active-member abort; callback and iterator failures; unowned model; no runtime; no authenticated members | `pool_stream_abort_reports_the_active_member_and_stops_fallback`; `pool_stream_callback_failure_keeps_active_member_identity`; `pool_stream_event_failure_keeps_member_identity`; `pool_stream_rejects_models_not_owned_by_registry`; `pool_stream_without_runtime_returns_a_clear_error`; `pool_without_authenticated_members_returns_a_clear_error` | VERIFIED: the pre-first-event read failure emits one error for `pool-first` with the exact error reason, stop reason, API, model and message; the second member is not called. Source catches at pool level but produces the same active-member event, so there is no user-visible gap. The parent-driven probe passes. |
 | Empty/unresolved/nested pool references and invalid config shapes | `model_registry::pool_configuration_*` | VERIFIED: both config tests pass |
+| First exact provider/ID match is selected before nested-pool rejection | `model_registry::configured_pool_resolves_first_duplicate_before_rejecting_nested_members` | VERIFIED: frozen source audit and native regression code inspected; direct frozen oracle not run, native post-fix pass not independently verified in this documentation update. |
 | Member auth, headers, environment, session ID, and SDK request routing | `sdk::pool_members_use_the_sdk_auth_headers_and_session_path` | VERIFIED: targeted SDK test passes |
 
 VERIFIED (2026-11-26): `cargo test -p pi-coding-agent --test model_registry pool_stream_cases_run_in_isolated_processes -- --exact --nocapture` passes and runs all 13 isolated pool probes. Clippy passes with warnings denied for `pi-coding-agent-models` and `pi-coding-agent`. The ignored child entries are not missing coverage. Isolation is required because registry refresh changes the process-global provider API registry.
+
+## Duplicate identity discrepancy (2026-12-04)
+
+VERIFIED against the common pin `57306b4d8442e673e1ec8020da9bf534002983ef`: frozen `model-pool.ts:142-154` finds the first exact provider/ID match before rejecting a candidate whose provider or API is `pool`. Frozen `model-registry.ts:936-940, 969-990, 1019-1024` permits duplicate IDs in public dynamic provider registration and iterates the registered models in order. The prior native lookup combined identity matching and nested-pool exclusion in the `find` predicate, incorrectly allowing a later ordinary duplicate. Native `resolve_member` now separates `find` from the nested-pool filter.
+
+The native regression uses file-backed `models.json` with `flash` referencing `duplicate-pool-member/duplicate-model`, and public `register_provider` to register both same-ID models. It asserts catalog order and first-match lookup in both orders. Ordinary-first resolves `flash` with the ordinary model's token limit. Pool-API-first produces `Pool "flash": no members resolve in the model registry.` and no synthetic `flash` model. This is a native behavioral regression backed by a frozen source audit, not a direct frozen differential run.
 
 ## Scope note
 

@@ -411,6 +411,64 @@ async fn get_api_key_for_provider_swallows_resolution_errors() {
 }
 
 #[tokio::test]
+async fn configured_pool_resolves_first_duplicate_before_rejecting_nested_members() {
+    const PROVIDER: &str = "duplicate-pool-member";
+    const ID: &str = "duplicate-model";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("models.json");
+    fs::write(
+        &path,
+        json!({"providers": {}, "pools": {"flash": [format!("{PROVIDER}/{ID}")]}}).to_string(),
+    )
+    .unwrap();
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+    let ordinary = test_model(ID);
+    let mut nested = ordinary.clone();
+    nested.api = "pool".into();
+    nested.max_tokens = 200.0;
+
+    let register = |first: Model, second: Model| {
+        let expected_apis = [first.api.clone(), second.api.clone()];
+        registry
+            .register_provider(
+                PROVIDER,
+                ProviderConfigInput {
+                    base_url: Some("https://example.test/v1".into()),
+                    api_key: Some("key".into()),
+                    models: Some(vec![first.into(), second.into()]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let apis: Vec<_> = registry
+            .get_all()
+            .into_iter()
+            .filter(|model| model.provider == PROVIDER && model.id == ID)
+            .map(|model| model.api)
+            .collect();
+        assert_eq!(apis, expected_apis);
+        assert_eq!(registry.find(PROVIDER, ID).unwrap().api, expected_apis[0]);
+    };
+
+    register(ordinary.clone(), nested.clone());
+    assert_eq!(registry.get_error(), None);
+    assert_eq!(registry.find("pool", "flash").unwrap().max_tokens, ordinary.max_tokens);
+
+    // Frozen model-pool.ts finds the first matching identity, then excludes nested pools.
+    register(nested, ordinary);
+    assert_eq!(
+        (
+            registry.get_error().map(|error| error.to_utf8().unwrap()),
+            registry.find("pool", "flash").map(|model| model.api)
+        ),
+        (
+            Some("Pool \"flash\": no members resolve in the model registry.".to_owned()),
+            None
+        ),
+    );
+}
+
+#[tokio::test]
 async fn configured_pool_uses_restrictive_metadata_and_member_auth() {
     let dir = temp_dir("pool-metadata");
     let path = dir.join("models.json");
