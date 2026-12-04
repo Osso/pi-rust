@@ -6893,17 +6893,7 @@ struct ChangelogDisplay {
     update_version: bool,
 }
 
-fn changelog_display_for(
-    last_version: Option<&JsString>,
-    changelog_path: &std::path::Path,
-    has_messages: bool,
-) -> ChangelogDisplay {
-    if has_messages {
-        return ChangelogDisplay {
-            markdown: None,
-            update_version: false,
-        };
-    }
+fn changelog_display_for(last_version: Option<&JsString>, changelog_path: &std::path::Path) -> ChangelogDisplay {
     let entries = crate::utils::changelog::parse_changelog(&changelog_path.display().to_string());
     let Some(last_version) = last_version.filter(|version| !version.is_empty()) else {
         return ChangelogDisplay {
@@ -9940,17 +9930,13 @@ impl InteractiveMode {
     }
 
     fn get_changelog_for_display(&self) -> Result<Option<JsString>, crate::config::ConfigError> {
-        if !self.session().messages().is_empty() {
+        if self.session().agent().message_count() != 0 {
             return Ok(None);
         }
         let last_version = self.settings(|settings| settings.get_last_changelog_version().cloned());
         let changelog_path = crate::config::get_changelog_path()?;
         let version = self.version.clone();
-        let display = changelog_display_for(
-            last_version.as_ref(),
-            Path::new(&encode_node_utf8(&changelog_path)),
-            !self.session().messages().is_empty(),
-        );
+        let display = changelog_display_for(last_version.as_ref(), Path::new(&encode_node_utf8(&changelog_path)));
         if display.update_version {
             self.settings_mut(|settings| settings.set_last_changelog_version(&version));
             self.report_install_telemetry(&version);
@@ -21298,30 +21284,52 @@ mod ui_tests {
         let path = temp.path().join("CHANGELOG.md");
         std::fs::write(&path, "## [1.1.0]\n- Added feature\n\n## [1.0.0]\n- Older feature\n").expect("changelog");
 
-        let display = changelog_display_for(Some(&JsString::from("1.0.0")), &path, false);
+        let display = changelog_display_for(Some(&JsString::from("1.0.0")), &path);
         assert!(display.update_version);
         let markdown = display.markdown.expect("new entry markdown");
         assert!(markdown.contains("Added feature"), "{markdown:?}");
         assert!(!markdown.contains("Older feature"), "{markdown:?}");
 
-        let display = changelog_display_for(Some(&JsString::from("1.1.0")), &path, false);
+        let display = changelog_display_for(Some(&JsString::from("1.1.0")), &path);
         assert!(!display.update_version);
         assert!(display.markdown.is_none());
 
-        let display = changelog_display_for(None, &path, false);
+        let display = changelog_display_for(None, &path);
         assert!(display.update_version);
         assert!(display.markdown.is_none(), "fresh installs record without rendering");
 
-        let display = changelog_display_for(Some(&JsString::from("unreadable")), &path, false);
+        let display = changelog_display_for(Some(&JsString::from("unreadable")), &path);
         assert!(display.update_version);
         assert!(
             display.markdown.is_none(),
             "invalid saved versions record without rendering"
         );
+    }
 
-        let display = changelog_display_for(None, &path, true);
-        assert!(!display.update_version);
-        assert!(display.markdown.is_none());
+    #[tokio::test(flavor = "current_thread")]
+    async fn startup_changelog_skips_sessions_with_agent_messages() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let saved_version = JsString::from("unreadable");
+                mode.settings_mut(|settings| settings.set_last_changelog_version(&saved_version));
+                let message = AgentMessage::User(pi_ai::types::UserMessage {
+                    role: pi_ai::types::UserRole::Tag,
+                    content: pi_ai::types::UserContent::Text("Previous request".into()),
+                    input_source: None,
+                    provider_native: None,
+                    timestamp: 1000.0,
+                });
+                mode.session().agent().set_messages(vec![message]);
+
+                assert!(mode.get_changelog_for_display().unwrap().is_none());
+                assert_eq!(
+                    mode.settings(|settings| settings.get_last_changelog_version().cloned()),
+                    Some(saved_version)
+                );
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]

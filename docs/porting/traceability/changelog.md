@@ -33,6 +33,10 @@ VERIFIED (e731bb033 diff, commit `52d5e2afa`): `getNewEntries` trims `lastVersio
 
 VERIFIED (behavioral proof): `suite_core_1 differential_changelog::` passes 4 tests, including `0.78.5-20261020.7`, `0.78.5+build.3`, `0.78.4-beta.1`, and an incomplete version. The interactive changelog test proves an invalid saved version is replaced without rendering. Numeric extremes beyond the existing repository parity bar remain an approved gap.
 
+## Interactive startup consumer
+
+VERIFIED (static Rust audit): `InteractiveMode::get_changelog_for_display` checks `session().agent().message_count() != 0` before reading the saved changelog version or resolving the changelog path. The count reads the transcript length under the agent state lock; this check does not clone the transcript. The empty-history startup path retains the existing version selection, display, saved-version update and install-telemetry behavior. A resumed session with nonempty history still skips this path.
+
 ## Gaps
 
 - `normalizeChangelogLinks` accepts `string | ChangelogEntry` in TypeScript. Rust models the union

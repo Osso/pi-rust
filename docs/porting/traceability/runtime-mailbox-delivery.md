@@ -30,6 +30,12 @@ Rust exports `has_pending_runtime_mailbox_message` from `session_control_db::mai
 
 The selected-agent TUI path and RPC `steer_agent` mark persisted steering with literal `fromUser: true`. The prompt formatter sends only the body, and AgentSession creates the user message with `InputSource::Interactive`; ordinary agent-tool steering keeps its envelope and extension source. `agent_session_runtime_mailbox::selected_agent_steering_reaches_child_as_interactive_user_message`, `steering_delivery_marks_the_store_message_and_completes_the_agent`, the 15-case formatter differential, and `repin_storage_control_steering` prove delivery and reciprocal JSON bytes.
 
+## Steering completion history read
+
+VERIFIED (static Rust audit): `AgentSession::complete_runtime_mailbox_steering_turn` returns before reading history if the multi-agent store is absent or the tracked steering-agent ID list is empty. After these guards, `find_last_assistant_message` searches the stored history in reverse and clones only the matching assistant message and its identity, not the transcript vector at this lookup.
+
+The lifecycle mapping remains `aborted` → Aborted, `error` → Failed, and all other stop reasons or no assistant → Completed. Aborted turns carry no detail; failure detail uses the trimmed provider error and retains the existing default error when absent or empty. Completion detail uses trimmed assistant text when present. Terminal finalization still defers the lifecycle and detail when finalization cannot proceed with active descendants; the store update subscriber retains the existing deferred retry path.
+
 ## Approved automatic idle wake cooldown requirement (2026-12-03)
 
 [Spec](../../specs/lossless-runtime-mailbox.md#automatic-idle-wake-during-anthropic-proxy-cooldown). The prior Anthropic proxy aggregate credential-cooldown fix covers retries within one request only, not subsequent automatically started turns. The session reads the last reply from its selected provider, API and model and uses the persisted absolute reset time. It does not restart the relative countdown on a signal, poll or worker restart.

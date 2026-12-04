@@ -854,15 +854,8 @@ fn is_terminal_multi_agent_lifecycle(lifecycle: AgentLifecycle) -> bool {
     )
 }
 
-fn last_runtime_mailbox_assistant(messages: &[AgentMessage]) -> Option<&AssistantMessage> {
-    messages.iter().rev().find_map(|message| match message {
-        AgentMessage::Assistant(assistant) => Some(assistant.as_ref()),
-        _ => None,
-    })
-}
-
-fn runtime_mailbox_steering_lifecycle(messages: &[AgentMessage]) -> AgentLifecycle {
-    match last_runtime_mailbox_assistant(messages).map(|assistant| assistant.stop_reason) {
+fn runtime_mailbox_steering_lifecycle(assistant: Option<&AssistantMessage>) -> AgentLifecycle {
+    match assistant.map(|message| message.stop_reason) {
         Some(StopReason::Aborted) => AgentLifecycle::Aborted,
         Some(StopReason::Error) => AgentLifecycle::Failed,
         _ => AgentLifecycle::Completed,
@@ -870,8 +863,7 @@ fn runtime_mailbox_steering_lifecycle(messages: &[AgentMessage]) -> AgentLifecyc
 }
 
 /// `_runtimeMailboxSteeringDetail`: a completed steering turn's reply text, or a failed one's provider error.
-fn runtime_mailbox_steering_detail(messages: &[AgentMessage]) -> Option<JsString> {
-    let assistant = last_runtime_mailbox_assistant(messages)?;
+fn runtime_mailbox_steering_detail(assistant: &AssistantMessage) -> Option<JsString> {
     let text = if assistant.stop_reason == StopReason::Error {
         assistant.error_message.clone()?
     } else {
@@ -3130,7 +3122,7 @@ impl AgentSession {
             Some(messages),
         ))
         .await;
-        self.complete_runtime_mailbox_steering_turn(&self.messages())?;
+        self.complete_runtime_mailbox_steering_turn()?;
         result.map(|_| false)
     }
 
@@ -3265,7 +3257,7 @@ impl AgentSession {
     }
 
     /// `_completeRuntimeMailboxSteeringTurn`.
-    fn complete_runtime_mailbox_steering_turn(&self, messages: &[AgentMessage]) -> Result<(), CallbackError> {
+    fn complete_runtime_mailbox_steering_turn(&self) -> Result<(), CallbackError> {
         let Some(store) = self.inner.multi_agent_store.as_ref() else {
             return Ok(());
         };
@@ -3273,10 +3265,12 @@ impl AgentSession {
         if agent_ids.is_empty() {
             return Ok(());
         }
-        let lifecycle = runtime_mailbox_steering_lifecycle(messages);
-        let detail = (lifecycle != AgentLifecycle::Aborted)
-            .then(|| runtime_mailbox_steering_detail(messages))
-            .flatten();
+        let assistant = self.find_last_assistant_message();
+        let lifecycle = runtime_mailbox_steering_lifecycle(assistant.as_ref());
+        let detail = assistant
+            .as_ref()
+            .filter(|message| message.stop_reason != StopReason::Aborted)
+            .and_then(runtime_mailbox_steering_detail);
         for agent_id in &agent_ids {
             if self.complete_runtime_mailbox_steered_agent(agent_id, lifecycle, detail.as_ref())? {
                 continue;
@@ -4998,7 +4992,7 @@ impl AgentSession {
             ));
         }
         self.flush_pending_run_messages();
-        if self.messages().is_empty() {
+        if self.inner.agent.message_count() == 0 {
             return Ok(());
         }
         self.validate_model_authentication().await?;
@@ -5013,7 +5007,7 @@ impl AgentSession {
         }
         drop(guard);
         let result = self.run_agent_continuation(start_messages, false).await;
-        self.complete_runtime_mailbox_steering_turn(&self.messages())?;
+        self.complete_runtime_mailbox_steering_turn()?;
         result
     }
 
@@ -5069,7 +5063,7 @@ impl AgentSession {
                 }
                 drop(guard);
                 let result = self.run_agent_prompt(messages).await;
-                self.complete_runtime_mailbox_steering_turn(&self.messages())?;
+                self.complete_runtime_mailbox_steering_turn()?;
                 result
             }
             Ok(None) => {
