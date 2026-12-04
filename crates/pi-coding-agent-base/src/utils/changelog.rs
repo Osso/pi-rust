@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use pi_js_compat::js_json::JsString;
-use pi_js_compat::string::push_percent_encoded_byte;
+use pi_js_compat::string::{push_percent_encoded_byte, trim_js_units};
 use regex::Regex;
 
 pub use crate::config::get_changelog_path;
@@ -234,35 +234,32 @@ pub fn parse_changelog(changelog_path: &str) -> Vec<ChangelogEntry> {
     let Some(content) = read_changelog_file(changelog_path) else {
         return Vec::new();
     };
-    let version_regex = Regex::new(r"##\s+\[?(\d+)\.(\d+)\.(\d+)\]?").expect("static regex");
+    // Even an unversioned heading ends the preceding release.
+    static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^## ").expect("valid heading regex"));
+    let mut headings = HEADING.find_iter(&content).peekable();
     let mut entries = Vec::new();
-    let mut current_lines: Vec<String> = Vec::new();
-    let mut current_version: Option<(u64, u64, u64)> = None;
-
-    for line in content.split('\n') {
-        if line.starts_with("## ") {
-            push_entry(&mut entries, current_version, &current_lines);
-            match version_regex.captures(line) {
-                Some(captures) => {
-                    current_version = Some((
-                        captures[1].parse().unwrap_or(0),
-                        captures[2].parse().unwrap_or(0),
-                        captures[3].parse().unwrap_or(0),
-                    ));
-                    current_lines = vec![line.to_owned()];
-                }
-                None => {
-                    current_version = None;
-                    current_lines.clear();
-                }
-            }
-        } else if current_version.is_some() {
-            current_lines.push(line.to_owned());
+    while let Some(heading) = headings.next() {
+        let end = headings.peek().map_or(content.len(), |next| next.start());
+        if let Some(entry) = parse_section(&content[heading.start()..end]) {
+            entries.push(entry);
         }
     }
-
-    push_entry(&mut entries, current_version, &current_lines);
     entries
+}
+
+fn parse_section(section: &str) -> Option<ChangelogEntry> {
+    // JavaScript \s includes space separators and U+FEFF, but not U+0085; \d is ASCII.
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"##[\p{Zs}\t-\r\u2028\u2029\uFEFF]+\[?([0-9]+)\.([0-9]+)\.([0-9]+)").expect("valid version regex")
+    });
+    let heading = section.split_once('\n').map_or(section, |(line, _)| line);
+    let captures = VERSION.captures(heading)?;
+    Some(ChangelogEntry {
+        major: captures[1].parse().unwrap_or(0),
+        minor: captures[2].parse().unwrap_or(0),
+        patch: captures[3].parse().unwrap_or(0),
+        content: pi_js_compat::string::js_trim(section).to_owned(),
+    })
 }
 
 fn read_changelog_file(changelog_path: &str) -> Option<String> {
@@ -279,21 +276,6 @@ fn read_changelog_file(changelog_path: &str) -> Option<String> {
             None
         }
     }
-}
-
-fn push_entry(entries: &mut Vec<ChangelogEntry>, version: Option<(u64, u64, u64)>, lines: &[String]) {
-    let Some((major, minor, patch)) = version else {
-        return;
-    };
-    if lines.is_empty() {
-        return;
-    }
-    entries.push(ChangelogEntry {
-        major,
-        minor,
-        patch,
-        content: lines.join("\n").trim().to_owned(),
-    });
 }
 
 /// Orders entries by version.
@@ -313,27 +295,21 @@ pub fn get_new_entries(entries: &[ChangelogEntry], last_version: &JsString) -> O
     Some(
         entries
             .iter()
-            .filter(|entry| compare_versions(entry, &last) > 0)
+            .filter(|entry| (entry.major, entry.minor, entry.patch) > last)
             .cloned()
             .collect(),
     )
 }
 
-fn parse_last_changelog_version(last_version: &JsString) -> Option<ChangelogEntry> {
-    let trimmed = last_version.trim();
-    let units = trimmed.units();
+fn parse_last_changelog_version(last_version: &JsString) -> Option<(u64, u64, u64)> {
+    let units = trim_js_units(last_version.units());
     let mut position = if units.first() == Some(&u16::from(b'v')) { 1 } else { 0 };
     let major = read_version_number(units, &mut position)?;
     expect_version_separator(units, &mut position)?;
     let minor = read_version_number(units, &mut position)?;
     expect_version_separator(units, &mut position)?;
     let patch = read_version_number(units, &mut position)?;
-    Some(ChangelogEntry {
-        major,
-        minor,
-        patch,
-        content: String::new(),
-    })
+    Some((major, minor, patch))
 }
 
 fn read_version_number(units: &[u16], position: &mut usize) -> Option<u64> {

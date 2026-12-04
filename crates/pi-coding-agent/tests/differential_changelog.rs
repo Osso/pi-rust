@@ -177,6 +177,28 @@ fn parse_changelog_reads_sections_and_ignores_unversioned_headers() {
 }
 
 #[test]
+fn changelog_keeps_crlf_but_uses_javascript_version_digits_and_trimming() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("CHANGELOG.md");
+    fs::write(
+        &path,
+        concat!(
+            "preamble\r\n## [2.0.0]\r\nfirst line\r\nsecond line\u{feff}\r\n",
+            "## ١.٢.٣\r\nnot a release\r\n",
+            "## note ## \u{feff}[1.0.0]\r\nlast line\u{0085}"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        parse_changelog(path.to_str().unwrap()),
+        vec![
+            entry(2, 0, 0, "## [2.0.0]\r\nfirst line\r\nsecond line"),
+            entry(1, 0, 0, "## note ## \u{feff}[1.0.0]\r\nlast line\u{0085}"),
+        ]
+    );
+}
+
+#[test]
 fn changelog_replaces_invalid_utf8_without_dropping_sections() {
     let dir = temp_dir();
     let path = dir.join("CHANGELOG.md");
