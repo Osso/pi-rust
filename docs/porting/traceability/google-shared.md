@@ -15,6 +15,8 @@ Frozen: `packages/ai/src/api/google-shared.ts` at [source lock](../source-lock.j
 | `sanitizeForOpenApi`, `convertTools` | no tools→undefined/None; plain native descriptions/parametersJsonSchema; string/number `const` rewrites to one-value `enum` in the JSON Schema path, preserving booleans, existing enums and caller input; legacy parameters removes eight meta keys recursively from objects but not array elements; exact ordered source/native values |
 | `mapToolChoice`, `mapStopReason` | all17 declared finish reasons plus explicit unknown rejection and three choices/default; the pinned source removed `mapStopReasonString`, so Rust and its oracle no longer expose that helper. |
 
+Tool-result presence must be checked on the raw UTF-16 text after joining text blocks with newlines, but before `sanitizeSurrogates` removes unmatched surrogates. For example, a tool result containing a space, a lone high surrogate, and a space alongside an image has nonblank raw text. Its emitted function-response text is two spaces, not the image placeholder. `google_tool_result_text_presence_uses_frozen_trim_semantics` compares this payload with pinned TypeScript.
+
 Human text remains native until frozen's explicit sanitizeSurrogates call sites. Arbitrary argument JSON and provider-native values stay native. The old retry and constrained/strict-schema helper APIs are absent, not alternate paths. The shared Rust-only generate-content builder is covered by the owning API request fixtures.
 
 ## Re-pin 258073c32 — IDs, signed-empty replay, and tool-result text

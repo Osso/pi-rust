@@ -2,7 +2,7 @@ use crate::shared_oracle as oracle;
 use pi_ai::api::google_shared::{convert_messages, convert_tools};
 use pi_js_compat::{
     js_json,
-    js_json::{JsValue, stringify_lossless},
+    js_json::{JsString, JsValue, stringify_lossless},
 };
 
 fn model(api: &str, id: &str) -> JsValue {
@@ -194,6 +194,18 @@ fn google_tool_result_text_presence_uses_frozen_trim_semantics() {
         js_json!({"messages":[{
             "role":"toolResult","toolCallId":"call_text","toolName":"read",
             "content":[{"type":"text","text":"  keep  "}],"isError":false,"timestamp":1234
+        }]}),
+    );
+    let raw_text = JsString::from_utf16(vec![0x20, 0xd800, 0x20]);
+    compare_messages(
+        &mut source,
+        model("google-vertex", "gemini-3.1-pro"),
+        js_json!({"messages":[{
+            "role":"toolResult","toolCallId":"call_surrogate","toolName":"read",
+            "content":[
+                {"type":"text","text":raw_text},
+                {"type":"image","data":"AAAA","mimeType":"image/png"}
+            ],"isError":false,"timestamp":1234
         }]}),
     );
 }

@@ -277,12 +277,11 @@ fn convert_tool_call_block(model: &Model, same_provider_and_model: bool, call: &
 }
 
 fn convert_tool_result(model: &Model, result: &ToolResultMessage, contents: &mut Vec<GoogleContent>) {
-    let text_result = joined_text_content(result);
     let image_content = supported_image_content(model, result);
     let has_images = !image_content.is_empty();
     let multimodal = supports_multimodal_function_response(&model.id);
 
-    let part = function_response_part(model, result, &text_result, &image_content);
+    let part = function_response_part(model, result, &image_content);
     append_function_response(contents, part);
 
     if has_images && !multimodal {
@@ -295,16 +294,12 @@ fn convert_tool_result(model: &Model, result: &ToolResultMessage, contents: &mut
     }
 }
 
-fn joined_text_content(result: &ToolResultMessage) -> String {
-    result
-        .content
-        .iter()
-        .filter_map(|content| match content {
-            crate::types::TextOrImageContent::Text(text) => Some(sanitize_surrogates(&text.text)),
-            crate::types::TextOrImageContent::Image(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+fn joined_text_content(result: &ToolResultMessage) -> JsString {
+    let blocks = result.content.iter().filter_map(|content| match content {
+        crate::types::TextOrImageContent::Text(text) => Some(&text.text),
+        crate::types::TextOrImageContent::Image(_) => None,
+    });
+    JsString::join(blocks, "\n")
 }
 
 fn supported_image_content<'a>(model: &Model, result: &'a ToolResultMessage) -> Vec<&'a crate::types::ImageContent> {
@@ -324,10 +319,10 @@ fn supported_image_content<'a>(model: &Model, result: &'a ToolResultMessage) -> 
 fn function_response_part(
     model: &Model,
     result: &ToolResultMessage,
-    text_result: &str,
     image_content: &[&crate::types::ImageContent],
 ) -> JsValue {
-    let has_text = !JsString::from(text_result).trim().is_empty();
+    let text_result = joined_text_content(result);
+    let has_text = !pi_js_compat::string::trim_js_units(text_result.units()).is_empty();
     let response_value = if has_text {
         sanitize_surrogates(text_result)
     } else if image_content.is_empty() {
