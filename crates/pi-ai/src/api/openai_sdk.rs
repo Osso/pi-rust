@@ -560,12 +560,22 @@ impl SdkLineDecoder {
         if self.pending_cr {
             bytes = &bytes[..bytes.len() - 1];
         }
-        let normalized = String::from_utf8_lossy(bytes).replace("\r\n", "\n").replace('\r', "\n");
-        events.extend(normalized.split_terminator('\n').filter_map(|line| {
-            // The pinned OpenAI SDK calls TextDecoder.decode separately for each line.
-            self.fields.decode_line(line.strip_prefix('\u{feff}').unwrap_or(line))
-        }));
+        while !bytes.is_empty() {
+            let (line, rest) = split_sse_line(bytes);
+            let line = String::from_utf8_lossy(line.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(line));
+            events.extend(self.fields.decode_line(&line));
+            bytes = rest;
+        }
     }
+}
+
+fn split_sse_line(bytes: &[u8]) -> (&[u8], &[u8]) {
+    let Some(end) = bytes.iter().position(|byte| matches!(byte, b'\r' | b'\n')) else {
+        return (bytes, &[]);
+    };
+    let (line, ending) = bytes.split_at(end);
+    let delimiter_len = if ending.starts_with(b"\r\n") { 2 } else { 1 };
+    (line, &ending[delimiter_len..])
 }
 
 fn write_sse_parse_diagnostics(event: &SseEvent) -> Result<(), SdkError> {
@@ -806,6 +816,22 @@ mod tests {
             assert_eq!(stream.next_event().await.unwrap().as_ref(), Some(&completed), "{case}");
             assert_eq!(stream.next_event().await.unwrap(), None, "{case}");
         }
+    }
+
+    #[tokio::test]
+    async fn sse_decodes_utf8_per_line_across_chunks() {
+        let body = ScriptedBody(VecDeque::from([
+            Ok(b": keepalive\r\xef".to_vec()),
+            Ok(b"\xbb".to_vec()),
+            Ok(b"\xbfdata: {\"text\":\"A\xffB\xef\xbb\xbfC\"}\r\n\n".to_vec()),
+        ]));
+        let mut stream = SseJsonStream::new(Some(Box::new(body)), None, vec![]);
+
+        assert_eq!(
+            stream.next_event().await.unwrap(),
+            Some(pi_js_compat::js_json!({"text":"A\u{fffd}B\u{feff}C"}))
+        );
+        assert_eq!(stream.next_event().await.unwrap(), None);
     }
 
     #[tokio::test]
