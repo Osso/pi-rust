@@ -48,7 +48,11 @@ fn coding_agent_read_tool_matches_the_pinned_typescript_source() {
     bytes.extend_from_slice("🙂".as_bytes());
     bytes.extend_from_slice(&[0xe2, 0x82]);
     std::fs::write(&streamed, bytes).unwrap();
+    let capped_page = temp.path().join("capped-page.txt");
+    std::fs::write(&capped_page, format!("skip\n{}\nlast\n", "éx\n".repeat(3000))).unwrap();
     let cases = vec![
+        json!({"path":capped_page.to_str().unwrap(),"offset":2}),
+        json!({"path":capped_page.to_str().unwrap(),"offset":3001,"limit":2}),
         json!({"path":streamed.to_str().unwrap(),"limit":1}),
         json!({"path":streamed.to_str().unwrap(),"offset":3,"limit":1}),
         json!({"path":blanks.to_str().unwrap()}),

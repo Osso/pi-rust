@@ -1,6 +1,7 @@
 //! Bounded line selection for oversized streamed reads.
 
 use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::js_json::JsString;
 use pi_js_compat::text_decoder::Utf8StreamDecoder;
 use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -48,19 +49,15 @@ where
 struct LineSelector {
     start_line: usize,
     end_line: Option<usize>,
-    stored_lines: Vec<String>,
-    stored_bytes: usize,
-    stored_past_caps: bool,
+    stored_content: String,
+    current_line: Option<String>,
     line_index: usize,
     selected_line_count: usize,
     selected_bytes: usize,
     first_line_bytes: usize,
     last_selected_line_empty: bool,
-    has_decoded_text: bool,
     file_ends_with_newline: bool,
-    pieces: Option<Vec<String>>,
     line_bytes: usize,
-    line_has_text: bool,
 }
 
 impl LineSelector {
@@ -68,25 +65,20 @@ impl LineSelector {
         Self {
             start_line,
             end_line: limit.map(|limit| start_line.saturating_add(limit)),
-            stored_lines: Vec::new(),
-            stored_bytes: 0,
-            stored_past_caps: false,
+            stored_content: String::new(),
+            current_line: Some(String::new()),
             line_index: 0,
             selected_line_count: 0,
             selected_bytes: 0,
             first_line_bytes: 0,
             last_selected_line_empty: true,
-            has_decoded_text: false,
             file_ends_with_newline: false,
-            pieces: Some(Vec::new()),
             line_bytes: 0,
-            line_has_text: false,
         }
     }
 
     fn select(&mut self, text: &str) {
         if !text.is_empty() {
-            self.has_decoded_text = true;
             self.file_ends_with_newline = text.ends_with('\n');
         }
 
@@ -105,7 +97,7 @@ impl LineSelector {
         }
     }
 
-    fn finish(&mut self) -> StreamReadSelection {
+    fn finish(mut self) -> StreamReadSelection {
         if self.is_selected() {
             self.finish_line();
         }
@@ -114,29 +106,28 @@ impl LineSelector {
         let end_line = self.end_line.unwrap_or(split_line_count).min(split_line_count);
         let ends_on_blank_line =
             self.selected_line_count > 0 && end_line <= total_file_lines && self.last_selected_line_empty;
-        let selected_content = self.stored_lines.join("\n");
-        let truncation = self.truncate_selected_content(&selected_content, ends_on_blank_line);
+        let truncation = self.truncate_selected_content(ends_on_blank_line);
 
         StreamReadSelection {
             total_file_lines,
             end_line,
-            selected_content,
+            selected_content: self.stored_content,
             truncation,
             first_line_bytes: self.first_line_bytes,
         }
     }
 
     fn total_file_lines(&self) -> usize {
-        let has_terminated_text = self.has_decoded_text && self.file_ends_with_newline;
-        self.line_index.saturating_add(usize::from(!has_terminated_text)).max(1)
+        self.line_index
+            .saturating_add(usize::from(!self.file_ends_with_newline))
+            .max(1)
     }
 
-    fn truncate_selected_content(&self, selected_content: &str, ends_on_blank_line: bool) -> TruncationResult {
-        let input = if ends_on_blank_line {
-            format!("{selected_content}\n")
-        } else {
-            selected_content.to_owned()
-        };
+    fn truncate_selected_content(&self, ends_on_blank_line: bool) -> TruncationResult {
+        let mut input = JsString::from(&self.stored_content);
+        if ends_on_blank_line {
+            input.push_unit(u16::from(b'\n'));
+        }
         let mut truncation = truncate_head(input, TruncationOptions::default());
         let ends_with_newline = self.selected_line_count > 1 && self.last_selected_line_empty;
         truncation.total_lines = self
@@ -155,12 +146,11 @@ impl LineSelector {
         if text.is_empty() {
             return;
         }
-        self.line_has_text = true;
         self.selected_bytes = self.selected_bytes.saturating_add(text.len());
-        if let Some(pieces) = &mut self.pieces
+        if let Some(line) = &mut self.current_line
             && self.line_bytes <= DEFAULT_MAX_BYTES
         {
-            pieces.push(text.to_owned());
+            line.push_str(text);
         }
         self.line_bytes = self.line_bytes.saturating_add(text.len());
     }
@@ -172,22 +162,25 @@ impl LineSelector {
         if self.selected_line_count == 0 {
             self.first_line_bytes = self.line_bytes;
         }
-        if let Some(pieces) = &self.pieces {
-            if self.stored_lines.len() > DEFAULT_MAX_LINES || self.stored_bytes > DEFAULT_MAX_BYTES {
-                self.stored_past_caps = true;
-            }
-            let line = pieces.concat();
-            self.stored_bytes = self
-                .stored_bytes
-                .saturating_add(line.len())
-                .saturating_add(usize::from(!self.stored_lines.is_empty()));
-            self.stored_lines.push(line);
-        }
+        self.store_completed_line();
         self.selected_line_count = self.selected_line_count.saturating_add(1);
-        self.last_selected_line_empty = !self.line_has_text;
-        self.pieces = if self.stored_past_caps { None } else { Some(Vec::new()) };
+        self.last_selected_line_empty = self.line_bytes == 0;
         self.line_bytes = 0;
-        self.line_has_text = false;
+    }
+
+    fn store_completed_line(&mut self) {
+        let Some(line) = &mut self.current_line else { return };
+        // Frozen checks the previous totals, stores this line, then stops retaining later ones.
+        let past_caps = self.selected_line_count > DEFAULT_MAX_LINES || self.stored_content.len() > DEFAULT_MAX_BYTES;
+        if self.selected_line_count > 0 {
+            self.stored_content.push('\n');
+        }
+        self.stored_content.push_str(line);
+        if past_caps {
+            self.current_line = None;
+        } else {
+            line.clear();
+        }
     }
 }
 
