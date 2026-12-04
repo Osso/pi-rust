@@ -14,8 +14,8 @@ use pi_js_compat::text_decoder::Utf8StreamDecoder;
 
 use crate::core::tools::bash::{BashExecOptions, BashOperationError, BashOperations};
 use crate::core::tools::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, truncate_tail};
-use crate::utils::ansi::{split_incomplete_ansi_suffix, strip_ansi};
-use crate::utils::shell::sanitize_binary_output;
+use crate::utils::ansi::{for_each_ansi_free_span, split_incomplete_ansi_suffix};
+use crate::utils::shell::is_shell_display_unit;
 
 /// Streaming chunk callback.
 pub type BashChunkCallback =
@@ -128,7 +128,7 @@ impl OutputCollector {
     }
 
     fn push(&self, data: &[u8]) -> Result<(), pi_js_compat::callback_error::CallbackError> {
-        let (text, on_chunk) = {
+        let notification = {
             let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.total_bytes += data.len();
             let decoded = JsString::from(state.decoder.decode(data));
@@ -136,13 +136,10 @@ impl OutputCollector {
             let (complete, pending) = split_incomplete_ansi_suffix(&raw_text)
                 .map_err(|error| pi_js_compat::callback_error::CallbackError::new(error.to_string()))?;
             state.pending_ansi = pending;
-            let text = sanitize_binary_output(&strip_ansi(&complete)).replace("\r", "");
-            state.append_text(&text);
-            let on_chunk = if text.is_empty() { None } else { state.on_chunk.clone() };
-            (text, on_chunk)
+            state.append_output(&complete)
         };
-        match on_chunk {
-            Some(on_chunk) => on_chunk(&text),
+        match notification {
+            Some((on_chunk, text)) => on_chunk(&text),
             None => Ok(()),
         }
     }
@@ -152,18 +149,14 @@ impl OutputCollector {
         let result = {
             let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let full_output = JsString::join(&state.output_chunks, "");
-            let truncation = truncate_tail(full_output.clone(), TruncationOptions::default());
+            let truncation = truncate_tail(full_output, TruncationOptions::default());
             if truncation.truncated {
                 state.ensure_temp_file();
             }
             state.close_temp_file();
             let cancelled = signal.is_some_and(AbortSignal::aborted);
             BashResult {
-                output: if truncation.truncated {
-                    truncation.content
-                } else {
-                    full_output
-                },
+                output: truncation.content,
                 exit_code: if cancelled { None } else { exit_code },
                 cancelled,
                 truncated: truncation.truncated,
@@ -178,18 +171,14 @@ impl OutputCollector {
     }
 
     fn flush_output(&self) -> Result<(), ToolError> {
-        let (text, on_chunk) = {
+        let notification = {
             let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let decoded = JsString::from(state.decoder.finish());
-            let raw_text = state.pending_ansi.clone() + decoded;
-            state.pending_ansi = JsString::default();
-            let text = sanitize_binary_output(&strip_ansi(&raw_text)).replace("\r", "");
-            state.append_text(&text);
-            let on_chunk = if text.is_empty() { None } else { state.on_chunk.clone() };
-            (text, on_chunk)
+            let raw_text = std::mem::take(&mut state.pending_ansi) + decoded;
+            state.append_output(&raw_text)
         };
-        match on_chunk {
-            Some(on_chunk) => on_chunk(&text).map_err(|error| ToolError::new(error.message)),
+        match notification {
+            Some((on_chunk, text)) => on_chunk(&text).map_err(|error| ToolError::new(error.message)),
             None => Ok(()),
         }
     }
@@ -203,16 +192,26 @@ impl OutputCollector {
 }
 
 impl CollectorState {
-    fn append_text(&mut self, text: &JsString) {
-        if text.is_empty() {
-            return;
+    fn append_output(&mut self, raw: &JsString) -> Option<(BashChunkCallback, JsString)> {
+        let mut units = Vec::new();
+        for_each_ansi_free_span(raw, |span| {
+            units.extend(
+                span.iter()
+                    .copied()
+                    .filter(|&unit| unit != 0x0d && is_shell_display_unit(unit)),
+            );
+        });
+        if units.is_empty() {
+            return None;
         }
+        let text = JsString::from_utf16(units);
         if self.total_bytes > DEFAULT_MAX_BYTES {
             self.ensure_temp_file();
         }
-        self.write_temp_file(text);
+        self.write_temp_file(&text);
         self.output_bytes += text.len();
-        self.output_chunks.push(text.clone());
+        let notification = self.on_chunk.as_ref().map(|callback| (callback.clone(), text.clone()));
+        self.output_chunks.push(text);
         while self.output_chunks.len() > 1 {
             let Some(first) = self.output_chunks.first() else {
                 break;
@@ -223,6 +222,7 @@ impl CollectorState {
             let removed = self.output_chunks.remove(0);
             self.output_bytes -= removed.len();
         }
+        notification
     }
 
     fn ensure_temp_file(&mut self) {

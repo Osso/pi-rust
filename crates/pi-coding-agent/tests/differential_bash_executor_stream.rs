@@ -82,6 +82,18 @@ async fn executor_stream_decoding_and_optional_environment_match_frozen() {
         json!({"chunks":[b"before\x1b".to_vec(),b"[32mafter\n".to_vec()]}),
         json!({"chunks":[b"a\x1b]0;window ".to_vec(),b"title\x1b".to_vec(),b"\\b\n".to_vec()]}),
         json!({"chunks":[b"\x1b[31m".to_vec(),b"visible".to_vec()]}),
+        // Bash preserves DEL and non-ANSI C1 characters (unlike the tool renderer).
+        // Both the ESC CSI and the UTF-8 encoded C1 CSI span data callbacks.
+        json!({"chunks":[
+            "a\x7f\u{85}\r\u{fff9}\x1b[3".as_bytes().to_vec(),
+            b"1mb".to_vec(),
+            vec![0xc2u8],
+            vec![0x9bu8,b'3',b'2'],
+            b"mc\r\n".to_vec()
+        ]}),
+        // Flush the incomplete ANSI suffix together with the decoder's replacement character.
+        json!({"chunks":[b"tail\x1b[".to_vec(),vec![226u8,130]]}),
+        json!({"chunks":["tail\u{9b}".as_bytes().to_vec(),vec![226u8,130]]}),
         json!({"chunks":[format!("\x1b]{}", "x".repeat(300)).into_bytes()],"captureBeforeExit":true}),
         json!({"chunks":["xx\n".repeat(40_000).into_bytes(),b"done\n".to_vec()]}),
         json!({"chunks":[b"before".to_vec()],"error":"failure"}),
