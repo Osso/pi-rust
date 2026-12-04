@@ -9,8 +9,12 @@ use regex::Regex;
 
 pub use crate::config::get_changelog_path;
 
-const GITHUB_REPO: &str = "earendil-works/pi";
+const GITHUB_REPO_URL: &str = "https://github.com/earendil-works/pi";
+const BLOB_ROUTE: &str = "/blob/";
+const TREE_ROUTE: &str = "/tree/";
 const CHANGELOG_LINK_BASE_PATH: &str = "packages/coding-agent";
+// ECMAScript `\s` includes U+FEFF and excludes U+0085.
+const JS_SPACE: &str = r"\p{Zs}\t-\r\u2028\u2029\uFEFF";
 
 /// One `## x.y.z` section of `CHANGELOG.md`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,17 +129,16 @@ fn encode_uri(value: &str) -> String {
 }
 
 fn normalize_changelog_link_target(target: &str, tag: &str) -> String {
-    let repo_url = format!("https://github.com/{GITHUB_REPO}");
-    let canonical_target = rewrite_legacy_repo(target, &repo_url);
-    let canonical_target = rewrite_agent_package_path(canonical_target, &repo_url);
-    let canonical_target = pin_floating_ref(canonical_target, &repo_url, tag);
+    let canonical_target = rewrite_legacy_repo(target);
+    let canonical_target = rewrite_agent_package_path(canonical_target);
+    let canonical_target = pin_floating_ref(canonical_target, tag);
     if is_external_target(&canonical_target) {
         return canonical_target;
     }
     pin_local_target(&canonical_target, tag)
 }
 
-fn rewrite_legacy_repo(target: &str, repo_url: &str) -> String {
+fn rewrite_legacy_repo(target: &str) -> String {
     for legacy_prefix in [
         "https://github.com/badlogic/pi-mono",
         "https://github.com/earendil-works/pi-mono",
@@ -143,15 +146,16 @@ fn rewrite_legacy_repo(target: &str, repo_url: &str) -> String {
         if let Some(remainder) = target.strip_prefix(legacy_prefix)
             && (remainder.is_empty() || remainder.starts_with('/'))
         {
-            return format!("{repo_url}{remainder}");
+            return format!("{GITHUB_REPO_URL}{remainder}");
         }
     }
     target.to_owned()
 }
 
-fn rewrite_agent_package_path(mut target: String, repo_url: &str) -> String {
-    let is_repository_url =
-        target.starts_with(&format!("{repo_url}/blob/")) || target.starts_with(&format!("{repo_url}/tree/"));
+fn rewrite_agent_package_path(mut target: String) -> String {
+    let is_repository_url = target
+        .strip_prefix(GITHUB_REPO_URL)
+        .is_some_and(|path| path.starts_with(BLOB_ROUTE) || path.starts_with(TREE_ROUTE));
     if !is_repository_url {
         return target;
     }
@@ -165,13 +169,19 @@ fn rewrite_agent_package_path(mut target: String, repo_url: &str) -> String {
     target
 }
 
-fn pin_floating_ref(target: String, repo_url: &str, tag: &str) -> String {
-    for route in ["blob", "tree"] {
-        for branch in ["main", "master"] {
-            let floating_ref_prefix = format!("{repo_url}/{route}/{branch}/");
-            if let Some(remainder) = target.strip_prefix(&floating_ref_prefix) {
-                return format!("{repo_url}/{route}/{tag}/{remainder}");
-            }
+fn pin_floating_ref(target: String, tag: &str) -> String {
+    let Some(path) = target.strip_prefix(GITHUB_REPO_URL) else {
+        return target;
+    };
+    for route in [BLOB_ROUTE, TREE_ROUTE] {
+        let Some(ref_path) = path.strip_prefix(route) else {
+            continue;
+        };
+        if let Some(remainder) = ref_path
+            .strip_prefix("main/")
+            .or_else(|| ref_path.strip_prefix("master/"))
+        {
+            return format!("{GITHUB_REPO_URL}{route}{tag}/{remainder}");
         }
     }
     target
@@ -196,12 +206,12 @@ fn pin_local_target(target: &str, tag: &str) -> String {
         return target.to_owned();
     };
     let route = if is_directory_target(path_part, &repository_path) {
-        "tree"
+        TREE_ROUTE
     } else {
-        "blob"
+        BLOB_ROUTE
     };
     format!(
-        "https://github.com/{GITHUB_REPO}/{route}/{tag}/{}{query}{fragment}",
+        "{GITHUB_REPO_URL}{route}{tag}/{}{query}{fragment}",
         encode_uri(&repository_path)
     )
 }
@@ -215,7 +225,8 @@ pub fn normalize_changelog_links(markdown: &str, version: &str) -> String {
 pub fn normalize_changelog_links_for_entry(markdown: &str, version: &str) -> String {
     let tag = normalize_tag(version);
     static INLINE_LINK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(!?\[[^\]\n]+\]\()([^\s)]+)((?:\s+[^)]*)?\))").expect("valid inline Markdown link regex")
+        let pattern = format!(r"(!?\[[^\]\n]+\]\()([^{JS_SPACE})]+)((?:[{JS_SPACE}]+[^)]*)?\))");
+        Regex::new(&pattern).expect("valid inline Markdown link regex")
     });
     INLINE_LINK
         .replace_all(markdown, |captures: &regex::Captures<'_>| {
@@ -248,9 +259,9 @@ pub fn parse_changelog(changelog_path: &str) -> Vec<ChangelogEntry> {
 }
 
 fn parse_section(section: &str) -> Option<ChangelogEntry> {
-    // JavaScript \s includes space separators and U+FEFF, but not U+0085; \d is ASCII.
     static VERSION: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"##[\p{Zs}\t-\r\u2028\u2029\uFEFF]+\[?([0-9]+)\.([0-9]+)\.([0-9]+)").expect("valid version regex")
+        let pattern = format!(r"##[{JS_SPACE}]+\[?([0-9]+)\.([0-9]+)\.([0-9]+)");
+        Regex::new(&pattern).expect("valid version regex")
     });
     let heading = section.split_once('\n').map_or(section, |(line, _)| line);
     let captures = VERSION.captures(heading)?;

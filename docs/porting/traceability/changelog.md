@@ -5,21 +5,22 @@ Rust: `crates/pi-coding-agent-base/src/utils/changelog.rs`.
 
 Differential proof: `oracle/changelog-oracle.ts` drives the pinned module's link normalization, parsing,
 comparison, and `getNewEntries`; the Rust side repeats each case
-(`crates/pi-coding-agent/tests/differential_changelog.rs`): 15 link fixtures × 2 version strings (`0.79.0`, `v1.2.3`),
-one parse fixture plus a missing file, 3 comparisons, and 8 `lastVersion` values. Focused test:
+(`crates/pi-coding-agent/tests/differential_changelog.rs`): 16 link fixtures × 2 version strings (`0.79.0`, `v1.2.3`),
+one parse fixture plus a missing file, 3 comparisons, 8 `lastVersion` values, and packaged release parsing
+and link normalization for each release's own version. Focused test:
 `parse_changelog_reads_sections_and_ignores_unversioned_headers`.
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
 | `changelog.ts:4-9` | Entry shape (`major`, `minor`, `patch`, `content`) | `ChangelogEntry` |
-| `changelog.ts:11-16` | Repository base, legacy repo rewrite, absolute-URL scheme detection, inline link regex | `GITHUB_REPO`, `CHANGELOG_LINK_BASE_PATH`, `normalize_changelog_link_target`; 15 differential link fixtures |
+| `changelog.ts:11-16` | Repository base, legacy repo rewrite, absolute-URL scheme detection, inline link regex | `GITHUB_REPO_URL`, `CHANGELOG_LINK_BASE_PATH`, `normalize_changelog_link_target`, `JS_SPACE`; 16 differential link fixtures |
 | `changelog.ts:18-25` | Tag normalization (`v` prefix) | `normalize_tag`; exercised by every differential link case |
 | `changelog.ts:27-43` | Split fragment/query/path | `split_local_target` |
 | `changelog.ts:44-47` | Backslashes become forward slashes | `normalize_path_part` |
 | `changelog.ts:48-60` | Resolve relative and root-absolute paths against `packages/coding-agent`; reject escapes | `resolve_repository_path`, `posix_normalize`; differential cases include `../../../../README.md` and `/packages/...` |
 | `changelog.ts:61-68` | Trailing slash or extensionless basename means a directory (`tree` route) | `is_directory_target`; differential `docs/`, `docs`, `examples/extensions/` |
 | `changelog.ts:70-103` | GitHub URL construction, legacy `pi-mono` rewrite, first matching `/packages/agent` segment rewrite on canonical `blob`/`tree` URLs (followed by `/` or end of target), external URLs untouched, percent-encoding | `normalize_changelog_link_target`, `rewrite_agent_package_path`, `encode_uri`; differential Unicode (including supplementary characters), URI punctuation, literal percent escapes, spaces, query, external cases, and repeated legacy path segments (RED below) |
-| `changelog.ts:105-114` | Rewrite every inline Markdown link | `normalize_changelog_links`; differential matrix: 30 link requests |
+| `changelog.ts:105-114` | Rewrite every inline Markdown link; use ECMAScript whitespace for both the destination boundary and optional title separator | `normalize_changelog_links`, `normalize_changelog_links_for_entry`; shared `JS_SPACE` class; differential matrix: 32 link requests plus each packaged release |
 | Common pin `changelog.ts:122`, `readFileSync(..., "utf-8")` | Invalid UTF-8 becomes U+FFFD; valid sections survive | `changelog_replaces_invalid_utf8_without_dropping_sections`; RED `/tmp/utf8-changelog-red.log`, GREEN `/tmp/utf8-changelog-green.log` |
 | `changelog.ts:116-176` | `## ` starts a section, including unversioned headers; version matching within the heading uses ASCII digits and JS whitespace, section trim uses JS whitespace, interior CRLF is preserved; missing file → empty, read error warning | `parse_changelog` and `parse_section`; one borrowed slice per section rather than cloned lines; heading/trim regression RED below |
 | `changelog.ts:178-185` | Lexicographic major/minor/patch comparison | `compare_versions`; differential 3 cases |
@@ -46,11 +47,11 @@ VERIFIED (behavioral proof): `suite_core_1 differential_changelog::` passes 4 te
 
 - Heading parsing and section trim: VERIFIED pre-fix RED (`target/changelog-heading-red.log`), `changelog_keeps_crlf_but_uses_javascript_version_digits_and_trimming`. Pre-fix Rust retained trailing U+FEFF, accepted Arabic-Indic version digits as a zero version, and missed the later version match in a heading with U+FEFF whitespace. The expected entries preserve internal CRLF and trailing U+0085, which JS does not trim. The current implementation takes one slice per section, searches only its heading using ASCII digits and JS whitespace, and applies JS trim before copying the section content. VERIFIED: Pinned TypeScript and Rust return the same two releases for this fixture (`target/frozen-changelog-heading.log`).
 
+- Inline link whitespace: VERIFIED pre-fix RED (`target/changelog-link-space-red.log`), link fixture index 13 at `0.79.0`. Pinned TypeScript treats U+FEFF as the title separator and preserves the title; pre-fix Rust percent-encodes U+FEFF and the opening quote as part of the destination. Pinned TypeScript does not treat U+0085 as a URL separator and encodes it as `%C2%85` in the `blob` URL; pre-fix Rust treats it as whitespace and produces a `tree` URL. The current inline link regex uses the shared ECMAScript `JS_SPACE` class for both boundaries, closing the former U+FEFF gap.
+
 ## Proof inventory
 
-- Differential matrix: 15 link fixtures × 2 version strings = 30 link requests + 1 parse + 1 missing-file parse + 3 comparisons + 8 new-entry queries.
+- Differential matrix: 16 link fixtures × 2 version strings = 32 link requests + 1 parse + 1 missing-file parse + 3 comparisons + 8 new-entry queries. The packaged changelog test also compares parsing and link normalization for each release, using its own version.
 - VERIFIED at `ea4ab7d3a`: the packaged `CHANGELOG.md` (771,742 bytes) produced the same 255 entries in order, with identical versions and complete content, under Rust and pinned TypeScript. All 7 changelog tests, 3 interactive consumer tests, and strict all-features library Clippy passed (`target/verify-changelog-sections.log`).
 - Bug-hunt fix (w29): read failures print `Warning: Could not parse changelog: Error: <Node readFileSync message>`; test `unreadable_changelog_warns_with_the_node_read_error`.
 - Bug-hunt fix (w29): directory detection uses Node `path.posix.basename` (ignores trailing separators); link case `[Examples](docs\\v1.0\\)` in the differential.
-
-- gap (pathological input, w74-split-sweep 4-6): U+FEFF in an inline link destination is not treated as JS whitespace. This gap no longer applies to version headings or section trimming.
