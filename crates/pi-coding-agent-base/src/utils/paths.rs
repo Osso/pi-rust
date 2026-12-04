@@ -309,20 +309,7 @@ fn normalize_posix_paths(first: &JsString, rest: &[&JsString], trailing: bool) -
     const DOT: u16 = b'.' as u16;
     let absolute = is_absolute_posix(first);
     let paths = std::iter::once(first).chain(rest.iter().copied());
-    let mut parts: Vec<&[u16]> = Vec::new();
-    for part in paths.flat_map(posix_components) {
-        match part {
-            [DOT] => {}
-            [DOT, DOT] => {
-                if parts.last().is_some_and(|&last| last != [DOT, DOT]) {
-                    parts.pop();
-                } else if !absolute {
-                    parts.push(part);
-                }
-            }
-            _ => parts.push(part),
-        }
-    }
+    let parts = reduce_posix_components(paths.flat_map(posix_components), absolute);
     let mut result = Vec::with_capacity(first.len() + rest.iter().map(|path| path.len() + 1).sum::<usize>());
     if absolute {
         result.push(SLASH_UNIT);
@@ -340,6 +327,25 @@ fn normalize_posix_paths(first: &JsString, rest: &[&JsString], trailing: bool) -
         result.push(SLASH_UNIT);
     }
     JsString::from_utf16(result)
+}
+
+fn reduce_posix_components<'a>(components: impl Iterator<Item = &'a [u16]>, absolute: bool) -> Vec<&'a [u16]> {
+    const DOT: u16 = b'.' as u16;
+    let mut parts: Vec<&[u16]> = Vec::new();
+    for part in components {
+        match part {
+            [DOT] => {}
+            [DOT, DOT] => {
+                if parts.last().is_some_and(|&last| last != [DOT, DOT]) {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push(part);
+                }
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts
 }
 
 pub fn node_join(base: impl Into<JsString>, tail: impl Into<JsString>) -> JsString {
