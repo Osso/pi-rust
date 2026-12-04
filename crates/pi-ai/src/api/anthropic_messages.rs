@@ -1406,18 +1406,18 @@ struct SseEvent {
 #[derive(Default)]
 struct SseState {
     event: Option<String>,
-    data: Vec<String>,
+    data: Option<String>,
     raw: Vec<String>,
 }
 
 impl SseState {
     fn flush(&mut self) -> Option<SseEvent> {
-        if self.event.as_deref().is_none_or(str::is_empty) && self.data.is_empty() {
+        if self.event.as_deref().is_none_or(str::is_empty) && self.data.is_none() {
             return None;
         }
         Some(SseEvent {
             event: self.event.take(),
-            data: std::mem::take(&mut self.data).join("\n"),
+            data: self.data.take().unwrap_or_default(),
             raw: std::mem::take(&mut self.raw),
         })
     }
@@ -1438,7 +1438,13 @@ impl SseState {
         if field == "event" {
             self.event = Some(value.to_owned());
         } else if field == "data" {
-            self.data.push(value.to_owned());
+            match &mut self.data {
+                Some(data) => {
+                    data.push('\n');
+                    data.push_str(value);
+                }
+                None => self.data = Some(value.to_owned()),
+            }
         }
         None
     }
