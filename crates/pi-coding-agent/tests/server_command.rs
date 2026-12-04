@@ -443,6 +443,108 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
     assert!(status.success());
 }
 
+#[tokio::test]
+async fn attach_replays_message_end_and_dialog_dismiss_after_the_messages_response() {
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let state_root = tempfile::tempdir().unwrap();
+    let _environment = EnvironmentGuard::new(&[(
+        pi_coding_agent::config::env_state_dir(),
+        state_root.path().display().to_string(),
+    )]);
+    let mut child = Command::new("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start line-capturing worker");
+    let (worker, client, responses) =
+        line_capture_worker(child.stdin.take().unwrap(), &"s1".into(), &"runtime-1".into());
+    let state = ServerState {
+        workers: Arc::new(Mutex::new(IndexMap::from([("s1".into(), Arc::clone(&worker))]))),
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(None),
+        default_worker_executable: std::env::current_exe().unwrap(),
+        worker_executables: Default::default(),
+        allow_remote_execution: true,
+        hub_request: Mutex::new(None),
+    };
+    let frame = parse_lossless(r#"{"id":"attach","type":"attach_session","sessionId":"s1","mode":"observe"}"#)
+        .unwrap()
+        .into_object()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            handle_command(frame, client, &state),
+            reply_to_attach_queries(&mut stdout, &worker),
+        );
+    })
+    .await
+    .expect("attach queries and replay complete");
+
+    let responses = responses.lock().unwrap();
+    let responses: Value = serde_json::from_str(&stringify_lossless(&JsValue::Array(responses.clone()))).unwrap();
+    let frames = responses.as_array().unwrap();
+    assert_eq!(frames.len(), 3, "{responses}");
+    let (end, dismiss, attach) = (&frames[0], &frames[1], &frames[2]);
+    assert_eq!(end["event"]["type"], "message_end");
+    assert_eq!(end["event"]["message"]["content"][0]["text"], "Build passed.");
+    assert_eq!(
+        dismiss["event"],
+        json!({"type":"extension_ui_dismiss","id":"stream-dialog"})
+    );
+    assert_eq!(attach["success"], true, "{attach}");
+    let data = &attach["data"];
+    assert_eq!(data["firstSequence"], end["sequence"]);
+    assert_eq!(
+        dismiss["sequence"].as_u64().unwrap(),
+        end["sequence"].as_u64().unwrap() + 1
+    );
+    assert_eq!(
+        data["snapshot"]["get_messages"]["streamingMessage"]["content"][0]["text"],
+        "Build passed"
+    );
+    assert_eq!(
+        data["snapshot"]["pending_dialogs"],
+        json!([{"type":"extension_ui_request","id":"stream-dialog","method":"confirm"}])
+    );
+}
+
+async fn reply_to_attach_queries(
+    stdout: &mut BufReader<tokio::process::ChildStdout>,
+    worker: &pi_coding_agent::cli::server_command::SharedWorker,
+) {
+    use pi_coding_agent::cli::server_worker::parse_worker_line;
+    for command in ["get_state", "get_messages", "get_agents"] {
+        let mut line = String::new();
+        assert_ne!(stdout.read_line(&mut line).await.unwrap(), 0);
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["type"], command);
+        let mut worker = worker.lock().unwrap();
+        let data = if command == "get_messages" {
+            parse_worker_line(
+                &mut worker,
+                r#"{"type":"extension_ui_request","id":"stream-dialog","method":"confirm"}"#,
+            );
+            json!({"messages":[],"toolCallStarts":{},"streamingMessage":{"role":"assistant","content":[{"type":"text","text":"Build passed"}]}})
+        } else {
+            json!({})
+        };
+        let response = json!({"type":"response","id":request["id"],"command":command,"success":true,"data":data});
+        parse_worker_line(&mut worker, &response.to_string());
+        if command == "get_messages" {
+            // Both events reach the daemon before the suspended attach handler can resume.
+            parse_worker_line(
+                &mut worker,
+                r#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Build passed."}]}}"#,
+            );
+            parse_worker_line(&mut worker, r#"{"type":"extension_ui_dismiss","id":"stream-dialog"}"#);
+        }
+    }
+}
+
 async fn assert_worker_ui_response_line(stdout: &mut BufReader<tokio::process::ChildStdout>, expected_write: &str) {
     let mut written_line = String::new();
     let bytes = tokio::time::timeout(Duration::from_secs(2), stdout.read_line(&mut written_line))

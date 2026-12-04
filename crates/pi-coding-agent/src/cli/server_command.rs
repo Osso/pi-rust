@@ -10,6 +10,7 @@ use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_hub::{HubClient, ServerHub};
 use crate::cli::server_hub_requests::HubRequest;
+use crate::cli::server_worker::PendingWorkerRpc;
 
 pub type ClientSend = Arc<dyn Fn(JsValue) + Send + Sync>;
 pub type SharedClient = Arc<Mutex<Client>>;
@@ -197,7 +198,7 @@ pub struct Worker {
     pub turn: SessionTurn,
     pub sequence: u64,
     pub request_number: u64,
-    pub pending: IndexMap<JsString, oneshot::Sender<JsValue>>,
+    pub pending: IndexMap<JsString, PendingWorkerRpc>,
     pub clients: Vec<Arc<Mutex<Client>>>,
     pub direct_questions: IndexMap<JsString, DirectQuestion>,
     pub pending_dialogs: IndexMap<JsString, JsValue>,

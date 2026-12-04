@@ -657,6 +657,106 @@ async fn repin5_server_attach_retains_line_separators_and_hidden_name_reminder()
 }
 
 #[tokio::test]
+async fn attach_snapshots_only_the_in_progress_assistant_separately() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    worker_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"Report the build status"}),
+    )
+    .await;
+
+    let (mut stream, _) = provider.request().await;
+    let chunk = |delta, finish| json!({"id":"attach-fixture","object":"chat.completion.chunk","created":0,"model":"demo-model","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
+    let first = chunk(
+        json!({"role":"assistant","content":"Build passed"}),
+        serde_json::Value::Null,
+    );
+    let last = chunk(json!({"content":" with no warnings."}), json!("stop"));
+    let first = format!("data: {first}\n\n");
+    let tail = format!("data: {last}\n\ndata: [DONE]\n\n");
+    let part = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{first}",
+        first.len() + tail.len()
+    );
+    stream.write_all(part.as_bytes()).await.unwrap();
+    daemon_event(&mut client, |frame| {
+        frame["event"]["type"] == "message_update" && frame["event"]["assistantMessageEvent"]["delta"] == "Build passed"
+    })
+    .await;
+
+    let ordinary = worker_rpc(&mut client, &session, json!({"type":"get_messages"})).await;
+    assert_eq!(ordinary.as_object().unwrap().len(), 2, "{ordinary}");
+    assert_eq!(ordinary["toolCallStarts"], json!({}));
+    assert_eq!(
+        worker_rpc(
+            &mut client,
+            &session,
+            json!({"type":"get_messages","includeStreaming":false})
+        )
+        .await,
+        ordinary
+    );
+    assert_eq!(
+        worker_rpc(
+            &mut client,
+            &session,
+            json!({"type":"get_messages","includeStreaming":"true"})
+        )
+        .await,
+        ordinary
+    );
+    let mut observer = tokio::io::BufReader::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    let data = daemon_data(
+        daemon_request(
+            &mut observer,
+            json!({"id":"observer","type":"attach_session","sessionId":session["sessionId"],"mode":"observe"}),
+        )
+        .await,
+    );
+    let snapshot = &data["snapshot"]["get_messages"];
+    assert_eq!(snapshot["streamingMessage"]["role"], "assistant", "{snapshot}");
+    assert_eq!(snapshot["streamingMessage"]["content"][0]["text"], "Build passed");
+    assert_eq!(snapshot["messages"], ordinary["messages"]);
+    assert!(
+        snapshot["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|message| message["role"] != "assistant")
+    );
+
+    stream.write_all(tail.as_bytes()).await.unwrap();
+    drop(stream);
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    let completed = worker_rpc(
+        &mut client,
+        &session,
+        json!({"type":"get_messages","includeStreaming":true}),
+    )
+    .await;
+    assert!(completed.get("streamingMessage").is_none(), "{completed}");
+    let replies: Vec<_> = completed["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "assistant")
+        .collect();
+    assert_eq!(replies.len(), 1, "{completed}");
+    assert_eq!(replies[0]["content"][0]["text"], "Build passed with no warnings.");
+    drop((observer, client));
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn repin5_rpc_detach_reports_a_real_background_job_at_first_appearance() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();

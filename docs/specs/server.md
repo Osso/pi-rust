@@ -31,6 +31,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Once a resumed worker is reserved, list its requested session ID with `owner: "server"` and `attachment: "rpc"` while it loads, before its first `get_state` reply. Still require the actual reported session ID to match; reject mismatches, terminate the worker, and remove the failed restore reservation.
 - [ ] Verify attachment snapshots include RPC state, messages, agents, pending dialogs at the event sequence watermark, and runtime identity.
 - [x] When the controller answers or cancels a pending dialog, notify attached observers with a sequenced `extension_ui_dismiss` containing only its type and ID. Do not include the answer or change session control.
+- [ ] Attach opts in to the [streaming message snapshot](rpc-mode.md#commands-and-input). Capture pending dialogs and the replay watermark at the worker's `get_messages` response, before processing the next worker frame. Replay starts after that watermark, including a `message_end` that immediately follows the response.
 - [x] Include open `select`, `confirm`, `input`, and `editor` requests in late-attach snapshots until response, dismissal, or worker exit; keep `questions` in `list_questions`.
 - [ ] Verify observers can use only read-only RPC commands and identity-changing RPC commands are rejected.
 - [ ] Publish session and question revisions and cancel unanswered questions when their worker ends.

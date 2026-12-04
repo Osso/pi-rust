@@ -672,6 +672,13 @@ impl Agent {
         self.state_lock().messages.clone()
     }
 
+    /// Captures the committed messages and the separate assistant partial under one state lock.
+    pub fn messages_with_streaming_assistant(&self) -> (Vec<AgentMessage>, Option<AssistantMessage>) {
+        let state = self.state_lock();
+        let streaming_assistant = state.streaming_message.as_ref().and_then(AgentMessage::as_assistant);
+        (state.messages.clone(), streaming_assistant.cloned())
+    }
+
     pub fn message_count(&self) -> usize {
         self.state_lock().messages.len()
     }

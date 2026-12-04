@@ -9,13 +9,23 @@ use pi_js_compat::js_json::{self, JsObject, JsValue};
 use crate::core::agent_session::AgentSession;
 use crate::core::session_manager::SessionEntry;
 
-pub(super) fn rpc_messages(session: &AgentSession) -> Result<JsValue, CallbackError> {
-    let messages = js_json::to_value(&session.messages()).map_err(|error| CallbackError::new(error.to_string()))?;
+pub(super) fn rpc_messages(session: &AgentSession, include_streaming: bool) -> Result<JsValue, CallbackError> {
+    let (messages, streaming_assistant) = if include_streaming {
+        session.agent().messages_with_streaming_assistant()
+    } else {
+        (session.messages(), None)
+    };
+    let messages = js_json::to_value(&messages).map_err(|error| CallbackError::new(error.to_string()))?;
     let branch = session.session_manager().get_branch(None);
-    Ok(JsValue::object([
-        ("messages", messages),
-        ("toolCallStarts", JsValue::Object(tool_call_starts(&branch))),
-    ]))
+    let mut data = JsObject::from([
+        ("messages".into(), messages),
+        ("toolCallStarts".into(), JsValue::Object(tool_call_starts(&branch))),
+    ]);
+    if let Some(assistant) = streaming_assistant {
+        let partial = js_json::to_value(&assistant).map_err(|error| CallbackError::new(error.to_string()))?;
+        data.insert("streamingMessage".into(), partial);
+    }
+    Ok(JsValue::Object(data))
 }
 
 fn tool_call_starts(branch: &[SessionEntry]) -> JsObject {

@@ -23,6 +23,10 @@ Source: `packages/coding-agent/src/cli/server-command.ts` at pin `0da55c1d3`.
 
 **VERIFIED (after master merge):** `server_command` passes 19/19, including `extension_ui_response`, escalated/cancelled answers, and the `answer-retry` path.
 
+## Explicit TypeScript delta: attach during streaming
+
+[`collect_attach_snapshot`](../../../crates/pi-coding-agent/src/cli/server_command_handlers.rs) requests the [streaming message snapshot](rpc-messages.md#explicit-typescript-delta-attach-during-streaming) from approved TypeScript delta `7c1b808690eca95ef1c4967cfc1fff90b0283238`. The daemon captures the replay sequence and pending dialogs while handling that specific `get_messages` reply, before it handles the next worker frame. It does not keep a copy of each streaming update. `server_command::attach_replays_message_end_and_dialog_dismiss_after_the_messages_response` delivers both events before the attach continuation runs and checks that the snapshot still has the open dialog and that replay includes the end and dismiss in order.
+
 ## Re-pin 293fea626 — server restoration
 
 `194742613` remembers registered workers, removes normal-exit/stopped workers, and restores the previously owned ended sessions; `30241e444` skips client-reopened or reserved IDs, retaining the record when a concurrent client already has ownership. `47edaf1ed` reports a restore-loop failure rather than letting it escape. See [server restoration](server-restore.md) for the persistence proof.

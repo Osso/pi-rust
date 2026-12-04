@@ -712,7 +712,10 @@ fn dispatch_query(
             text: session.get_last_assistant_text(),
         })
         .expect("text must serialize"),
-        "get_messages" => crate::modes::rpc::rpc_messages::rpc_messages(session)?,
+        "get_messages" => {
+            let include_streaming = command.get("includeStreaming").and_then(JsValue::as_bool) == Some(true);
+            super::super::rpc_messages::rpc_messages(session, include_streaming)?
+        }
         "get_commands" => pi_js_compat::js_json!({"commands":collect_commands(session)}),
         _ => unreachable!("query dispatch is selected above"),
     };
