@@ -90,6 +90,16 @@ fn only_relative_home_needs_a_readable_cwd() {
         assert_eq!(error.value(), cwd_error.value());
         assert_eq!(shorten_home_path(&target, &"/home/alex".into()).unwrap(), "~/file");
         assert_eq!(shorten_home_path(&"relative".into(), &".".into()).unwrap(), "relative");
+        // getCwdRelativePath resolves cwd first. The formatter resolves its file argument first.
+        use pi_coding_agent::utils::paths::{format_path_relative_to_cwd_or_absolute, get_cwd_relative_path};
+        let invalid_url = "file:///bad%2Fname";
+        let relative_error = get_cwd_relative_path(invalid_url, "/repo").unwrap_err();
+        assert_eq!(relative_error.native_error().unwrap().value(), cwd_error.value());
+        let format_error = format_path_relative_to_cwd_or_absolute(invalid_url, "/repo").unwrap_err();
+        assert_eq!(
+            format_error.native_error().unwrap().value()["code"],
+            pi_js_compat::js_json!("ERR_INVALID_FILE_URL_PATH")
+        );
         return;
     }
     let output = std::process::Command::new(std::env::current_exe().unwrap())

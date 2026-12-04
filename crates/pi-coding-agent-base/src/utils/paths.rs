@@ -213,10 +213,13 @@ pub fn get_cwd_relative_path(
 ) -> Result<Option<JsString>, PathError> {
     let resolved_cwd = resolve_path(cwd, process_cwd()?, &PathInputOptions::default())?;
     let resolved_path = resolve_path(file_path, &resolved_cwd, &PathInputOptions::default())?;
-    let relative = relative_path(&resolved_cwd, &resolved_path)?;
-    let inside =
-        relative.is_empty() || (relative != ".." && !relative.starts_with("../") && !node_is_absolute(&relative));
-    Ok(inside.then(|| if relative.is_empty() { ".".into() } else { relative }))
+    Ok(relative_within_directory(&resolved_cwd, &resolved_path).map(|suffix| {
+        if suffix.is_empty() {
+            ".".into()
+        } else {
+            JsString::from_utf16(suffix.to_vec())
+        }
+    }))
 }
 
 pub fn format_path_relative_to_cwd_or_absolute(
@@ -365,19 +368,23 @@ pub fn shorten_home_path(path: &JsString, home_dir: &JsString) -> Result<JsStrin
     }
     let home = resolve_posix(JsString::default(), home_dir.clone())?;
     let target = resolve_posix(JsString::default(), path.clone())?;
-    if target == home {
-        return Ok("~".into());
-    }
-    // Root already ends in a slash. All other resolved paths have no trailing slash.
-    let prefix = home.units().strip_suffix(&[SLASH_UNIT]).unwrap_or(home.units());
-    let child = target
-        .units()
-        .strip_prefix(prefix)
-        .and_then(|rest| rest.strip_prefix(&[SLASH_UNIT]));
-    Ok(match child {
-        Some(child) => JsString::from("~/") + JsString::from_utf16(child.to_vec()),
+    Ok(match relative_within_directory(&home, &target) {
+        Some([]) => "~".into(),
+        Some(suffix) => JsString::from("~/") + JsString::from_utf16(suffix.to_vec()),
         None => path.clone(),
     })
+}
+
+/// Both paths must be resolved POSIX paths: absolute, with no trailing slash except root.
+fn relative_within_directory<'a>(directory: &JsString, path: &'a JsString) -> Option<&'a [u16]> {
+    if directory == path {
+        return Some(&[]);
+    }
+    let prefix = directory
+        .units()
+        .strip_suffix(&[SLASH_UNIT])
+        .unwrap_or(directory.units());
+    path.units().strip_prefix(prefix)?.strip_prefix(&[SLASH_UNIT])
 }
 
 pub fn relative_path(from: impl Into<JsString>, to: impl Into<JsString>) -> Result<JsString, PathError> {
