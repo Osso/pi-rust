@@ -3161,14 +3161,14 @@ fn read_parent_request_target_snapshot(
     }
     let from_agent_id = require_native_string_field(payload, "fromAgentId", &JsString::from("parent_request"))?;
     let to_agent_id = require_native_string_field(payload, "toAgentId", &JsString::from("parent_request"))?;
-    let row = read_agent_data_row(db, session_path, &from_agent_id)?;
+    let row = read_agent_data_row(db, session_path, from_agent_id)?;
     let sender = row.as_deref().and_then(super::parse_json_object_lossless);
     let parent_id = sender.as_ref().and_then(|sender| match sender.get("parentId") {
         None | Some(Value::Null) => Some(JsString::from("main")),
         Some(Value::String(parent_id)) => Some(parent_id.clone()),
         Some(_) => None,
     });
-    if parent_id.as_ref().is_none_or(|parent_id| parent_id != &to_agent_id) {
+    if parent_id.as_ref() != Some(to_agent_id) {
         return Err(ControlDbError::new(js_format!(
             "Invalid parent request target at {}#{}",
             session_path,
@@ -3176,7 +3176,7 @@ fn read_parent_request_target_snapshot(
         )));
     }
     Ok(Some(ParentRequestTargetSnapshot {
-        agent_id: from_agent_id,
+        agent_id: from_agent_id.clone(),
         data: row.unwrap_or_default(),
     }))
 }

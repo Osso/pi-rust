@@ -574,13 +574,13 @@ pub(crate) fn parse_json_object_lossless(value: impl Into<JsString>) -> Option<J
     js_json::parse_lossless(value).ok()?.into_object()
 }
 
-pub(crate) fn require_native_string_field(
-    data: &JsObject,
+pub(crate) fn require_native_string_field<'a>(
+    data: &'a JsObject,
     field: &str,
     context: &JsString,
-) -> Result<JsString, ControlDbError> {
+) -> Result<&'a JsString, ControlDbError> {
     match data.get(field) {
-        Some(JsValue::String(value)) => Ok(value.clone()),
+        Some(JsValue::String(value)) => Ok(value),
         _ => Err(ControlDbError::new(js_format!(
             "Invalid persisted {} at {}: expected a string",
             field,
@@ -1182,15 +1182,15 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
         id: row.id,
         recipient: RuntimeMailboxAddress {
             agent_id: optional_text("recipientAgentId"),
-            session_id: text("recipientSessionId")?,
+            session_id: text("recipientSessionId")?.clone(),
         },
         sender: RuntimeMailboxAddress {
             agent_id: optional_text("senderAgentId"),
-            session_id: text("senderSessionId")?,
+            session_id: text("senderSessionId")?.clone(),
         },
         sender_host: optional_text("senderHost"),
-        kind: to_runtime_mailbox_message_kind(&require_native_string_field(message, "kind", &context)?),
-        body: text("body")?,
+        kind: to_runtime_mailbox_message_kind(text("kind")?),
+        body: text("body")?.clone(),
         thread_id,
         file_refs: parse_file_refs(message.get("fileRefs"), &context)?
             .map(|refs| js_json::to_value(&refs))
@@ -1211,8 +1211,8 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
             message_id: row.message_id.clone(),
             session_path: row.session_path.clone().into(),
         },
-        status: to_runtime_mailbox_message_status(&require_native_string_field(message, "status", &context)?),
-        created_at: text("createdAt")?,
+        status: to_runtime_mailbox_message_status(text("status")?),
+        created_at: text("createdAt")?.clone(),
         updated_at: optional_text("updatedAt").unwrap_or_else(|| row.updated_at.clone().into()),
         claimed_at: optional_text("claimedAt"),
         error: optional_text("error"),

@@ -544,7 +544,7 @@ fn read_recoverable_runtime_mailbox_claims(
             "claimantProcessIdentity",
             &JsString::from("runtime_mailbox_claim"),
         )?;
-        if runtime_mailbox_claimant_is_live(&claimant)? {
+        if runtime_mailbox_claimant_is_live(claimant)? {
             continue;
         }
         candidates.push(RuntimeMailboxCandidate { authority, data, row });

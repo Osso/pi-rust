@@ -6,7 +6,7 @@ Pinned source: `packages/coding-agent/src/core/session-control-db.ts` at `e731bb
 
 Eight writes in `agents.rs`, `mailbox.rs`, `mod.rs`, and `requests.rs` pass an existing object to `stringify_object_lossless`. This removes a record clone and keeps the same JSON writer and SQLite schema. `lossless_runtime_mailbox` checks the stored supervisor payload bytes and the mailbox data prefix before the generated timestamp, including key order and escaped lone UTF-16 units.
 
-Mailbox and agent payload validation borrow the parsed records and preserve the order of the applicable checks: non-object, empty object, legacy fields, then typed validation. `readMultiAgentState` (`read_multi_agent_state` in Rust) returns the original parsed rows without re-parsing them.
+Mailbox and agent payload validation borrow the parsed records and preserve the order of the applicable checks: non-object, empty object, legacy fields, then typed validation. Required string checks borrow the exact UTF-16 fields; a returned message still owns its body and IDs. `readMultiAgentState` (`read_multi_agent_state` in Rust) returns the original parsed rows without re-parsing them.
 
 Mailbox and agent result validation checks `fileRefs` without building an owned list. `second_file_ref_validates_path_before_label_without_creating_db` checks the index, error precedence, and absence of a database after rejection against the pin. Reading references still distinguishes a missing field from an empty array.
 

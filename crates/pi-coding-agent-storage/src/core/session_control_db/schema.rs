@@ -1016,11 +1016,8 @@ fn migrate_legacy_runtime_mailbox_row(
         )?;
         return Ok(());
     }
-    let canonical_status = to_runtime_mailbox_message_status(&require_native_string_field(
-        &message,
-        "status",
-        &JsString::from(&context),
-    )?);
+    let canonical_status =
+        to_runtime_mailbox_message_status(require_native_string_field(&message, "status", &context)?);
     let status = migrated_mailbox_status(row, canonical_status);
     apply_migrated_mailbox_fields(&mut message, row, status, now_iso);
     write_canonical_mailbox_payload(
