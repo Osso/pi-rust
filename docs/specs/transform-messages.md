@@ -1,6 +1,6 @@
 # Shared message transformation
 
-The shared transform adapts conversation messages before provider request conversion. Its pinned source is `packages/ai/src/api/transform-messages.ts`; Rust behavior is recorded in [traceability](../porting/traceability/transform-messages.md). Provider contracts that use the errored-tool image behavior are [Anthropic Messages](anthropic-messages.md) and [Bedrock ConverseStream](bedrock-converse-stream.md).
+The shared transform adapts conversation messages before provider request conversion. Its pinned source is `packages/ai/src/api/transform-messages.ts`; Rust behavior is recorded in [traceability](../porting/traceability/transform-messages.md). [Anthropic Messages](anthropic-messages.md) uses the errored-tool image behavior.
 
 ## What it must do
 
@@ -13,16 +13,13 @@ The shared transform adapts conversation messages before provider request conver
 ## How it works
 - [Shared transform traceability](../porting/traceability/transform-messages.md)
 - [Anthropic Messages](anthropic-messages.md)
-- [Bedrock ConverseStream](bedrock-converse-stream.md)
 
 ## Implementation inventory
 - `crates/pi-ai/src/api/transform_messages.rs` — shared message transformations and errored-tool image relocation.
 - `crates/pi-ai/tests/differential_anthropic_messages.rs` — verifies Anthropic request output against the pinned source.
-- `crates/pi-ai/tests/differential_bedrock_converse_stream.rs` — verifies Claude and non-Claude Bedrock request output against the pinned source.
 
 ## Tests asserting this spec
 - `crates/pi-ai/tests/differential_anthropic_messages.rs`
-- `crates/pi-ai/tests/differential_bedrock_converse_stream.rs`
 
 ## Known gaps (current cycle)
 None for errored-tool image relocation.

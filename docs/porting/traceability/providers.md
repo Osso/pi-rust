@@ -1,5 +1,7 @@
 # providers/* factories traceability
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The factory tables below describe the pinned source and pre-removal port. Azure previously retained only the direct adapter and its exports; those are now also retired. Shared provider APIs remain.
+
 Pinned source: `packages/ai/src/providers/<name>.ts` provider factories at
 `532f7d12cd19235081bd4d6e425bde185652d86f`.
 Historical evidence below uses the old pin; it is not whole-factory parity evidence for the common pin.

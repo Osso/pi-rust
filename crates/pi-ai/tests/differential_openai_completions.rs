@@ -407,38 +407,6 @@ fn compat(value: Value) -> Value {
     value
 }
 
-async fn compare_copilot_usage_accounting(oracle: &mut TsOracle) {
-    let copilot = model(
-        "github-copilot",
-        "gemini-2.5-pro",
-        "https://api.githubcopilot.com",
-        true,
-    );
-    let mut copilot_events = text_events("OK");
-    copilot_events[2]["usage"]["prompt_tokens"] = json!(10);
-    copilot_events[2]["usage"]["completion_tokens"] = json!(40);
-    copilot_events[2]["usage"]["completion_tokens_details"] = Value::Null;
-    copilot_events[2]["usage"]["reasoning_tokens"] = json!(30);
-    run_scenario(oracle, Scenario::new(300, copilot.clone(), &copilot_events).simple()).await;
-
-    let mut nested_reasoning_events = text_events("OK");
-    nested_reasoning_events[2]["usage"]["reasoning_tokens"] = json!(30);
-    run_scenario(
-        oracle,
-        Scenario::new(304, copilot.clone(), &nested_reasoning_events).simple(),
-    )
-    .await;
-
-    let mut zero_nested_reasoning_events = text_events("OK");
-    zero_nested_reasoning_events[2]["usage"]["completion_tokens_details"]["reasoning_tokens"] = json!(0);
-    zero_nested_reasoning_events[2]["usage"]["reasoning_tokens"] = json!(30);
-    run_scenario(
-        oracle,
-        Scenario::new(305, copilot, &zero_nested_reasoning_events).simple(),
-    )
-    .await;
-}
-
 #[tokio::test]
 async fn repin_usage_accounting_matches_the_frozen_provider_stream() {
     let mut oracle = TsOracle::spawn(
@@ -446,7 +414,6 @@ async fn repin_usage_accounting_matches_the_frozen_provider_stream() {
         "packages/ai/src/api/openai-completions.ts",
     );
 
-    compare_copilot_usage_accounting(&mut oracle).await;
     let openrouter = model(
         "openrouter",
         "deepseek/deepseek-r1-0528",

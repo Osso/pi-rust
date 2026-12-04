@@ -1,6 +1,5 @@
 /// Frozen models.generated.ts literal order; not provider factories.
 const PROVIDER_CATALOGS: &[(&str, &str)] = &[
-    ("amazon-bedrock", include_str!("../../data/providers/amazon-bedrock.json")),
     ("ant-ling", include_str!("../../data/providers/ant-ling.json")),
     ("anthropic", include_str!("../../data/providers/anthropic.json")),
     ("cerebras", include_str!("../../data/providers/cerebras.json")),
@@ -8,7 +7,6 @@ const PROVIDER_CATALOGS: &[(&str, &str)] = &[
     ("cloudflare-workers-ai", include_str!("../../data/providers/cloudflare-workers-ai.json")),
     ("deepseek", include_str!("../../data/providers/deepseek.json")),
     ("fireworks", include_str!("../../data/providers/fireworks.json")),
-    ("github-copilot", include_str!("../../data/providers/github-copilot.json")),
     ("google", include_str!("../../data/providers/google.json")),
     ("google-vertex", include_str!("../../data/providers/google-vertex.json")),
     ("groq", include_str!("../../data/providers/groq.json")),
@@ -16,7 +14,6 @@ const PROVIDER_CATALOGS: &[(&str, &str)] = &[
     ("kimi-coding", include_str!("../../data/providers/kimi-coding.json")),
     ("minimax", include_str!("../../data/providers/minimax.json")),
     ("minimax-cn", include_str!("../../data/providers/minimax-cn.json")),
-    ("mistral", include_str!("../../data/providers/mistral.json")),
     ("moonshotai", include_str!("../../data/providers/moonshotai.json")),
     ("moonshotai-cn", include_str!("../../data/providers/moonshotai-cn.json")),
     ("nvidia", include_str!("../../data/providers/nvidia.json")),

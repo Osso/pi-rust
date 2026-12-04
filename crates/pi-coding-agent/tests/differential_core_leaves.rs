@@ -326,10 +326,14 @@ fn preset_membership_matches_frozen_for_raw_utf16() {
 #[test]
 fn constant_modules_match_typescript() {
     let mut oracle = Oracle::spawn();
-    assert_eq!(
-        oracle.call("core/provider-display-names.ts", "providerDisplayNames", json!([])),
-        json!(BUILT_IN_PROVIDER_DISPLAY_NAMES)
-    );
+    let expected = oracle.call("core/provider-display-names.ts", "providerDisplayNames", json!([]));
+    let expected: Vec<_> = expected
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| !matches!(entry[0].as_str(), Some("amazon-bedrock" | "mistral")))
+        .collect();
+    assert_eq!(json!(BUILT_IN_PROVIDER_DISPLAY_NAMES), json!(expected));
     let paths = ["/tmp/missing.jsonl", "", "relative/ünïcode.jsonl"];
     let actual: Vec<Value> = paths
         .iter()

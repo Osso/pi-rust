@@ -11,6 +11,7 @@ use pi_ai::request::{BoxFuture, Fetch, ProviderRequestOptions, SimpleStreamOptio
 use pi_ai::types::{Context, Model};
 use serde_json::{Map, Value, json};
 
+use crate::differential_provider_inventory::is_retired_direct_provider;
 use crate::shared_oracle as oracle;
 
 use crate::shared_oauth as oauth_support;
@@ -101,7 +102,8 @@ fn providers_match_the_ts_factories() {
     let mut ts = oracle::TsOracle::spawn("providers-oracle.ts", SOURCE_MODULE);
     let response = ts.request(&json!({"id": 1, "op": "providers"}));
     assert_eq!(response["ok"], true, "{response}");
-    let ts_providers = response["output"]["providers"].as_array().expect("providers").clone();
+    let mut ts_providers = response["output"]["providers"].as_array().expect("providers").clone();
+    ts_providers.retain(|provider| !is_retired_direct_provider(provider["id"].as_str().expect("id")));
     let ts_ids: Vec<String> = ts_providers
         .iter()
         .map(|provider| provider["id"].as_str().expect("id").to_owned())
@@ -138,13 +140,15 @@ fn catalog_matches_the_generated_ts_modules() {
     assert_eq!(response["ok"], true, "{response}");
     let output = &response["output"];
 
-    let ts_providers: Vec<String> = string_list(&output["providers"]);
+    let mut ts_providers = string_list(&output["providers"]);
+    ts_providers.retain(|provider| !is_retired_direct_provider(provider));
     assert_eq!(get_builtin_providers(), ts_providers);
     // Common-pin all.ts exposes literal model records, not a generation timestamp.
 
     let ts_models = output["models"].as_object().expect("models");
-    assert_eq!(ts_models.len(), get_builtin_providers().len());
-    for (provider, ts_models) in ts_models {
+    let retained_models = ts_models.iter().filter(|(id, _)| !is_retired_direct_provider(id));
+    assert_eq!(retained_models.clone().count(), get_builtin_providers().len());
+    for (provider, ts_models) in retained_models {
         let rust_models = serde_json::to_value(get_builtin_models(provider)).expect("rust models");
         if &rust_models != ts_models {
             let rust_array = rust_models.as_array().expect("rust array");
@@ -183,16 +187,6 @@ fn auth_cases() -> Vec<Value> {
             "ANTHROPIC_OAUTH_TOKEN": "oauth-token",
             "ANTHROPIC_API_KEY": "api-key"
         }}),
-        json!({"provider": "amazon-bedrock", "env": {}}),
-        json!({"provider": "amazon-bedrock", "env": {"AWS_PROFILE": "dev"}}),
-        json!({"provider": "amazon-bedrock", "env": {
-            "AWS_ACCESS_KEY_ID": "id", "AWS_SECRET_ACCESS_KEY": "secret"
-        }}),
-        json!({"provider": "amazon-bedrock", "env": {"AWS_ACCESS_KEY_ID": "id"}}),
-        json!({"provider": "amazon-bedrock", "env": {"AWS_BEARER_TOKEN_BEDROCK": "token"}}),
-        json!({"provider": "amazon-bedrock", "env": {"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI": "/v2/creds"}}),
-        json!({"provider": "amazon-bedrock", "env": {"AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://169.254.170.2"}}),
-        json!({"provider": "amazon-bedrock", "env": {"AWS_WEB_IDENTITY_TOKEN_FILE": "/tmp/token"}}),
         json!({"provider": "cloudflare-workers-ai", "env": {"CLOUDFLARE_API_KEY": "cf-key"}}),
         json!({"provider": "cloudflare-workers-ai", "env": {
             "CLOUDFLARE_API_KEY": "cf-key", "CLOUDFLARE_ACCOUNT_ID": "account-id"
@@ -225,9 +219,6 @@ fn auth_cases() -> Vec<Value> {
         json!({"provider": "openai", "env": {}}),
         json!({"provider": "openai", "env": {"OPENAI_API_KEY": "openai-key"}}),
         json!({"provider": "groq", "env": {"GROQ_API_KEY": "groq-key"}}),
-        json!({"provider": "github-copilot", "env": {"COPILOT_GITHUB_TOKEN": "copilot-token"}}),
-        // Common-pin all.ts:79–117 no longer registers radius.
-        json!({"provider": "mistral", "env": {"MISTRAL_API_KEY": "mistral-key"}}),
         json!({"provider": "google", "env": {"GEMINI_API_KEY": "gemini-key"}}),
         json!({"provider": "moonshotai", "env": {"MOONSHOT_API_KEY": "moonshot-key"}}),
     ]
@@ -276,10 +267,6 @@ fn login_cases() -> Vec<Value> {
     vec![
         json!({"provider": "anthropic", "answers": ["anthropic-key"]}),
         json!({"provider": "openai", "answers": ["openai-key"]}),
-        json!({"provider": "amazon-bedrock", "answers": ["bearer-token", "bedrock-token"]}),
-        json!({"provider": "amazon-bedrock", "answers": ["aws-profile", "work"]}),
-        json!({"provider": "amazon-bedrock", "answers": ["credential-chain", ""]}),
-        json!({"provider": "amazon-bedrock", "answers": ["bogus"]}),
         json!({"provider": "google-vertex", "answers": ["api-key", "vertex-key"]}),
         json!({"provider": "google-vertex", "answers": ["adc", "proj", "us-central1"]}),
         json!({"provider": "google-vertex", "answers": ["service-account", "proj", "us-central1", "/tmp/sa.json"]}),
@@ -352,7 +339,6 @@ fn provider_login_flows_match_ts() {
         let provider = provider_by_id(provider_id);
         let auth = provider.auth().api_key.clone().expect("api key auth");
         let interaction_handle: Arc<dyn pi_ai::auth::AuthInteraction> = interaction.clone();
-        // Bedrock's common-pin auth is ambient-only (amazon-bedrock.ts:12–30).
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let result = auth.login().map(|login| runtime.block_on(login(interaction_handle)));
 

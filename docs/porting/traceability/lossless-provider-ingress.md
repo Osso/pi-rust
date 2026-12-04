@@ -1,5 +1,7 @@
 # Q18 provider ingress — bounded checkpoint
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** Shared ingress contracts remain; the retired adapters and their proof below are historical.
+
 Frozen source: `4f9e6f8a4`, `packages/ai/src/api/{openai-completions,openai-responses-shared,openai-codex-responses,azure-openai-responses,mistral-conversations}.ts`. Contract: [lossless content](../../specs/lossless-content.md).
 
 | Boundary | Implementation | Proof / remaining |

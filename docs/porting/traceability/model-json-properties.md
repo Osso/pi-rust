@@ -1,5 +1,7 @@
 # Model JSON properties (Q15)
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The shared property contract remains; Bedrock consumer proof is historical.
+
 Contract: [native model JSON](../../specs/model-json-properties.md). Common pin `4f9e6f8a4`.
 
 ## Literal source observability

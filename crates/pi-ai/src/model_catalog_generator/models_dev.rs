@@ -201,18 +201,16 @@ fn transform_models_dev(data: &JsValue, nvidia: &IndexMap<JsString, JsString>) -
     let mut models = Vec::new();
     append_primary(data, &mut models)?;
     append_zai(data, &mut models)?;
-    append_mistral_huggingface_fireworks(data, &mut models)?;
+    append_huggingface_fireworks(data, &mut models)?;
     append_nvidia(data, nvidia, &mut models)?;
     append_together(data, &mut models)?;
     append_opencode(data, &mut models)?;
-    append_copilot(data, &mut models)?;
     append_minimax_kimi(data, &mut models)?;
     append_moonshot_xiaomi(data, &mut models)?;
     Ok(models)
 }
 fn append_primary(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), GeneratorError> {
     for (provider, api, url) in [
-        ("amazon-bedrock", "bedrock-converse-stream", ""),
         ("anthropic", "anthropic-messages", "https://api.anthropic.com"),
         (
             "google",
@@ -238,11 +236,6 @@ fn append_primary(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Gener
         for entry in values::tool_models(data, provider)? {
             let (owned_id, owned_model) = entry?;
             let (id, original) = (&owned_id, &owned_model);
-            if provider == "amazon-bedrock"
-                && (starts(id, "ai21.jamba") || starts(id, "mistral.mistral-7b-instruct-v0"))
-            {
-                continue;
-            }
             if provider == "google-vertex" && (!starts(id, "gemini-") || id == "gemini-3.1-flash-lite-preview") {
                 continue;
             }
@@ -252,17 +245,8 @@ fn append_primary(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Gener
                 }
                 continue;
             }
-            let base = if provider == "amazon-bedrock" {
-                if starts(id, "eu.") {
-                    "https://bedrock-runtime.eu-central-1.amazonaws.com"
-                } else {
-                    "https://bedrock-runtime.us-east-1.amazonaws.com"
-                }
-            } else {
-                url
-            };
             let source = google_alias_source(data, provider, id, original);
-            let mut model = source_model(id, source, provider, api, base)?;
+            let mut model = source_model(id, source, provider, api, url)?;
             set(
                 &mut model,
                 "name",
@@ -382,9 +366,8 @@ fn append_zai(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Generator
     }
     Ok(())
 }
-fn append_mistral_huggingface_fireworks(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), GeneratorError> {
+fn append_huggingface_fireworks(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), GeneratorError> {
     for (key, provider, api, url) in [
-        ("mistral", "mistral", "mistral-conversations", "https://api.mistral.ai"),
         (
             "huggingface",
             "huggingface",
@@ -402,23 +385,7 @@ fn append_mistral_huggingface_fireworks(data: &JsValue, models: &mut Vec<JsValue
             let (owned_id, owned_model) = entry?;
             let (id, source) = (&owned_id, &owned_model);
             let mut model = source_model(id, source, provider, api, url)?;
-            if key == "mistral" {
-                let input = field(field(source, "cost"), "input");
-                let cache = field(field(source, "cost"), "cache_read");
-                let cache = if matches!(cache, JsValue::Null) {
-                    let value = if is_truthy(input) {
-                        round_cost(catalog::numeric(input)? * 0.1)
-                    } else {
-                        0.0
-                    };
-                    JsValue::Number(value)
-                } else {
-                    cache.clone()
-                };
-                let mut cost = field(&model, "cost").clone();
-                set(&mut cost, "cacheRead", cache);
-                set(&mut model, "cost", cost);
-            } else if key == "huggingface" {
+            if key == "huggingface" {
                 insert_before(
                     &mut model,
                     "contextWindow",
@@ -594,65 +561,6 @@ fn append_opencode(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Gene
             }
             models.push(model);
         }
-    }
-    Ok(())
-}
-fn append_copilot(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), GeneratorError> {
-    let claude_pattern = pi_js_compat::js_regex::JsRegex::new(r"^claude-(haiku|sonnet|opus)-[45]([.\-]|$)")
-        .expect("frozen constant regexp");
-    for entry in values::tool_models(data, "github-copilot")? {
-        let (owned_id, owned_model) = entry?;
-        let (id, source) = (&owned_id, &owned_model);
-        if equal(field(source, "status"), "deprecated") {
-            continue;
-        }
-        let claude = claude_pattern.is_match(id.clone());
-        let api = if claude {
-            "anthropic-messages"
-        } else if starts(id, "gpt-5") || starts(id, "oswe") {
-            "openai-responses"
-        } else {
-            "openai-completions"
-        };
-        let mut model = source_model(
-            id,
-            source,
-            "github-copilot",
-            api,
-            "https://api.individual.githubcopilot.com",
-        )?;
-        set(
-            &mut model,
-            "contextWindow",
-            fallback(field(field(source, "limit"), "context"), number(128000)),
-        );
-        set(
-            &mut model,
-            "maxTokens",
-            fallback(field(field(source, "limit"), "output"), number(8192)),
-        );
-        set(
-            &mut model,
-            "headers",
-            literal(
-                json!({"User-Agent":"GitHubCopilotChat/0.35.0","Editor-Version":"vscode/1.107.0","Editor-Plugin-Version":"copilot-chat/0.35.0","Copilot-Integration-Id":"vscode-chat"}),
-            ),
-        );
-        if claude && matches_id(id, &["claude-haiku-4.5", "claude-sonnet-4", "claude-sonnet-4.5"]) {
-            set(
-                &mut model,
-                "compat",
-                literal(json!({"supportsEagerToolInputStreaming":false})),
-            );
-        }
-        if api == "openai-completions" {
-            set(
-                &mut model,
-                "compat",
-                literal(json!({"supportsStore":false,"supportsDeveloperRole":false,"supportsReasoningEffort":false})),
-            );
-        }
-        models.push(model);
     }
     Ok(())
 }

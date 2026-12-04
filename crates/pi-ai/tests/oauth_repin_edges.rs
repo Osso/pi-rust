@@ -1,12 +1,7 @@
 //! Native regressions found by the whole-module common-pin OAuth audit.
 use crate::shared_oauth as support;
 use pi_ai::{
-    auth::oauth::{
-        anthropic::AnthropicOAuth,
-        github_copilot::{GitHubCopilotOAuth, get_base_url_from_token},
-        openai_codex::OpenAICodexOAuth,
-        support::parse_authorization_input,
-    },
+    auth::oauth::{anthropic::AnthropicOAuth, openai_codex::OpenAICodexOAuth, support::parse_authorization_input},
     auth::{AuthError, OAuthAuth, OAuthCredential},
     request::{BoxFuture, CallbackError, Fetch, HttpRequest, HttpResponse},
 };
@@ -32,15 +27,6 @@ fn authorization_parser_uses_first_query_values_and_only_two_hash_segments() {
         assert_eq!(parsed.code, Some("first".into()), "{input}");
         assert_eq!(parsed.state, Some("one".into()), "{input}");
     }
-}
-
-#[test]
-fn copilot_proxy_pattern_skips_empty_matches() {
-    assert_eq!(get_base_url_from_token(&"proxy-ep=;other=x".into()), None);
-    assert_eq!(
-        get_base_url_from_token(&"proxy-ep=;proxy-ep=proxy.example.com".into()),
-        Some("https://api.example.com".into())
-    );
 }
 
 #[tokio::test]
@@ -101,36 +87,22 @@ impl Fetch for RejectPoll {
     }
 }
 #[tokio::test(start_paused = true)]
-async fn device_poll_rejection_keeps_its_exact_value_for_both_providers() {
-    for codex in [false, true] {
-        let rejection = CallbackError::from_rejection(AbortReason::Value(JsValue::String(JsString::from_utf16(vec![
-            88, 0xd800,
-        ]))));
-        let first = if codex {
-            r#"{"device_auth_id":"id","user_code":"CODE","interval":1}"#
-        } else {
-            r#"{"device_code":"id","user_code":"CODE","verification_uri":"https://github.com/login/device","interval":1,"expires_in":60}"#
-        };
-        let fetch = Arc::new(RejectPoll {
-            first: RecordingFetch::new(vec![ScriptedResponse::json(200, first)]),
-            calls: AtomicUsize::new(0),
-            rejection: rejection.clone(),
-        });
-        let provider: Box<dyn OAuthAuth> = if codex {
-            Box::new(OpenAICodexOAuth::with_runtime(runtime(fetch, 0.0)))
-        } else {
-            Box::new(GitHubCopilotOAuth::with_runtime(runtime(fetch, 0.0)))
-        };
-        let interaction = TestInteraction::new(vec![PromptAnswer::Text(if codex {
-            "device_code".into()
-        } else {
-            String::new()
-        })]);
-        assert_eq!(
-            provider.login(interaction).await.unwrap_err(),
-            AuthError::from(rejection)
-        );
-    }
+async fn codex_device_poll_rejection_keeps_its_exact_value() {
+    let rejection = CallbackError::from_rejection(AbortReason::Value(JsValue::String(JsString::from_utf16(vec![
+        88, 0xd800,
+    ]))));
+    let first = r#"{"device_auth_id":"id","user_code":"CODE","interval":1}"#;
+    let fetch = Arc::new(RejectPoll {
+        first: RecordingFetch::new(vec![ScriptedResponse::json(200, first)]),
+        calls: AtomicUsize::new(0),
+        rejection: rejection.clone(),
+    });
+    let provider = OpenAICodexOAuth::with_runtime(runtime(fetch, 0.0));
+    let interaction = TestInteraction::new(vec![PromptAnswer::Text("device_code".into())]);
+    assert_eq!(
+        provider.login(interaction).await.unwrap_err(),
+        AuthError::from(rejection)
+    );
 }
 
 #[tokio::test]
@@ -185,50 +157,6 @@ async fn codex_expiry_reads_the_clock_after_the_response() {
         .await
         .unwrap();
     assert_eq!(credential.expires, 65_000.0);
-}
-
-#[tokio::test(start_paused = true)]
-async fn copilot_only_models_fetch_has_a_request_signal() {
-    struct CheckSignals(Arc<RecordingFetch>);
-    impl Fetch for CheckSignals {
-        fn fetch(
-            &self,
-            request: HttpRequest,
-            signal: Option<AbortSignal>,
-        ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
-            assert_eq!(signal.is_some(), request.url.ends_with("/models"), "{}", request.url);
-            self.0.fetch(request, signal)
-        }
-    }
-    let fetch = Arc::new(CheckSignals(RecordingFetch::new(vec![
-        ScriptedResponse::json(
-            200,
-            r#"{"device_code":"d","user_code":"U","verification_uri":"https://github.com/login/device","interval":1,"expires_in":60}"#,
-        ),
-        ScriptedResponse::json(200, r#"{"access_token":"ghu"}"#),
-        ScriptedResponse::json(200, r#"{"token":"token","expires_at":1000}"#),
-    ])));
-    // The policy requests and model response need URL dispatch, not a fixed response count.
-    struct Dispatch(Arc<CheckSignals>);
-    impl Fetch for Dispatch {
-        fn fetch(
-            &self,
-            request: HttpRequest,
-            signal: Option<AbortSignal>,
-        ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
-            if request.url.ends_with("/policy") || request.url.ends_with("/models") {
-                assert_eq!(signal.is_some(), request.url.ends_with("/models"));
-                let scripted = RecordingFetch::new(vec![ScriptedResponse::json(200, r#"{"data":[]}"#)]);
-                Box::pin(async move { scripted.fetch(request, signal).await })
-            } else {
-                self.0.fetch(request, signal)
-            }
-        }
-    }
-    GitHubCopilotOAuth::with_runtime(runtime(Arc::new(Dispatch(fetch)), 0.0))
-        .login(TestInteraction::new(vec![PromptAnswer::Text(String::new())]))
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
@@ -408,87 +336,6 @@ async fn browser_callbacks_reject_empty_codes_without_settling_login() {
         assert_eq!(status, 200);
         login.await.unwrap().unwrap();
     }
-}
-
-#[test]
-fn empty_copilot_enterprise_domain_keeps_the_default_endpoint() {
-    assert_eq!(
-        pi_ai::oauth::get_github_copilot_base_url(None, Some("")),
-        "https://api.individual.githubcopilot.com"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn copilot_policy_enable_does_not_read_response_bodies() {
-    struct CountBody(Arc<AtomicUsize>);
-    impl pi_ai::request::HttpBody for CountBody {
-        fn next_chunk(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async { None })
-        }
-    }
-    struct Policies {
-        scripted: Arc<RecordingFetch>,
-        reads: Arc<AtomicUsize>,
-    }
-    impl Fetch for Policies {
-        fn fetch(
-            &self,
-            request: HttpRequest,
-            signal: Option<AbortSignal>,
-        ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
-            if request.url.ends_with("/policy") {
-                let reads = self.reads.clone();
-                Box::pin(async move {
-                    Ok(HttpResponse {
-                        status: 200,
-                        status_text: String::new(),
-                        headers: vec![],
-                        body: Box::new(CountBody(reads)),
-                    })
-                })
-            } else {
-                self.scripted.fetch(request, signal)
-            }
-        }
-    }
-    let reads = Arc::new(AtomicUsize::new(0));
-    let scripted = RecordingFetch::new(vec![
-        ScriptedResponse::json(
-            200,
-            r#"{"device_code":"d","user_code":"U","verification_uri":"https://github.com/login/device","interval":1,"expires_in":60}"#,
-        ),
-        ScriptedResponse::json(200, r#"{"access_token":"ghu"}"#),
-        ScriptedResponse::json(200, r#"{"token":"token","expires_at":1000}"#),
-        ScriptedResponse::json(200, r#"{"data":[]}"#),
-    ]);
-    let fetch = Arc::new(Policies {
-        scripted,
-        reads: reads.clone(),
-    });
-    GitHubCopilotOAuth::with_runtime(runtime(fetch, 0.0))
-        .login(TestInteraction::new(vec![PromptAnswer::Text(String::new())]))
-        .await
-        .unwrap();
-    assert_eq!(reads.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn copilot_device_json_errors_keep_the_syntax_error_brand() {
-    let provider = GitHubCopilotOAuth::with_runtime(runtime(
-        RecordingFetch::new(vec![ScriptedResponse::json(200, "bad")]),
-        0.0,
-    ));
-    let error = provider
-        .login(TestInteraction::new(vec![PromptAnswer::Text(String::new())]))
-        .await
-        .unwrap_err()
-        .into_callback();
-    assert_eq!(error.name, "SyntaxError");
-    assert_eq!(
-        error.message,
-        pi_js_compat::js_json::parse_lossless("bad").unwrap_err().into_message()
-    );
 }
 
 #[tokio::test]

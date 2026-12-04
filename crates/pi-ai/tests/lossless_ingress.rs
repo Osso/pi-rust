@@ -45,19 +45,8 @@ fn serve_gated_sse(events: &str, gate: Option<std::sync::mpsc::Receiver<()>>) ->
     (format!("http://{address}/v1"), task)
 }
 
-#[tokio::test]
-async fn completions_one_byte_sse_preserves_raw_content() {
-    assert_chat_ingress("openai-completions").await;
-}
-
-#[tokio::test]
-async fn mistral_one_byte_sse_sanitizes_text_but_preserves_arguments() {
-    assert_chat_ingress("mistral-conversations").await;
-}
-
 async fn collect_chat_ingress_events(
     stream: &mut pi_ai::utils::event_stream::AssistantMessageEventStream,
-    api: &str,
 ) -> (Vec<&'static str>, Vec<pi_js_compat::js_json::JsValue>) {
     let mut order = Vec::new();
     let mut emitted_types = Vec::new();
@@ -68,27 +57,11 @@ async fn collect_chat_ingress_events(
             emitted_types.push(wire.get("type").unwrap().clone());
             match event {
                 AssistantMessageEvent::TextDelta { delta, .. } => {
-                    assert_eq!(
-                        delta.units(),
-                        if api == "openai-completions" {
-                            &[116, 0xd800][..]
-                        } else {
-                            &[116][..]
-                        },
-                        "{api}"
-                    );
+                    assert_eq!(delta.units(), &[116, 0xd800]);
                     order.push("text");
                 }
                 AssistantMessageEvent::ThinkingDelta { delta, .. } => {
-                    assert_eq!(
-                        delta.units(),
-                        if api == "openai-completions" {
-                            &[104, 0xdfff][..]
-                        } else {
-                            &[104][..]
-                        },
-                        "{api}"
-                    );
+                    assert_eq!(delta.units(), &[104, 0xdfff]);
                     order.push("thinking");
                 }
                 AssistantMessageEvent::ToolCallDelta { .. } => order.push("args"),
@@ -102,91 +75,74 @@ async fn collect_chat_ingress_events(
     (order, emitted_types)
 }
 
-async fn assert_chat_ingress(api: &str) {
-    {
-        let events = [
-            r#"{"id":"msg","model":"probe","choices":[{"index":0,"finish_reason":null,"delta":{"content":"t\ud800"}}]}"#,
-            if api == "openai-completions" { r#"{"id":"msg","model":"probe","choices":[{"index":0,"finish_reason":null,"delta":{"reasoning_content":"h\udfff"}}]}"# } else { r#"{"id":"msg","model":"probe","choices":[{"index":0,"finish_reason":null,"delta":{"content":[{"type":"thinking","thinking":[{"text":"h\udfff"}]}]}}]}"# },
-            r#"{"id":"msg","model":"probe","choices":[{"index":0,"finish_reason":null,"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":"probe","arguments":"{\"\ud800\":[{\"nested\":\""}}]}}]}"#,
-            r#"{"id":"msg","model":"probe","choices":[{"index":0,"finish_reason":null,"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":"probe","arguments":"\udfff\",\"id\":\"\ud800\",\"name\":\"\udfff\",\"type\":\"\ud800\"}]}"}}]},"finish_reason":"tool_calls"}]}"#,
-            "[DONE]",
-        ].map(|event| format!("data: {event}\n\n")).concat();
-        let (url, server) = serve_sse(&events);
-        let model: Model = serde_json::from_value(serde_json::json!({"id":"probe","name":"probe","api":api,"provider":if api.starts_with("mistral") {"mistral"} else {"openai"},"baseUrl":url,"reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":10000,"maxTokens":1000})).unwrap();
-        let mut options = pi_ai::request::StreamOptions::default();
-        options.request.api_key = Some("fake-loopback-only".into());
-        options.request.max_retries = Some(0.0);
-        let context = Context {
-            system_prompt: None,
-            messages: vec![],
-            tools: None,
-        };
-        let oracle_model = serde_json::to_value(&model).unwrap();
-        let mut stream = if api == "openai-completions" {
-            pi_ai::api::openai_completions::stream(model, context, options)
-        } else {
-            pi_ai::api::mistral_conversations::stream(
-                model,
-                context,
-                pi_ai::api::mistral_conversations::MistralOptions {
-                    stream: options,
-                    ..Default::default()
-                },
-            )
-        };
-        let (order, emitted_types) = collect_chat_ingress_events(&mut stream, api).await;
-        server.join().unwrap();
-        let result = stream.result().await.unwrap();
-        assert_eq!(
-            result.stop_reason,
-            StopReason::ToolUse,
-            "{api}: {:?}",
-            result.error_message
-        );
-        assert_eq!(order, ["text", "thinking", "args", "args", "done"], "{api}");
-        assert!(
-            matches!(&result.content[0], AssistantContent::Text(t) if t.text.units() == if api == "openai-completions" { &[116, 0xd800][..] } else { &[116][..] })
-        );
-        assert!(
-            matches!(&result.content[1], AssistantContent::Thinking(t) if t.thinking.units() == if api == "openai-completions" { &[104, 0xdfff][..] } else { &[104][..] })
-        );
-        let AssistantContent::ToolCall(call) = &result.content[2] else {
-            panic!("missing call")
-        };
-        assert_eq!(
-            pi_js_compat::js_json::JsValue::Object(call.arguments.clone()),
-            parse_lossless(r#"{"\ud800":[{"nested":"\udfff","id":"\ud800","name":"\udfff","type":"\ud800"}]}"#)
-                .unwrap()
-        );
-        let mut source =
-            oracle::TsOracle::spawn("lossless-ingress-oracle.ts", &format!("packages/ai/src/api/{api}.ts"));
-        let reference =
-            source.request(&serde_json::json!({"model":oracle_model,"sse":events,"apiKey":"fake-loopback-only"}));
-        let reference_wire = reference["wire"].as_str().unwrap();
-        assert!(!reference_wire.contains("\"stopReason\":\"error\""), "{reference_wire}");
-        let reference = parse_lossless(reference_wire).unwrap();
-        let actual = parse_lossless(serde_json::to_string(&result).unwrap()).unwrap();
-        let source_types: Vec<_> = reference
-            .get("events")
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|event| event.get("type").unwrap().clone())
-            .collect();
-        assert_eq!(emitted_types, source_types, "{api}");
-        assert_eq!(
-            actual.get("content"),
-            reference.get("result").unwrap().get("content"),
-            "{api}"
-        );
-    }
+#[tokio::test]
+async fn completions_one_byte_sse_preserves_raw_content() {
+    let api = "openai-completions";
+    let events = [
+        r#"{"id":"msg","model":"probe","choices":[{"index":0,"finish_reason":null,"delta":{"content":"t\ud800"}}]}"#,
+        r#"{"id":"msg","model":"probe","choices":[{"index":0,"finish_reason":null,"delta":{"reasoning_content":"h\udfff"}}]}"#,
+        r#"{"id":"msg","model":"probe","choices":[{"index":0,"finish_reason":null,"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":"probe","arguments":"{\"\ud800\":[{\"nested\":\""}}]}}]}"#,
+        r#"{"id":"msg","model":"probe","choices":[{"index":0,"finish_reason":null,"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":"probe","arguments":"\udfff\",\"id\":\"\ud800\",\"name\":\"\udfff\",\"type\":\"\ud800\"}]}"}}]},"finish_reason":"tool_calls"}]}"#,
+        "[DONE]",
+    ].map(|event| format!("data: {event}\n\n")).concat();
+    let (url, server) = serve_sse(&events);
+    let model: Model = serde_json::from_value(serde_json::json!({"id":"probe","name":"probe","api":api,"provider":"openai","baseUrl":url,"reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":10000,"maxTokens":1000})).unwrap();
+    let mut options = pi_ai::request::StreamOptions::default();
+    options.request.api_key = Some("fake-loopback-only".into());
+    options.request.max_retries = Some(0.0);
+    let context = Context {
+        system_prompt: None,
+        messages: vec![],
+        tools: None,
+    };
+    let oracle_model = serde_json::to_value(&model).unwrap();
+    let mut stream = pi_ai::api::openai_completions::stream(model, context, options);
+    let (order, emitted_types) = collect_chat_ingress_events(&mut stream).await;
+    server.join().unwrap();
+    let result = stream.result().await.unwrap();
+    assert_eq!(
+        result.stop_reason,
+        StopReason::ToolUse,
+        "{api}: {:?}",
+        result.error_message
+    );
+    assert_eq!(order, ["text", "thinking", "args", "args", "done"], "{api}");
+    assert!(matches!(&result.content[0], AssistantContent::Text(t) if t.text.units() == [116, 0xd800]));
+    assert!(matches!(&result.content[1], AssistantContent::Thinking(t) if t.thinking.units() == [104, 0xdfff]));
+    let AssistantContent::ToolCall(call) = &result.content[2] else {
+        panic!("missing call")
+    };
+    assert_eq!(
+        pi_js_compat::js_json::JsValue::Object(call.arguments.clone()),
+        parse_lossless(r#"{"\ud800":[{"nested":"\udfff","id":"\ud800","name":"\udfff","type":"\ud800"}]}"#).unwrap()
+    );
+    let mut source = oracle::TsOracle::spawn("lossless-ingress-oracle.ts", &format!("packages/ai/src/api/{api}.ts"));
+    let reference =
+        source.request(&serde_json::json!({"model":oracle_model,"sse":events,"apiKey":"fake-loopback-only"}));
+    let reference_wire = reference["wire"].as_str().unwrap();
+    assert!(!reference_wire.contains("\"stopReason\":\"error\""), "{reference_wire}");
+    let reference = parse_lossless(reference_wire).unwrap();
+    let actual = parse_lossless(serde_json::to_string(&result).unwrap()).unwrap();
+    let source_types: Vec<_> = reference
+        .get("events")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event.get("type").unwrap().clone())
+        .collect();
+    assert_eq!(emitted_types, source_types, "{api}");
+    assert_eq!(
+        actual.get("content"),
+        reference.get("result").unwrap().get("content"),
+        "{api}"
+    );
 }
 
 #[tokio::test]
 async fn responses_one_byte_sse_preserves_deltas_and_done_records() {
     let events = response_sse();
-    for api in ["openai-responses", "azure-openai-responses", "openai-codex-responses"] {
+    for api in ["openai-responses", "openai-codex-responses"] {
         let (url, server) = serve_sse(&events);
         let model: Model = serde_json::from_value(serde_json::json!({"id":"probe","name":"probe","api":api,"provider":if api == "openai-codex-responses" { "openai-codex" } else { "openai" },"baseUrl":url,"reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":10000,"maxTokens":1000})).unwrap();
         let mut options = pi_ai::request::StreamOptions::default();
@@ -204,7 +160,6 @@ async fn responses_one_byte_sse_preserves_deltas_and_done_records() {
             tools: None,
         };
         let mut stream = match api {
-            "azure-openai-responses" => pi_ai::api::azure_openai_responses::stream(model, context, options),
             "openai-codex-responses" => pi_ai::api::openai_codex_responses::stream(
                 model,
                 context,
@@ -282,7 +237,7 @@ fn test_model(api: &str, url: &str) -> Model {
 
 #[tokio::test]
 async fn protocol_metadata_rejection_is_an_observable_stream_error() {
-    for api in ["openai-completions", "mistral-conversations", "openai-responses"] {
+    for api in ["openai-completions", "openai-responses"] {
         let event = if api == "openai-responses" {
             r#"data: {"type":"response.output_item.added","item":{"type":"function_call","id":"\ud800","call_id":"c","name":"probe","arguments":"{}"}}
 
@@ -304,14 +259,6 @@ async fn protocol_metadata_rejection_is_an_observable_stream_error() {
         };
         let mut stream = match api {
             "openai-completions" => pi_ai::api::openai_completions::stream(model, context, options),
-            "mistral-conversations" => pi_ai::api::mistral_conversations::stream(
-                model,
-                context,
-                pi_ai::api::mistral_conversations::MistralOptions {
-                    stream: options,
-                    ..Default::default()
-                },
-            ),
             _ => pi_ai::api::openai_responses::stream(model, context, options),
         };
         let mut errors = 0;

@@ -3,17 +3,8 @@ use pi_ai::model_catalog_generator::{Generator, HttpResponse};
 use pi_js_compat::{js_json, js_json::stringify_lossless};
 use serde_json::{Value, json};
 
-fn provider_specific_model_ids() -> [(&'static str, Vec<&'static str>); 14] {
+fn provider_specific_model_ids() -> [(&'static str, Vec<&'static str>); 12] {
     [
-        (
-            "amazon-bedrock",
-            vec![
-                "ai21.jamba-x",
-                "mistral.mistral-7b-instruct-v0-x",
-                "anthropic.claude-opus-5",
-                "eu.anthropic.claude",
-            ],
-        ),
         (
             "google",
             vec![
@@ -57,17 +48,6 @@ fn provider_specific_model_ids() -> [(&'static str, Vec<&'static str>); 14] {
                 "openai/gpt-oss-20b",
                 "openai/gpt-oss-120b",
                 "deepseek-ai/DeepSeek-V4-Pro",
-            ],
-        ),
-        (
-            "github-copilot",
-            vec![
-                "claude-sonnet-4.5",
-                "claude-opus-4.7",
-                "gpt-5.4",
-                "grok-4.5",
-                "oswe-model",
-                "mai-model",
             ],
         ),
         (
@@ -164,10 +144,9 @@ fn fixture() -> Value {
 }
 
 #[test]
-fn source_provider_alias_pricing_and_lossless_nvidia_boundaries_match() {
+fn source_provider_alias_and_lossless_nvidia_boundaries_match() {
     let mut source = oracle::TsOracle::spawn("generator-repin-oracle.mts", "packages/ai/scripts/generate-models.ts");
     for body in [
-        r#"{"mistral":{"models":{"trailing":{"tool_call":true,"cost":{"input":"1bad"}},"hex":{"tool_call":true,"cost":{"input":"0x10"}},"false-cache":{"tool_call":true,"cost":{"cache_read":false}}}}}"#,
         r#"{"nvidia":{"models":{"a\ud800_x":{"tool_call":true,"modalities":{"input":["text"],"output":["text"]}},"a\ud801_x":{"tool_call":true,"modalities":{"input":["text"],"output":["text"]}}}}}"#,
         r#"{"together":null,"togetherai":{"models":{"alias":{"tool_call":true,"reasoning":true}}}}"#,
         r#"{"together":{"models":{}},"togetherai":{"models":{"ignored":{"tool_call":true}}}}"#,

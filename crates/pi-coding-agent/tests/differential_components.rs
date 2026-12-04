@@ -503,7 +503,7 @@ fn login_dialog_cases() -> Vec<Value> {
         json!({
             "name": "login-device-code",
             "component": "login_dialog",
-            "props": {"providerId": "github-copilot", "providerNameOverride": "GitHub Copilot", "titleOverride": null},
+            "props": {"providerId": "openai-codex", "providerNameOverride": "OpenAI Codex", "titleOverride": null},
             "width": 90,
             "actions": [{"kind": "show_device_code", "info": device_code}],
             "steps": [{"width": 60}, {"key": "\u{1b}"}],

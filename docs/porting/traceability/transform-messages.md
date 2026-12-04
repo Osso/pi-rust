@@ -1,5 +1,7 @@
 # transform-messages — common pin
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** Shared transforms remain; the Bedrock consumer and related proof below are historical.
+
 Common-pin behavior was complete for realistic inputs at frozen 4f9e6f8a4. Re-pin 258073c32 ports cross-model thinking removal, interrupted-batch result relocation, call-order buffering, and the exported consecutive-result grouping helper. `suite_core_2 transform_messages::` passes 14 native behaviors; `suite_core_1 differential_transform_messages::` passes 18 current-pin scenarios. Both logs are under `/tmp/pi-rust-repin2/ai-core4/`. VERIFIED — the current-pin differential was rerun with Node v26.11.1 and all 18 scenarios pass.
 
 Source: `packages/ai/src/api/transform-messages.ts`.

@@ -47,7 +47,6 @@ fn builtin_provider_order_matches_all_ts() {
     assert_eq!(
         ids,
         vec![
-            "amazon-bedrock",
             "ant-ling",
             "anthropic",
             "cerebras",
@@ -55,7 +54,6 @@ fn builtin_provider_order_matches_all_ts() {
             "cloudflare-workers-ai",
             "deepseek",
             "fireworks",
-            "github-copilot",
             "google",
             "google-vertex",
             "groq",
@@ -63,7 +61,6 @@ fn builtin_provider_order_matches_all_ts() {
             "kimi-coding",
             "minimax",
             "minimax-cn",
-            "mistral",
             "moonshotai",
             "moonshotai-cn",
             "nvidia",
@@ -98,14 +95,7 @@ struct ExpectedProviderMetadata {
 
 // Frozen providers/*.ts at 4f9e6f8a4; OAuth-only Codex factories are
 // covered by the inventory and OAuth fixtures below.
-const EXPECTED_PROVIDER_METADATA: [ExpectedProviderMetadata; 33] = [
-    ExpectedProviderMetadata {
-        id: "amazon-bedrock",
-        name: "Amazon Bedrock",
-        base_url: None,
-        api_key_auth: "AWS credentials",
-        oauth: None,
-    },
+const EXPECTED_PROVIDER_METADATA: [ExpectedProviderMetadata; 30] = [
     ExpectedProviderMetadata {
         id: "ant-ling",
         name: "Ant Ling",
@@ -156,13 +146,6 @@ const EXPECTED_PROVIDER_METADATA: [ExpectedProviderMetadata; 33] = [
         oauth: None,
     },
     ExpectedProviderMetadata {
-        id: "github-copilot",
-        name: "GitHub Copilot",
-        base_url: Some("https://api.individual.githubcopilot.com"),
-        api_key_auth: "GitHub Copilot token",
-        oauth: Some("GitHub Copilot"),
-    },
-    ExpectedProviderMetadata {
         id: "google",
         name: "Google",
         base_url: Some("https://generativelanguage.googleapis.com/v1beta"),
@@ -209,13 +192,6 @@ const EXPECTED_PROVIDER_METADATA: [ExpectedProviderMetadata; 33] = [
         name: "MiniMax CN",
         base_url: Some("https://api.minimaxi.com/anthropic"),
         api_key_auth: "MiniMax CN API key",
-        oauth: None,
-    },
-    ExpectedProviderMetadata {
-        id: "mistral",
-        name: "Mistral",
-        base_url: Some("https://api.mistral.ai"),
-        api_key_auth: "Mistral API key",
         oauth: None,
     },
     ExpectedProviderMetadata {

@@ -91,7 +91,11 @@ fn source_metadata_branches_merge_existing_fields_in_source_order() {
         "anthropic/claude",
         "openai/gpt-5",
     ];
-    for (index, provider) in providers.iter().enumerate() {
+    // Keep the original indices so every retained provider/API/ID combination stays the same.
+    for (index, &provider) in providers.iter().enumerate() {
+        if matches!(provider, "azure-openai-responses" | "github-copilot") {
+            continue;
+        }
         for (id_index, id) in ids.iter().enumerate() {
             let api = [
                 "openai-completions",
@@ -102,6 +106,9 @@ fn source_metadata_branches_merge_existing_fields_in_source_order() {
                 "google-generative-ai",
                 "google-vertex",
             ][(index + id_index) % 7];
+            if api == "azure-openai-responses" {
+                continue;
+            }
             let input = json!({"provider":provider,"id":id,"api":api,"baseUrl":"https://example.invalid","reasoning":true,"cost":{"cacheWrite":1},"compat":{"extra":true},"thinkingLevelMap":{"high":"custom"}});
             assert_source_metadata(&mut source, input);
         }

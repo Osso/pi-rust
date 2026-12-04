@@ -3,9 +3,8 @@
 use std::sync::Arc;
 
 use pi_ai::legacy_api_aliases::{
-    stream_anthropic, stream_azure_openai_responses, stream_google, stream_google_vertex, stream_mistral,
-    stream_openai_codex_responses, stream_openai_completions, stream_openai_responses, stream_simple_anthropic,
-    stream_simple_azure_openai_responses, stream_simple_google, stream_simple_google_vertex, stream_simple_mistral,
+    stream_anthropic, stream_google, stream_google_vertex, stream_openai_codex_responses, stream_openai_completions,
+    stream_openai_responses, stream_simple_anthropic, stream_simple_google, stream_simple_google_vertex,
     stream_simple_openai_codex_responses, stream_simple_openai_completions, stream_simple_openai_responses,
 };
 use pi_ai::request::{ProviderRequestOptions, SimpleStreamOptions, StreamOptions};
@@ -35,20 +34,12 @@ struct Case {
     transport: Option<Transport>,
 }
 
-const CASES: [Case; 8] = [
+const CASES: [Case; 6] = [
     Case {
         name: "Anthropic",
         api: "anthropic-messages",
         provider: "anthropic",
         base_url: "https://api.anthropic.com",
-        token: None,
-        transport: None,
-    },
-    Case {
-        name: "AzureOpenAIResponses",
-        api: "azure-openai-responses",
-        provider: "azure-openai-responses",
-        base_url: "https://example.test/openai",
         token: None,
         transport: None,
     },
@@ -64,14 +55,6 @@ const CASES: [Case; 8] = [
         name: "GoogleVertex",
         api: "google-vertex",
         provider: "google-vertex",
-        base_url: "https://example.test",
-        token: None,
-        transport: None,
-    },
-    Case {
-        name: "Mistral",
-        api: "mistral-conversations",
-        provider: "mistral",
         base_url: "https://example.test",
         token: None,
         transport: None,
@@ -183,10 +166,8 @@ async fn aliases_match_the_pinned_typescript_module() {
             pi_ai::request::CallbackError,
         > = match case.name {
             "Anthropic" => stream_anthropic,
-            "AzureOpenAIResponses" => stream_azure_openai_responses,
             "Google" => stream_google,
             "GoogleVertex" => stream_google_vertex,
-            "Mistral" => stream_mistral,
             "OpenAICodexResponses" => stream_openai_codex_responses,
             "OpenAICompletions" => stream_openai_completions,
             "OpenAIResponses" => stream_openai_responses,
@@ -201,10 +182,8 @@ async fn aliases_match_the_pinned_typescript_module() {
             pi_ai::request::CallbackError,
         > = match case.name {
             "Anthropic" => stream_simple_anthropic,
-            "AzureOpenAIResponses" => stream_simple_azure_openai_responses,
             "Google" => stream_simple_google,
             "GoogleVertex" => stream_simple_google_vertex,
-            "Mistral" => stream_simple_mistral,
             "OpenAICodexResponses" => stream_simple_openai_codex_responses,
             "OpenAICompletions" => stream_simple_openai_completions,
             "OpenAIResponses" => stream_simple_openai_responses,

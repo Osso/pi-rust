@@ -1,5 +1,7 @@
 # Proven-asset reconciliation evidence
 
+> **Historical record.** The [direct-provider removal decision](../specs/retired-direct-providers.md) supersedes the retired provider scope below. Pre-removal test results are not post-removal proof.
+
 Scope: 13 rows selected by the bounded 2026-10-20 follow-up; no classification of other inventory rows. Base: `448b5983c236eba60f990a25f445d01939fbefcd`. Original source remains [pinned](source-lock.json) at `532f7d12cd19235081bd4d6e425bde185652d86f`; inspected read-only.
 
 ## Proof ledger

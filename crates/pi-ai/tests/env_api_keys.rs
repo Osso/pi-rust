@@ -22,36 +22,6 @@ fn adc_missing() -> VertexAdc {
 }
 
 #[test]
-fn generic_github_tokens_are_not_copilot_credentials() {
-    let process_env = process(&[("GH_TOKEN", "gh-token"), ("GITHUB_TOKEN", "github-token")]);
-    let scoped = None;
-    let lookup = |name: &str| process_env.get(name).cloned();
-    assert_eq!(find_env_keys_with("github-copilot", scoped, lookup), None);
-    assert_eq!(
-        get_env_api_key_with("github-copilot", scoped, lookup, &adc_missing()).unwrap(),
-        None
-    );
-}
-
-#[test]
-fn copilot_credentials_come_from_copilot_github_token() {
-    let process_env = process(&[
-        ("COPILOT_GITHUB_TOKEN", "copilot-token"),
-        ("GH_TOKEN", "gh-token"),
-        ("GITHUB_TOKEN", "github-token"),
-    ]);
-    let lookup = |name: &str| process_env.get(name).cloned();
-    assert_eq!(
-        find_env_keys_with("github-copilot", None, lookup),
-        Some(vec!["COPILOT_GITHUB_TOKEN".to_owned()])
-    );
-    assert_eq!(
-        get_env_api_key_with("github-copilot", None, lookup, &adc_missing()).unwrap(),
-        Some(pi_js_compat::js_json::JsString::from("copilot-token".to_owned()))
-    );
-}
-
-#[test]
 fn zai_china_coding_plan_uses_its_own_env_var() {
     let scoped = env(&[("ZAI_CODING_CN_API_KEY", "zai-coding-cn-token")]);
     let lookup = |_: &str| None;
@@ -212,31 +182,6 @@ fn vertex_adc_result_is_cached_but_explicit_paths_bypass_the_cache() {
 }
 
 #[test]
-fn bedrock_ambient_credential_sources_report_authenticated() {
-    let lookup = |_: &str| None;
-    let adc = adc_missing();
-    for scoped in [
-        env(&[("AWS_PROFILE", "default")]),
-        env(&[("AWS_ACCESS_KEY_ID", "id"), ("AWS_SECRET_ACCESS_KEY", "secret")]),
-        env(&[("AWS_BEARER_TOKEN_BEDROCK", "token")]),
-        env(&[("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials")]),
-        env(&[("AWS_CONTAINER_CREDENTIALS_FULL_URI", "http://169.254.170.2/creds")]),
-        env(&[("AWS_WEB_IDENTITY_TOKEN_FILE", "/var/run/token")]),
-    ] {
-        assert_eq!(
-            get_env_api_key_with("amazon-bedrock", Some(&scoped), lookup, &adc).unwrap(),
-            Some(pi_js_compat::js_json::JsString::from("<authenticated>".to_owned()))
-        );
-    }
-
-    let partial = env(&[("AWS_ACCESS_KEY_ID", "id")]);
-    assert_eq!(
-        get_env_api_key_with("amazon-bedrock", Some(&partial), lookup, &adc).unwrap(),
-        None
-    );
-}
-
-#[test]
 fn api_key_env_map_covers_known_providers() {
     let cases = [
         ("ant-ling", "ANT_LING_API_KEY"),
@@ -250,7 +195,6 @@ fn api_key_env_map_covers_known_providers() {
         ("openrouter", "OPENROUTER_API_KEY"),
         ("vercel-ai-gateway", "AI_GATEWAY_API_KEY"),
         ("zai", "ZAI_API_KEY"),
-        ("mistral", "MISTRAL_API_KEY"),
         ("minimax", "MINIMAX_API_KEY"),
         ("minimax-cn", "MINIMAX_CN_API_KEY"),
         ("moonshotai", "MOONSHOT_API_KEY"),
@@ -281,6 +225,10 @@ fn api_key_env_map_covers_known_providers() {
 #[test]
 fn removed_provider_keys_are_not_ambient_credentials() {
     for provider in [
+        "amazon-bedrock",
+        "azure-openai-responses",
+        "github-copilot",
+        "mistral",
         "qwen-token-plan",
         "qwen-token-plan-cn",
         "qwen-token-plan-individual",

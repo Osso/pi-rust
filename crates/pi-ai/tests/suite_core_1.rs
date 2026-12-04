@@ -26,8 +26,6 @@ pub mod approved_image_delta;
 pub mod auth;
 #[path = "auth_resolve_contract.rs"]
 pub mod auth_resolve_contract;
-#[path = "bedrock_converse_stream.rs"]
-pub mod bedrock_converse_stream;
 #[path = "cloudflare.rs"]
 pub mod cloudflare;
 #[path = "credential_store.rs"]
@@ -48,10 +46,6 @@ pub mod differential_anthropic_timeout;
 pub mod differential_api_catches;
 #[path = "differential_api_leaf.rs"]
 pub mod differential_api_leaf;
-#[path = "differential_azure_openai_responses.rs"]
-pub mod differential_azure_openai_responses;
-#[path = "differential_bedrock_converse_stream.rs"]
-pub mod differential_bedrock_converse_stream;
 #[path = "differential_chat_catalog.rs"]
 pub mod differential_chat_catalog;
 #[path = "differential_env_api_keys.rs"]
@@ -64,10 +58,6 @@ pub mod differential_estimate;
 pub mod differential_event_stream;
 #[path = "differential_fetch_abort.rs"]
 pub mod differential_fetch_abort;
-#[path = "differential_github_copilot_headers.rs"]
-pub mod differential_github_copilot_headers;
-#[path = "differential_github_copilot_oauth.rs"]
-pub mod differential_github_copilot_oauth;
 #[path = "differential_google_api.rs"]
 pub mod differential_google_api;
 #[path = "differential_google_shared.rs"]
@@ -82,8 +72,6 @@ pub mod differential_http_failures;
 pub mod differential_json_parse;
 #[path = "differential_legacy_api_aliases.rs"]
 pub mod differential_legacy_api_aliases;
-#[path = "differential_mistral_conversations.rs"]
-pub mod differential_mistral_conversations;
 #[path = "differential_node_http_proxy.rs"]
 pub mod differential_node_http_proxy;
 #[path = "differential_oauth.rs"]

@@ -50,11 +50,6 @@ async fn assert_rejected(provider_id: &str, step: &'static str) {
 }
 
 #[tokio::test]
-async fn rejecting_prompt_rejects_github_login_without_replacement() {
-    assert_rejected("github-copilot", "prompt").await;
-}
-
-#[tokio::test]
 async fn rejecting_manual_code_rejects_anthropic_login_without_replacement() {
     assert_rejected("anthropic", "manual").await;
 }

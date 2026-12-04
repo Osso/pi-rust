@@ -61,9 +61,16 @@ fn artifacts_delete_old_before_writes_and_roundtrip_flat_provider_records() {
     std::fs::write(providers.join(".manifest.json"), "old").unwrap();
     std::fs::write(providers.join("keep.txt"), "keep").unwrap();
     std::fs::write(source.join("model_catalogs_generated.rs"), "old").unwrap();
-    let raw = JsString::from("fixture");
-    let body = js_json!({"data":[{"id":raw,"name":raw,"supported_parameters":["tools"],"architecture":{"modality":"text"},"pricing":{}}]});
-    let responses = js_json!({"https://models.dev/api.json":{"body":{}},"https://openrouter.ai/api/v1/models":{"body":body},"https://ai-gateway.vercel.sh/v1/models":{"body":{"data":[]}}});
+    let removed_providers = ["amazon-bedrock", "azure-openai-responses", "github-copilot", "mistral"];
+    let mut models_dev = js_json!({});
+    for provider in removed_providers {
+        std::fs::write(providers.join(format!("{provider}.json")), "old").unwrap();
+        models_dev[provider] = js_json!({"models":{"direct-model":{"tool_call":true,"reasoning":true}}});
+    }
+    let raw = JsString::from("mistralai/mistral-medium-3.5");
+    let name = JsString::from("Mistral Medium 3.5");
+    let body = js_json!({"data":[{"id":raw,"name":name,"supported_parameters":["tools"],"architecture":{"modality":"text"},"pricing":{}}]});
+    let responses = js_json!({"https://models.dev/api.json":{"body":models_dev},"https://openrouter.ai/api/v1/models":{"body":body},"https://ai-gateway.vercel.sh/v1/models":{"body":{"data":[]}}});
     let source_root = Sandbox::new();
     std::fs::create_dir_all(source_root.path().join("src/providers")).unwrap();
     let mut oracle = oracle::TsOracle::spawn("generator-repin-oracle.mts", "packages/ai/scripts/generate-models.ts");
@@ -82,6 +89,10 @@ fn artifacts_delete_old_before_writes_and_roundtrip_flat_provider_records() {
     let catalog = generator
         .generate_with_filesystem(root.path(), &mut filesystem)
         .unwrap();
+    for provider in removed_providers {
+        assert!(catalog.get(provider).is_none(), "regenerated {provider}");
+        assert!(!providers.join(format!("{provider}.json")).exists());
+    }
     assert_eq!(catalog, expected["catalog"]);
     assert!(!providers.join("obsolete.json").exists());
     assert!(
@@ -113,8 +124,8 @@ fn artifacts_delete_old_before_writes_and_roundtrip_flat_provider_records() {
         .get(&raw)
         .unwrap();
     assert_eq!(stringify_lossless(actual), stringify_lossless(expected_model));
-    assert_eq!(actual["id"], JsValue::String(raw.clone()));
-    assert_eq!(actual["name"], JsValue::String(raw));
+    assert_eq!(actual["id"], JsValue::String(raw));
+    assert_eq!(actual["name"], JsValue::String(name));
     let expected_stats = expected["logs"]
         .as_array()
         .unwrap()

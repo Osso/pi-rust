@@ -37,7 +37,7 @@ Known thinking-level values retain exact UTF16 strings or explicit null. Missing
 
 - `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs`: actual frozen cached-model JSON order, raw name/unknown text and explicit opaque/null rejection.
 - `crates/pi-coding-agent/tests/model_registry_repin.rs`: complete actual-source configuration models/errors/serialized order, including raw compat/null/unknown fields and nested UTF16 spread.
-- `crates/pi-coding-agent/tests/model_registry_compat_requests.rs`: actual-source models.json requests for16 removed fields and literal read controls, including Bedrock's real loopback SDK request.
+- `crates/pi-coding-agent/tests/model_registry_compat_requests.rs`: actual-source models.json requests for16 removed fields and literal read controls.
 
 ## Known gaps (current cycle)
 

@@ -1,5 +1,7 @@
 # bun/ entry shims
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The CLI handoff remains; the Bedrock registration shim, subcall and proof below are historical.
+
 Frozen common pin `4f9e6f8a4`; whole `packages/coding-agent/src/bun/cli.ts` (12lines) and imported registration shim re-read. Native: `src/bun/{cli,register_bedrock}.rs`.
 
 | Frozen step | Native / proof |

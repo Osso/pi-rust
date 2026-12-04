@@ -46,14 +46,9 @@ async fn registry_helpers_preserve_result_provenance_and_builtin_order() {
             .iter()
             .map(|p| p.id().to_owned())
             .collect::<Vec<_>>(),
-        [
-            "anthropic",
-            "github-copilot",
-            "openai-codex",
-            "openai-codex-gc",
-            "openai-codex-team"
-        ]
+        ["anthropic", "openai-codex", "openai-codex-gc", "openai-codex-team"]
     );
+    assert!(get_oauth_provider("github-copilot").is_none());
     let count = Arc::new(AtomicUsize::new(0));
     register_oauth_provider(Arc::new(Fake(count.clone())));
     assert!(

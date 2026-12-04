@@ -74,9 +74,6 @@ impl VertexAdc {
 static DEFAULT_VERTEX_ADC: LazyLock<VertexAdc> = LazyLock::new(VertexAdc::default_sources);
 
 fn api_key_env_vars(provider: &str) -> Option<Vec<&'static str>> {
-    if provider == "github-copilot" {
-        return Some(vec!["COPILOT_GITHUB_TOKEN"]);
-    }
     if provider == "anthropic" {
         return Some(vec!["ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]);
     }
@@ -95,7 +92,6 @@ fn api_key_env_vars(provider: &str) -> Option<Vec<&'static str>> {
         "vercel-ai-gateway" => "AI_GATEWAY_API_KEY",
         "zai" => "ZAI_API_KEY",
         "zai-coding-cn" => "ZAI_CODING_CN_API_KEY",
-        "mistral" => "MISTRAL_API_KEY",
         "minimax" => "MINIMAX_API_KEY",
         "minimax-cn" => "MINIMAX_CN_API_KEY",
         "moonshotai" | "moonshotai-cn" => "MOONSHOT_API_KEY",
@@ -158,10 +154,6 @@ pub fn get_env_api_key_with(
         return Ok(Some("<authenticated>".into()));
     }
 
-    if provider == "amazon-bedrock" && has_bedrock_credentials(env, &process_env) {
-        return Ok(Some("<authenticated>".into()));
-    }
-
     Ok(None)
 }
 
@@ -177,14 +169,4 @@ fn has_vertex_credentials(
         || resolve_provider_env_value("GCLOUD_PROJECT", env, &process_env).is_some();
     let has_location = resolve_provider_env_value("GOOGLE_CLOUD_LOCATION", env, &process_env).is_some();
     Ok(has_project && has_location)
-}
-
-fn has_bedrock_credentials(env: Option<&ProviderEnv>, process_env: impl Fn(&str) -> Option<String>) -> bool {
-    let present = |name: &str| resolve_provider_env_value(name, env, &process_env).is_some();
-    present("AWS_PROFILE")
-        || (present("AWS_ACCESS_KEY_ID") && present("AWS_SECRET_ACCESS_KEY"))
-        || present("AWS_BEARER_TOKEN_BEDROCK")
-        || present("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")
-        || present("AWS_CONTAINER_CREDENTIALS_FULL_URI")
-        || present("AWS_WEB_IDENTITY_TOKEN_FILE")
 }

@@ -1,5 +1,7 @@
 # Bedrock runtime helpers (Rust-only)
 
+> **Retired module.** The [direct-provider removal decision](../../specs/retired-direct-providers.md) supersedes this contract. The implementation and test records below are historical only.
+
 These modules replace AWS SDK machinery used by
 `ai/src/api/bedrock-converse-stream.ts`. They have no TypeScript source module;
 parity is proven through the ConverseStream differential oracle.

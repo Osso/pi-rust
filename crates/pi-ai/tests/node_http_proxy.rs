@@ -143,7 +143,7 @@ fn unsupported_proxy_protocol_message_is_pinned() {
 #[test]
 fn resolves_https_proxy_from_process_environment() {
     let process_env = process(&[("HTTPS_PROXY", "http://proxy.example:8080")]);
-    let resolved = resolve("https://bedrock-runtime.us-east-1.amazonaws.com", None, &process_env).expect("valid proxy");
+    let resolved = resolve("https://api.example.com", None, &process_env).expect("valid proxy");
     assert_eq!(
         resolved.map(|url| url.to_string()),
         Some("http://proxy.example:8080/".to_owned())
@@ -154,12 +154,9 @@ fn resolves_https_proxy_from_process_environment() {
 fn no_proxy_exclusions_are_honored() {
     let process_env = process(&[
         ("HTTPS_PROXY", "http://proxy.example:8080"),
-        ("NO_PROXY", "bedrock-runtime.us-east-1.amazonaws.com"),
+        ("NO_PROXY", "api.example.com"),
     ]);
-    assert_eq!(
-        resolve("https://bedrock-runtime.us-east-1.amazonaws.com", None, &process_env),
-        Ok(None)
-    );
+    assert_eq!(resolve("https://api.example.com", None, &process_env), Ok(None));
     assert_eq!(
         resolve("https://other.example.com", None, &process_env)
             .expect("valid proxy")
@@ -173,13 +170,9 @@ fn scoped_proxy_aliases_win_over_process_aliases() {
     let process_env = process(&[("https_proxy", "http://process-proxy.example:8080")]);
     let scoped = env(&[("HTTPS_PROXY", "http://scoped-proxy.example:8080")]);
     assert_eq!(
-        resolve(
-            "https://bedrock-runtime.us-east-1.amazonaws.com",
-            Some(&scoped),
-            &process_env
-        )
-        .expect("valid proxy")
-        .map(|url| url.to_string()),
+        resolve("https://api.example.com", Some(&scoped), &process_env)
+            .expect("valid proxy")
+            .map(|url| url.to_string()),
         Some("http://scoped-proxy.example:8080/".to_owned())
     );
 }

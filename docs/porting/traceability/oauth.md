@@ -1,5 +1,7 @@
 # oauth / bun-oauth / extension-oauth-types traceability
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The old Bun and legacy Copilot references below are historical; the native port does not expose the retired Copilot flow.
+
 Pinned sources at `532f7d12cd19235081bd4d6e425bde185652d86f`:
 
 - `packages/ai/src/oauth.ts`

@@ -30,22 +30,18 @@ pub type ImagesApi = String;
 pub type ImagesProviderId = String;
 pub type JsonObject = Map<String, Value>;
 
-pub const KNOWN_APIS: [&str; 9] = [
+pub const KNOWN_APIS: [&str; 6] = [
     "openai-completions",
-    "mistral-conversations",
     "openai-responses",
-    "azure-openai-responses",
     "openai-codex-responses",
     "anthropic-messages",
-    "bedrock-converse-stream",
     "google-generative-ai",
     "google-vertex",
 ];
 
 pub const KNOWN_IMAGES_APIS: [&str; 1] = ["openrouter-images"];
 
-pub const KNOWN_PROVIDERS: [&str; 36] = [
-    "amazon-bedrock",
+pub const KNOWN_PROVIDERS: [&str; 33] = [
     "ant-ling",
     "anthropic",
     "google",
@@ -56,7 +52,6 @@ pub const KNOWN_PROVIDERS: [&str; 36] = [
     "openai-codex-team",
     "nvidia",
     "deepseek",
-    "github-copilot",
     "xai",
     "groq",
     "cerebras",
@@ -64,7 +59,6 @@ pub const KNOWN_PROVIDERS: [&str; 36] = [
     "vercel-ai-gateway",
     "zai",
     "zai-coding-cn",
-    "mistral",
     "minimax",
     "minimax-cn",
     "moonshotai",
@@ -1287,7 +1281,7 @@ impl ModelCompat {
         }
         let compat = match api {
             "openai-completions" => Self::OpenAICompletions(Box::new(js_json::from_value(&value)?)),
-            "openai-responses" | "azure-openai-responses" | "openai-codex-responses" => {
+            "openai-responses" | "openai-codex-responses" => {
                 Self::OpenAIResponses(Box::new(js_json::from_value(&value)?))
             }
             "anthropic-messages" => Self::AnthropicMessages(Box::new(js_json::from_value(&value)?)),
@@ -1299,9 +1293,7 @@ impl ModelCompat {
     pub fn validate_catalog(api: &str, value: &JsValue) -> Result<(), serde_json::Error> {
         match api {
             "openai-completions" => OpenAICompletionsCompat::validate_catalog(value),
-            "openai-responses" | "azure-openai-responses" | "openai-codex-responses" => {
-                OpenAIResponsesCompat::validate_catalog(value)
-            }
+            "openai-responses" | "openai-codex-responses" => OpenAIResponsesCompat::validate_catalog(value),
             "anthropic-messages" => AnthropicMessagesCompat::validate_catalog(value),
             _ => Ok(()),
         }

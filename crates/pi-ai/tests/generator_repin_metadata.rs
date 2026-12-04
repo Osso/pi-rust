@@ -73,7 +73,6 @@ fn frozen_metadata_branch_matrix_preserves_order_and_utf16() {
         "openai-codex-gc",
         "openai-codex-team",
         "anthropic",
-        "github-copilot",
         "openrouter",
         "deepseek",
         "opencode",
@@ -98,7 +97,6 @@ fn frozen_metadata_branch_matrix_preserves_order_and_utf16() {
         "openai-responses",
         "openai-codex-responses",
         "anthropic-messages",
-        "bedrock-converse-stream",
         "google-generative-ai",
         "google-vertex",
     ];

@@ -1,10 +1,10 @@
 # Built-in OAuth loaders
 
-Frozen `utils/oauth/load.ts` provides three built-in OAuth loaders. Native source is `crates/pi-ai/src/auth/oauth/load.rs`; [mapping/deletion ledger](../porting/traceability/load.md).
+The native port retains two of the three built-in loaders in frozen `utils/oauth/load.ts`; see the [direct-provider removal decision](retired-direct-providers.md). Native source is `crates/pi-ai/src/auth/oauth/load.rs`; [mapping/deletion ledger](../porting/traceability/load.md).
 
 ## What it must do
 
-- [x] Load Anthropic, OpenAI Codex and GitHub Copilot auth implementations, preserving their current name/method/toAuth contracts.
+- [x] Load Anthropic and OpenAI Codex auth implementations, preserving their current name/method/toAuth contracts.
 - [x] Advertise API-key auth only from the OpenRouter image-provider factory; no OAuth handler or unavailable-flow stub.
 - [x] Retain frozen Anthropic manual/callback and Codex device/refresh behavior in real-source differential tests.
 - [x] Remove old-only OpenRouter/Radius/Kimi/xAI OAuth modules, override registrations/exports and standalone-binary registration hook. No fallback path.
@@ -16,7 +16,7 @@ Frozen `utils/oauth/load.ts` provides three built-in OAuth loaders. Native sourc
 
 ## Implementation inventory
 
-- `crates/pi-ai/src/auth/oauth/load.rs`: three statically linked loaders.
+- `crates/pi-ai/src/auth/oauth/load.rs`: two statically linked loaders.
 - `crates/pi-ai/src/auth/oauth/mod.rs`, `src/lib.rs`: current module exports.
 - `crates/pi-ai/src/providers/openrouter_images.rs`: API-key-only factory.
 - `crates/pi-coding-agent/src/bun/cli.rs`: current standalone entry without OAuth registration.
@@ -29,7 +29,7 @@ Frozen `utils/oauth/load.ts` provides three built-in OAuth loaders. Native sourc
 
 ## Known gaps (current cycle)
 
-No loader/factory gap after recorded native representation decisions; final checkpoint gates remain separate.
+The retired GitHub Copilot loader is an approved gap; final checkpoint gates remain separate.
 
 ## Out of scope
 

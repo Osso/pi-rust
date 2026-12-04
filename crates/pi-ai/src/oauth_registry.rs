@@ -6,7 +6,7 @@ use crate::{
     types::Model,
 };
 use pi_js_compat::abort::AbortSignal;
-use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::js_json::JsString;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock},
@@ -42,7 +42,6 @@ pub struct OAuthApiKey {
 }
 
 pub use crate::auth::oauth::device_code::*;
-pub use crate::auth::oauth::github_copilot::{get_github_copilot_base_url, normalize_domain};
 pub use crate::auth::oauth::openai_codex::{OPENAI_CODEX_BROWSER_LOGIN_METHOD, OPENAI_CODEX_DEVICE_CODE_LOGIN_METHOD};
 
 fn builtin_provider(id: &str) -> Arc<dyn OAuthProviderInterface> {
@@ -54,9 +53,6 @@ fn builtin_provider(id: &str) -> Arc<dyn OAuthProviderInterface> {
 }
 pub fn anthropic_oauth_provider() -> Arc<dyn OAuthProviderInterface> {
     builtin_provider("anthropic")
-}
-pub fn github_copilot_oauth_provider() -> Arc<dyn OAuthProviderInterface> {
-    builtin_provider("github-copilot")
 }
 pub fn openai_codex_oauth_provider() -> Arc<dyn OAuthProviderInterface> {
     builtin_provider("openai-codex")
@@ -77,22 +73,6 @@ pub async fn refresh_anthropic_token(refresh_token: &JsString) -> Result<OAuthCr
     crate::auth::oauth::anthropic::AnthropicOAuth::new()
         .refresh(OAuthCredentials::new(refresh_token, "", 0.0))
         .await
-}
-pub async fn login_github_copilot(callbacks: Arc<dyn OAuthLoginCallbacks>) -> Result<OAuthCredentials, AuthError> {
-    crate::auth::oauth::github_copilot::GitHubCopilotOAuth::new()
-        .login(Arc::new(Callbacks(callbacks)))
-        .await
-}
-pub async fn refresh_github_copilot_token(
-    refresh_token: &JsString,
-    enterprise_domain: Option<&str>,
-) -> Result<OAuthCredentials, AuthError> {
-    crate::auth::oauth::github_copilot::refresh_token(
-        &crate::auth::oauth::support::OAuthRuntime::system(),
-        refresh_token,
-        enterprise_domain,
-    )
-    .await
 }
 pub async fn login_openai_codex(
     callbacks: Arc<dyn OAuthLoginCallbacks>,
@@ -132,11 +112,6 @@ fn builtins() -> &'static Vec<Arc<dyn OAuthProviderInterface>> {
                 id: "anthropic",
                 name: "Anthropic (Claude Pro/Max)",
                 flow: Arc::new(crate::auth::oauth::anthropic::AnthropicOAuth::new()),
-            }),
-            Arc::new(Builtin {
-                id: "github-copilot",
-                name: "GitHub Copilot",
-                flow: Arc::new(crate::auth::oauth::github_copilot::GitHubCopilotOAuth::new()),
             }),
             Arc::new(Builtin {
                 id: "openai-codex",
@@ -254,7 +229,7 @@ impl OAuthProviderInterface for Builtin {
         self.name
     }
     fn uses_callback_server(&self) -> Option<bool> {
-        if self.id == "github-copilot" { None } else { Some(true) }
+        Some(true)
     }
     fn login(
         &self,
@@ -263,55 +238,10 @@ impl OAuthProviderInterface for Builtin {
         self.flow.login(Arc::new(Callbacks(callbacks)))
     }
     fn refresh_token(&self, credentials: OAuthCredentials) -> BoxFuture<'static, Result<OAuthCredentials, AuthError>> {
-        if self.id == "github-copilot" {
-            return Box::pin(async move {
-                let domain = credentials
-                    .extra
-                    .get(&JsString::from("enterpriseUrl"))
-                    .and_then(JsValue::as_string)
-                    .map(JsString::to_utf8)
-                    .transpose()
-                    .map_err(|_| AuthError::failed("Invalid GitHub Enterprise URL/domain"))?;
-                refresh_github_copilot_token(&credentials.refresh, domain.as_deref()).await
-            });
-        }
         self.flow.refresh(credentials)
     }
     fn get_api_key(&self, credentials: &OAuthCredentials) -> Result<JsString, CallbackError> {
         Ok(credentials.access.clone())
-    }
-    fn modify_models(&self, models: Vec<Model>, credentials: &OAuthCredentials) -> Result<Vec<Model>, CallbackError> {
-        if self.id != "github-copilot" {
-            return Ok(models);
-        }
-        use crate::auth::oauth::github_copilot::{get_base_url_from_token, normalize_domain};
-        let domain = credentials
-            .extra
-            .get(&pi_js_compat::js_json::JsString::from("enterpriseUrl"))
-            .and_then(JsValue::as_string)
-            .and_then(normalize_domain);
-        let base_url = get_base_url_from_token(&credentials.access).unwrap_or_else(|| match domain {
-            Some(domain) => pi_js_compat::js_format!("https://copilot-api.{}", domain),
-            None => "https://api.individual.githubcopilot.com".into(),
-        });
-        let available = credentials
-            .extra
-            .get(&pi_js_compat::js_json::JsString::from("availableModelIds"))
-            .map(|ids| ids.as_array().expect("availableModelIds must be an array"));
-        Ok(models
-            .into_iter()
-            .filter_map(|mut model| {
-                if model.provider != "github-copilot" {
-                    return Some(model);
-                }
-                if available.is_some_and(|ids| !ids.iter().any(|id| id.as_string() == Some(&JsString::from(&model.id))))
-                {
-                    return None;
-                }
-                model.base_url = base_url.clone();
-                Some(model)
-            })
-            .collect())
     }
 }
 struct Callbacks(Arc<dyn OAuthLoginCallbacks>);
@@ -326,13 +256,11 @@ impl AuthInteraction for Callbacks {
         Box::pin(async move {
             match prompt.kind {
                 AuthPromptKind::Text { message, placeholder } | AuthPromptKind::Secret { message, placeholder } => {
-                    let allow_empty =
-                        (message == "GitHub Enterprise URL/domain (blank for github.com)").then_some(true);
                     self.0
                         .on_prompt(super::OAuthPrompt {
                             message,
                             placeholder,
-                            allow_empty,
+                            allow_empty: None,
                         })
                         .await
                 }

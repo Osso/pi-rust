@@ -2,6 +2,8 @@
 
 Port `packages/coding-agent/src/core/model-registry.ts` at the [common pin](../porting/source-lock.json). Source-absent runtime/composer/store layers are removed, not compatibility paths.
 
+Built-in registry entries follow the [retained catalog](chat-catalogs.md). The [direct-provider removal decision](retired-direct-providers.md) does not remove custom provider IDs on supported APIs.
+
 ## What it must do
 
 - [x] Registry availability, configured-auth and OAuth checks observe live AuthStorage mutations without an asynchronous snapshot refresh.

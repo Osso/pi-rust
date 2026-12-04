@@ -1,5 +1,7 @@
 # Azure OpenAI Responses traceability
 
+> **Retired module.** The [direct-provider removal decision](../../specs/retired-direct-providers.md) supersedes this contract. The implementation and test records below are historical only.
+
 Frozen: `packages/ai/src/api/azure-openai-responses.ts` at [source lock](../source-lock.json), 300 lines. Native: `crates/pi-ai/src/api/azure_openai_responses.rs`, shared SDK and [Responses algorithms](openai-responses-shared.md).
 
 ## Whole-module audit (2026-10-25)

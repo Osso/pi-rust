@@ -1,5 +1,7 @@
 # Human provider errors — Q18
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** Shared error contracts remain; retired-provider error paths, differential coverage, and provider-only open items below are historical.
+
 Source: immutable common pin in [source lock](../source-lock.json).
 Scope: human error text only; existing ID/name/type/code metadata policy remains pending approval and unchanged. Source Mistral text/thinking sanitizer remains untouched. Nonstream image payload ingress remains outside this slice.
 

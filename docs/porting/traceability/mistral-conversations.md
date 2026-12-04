@@ -1,5 +1,7 @@
 # Mistral conversations traceability
 
+> **Retired module.** The [direct-provider removal decision](../../specs/retired-direct-providers.md) supersedes this contract. The implementation and test records below are historical only.
+
 Frozen: `packages/ai/src/api/mistral-conversations.ts` at [source lock](../source-lock.json), 704 lines. Native: `crates/pi-ai/src/api/mistral_conversations.rs`. Contract: [Mistral conversation streaming](../../specs/mistral-conversation-stream.md).
 
 ## Whole-module audit (2026-10-25)

@@ -735,46 +735,6 @@ async fn oauth_tokens_use_claude_code_shaping_and_map_tool_names() {
 }
 
 #[tokio::test]
-async fn copilot_uses_bearer_auth_and_dynamic_headers() {
-    let mut model = model(
-        "github-copilot",
-        "claude-sonnet-4.6",
-        Some(json!({"forceAdaptiveThinking": true})),
-    );
-    model["headers"] = json!({
-        "User-Agent": "GitHubCopilotChat/0.35.0",
-        "Copilot-Integration-Id": "vscode-chat",
-        "X-Stainless-OS": "Linux",
-        "X-Stainless-Arch": "x64",
-        "X-Stainless-Runtime": "node",
-        "X-Stainless-Runtime-Version": "v22.0.0"
-    });
-    let (_events, _result, requests) = run_stream(
-        model,
-        context(
-            json!([user(json!("Hello"))]),
-            Some("You are a helpful assistant."),
-            None,
-        ),
-        json!({"apiKey": "tid_copilot_session_test_token", "cacheRetention": "none"}),
-        vec![sse_response(sse(&minimal_events(Some(json!({
-            "input_tokens": 1, "output_tokens": 1
-        })))))],
-        None,
-    )
-    .await;
-    let headers = &requests[0]["headers"];
-    assert_eq!(headers["authorization"], json!("Bearer tid_copilot_session_test_token"));
-    assert!(headers.get("x-api-key").is_none());
-    assert_eq!(headers["copilot-integration-id"], json!("vscode-chat"));
-    assert_eq!(headers["x-initiator"], json!("user"));
-    assert_eq!(headers["openai-intent"], json!("conversation-edits"));
-    let beta = headers["anthropic-beta"].as_str().unwrap_or_default();
-    assert!(!beta.contains("fine-grained-tool-streaming"));
-    assert!(!beta.contains("interleaved-thinking-2025-05-14"));
-}
-
-#[tokio::test]
 async fn retries_retryable_statuses_and_reports_final_http_error() {
     let (_events, _result, requests) = run_stream(
         model("anthropic", "claude-haiku-4-5", None),

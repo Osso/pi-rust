@@ -23,13 +23,16 @@ fn openrouter_image_provider_auth_matches_real_frozen_factory() {
 }
 
 #[tokio::test]
-async fn frozen_three_loaders_return_current_auth_records() {
-    use pi_ai::auth::oauth::load::{load_anthropic_oauth, load_github_copilot_oauth, load_openai_codex_oauth};
+async fn retained_loaders_return_frozen_auth_records() {
+    use pi_ai::auth::oauth::load::{load_anthropic_oauth, load_openai_codex_oauth};
     let mut source = oracle::TsOracle::spawn("oauth-load-contract-oracle.mts", "packages/ai/src/utils/oauth/load.ts");
-    let expected = source.request(&json!({"operation":"loaders"}));
+    let mut expected = source.request(&json!({"operation":"loaders"}));
+    expected
+        .as_array_mut()
+        .expect("OAuth loaders")
+        .retain(|entry| entry["name"] != "loadGitHubCopilotOAuth");
     let flows = [
         ("loadAnthropicOAuth", load_anthropic_oauth()),
-        ("loadGitHubCopilotOAuth", load_github_copilot_oauth()),
         ("loadOpenAICodexOAuth", load_openai_codex_oauth()),
     ];
     let mut actual = Vec::new();

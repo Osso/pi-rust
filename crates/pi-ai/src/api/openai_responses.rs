@@ -156,7 +156,6 @@ pub fn build_params(
         model,
         options.reasoning_effort.as_deref(),
         options.reasoning_summary.as_deref(),
-        model.provider != "github-copilot",
     );
 
     Ok(JsValue::Object(params))
@@ -185,13 +184,12 @@ fn apply_service_tier_pricing(usage: &mut Usage, service_tier: Option<&str>, mod
 
 fn create_client(
     model: &Model,
-    context: &Context,
     api_key: &JsString,
     options: &StreamOptions,
     session_id: Option<&JsString>,
     compat: &ResolvedCompat,
 ) -> SdkClient {
-    let mut headers = seed_default_headers(model, Some(context));
+    let mut headers = seed_default_headers(model);
     if let Some(session_id) = session_id.filter(|session_id| !session_id.is_empty()) {
         if compat.send_session_id_header {
             headers.insert("session-id".to_owned(), Some(session_id.clone()));
@@ -205,7 +203,6 @@ fn create_client(
         default_headers: headers,
         timeout_ms: options.request.timeout_ms,
         fetch: options.request.fetch.clone(),
-        azure: None,
     })
 }
 
@@ -233,7 +230,7 @@ async fn run_stream(
         .then_some(stream_options.session_id.as_ref())
         .flatten();
     let compat = get_compat(model);
-    let client = create_client(model, context, &api_key, stream_options, cache_session_id, &compat);
+    let client = create_client(model, &api_key, stream_options, cache_session_id, &compat);
     let params = build_params(model, context, options, stream_options, &compat).map_err(ResponsesFailure::Message)?;
     let (params, response) = open_responses_stream(&client, params, model, &stream_options.request, || {
         provider_error_prefix(&model.provider)

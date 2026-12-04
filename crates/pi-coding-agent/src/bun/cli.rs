@@ -1,7 +1,6 @@
 //! `bun/cli.ts`: the standalone-binary entry shim.
 //!
-//! Frozen steps: `restoreSandboxEnv()`, Bedrock provider registration,
-//! and the `cli.ts` hand-off.
+//! Hands off to the native CLI entry point.
 //!
 //! Documented gaps:
 //! - `restoreSandboxEnv()` repairs a Bun-only bug (empty `process.env` inside
@@ -14,12 +13,11 @@
 use crate::cli_entry::{CliMain, run_cli_entry};
 use crate::internal_runner::DetachedRunnerHost;
 
-/// `bun/cli.ts` wiring: Bedrock module, then `cli.ts`.
+/// Runs the CLI entry point without Bun-specific setup.
 pub async fn run_bun_cli_entry<'a>(
     args: &'a [String],
     detached_runner: &dyn DetachedRunnerHost,
     main: CliMain<'a>,
 ) -> Result<i32, String> {
-    super::register_bedrock::register_bedrock();
     run_cli_entry(args, detached_runner, main).await
 }

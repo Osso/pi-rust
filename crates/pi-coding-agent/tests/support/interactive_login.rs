@@ -10,7 +10,8 @@ async fn login_command_requires_exact_oauth_id_and_preserves_unknown_text() {
                 JsString::from("unknown"),
                 JsString::from("openai"),
                 JsString::from("ANTHROPIC"),
-                JsString::from("GITHUB-COPILOT"),
+                JsString::from("OPENAI-CODEX"),
+                JsString::from("github-copilot"),
                 JsString::from(""),
                 JsString::from_utf16(vec![0xd800, 120]),
             ];

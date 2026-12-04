@@ -3,7 +3,6 @@
 pub mod api;
 pub mod auth;
 pub mod base;
-pub mod bedrock_provider;
 pub mod compat;
 pub mod env_api_keys;
 pub mod http;
@@ -27,13 +26,10 @@ pub mod utils;
 // `docs/porting/traceability/ai-index.md` for the symbol mapping).
 
 pub use crate::api::anthropic_messages::{AnthropicEffort, AnthropicOptions, AnthropicThinkingDisplay};
-pub use crate::api::azure_openai_responses::AzureOpenAIResponsesOptions;
-pub use crate::api::bedrock_converse_stream::{BedrockOptions, BedrockThinkingDisplay};
 pub use crate::api::google_generative_ai::GoogleOptions;
 pub use crate::api::google_shared::GoogleThinkingLevel;
 pub use crate::api::google_vertex::GoogleVertexOptions;
 pub use crate::api::lazy::*;
-pub use crate::api::mistral_conversations::MistralOptions;
 pub use crate::api::openai_codex_responses::{OpenAICodexResponsesOptions, OpenAICodexWebSocketDebugStats};
 pub use crate::api::openai_completions::OpenAICompletionsOptions;
 pub use crate::api::openai_responses::OpenAIResponsesOptions;

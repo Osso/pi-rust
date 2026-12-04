@@ -1,5 +1,7 @@
 # ai index / base traceability
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** Retired API, option and OAuth exports are no longer part of the native public surface. Export tables and whole-export proof below precede this change.
+
 Sources: `packages/ai/src/index.ts` and `packages/ai/src/base.ts` at
 `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`.
 Rust: crate-root re-exports in `crates/pi-ai/src/lib.rs`, `crates/pi-ai/src/base.rs`.

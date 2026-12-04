@@ -1,5 +1,7 @@
 # providers/github-copilot traceability
 
+> **Retired module.** The [direct-provider removal decision](../../specs/retired-direct-providers.md) supersedes this contract. The implementation and test records below are historical only.
+
 Source: packages/ai/src/providers/github-copilot.ts at [common pin](../source-lock.json).
 Rust: crates/pi-ai/src/providers/github_copilot.rs.
 

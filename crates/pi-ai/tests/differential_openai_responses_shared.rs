@@ -738,7 +738,7 @@ fn terminal_reasoning_signatures_are_backfilled_before_replay() {
         "openai-responses-shared-oracle.ts",
         "packages/ai/src/api/openai-responses-shared.ts",
     );
-    let model = model("azure-openai-responses", "azure-openai-responses", "gpt-5-mini", true);
+    let model = model("openai", "openai-responses", "gpt-5-mini", true);
 
     for (id, reasoning_id, done_encrypted_content, terminal_encrypted_content) in [
         (320, "rs_done", Some("from-output-item-done"), "from-response-completed"),
@@ -765,8 +765,6 @@ fn terminal_reasoning_signatures_are_backfilled_before_replay() {
              ]}}
         ]);
         let mut output = stream_boundary_output();
-        output["api"] = json!("azure-openai-responses");
-        output["provider"] = json!("azure-openai-responses");
         output["model"] = json!("gpt-5-mini");
         let assistant = compare_stream(&mut source, id, &model, &events, &output, None);
         let context = json!({"messages": [
@@ -774,7 +772,7 @@ fn terminal_reasoning_signatures_are_backfilled_before_replay() {
             assistant,
             {"role":"user","content":"follow-up","timestamp":3}
         ]});
-        compare_conversion(&mut source, id + 1, &model, &context, &["azure-openai-responses"], None);
+        compare_conversion(&mut source, id + 1, &model, &context, &["openai"], None);
     }
 }
 

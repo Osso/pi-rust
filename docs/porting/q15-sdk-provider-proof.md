@@ -1,5 +1,7 @@
 # Q15 SDK/provider checkpoint
 
+> **Historical record.** The [direct-provider removal decision](../specs/retired-direct-providers.md) supersedes the retired provider scope below. Pre-removal test results are not post-removal proof.
+
 Verified: 2026-10-23. Frozen source: [4f9e6f8a4](source-lock.json). Code checkpoint: 3dcc56ab, including parent8168abc2. Focused evidence only, not whole-lane acceptance.
 
 ## Capability/proof matrix

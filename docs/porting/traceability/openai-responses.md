@@ -1,5 +1,7 @@
 # OpenAI Responses API traceability
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The shared adapter remains; Copilot-specific auth and header paths are excluded.
+
 Frozen: `packages/ai/src/api/openai-responses.ts` at [source lock](../source-lock.json), 305 lines. Native: `crates/pi-ai/src/api/openai_responses.rs`; SDK transport: `openai_sdk.rs`; message/tool/event algorithms: [shared module](openai-responses-shared.md).
 
 ## Whole-module audit (2026-10-25)

@@ -73,7 +73,7 @@ fn fixture_models() -> Vec<Model> {
         model("xiaomi", "mimo-v2.5-pro", "Xiaomi MiMo", false),
         model("neuralwatt", "some-base-model", "Some Base Model", false),
         model("custom", "bracketed-model[1m]", "Bracketed Model", true),
-        model("azure-openai-responses", "gpt-5.6-sol", "GPT 5.6 Sol", true),
+        model("openai", "gpt-5.6-sol", "GPT 5.6 Sol", true),
         model("openai-codex", "gpt-5.6-sol", "GPT 5.6 Sol", true),
         model("CaseProvider", "case-map-a", "Case A", false),
         model("caseprovider", "case-map-b", "Case B", false),
@@ -404,14 +404,11 @@ fn compare_defaults(oracle: &mut oracle::TsOracle) {
     for (provider, default) in pi_coding_agent::core::model_resolver::DEFAULT_MODEL_PER_PROVIDER {
         actual.insert((*provider).to_owned(), Value::String((*default).to_owned()));
     }
-    for (provider, default) in expected["output"]["defaults"].as_object().unwrap() {
-        assert_eq!(
-            actual.get(provider).and_then(Value::as_str),
-            default.as_str(),
-            "{provider}"
-        );
+    let mut expected = expected["output"]["defaults"].as_object().unwrap().clone();
+    for provider in ["amazon-bedrock", "github-copilot", "mistral"] {
+        assert!(expected.remove(provider).is_some(), "{provider}");
     }
-    assert_eq!(actual.len(), expected["output"]["defaults"].as_object().unwrap().len());
+    assert_eq!(actual, expected);
     assert_eq!(default_model_for_provider("radius"), None);
 }
 
@@ -419,7 +416,7 @@ fn compare_exact(oracle: &mut oracle::TsOracle, models: &[Model]) {
     for (index, reference) in [
         "gpt-5.6-sol",
         "openai-codex/gpt-5.6-sol",
-        "azure-openai-responses/gpt-5.6-sol",
+        "openai/gpt-5.6-sol",
         "custom/bracketed-model[1m]",
         "   ",
         "SONNET",

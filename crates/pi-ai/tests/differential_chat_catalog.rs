@@ -2,7 +2,7 @@
 use pi_ai::providers::all::{get_builtin_model, get_builtin_models, get_builtin_providers};
 use pi_ai::providers::openai_codex::openai_codex_provider_with_id;
 use pi_ai::types::Model;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::shared_oracle as oracle;
 
@@ -13,8 +13,12 @@ fn source_export() -> Value {
     response["output"].clone()
 }
 
-fn source() -> Value {
-    source_export()["models"].clone()
+const RETIRED_PROVIDERS: [&str; 4] = ["amazon-bedrock", "azure-openai-responses", "github-copilot", "mistral"];
+
+fn live_catalogs(frozen: &Value) -> Map<String, Value> {
+    let mut catalogs = frozen.as_object().unwrap().clone();
+    catalogs.retain(|provider, _| !RETIRED_PROVIDERS.contains(&provider.as_str()));
+    catalogs
 }
 
 #[test]
@@ -29,9 +33,18 @@ fn artifact_provenance_matches_actual_import_graph_and_payload_bytes() {
     assert!(manifest.get("generatedAt").is_none());
     let payloads = manifest["files"].as_object().unwrap();
     let models = exported["models"].as_object().unwrap();
+    assert_eq!(models.len(), 36);
+    assert_eq!(
+        models
+            .values()
+            .map(|records| records.as_object().unwrap().len())
+            .sum::<usize>(),
+        1062
+    );
+    let live = live_catalogs(&exported["models"]);
     assert_eq!(
         payloads.keys().cloned().collect::<Vec<_>>(),
-        models.keys().map(|key| format!("{key}.json")).collect::<Vec<_>>()
+        live.keys().map(|key| format!("{key}.json")).collect::<Vec<_>>()
     );
     for (file, hash) in payloads {
         let bytes = std::fs::read(
@@ -45,9 +58,9 @@ fn artifact_provenance_matches_actual_import_graph_and_payload_bytes() {
 }
 
 #[test]
-fn every_source_record_roundtrips_native_model_without_field_loss() {
-    let catalogs = source();
-    for (provider, models) in catalogs.as_object().unwrap() {
+fn every_retained_source_record_roundtrips_native_model_without_field_loss() {
+    let catalogs = live_catalogs(&source_export()["models"]);
+    for (provider, models) in &catalogs {
         for (key, value) in models.as_object().unwrap() {
             let model: Model =
                 serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{provider}/{key}: {e}"));
@@ -62,15 +75,14 @@ fn every_source_record_roundtrips_native_model_without_field_loss() {
 
 #[test]
 fn every_literal_value_order_and_lookup_matches_source() {
-    let catalogs = source();
-    let providers = catalogs.as_object().unwrap();
-    assert_eq!(providers.len(), 36);
+    let providers = live_catalogs(&source_export()["models"]);
+    assert_eq!(providers.len(), 33);
     assert_eq!(
         providers
             .values()
             .map(|models| models.as_object().unwrap().len())
             .sum::<usize>(),
-        1062
+        898
     );
     for (provider, count) in [
         ("openai-codex", 11),
@@ -94,7 +106,7 @@ fn every_literal_value_order_and_lookup_matches_source() {
     let mut expected = providers.keys().map(|p| format!("{p}.json")).collect::<Vec<_>>();
     expected.sort();
     assert_eq!(names, expected, "no old-only or supplemental catalogs");
-    for (provider, records) in providers {
+    for (provider, records) in &providers {
         let records = records.as_object().unwrap();
         let models = get_builtin_models(provider);
         assert_eq!(
@@ -115,11 +127,13 @@ fn every_literal_value_order_and_lookup_matches_source() {
     for absent in [
         "__absent_provider__",
         "baseten",
-        "azure-openai-responses",
         "qwen-token-plan",
         "qwen-token-plan-cn",
         "qwen-token-plan-individual",
-    ] {
+    ]
+    .into_iter()
+    .chain(RETIRED_PROVIDERS)
+    {
         assert!(get_builtin_models(absent).is_empty());
         assert!(get_builtin_model(absent, "gpt-5.4").is_none());
     }
@@ -127,7 +141,7 @@ fn every_literal_value_order_and_lookup_matches_source() {
 
 #[test]
 fn codex_factory_aliases_use_default_while_literal_aliases_remain_distinct_and_fresh() {
-    let catalogs = source();
+    let catalogs = live_catalogs(&source_export()["models"]);
     for alias in ["openai-codex-gc", "openai-codex-team"] {
         let expected_literal = catalogs[alias]
             .as_object()

@@ -1,5 +1,7 @@
 # providers/all — common pin
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The current built-in chat list excludes Bedrock, GitHub Copilot and direct Mistral; Azure had no built-in factory at the pin. The full-factory inventories and proof below precede the removal.
+
 Frozen `packages/ai/src/providers/all.ts` at 4f9e6f8a4; native `providers/all.rs`. Entire module complete under the user-observable parity bar. Imported provider/API modules have their own coverage rows.
 
 | Frozen exports / branch | Proof |

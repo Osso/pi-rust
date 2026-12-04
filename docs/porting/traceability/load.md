@@ -1,5 +1,7 @@
 # OAuth loaders — common pin
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The native port retains the Anthropic and Codex loaders only. The three-loader comparison below is historical.
+
 Authority: `packages/ai/src/utils/oauth/load.ts:1–21` at4f9e6f8a4. Native `crates/pi-ai/src/auth/oauth/load.rs` statically links only the three frozen flow modules.
 
 | Frozen export | Native / actual-source proof |

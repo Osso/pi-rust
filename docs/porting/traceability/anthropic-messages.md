@@ -1,5 +1,7 @@
 # Anthropic messages traceability
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The shared adapter remains; Copilot-specific auth, beta and header paths are excluded.
+
 Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-lock.json), 1185 lines. Native: `crates/pi-ai/src/api/anthropic_messages.rs`, SDK request helper `anthropic_sdk.rs`, lazy wrapper `anthropic_messages_lazy.rs`.
 
 ## Whole-module audit (2026-10-25)

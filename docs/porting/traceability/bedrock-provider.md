@@ -1,5 +1,7 @@
 # `ai/src/bedrock-provider.ts` + `ai/src/api/bedrock-converse-stream.lazy.ts` traceability
 
+> **Retired module.** The [direct-provider removal decision](../../specs/retired-direct-providers.md) supersedes this contract. The implementation and test records below are historical only.
+
 Source: `packages/ai/src/bedrock-provider.ts`,
 `packages/ai/src/api/bedrock-converse-stream.lazy.ts`.
 Rust: `crates/pi-ai/src/bedrock_provider.rs`. Package-root JS/declaration forwarding rows and concrete public-consumer proof: [entrypoint traceability](bedrock-provider-entrypoints.md).

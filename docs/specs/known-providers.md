@@ -4,7 +4,7 @@ Frozen `packages/ai/src/types.ts:32–68` exports KnownProvider as an ordered st
 
 ## What it must do
 
-- [x] Retain exactly the36 frozen literals in source order, including openai-codex-team; no Radius/Baseten/Qwen/Azure provider literals.
+- [ ] Retain 33 of the 36 frozen literals in source order, including `openai-codex-team`. Omit the three direct built-ins named in the [removal decision](retired-direct-providers.md). Azure, Radius, Baseten, and Qwen have no frozen provider literals.
 - [x] Continue accepting arbitrary custom ProviderId strings; removal from KnownProvider is not an API-adapter ban.
 - [x] Remove source-absent Radius provider/config and coding-agent constant/export consumers; retain real orchestrator Radius coordination.
 
@@ -19,7 +19,7 @@ Frozen `packages/ai/src/types.ts:32–68` exports KnownProvider as an ordered st
 
 ## Tests asserting this spec
 
-- `crates/pi-ai/tests/known_provider_contract.rs`, `oracle/known-provider-contract-oracle.mts`: complete ordered exported contract via TypeScript compiler API.
+- `crates/pi-ai/tests/known_provider_contract.rs`, `oracle/known-provider-contract-oracle.mts`: pinned ordered literal union via TypeScript compiler API, projected to the retained providers.
 - `crates/pi-ai/tests/providers.rs`: actual builtin factories, no removed providers.
 - `crates/pi-coding-agent/tests/{core_constants,differential_core_leaves,model_resolver}.rs`: retained constants and arbitrary custom-id behavior.
 
@@ -29,5 +29,5 @@ Whole model-generator re-port is a separate approved slice; this contract does n
 
 ## Out of scope
 
-- Removing the frozen Azure API adapter or orchestrator Radius module: both exist at the pin.
+- Orchestrator Radius coordination is unrelated and remains supported.
 - Whole types.ts revalidation beyond KnownProvider: separate source row.

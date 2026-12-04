@@ -1,5 +1,7 @@
 # GitHub Copilot OAuth — common-pin audit
 
+> **Retired module.** The [direct-provider removal decision](../../specs/retired-direct-providers.md) supersedes this contract. The implementation and test records below are historical only.
+
 Whole `packages/ai/src/utils/oauth/github-copilot.ts` at `258073c32` audited against the prior `4f9e6f8a4` whole-module port. Native: `crates/pi-ai/src/auth/oauth/github_copilot.rs`; legacy modifier/callback bridge in `oauth_registry.rs`. [Contract](../../specs/oauth-common-pin.md), [final ledger](../ai-core-successor-proof.md).
 
 ## Whole-module branch audit

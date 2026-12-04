@@ -80,7 +80,6 @@ fn provider_matrix() -> Vec<Value> {
     let mut requests = Vec::new();
     let mut id = 0;
     let cases = [
-        ("github-copilot", "COPILOT_GITHUB_TOKEN"),
         ("ant-ling", "ANT_LING_API_KEY"),
         ("qwen-token-plan", "QWEN_TOKEN_PLAN_API_KEY"),
         ("qwen-token-plan-cn", "QWEN_TOKEN_PLAN_CN_API_KEY"),
@@ -98,7 +97,6 @@ fn provider_matrix() -> Vec<Value> {
         ("vercel-ai-gateway", "AI_GATEWAY_API_KEY"),
         ("zai", "ZAI_API_KEY"),
         ("zai-coding-cn", "ZAI_CODING_CN_API_KEY"),
-        ("mistral", "MISTRAL_API_KEY"),
         ("minimax", "MINIMAX_API_KEY"),
         ("minimax-cn", "MINIMAX_CN_API_KEY"),
         ("moonshotai", "MOONSHOT_API_KEY"),
@@ -148,7 +146,6 @@ fn env_api_keys_match_the_pinned_typescript_module() {
             ("OPENAI_API_KEY", "process-openai"),
             ("ANTHROPIC_AUTH_TOKEN", "process-auth"),
             ("ANTHROPIC_API_KEY", "process-anthropic"),
-            ("AWS_PROFILE", "process-profile"),
             ("HOME", "/nonexistent-pi-env-api-keys-home"),
         ],
         &requests,
@@ -176,21 +173,6 @@ fn anthropic_ordering_and_auth_token_exclusion_match_typescript() {
         &requests,
         None,
     );
-}
-
-#[test]
-fn bedrock_ambient_sources_match_typescript() {
-    let requests = vec![
-        json!({"id": 0, "operation": "key", "provider": "amazon-bedrock", "env": {"AWS_PROFILE": "default"}}),
-        json!({"id": 1, "operation": "key", "provider": "amazon-bedrock", "env": {"AWS_ACCESS_KEY_ID": "id", "AWS_SECRET_ACCESS_KEY": "secret"}}),
-        json!({"id": 2, "operation": "key", "provider": "amazon-bedrock", "env": {"AWS_ACCESS_KEY_ID": "id"}}),
-        json!({"id": 3, "operation": "key", "provider": "amazon-bedrock", "env": {"AWS_BEARER_TOKEN_BEDROCK": "token"}}),
-        json!({"id": 4, "operation": "key", "provider": "amazon-bedrock", "env": {"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI": "/v2/credentials"}}),
-        json!({"id": 5, "operation": "key", "provider": "amazon-bedrock", "env": {"AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://169.254.170.2/creds"}}),
-        json!({"id": 6, "operation": "key", "provider": "amazon-bedrock", "env": {"AWS_WEB_IDENTITY_TOKEN_FILE": "/var/run/token"}}),
-        json!({"id": 7, "operation": "find", "provider": "amazon-bedrock", "env": {"AWS_PROFILE": "default"}}),
-    ];
-    compare(&[("HOME", "/nonexistent-pi-env-api-keys-home")], &requests, None);
 }
 
 fn temporary_home(name: &str) -> PathBuf {

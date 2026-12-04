@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::api::anthropic_sdk::{self, Auth, SdkRequest};
-use crate::api::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
 use crate::api::simple_options::{
     adjust_max_tokens_for_thinking, build_base_options, clamp_max_tokens_to_context, model_thinking_level,
 };
@@ -251,10 +250,10 @@ fn assert_request_auth(
     Err(format!("No API key for provider: {provider}").into())
 }
 
-fn provider_headers<V: Clone + Into<JsString>>(headers: &IndexMap<String, V>) -> ProviderHeaders {
+fn provider_headers(headers: &IndexMap<String, JsString>) -> ProviderHeaders {
     headers
         .iter()
-        .map(|(name, value)| (name.clone(), Some(value.clone().into())))
+        .map(|(name, value)| (name.clone(), Some(value.clone())))
         .collect()
 }
 
@@ -302,24 +301,6 @@ fn create_client_headers(
 
     let empty_headers = ProviderHeaders::new();
     let options_headers = options.request.headers.as_ref().unwrap_or(&empty_headers);
-    if model.provider == "github-copilot" {
-        let dynamic = build_copilot_dynamic_headers(&context.messages, has_copilot_vision_input(&context.messages));
-        let mut base = ProviderHeaders::new();
-        base.insert("accept".to_owned(), Some("application/json".into()));
-        base.insert(
-            "anthropic-dangerous-direct-browser-access".to_owned(),
-            Some("true".into()),
-        );
-        if let Some(beta) = beta_header(&beta_features) {
-            base.insert("anthropic-beta".to_owned(), Some(beta));
-        }
-        let dynamic = provider_headers(&dynamic);
-        let model_headers = model.headers.as_ref().map(provider_headers).unwrap_or_default();
-        return ClientHeaders {
-            headers: merge_headers(&[&base, &model_headers, &dynamic, options_headers]),
-            auth: api_key.map_or(Auth::None, |api_key| Auth::Bearer(api_key.clone())),
-        };
-    }
 
     if is_oauth {
         let mut features = vec!["claude-code-20250219", "oauth-2025-04-20"];

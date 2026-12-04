@@ -99,7 +99,6 @@ async fn execute(
             default_headers: IndexMap::new(),
             timeout_ms: timeout,
             fetch: Some(fetch),
-            azure: None,
         });
         client
             .create_response_stream(

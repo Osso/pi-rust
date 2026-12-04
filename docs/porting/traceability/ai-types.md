@@ -1,5 +1,7 @@
 # AI public types — common-pin audit
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The native known-provider list and typed API/options map exclude retired integrations. Whole-union and whole-map proof below precedes this change; shared content formats remain.
+
 Source: complete `packages/ai/src/types.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`.
 Native: `crates/pi-ai/src/types.rs`, `types/{compat,model_properties,thinking_level_map}.rs`, `request.rs`.
 

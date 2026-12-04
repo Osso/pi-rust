@@ -1,5 +1,7 @@
 # Bedrock ConverseStream traceability
 
+> **Retired module.** The [direct-provider removal decision](../../specs/retired-direct-providers.md) supersedes this contract. The implementation and test records below are historical only.
+
 Frozen: `packages/ai/src/api/bedrock-converse-stream.ts` at [source lock](../source-lock.json), 1154 lines. Native: `bedrock_converse_stream.rs` plus existing credential, SigV4 and eventstream helpers in `crates/pi-ai/src/api/`.
 
 ## Whole-module audit (2026-11-23)

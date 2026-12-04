@@ -37,22 +37,11 @@ fn stream(model: Model, options: StreamOptions) -> pi_ai::utils::event_stream::A
     match model.api.as_str() {
         "openai-completions" => pi_ai::api::openai_completions::stream(model, context, options),
         "openai-responses" => pi_ai::api::openai_responses::stream(model, context, options),
-        "azure-openai-responses" => pi_ai::api::azure_openai_responses::stream(model, context, options),
-        "mistral-conversations" => pi_ai::api::mistral_conversations::stream(
-            model,
-            context,
-            pi_ai::api::mistral_conversations::MistralOptions::from_stream_options(options),
-        ),
         _ => unreachable!(),
     }
 }
 
-const APIS: &[(&str, &str)] = &[
-    ("openai-completions", "openai"),
-    ("openai-responses", "openai"),
-    ("azure-openai-responses", "azure-openai-responses"),
-    ("mistral-conversations", "mistral"),
-];
+const APIS: &[(&str, &str)] = &[("openai-completions", "openai"), ("openai-responses", "openai")];
 
 #[tokio::test]
 async fn unmatched_auth_header_is_rejected_before_fetch() {

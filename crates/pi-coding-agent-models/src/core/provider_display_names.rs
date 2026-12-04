@@ -1,9 +1,8 @@
 //! Built-in provider display names (`core/provider-display-names.ts`).
 
 /// Provider id → display name, in source declaration order.
-pub const BUILT_IN_PROVIDER_DISPLAY_NAMES: [(&str, &str); 32] = [
+pub const BUILT_IN_PROVIDER_DISPLAY_NAMES: [(&str, &str); 30] = [
     ("anthropic", "Anthropic"),
-    ("amazon-bedrock", "Amazon Bedrock"),
     ("ant-ling", "Ant Ling"),
     ("cerebras", "Cerebras"),
     ("cloudflare-ai-gateway", "Cloudflare AI Gateway"),
@@ -15,7 +14,6 @@ pub const BUILT_IN_PROVIDER_DISPLAY_NAMES: [(&str, &str); 32] = [
     ("groq", "Groq"),
     ("huggingface", "Hugging Face"),
     ("kimi-coding", "Kimi For Coding"),
-    ("mistral", "Mistral"),
     ("minimax", "MiniMax"),
     ("minimax-cn", "MiniMax (China)"),
     ("moonshotai", "Moonshot AI"),

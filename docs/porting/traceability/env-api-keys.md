@@ -1,5 +1,7 @@
 # env-api-keys — common-pin re-port
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** Retired direct credentials, including the Bedrock ambient-auth branch, are excluded. Tests of those paths below are historical.
+
 Frozen: `packages/ai/src/env-api-keys.ts`, `4f9e6f8a4` (176 lines).
 Rust: `crates/pi-ai/src/env_api_keys.rs`.
 

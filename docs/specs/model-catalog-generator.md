@@ -2,9 +2,11 @@
 
 Port frozen `packages/ai/scripts/generate-models.ts` at `258073c32` (re-pinned from `4f9e6f8a4`). Native JSON/include artifacts retain the 2026-10-20 representation approval, still pending user review against this pin. [Traceability and historical proof retirement](../porting/traceability/model-catalog-generator.md).
 
+Apply the [direct-provider removal decision](retired-direct-providers.md) before emitting catalogs. Do not restore retired shards, API mappings, or direct provider fetch paths; keep all retained-provider records, including hosted models from retired vendors.
+
 ## Required behavior
 
-- [x] Match the four fetchers, every models.dev provider branch, transforms, metadata mutations, overrides/supplements and first-source grouping. Preserve UTF16 strings/keys and source ordering.
+- [x] Match the retained fetchers, models.dev provider branches, transforms, metadata mutations, overrides/supplements and first-source grouping. Preserve UTF16 strings/keys and source ordering.
 - [x] For a reasoning OpenRouter model whose ID begins with `google/gemini-` case-insensitively, set `thinkingLevelMap.off` to `null` when its ID matches `gemini-2\.5-pro`, `gemini-3(?:\.\d+)?-pro`, `gemini-3\.[5-9]-flash`, or `gemini-4-`. Keep the other map entries. Tests: `generator_repin_metadata::frozen_metadata_branch_matrix_preserves_order_and_utf16`, `generator_repin_metadata::openrouter_gemini_mandatory_reasoning_respects_reasoning_flag`.
 - [x] Include the explicit `gpt-6.1-terra` Codex supplement with API `openai-codex-responses`, provider `openai-codex`, base URL `https://chatgpt.com/backend-api`, reasoning enabled, `thinkingLevelMap: { max: "max" }`, text/image input, costs 1/5/0.05/1.25, context 922,000 and max output 128,000. Test: `generator_repin_catalog::final_catalog_matches_frozen_overrides_supplements_and_source_priority`.
 - [x] Match external JSON field uses/defaults/coercions/throws. External HTTP/JSON is not typed-core input. The2026-10-20 custom native receiver/emission TypeError deviation is superseded by2026-10-24 ruling; no schema validation replaces frozen operations. Test consumed malformed fields, not untouched fields.
@@ -24,7 +26,7 @@ Port frozen `packages/ai/scripts/generate-models.ts` at `258073c32` (re-pinned f
 
 ## Proof scope
 
-`generator_repin_{metadata,fetch,catalog,ingress,emission,filesystem,artifacts}` and migrated surviving fixture corpora cover the whole current-pin module. Proof includes 7,056 ordered metadata cases across 24 providers and seven APIs, two explicit false/absent-reasoning cases, consumed malformed JSON/ID failure ordering, actual written/evaluated TS artifacts, compiled generated include→lossless reader→Model→cost consumer, and real filesystem failure boundaries. The current-pin catalog differential covers the GPT-6.1 Terra supplement. Named retirement and exact proof levels live in traceability. Historical old-pin tests are not current-pin evidence; the executable live refresh is intentionally not run.
+Before the direct-provider removal, `generator_repin_{metadata,fetch,catalog,ingress,emission,filesystem,artifacts}` covered the unfiltered generator. That proof included 7,056 ordered metadata cases across 24 providers and seven APIs, evaluated TypeScript artifacts, native materialization, filesystem failures, and the GPT-6.1 Terra supplement. It does not prove the retained-provider projection. See [traceability](../porting/traceability/model-catalog-generator.md). Live refresh is outside the proof scope.
 
 ## Out of scope
 

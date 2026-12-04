@@ -1097,13 +1097,12 @@ fn insert_chat_routing_params(params: &mut JsObject, model: &Model) {
 
 fn create_client(
     model: &Model,
-    context: &Context,
     api_key: &JsString,
     stream_options: &StreamOptions,
     session_id: Option<&JsString>,
     compat: &ResolvedOpenAICompletionsCompat,
 ) -> SdkClient {
-    let mut headers = seed_default_headers(model, Some(context));
+    let mut headers = seed_default_headers(model);
     if let Some(session_id) = session_id
         && compat.send_session_affinity_headers
     {
@@ -1118,7 +1117,6 @@ fn create_client(
         default_headers: headers,
         timeout_ms: stream_options.request.timeout_ms,
         fetch: stream_options.request.fetch.clone(),
-        azure: None,
     })
 }
 
@@ -1641,7 +1639,7 @@ async fn run_stream(
     let cache_session_id = (cache_retention != CacheRetention::None)
         .then_some(stream_options.session_id.as_ref())
         .flatten();
-    let client = create_client(model, context, &api_key, stream_options, cache_session_id, &compat);
+    let client = create_client(model, &api_key, stream_options, cache_session_id, &compat);
     let params = build_params(model, context, stream_options, options, &compat, cache_retention);
 
     let mut params = params;

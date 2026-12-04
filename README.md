@@ -2,6 +2,8 @@
 
 Systematic Rust port of the Pi Agent Harness.
 
+The Rust build does not include direct Mistral, Amazon Bedrock, Azure OpenAI, or GitHub Copilot support. Models hosted by other providers, such as Mistral models on OpenRouter, remain available through those providers. See [provider scope](docs/specs/retired-direct-providers.md).
+
 The TypeScript source oracle is pinned in [`docs/porting/source-lock.json`](docs/porting/source-lock.json). Each slice preserves representable observable behavior through source traceability, characterization tests, and differential execution against the real TypeScript implementation.
 
 **Re-pin in progress:** the coverage paragraph and pre-repin traceability/spec proof records below are historical, not accepted parity against 4f9e6f8a4. Current per-module status and pending revalidation: [coverage matrix](docs/porting/coverage.md); [proof boundary and blockers](docs/porting/repin-infra.md).

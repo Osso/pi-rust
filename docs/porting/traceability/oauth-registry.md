@@ -1,5 +1,7 @@
 # OAuth public entry, registry and callback types
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The retained Anthropic and Codex flow contracts remain. Copilot helpers and the built-in registry entry are excluded; full registry inventories and Copilot proof below are historical.
+
 Whole-module audit: frozen `packages/ai/src/oauth.ts` (one wildcard export), `utils/oauth/index.ts` and `utils/oauth/types.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`, completed 2026-10-25. Native: `crates/pi-ai/src/{oauth,oauth_registry}.rs`, `compat/extension_oauth_types.rs`. [Contract](../../specs/oauth-common-pin.md), [final proof ledger](../ai-core-successor-proof.md).
 
 ## Public exports and types

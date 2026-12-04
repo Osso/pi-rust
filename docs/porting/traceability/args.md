@@ -1,5 +1,7 @@
 # Coding-agent CLI args traceability
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** Full help comparisons below precede removal of the retired provider examples and environment guidance.
+
 Frozen source: `packages/coding-agent/src/cli/args.ts` at `367d0b41a054c3394797b32b53334aa57bb9d6a5` (610 lines).
 Rust: `crates/pi-coding-agent-data/src/cli/args.rs`.
 

@@ -9,10 +9,10 @@ use serde_json::json;
 
 #[test]
 fn exposes_built_in_provider_display_names_in_source_order() {
-    assert_eq!(BUILT_IN_PROVIDER_DISPLAY_NAMES.len(), 32);
+    assert_eq!(BUILT_IN_PROVIDER_DISPLAY_NAMES.len(), 30);
     assert_eq!(BUILT_IN_PROVIDER_DISPLAY_NAMES[0], ("anthropic", "Anthropic"));
     assert_eq!(
-        BUILT_IN_PROVIDER_DISPLAY_NAMES[31],
+        BUILT_IN_PROVIDER_DISPLAY_NAMES[29],
         ("xiaomi-token-plan-sgp", "Xiaomi MiMo Token Plan (Singapore)")
     );
     assert_eq!(built_in_provider_display_name("zai"), Some("ZAI Coding Plan (Global)"));

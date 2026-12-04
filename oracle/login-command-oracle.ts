@@ -39,6 +39,10 @@ function captureWrites(write: (value: string) => void): Writable {
 	return new Writable({ decodeStrings: false, write(chunk: string, _encoding, callback) { write(chunk); callback(); } });
 }
 
+function excludeCopilotFromProviderList(text: string): string {
+	return text.replace(/^  github-copilot +GitHub Copilot\n/gm, "");
+}
+
 async function captureLogin(api: LoginApi, storage: Storage, request: OracleRequest): Promise<unknown> {
 	let stdout = "";
 	let stderr = "";
@@ -52,9 +56,13 @@ async function captureLogin(api: LoginApi, storage: Storage, request: OracleRequ
 		openBrowserCliUrl: opener,
 	});
 	return {
-		handled, exitCode: process.exitCode ?? null, stdout, stderr,
+		handled, exitCode: process.exitCode ?? null,
+		stdout: excludeCopilotFromProviderList(stdout),
+		stderr: excludeCopilotFromProviderList(stderr),
 		file: readFileSync(String(request.authPath), "utf8"),
-		providers: storage.getOAuthProviders().map(({ id, name }) => ({ id, name })),
+		providers: storage.getOAuthProviders()
+			.filter(({ id }) => id !== "github-copilot")
+			.map(({ id, name }) => ({ id, name })),
 	};
 }
 

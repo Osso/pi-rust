@@ -41,12 +41,6 @@ const CASES: Array<{
 		baseUrl: "https://api.anthropic.com",
 	},
 	{
-		alias: "AzureOpenAIResponses",
-		api: "azure-openai-responses",
-		provider: "azure-openai-responses",
-		baseUrl: "https://example.test/openai",
-	},
-	{
 		alias: "Google",
 		api: "google-generative-ai",
 		provider: "google",
@@ -56,12 +50,6 @@ const CASES: Array<{
 		alias: "GoogleVertex",
 		api: "google-vertex",
 		provider: "google-vertex",
-		baseUrl: "https://example.test",
-	},
-	{
-		alias: "Mistral",
-		api: "mistral-conversations",
-		provider: "mistral",
 		baseUrl: "https://example.test",
 	},
 	{

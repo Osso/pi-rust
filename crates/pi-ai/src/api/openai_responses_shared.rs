@@ -1780,7 +1780,6 @@ pub(super) fn append_reasoning_params(
     model: &Model,
     effort: Option<&str>,
     summary: Option<&str>,
-    send_off_effort: bool,
 ) {
     if !model.reasoning {
         return;
@@ -1801,7 +1800,7 @@ pub(super) fn append_reasoning_params(
             "include".into(),
             JsValue::Array(vec![JsValue::String("reasoning.encrypted_content".into())]),
         );
-    } else if send_off_effort && let Some(effort) = off_effort(model) {
+    } else if let Some(effort) = off_effort(model) {
         params.insert(
             "reasoning".into(),
             JsValue::object(vec![("effort", JsValue::String(effort))]),

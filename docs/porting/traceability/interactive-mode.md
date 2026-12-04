@@ -1,5 +1,7 @@
 # interactive-mode (`coding-agent/src/modes/interactive/interactive-mode.ts`)
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The common login flow remains; the Bedrock setup dialog and its test below are historical.
+
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
 ## Fatal import exit: PTY input lifetime

@@ -1,5 +1,7 @@
 # legacy-api-aliases traceability
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The native Azure and Mistral aliases are excluded. The alias table and unfiltered proof below precede this change.
+
 Source: `packages/ai/src/legacy-api-aliases.ts` at
 `532f7d12cd19235081bd4d6e425bde185652d86f`.
 Rust: `crates/pi-ai/src/legacy_api_aliases.rs`.

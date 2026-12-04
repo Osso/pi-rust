@@ -14,7 +14,7 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 VERIFIED (Git): `57306b4d8442e673e1ec8020da9bf534002983ef`, tree `f4367fab76bb3cc9b9f799e126fd2ad0a1606ad2`, includes seven commits after `057ff305b`. The base matrix is Rust commit `23dbcc7a5` (906 rows, 210,732 lines; 877 done, 29 gaps).
 
-VERIFIED (inventory): **906 unique files / 210,758 lines**: `done` 877, `gap` 29, `partial` 0, `todo` 0. The [re-pin proof](repin-57306b4d8-proof.md) records the five changed rows and their focused checks.
+VERIFIED (inventory): **906 unique files / 210,758 lines**. See the [coverage matrix](coverage.md) for current status counts. The [re-pin proof](repin-57306b4d8-proof.md) records the five changed rows and their focused checks before the direct-provider removal.
 
 VERIFIED (classification): the [16 package paths](repin-classification.json) match `git diff --name-status -M50% 057ff305b 57306b4d8 -- packages`: five product files, five tests and six documents. All are modified. One additional document outside `packages/` is excluded. The previous classification is at `23dbcc7a5:docs/porting/repin-classification.json`.
 
@@ -29,3 +29,5 @@ python3 -m unittest discover -s scripts -p test_source_inventory.py
 ```
 
 [Validator/generator](../../scripts/source-inventory.py) reads the lock, verifies the exact HEAD, tree and clean checkout, compares the classification to the Git diff from the previous lock, and validates selection completeness, duplicate rows, line counts, package subtotals, header totals, row statuses and displayed status totals. Legacy rows with Rust mappings stored in the Level column are normalized before regeneration; proof text moves to Notes without loss. `--write` regenerates using the previous matrix (`REPIN_BASE` in the script), recorded classification and removed Rust source prefixes; it does not establish behavior parity. The removed appendix can be regenerated through the same `render` function without resetting later active-row proof updates. Behavioral fixtures cover source selection, line counts, unchanged/modified/renamed/added/removed policies and rejected matrix mutations. Unknown extensions fail explicitly.
+
+The [direct-provider removal](../specs/retired-direct-providers.md) leaves all pinned source files in the matrix, with `gap` for dedicated retired rows. `removed-rust-sources.json` applies only to the old-pin appendix; it does not track native removals whose TypeScript sources remain pinned. The Azure factory and catalog are already old-pin entries. Run validation without `--write` to check the current matrix without regenerating its hand-maintained statuses and notes.

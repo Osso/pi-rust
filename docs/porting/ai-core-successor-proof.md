@@ -1,5 +1,7 @@
 # AI core successor checkpoint — 2026-10-25
 
+> **Historical record.** The [direct-provider removal decision](../specs/retired-direct-providers.md) supersedes the retired provider scope below. Pre-removal test results are not post-removal proof.
+
 ## Scope and result
 
 All seven remaining handoff rows are closed against frozen `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`: `ai/src/types.ts`, `ai/src/oauth.ts`, and `utils/oauth/{index,types,anthropic,github-copilot,openai-codex}.ts`. This uses the approved lighter proof: whole-module source/native audit plus existing tests; each observed discrepancy has a native regression, not a new frozen differential/matrix. The six predecessor-closed rows (compat, images-models, Faux, retry, validation, device-code) remain done.

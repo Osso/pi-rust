@@ -1,5 +1,7 @@
 # Model catalog generator
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The native generator excludes retired direct providers and their artifacts, not models served by other providers. Unfiltered comparisons and retired-provider generation branches below describe the pre-removal port.
+
 Baseline: `packages/ai/scripts/generate-models.ts` at `4f9e6f8a4` (2232 physical lines, locked inventory2231). Re-pin source: `258073c32` ([source lock](../source-lock.json)). Native: `pi-ai::model_catalog_generator` (`models_dev`, `metadata`, `catalog`, `values`, `emission`, `artifacts`), maintenance `generate-models` bin, lossless `providers::models_data` reader. [Contract](../../specs/model-catalog-generator.md).
 
 No source exports exist; the script runs itself. Oracle `generator-repin-oracle.mts` reads the module from the source-lock worktree, exposes functions through TypeScript AST, and captures the pre-emission catalog. The shared oracle checks the pinned source commit. Emission proofs execute frozen-written provider modules from temporary files. Current pin 258073c32 contains the GPT-6.1 Terra supplement, and native catalog generation emits the matching record. See [Codex provider trace](providers-openai-codex.md#terra-delta-2026-10-26) for historical provenance.

@@ -43,12 +43,6 @@ impl HttpBody for ScriptBody {
         Box::pin(async move { error.map(Err) })
     }
 }
-struct PendingSignalBody(AbortSignal);
-impl HttpBody for PendingSignalBody {
-    fn next_chunk(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
-        Box::pin(async move { Some(Err(CallbackError::from_rejection(self.0.wait().await))) })
-    }
-}
 struct ReasonFetch {
     input: JsValue,
     caller: AbortController,
@@ -67,14 +61,6 @@ impl Fetch for ReasonFetch {
                 return Err(CallbackError::from_rejection(
                     decode(&self.input["failure"]).expect("failure value"),
                 ));
-            }
-            if mode == "body-timeout" {
-                return Ok(HttpResponse {
-                    status: 200,
-                    status_text: "OK".into(),
-                    headers: vec![("content-type".into(), "text/event-stream".into())],
-                    body: Box::new(PendingSignalBody(signal.expect("deadline signal"))),
-                });
             }
             if mode == "body" || mode == "success" {
                 let error = (mode == "body")
@@ -95,12 +81,7 @@ impl Fetch for ReasonFetch {
         })
     }
 }
-async fn observe(
-    provider: &str,
-    input: &JsValue,
-    model: pi_ai::types::Model,
-    context: pi_ai::types::Context,
-) -> JsValue {
+async fn observe(input: &JsValue, model: pi_ai::types::Model, context: pi_ai::types::Context) -> JsValue {
     let caller = AbortController::new();
     if input["mode"] == JsValue::String("pre".into()) {
         caller.abort(decode(&input["failure"]));
@@ -115,20 +96,8 @@ async fn observe(
     options.request.api_key = Some("token".into());
     options.request.signal = signal;
     options.request.fetch = Some(fetch.clone());
-    options.request.timeout_ms = input["timeoutMs"].as_f64();
     options.request.max_retries = Some(0.0);
-    let mut stream = if provider == "google" {
-        pi_ai::api::google_generative_ai::stream(model, context, options)
-    } else {
-        pi_ai::api::mistral_conversations::stream(
-            model,
-            context,
-            pi_ai::api::mistral_conversations::MistralOptions {
-                stream: options,
-                ..Default::default()
-            },
-        )
-    };
+    let mut stream = pi_ai::api::google_generative_ai::stream(model, context, options);
     let result = tokio::time::timeout(std::time::Duration::from_secs(61), async {
         while stream.next().await.is_some() {}
         stream.result().await.expect("provider message")
@@ -153,7 +122,7 @@ async fn observe(
 }
 
 #[tokio::test(start_paused = true)]
-async fn google_and_mistral_reason_boundaries_match_frozen_whole_providers() {
+async fn google_reason_boundaries_match_frozen_provider() {
     let cases = pi_js_compat::js_json::parse_lossless(
         r#"[
         {"mode":"success"},
@@ -187,81 +156,41 @@ async fn google_and_mistral_reason_boundaries_match_frozen_whole_providers() {
     )
     .unwrap();
     let mut failures = Vec::new();
-    for provider in ["google", "mistral"] {
-        let source = if provider == "google" {
-            "packages/ai/src/api/google-generative-ai.ts"
-        } else {
-            "packages/ai/src/api/mistral-conversations.ts"
-        };
-        let mut oracle = oracle::TsOracle::spawn("provider-reasons-oracle.ts", source);
-        let api = if provider == "google" {
-            "google-generative-ai"
-        } else {
-            "mistral-conversations"
-        };
-        let model = pi_js_compat::js_json!({"id":"test","name":"test","api":api,"provider":provider,"baseUrl":"https://example.test","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":100,"maxTokens":10});
-        let context = pi_js_compat::js_json!({"messages":[{"role":"user","content":"Hi","timestamp":1}]});
-        let mut provider_cases = cases.as_array().unwrap().clone();
-        if provider == "mistral" {
-            provider_cases.push(pi_js_compat::js_json!({"mode":"timeout","caller":false,"timeoutMs":5}));
-        }
-        for case in &provider_cases {
-            let mut input = case.clone();
-            input
-                .as_object_mut()
-                .unwrap()
-                .insert("id".into(), JsValue::String("provider-reasons".into()));
-            input.as_object_mut().unwrap().insert("model".into(), model.clone());
-            input.as_object_mut().unwrap().insert("context".into(), context.clone());
-            let source = oracle.request(&input);
-            assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
-            let before = tokio::time::Instant::now();
-            let actual = observe(
-                provider,
-                &input,
-                pi_js_compat::js_json::from_value(&model).unwrap(),
-                pi_js_compat::js_json::from_value(&context).unwrap(),
-            )
-            .await;
-            if input["mode"] == JsValue::String("timeout".into()) {
-                // timeoutMs bounds only the header wait and replaces the SDK default deadline.
-                assert_eq!(source["output"]["delays"], pi_js_compat::js_json!([]));
-                assert_eq!(before.elapsed(), std::time::Duration::from_millis(5));
-            }
-            let mut expected = source["output"].clone();
-            expected
-                .as_object_mut()
-                .unwrap()
-                .shift_remove(&JsString::from("delays"));
-            if actual != expected {
-                failures.push(format!(
-                    "{provider} case={} actual={} source={}",
-                    pi_js_compat::js_json::stringify_lossless(case),
-                    pi_js_compat::js_json::stringify_lossless(&actual),
-                    pi_js_compat::js_json::stringify_lossless(&expected)
-                ));
-            }
+    let mut oracle = oracle::TsOracle::spawn(
+        "provider-reasons-oracle.ts",
+        "packages/ai/src/api/google-generative-ai.ts",
+    );
+    let model = pi_js_compat::js_json!({"id":"test","name":"test","api":"google-generative-ai","provider":"google","baseUrl":"https://example.test","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":100,"maxTokens":10});
+    let context = pi_js_compat::js_json!({"messages":[{"role":"user","content":"Hi","timestamp":1}]});
+    for case in cases.as_array().unwrap() {
+        let mut input = case.clone();
+        input
+            .as_object_mut()
+            .unwrap()
+            .insert("id".into(), JsValue::String("provider-reasons".into()));
+        input.as_object_mut().unwrap().insert("model".into(), model.clone());
+        input.as_object_mut().unwrap().insert("context".into(), context.clone());
+        let source = oracle.request(&input);
+        assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
+        let actual = observe(
+            &input,
+            pi_js_compat::js_json::from_value(&model).unwrap(),
+            pi_js_compat::js_json::from_value(&context).unwrap(),
+        )
+        .await;
+        let mut expected = source["output"].clone();
+        expected
+            .as_object_mut()
+            .unwrap()
+            .shift_remove(&JsString::from("delays"));
+        if actual != expected {
+            failures.push(format!(
+                "Google case={} actual={} source={}",
+                pi_js_compat::js_json::stringify_lossless(case),
+                pi_js_compat::js_json::stringify_lossless(&actual),
+                pi_js_compat::js_json::stringify_lossless(&expected)
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// Frozen `openMistralStream` clears its header timer once headers arrive and its supplied signal
-/// disables the SDK default deadline, so a stalled body is never cut off (the frozen oracle would hang).
-#[tokio::test(start_paused = true)]
-async fn mistral_header_timeout_does_not_bound_a_stalled_body() {
-    let input = pi_js_compat::js_json!({"mode":"body-timeout","caller":false,"timeoutMs":5});
-    let model = pi_js_compat::js_json!({"id":"test","name":"test","api":"mistral-conversations","provider":"mistral","baseUrl":"https://example.test","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":100,"maxTokens":10});
-    let context = pi_js_compat::js_json!({"messages":[{"role":"user","content":"Hi","timestamp":1}]});
-    let actual = observe(
-        "mistral",
-        &input,
-        pi_js_compat::js_json::from_value(&model).unwrap(),
-        pi_js_compat::js_json::from_value(&context).unwrap(),
-    )
-    .await;
-    assert_eq!(
-        actual,
-        pi_js_compat::js_json!({"stopReason":"error","errorMessage":"test harness deadline","invoked":true,"signal":{"aborted":false,"reason":{"kind":"undefined"}}})
-    );
 }

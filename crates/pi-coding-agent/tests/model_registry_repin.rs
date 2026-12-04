@@ -109,7 +109,7 @@ fn thinking_compat_and_invalid_configuration_cases() -> Vec<(&'static str, &'sta
         ),
         (
             "compat-legacy-opaque",
-            r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","models":[{"id":"completions","compat":{"supportsFinishReason":false,"chatTemplateArgs":{"human":"\ud800"},"supportsThinkingTokenBudget":true,"supportsOpenAIGrammarTools":true,"deferredToolsMode":"kimi","sessionAffinityFormat":"openrouter"}},{"id":"responses","api":"openai-responses","compat":{"supportsReasoningEffort":false,"sessionAffinityFormat":"openrouter","supportsStrictMode":true,"supportsOpenAIGrammarTools":true,"supportsAdditionalTools":true,"supportsToolSearch":true,"supportsExplicitPromptCacheMode":true}},{"id":"anthropic","api":"anthropic-messages","compat":{"supportsStrictTools":true,"supportsToolReferences":true}},{"id":"bedrock","api":"bedrock-converse-stream","compat":{"supportsStrictMode":true}}]}}}"#,
+            r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","models":[{"id":"completions","compat":{"supportsFinishReason":false,"chatTemplateArgs":{"human":"\ud800"},"supportsThinkingTokenBudget":true,"supportsOpenAIGrammarTools":true,"deferredToolsMode":"kimi","sessionAffinityFormat":"openrouter"}},{"id":"responses","api":"openai-responses","compat":{"supportsReasoningEffort":false,"sessionAffinityFormat":"openrouter","supportsStrictMode":true,"supportsOpenAIGrammarTools":true,"supportsAdditionalTools":true,"supportsToolSearch":true,"supportsExplicitPromptCacheMode":true}},{"id":"anthropic","api":"anthropic-messages","compat":{"supportsStrictTools":true,"supportsToolReferences":true}}]}}}"#,
         ),
         (
             "custom-api-compat",

@@ -7,7 +7,7 @@
   "lockedOn": "2026-12-02",
   "modelCatalog": {
     "path": "packages/ai/src/models.generated.ts",
-    "origin": "Tracked in the pinned TypeScript Git tree; no network generation or supplements. Rust provider JSON is regenerated from the pinned literal export through the native catalog materializer and proved by exact entry/order/provenance tests."
+    "origin": "Tracked in the pinned TypeScript Git tree; no network generation or supplements. Rust bundled provider JSON uses the retained-provider projection of the pinned literal export defined by docs/specs/chat-catalogs.md."
   },
   "typecheckReference": {
     "status": "unmodified",

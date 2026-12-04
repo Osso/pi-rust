@@ -1,5 +1,7 @@
 # Bedrock package forwarding entrypoints
 
+> **Retired module.** The [direct-provider removal decision](../../specs/retired-direct-providers.md) supersedes this contract. The implementation and test records below are historical only.
+
 Original [pinned](../source-lock.json) modules:
 
 | Source | Complete exported contract | Rust public surface | Status |

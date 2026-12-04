@@ -129,7 +129,6 @@ fn build_client(model: &ImagesModel, api_key: &JsString, options: &ImagesOptions
         default_headers: merged_headers(model, options),
         timeout_ms: options.request.timeout_ms,
         fetch: options.request.fetch.clone(),
-        azure: None,
     })
 }
 

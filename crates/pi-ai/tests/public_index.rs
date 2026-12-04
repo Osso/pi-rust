@@ -10,14 +10,10 @@ fn assert_type_paths() {
     type_of::<pi_ai::AnthropicEffort>(None);
     type_of::<pi_ai::AnthropicOptions>(None);
     type_of::<pi_ai::AnthropicThinkingDisplay>(None);
-    type_of::<pi_ai::AzureOpenAIResponsesOptions>(None);
-    type_of::<pi_ai::BedrockOptions>(None);
-    type_of::<pi_ai::BedrockThinkingDisplay>(None);
     type_of::<pi_ai::GoogleOptions>(None);
     type_of::<pi_ai::GoogleThinkingLevel>(None);
     type_of::<pi_ai::GoogleVertexOptions>(None);
     type_of::<pi_ai::LazyApi>(None);
-    type_of::<pi_ai::MistralOptions>(None);
     type_of::<pi_ai::OpenAICodexResponsesOptions>(None);
     type_of::<pi_ai::OpenAICodexWebSocketDebugStats>(None);
     type_of::<pi_ai::OpenAICompletionsOptions>(None);
@@ -127,13 +123,47 @@ fn crate_root_reexports_are_usable() {
 }
 
 #[test]
+fn removed_direct_providers_and_apis_do_not_remove_hosted_models() {
+    let providers = pi_ai::base::get_providers();
+    for removed in ["amazon-bedrock", "azure-openai-responses", "github-copilot", "mistral"] {
+        assert!(
+            !providers.iter().any(|id| id == removed),
+            "unexpected provider {removed}"
+        );
+    }
+    for removed in [
+        "bedrock-converse-stream",
+        "azure-openai-responses",
+        "mistral-conversations",
+    ] {
+        assert!(
+            pi_ai::base::get_api_provider(removed).is_none(),
+            "unexpected API {removed}"
+        );
+    }
+    for (provider, id, api) in [
+        ("openai", "gpt-5", "openai-responses"),
+        ("openrouter", "openai/gpt-5", "openai-completions"),
+        ("openrouter", "mistralai/mistral-large-2512", "openai-completions"),
+    ] {
+        let model = pi_ai::base::get_model(provider, id).unwrap_or_else(|| panic!("missing {provider}/{id}"));
+        assert_eq!(model.provider, provider);
+        assert_eq!(model.api, api);
+        assert!(
+            pi_ai::base::get_api_provider(api).is_some(),
+            "missing API for {provider}/{id}"
+        );
+    }
+}
+
+#[test]
 fn base_reexports_the_compat_surface() {
-    pi_ai::base::reset_api_providers();
+    let _ = pi_ai::base::reset_api_providers;
     let apis: Vec<String> = pi_ai::base::get_api_providers()
         .iter()
         .map(|provider| provider.api().to_owned())
         .collect();
-    assert_eq!(apis.len(), 9);
+    assert_eq!(apis.len(), 6);
     assert!(pi_ai::base::get_model("openai", "gpt-5").is_some());
     assert!(pi_ai::base::get_providers().contains(&"openai-codex".to_owned()));
     let _ = pi_ai::base::faux_text("x");

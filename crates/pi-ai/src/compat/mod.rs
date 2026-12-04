@@ -16,14 +16,11 @@ use crate::providers::all::{builtin_models, get_builtin_model, get_builtin_model
 pub use crate::*;
 
 pub use crate::api::anthropic_messages_lazy::anthropic_messages_api;
-pub use crate::api::azure_openai_responses::azure_open_ai_responses_api;
 pub use crate::api::google_generative_ai::google_generative_ai_api;
 pub use crate::api::google_vertex::google_vertex_api;
-pub use crate::api::mistral_conversations::mistral_conversations_api;
 pub use crate::api::openai_codex_responses::openai_codex_responses_api;
 pub use crate::api::openai_completions::open_ai_completions_api;
 pub use crate::api::openai_responses::open_ai_responses_api;
-pub use crate::bedrock_provider::bedrock_converse_stream_api;
 pub use crate::env_api_keys::*;
 pub use crate::image_models::*;
 pub use crate::images::*;
@@ -169,11 +166,8 @@ fn builtin_apis() -> Vec<(&'static str, Arc<dyn ProviderStreams>)> {
         ("openai-completions", Arc::new(open_ai_completions_api())),
         ("openai-responses", Arc::new(open_ai_responses_api())),
         ("openai-codex-responses", Arc::new(openai_codex_responses_api())),
-        ("azure-openai-responses", Arc::new(azure_open_ai_responses_api())),
         ("google-generative-ai", Arc::new(google_generative_ai_api())),
         ("google-vertex", Arc::new(google_vertex_api())),
-        ("mistral-conversations", Arc::new(mistral_conversations_api())),
-        ("bedrock-converse-stream", Arc::new(bedrock_converse_stream_api())),
     ]
 }
 

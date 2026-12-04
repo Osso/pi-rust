@@ -1,5 +1,7 @@
 # github-copilot-headers traceability
 
+> **Retired module.** The [direct-provider removal decision](../../specs/retired-direct-providers.md) supersedes this contract. The implementation and test records below are historical only.
+
 Source: `packages/ai/src/api/github-copilot-headers.ts`.
 Rust: `crates/pi-ai/src/api/github_copilot_headers.rs`.
 Tests: `crates/pi-ai/tests/github_copilot_headers.rs` (3 behavioral), `crates/pi-ai/tests/differential_github_copilot_headers.rs` (16 requests vs pinned TS).

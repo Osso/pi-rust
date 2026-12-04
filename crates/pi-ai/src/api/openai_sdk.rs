@@ -11,22 +11,15 @@ use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::text_decoder::decode_utf8_body;
 
 use super::find_sse_separator;
-use super::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
 use super::sse_fields::{SseEvent, SseState};
 use super::stainless_fetch;
 use crate::request::{BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse};
-use crate::types::{Context, Model, ProviderHeaders};
+use crate::types::{Model, ProviderHeaders};
 use crate::utils::provider_retry::{ProviderError, ProviderErrorHeaders, ProviderRequestError};
 use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
 
 /// Pinned SDK version whose headers and SSE behavior are reproduced.
 pub const OPENAI_JS_VERSION: &str = "6.26.0";
-
-/// Azure overrides: `api-key` auth, `api-version` query, deployment path.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AzureClientConfig {
-    pub api_version: JsString,
-}
 
 /// Client options passed to the SDK stand-in.
 #[derive(Clone)]
@@ -37,7 +30,6 @@ pub struct SdkClientConfig {
     pub default_headers: IndexMap<String, Option<JsString>>,
     pub timeout_ms: Option<f64>,
     pub fetch: Option<Arc<dyn Fetch>>,
-    pub azure: Option<AzureClientConfig>,
 }
 
 #[derive(Clone)]
@@ -77,20 +69,13 @@ impl SdkError {
 }
 
 /// Seed the SDK map before route-specific affinity headers and request overrides.
-pub(super) fn seed_default_headers(model: &Model, copilot_context: Option<&Context>) -> ProviderHeaders {
-    let mut headers = ProviderHeaders::new();
-    for (name, value) in model.headers.iter().flatten() {
-        headers.insert(name.clone(), Some(value.clone()));
-    }
-    if let Some(context) = copilot_context
-        && model.provider == "github-copilot"
-    {
-        let messages = &context.messages;
-        for (name, value) in build_copilot_dynamic_headers(messages, has_copilot_vision_input(messages)) {
-            headers.insert(name, Some(value.into()));
-        }
-    }
-    headers
+pub(super) fn seed_default_headers(model: &Model) -> ProviderHeaders {
+    model
+        .headers
+        .iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), Some(value.clone())))
+        .collect()
 }
 
 pub(super) fn overlay_request_headers(headers: &mut ProviderHeaders, options: Option<&ProviderHeaders>) {
@@ -144,9 +129,6 @@ impl SdkClient {
         params: JsValue,
         signal: Option<AbortSignal>,
     ) -> BoxFuture<'_, Result<SdkResponse, ProviderRequestError<CallbackError>>> {
-        // The pinned Azure SDK does not list `/responses` as a deployment
-        // endpoint, so both clients call `/responses` directly and send the
-        // deployment name as `body.model`.
         self.create_stream("/responses", params, signal)
     }
 
@@ -239,16 +221,10 @@ impl SdkClient {
         };
         let serialized = crate::request::request_url(&joined)?;
         let mut url = reqwest::Url::parse(&serialized).expect("request_url already parsed URL");
-        let mut query = url
+        let query = url
             .query_pairs()
             .map(|(name, value)| (name.into_owned(), value.into_owned()))
             .collect::<Vec<_>>();
-        if let Some(azure) = &self.config.azure {
-            query.push((
-                "api-version".to_owned(),
-                pi_js_compat::js_json::encode_node_utf8(&azure.api_version),
-            ));
-        }
         if !query.is_empty() {
             url.query_pairs_mut().clear().extend_pairs(query);
         }
@@ -258,16 +234,7 @@ impl SdkClient {
     fn build_headers(&self) -> Result<Vec<(String, String)>, CallbackError> {
         let mut headers: Vec<(String, JsString)> = Vec::new();
         set_header(&mut headers, "accept", "application/json");
-        let client_name = if self.config.azure.is_some() {
-            "AzureOpenAI"
-        } else {
-            "OpenAI"
-        };
-        set_header(
-            &mut headers,
-            "user-agent",
-            format!("{client_name}/JS {OPENAI_JS_VERSION}"),
-        );
+        set_header(&mut headers, "user-agent", format!("OpenAI/JS {OPENAI_JS_VERSION}"));
         set_header(&mut headers, "x-stainless-retry-count", "0");
         if let Some(timeout_ms) = self.config.timeout_ms {
             set_header(
@@ -291,15 +258,11 @@ impl SdkClient {
                 set_header(&mut headers, header, value.trim());
             }
         }
-        if self.config.azure.is_some() {
-            set_header(&mut headers, "api-key", &self.config.api_key);
-        } else {
-            set_header(
-                &mut headers,
-                "authorization",
-                pi_js_compat::js_format!("Bearer {}", self.config.api_key),
-            );
-        }
+        set_header(
+            &mut headers,
+            "authorization",
+            pi_js_compat::js_format!("Bearer {}", self.config.api_key),
+        );
         for (name, value) in &self.config.default_headers {
             match value {
                 Some(value) => set_header(&mut headers, name, value),
@@ -1081,7 +1044,6 @@ mod tests {
             default_headers: IndexMap::new(),
             timeout_ms: Some(1_000.0),
             fetch: Some(Arc::new(BadRequestFetch(rejection))),
-            azure: None,
         });
         let request = client.create_response_stream(JsValue::Object(JsObject::new()), None);
         let result = tokio::time::timeout(Duration::from_secs(1), request)
@@ -1203,7 +1165,6 @@ mod tests {
             default_headers: IndexMap::new(),
             timeout_ms: Some(1_000.0),
             fetch: Some(fetch),
-            azure: None,
         });
 
         let result = client

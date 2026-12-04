@@ -429,12 +429,6 @@ async fn compare_responses_message_and_tool_options(oracle: &mut TsOracle, text:
 
     run_scenario(
         oracle,
-        Scenario::new(1, base_model("github-copilot", "gpt-5-mini", true), text),
-    )
-    .await;
-
-    run_scenario(
-        oracle,
         Scenario::new(2, base_model("openai", "gpt-5.5", true), text)
             .extra(json!({"reasoningEffort": "high", "reasoningSummary": "concise"})),
     )

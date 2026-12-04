@@ -11164,12 +11164,8 @@ impl InteractiveMode {
                 self.show_login_dialog(&provider_option.id, &provider_option.name).await;
             }
             LoginAuthType::ApiKey => {
-                if provider_option.id != "amazon-bedrock" {
-                    self.show_api_key_login_dialog(&provider_option.id, &provider_option.name)
-                        .await;
-                } else {
-                    self.show_ambient_auth_dialog(&provider_option);
-                }
+                self.show_api_key_login_dialog(&provider_option.id, &provider_option.name)
+                    .await;
             }
         }
     }
@@ -11216,19 +11212,6 @@ impl InteractiveMode {
             Some(provider_name),
             None,
         )));
-        if provider_id == "amazon-bedrock" {
-            let docs_path = node_join(crate::config::get_docs_path()?, "providers.md");
-            dialog.borrow().show_info(&[
-                with_theme(|theme| {
-                    theme.fg(
-                        ThemeColor::Text,
-                        "You can also use an AWS profile, IAM keys, or role-based credentials.",
-                    )
-                }),
-                with_theme(|theme| theme.fg(ThemeColor::Muted, "See:")),
-                with_theme(|theme| theme.fg(ThemeColor::Accent, &js_format!("  {}", docs_path))),
-            ]);
-        }
         self.mount_auth_dialog(&dialog);
         let (sender, receiver) = std::sync::mpsc::channel();
         let (manual_code, _) = tokio::sync::watch::channel(None);
@@ -11375,43 +11358,6 @@ impl InteractiveMode {
         if model.provider == "opencode" && model.id.to_lowercase().contains("kimi-k2.5") {
             self.handle_daxnuts();
         }
-    }
-
-    fn show_ambient_auth_dialog(&self, provider_option: &AuthSelectorProvider) {
-        let mode_id = self.ui_id.get();
-        let request_render: Rc<dyn Fn()> = Rc::new(move || {
-            with_mode(mode_id, |mode| mode.ui.request_render());
-        });
-        let dialog = Rc::new(RefCell::new(LoginDialogComponent::new(
-            request_render,
-            &provider_option.id,
-            Rc::new(move |_, _| {
-                with_mode(mode_id, |mode| mode.restore_editor());
-            }),
-            Some(&provider_option.name),
-            Some(&js_format!("{} setup", provider_option.name)),
-        )));
-        let docs_path = node_join(
-            crate::config::get_docs_path().unwrap_or_else(|error| error.raise_uncaught()),
-            "providers.md",
-        );
-        dialog.borrow().show_info(&[
-            with_theme(|theme| {
-                theme.fg(
-                    ThemeColor::Text,
-                    "Amazon Bedrock uses AWS credentials instead of a single API key.",
-                )
-            }),
-            with_theme(|theme| {
-                theme.fg(
-                    ThemeColor::Text,
-                    "Configure an AWS profile, IAM keys, bearer token, or role-based credentials.",
-                )
-            }),
-            with_theme(|theme| theme.fg(ThemeColor::Muted, "See:")),
-            with_theme(|theme| theme.fg(ThemeColor::Accent, &js_format!("  {}", docs_path))),
-        ]);
-        self.mount_auth_dialog(&dialog);
     }
 
     async fn complete_provider_authentication(
@@ -20415,48 +20361,40 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn login_selector_opens_frozen_bedrock_setup_dialog() {
-        let local = tokio::task::LocalSet::new();
-        local
+    async fn login_options_exclude_removed_providers_without_removing_saved_credentials() {
+        tokio::task::LocalSet::new()
             .run_until(async {
-                let (mode, terminal, _faux, _temp) = build_mode().await;
-                let mut events = start(&mode).await;
-                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let session = mode.session();
+                let registry = session.model_registry();
+                let saved_key = pi_js_compat::js_json!({"type": "api_key", "key": "saved-fixture"});
+                let saved_oauth = pi_js_compat::js_json!({
+                    "type": "oauth", "access": "saved-access", "refresh": "saved-refresh", "expires": 9999999999999_f64
+                });
+                let credentials = [
+                    ("amazon-bedrock", &saved_key, LoginAuthType::ApiKey),
+                    ("azure-openai-responses", &saved_key, LoginAuthType::ApiKey),
+                    ("github-copilot", &saved_oauth, LoginAuthType::Oauth),
+                    ("mistral", &saved_key, LoginAuthType::ApiKey),
+                ];
+                for (provider, credential, _) in credentials {
+                    registry.auth_storage().set(provider, credential.clone()).unwrap();
+                }
 
-                terminal.borrow_mut().send_input("/login");
-                mode.ui.process_events();
-                terminal.borrow_mut().send_input("\r");
-                mode.ui.process_events();
-                pump(&mode, &mut events, &terminal, |output| {
-                    output.contains("Select authentication method")
-                })
-                .await;
-
-                terminal.borrow_mut().send_input("\u{1b}[B");
-                mode.ui.process_events();
-                terminal.borrow_mut().send_input("\r");
-                mode.ui.process_events();
-                pump(&mode, &mut events, &terminal, |output| {
-                    output.contains("Select provider to configure")
-                })
-                .await;
-
-                terminal.borrow_mut().send_input("amazon-bedrock");
-                mode.ui.process_events();
-                terminal.borrow_mut().send_input("\r");
-                mode.ui.process_events();
-                let output = pump(&mode, &mut events, &terminal, |output| {
-                    output.contains("Amazon Bedrock uses AWS credentials instead of a single API key.")
-                })
-                .await;
-                assert!(output.contains("Amazon Bedrock uses AWS credentials instead of a single API key."));
-
-                // Frozen `() => this.restoreEditorSlot()`: Escape closes the informational dialog.
-                terminal.borrow_mut().send_input("\u{1b}");
-                mode.ui.process_events();
-                let children = mode.editor_container.borrow().children().to_vec();
-                assert_eq!(children.len(), 1);
-                assert!(Rc::ptr_eq(&children[0], &mode.editor_handle.borrow()));
+                let login = get_login_provider_options(registry, None);
+                assert!(login.iter().any(|option| option.id == "openai"));
+                let logout = get_logout_provider_options(registry).unwrap();
+                for (provider, credential, auth_type) in credentials {
+                    assert!(!login.iter().any(|option| option.id == provider), "{provider}");
+                    assert!(
+                        logout
+                            .iter()
+                            .any(|option| option.id == provider && option.auth_type == auth_type),
+                        "{provider}"
+                    );
+                    assert_eq!(registry.auth_storage().get(provider).as_ref(), Some(credential));
+                }
+                mode.stop().unwrap();
             })
             .await;
     }

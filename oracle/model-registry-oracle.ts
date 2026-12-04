@@ -9,6 +9,17 @@ import {
 	setFetchScript,
 } from "./scripted-fetch.ts";
 
+const removedBuiltinProviders = new Set([
+	"amazon-bedrock",
+	"azure-openai-responses",
+	"github-copilot",
+	"mistral",
+]);
+
+function hasRetainedProvider(model: { provider: string }): boolean {
+	return !removedBuiltinProviders.has(model.provider);
+}
+
 function createStreamRejection(
 	kind: unknown,
 	value: unknown,
@@ -160,6 +171,7 @@ async function main(): Promise<void> {
 				error: registry.getError() ?? null,
 				ids: registry
 					.getAll()
+					.filter(hasRetainedProvider)
 					.map((model: { provider: string; id: string }) => [
 						model.provider,
 						model.id,
@@ -627,10 +639,11 @@ async function main(): Promise<void> {
 			return snapshot;
 		}
 		if (request.operation === "config_snapshot") {
+			const models = registry.getAll().filter(hasRetainedProvider);
 			return {
 				error: registry.getError() ?? null,
-				models: registry.getAll(),
-				serializedModels: JSON.stringify(registry.getAll()),
+				models,
+				serializedModels: JSON.stringify(models),
 			};
 		}
 		if (request.operation === "disabled_models_snapshot") {

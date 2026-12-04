@@ -153,7 +153,7 @@ fn has_arguments(value: &pi_js_compat::js_json::JsValue, expected: &pi_js_compat
 }
 
 #[tokio::test]
-async fn five_provider_argument_bodies_keep_utf16_and_match_node_json() {
+async fn provider_argument_bodies_keep_utf16_and_match_node_json() {
     use pi_ai::types::{AssistantContent, AssistantMessage, Context, Message, Model, StopReason};
     let expected = parse_lossless(r#"{"\ud800":"\udfff"}"#).unwrap();
     for (api, provider) in [
@@ -161,7 +161,6 @@ async fn five_provider_argument_bodies_keep_utf16_and_match_node_json() {
         ("google-generative-ai", "google"),
         ("openai-completions", "openai"),
         ("openai-responses", "openai"),
-        ("mistral-conversations", "mistral"),
     ] {
         let model: Model = serde_json::from_value(serde_json::json!({
             "id":"probe", "name":"probe", "api":api, "provider":provider, "baseUrl":"https://provider.invalid/v1", "reasoning":false, "input":["text"],
@@ -188,14 +187,6 @@ async fn five_provider_argument_bodies_keep_utf16_and_match_node_json() {
             "google-generative-ai" => pi_ai::api::google_generative_ai::stream(model, context, options),
             "openai-completions" => pi_ai::api::openai_completions::stream(model, context, options),
             "openai-responses" => pi_ai::api::openai_responses::stream(model, context, options),
-            "mistral-conversations" => pi_ai::api::mistral_conversations::stream(
-                model,
-                context,
-                pi_ai::MistralOptions {
-                    stream: options,
-                    ..Default::default()
-                },
-            ),
             _ => unreachable!(),
         };
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -445,28 +436,6 @@ fn empty_context() -> pi_ai::types::Context {
         messages: vec![],
         tools: None,
     }
-}
-
-// Frozen azure-openai-responses.ts:262 sends the session ID only as prompt_cache_key.
-#[tokio::test]
-async fn azure_prompt_cache_key_keeps_raw_codepoints_in_http_json() {
-    use pi_js_compat::js_json::JsValue;
-    let fetch = std::sync::Arc::new(CaptureRequest::default());
-    let mut stream = pi_ai::api::azure_openai_responses::stream(
-        prompt_cache_probe("azure-openai-responses", "azure-openai-responses"),
-        empty_context(),
-        prompt_cache_options(fetch.clone()),
-    );
-    while stream.next().await.is_some() {}
-    let requests = fetch.0.lock().unwrap();
-    assert_eq!(requests.len(), 1);
-    let body = std::str::from_utf8(requests[0].body.as_ref().unwrap()).unwrap();
-    let parsed = parse_lossless(body).unwrap();
-    assert_eq!(
-        parsed["prompt_cache_key"],
-        JsValue::String(unmatched_prompt_cache_key().slice(0, 65))
-    );
-    assert!(body.contains("\\ud800"));
 }
 
 // Frozen openai-responses.ts:200-204 also sends the session ID as a header, whose

@@ -1,5 +1,7 @@
 # Compatibility entrypoint — common-pin closure
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** Shared compat APIs remain; retired provider dispatch and auth paths are not part of the native contract. Whole-module proof below precedes this change.
+
 Frozen `packages/ai/src/compat.ts` at `4f9e6f8a4`; native `crates/pi-ai/src/compat/mod.rs`.
 
 | Exports / branches | Native mapping | Current proof |

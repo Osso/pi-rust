@@ -190,9 +190,6 @@ fn apply_api_thinking(model: &mut JsValue, id: &JsString, provider: &JsString, a
     if api == "openai-responses" && id.starts_with("gpt-5") {
         merge(model, "thinkingLevelMap", literal(json!({"off":null})));
     }
-    if provider == "github-copilot" && id.starts_with("gpt-5") {
-        merge(model, "thinkingLevelMap", literal(json!({"minimal":"low"})));
-    }
     if api == "openai-responses"
         && provider == "openai"
         && one_of(
@@ -229,7 +226,7 @@ fn apply_api_thinking(model: &mut JsValue, id: &JsString, provider: &JsString, a
     if contains_any(id, &["opus-4-7", "opus-4.7", "opus-4-8", "opus-4.8"]) {
         merge(model, "thinkingLevelMap", literal(json!({"xhigh":"xhigh"})));
     }
-    if one_of(api, &["anthropic-messages", "bedrock-converse-stream"]) && id.contains("fable-5") {
+    if api == "anthropic-messages" && id.contains("fable-5") {
         merge(model, "thinkingLevelMap", literal(json!({"off":null,"xhigh":"xhigh"})));
     }
     if api == "anthropic-messages" && adaptive(id) {
@@ -361,23 +358,10 @@ fn apply_provider_thinking(model: &mut JsValue, id: &JsString, provider: &JsStri
             literal(json!({"off":null,"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"xhigh"})),
         );
     }
-    if provider == "github-copilot" {
-        if one_of(id, &["claude-opus-4.7", "claude-opus-4.8"]) {
-            merge(model, "thinkingLevelMap", literal(json!({"minimal":"low"})));
-        }
-        if id == "claude-sonnet-4.6" {
-            merge(
-                model,
-                "thinkingLevelMap",
-                literal(json!({"minimal":"low","xhigh":"max"})),
-            );
-        }
-    }
 }
 
 fn thinking_model_id(model: &JsValue) -> Result<JsString, GeneratorError> {
-    let first_starts_with =
-        equal(field(model, "api"), "openai-responses") || equal(field(model, "provider"), "github-copilot");
+    let first_starts_with = equal(field(model, "api"), "openai-responses");
     let first_method = if first_starts_with { "startsWith" } else { "includes" };
     let missing_receiver = match model.get("id") {
         Some(JsValue::String(id)) => return Ok(id.clone()),

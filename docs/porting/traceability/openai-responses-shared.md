@@ -1,5 +1,7 @@
 # Shared Responses algorithms traceability
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The shared conversion and stream contract remains; Azure and Copilot consumer proof is historical.
+
 Frozen: `packages/ai/src/api/openai-responses-shared.ts` at [source lock](../source-lock.json),750 lines. Native: `crates/pi-ai/src/api/openai_responses_shared.rs`.
 
 ## Whole-module audit (2026-10-25)

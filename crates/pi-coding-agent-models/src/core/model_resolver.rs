@@ -17,7 +17,6 @@ use crate::core::model_registry::ModelRegistry;
 
 /// Default model IDs for each known provider.
 pub const DEFAULT_MODEL_PER_PROVIDER: &[(&str, &str)] = &[
-    ("amazon-bedrock", "us.anthropic.claude-opus-4-6-v1"),
     ("ant-ling", "Ring-2.6-1T"),
     ("openai-codex", "gpt-5.5"),
     ("openai-codex-gc", "gpt-5.5"),
@@ -28,7 +27,6 @@ pub const DEFAULT_MODEL_PER_PROVIDER: &[(&str, &str)] = &[
     ("deepseek", "deepseek-v4-pro"),
     ("google", "gemini-3.1-pro-preview"),
     ("google-vertex", "gemini-3.1-pro-preview"),
-    ("github-copilot", "gpt-5.4"),
     ("openrouter", "moonshotai/kimi-k2.6"),
     ("vercel-ai-gateway", "zai/glm-5.1"),
     ("xai", "grok-4.20-0309-reasoning"),
@@ -36,7 +34,6 @@ pub const DEFAULT_MODEL_PER_PROVIDER: &[(&str, &str)] = &[
     ("cerebras", "zai-glm-4.7"),
     ("zai", "glm-5.1"),
     ("zai-coding-cn", "glm-5.1"),
-    ("mistral", "devstral-medium-latest"),
     ("minimax", "MiniMax-M2.7"),
     ("minimax-cn", "MiniMax-M2.7"),
     ("moonshotai", "kimi-k2.6"),

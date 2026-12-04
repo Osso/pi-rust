@@ -1,5 +1,7 @@
 # AI API common-pin proof ledger
 
+> **Historical record.** The [direct-provider removal decision](../specs/retired-direct-providers.md) supersedes the retired provider scope below. Pre-removal test results are not post-removal proof.
+
 Lane: `repin/ai-api`, `/home/osso/.worktrees/pi-rust-repin-baseline-triage`. Reference is the unmodified [common source lock](source-lock.json). No live providers, new dependency, push or deployment. All Cargo commands use `-j3`, outside the mandatory runtime sandbox runner.
 
 ## Recorded proof

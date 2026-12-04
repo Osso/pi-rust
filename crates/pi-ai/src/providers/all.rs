@@ -1,17 +1,15 @@
 //! Port of `packages/ai/src/providers/all.ts`.
-//!
 
 use std::sync::Arc;
 
 use crate::images_models::{ImagesModelsCollection, ImagesProvider, MutableImagesModels, create_images_models};
 use crate::models::{CreateModelsOptions, ModelsCollection, MutableModels, Provider, create_models};
 use crate::providers::{
-    amazon_bedrock::amazon_bedrock_provider, ant_ling::ant_ling_provider, anthropic::anthropic_provider,
-    cerebras::cerebras_provider, cloudflare_ai_gateway::cloudflare_ai_gateway_provider,
-    cloudflare_workers_ai::cloudflare_workers_ai_provider, deepseek::deepseek_provider, fireworks::fireworks_provider,
-    github_copilot::github_copilot_provider, google::google_provider, google_vertex::google_vertex_provider,
-    groq::groq_provider, huggingface::huggingface_provider, kimi_coding::kimi_coding_provider,
-    minimax::minimax_provider, minimax_cn::minimax_cn_provider, mistral::mistral_provider, models_data,
+    ant_ling::ant_ling_provider, anthropic::anthropic_provider, cerebras::cerebras_provider,
+    cloudflare_ai_gateway::cloudflare_ai_gateway_provider, cloudflare_workers_ai::cloudflare_workers_ai_provider,
+    deepseek::deepseek_provider, fireworks::fireworks_provider, google::google_provider,
+    google_vertex::google_vertex_provider, groq::groq_provider, huggingface::huggingface_provider,
+    kimi_coding::kimi_coding_provider, minimax::minimax_provider, minimax_cn::minimax_cn_provider, models_data,
     moonshotai::moonshotai_provider, moonshotai_cn::moonshotai_cn_provider, nvidia::nvidia_provider,
     openai::openai_provider, openai_codex::openai_codex_provider, opencode::opencode_provider,
     opencode_go::opencode_go_provider, openrouter::openrouter_provider, together::together_provider,
@@ -42,7 +40,6 @@ pub fn get_builtin_models(provider: &str) -> Vec<Model> {
 /// All built-in providers, freshly constructed.
 pub fn builtin_providers() -> Vec<Arc<dyn Provider>> {
     vec![
-        amazon_bedrock_provider(),
         ant_ling_provider(),
         anthropic_provider(),
         cerebras_provider(),
@@ -50,7 +47,6 @@ pub fn builtin_providers() -> Vec<Arc<dyn Provider>> {
         cloudflare_workers_ai_provider(),
         deepseek_provider(),
         fireworks_provider(),
-        github_copilot_provider(),
         google_provider(),
         google_vertex_provider(),
         groq_provider(),
@@ -58,7 +54,6 @@ pub fn builtin_providers() -> Vec<Arc<dyn Provider>> {
         kimi_coding_provider(),
         minimax_provider(),
         minimax_cn_provider(),
-        mistral_provider(),
         moonshotai_provider(),
         moonshotai_cn_provider(),
         nvidia_provider(),

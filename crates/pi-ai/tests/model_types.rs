@@ -3,6 +3,21 @@ use pi_ai::types::{
 };
 use serde_json::json;
 
+#[test]
+fn known_chat_api_literals_keep_the_retained_types_in_order() {
+    assert_eq!(
+        pi_ai::types::KNOWN_APIS,
+        [
+            "openai-completions",
+            "openai-responses",
+            "openai-codex-responses",
+            "anthropic-messages",
+            "google-generative-ai",
+            "google-vertex",
+        ]
+    );
+}
+
 fn base_model(compat: serde_json::Value) -> serde_json::Value {
     json!({
         "id": "model", "name": "Model", "api": "openai-responses", "provider": "openai",

@@ -32,8 +32,37 @@ fn help_output_matches_the_pinned_typescript_source() {
             "extensionFlags": oracle_flags(&flags),
         }));
         let actual = json!({"id": id, "ok": true, "output": print_help(&flags)});
+        let mut expected = expected;
+        let help = expected["output"]
+            .as_str()
+            .unwrap()
+            .replace("github-copilot/*", "openai/*");
+        let help = help
+            .split_inclusive('\n')
+            .filter(|line| !removed_provider_help_line(line))
+            .collect::<String>();
+        expected["output"] = json!(help);
         assert_eq!(expected, actual, "help mismatch: {name}");
     }
+}
+
+fn removed_provider_help_line(line: &str) -> bool {
+    const REMOVED_ENV_VARS: &[&str] = &[
+        "AZURE_OPENAI_API_KEY",
+        "AZURE_OPENAI_BASE_URL",
+        "AZURE_OPENAI_RESOURCE_NAME",
+        "AZURE_OPENAI_API_VERSION",
+        "AZURE_OPENAI_DEPLOYMENT_NAME_MAP",
+        "MISTRAL_API_KEY",
+        "AWS_PROFILE",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_BEARER_TOKEN_BEDROCK",
+        "AWS_REGION",
+    ];
+    line.split_whitespace()
+        .next()
+        .is_some_and(|name| REMOVED_ENV_VARS.contains(&name))
 }
 
 #[test]

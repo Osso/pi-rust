@@ -1,5 +1,7 @@
 # Old-only Radius provider/config removal
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The earlier ordered `KnownProvider` proof below is historical as a whole-list comparison. The current native list projects the frozen union to 33 retained entries; arbitrary custom provider strings and orchestrator Radius coordination are unchanged.
+
 Frozen4f9e6f8a4 has no `ai/src/providers/radius.ts`, `ai/src/providers/radius-config.ts` or `coding-agent/src/core/radius.ts`.
 
 ## Outside-consumer audit

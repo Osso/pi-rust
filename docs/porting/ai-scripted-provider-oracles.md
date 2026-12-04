@@ -1,5 +1,7 @@
 # Q4 provider oracle fetch boundary
 
+> **Historical record.** The [direct-provider removal decision](../specs/retired-direct-providers.md) supersedes the retired provider scope below. Pre-removal test results are not post-removal proof.
+
 Reference: [common pin](source-lock.json), `4f9e6f8a4`. Revision `a2b0a400` + oracle-boundary correction. Full outputs and exact commands/revisions: `/tmp/pi-rust-repin-delta-ai/ledger.md` and `*-global-fetch.log`.
 
 ## Root cause and repair

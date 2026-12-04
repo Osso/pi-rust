@@ -1,5 +1,7 @@
 # Model registry — common-pin re-port
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The shared registry remains; retired built-ins and their provider-specific proofs below are historical.
+
 Source: `packages/coding-agent/src/core/model-registry.ts` at [4f9e6f8a4](../source-lock.json), locked1000 lines. Native: `crates/pi-coding-agent-models/src/core/model_registry.rs`, `model_registry/schema.rs`, `model_registry/registered_providers.rs`. Old import paths re-export this one implementation.
 
 Implementation, full symbol/branch map and scoped behavior matrices are present. Parent36aba9a2 is merged at0639d2d8; constructor dependency renewal and checkpoint gates pass below. The coverage row stays partial pending parent independent acceptance. This is not whole-package/provider acceptance.

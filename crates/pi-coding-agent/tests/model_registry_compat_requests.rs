@@ -15,7 +15,6 @@ use serde_json::Value;
 struct RequestCapture {
     requests: Mutex<Vec<JsValue>>,
     response: String,
-    status: u16,
 }
 
 struct FixtureBody(Option<Vec<u8>>);
@@ -51,10 +50,9 @@ impl Fetch for RequestCapture {
             .unwrap()
             .push(js_json!({"body":body,"headers":JsValue::object(headers)}));
         let body = self.response.as_bytes().to_vec();
-        let status = self.status;
         Box::pin(async move {
             Ok(HttpResponse {
-                status,
+                status: 200,
                 status_text: String::new(),
                 headers: vec![("content-type".into(), "text/event-stream".into())],
                 body: Box::new(FixtureBody(Some(body))),
@@ -65,7 +63,7 @@ impl Fetch for RequestCapture {
 
 fn response_fixture(api: &str, finish_reason: bool) -> String {
     let events = match api {
-        "openai-responses" | "azure-openai-responses" => vec![
+        "openai-responses" => vec![
             serde_json::json!({"type":"response.created","response":{"id":"fixture","model":"fixture","status":"in_progress","output":[]}}),
             serde_json::json!({"type":"response.completed","response":{"id":"fixture","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":0,"total_tokens":1}}}),
         ],
@@ -74,7 +72,7 @@ fn response_fixture(api: &str, finish_reason: bool) -> String {
             serde_json::json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":0}}),
             serde_json::json!({"type":"message_stop"}),
         ],
-        "openai-completions" | "mistral-conversations" => vec![
+        "openai-completions" => vec![
             serde_json::json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":if finish_reason {serde_json::json!("stop")} else {Value::Null}}]}),
         ],
         _ => unreachable!("fixture API must be named explicitly"),
@@ -100,15 +98,10 @@ fn compatibility_request_cases() -> Vec<(&'static str, &'static str)> {
     vec![
         ("thinking-map-wire-unit", r#"{}"#),
         ("responses-thinking-map-unit", r#"{}"#),
-        ("azure-thinking-map-unit", r#"{}"#),
         ("anthropic-thinking-map-unit", r#"{"forceAdaptiveThinking":true}"#),
         ("anthropic-thinking-map-empty", r#"{"forceAdaptiveThinking":true}"#),
         ("anthropic-thinking-map-null", r#"{"forceAdaptiveThinking":true}"#),
         ("anthropic-thinking-map-custom", r#"{"forceAdaptiveThinking":true}"#),
-        ("mistral-thinking-map-unit", r#"{}"#),
-        ("mistral-thinking-map-empty", r#"{}"#),
-        ("mistral-thinking-map-null", r#"{}"#),
-        ("mistral-thinking-map-custom", r#"{}"#),
         ("store-null", r#"{"supportsStore":null}"#),
         ("store-zero", r#"{"supportsStore":0}"#),
         ("store-false", r#"{"supportsStore":false}"#),
@@ -187,11 +180,7 @@ async fn schema_accepted_compat_values_reach_the_exact_frozen_provider_request()
     let mut failures = Vec::new();
     for (name, raw) in compatibility_request_cases() {
         let api = compat_api_for_name(name);
-        let model_id = if api == "mistral-conversations" {
-            "mistral-small-latest"
-        } else {
-            "fixture-model"
-        };
+        let model_id = "fixture-model";
         let response = response_fixture(api, name != "old-finish-reason");
         let compat = js_json::parse_lossless(raw).unwrap();
         let reasoning = name.contains("thinking-map")
@@ -200,7 +189,6 @@ async fn schema_accepted_compat_values_reach_the_exact_frozen_provider_request()
                 "developer-null"
                     | "thinking-map-wire-unit"
                     | "responses-thinking-map-unit"
-                    | "azure-thinking-map-unit"
                     | "anthropic-thinking-map-unit"
                     | "old-chat-template-args"
                     | "old-token-budget"
@@ -245,8 +233,11 @@ async fn schema_accepted_compat_values_reach_the_exact_frozen_provider_request()
         }}});
         let path = directory.path().join(format!("{name}.json"));
         std::fs::write(&path, js_json::stringify_lossless(&config)).unwrap();
-        let expected: JsValue =
-            oracle.request(&js_json!({"id":name,"operation":"config_request","modelsPath":path.to_str().unwrap(),"api":api,"modelId":model_id,"simple":name.starts_with("anthropic-thinking-map-") || name.starts_with("mistral-thinking-map-"),"response":response,"streamOptions":stream_options,"tools":tools,"messages":messages}));
+        let expected: JsValue = oracle.request(&js_json!({
+            "id":name,"operation":"config_request","modelsPath":path.to_str().unwrap(),"api":api,
+            "modelId":model_id,"simple":name.starts_with("anthropic-thinking-map-"),
+            "response":response,"streamOptions":stream_options,"tools":tools,"messages":messages
+        }));
         assert_eq!(expected["ok"], JsValue::Bool(true), "{name}: {expected:?}");
         if name.starts_with("max-tokens-") {
             assert_eq!(expected["output"]["errorMessage"], JsValue::Null);
@@ -308,7 +299,6 @@ async fn capture_compat_request(
     let capture = Arc::new(RequestCapture {
         requests: Mutex::new(Vec::new()),
         response,
-        status: 200,
     });
     if let Some(model) = registry.find("local", model_id) {
         let ResolvedRequestAuth::Ok { api_key, headers, env } = registry.get_api_key_and_headers(&model).await.unwrap()
@@ -336,7 +326,6 @@ async fn capture_compat_request(
         };
         let mut stream = match api {
             "openai-responses" => pi_ai::api::openai_responses::stream(model, context, options),
-            "azure-openai-responses" => pi_ai::api::azure_openai_responses::stream(model, context, options),
             "anthropic-messages" if name.starts_with("anthropic-thinking-map-") => {
                 pi_ai::api::anthropic_messages::stream_simple(
                     model,
@@ -350,16 +339,6 @@ async fn capture_compat_request(
                 .expect("simple acquisition")
             }
             "anthropic-messages" => pi_ai::api::anthropic_messages::stream(model, context, options),
-            "mistral-conversations" => pi_ai::api::mistral_conversations::stream_simple(
-                model,
-                context,
-                SimpleStreamOptions {
-                    stream: options,
-                    reasoning: Some(pi_ai::types::ThinkingLevel::High),
-                    ..Default::default()
-                },
-            )
-            .expect("simple acquisition"),
             "openai-completions" => pi_ai::api::openai_completions::stream(model, context, options),
             _ => unreachable!("fixture API must be named explicitly"),
         };
@@ -376,100 +355,9 @@ async fn capture_compat_request(
 fn compat_api_for_name(name: &str) -> &'static str {
     if name.starts_with("responses-") {
         "openai-responses"
-    } else if name.starts_with("azure-") {
-        "azure-openai-responses"
-    } else if name.starts_with("mistral-") {
-        "mistral-conversations"
     } else if name.starts_with("anthropic-") {
         "anthropic-messages"
     } else {
         "openai-completions"
-    }
-}
-
-async fn capture_bedrock_models_request(definition: JsValue, reasoning: Option<&str>) -> JsValue {
-    // Both real SDK/native transports reject after full HTTP capture. This
-    // proves request construction, not event-stream/result parity.
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("bedrock.json");
-    let config = js_json!({"providers":{"local":{"api":"bedrock-converse-stream","apiKey":"fixture","baseUrl":"https://fixture.invalid","models":[definition]}}});
-    std::fs::write(&path, js_json::stringify_lossless(&config)).unwrap();
-    let registry = ModelRegistry::create(
-        AuthStorage::in_memory(Vec::<(String, Value)>::new()),
-        Some(path.to_str().unwrap().into()),
-    )
-    .unwrap();
-    let model = registry.find("local", "fixture-model").unwrap();
-    let context_value = js_json!({"messages":[{"role":"user","content":"fixture","timestamp":1}],"tools":[{"name":"echo","description":"fixture tool","parameters":{"type":"object","properties":{"value":{"type":"string"}}},"constrainedSampling":{"type":"json_schema","strict":"require"}}]});
-    let mut options = serde_json::json!({"region":"us-east-1","bearerToken":"fixture","maxRetries":0});
-    if let Some(reasoning) = reasoning {
-        options["reasoning"] = serde_json::json!(reasoning);
-    }
-    let mut oracle = oracle::TsOracle::spawn("bedrock-converse-stream-oracle.ts", "packages/ai/src");
-    let expected:JsValue=oracle.request(&js_json!({"id":"bedrock-model-request","modelsPath":path.to_str().unwrap(),"context":context_value,"options":options,"script":[{"status":400,"headers":[["content-type","application/json"]],"text":"{\"message\":\"fixture request boundary\"}"}]}));
-    assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-    let source_requests = expected["output"]["requests"].as_array().unwrap();
-    assert_eq!(source_requests.len(), 1, "{expected:?}");
-    let source_body =
-        js_json::parse_lossless(source_requests[0]["body"].as_string().unwrap().to_utf8().unwrap()).unwrap();
-    let capture = Arc::new(RequestCapture {
-        requests: Mutex::new(Vec::new()),
-        response: r#"{"message":"fixture request boundary"}"#.into(),
-        status: 400,
-    });
-    let mut stream = pi_ai::api::bedrock_converse_stream::stream(
-        model,
-        js_json::from_value(&context_value).unwrap(),
-        StreamOptions {
-            request: ProviderRequestOptions {
-                fetch: Some(capture.clone()),
-                max_retries: Some(0.0),
-                ..Default::default()
-            },
-            extra: options.as_object().unwrap().clone(),
-            ..Default::default()
-        },
-    );
-    while let Some(event) = stream.next().await {
-        event.unwrap();
-    }
-    let result = stream.result().await.unwrap();
-    assert_eq!(result.stop_reason, pi_ai::types::StopReason::Error);
-    let requests = capture.requests.lock().unwrap();
-    assert_eq!(requests.len(), 1, "native error {:?}", result.error_message);
-    assert_eq!(requests[0]["body"], source_body);
-    source_body
-}
-
-#[tokio::test]
-async fn bedrock_models_json_strict_metadata_never_changes_the_frozen_sdk_request() {
-    // Frozen906-910 copies parameters verbatim; unknown strict metadata is inert.
-    let body = capture_bedrock_models_request(
-        js_json!({"id":"fixture-model","compat":{"supportsStrictMode":true}}),
-        None,
-    )
-    .await;
-    assert_eq!(body["toolConfig"]["tools"][0]["toolSpec"].get("strict"), None);
-}
-
-#[tokio::test]
-async fn bedrock_models_json_thinking_map_values_match_the_real_frozen_sdk_request() {
-    // Frozen594-595/1017-1025 casts every string into JSON output_config.
-    for raw in [r#""\ud800""#, r#""""#, "null", r#""provider-new-effort""#] {
-        let high = js_json::parse_lossless(raw).unwrap();
-        let expected = if high == JsValue::Null {
-            JsValue::String("high".into())
-        } else {
-            high.clone()
-        };
-        let body = capture_bedrock_models_request(
-            js_json!({"id":"fixture-model","name":"Claude Opus 4.7","reasoning":true,"thinkingLevelMap":{"high":high}}),
-            Some("high"),
-        )
-        .await;
-        assert_eq!(
-            body["additionalModelRequestFields"]["output_config"]["effort"],
-            expected
-        );
     }
 }

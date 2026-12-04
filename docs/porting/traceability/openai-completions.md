@@ -1,5 +1,7 @@
 # OpenAI Completions traceability
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The shared adapter remains; Copilot-specific headers and pre-removal Copilot proof are historical.
+
 Frozen: `packages/ai/src/api/openai-completions.ts` at [source lock](../source-lock.json),1294 lines. Native: `crates/pi-ai/src/api/openai_completions.rs`; shared request/SSE path in `openai_sdk.rs`.
 
 ## Whole-module audit (2026-10-25)

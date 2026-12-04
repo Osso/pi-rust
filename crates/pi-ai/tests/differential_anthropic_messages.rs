@@ -337,7 +337,7 @@ fn scenarios() -> Vec<Scenario> {
     append_usage_and_cache_scenarios(&mut scenarios);
     append_failure_and_abort_scenarios(&mut scenarios);
     append_malformed_input_and_oauth_scenarios(&mut scenarios, &tool);
-    append_copilot_and_provider_scenarios(&mut scenarios, &tool);
+    append_provider_scenarios(&mut scenarios, &tool);
     append_assistant_signature_replay_scenarios(&mut scenarios);
     append_thinking_delta_scenarios(&mut scenarios);
     append_signature_and_schema_scenarios(&mut scenarios);
@@ -781,32 +781,7 @@ fn append_malformed_input_and_oauth_scenarios(scenarios: &mut Vec<Scenario>, too
     ));
 }
 
-fn append_copilot_and_provider_scenarios(scenarios: &mut Vec<Scenario>, tool: &Value) {
-    let mut copilot = model(
-        "github-copilot",
-        "claude-sonnet-4.6",
-        Some(json!({"forceAdaptiveThinking": true})),
-    );
-    copilot["headers"] = json!({
-        "User-Agent": "GitHubCopilotChat/0.35.0",
-        "Copilot-Integration-Id": "vscode-chat",
-        "X-Stainless-OS": "Linux",
-        "X-Stainless-Arch": "x64",
-        "X-Stainless-Runtime": "node",
-        "X-Stainless-Runtime-Version": "v22.0.0"
-    });
-    scenarios.push(scenario(
-        "stream",
-        copilot,
-        context(
-            json!([user(json!("Hello"))]),
-            Some("You are a helpful assistant."),
-            None,
-        ),
-        json!({"apiKey": "tid_copilot_session_test_token", "cacheRetention": "none"}),
-        text_script(),
-    ));
-
+fn append_provider_scenarios(scenarios: &mut Vec<Scenario>, tool: &Value) {
     scenarios.push(scenario(
         "stream",
         model("anthropic", "claude-haiku-4-5", None),

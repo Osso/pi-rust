@@ -1,9 +1,7 @@
 use crate::shared_oracle as oracle;
 use pi_ai::api::{
-    anthropic_messages::AnthropicMessagesApi, azure_openai_responses::AzureOpenAIResponsesApi,
-    google_generative_ai::GoogleGenerativeAiApi, google_vertex::GoogleVertexApi,
-    mistral_conversations::MistralConversationsApi, openai_completions::OpenAICompletionsApi,
-    openai_responses::OpenAIResponsesApi,
+    anthropic_messages::AnthropicMessagesApi, google_generative_ai::GoogleGenerativeAiApi,
+    google_vertex::GoogleVertexApi, openai_completions::OpenAICompletionsApi, openai_responses::OpenAIResponsesApi,
 };
 use pi_ai::request::{CallbackError, ProviderStreams, StreamOptions};
 use pi_js_compat::{
@@ -38,10 +36,8 @@ fn normalize_clock(value: &mut JsValue) {
 async fn provider_payload_catches_keep_raw_values_and_branded_error_fields() {
     let apis: Vec<(&str, Box<dyn ProviderStreams>)> = vec![
         ("anthropic-messages", Box::new(AnthropicMessagesApi)),
-        ("azure-openai-responses", Box::new(AzureOpenAIResponsesApi)),
         ("google-generative-ai", Box::new(GoogleGenerativeAiApi)),
         ("google-vertex", Box::new(GoogleVertexApi)),
-        ("mistral-conversations", Box::new(MistralConversationsApi)),
         ("openai-completions", Box::new(OpenAICompletionsApi)),
         ("openai-responses", Box::new(OpenAIResponsesApi)),
     ];
@@ -73,7 +69,7 @@ async fn provider_payload_catches_keep_raw_values_and_branded_error_fields() {
     for (api, implementation) in apis {
         let mut source = oracle::TsOracle::spawn("api-catch-oracle.ts", &format!("packages/ai/src/api/{api}.ts"));
         let model = js_json!({"id":"test","name":"test","api":api,"provider":"fixture-provider",
-            "baseUrl":"https://test.openai.azure.com","reasoning":false,"input":["text"],"output":["text","image"],
+            "baseUrl":"https://unused.invalid","reasoning":false,"input":["text"],"output":["text","image"],
             "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":8192,"maxTokens":2048});
         for (kind, value, properties) in &cases {
             let mut expected =

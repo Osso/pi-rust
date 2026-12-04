@@ -1,7 +1,6 @@
 use crate::shared_oracle as oracle;
 use pi_ai::api::{
-    anthropic_messages::AnthropicMessagesApi, azure_openai_responses::AzureOpenAIResponsesApi,
-    google_generative_ai::GoogleGenerativeAiApi, mistral_conversations::MistralConversationsApi,
+    anthropic_messages::AnthropicMessagesApi, google_generative_ai::GoogleGenerativeAiApi,
     openai_completions::OpenAICompletionsApi, openai_responses::OpenAIResponsesApi,
 };
 use pi_ai::request::{ProviderStreams, SimpleStreamOptions};
@@ -11,9 +10,7 @@ use serde_json::{Value, json};
 async fn direct_simple_auth_rejections_match_the_frozen_acquisition_boundary() {
     let apis: Vec<(&str, Box<dyn ProviderStreams>)> = vec![
         ("anthropic-messages", Box::new(AnthropicMessagesApi)),
-        ("azure-openai-responses", Box::new(AzureOpenAIResponsesApi)),
         ("google-generative-ai", Box::new(GoogleGenerativeAiApi)),
-        ("mistral-conversations", Box::new(MistralConversationsApi)),
         ("openai-completions", Box::new(OpenAICompletionsApi)),
         ("openai-responses", Box::new(OpenAIResponsesApi)),
     ];

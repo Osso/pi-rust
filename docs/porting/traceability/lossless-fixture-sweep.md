@@ -1,5 +1,7 @@
 # Q18 native fixture sweep
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** Retired-provider test and drift entries below are historical, not active acceptance items.
+
 ## Executed coding fixture sweep (2026-10-22)
 
 Active scope: 213 v2 list (63 files, 59 targets); native fixture migration only, no unrelated production semantics. Initial 57-target execution at 4176e071 (two codex targets compiler-blocked on shared bundled helper): 471 passed, 16 failed, 8 ignored, zero compiler warnings. Evidence: `fixtures-green-native.log`. Table names use original failing test names. Frozen references below are relative to `packages/coding-agent/src/core/` unless stated.

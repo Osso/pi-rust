@@ -20,20 +20,15 @@ One shared native signal carrier matches Node AbortController/AbortSignal and th
 
 - [x] OpenAI/Anthropic SDK fetch wrappers retain their own signal and default abort reason, deliberately discard caller custom reasons as pinned SDKs do, clear header timers after fetch, and preserve caller listeners after completion. Their connection timeout classification consumes branded fetch rejections and native cause/value conversion.
 
-- [x] GitHub Copilot model availability gets an independent 5s TimeoutError signal through fetch/body and propagates its DOMException rejection unchanged.
-
 - [x] Bundled Codex hosted tools expose custom timeout Error reasons and synchronous caller reasons. Web search rejects pre-abort before invoking its worker and converts only non-Error reasons to its generic abort message; image generation still invokes its worker. Clear timers at completion without breaking retained caller forwarding.
 
-- [x] Google SDK child signals discard caller custom reasons but preserve lifecycle; send/body non-Error failures use JSON text. Mistral Request signals forward exact reasons synchronously, omit default deadlines for supplied callers, and classify request rejection using structural fields plus actual built-in Error constructor identity.
-
-- [x] Bedrock pre-request/header failures preserve Error messages and DOMException message/code in `Request aborted: ...`; truthy raw values use native `String(reason)`, and falsey raw values remain generic. Cancellation after headers surfaces the real Node body failure; the final post-stream caller check remains separate.
+- [x] Google SDK child signals discard caller custom reasons but preserve lifecycle; send/body non-Error failures use JSON text.
 
 - [x] Auth callbacks, credential operations, queued mutations and storage locks retain the actual signal reason instead of manufacturing a generic cancellation. Legacy OAuth refresh catches use Error.message or shared JS String(value), preserve the original cause, and propagate conversion failures. [Boundary proof](../porting/traceability/auth-types.md).
 
 ## How it works
 
 - [Carrier API, consumer audit and proof](../porting/traceability/shared-abort.md).
-- [Bedrock Smithy abort and stream-error boundaries](../porting/traceability/bedrock-converse-stream.md).
 
 ## Implementation inventory
 

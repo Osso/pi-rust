@@ -1,5 +1,7 @@
 # Frozen chat literal catalogs
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The current native catalog contract is the ordered retained-provider projection: 33 providers and 898 models. The full-export counts, manifests, comparisons, and test results below describe the pre-removal port.
+
 Source: [common pin](../source-lock.json), `258073c32c31095f6c887f64585f3820893aa130` (read-only). Contract: [chat catalogs](../../specs/chat-catalogs.md).
 
 Rust: `providers/models_data.rs`, `model_catalogs_generated.rs`, and exactly 36 `data/providers/*.json` records containing 1,062 models. Source `as const` data is embedded; returned native owned copies do not claim mutable JS alias/reference semantics. No factory imports or calls in the loader. The reader now uses lossless `JsValue` parsing and Model deserialization: human names retain exact UTF16, opaque IDs reject unpaired units explicitly. The generator/reader boundary is separately proved in [generator traceability](model-catalog-generator.md).

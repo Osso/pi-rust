@@ -1,5 +1,7 @@
 # Amazon Bedrock provider — common pin
 
+> **Retired module.** The [direct-provider removal decision](../../specs/retired-direct-providers.md) supersedes this contract. The implementation and test records below are historical only.
+
 Frozen `packages/ai/src/providers/amazon-bedrock.ts`, `4f9e6f8a4` (35 lines). Rust `providers/amazon_bedrock.rs`.
 
 | Frozen symbol / branch | Lines | Proof |

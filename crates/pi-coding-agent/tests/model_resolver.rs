@@ -177,7 +177,7 @@ fn strict_mode_rejects_invalid_suffix() {
 #[test]
 fn exact_reference_rejects_ambiguity() {
     let models = vec![
-        model("azure-openai-responses", "gpt-5.6-sol", "GPT 5.6 Sol"),
+        model("openai", "gpt-5.6-sol", "GPT 5.6 Sol"),
         model("openai-codex", "gpt-5.6-sol", "GPT 5.6 Sol"),
     ];
     assert!(find_exact_model_reference_match(&"gpt-5.6-sol".into(), &models).is_none());
@@ -386,7 +386,10 @@ fn defaults_match_the_source_catalog() {
     assert_eq!(default_model_for_provider("vercel-ai-gateway"), Some("zai/glm-5.1"));
     assert_eq!(default_model_for_provider("openai-codex-team"), Some("gpt-5.5"));
     for provider in [
+        "amazon-bedrock",
         "azure-openai-responses",
+        "github-copilot",
+        "mistral",
         "radius",
         "baseten",
         "qwen-token-plan",
@@ -395,7 +398,7 @@ fn defaults_match_the_source_catalog() {
     ] {
         assert_eq!(default_model_for_provider(provider), None);
     }
-    assert_eq!(DEFAULT_MODEL_PER_PROVIDER.len(), 36);
+    assert_eq!(DEFAULT_MODEL_PER_PROVIDER.len(), 33);
 }
 
 #[tokio::test]
@@ -683,7 +686,7 @@ fn cli_reports_no_models() {
 #[test]
 fn cli_prefers_the_only_authenticated_exact_provider() {
     let models = vec![
-        model("azure-openai-responses", "gpt-5.6-sol", "GPT 5.6 Sol"),
+        model("openai", "gpt-5.6-sol", "GPT 5.6 Sol"),
         model("openai-codex", "gpt-5.6-sol", "GPT 5.6 Sol"),
     ];
     let runtime = stub(models, vec!["openai-codex"]);
@@ -702,7 +705,7 @@ fn cli_prefers_the_only_authenticated_exact_provider() {
 #[test]
 fn cli_requires_a_provider_for_ambiguous_unauthed_exact_ids() {
     let models = vec![
-        model("azure-openai-responses", "gpt-5.6-sol", "GPT 5.6 Sol"),
+        model("openai", "gpt-5.6-sol", "GPT 5.6 Sol"),
         model("openai-codex", "gpt-5.6-sol", "GPT 5.6 Sol"),
     ];
     let runtime = stub(models, vec![]);
@@ -717,7 +720,7 @@ fn cli_requires_a_provider_for_ambiguous_unauthed_exact_ids() {
     assert_eq!(id, None);
     let error = error.unwrap();
     assert!(error.contains("Model \"gpt-5.6-sol\" is ambiguous across providers"));
-    assert!(error.contains("azure-openai-responses/gpt-5.6-sol"));
+    assert!(error.contains("openai/gpt-5.6-sol"));
     assert!(error.contains("openai-codex/gpt-5.6-sol"));
     assert!(error.contains("Use --provider or provider/model"));
 }
@@ -779,7 +782,7 @@ fn cli_resolves_provider_prefixed_fuzzy_patterns() {
 
 #[test]
 fn cli_prefers_fuzzy_matches_on_authenticated_providers() {
-    let mut models = vec![model("amazon-bedrock", "us.claude-sonnet-5", "Claude Sonnet 5")];
+    let mut models = vec![model("openrouter", "anthropic/claude-sonnet-5", "Claude Sonnet 5")];
     models.extend(mock_models());
     let runtime = stub(models, vec!["anthropic"]);
     let (provider, id, thinking, error) = cli(
@@ -827,10 +830,7 @@ fn cli_requires_a_unique_authenticated_provider_for_bare_exact_ids_with_thinking
 #[test]
 fn cli_inline_api_key_does_not_use_configured_auth_to_choose_a_provider() {
     let shared = |provider: &str| model(provider, "gpt-5.6-sol", "GPT 5.6 Sol");
-    let runtime = stub(
-        vec![shared("azure-openai-responses"), shared("openai-codex")],
-        vec!["openai-codex"],
-    );
+    let runtime = stub(vec![shared("openai"), shared("openai-codex")], vec!["openai-codex"]);
     let result = resolve_cli_model(
         &ResolveCliModelOptions {
             cli_model: Some("gpt-5.6-sol".into()),

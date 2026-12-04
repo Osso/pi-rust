@@ -2,6 +2,8 @@
 
 Port the selection rules of `packages/coding-agent/src/core/model-resolver.ts` at the [common pin](../porting/source-lock.json). Model resolution uses the model registry and does not make provider requests.
 
+Built-in defaults apply only to retained providers; see the [direct-provider removal decision](retired-direct-providers.md).
+
 ## What it must do
 
 - [x] Match the ordered provider-default table in the pinned source.

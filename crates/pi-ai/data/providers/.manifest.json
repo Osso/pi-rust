@@ -152,7 +152,6 @@
     }
   ],
   "files": {
-    "amazon-bedrock.json": "8d8fcac13c5f67cce10c21483f4ef2f5c5ad31013438115c719bc46cb6b2430f",
     "ant-ling.json": "fd75b9a67b9b39d0783ddd4cc64b0b127deade770e84c1a7a159e491e265a770",
     "anthropic.json": "3dc185030bde3a8985dac0b651770180260372220fa2b83d5a2119e2beca4a30",
     "cerebras.json": "18c6d4b27762b12a87735816b53bed3bcca6d4247e33aad59f1db361953a009a",
@@ -160,7 +159,6 @@
     "cloudflare-workers-ai.json": "16f4b325a12728f4ef49b5644901486c931204080ff5e98ca06fdc1022f1a5c6",
     "deepseek.json": "2653df5614330718adfa823c863406c359958573e89c0b9a237e61b72029c476",
     "fireworks.json": "2f9e5a691ec80390bb33204d74709bfc3c3e903a751ca8bd1698b551605e94d2",
-    "github-copilot.json": "6ee9bf37229b3fa7d79c418a5f6943741cc46b43ae0a1bbce78afd433874e6de",
     "google.json": "f7413c4ea7370ed3c241821b122d86838989e57d2299a4e29c861485ee9f7e24",
     "google-vertex.json": "8f817fe0660c23e0b7d0e9755ec3e01fc025a6d48f20c1d28d5dd6e9a9368320",
     "groq.json": "265bf6bff588ab183f5dbec26a14c42e3f4b4171340087c887c41acb66e222c3",
@@ -168,7 +166,6 @@
     "kimi-coding.json": "14aff47fba614909890555616c51f428c693e301b1bfc9b8bbcbcfb43ab9485a",
     "minimax.json": "a963471a0a9ae781730289a3a1061c367b256c10b0c43e944776337c79c7dbd6",
     "minimax-cn.json": "dce8b056838b29845cb24d532048c2587cae6364a38336befd9d384795343afc",
-    "mistral.json": "4519625d2cda29f369b0d833c7c7f0901ab142eeb25373820ce692a2ed54a463",
     "moonshotai.json": "34902e4e593879ee83c7077e56eca58fda5e0780f735991e40ce661db8e29b4b",
     "moonshotai-cn.json": "cd92af0014777fb876ab08a1af697de7caa90603d75fd4bb4bb12ad8cd208ae2",
     "nvidia.json": "3b71085466cf26f80bec8a3a7395dc5f34886f9b2d97f829218650f25da6c6ad",

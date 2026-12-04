@@ -1,20 +1,14 @@
-//! Provider-owned auth behavior: Anthropic, Amazon Bedrock, Cloudflare, Vertex,
-//! and GitHub Copilot model filtering.
+//! Provider-owned auth behavior: Anthropic, Cloudflare, and Vertex.
 
 use pi_js_compat::js_json::JsString;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pi_ai::auth::{
-    ApiKeyCredential, ApiKeyResolveInput, AuthContext, AuthPromptKind, AuthResult, Credential, CredentialStore,
-    InMemoryCredentialStore, OAuthCredential,
-};
+use pi_ai::auth::{ApiKeyCredential, ApiKeyResolveInput, AuthContext, AuthPromptKind, AuthResult};
 use pi_ai::models::{CreateModelsOptions, Models, MutableModels, Provider, create_models};
-use pi_ai::providers::amazon_bedrock::amazon_bedrock_provider;
 use pi_ai::providers::anthropic::anthropic_provider;
 use pi_ai::providers::cloudflare_ai_gateway::cloudflare_ai_gateway_provider;
 use pi_ai::providers::cloudflare_workers_ai::cloudflare_workers_ai_provider;
-use pi_ai::providers::github_copilot::github_copilot_provider;
 use pi_ai::providers::google_vertex::google_vertex_provider;
 use pi_ai::request::BoxFuture;
 use pi_ai::types::ProviderEnv;
@@ -257,101 +251,6 @@ fn anthropic_login_prompts_for_a_secret() {
         interaction.prompts()[0].kind,
         AuthPromptKind::Secret { ref message, .. } if message == "Enter Anthropic API key"
     ));
-}
-
-#[test]
-fn bedrock_provider_matches_frozen_module_without_login() {
-    let provider = amazon_bedrock_provider();
-    let mut oracle = oracle::TsOracle::spawn(
-        "provider-module-oracle.ts",
-        "packages/ai/src/providers/amazon-bedrock.ts",
-    );
-    assert_eq!(
-        provider_descriptor(provider.as_ref()),
-        oracle.request(&json!({
-            "factory": "amazonBedrockProvider", "operation": "describe"
-        }))
-    );
-    for env in [
-        vec![],
-        vec![("AWS_PROFILE", "dev")],
-        vec![("AWS_BEARER_TOKEN_BEDROCK", "token")],
-        vec![("AWS_ACCESS_KEY_ID", "id"), ("AWS_SECRET_ACCESS_KEY", "secret")],
-        vec![("AWS_CONTAINER_CREDENTIALS_FULL_URI", "http://unused")],
-    ] {
-        let expected = oracle.request(&json!({
-            "factory": "amazonBedrockProvider", "operation": "resolve",
-            "env": env.iter().cloned().collect::<BTreeMap<_, _>>()
-        }));
-        assert_eq!(
-            serde_json::to_value(resolve_optional(provider.as_ref(), auth_context(&env, &[]), None)).unwrap(),
-            expected
-        );
-    }
-}
-
-#[test]
-fn bedrock_resolve_detects_stored_and_ambient_credentials() {
-    let provider = amazon_bedrock_provider();
-
-    let stored = resolve(
-        provider.as_ref(),
-        auth_context(&[], &[]),
-        Some(api_key_credential("token")),
-    );
-    assert_eq!(stored.auth.api_key, Some("token".into()));
-    assert_eq!(stored.env, None);
-    assert_eq!(stored.source.as_ref(), Some(&JsString::from("stored credential")));
-
-    let bearer = resolve(
-        provider.as_ref(),
-        auth_context(&[("AWS_BEARER_TOKEN_BEDROCK", "token")], &[]),
-        None,
-    );
-    assert_eq!(
-        bearer.source.as_ref(),
-        Some(&JsString::from("AWS_BEARER_TOKEN_BEDROCK"))
-    );
-
-    let profile = resolve(provider.as_ref(), auth_context(&[("AWS_PROFILE", "dev")], &[]), None);
-    assert_eq!(profile.auth, pi_ai::auth::ModelAuth::default());
-    assert_eq!(profile.source.as_ref(), Some(&JsString::from("AWS_PROFILE")));
-
-    let stored_profile = resolve_optional(
-        provider.as_ref(),
-        auth_context(&[], &[]),
-        Some(ApiKeyCredential {
-            key: None,
-            env: Some(ProviderEnv::from([("AWS_PROFILE".into(), "work".into())])),
-        }),
-    );
-    assert_eq!(stored_profile, None);
-
-    let keys = resolve(
-        provider.as_ref(),
-        auth_context(&[("AWS_ACCESS_KEY_ID", "id"), ("AWS_SECRET_ACCESS_KEY", "secret")], &[]),
-        None,
-    );
-    assert_eq!(keys.source.as_ref(), Some(&JsString::from("AWS access keys")));
-
-    let ecs = resolve(
-        provider.as_ref(),
-        auth_context(&[("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/creds")], &[]),
-        None,
-    );
-    assert_eq!(ecs.source.as_ref(), Some(&JsString::from("ECS task role")));
-
-    let web_identity = resolve(
-        provider.as_ref(),
-        auth_context(&[("AWS_WEB_IDENTITY_TOKEN_FILE", "/tmp/token")], &[]),
-        None,
-    );
-    assert_eq!(
-        web_identity.source.as_ref(),
-        Some(&JsString::from("web identity token"))
-    );
-
-    assert!(resolve_optional(provider.as_ref(), auth_context(&[], &[]), None).is_none());
 }
 
 #[test]
@@ -686,96 +585,6 @@ fn vertex_stored_credential_owns_resolution_without_ambient_fallback() {
         );
         assert_eq!(json!(actual), expected, "credential {credential:?}");
     }
-}
-
-fn oauth_credential(extra: Value) -> Credential {
-    let mut credential = OAuthCredential::new("refresh", "access", 0.0);
-    let Value::Object(extra) = extra else { panic!("object") };
-    credential.extra = extra
-        .into_iter()
-        .map(|(key, value)| (key.into(), value.into()))
-        .collect();
-    Credential::OAuth(credential)
-}
-
-fn copilot_available_ids(_credential: Option<&Credential>) -> Vec<String> {
-    let provider = github_copilot_provider();
-    provider
-        .get_models()
-        .unwrap()
-        .into_iter()
-        .map(|model| model.id)
-        .collect()
-}
-
-#[test]
-fn github_copilot_preserves_models_independent_of_available_model_ids() {
-    let provider = github_copilot_provider();
-    let all: Vec<String> = provider
-        .get_models()
-        .unwrap()
-        .into_iter()
-        .map(|model| model.id)
-        .collect();
-    assert!(all.contains(&"gpt-5.4".to_owned()));
-
-    let filtered = copilot_available_ids(Some(&oauth_credential(json!({
-        "availableModelIds": ["gpt-5.4", "claude-opus-4.7"]
-    }))));
-    // Common-pin github-copilot.ts does not install filterModels.
-    assert_eq!(filtered, all);
-
-    // Non-array / non-string payloads fall back to the full catalog.
-    assert_eq!(
-        copilot_available_ids(Some(&oauth_credential(json!({"availableModelIds": "gpt-5.4"})))),
-        all
-    );
-    assert_eq!(
-        copilot_available_ids(Some(&oauth_credential(json!({"availableModelIds": ["gpt-5.4", 7]})))),
-        all
-    );
-    assert_eq!(copilot_available_ids(Some(&oauth_credential(json!({})))), all);
-    assert_eq!(copilot_available_ids(None), all);
-    assert_eq!(
-        copilot_available_ids(Some(&Credential::ApiKey(api_key_credential("token")))),
-        all
-    );
-}
-
-#[test]
-fn github_copilot_available_models_ignore_picker_ids_in_stored_credential() {
-    let store = Arc::new(InMemoryCredentialStore::new());
-    let credential = oauth_credential(json!({"availableModelIds": ["gpt-5.4"]}));
-    tokio::runtime::Runtime::new().expect("runtime").block_on(async {
-        store
-            .modify(
-                "github-copilot",
-                Arc::new(move |_| {
-                    let credential = credential.clone();
-                    Box::pin(async move { Ok(Some(credential)) })
-                }),
-            )
-            .await
-            .expect("store credential");
-    });
-
-    let models = create_models(CreateModelsOptions {
-        credentials: Some(store as Arc<dyn CredentialStore>),
-        ..Default::default()
-    });
-    models.set_provider(github_copilot_provider());
-    let ids: Vec<String> = models
-        .get_models(Some("github-copilot"))
-        .into_iter()
-        .map(|model| model.id)
-        .collect();
-    let expected: Vec<String> = github_copilot_provider()
-        .get_models()
-        .unwrap()
-        .into_iter()
-        .map(|model| model.id)
-        .collect();
-    assert_eq!(ids, expected);
 }
 
 #[test]

@@ -1,5 +1,7 @@
 # Model resolver
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** Retired built-in model defaults are excluded. Whole default-table comparisons below precede this change.
+
 Frozen source: `packages/coding-agent/src/core/model-resolver.ts` at pin `258073c32` (740 lines). The resolver uses the registry's ordered model lists and auth/disabled-model queries; it does not issue provider requests.
 
 | Behavior | Rust representation | Proof |

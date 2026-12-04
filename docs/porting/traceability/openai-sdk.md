@@ -1,5 +1,7 @@
 # openai-sdk traceability
 
+> **Scope after the [direct-provider removal decision](../../specs/retired-direct-providers.md).** The shared SDK transport remains; Azure consumer proof is historical.
+
 ## Q4 common-pin SDK identity
 
 Frozen installed `node_modules/openai/package.json:3` and `core/error.mjs:67–69` identify SDK6.26.0 and APIUserAbortError text `Request was aborted.`. Native SDK headers now use6.26.0, with client names `OpenAI/JS` versus Azure's `AzureOpenAI/JS`, and retry-layer abort formatting matches that exact message. Unmasked Azure whole-provider differential reproduced the wrong client name, then passed all11 scenarios after selecting the configured SDK class name (`azure-sdk-name-green.log`). Three corrected actual-SDK differentials proved RED version6.40→6.26, then advanced to independent body/shape drifts; OpenRouter Images now GREEN13 behavioral +1 whole differential after two abort REDs. Revision `6ec0609f` + identity slice, `/tmp/pi-rust-repin-delta-ai/ledger.md`.

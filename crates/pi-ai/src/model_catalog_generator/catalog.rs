@@ -11,9 +11,6 @@ fn is_id(model: &JsValue, ids: &[&str]) -> bool {
 fn is_provider(model: &JsValue, providers: &[&str]) -> bool {
     providers.iter().any(|provider| same(model, "provider", provider))
 }
-pub(super) fn numeric(value: &JsValue) -> Result<f64, GeneratorError> {
-    pi_js_compat::js_json::to_js_number(value).map_err(type_error)
-}
 fn rates(values: [f64; 4]) -> JsValue {
     object([
         ("input", JsValue::Number(values[0])),
@@ -115,7 +112,7 @@ fn apply_overrides(model: &mut JsValue) -> Result<(), GeneratorError> {
         }
         metadata::merge(model, "thinkingLevelMap", patch);
     }
-    if is_provider(model, &["anthropic", "opencode", "opencode-go", "github-copilot"])
+    if is_provider(model, &["anthropic", "opencode", "opencode-go"])
         && is_id(
             model,
             &[
@@ -316,12 +313,6 @@ fn add_missing_models(models: &mut Vec<JsValue>) {
                 ("maxTokens", number(8192)),
             ]));
         }
-    }
-    if !models
-        .iter()
-        .any(|model| same(model, "provider", "mistral") && same(model, "id", "mistral-medium-3.5"))
-    {
-        models.push(literal(json!({"id":"mistral-medium-3.5","name":"Mistral Medium 3.5","api":"mistral-conversations","provider":"mistral","baseUrl":"https://api.mistral.ai","reasoning":true,"input":["text","image"],"cost":{"input":1.5,"output":7.5,"cacheRead":0,"cacheWrite":0},"contextWindow":262144,"maxTokens":262144})));
     }
     for (id, name, input, context) in [
         ("auto", "Auto", json!(["text", "image"]), 2000000),

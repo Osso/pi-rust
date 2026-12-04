@@ -15,7 +15,6 @@ const names = [
 	"getTogetherCompat",
 	"getTogetherThinkingLevelMap",
 	"getAnthropicMessagesCompat",
-	"getBedrockBaseUrl",
 	"normalizeNvidiaModelId",
 	"roundCost",
 	"fetchNvidiaNimModelIds",
@@ -24,6 +23,14 @@ const names = [
 	"loadModelsDevData",
 	"generateModels",
 ];
+// Remove only the retired first-party catalog producers. The pin already omits Azure.
+// Run the rest of the frozen generator, including its log and write ordering.
+const removedCatalogConditions = new Set([
+	'data["amazon-bedrock"]?.models',
+	"data.mistral?.models",
+	'data["github-copilot"]?.models',
+	'!allModels.some((m) => m.provider === "mistral" && m.id === "mistral-medium-3.5")',
+]);
 const input = fs.readFileSync(path, "utf8");
 const cloudflare = await import(
 	pathToFileURL(join(dirname(path), "../src/api/cloudflare.ts")).href
@@ -32,6 +39,11 @@ const transformer: import("typescript").TransformerFactory<
 	import("typescript").SourceFile
 > = (context) => (root) => {
 	const visit: import("typescript").Visitor = (node) => {
+		if (
+			ts.isIfStatement(node) &&
+			removedCatalogConditions.has(node.expression.getText(root))
+		)
+			return undefined;
 		if (
 			ts.isVariableStatement(node) &&
 			node.declarationList.declarations.some(

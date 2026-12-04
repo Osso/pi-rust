@@ -20,10 +20,6 @@ pub mod generator_repin_fetch;
 pub mod generator_repin_ingress;
 #[path = "generator_repin_metadata.rs"]
 pub mod generator_repin_metadata;
-#[path = "github_copilot_headers.rs"]
-pub mod github_copilot_headers;
-#[path = "github_copilot_oauth.rs"]
-pub mod github_copilot_oauth;
 #[path = "google_api.rs"]
 pub mod google_api;
 #[path = "google_shared.rs"]
@@ -60,8 +56,6 @@ pub mod lossless_oauth_callbacks;
 pub mod lossless_provider_errors;
 #[path = "lossless_sdk_boundaries.rs"]
 pub mod lossless_sdk_boundaries;
-#[path = "mistral_conversations.rs"]
-pub mod mistral_conversations;
 #[path = "native_number_decode.rs"]
 pub mod native_number_decode;
 #[path = "node_http_proxy.rs"]

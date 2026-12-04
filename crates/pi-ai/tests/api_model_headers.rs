@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use pi_ai::api::{
-    anthropic_messages_lazy, azure_openai_responses, google_generative_ai, google_vertex, mistral_conversations,
-    openai_codex_responses, openai_completions, openai_responses,
+    anthropic_messages_lazy, google_generative_ai, google_vertex, openai_codex_responses, openai_completions,
+    openai_responses,
 };
 use pi_ai::auth::{ProviderAuth, env_api_key_auth};
 use pi_ai::models::{
@@ -47,7 +47,7 @@ impl Fetch for HeaderFetch {
     }
 }
 
-fn assert_wire_headers(fetch: &HeaderFetch, api: &str, expects_model_header: bool) {
+fn assert_wire_headers(fetch: &HeaderFetch, api: &str) {
     let requests = fetch.0.lock().unwrap();
     assert_eq!(requests.len(), 1, "{api} must reach fake HTTP exactly once");
     let headers = &requests[0].headers;
@@ -55,7 +55,7 @@ fn assert_wire_headers(fetch: &HeaderFetch, api: &str, expects_model_header: boo
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(SENTINEL))
         .map(|(_, value)| value.as_str());
-    assert_eq!(model_header, expects_model_header.then_some("model-value"), "{api}");
+    assert_eq!(model_header, Some("model-value"), "{api}");
     assert!(
         headers
             .iter()
@@ -88,11 +88,8 @@ fn proof_options(fetch: Arc<HeaderFetch>) -> SimpleStreamOptions {
                     Some("request-value".into()),
                 )])),
                 env: Some(IndexMap::from([
-                    ("AWS_REGION".into(), "us-east-1".into()),
-                    ("AWS_BEARER_TOKEN_BEDROCK".into(), "test-key".into()),
                     ("GOOGLE_CLOUD_PROJECT".into(), "project".into()),
                     ("GOOGLE_CLOUD_LOCATION".into(), "us-central1".into()),
-                    ("AZURE_OPENAI_BASE_URL".into(), "https://headers.test/openai".into()),
                 ])),
                 ..Default::default()
             },
@@ -125,22 +122,10 @@ async fn every_api_adapter_keeps_its_frozen_model_header_behavior_on_the_wire() 
             Arc::new(openai_codex_responses::openai_codex_responses_api()),
         ),
         (
-            "azure-openai-responses",
-            Arc::new(azure_openai_responses::azure_open_ai_responses_api()),
-        ),
-        (
             "google-generative-ai",
             Arc::new(google_generative_ai::google_generative_ai_api()),
         ),
         ("google-vertex", Arc::new(google_vertex::google_vertex_api())),
-        (
-            "mistral-conversations",
-            Arc::new(mistral_conversations::mistral_conversations_api()),
-        ),
-        (
-            "bedrock-converse-stream",
-            Arc::new(pi_ai::api::bedrock_converse_stream::BedrockProviderModule),
-        ),
     ];
     for (api, streams) in apis {
         let model = proof_model(api);
@@ -172,8 +157,7 @@ async fn every_api_adapter_keeps_its_frozen_model_header_behavior_on_the_wire() 
             !fetch.0.lock().unwrap().is_empty(),
             "{api} failed before HTTP: {result:?}"
         );
-        // Frozen Bedrock :214 consumes options.headers only; all other chat APIs consume model.headers.
-        assert_wire_headers(&fetch, api, api != "bedrock-converse-stream");
+        assert_wire_headers(&fetch, api);
     }
     let fetch = Arc::new(HeaderFetch::default());
     let model: ImagesModel = serde_json::from_value(json!({
@@ -202,5 +186,5 @@ async fn every_api_adapter_keeps_its_frozen_model_header_behavior_on_the_wire() 
     )
     .await
     .unwrap();
-    assert_wire_headers(&fetch, "openrouter-images", true);
+    assert_wire_headers(&fetch, "openrouter-images");
 }

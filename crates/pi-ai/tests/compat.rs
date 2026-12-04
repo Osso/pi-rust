@@ -31,16 +31,13 @@ use pi_ai::types::{
 };
 use pi_ai::utils::event_stream::{AssistantMessageEventStream, create_assistant_message_event_stream};
 
-const BUILTIN_APIS: [&str; 9] = [
+const BUILTIN_APIS: [&str; 6] = [
     "anthropic-messages",
     "openai-completions",
     "openai-responses",
     "openai-codex-responses",
-    "azure-openai-responses",
     "google-generative-ai",
     "google-vertex",
-    "mistral-conversations",
-    "bedrock-converse-stream",
 ];
 
 /// The api registry is process-global; serialize tests that mutate it.
