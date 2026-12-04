@@ -380,7 +380,7 @@ fn insert_signature(part: &mut JsObject, signature: Option<&str>) {
 }
 
 fn is_valid_thought_signature(signature: &str) -> bool {
-    if signature.is_empty() || signature == SKIP_THOUGHT_SIGNATURE || signature.len() % 4 != 0 {
+    if signature.is_empty() || signature == SKIP_THOUGHT_SIGNATURE || !signature.len().is_multiple_of(4) {
         return false;
     }
     let unpadded = signature.trim_end_matches('=');
