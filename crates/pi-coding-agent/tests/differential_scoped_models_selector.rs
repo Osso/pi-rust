@@ -372,6 +372,20 @@ fn scoped_model_state_cases(base: Vec<Value>, custom_cancel: Value, inherited: V
             ),
         ),
         (
+            "reorder-later-enabled-duplicate",
+            request(
+                vec![fixture("a", "Alpha"), fixture("b", "Beta"), fixture("c", "Gamma")],
+                Some(vec!["provider/a", "provider/b", "provider/a", "provider/c"]),
+                vec![
+                    key("\u{1b}[B"),
+                    key("\u{1b}[B"),    // Select the second a.
+                    key("\u{1b}[1;3A"), // First a is already at the upper boundary.
+                    key("\u{1b}[1;3B"), // Swap to [b, a, a, c] and select the first a.
+                    key("\u{13}"),      // Persist the callback order, including both copies.
+                ],
+            ),
+        ),
+        (
             "live-search-input",
             request(
                 base.clone(),

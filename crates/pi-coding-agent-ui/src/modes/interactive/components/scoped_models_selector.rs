@@ -80,22 +80,6 @@ fn clear_all(enabled_ids: &EnabledIds, all_ids: &[JsString], target_ids: Option<
     Some(ids.iter().filter(|id| !targets.contains(id)).cloned().collect())
 }
 
-fn move_id(enabled_ids: &EnabledIds, id: &JsString, delta: isize) -> EnabledIds {
-    let Some(ids) = enabled_ids else {
-        return None;
-    };
-    let mut list = ids.clone();
-    let Some(index) = list.iter().position(|enabled| enabled == id) else {
-        return Some(list);
-    };
-    let new_index = index as isize + delta;
-    if new_index < 0 || new_index >= list.len() as isize {
-        return Some(list);
-    }
-    list.swap(index, new_index as usize);
-    Some(list)
-}
-
 #[derive(Clone)]
 struct ModelItem {
     full_id: JsString,
@@ -368,27 +352,20 @@ impl ScopedModelsSelectorComponent {
     }
 
     fn reorder(&mut self, delta: isize) {
-        if self.enabled_ids.is_none() {
+        let Some(ids) = &mut self.enabled_ids else {
             return;
-        }
+        };
         let Some(item) = self.filtered_items.get(self.selected_index as usize) else {
             return;
         };
-        if !is_enabled(&self.enabled_ids, &item.full_id) {
+        let Some(current) = ids.iter().position(|id| *id == item.full_id) else {
             return;
-        }
-        let current_index = self
-            .enabled_ids
-            .as_ref()
-            .and_then(|ids| ids.iter().position(|id| *id == item.full_id))
-            .expect("enabled model is present in enabled IDs") as isize;
-        let new_index = current_index + delta;
-        let length = self.enabled_ids.as_ref().map_or(0, Vec::len) as isize;
-        if new_index < 0 || new_index >= length {
+        };
+        let Some(next) = current.checked_add_signed(delta).filter(|&index| index < ids.len()) else {
             return;
-        }
+        };
         let full_id = item.full_id.clone();
-        self.enabled_ids = move_id(&self.enabled_ids, &full_id, delta);
+        ids.swap(current, next);
         self.is_dirty = true;
         self.refresh();
         self.selected_index = self
