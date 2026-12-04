@@ -96,16 +96,6 @@ fn move_id(enabled_ids: &EnabledIds, id: &JsString, delta: isize) -> EnabledIds 
     Some(list)
 }
 
-fn get_sorted_ids(enabled_ids: &EnabledIds, all_ids: &[JsString]) -> Vec<JsString> {
-    let Some(ids) = enabled_ids else {
-        return all_ids.to_vec();
-    };
-    let enabled_set: HashSet<&JsString> = ids.iter().collect();
-    let mut result = ids.clone();
-    result.extend(all_ids.iter().filter(|id| !enabled_set.contains(id)).cloned());
-    result
-}
-
 #[derive(Clone)]
 struct ModelItem {
     full_id: JsString,
@@ -215,16 +205,20 @@ impl ScopedModelsSelectorComponent {
     }
 
     fn build_items(&self) -> Vec<ModelItem> {
-        get_sorted_ids(&self.enabled_ids, &self.all_ids)
-            .into_iter()
-            .filter_map(|id| {
-                self.model_for(&id).cloned().map(|model| ModelItem {
-                    model,
-                    enabled: is_enabled(&self.enabled_ids, &id),
-                    full_id: id,
-                })
+        let build = |id: &JsString, enabled| {
+            self.model_for(id).cloned().map(|model| ModelItem {
+                full_id: id.clone(),
+                model,
+                enabled,
             })
-            .collect()
+        };
+        let Some(enabled_ids) = &self.enabled_ids else {
+            return self.all_ids.iter().filter_map(|id| build(id, true)).collect();
+        };
+        let enabled_set: HashSet<_> = enabled_ids.iter().collect();
+        let enabled = enabled_ids.iter().filter_map(|id| build(id, true));
+        let disabled = self.all_ids.iter().filter(|id| !enabled_set.contains(id));
+        enabled.chain(disabled.filter_map(|id| build(id, false))).collect()
     }
 
     fn get_footer_text(&self) -> JsString {

@@ -5,8 +5,8 @@ Authority: whole 359-line module at pin `258073c32`; compare the earlier common 
 | Export / helper / branch | Native mapping | Behavioral proof |
 |---|---|---|
 | ModelsConfig / ModelsCallbacks, constructor | owned available models and configured IDs; retained typed Input/list/footer children | null/subset/empty/duplicate/missing-ID configurations; complete source/native frames |
-| source Map keys and available-ID array | HashMap lookup retains last duplicate model; ordered Vec retains every available ID | duplicate key with first/last names; source shows last name for both rows |
-| isEnabled / toggle / getSortedIds | configured missing IDs filtered at construction; preserve order/available duplicates | constructor, scoped-subset and callback payload cases |
+| Model lookup and row construction | Last registry entry wins for duplicate model IDs. The enabled prefix preserves configured order and duplicates; the suffix visits all catalog IDs in order, excluding IDs present in the enabled prefix. The all-enabled sentinel is distinct from an explicit empty list. | duplicate key with first/last names; source shows last name for both rows; constructor, scoped-subset and callback payload cases |
+| Enablement and toggle | configured missing IDs filtered at construction | null/subset/empty/duplicate/missing-ID configurations |
 | enableAll / clearAll | literal null/filter/target semantics, including frozen length-only collapse | all/none/subset/provider/search mutations plus prior scoped-subset differential |
 | move / reorder | configured-order swap, disabled/bounds no-op; after refresh, reselect the moved ID in the filtered list | ordinary moves, boundary no-ops and current filtered-reorder source/native process success |
 | buildItems / getFooterText | only existing model rows; configured count reflects IDs retained after constructor filtering; dirty warning and save hints | exact full frames, stale-ID pruning, mutation callbacks and persist failures |

@@ -358,6 +358,20 @@ fn scoped_model_state_cases(base: Vec<Value>, custom_cancel: Value, inherited: V
             ),
         ),
         (
+            "explicit-scope-ordered-duplicate-rows",
+            request(
+                vec![
+                    fixture("a", "First Alpha"),
+                    fixture("b", "Beta"),
+                    fixture("c", "Gamma"),
+                    fixture("d", "Delta"),
+                    fixture("a", "Last Alpha"),
+                ],
+                Some(vec!["provider/d", "provider/b", "provider/d"]),
+                vec![key("\u{1b}[A"), key("\u{1b}[A"), key("\u{1b}[A"), key("\u{13}")],
+            ),
+        ),
+        (
             "live-search-input",
             request(
                 base.clone(),
