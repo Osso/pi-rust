@@ -117,20 +117,25 @@ impl JsString {
         self.0.iter().copied()
     }
 
+    /// Splits on a single UTF-16 code unit. Panics for supplementary characters.
     pub fn split(&self, separator: char) -> impl Iterator<Item = Self> + '_ {
-        let separator = JsString::from(separator);
-        assert_eq!(separator.len(), 1, "split requires one UTF-16 code unit");
-        let unit = separator.0[0];
+        let unit = Self::split_separator_unit(separator);
         self.0.split(move |item| *item == unit).map(|part| Self(part.to_vec()))
     }
 
+    /// Splits inclusively on a single UTF-16 code unit. Panics for supplementary characters.
     pub fn split_inclusive(&self, separator: char) -> impl Iterator<Item = Self> + '_ {
-        let separator = Self::from(separator);
-        assert_eq!(separator.len(), 1, "split requires one UTF-16 code unit");
-        let unit = separator.0[0];
+        let unit = Self::split_separator_unit(separator);
         self.0
             .split_inclusive(move |item| *item == unit)
             .map(|part| Self(part.to_vec()))
+    }
+
+    fn split_separator_unit(separator: char) -> u16 {
+        u16::try_from(u32::from(separator)).unwrap_or_else(|_| {
+            // Preserve the previous length assertion's panic message.
+            panic!("assertion `left == right` failed: split requires one UTF-16 code unit\n  left: 2\n right: 1")
+        })
     }
 
     pub fn trim_start(&self) -> Self {

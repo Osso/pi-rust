@@ -32,3 +32,37 @@ fn trim_suffix_and_inclusive_lines_never_replace_unmatched_units() {
     let lines = (raw.clone() + "\nlast").split_inclusive('\n').collect::<Vec<_>>();
     assert_eq!(lines, vec![raw + "\n", JsString::from("last")]);
 }
+
+#[test]
+fn split_with_single_unit_non_ascii_separator_preserves_utf16() {
+    let value = JsString::from_utf16(vec![0xd800, 0x00e9, 0x00e9, 0xdfff, 0x00e9]);
+    let parts = value.split('é').collect::<Vec<_>>();
+    assert_eq!(
+        parts.iter().map(JsString::units).collect::<Vec<_>>(),
+        &[&[0xd800][..], &[], &[0xdfff], &[]]
+    );
+
+    let inclusive = value.split_inclusive('é').collect::<Vec<_>>();
+    assert_eq!(
+        inclusive.iter().map(JsString::units).collect::<Vec<_>>(),
+        &[&[0xd800, 0x00e9][..], &[0x00e9], &[0xdfff, 0x00e9]]
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "assertion `left == right` failed: split requires one UTF-16 code unit\n  left: 2\n right: 1"
+)]
+fn split_rejects_supplementary_separator() {
+    let value = JsString::from("a😀b");
+    let _ = value.split('😀');
+}
+
+#[test]
+#[should_panic(
+    expected = "assertion `left == right` failed: split requires one UTF-16 code unit\n  left: 2\n right: 1"
+)]
+fn split_inclusive_rejects_supplementary_separator() {
+    let value = JsString::from("a😀b");
+    let _ = value.split_inclusive('😀');
+}
