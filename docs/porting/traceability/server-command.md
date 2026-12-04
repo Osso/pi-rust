@@ -1,6 +1,6 @@
 # `server-command.ts`
 
-Approved delta from `57306b4d8`: accepting an answer or cancellation for a pending select, confirm, input or editor dialog publishes the ID-only `extension_ui_dismiss` on the worker's sequenced event stream. The frozen reference only removed it from future snapshots. Direct question handling is unchanged.
+Approved TypeScript delta `9060f7fe16a6be6340ffe2ede1af021a632e0c9a` (common pin `57306b4d8` unchanged; Rust development merge `fbf879c9e`): accepting an answer or cancellation for a pending select, confirm, input or editor dialog publishes the ID-only `extension_ui_dismiss` on the worker's sequenced event stream. The frozen reference only removed it from future snapshots. Direct question handling is unchanged.
 
 Re-pin `da40d2590`, `1297a20c6`: `start_session` resolves exactly `~` using the target host's home, stores the true-only `toolSession` flag, and returns its summary even though ordinary listing/update excludes it. Attach and stop also return the hidden worker's summary. `install_started_worker` excludes tool workers from restart ownership; the mixed native/frozen `tool_session_is_excluded_from_owned_session_restart` materializes both worker transcripts, compares the owned-session rows, restarts each daemon, requires the ordinary worker to reopen, and verifies the tool worker cannot attach. See `server_remote` and [server-worker](server-worker.md).
 
