@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 use crate::api::google_client::{GoogleClient, spawn_generate_stream};
 use crate::api::google_generative_ai::GoogleThinkingOptions;
 use crate::api::google_shared::{
-    GoogleThinkingLevel, is_gemini3_flash_id, is_gemini3_pro_id, map_google_thinking_level, model_thinking_level,
-    prepare_generate_content_params, thinking_effort_name,
+    GoogleThinkingLevel, is_gemini3_flash_id, is_gemini3_pro_id, is_gemini4_id, map_google_thinking_level,
+    model_thinking_level, prepare_generate_content_params, thinking_effort_name,
 };
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::simple_options::build_base_options;
@@ -83,7 +83,7 @@ pub fn stream_simple(model: Model, context: Context, options: SimpleStreamOption
             } else {
                 clamped
             };
-            if is_gemini3_pro_id(&model.id) || is_gemini3_flash_id(&model.id) {
+            if is_gemini3_pro_id(&model.id) || is_gemini3_flash_id(&model.id) || is_gemini4_id(&model.id) {
                 let level = match get_gemini3_thinking_level(effort, &model)
                     .map(|fallback| map_google_thinking_level(&model, effort, fallback))
                     .transpose()
@@ -214,7 +214,7 @@ fn thinking_config(model: &Model, thinking: Option<&GoogleThinkingOptions>) -> O
 }
 
 fn get_disabled_thinking_config(model: &Model) -> Value {
-    if is_gemini3_pro_id(&model.id) || model.id == "gemini-3.7-flash" {
+    if is_gemini3_pro_id(&model.id) || model.id == "gemini-3.7-flash" || is_gemini4_id(&model.id) {
         return json!({"thinkingLevel": GoogleThinkingLevel::Low});
     }
     if is_gemini3_flash_id(&model.id) {
@@ -232,6 +232,7 @@ fn get_gemini3_thinking_level(effort: ModelThinkingLevel, model: &Model) -> Opti
         });
     }
     Some(match effort {
+        "minimal" if is_gemini4_id(&model.id) => GoogleThinkingLevel::Low,
         "minimal" => GoogleThinkingLevel::Minimal,
         "low" => GoogleThinkingLevel::Low,
         "medium" => GoogleThinkingLevel::Medium,

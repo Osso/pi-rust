@@ -532,6 +532,12 @@ pub(crate) fn is_gemini3_flash_id(model_id: &str) -> bool {
     gemini3_suffix_matches(model_id, "-flash")
 }
 
+/// `gemini-4[.N]-*` (case-insensitive). Approved TS+Rust fix (2026-12-04): these
+/// models accept only LOW, MEDIUM and HIGH thinking levels, never `thinkingBudget`.
+pub(crate) fn is_gemini4_id(model_id: &str) -> bool {
+    gemini_version_suffix_matches(model_id, "gemini-4", "-")
+}
+
 /// `gemma-4` / `gemma4`.
 pub(crate) fn is_gemma4_id(model_id: &str) -> bool {
     let id = model_id.to_lowercase();
@@ -539,8 +545,13 @@ pub(crate) fn is_gemma4_id(model_id: &str) -> bool {
 }
 
 fn gemini3_suffix_matches(model_id: &str, suffix: &str) -> bool {
+    gemini_version_suffix_matches(model_id, "gemini-3", suffix)
+}
+
+/// Unanchored `<family>(\.\d+)?<suffix>` match on the lowercased id.
+fn gemini_version_suffix_matches(model_id: &str, family: &str, suffix: &str) -> bool {
     let id = model_id.to_lowercase();
-    id.match_indices("gemini-3").any(|(index, prefix)| {
+    id.match_indices(family).any(|(index, prefix)| {
         let rest = &id[index + prefix.len()..];
         let Some(version) = rest.strip_prefix('.') else {
             return rest.starts_with(suffix);

@@ -299,6 +299,53 @@ async fn vertex_stream_simple_without_project_or_env_reports_the_typescript_mess
     );
 }
 
+async fn vertex_simple_thinking_config(model_id: &str, reasoning: Option<pi_ai::types::ThinkingLevel>) -> Value {
+    let fetch = RecordingFetch::new(vec![text_stream()]);
+    let options = SimpleStreamOptions {
+        stream: StreamOptions {
+            request: ProviderRequestOptions {
+                api_key: Some("fake-key".into()),
+                fetch: Some(fetch.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        reasoning,
+        ..Default::default()
+    };
+    let message = collect(vertex_stream_simple(vertex_model(model_id), context(), options)).await;
+    assert_eq!(message.stop_reason, pi_ai::types::StopReason::Stop, "{message:?}");
+    let body: Value = serde_json::from_slice(fetch.requests()[0].body.as_deref().expect("body")).expect("json body");
+    body["generationConfig"]["thinkingConfig"].clone()
+}
+
+#[tokio::test]
+async fn vertex_gemini4_sends_supported_thinking_levels_never_a_budget() {
+    use pi_ai::types::ThinkingLevel;
+    // Vertex rejects thinkingBudget and MINIMAL for Gemini 4 (verified live 2026-12-04).
+    assert_eq!(
+        vertex_simple_thinking_config("gemini-4-neon", None).await,
+        json!({"thinkingLevel": "LOW"})
+    );
+    for (reasoning, level) in [
+        (ThinkingLevel::Minimal, "LOW"),
+        (ThinkingLevel::Low, "LOW"),
+        (ThinkingLevel::Medium, "MEDIUM"),
+        (ThinkingLevel::High, "HIGH"),
+    ] {
+        assert_eq!(
+            vertex_simple_thinking_config("gemini-4-neon", Some(reasoning)).await,
+            json!({"includeThoughts": true, "thinkingLevel": level}),
+            "{reasoning:?}"
+        );
+    }
+    // Gemini 2.5 keeps budget-based thinking.
+    assert_eq!(
+        vertex_simple_thinking_config("gemini-2.5-flash", None).await,
+        json!({"thinkingBudget": 0})
+    );
+}
+
 #[tokio::test]
 async fn lazy_api_wrappers_expose_the_provider_streams_contract() {
     let gemini = google_generative_ai_api();
