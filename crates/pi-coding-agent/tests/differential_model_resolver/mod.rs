@@ -108,30 +108,63 @@ fn parse_cases() -> Vec<(&'static str, Option<bool>)> {
     ]
 }
 
+fn compare_parse_case(
+    oracle: &mut oracle::TsOracle,
+    index: usize,
+    pattern: &str,
+    allow: Option<bool>,
+    models: &[Model],
+) -> Value {
+    let request = json!({
+        "id": index,
+        "operation": "parse",
+        "pattern": pattern,
+        "models": models_json(models),
+        "allowInvalidThinkingLevelFallback": allow,
+    });
+    let expected = oracle.request(&request);
+    assert!(expected["ok"].as_bool().unwrap(), "{expected}");
+    let result = parse_model_pattern(
+        &JsString::from(pattern),
+        models,
+        ParseModelPatternOptions {
+            allow_invalid_thinking_level_fallback: allow,
+        },
+    );
+    let actual = json!({
+        "model": normalize_model(result.model.as_ref()),
+        "thinkingLevel": thinking(result.thinking_level),
+        "warning": result.warning,
+    });
+    assert_eq!(actual, expected["output"], "parse {pattern} (case {index})");
+    actual
+}
+
 fn compare_parse(oracle: &mut oracle::TsOracle, models: &[Model]) {
-    for (index, (pattern, allow)) in parse_cases().into_iter().enumerate() {
-        let request = json!({
-            "id": index,
-            "operation": "parse",
-            "pattern": pattern,
-            "models": models_json(models),
-            "allowInvalidThinkingLevelFallback": allow,
-        });
-        let expected = oracle.request(&request);
-        assert!(expected["ok"].as_bool().unwrap(), "{expected}");
-        let result = parse_model_pattern(
-            &JsString::from(pattern),
-            models,
-            ParseModelPatternOptions {
-                allow_invalid_thinking_level_fallback: allow,
-            },
-        );
-        let actual = json!({
-            "model": normalize_model(result.model.as_ref()),
-            "thinkingLevel": thinking(result.thinking_level),
-            "warning": result.warning,
-        });
-        assert_eq!(actual, expected["output"], "parse {pattern}");
+    let cases = parse_cases();
+    let ranking_start = cases.len();
+    for (index, (pattern, allow)) in cases.into_iter().enumerate() {
+        compare_parse_case(oracle, index, pattern, allow, models);
+    }
+    compare_partial_ranking(oracle, ranking_start);
+}
+
+fn compare_partial_ranking(oracle: &mut oracle::TsOracle, start: usize) {
+    let alias_id = "rank-model-1-latest";
+    let first = model("first", alias_id, "Ranking Model", true);
+    let second = model("second", alias_id, "Ranking Model", true);
+    let dated = model("dated", "rank-model-2-20251201", "Ranking Model", true);
+    let longer = model("longer", "rank-model-1-latest-extended", "Ranking Model", true);
+
+    let cases = [
+        ("rank-model", vec![dated, first.clone()], "first"),
+        (alias_id, vec![longer.clone(), first.clone(), second.clone()], "first"),
+        (alias_id, vec![second, first, longer], "second"),
+    ];
+    for (index, (pattern, models, provider)) in cases.into_iter().enumerate() {
+        let actual = compare_parse_case(oracle, start + index, pattern, None, &models);
+        assert_eq!(actual["model"]["id"], alias_id, "{pattern}");
+        assert_eq!(actual["model"]["provider"], provider, "{pattern}");
     }
 }
 

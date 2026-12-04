@@ -224,32 +224,25 @@ fn try_match_model(model_pattern: &JsString, available_models: &[Model]) -> Opti
         }
     }
     let needle = model_pattern.to_lowercase();
-    let exact_ids: Vec<&Model> = available_models
+    let exact_ids = available_models
         .iter()
-        .filter(|model| JsString::from(&model.id).to_lowercase() == needle)
-        .collect();
-    let matches: Vec<&Model> = if exact_ids.is_empty() {
-        available_models
-            .iter()
-            .filter(|model| {
-                JsString::from(&model.id).to_lowercase().contains(&needle)
-                    || JsString::from(&model.name).to_lowercase().contains(&needle)
-            })
-            .collect()
-    } else {
-        exact_ids
-    };
-    if matches.is_empty() {
-        return None;
+        .filter(|model| JsString::from(&model.id).to_lowercase() == needle);
+    if let Some(best) = preferred_model(exact_ids) {
+        return Some(best.clone());
     }
-    let aliases: Vec<&Model> = matches.iter().copied().filter(|model| is_alias(&model.id)).collect();
-    let mut candidates = if aliases.is_empty() {
-        matches.into_iter().filter(|model| !is_alias(&model.id)).collect()
-    } else {
-        aliases
-    };
-    candidates.sort_by(|left, right| pi_js_compat::locale_compare(&right.id, &left.id));
-    candidates.first().map(|model| (*model).clone())
+    let partial = available_models.iter().filter(|model| {
+        JsString::from(&model.id).to_lowercase().contains(&needle) || model.name.to_lowercase().contains(&needle)
+    });
+    preferred_model(partial).cloned()
+}
+
+fn preferred_model<'a>(matches: impl Iterator<Item = &'a Model>) -> Option<&'a Model> {
+    matches.reduce(|best, candidate| {
+        let rank = is_alias(&candidate.id)
+            .cmp(&is_alias(&best.id))
+            .then_with(|| pi_js_compat::locale_compare(&candidate.id, &best.id));
+        if rank.is_gt() { candidate } else { best }
+    })
 }
 
 fn build_fallback_model(provider: &str, model_id: &str, available_models: &[Model]) -> Option<Model> {
