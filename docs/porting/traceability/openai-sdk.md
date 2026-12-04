@@ -38,7 +38,7 @@ Tests: covered indirectly by `crates/pi-ai/tests/differential_openai_responses.r
 | Non-streaming `create(..., { stream: false })` JSON response | `SdkClient::create_chat_completion` (`send_json`) | `differential_openrouter_images` |
 | `client.ts:722–738` and `APIError.makeMessage` (`core/error.ts:38–56`): raw text, message, serialized inner error, and no body | `provider_error_from_body`, `make_api_error_message` | responses 12-13, completions 22-23, `sdk_http_error_message_matches_frozen` |
 | `_iterSSEMessages` (`core/streaming.ts:219–234`): null body fails on iteration; an empty HTTP 200 stream still reaches EOF | `SdkClient::send`, `SseJsonStream::fill_events` | `sdk_no_content_response_has_no_body_message` covers 204, 205, and 200 |
-| SSE chunk splitting and line decoding | `find_sse_separator`, `SseDecoder::decode_segment` | all stream scenarios (7-char chunk splits) |
+| SSE chunk splitting and line decoding | `find_sse_separator`, `SseJsonStream::fill_events`, `SseDecoder::decode_segment` | `sdk_sse_delimiter_splits_match_frozen` checks every interior split of `\n\n`, `\r\r`, and `\r\n\r\n` after a comment and between data frames. The emoji stays intact in the transport fixture; the byte scan can resume inside it. `sdk_sse_line_framing_comments_thread_events_and_eof_match_frozen` covers multiline data, BOM handling, thread events, and EOF. |
 | `[DONE]` handling | `SseJsonStream::next_event` | all stream scenarios |
 | `data.error` stream error | `next_event` | covered by error fixtures |
 | HTTP retry policy (SDK `maxRetries: 0`, provider retry wrapper) | `utils::provider_retry` | responses 14, completions 23 |

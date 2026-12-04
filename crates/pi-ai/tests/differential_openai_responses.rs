@@ -910,6 +910,39 @@ async fn sdk_sse_error_with_empty_message_uses_serialized_error() {
 }
 
 #[tokio::test]
+async fn sdk_sse_delimiter_splits_match_frozen() {
+    let mut source = TsOracle::spawn("openai-responses-oracle.ts", "packages/ai/src/api/openai-responses.ts");
+    let events = text_events("buffered é😀 text");
+    let ordinary = &events[1];
+    let delta = format!("data: {}", events[2]);
+    // Keep the emoji intact in this string-chunk fixture, but end a read at its
+    // last byte so a resumed byte scan can start inside the scalar.
+    let emoji_end = delta.find('😀').unwrap() + '😀'.len_utf8();
+    let (partial, remaining) = delta.split_at(emoji_end);
+    let mut id = 410;
+    for delimiter in ["\n\n", "\r\r", "\r\n\r\n"] {
+        for split in 1..delimiter.len() {
+            let (prefix, suffix) = delimiter.split_at(split);
+            let error = json!({"error": {"message": format!("final marker {id}")}});
+            let chunks = [
+                format!(": ping{prefix}"),
+                format!("{suffix}data: {ordinary}{delimiter}{partial}"),
+                format!("{remaining}{prefix}"),
+                format!("{suffix}data: {error}{prefix}"),
+                suffix.to_owned(),
+            ];
+            run_scenario(
+                &mut source,
+                Scenario::new(id, base_model("openai", "gpt-5.5", false), &[])
+                    .responses(vec![ScriptedResponse::sse(&chunks.each_ref().map(String::as_str))]),
+            )
+            .await;
+            id += 1;
+        }
+    }
+}
+
+#[tokio::test]
 async fn sdk_sse_line_framing_comments_thread_events_and_eof_match_frozen() {
     let mut source = TsOracle::spawn("openai-responses-oracle.ts", "packages/ai/src/api/openai-responses.ts");
     let terminal = r#"{"type":"response.completed","response":{"status":"completed"}}"#;

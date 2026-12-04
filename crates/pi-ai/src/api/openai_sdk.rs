@@ -511,10 +511,16 @@ impl SseJsonStream {
                 "Attempted to iterate over a response with no body".into(),
             ));
         };
+        let mut search_from = 0;
         loop {
-            if let Some(segment) = take_sse_segment(&mut self.buffer) {
-                self.pending
-                    .extend(self.decoder.decode_segment(&String::from_utf8_lossy(&segment)));
+            if let Some(separator) = find_sse_separator(&self.buffer[search_from..]) {
+                let end = search_from + separator.end;
+                self.pending.extend(
+                    self.decoder
+                        .decode_segment(&String::from_utf8_lossy(&self.buffer[..end])),
+                );
+                self.buffer.drain(..end);
+                search_from = 0;
                 if !self.pending.is_empty() {
                     return Ok(());
                 }
@@ -529,6 +535,8 @@ impl SseJsonStream {
                     .extend(self.decoder.decode_segment(&String::from_utf8_lossy(&remaining)));
                 return Ok(());
             }
+            // A split CRLF CRLF can begin up to three bytes before the next read.
+            search_from = self.buffer.len().saturating_sub(3);
             if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
                 self.eof = true;
                 continue;
@@ -544,13 +552,6 @@ impl SseJsonStream {
             }
         }
     }
-}
-
-fn take_sse_segment(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
-    let end = find_sse_separator(buffer)?.end;
-    let segment = buffer[..end].to_vec();
-    buffer.drain(..end);
-    Some(segment)
 }
 
 impl SseDecoder {
