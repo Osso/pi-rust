@@ -59,9 +59,17 @@ impl std::fmt::Display for UriMalformedError {
 
 impl std::error::Error for UriMalformedError {}
 
+/// Append one UTF-8 byte as an uppercase `%XX` escape. The caller selects the escape set.
+pub fn push_percent_encoded_byte(output: &mut String, byte: u8) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    output.push('%');
+    output.push(char::from(HEX[usize::from(byte >> 4)]));
+    output.push(char::from(HEX[usize::from(byte & 15)]));
+}
+
 /// JavaScript `encodeURIComponent`.
 pub fn encode_uri_component(value: &crate::js_json::JsString) -> Result<String, UriMalformedError> {
-    let mut encoded = String::new();
+    let mut encoded = String::with_capacity(value.len());
     for character in char::decode_utf16(value.units().iter().copied()) {
         let character = character.map_err(|_| UriMalformedError)?;
         let mut buffer = [0; 4];
@@ -79,7 +87,7 @@ pub fn encode_uri_component(value: &crate::js_json::JsString) -> Result<String, 
                 | b'\''
                 | b'('
                 | b')' => encoded.push(char::from(byte)),
-                _ => encoded.push_str(&format!("%{byte:02X}")),
+                _ => push_percent_encoded_byte(&mut encoded, byte),
             }
         }
     }

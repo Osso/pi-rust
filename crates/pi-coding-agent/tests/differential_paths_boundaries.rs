@@ -9,6 +9,9 @@ fn file_url_errors_preserve_frozen_names_messages_and_properties() {
     // Frozen utils/paths.ts:76-77 passes file URLs directly to Node fileURLToPath.
     let inputs = [
         "file:///tmp/a%2Fb",
+        "file:///tmp/é %2fb?query=' snow'#尾",
+        "file:///bad%xx/also%2Fbad",
+        "file:///tmp/a%252Fb?ignored%2F#ignored%2f",
         "file://host/tmp/x",
         "file://[invalid]/x",
         "file:///%",

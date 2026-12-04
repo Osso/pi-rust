@@ -3,6 +3,7 @@
 
 use crate::js_json::{JsString, JsValue, encode_node_utf8};
 use crate::node_error::{NativeErrorClass, NativeNodeError};
+use crate::string::push_percent_encoded_byte;
 
 pub struct FileUrl {
     host: String,
@@ -50,7 +51,19 @@ impl FileUrl {
                 ),
             ));
         }
-        decode_file_path(&self.path, &self.serialized_url())
+        if self
+            .path
+            .as_bytes()
+            .windows(3)
+            .any(|bytes| bytes.eq_ignore_ascii_case(b"%2f"))
+        {
+            return Err(node_type_error(
+                "ERR_INVALID_FILE_URL_PATH",
+                "File URL path must not include encoded / characters",
+            )
+            .with_property("input", JsValue::String(self.serialized_url())));
+        }
+        decode_file_path(&self.path)
     }
 
     fn serialized_url(&self) -> JsString {
@@ -91,10 +104,7 @@ fn encode_url_component(input: &str, component: UrlComponent) -> String {
                 UrlComponent::Fragment => byte == b'`',
             };
         if encode {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            output.push('%');
-            output.push(char::from(HEX[usize::from(byte >> 4)]));
-            output.push(char::from(HEX[usize::from(byte & 15)]));
+            push_percent_encoded_byte(&mut output, byte);
         } else {
             output.push(char::from(byte));
         }
@@ -136,14 +146,7 @@ fn is_drive_letter(segment: &str) -> bool {
     bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && matches!(bytes[1], b':' | b'|')
 }
 
-fn decode_file_path(path: &str, input: &JsString) -> Result<JsString, NativeNodeError> {
-    if path.to_ascii_lowercase().contains("%2f") {
-        return Err(node_type_error(
-            "ERR_INVALID_FILE_URL_PATH",
-            "File URL path must not include encoded / characters",
-        )
-        .with_property("input", JsValue::String(input.clone())));
-    }
+fn decode_file_path(path: &str) -> Result<JsString, NativeNodeError> {
     let malformed = || NativeNodeError::from_constructor(NativeErrorClass::URIError, "URI malformed");
     let mut bytes = Vec::with_capacity(path.len());
     let mut input = path.bytes();
