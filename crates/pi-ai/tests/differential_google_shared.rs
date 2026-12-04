@@ -38,7 +38,13 @@ fn shared_google_content_and_tool_payload_order_match_frozen() {
         &mut source,
         model("google-generative-ai", "gemini-3.1-pro"),
         js_json!({"messages":[
-            {"role":"user","content":[{"type":"text","text":"look"},{"type":"image","data":"AAAA","mimeType":"image/png"}],"timestamp":1234}
+            {"role":"user","content":[
+                {"type":"text","text":"first"},
+                {"type":"image","data":"+/8=","mimeType":"image/png","sourceLabel":"not on request"},
+                {"type":"text","text":"second"},
+                {"type":"image","data":"/+4=","mimeType":"image/jpeg"},
+                {"type":"text","text":"last"}
+            ],"timestamp":1234}
         ]}),
     );
     let tools = js_json!([{"name":"read","description":"Read","parameters":{"$schema":"removed","type":"object","properties":{"id":{"$id":"removed","type":"string"}},"oneOf":[{"$schema":"kept","type":"object"}]}}]);
@@ -162,12 +168,19 @@ fn gemini_three_tool_calls_and_results_keep_ids_like_frozen() {
 fn google_multimodal_function_results_and_merging_match_frozen() {
     let mut source = spawn_oracle();
     for id in ["gemini-2.5-flash", "gemini-live-3.1-pro", "gpt-oss-120b"] {
-        let content = js_json!([{"type":"image","data":"AAAA","mimeType":"image/png"}]);
+        let content = js_json!([{"type":"image","data":"+/8=","mimeType":"image/png"}]);
         let result = js_json!({"role":"toolResult","toolCallId":"call","toolName":"read","content":content,"isError":true,"timestamp":1234});
+        let mixed = js_json!({"role":"toolResult","toolCallId":"call_mixed","toolName":"read","content":[
+            {"type":"text","text":"first"},
+            {"type":"image","data":"/+4=","mimeType":"image/jpeg"},
+            {"type":"text","text":"second"},
+            {"type":"image","data":"+/8=","mimeType":"image/png"},
+            {"type":"text","text":"last"}
+        ],"isError":false,"timestamp":1234});
         compare_messages(
             &mut source,
             model("google-vertex", id),
-            js_json!({"messages":[result.clone(),result]}),
+            js_json!({"messages":[result.clone(),result,mixed]}),
         );
     }
 }

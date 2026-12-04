@@ -12,8 +12,8 @@ use crate::api::openai_sdk::format_callback_error;
 use crate::api::transform_messages::transform_messages_with;
 use crate::request::{StreamOptions, now_millis};
 use crate::types::{
-    AssistantContent, AssistantMessage, Context, Message, Modality, Model, ModelThinkingLevel, StopReason, Tool,
-    ToolResultMessage, UserContent,
+    AssistantContent, AssistantMessage, Context, ImageContent, Message, Modality, Model, ModelThinkingLevel,
+    StopReason, Tool, ToolResultMessage, UserContent,
 };
 use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
@@ -187,9 +187,7 @@ fn convert_user_message(content: &UserContent, contents: &mut Vec<GoogleContent>
                     crate::types::TextOrImageContent::Text(text) => {
                         pi_js_compat::js_json!({"text": sanitize_surrogates(&text.text)})
                     }
-                    crate::types::TextOrImageContent::Image(image) => pi_js_compat::js_json!({
-                        "inlineData": {"mimeType": image.mime_type, "data": image.data}
-                    }),
+                    crate::types::TextOrImageContent::Image(image) => inline_image_part(image),
                 })
                 .collect();
             if !parts.is_empty() {
@@ -302,7 +300,7 @@ fn joined_text_content(result: &ToolResultMessage) -> JsString {
     JsString::join(blocks, "\n")
 }
 
-fn supported_image_content<'a>(model: &Model, result: &'a ToolResultMessage) -> Vec<&'a crate::types::ImageContent> {
+fn supported_image_content<'a>(model: &Model, result: &'a ToolResultMessage) -> Vec<&'a ImageContent> {
     if !model.input.contains(&Modality::Image) {
         return Vec::new();
     }
@@ -316,11 +314,7 @@ fn supported_image_content<'a>(model: &Model, result: &'a ToolResultMessage) -> 
         .collect()
 }
 
-fn function_response_part(
-    model: &Model,
-    result: &ToolResultMessage,
-    image_content: &[&crate::types::ImageContent],
-) -> JsValue {
+fn function_response_part(model: &Model, result: &ToolResultMessage, image_content: &[&ImageContent]) -> JsValue {
     let text_result = joined_text_content(result);
     let has_text = !pi_js_compat::string::trim_js_units(text_result.units()).is_empty();
     let response_value = if has_text {
@@ -347,11 +341,16 @@ fn function_response_part(
     JsValue::object([("functionResponse", JsValue::Object(function_response))])
 }
 
-fn image_parts(image_content: &[&crate::types::ImageContent]) -> Vec<JsValue> {
-    image_content
-        .iter()
-        .map(|image| pi_js_compat::js_json!({"inlineData": {"mimeType": image.mime_type, "data": image.data}}))
-        .collect()
+fn image_parts(image_content: &[&ImageContent]) -> Vec<JsValue> {
+    image_content.iter().copied().map(inline_image_part).collect()
+}
+
+fn inline_image_part(image: &ImageContent) -> JsValue {
+    let data = JsValue::object([
+        ("mimeType", JsValue::String(JsString::from(&image.mime_type))),
+        ("data", JsValue::String(JsString::from(&image.data))),
+    ]);
+    JsValue::object([("inlineData", data)])
 }
 
 fn append_function_response(contents: &mut Vec<GoogleContent>, part: JsValue) {
