@@ -1412,7 +1412,7 @@ struct SseState {
 
 impl SseState {
     fn flush(&mut self) -> Option<SseEvent> {
-        if self.event.is_none() && self.data.is_empty() {
+        if self.event.as_deref().is_none_or(str::is_empty) && self.data.is_empty() {
             return None;
         }
         Some(SseEvent {

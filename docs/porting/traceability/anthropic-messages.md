@@ -20,6 +20,8 @@ Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-l
 | `mapStopReason`, final/catch | stop/length/toolUse/pause/sequence/refusal/sensitive/unknown; sensitive/refusal behavior and connection-cause detail match the pinned source; raw callback catch matrix and cleanup retained |
 | lazy factory | [shared lazy proof](api-lazy.md), native wrapper dispatch |
 
+`anthropic_source_sse_retains_raw_after_empty_event_only_block` compares the parse diagnostic with pinned `flushSseEvent` and `iterateAnthropicEvents`. A preceding `event:` line survives a blank separator in `raw=` only if the block had no `data:` line.
+
 VERIFIED: current-pin scenario42 supplies nonempty text/thinking/signature fields at `content_block_start`, then errors before block stop; native event snapshots and final message now retain the supplied start values.
 
 ## Re-pin 258073c32 — complete

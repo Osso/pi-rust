@@ -1283,6 +1283,38 @@ async fn anthropic_source_sse_decoding_consumes_the_initial_bom() {
 }
 
 #[tokio::test]
+async fn anthropic_source_sse_retains_raw_after_empty_event_only_block() {
+    let mut source = oracle::TsOracle::spawn(
+        "anthropic-messages-oracle.ts",
+        "packages/ai/src/api/anthropic-messages.ts",
+    );
+    let cases = [
+        ("empty event only", "event:\n\n"),
+        ("empty data resets raw", "event:\ndata:\n\nevent:\n\n"),
+    ];
+    let diagnostic = json!(
+        r"Could not parse Anthropic SSE event message_start: Unexpected end of JSON input; data=; raw=event:\nevent: message_start\ndata:"
+    );
+    for (id, (case, prefix)) in cases.into_iter().enumerate() {
+        let body = format!("{prefix}event: message_start\ndata:\n\n");
+        let request = json!({
+            "id": id,
+            "kind": "stream",
+            "model": model("anthropic", "claude-haiku-4-5", None),
+            "context": context(json!([user(json!("hi"))]), None, None),
+            "options": {"apiKey":"key"},
+            "script": [scripted(body)],
+        });
+        let frozen = source.request(&request);
+        assert_eq!(frozen["ok"], true, "{case}: {frozen}");
+        let output = &frozen["output"];
+        assert_eq!(output["events"][1]["error"]["errorMessage"], diagnostic, "{case}");
+        assert_eq!(output["result"]["errorMessage"], diagnostic, "{case}");
+        assert_eq!(&observe(&request, None).await, output, "{case}");
+    }
+}
+
+#[tokio::test]
 async fn anthropic_http_error_body_bom_json_matches_frozen() {
     let error = json!({"type":"error","error":{"type":"invalid_request_error","message":"A\u{feff}B"}});
     let body = format!("\u{feff}{error}");

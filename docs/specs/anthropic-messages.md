@@ -9,6 +9,7 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 - [x] Move images out of errored tool results and place their caption and image blocks after the grouped tool results.
 
 ### Streaming and errors
+- [x] At a blank line, an empty SSE event name with no `data:` lines does not dispatch. Keep the raw lines so they can appear in a later event’s parse error. A `data:` line with an empty value counts as one line: dispatch the SSE frame and clear its raw context.
 - [x] Keep message-start usage when a `message_delta` event omits usage.
 - [x] Remove one leading UTF-8 byte order mark from a completed HTTP error body before parsing JSON or reporting plain text. Preserve byte order marks inside the error message.
 - [x] If reading an HTTP error body fails, discard partial bytes and use the read failure as error text. Preserve raw string rejections and serialize object rejections as JSON before applying Anthropic's status error formatting.
