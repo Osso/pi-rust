@@ -934,14 +934,13 @@ impl ScopeGroupKind {
 }
 
 pub(crate) fn get_scope_group(source_info: Option<&SourceInfo>) -> ScopeGroupKind {
-    let source = source_info
-        .map(|info| info.source.clone())
-        .unwrap_or_else(|| "local".into());
-    let scope = source_info.map(|info| info.scope).unwrap_or(SourceScope::Project);
-    if source == "cli" || scope == SourceScope::Temporary {
+    let Some(info) = source_info else {
+        return ScopeGroupKind::Project;
+    };
+    if info.source == "cli" {
         return ScopeGroupKind::Path;
     }
-    match scope {
+    match info.scope {
         SourceScope::User => ScopeGroupKind::User,
         SourceScope::Project => ScopeGroupKind::Project,
         SourceScope::Temporary => ScopeGroupKind::Path,
@@ -949,30 +948,28 @@ pub(crate) fn get_scope_group(source_info: Option<&SourceInfo>) -> ScopeGroupKin
 }
 
 pub(crate) fn is_package_source(source_info: Option<&SourceInfo>) -> bool {
-    source_info
-        .map(|info| &info.source)
-        .unwrap_or(&JsString::from(""))
-        .starts_with("npm:")
-        || source_info
-            .map(|info| &info.source)
-            .unwrap_or(&JsString::from(""))
-            .starts_with("git:")
+    package_source(source_info).is_some()
 }
 
-#[derive(Debug, Clone)]
+fn package_source(source_info: Option<&SourceInfo>) -> Option<&JsString> {
+    let source = &source_info?.source;
+    (source.starts_with("npm:") || source.starts_with("git:")).then_some(source)
+}
+
+#[derive(Debug)]
 pub(crate) struct ScopeGroupItem {
     pub path: JsString,
     pub source_info: Option<SourceInfo>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct ScopeGroup {
     pub scope: ScopeGroupKind,
     pub paths: Vec<ScopeGroupItem>,
     pub packages: IndexMap<JsString, Vec<ScopeGroupItem>>,
 }
 
-pub(crate) fn build_scope_groups(items: &[ScopeGroupItem]) -> Vec<ScopeGroup> {
+pub(crate) fn build_scope_groups(items: impl IntoIterator<Item = ScopeGroupItem>) -> Vec<ScopeGroup> {
     let mut user = ScopeGroup {
         scope: ScopeGroupKind::User,
         paths: Vec::new(),
@@ -994,15 +991,10 @@ pub(crate) fn build_scope_groups(items: &[ScopeGroupItem]) -> Vec<ScopeGroup> {
             ScopeGroupKind::Project => &mut project,
             ScopeGroupKind::Path => &mut path,
         };
-        let source = item
-            .source_info
-            .as_ref()
-            .map(|info| info.source.clone())
-            .unwrap_or_else(|| JsString::from("local"));
-        if is_package_source(item.source_info.as_ref()) {
-            group.packages.entry(source).or_default().push(item.clone());
+        if let Some(source) = package_source(item.source_info.as_ref()) {
+            group.packages.entry(source.clone()).or_default().push(item);
         } else {
-            group.paths.push(item.clone());
+            group.paths.push(item);
         }
     }
     [project, user, path]
@@ -1090,13 +1082,16 @@ pub(crate) fn format_diagnostics(
 ) -> ResourceDisplayResult<JsString> {
     with_theme(|theme| {
         let mut lines: Vec<JsString> = Vec::new();
-        let mut collisions: IndexMap<JsString, Vec<&ResourceDiagnostic>> = IndexMap::new();
+        let mut collisions = IndexMap::new();
         let mut other: Vec<&ResourceDiagnostic> = Vec::new();
         for diagnostic in diagnostics {
             if diagnostic.diagnostic_type == ResourceDiagnosticType::Collision
                 && let Some(collision) = &diagnostic.collision
             {
-                collisions.entry(collision.name.clone()).or_default().push(diagnostic);
+                collisions
+                    .entry(&collision.name)
+                    .or_insert_with(Vec::new)
+                    .push(collision);
             } else {
                 other.push(diagnostic);
             }
@@ -1111,14 +1106,11 @@ pub(crate) fn format_diagnostics(
 fn push_collision_lines(
     lines: &mut Vec<JsString>,
     theme: &Theme,
-    collisions: &IndexMap<JsString, Vec<&ResourceDiagnostic>>,
+    collisions: &IndexMap<&JsString, Vec<&crate::core::diagnostics::ResourceCollision>>,
     source_infos: &HashMap<JsString, SourceInfo>,
 ) -> ResourceDisplayResult<()> {
     for (name, collision_list) in collisions {
-        let Some(first) = collision_list
-            .first()
-            .and_then(|diagnostic| diagnostic.collision.as_ref())
-        else {
+        let Some(first) = collision_list.first() else {
             continue;
         };
         lines.push(theme.fg(ThemeColor::Warning, &js_format!("  \"{}\" collision:", name)));
@@ -1133,20 +1125,18 @@ fn push_collision_lines(
                 )?
             ),
         ));
-        for diagnostic in collision_list {
-            if let Some(collision) = &diagnostic.collision {
-                lines.push(theme.fg(
-                    ThemeColor::Dim,
-                    &js_format!(
-                        "    {} {} (skipped)",
-                        theme.fg(ThemeColor::Warning, "✗"),
-                        format_path_with_source(
-                            &collision.loser_path,
-                            find_source_info_for_path(&collision.loser_path, source_infos)
-                        )?
-                    ),
-                ));
-            }
+        for collision in collision_list {
+            lines.push(theme.fg(
+                ThemeColor::Dim,
+                &js_format!(
+                    "    {} {} (skipped)",
+                    theme.fg(ThemeColor::Warning, "✗"),
+                    format_path_with_source(
+                        &collision.loser_path,
+                        find_source_info_for_path(&collision.loser_path, source_infos)
+                    )?
+                ),
+            ));
         }
     }
     Ok(())
@@ -1164,7 +1154,7 @@ fn push_other_diagnostic_lines(
         } else {
             ThemeColor::Warning
         };
-        match &diagnostic.path {
+        match diagnostic.path.as_ref().filter(|path| !path.is_empty()) {
             Some(path) => {
                 lines.push(theme.fg(
                     color,
@@ -6115,16 +6105,10 @@ impl InteractiveMode {
         expanded: bool,
     ) -> ResourceDisplayResult<()> {
         if !skills.skills.is_empty() {
-            let groups = build_scope_groups(
-                &skills
-                    .skills
-                    .iter()
-                    .map(|skill| ScopeGroupItem {
-                        path: skill.file_path.clone(),
-                        source_info: Some(skill.source_info.clone()),
-                    })
-                    .collect::<Vec<_>>(),
-            );
+            let groups = build_scope_groups(skills.skills.iter().map(|skill| ScopeGroupItem {
+                path: skill.file_path.clone(),
+                source_info: Some(skill.source_info.clone()),
+            }));
             let expanded_body = format_scope_groups(
                 &groups,
                 |item| format_display_path(&item.path),
@@ -6148,15 +6132,10 @@ impl InteractiveMode {
         expanded: bool,
     ) -> ResourceDisplayResult<()> {
         if !prompt_templates.is_empty() {
-            let groups = build_scope_groups(
-                &prompt_templates
-                    .iter()
-                    .map(|template| ScopeGroupItem {
-                        path: template.file_path.clone(),
-                        source_info: Some(template.source_info.clone()),
-                    })
-                    .collect::<Vec<_>>(),
-            );
+            let groups = build_scope_groups(prompt_templates.iter().map(|template| ScopeGroupItem {
+                path: template.file_path.clone(),
+                source_info: Some(template.source_info.clone()),
+            }));
             let by_path: HashMap<&JsString, &JsString> = prompt_templates
                 .iter()
                 .map(|template| (&template.file_path, &template.name))
@@ -6202,15 +6181,10 @@ impl InteractiveMode {
             })
             .collect();
         if !listed_extensions.is_empty() {
-            let groups = build_scope_groups(
-                &listed_extensions
-                    .iter()
-                    .map(|(path, source_info)| ScopeGroupItem {
-                        path: path.clone(),
-                        source_info: source_info.clone(),
-                    })
-                    .collect::<Vec<_>>(),
-            );
+            let groups = build_scope_groups(listed_extensions.iter().map(|(path, source_info)| ScopeGroupItem {
+                path: path.clone(),
+                source_info: source_info.clone(),
+            }));
             let expanded_body = format_scope_groups(
                 &groups,
                 |item| format_extension_display_path(&item.path),
@@ -6246,15 +6220,10 @@ impl InteractiveMode {
             })
             .collect();
         if !custom_themes.is_empty() {
-            let groups = build_scope_groups(
-                &custom_themes
-                    .iter()
-                    .map(|(path, source_info, _)| ScopeGroupItem {
-                        path: path.clone(),
-                        source_info: source_info.clone(),
-                    })
-                    .collect::<Vec<_>>(),
-            );
+            let groups = build_scope_groups(custom_themes.iter().map(|(path, source_info, _)| ScopeGroupItem {
+                path: path.clone(),
+                source_info: source_info.clone(),
+            }));
             let expanded_body = format_scope_groups(
                 &groups,
                 |item| format_display_path(&item.path),
@@ -18297,7 +18266,10 @@ mod ui_tests {
                     collision: None,
                 };
                 let skill_diagnostics = vec![diagnostic("skill warning".into(), "/tmp/skill-warning")];
-                let prompt_diagnostics = vec![diagnostic("prompt warning".into(), "/tmp/prompt-warning")];
+                let prompt_diagnostics = vec![
+                    diagnostic("prompt warning".into(), "/tmp/prompt-warning"),
+                    diagnostic("warning without a path row".into(), ""),
+                ];
                 let theme_diagnostics = vec![diagnostic(
                     JsString::from("theme warning ") + JsString::from_utf16(vec![0xdc00]),
                     "/tmp/theme-warning",
@@ -27500,26 +27472,51 @@ mod tests {
 
     #[test]
     fn scope_groups_order_project_user_path_and_sort_paths() {
-        let items = vec![
-            ScopeGroupItem {
-                path: JsString::from("/tmp/project/.pi/skills/b"),
-                source_info: None,
-            },
-            ScopeGroupItem {
-                path: JsString::from("/tmp/project/.pi/skills/a"),
-                source_info: None,
-            },
-            ScopeGroupItem {
-                path: JsString::from("/home/u/.pi/skills/c"),
-                source_info: Some(source_info("/home/u/.pi/skills/c", "local", SourceScope::User, None)),
-            },
+        init_dark_theme();
+        let items = [
+            ("/tmp/cli", "cli", SourceScope::User),
+            ("/home/u/.pi/skills/c", "local", SourceScope::User),
+            ("/tmp/project/.pi/skills/b", "local", SourceScope::Project),
+            ("/tmp/project/.pi/skills/a", "local", SourceScope::Project),
+            ("/pkg/b", "npm:pkg", SourceScope::Project),
+            ("/repo/a", "git:repo", SourceScope::Project),
+            ("/pkg/a", "npm:pkg", SourceScope::Project),
         ];
-        let groups = build_scope_groups(&items);
+        let explicit_items = items.into_iter().map(|(path, source, scope)| ScopeGroupItem {
+            path: path.into(),
+            source_info: Some(source_info(path, source, scope, None)),
+        });
+        let implicit_item = ScopeGroupItem {
+            path: "/tmp/project/.pi/skills/c".into(),
+            source_info: None,
+        };
+        let groups = build_scope_groups(explicit_items.chain([implicit_item]));
         assert_eq!(
             groups.iter().map(|group| group.scope).collect::<Vec<_>>(),
-            vec![ScopeGroupKind::Project, ScopeGroupKind::User]
+            vec![ScopeGroupKind::Project, ScopeGroupKind::User, ScopeGroupKind::Path]
         );
-        assert_eq!(groups[0].paths.len(), 2);
+        assert_eq!(groups[0].paths.len(), 3);
+        assert_eq!(groups[0].packages.len(), 2);
+        let output =
+            format_scope_groups(&groups, |item| Ok(item.path.clone()), |item, _| Ok(item.path.clone())).unwrap();
+        assert_eq!(
+            pi_tui::utils::strip_terminal_sequences(&output),
+            concat!(
+                "  project\n",
+                "    /tmp/project/.pi/skills/a\n",
+                "    /tmp/project/.pi/skills/b\n",
+                "    /tmp/project/.pi/skills/c\n",
+                "    git:repo\n",
+                "      /repo/a\n",
+                "    npm:pkg\n",
+                "      /pkg/a\n",
+                "      /pkg/b\n",
+                "  user\n",
+                "    /home/u/.pi/skills/c\n",
+                "  path\n",
+                "    /tmp/cli",
+            )
+        );
     }
 
     #[test]
@@ -27572,6 +27569,22 @@ mod tests {
         assert!(plain.contains("✗ /b/loser (skipped)"));
         assert!(plain.contains("  /c/file"));
         assert!(plain.contains("    bad file"));
+    }
+
+    #[test]
+    fn diagnostics_show_a_path_row_only_for_nonempty_paths() {
+        init_dark_theme();
+        let diagnostics = [None, Some("".into()), Some(" ".into())].map(|path| ResourceDiagnostic {
+            diagnostic_type: ResourceDiagnosticType::Warning,
+            message: "issue".into(),
+            path,
+            collision: None,
+        });
+        let output = format_diagnostics(&diagnostics, &HashMap::new()).unwrap();
+        assert_eq!(
+            pi_tui::utils::strip_terminal_sequences(output),
+            "  issue\n  issue\n   \n    issue"
+        );
     }
 
     #[test]
