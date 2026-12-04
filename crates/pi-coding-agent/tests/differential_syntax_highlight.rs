@@ -228,6 +228,13 @@ fn cases() -> Vec<Case> {
         true,
     ));
 
+    cases.push(snippet_case(
+        "ignore-and-resume-at-same-position",
+        "bash",
+        "#!/usr/bin/env bash\necho one\n#!/usr/bin/env bash\necho two",
+        true,
+    ));
+
     let tricky = [
         "unterminated \"string\nnext line",
         "/* unterminated comment\nmore",

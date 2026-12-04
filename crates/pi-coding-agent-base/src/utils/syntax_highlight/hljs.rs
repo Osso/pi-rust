@@ -1032,7 +1032,7 @@ struct Highlighter<'a> {
     index: usize,
     iterations: u64,
     resume_scan: bool,
-    last_match: Option<(RuleKind, usize, JsString)>,
+    last_empty_begin: Option<usize>,
     end_overrides: HashMap<usize, Arc<JsRegex>>,
     begin_data: HashMap<usize, JsString>,
 }
@@ -1058,7 +1058,7 @@ fn highlight_compiled(
         index: 0,
         iterations: 0,
         resume_scan: false,
-        last_match: None,
+        last_empty_begin: None,
         end_overrides: HashMap::new(),
         begin_data: HashMap::new(),
     };
@@ -1070,27 +1070,14 @@ fn highlight_compiled(
 
 impl Highlighter<'_> {
     fn run(&mut self) -> Highlighted {
-        loop {
-            if self.index > self.code.len() {
-                break;
-            }
+        while self.index <= self.code.len() {
             self.iterations += 1;
-            if self.resume_scan {
-                self.resume_scan = false;
-            } else {
-                self.state().regex_index = 0;
-            }
-            let state = self.states.remove(&self.top_mode()).unwrap_or_default();
-            let mut state = state;
-            let mode = &self.language.modes[self.top_mode()];
-            let found = exec_matcher(mode, &mut state, self.code, self.index, self.language.case_insensitive);
-            self.states.insert(self.top_mode(), state);
-            let Some(found) = found else {
+            let Some(found) = self.next_match() else {
                 break;
             };
-            let before = self.code.slice(self.index, found.index);
             let found_index = found.index;
-            let advance = match self.process_lexeme(&before, Some(found)) {
+            self.mode_buffer.push_str(self.code.slice(self.index, found_index));
+            let advance = match self.process_lexeme(found) {
                 Lexeme::Advance(advance) => advance,
                 Lexeme::Illegal => return self.illegal_result(),
             };
@@ -1099,10 +1086,8 @@ impl Highlighter<'_> {
                 return self.safe_mode_result();
             }
         }
-        let remainder = self.code.slice(self.index, self.code.len());
-        if let Lexeme::Illegal = self.process_lexeme(&remainder, None) {
-            return self.illegal_result();
-        }
+        self.mode_buffer.push_str(self.code.slice(self.index, self.code.len()));
+        self.process_buffer();
         Highlighted {
             value: self.emitter.to_html(),
             relevance: self.relevance,
@@ -1139,100 +1124,84 @@ impl Highlighter<'_> {
         self.entries.last().expect("entry stack is never empty").mode
     }
 
-    fn state(&mut self) -> &mut MatcherState {
+    fn next_match(&mut self) -> Option<MatchInfo> {
         let top = self.top_mode();
-        self.states.entry(top).or_default()
+        let state = self.states.entry(top).or_default();
+        if !std::mem::take(&mut self.resume_scan) {
+            state.regex_index = 0;
+        }
+        exec_matcher(
+            &self.language.modes[top],
+            state,
+            self.code,
+            self.index,
+            self.language.case_insensitive,
+        )
     }
 
-    fn process_lexeme(&mut self, text_before: &JsString, matched: Option<MatchInfo>) -> Lexeme {
-        self.mode_buffer.push_str(text_before);
-        let Some(matched) = matched else {
-            self.process_buffer();
-            return Lexeme::Advance(0);
-        };
-        let lexeme = matched.text.clone();
-        if let Some((RuleKind::Begin, index, previous)) = &self.last_match
-            && matched.kind == RuleKind::End
-            && *index == matched.index
-            && lexeme.is_empty()
-            && previous.is_empty()
-        {
-            let length = self.unit_length(matched.index).max(1);
-            self.mode_buffer
-                .push_str(self.code.slice(matched.index, matched.index + length));
-            return Lexeme::Advance(length);
+    fn process_lexeme(&mut self, matched: MatchInfo) -> Lexeme {
+        let empty = matched.text.is_empty();
+        if empty && matched.kind == RuleKind::End && self.last_empty_begin == Some(matched.index) {
+            if let Some(&unit) = self.code.units().get(matched.index) {
+                self.mode_buffer.push_unit(unit);
+            }
+            return Lexeme::Advance(1);
         }
-        self.last_match = Some((matched.kind, matched.index, lexeme.clone()));
+        self.last_empty_begin = (empty && matched.kind == RuleKind::Begin).then_some(matched.index);
         match matched.kind {
             RuleKind::Begin => self.do_begin_match(matched),
             RuleKind::Illegal if !self.ignore_illegals => Lexeme::Illegal,
             RuleKind::End => self.do_end_match(matched),
             RuleKind::Illegal => {
-                if lexeme.is_empty() {
-                    Lexeme::Advance(self.unit_length(matched.index).max(1))
-                } else {
-                    self.mode_buffer.push_str(&lexeme);
-                    Lexeme::Advance(lexeme.len())
-                }
+                let advance = matched.text.len().max(1);
+                self.mode_buffer.push_str(matched.text);
+                Lexeme::Advance(advance)
             }
         }
     }
 
-    fn unit_length(&self, index: usize) -> usize {
-        usize::from(index < self.code.len())
-    }
-
-    fn do_begin_match(&mut self, matched: MatchInfo) -> Lexeme {
-        let lexeme = matched.text.clone();
+    fn do_begin_match(&mut self, mut matched: MatchInfo) -> Lexeme {
+        let length = matched.text.len();
         let Some(new_mode) = matched.mode else {
-            self.mode_buffer.push_str(&lexeme);
-            return Lexeme::Advance(lexeme.len());
+            self.mode_buffer.push_str(matched.text);
+            return Lexeme::Advance(length);
         };
-        if self.callback_ignores(new_mode, &matched, true) {
-            return Lexeme::Advance(self.do_ignore(&lexeme));
+        if self.begin_callback_ignores(new_mode, &mut matched) {
+            return Lexeme::Advance(self.do_ignore(&matched.text));
         }
+        let lexeme = matched.text;
         if self.language.modes[new_mode].end_same_as_begin {
             let escaped = escape_regex(&lexeme);
             let regex = compile_cached_regex(&escaped, self.language.case_insensitive);
             self.end_overrides.insert(new_mode, regex);
         }
         if self.language.modes[new_mode].skip {
-            self.mode_buffer.push_str(&lexeme);
-        } else {
-            if self.language.modes[new_mode].exclude_begin {
-                self.mode_buffer.push_str(&lexeme);
-            }
+            self.mode_buffer.push_str(lexeme);
+        } else if self.language.modes[new_mode].exclude_begin {
+            self.mode_buffer.push_str(lexeme);
             self.process_buffer();
-            if !self.language.modes[new_mode].return_begin && !self.language.modes[new_mode].exclude_begin {
-                self.mode_buffer = lexeme.clone();
+        } else {
+            self.process_buffer();
+            if !self.language.modes[new_mode].return_begin {
+                self.mode_buffer = lexeme;
             }
         }
         self.start_new_mode(new_mode);
         if self.language.modes[new_mode].return_begin {
             Lexeme::Advance(0)
         } else {
-            Lexeme::Advance(lexeme.len())
+            Lexeme::Advance(length)
         }
     }
 
-    fn callback_ignores(&mut self, mode: usize, matched: &MatchInfo, begin: bool) -> bool {
-        let callback = if begin {
-            self.language.modes[mode].on_begin.clone()
-        } else {
-            self.language.modes[mode].on_end.clone()
-        };
-        match callback.as_deref() {
+    fn begin_callback_ignores(&mut self, mode: usize, matched: &mut MatchInfo) -> bool {
+        match self.language.modes[mode].on_begin.as_deref() {
             Some("shebang") => matched.index != 0,
             Some("end_same_begin") => {
-                if let Some(group) = matched.groups.first().cloned().flatten() {
+                if let Some(group) = matched.groups.first_mut().and_then(Option::take) {
                     self.begin_data.insert(mode, group);
                 }
                 false
-            }
-            Some("end_same_end") => {
-                let group = matched.groups.first().cloned().flatten();
-                let expected = self.begin_data.get(&mode).cloned();
-                !matches!((group, expected), (Some(group), Some(expected)) if group == expected)
             }
             Some("skip_if_preceding_dot") => {
                 matched.index > 0 && self.code.units()[matched.index - 1] == u16::from(b'.')
@@ -1255,7 +1224,7 @@ impl Highlighter<'_> {
     }
 
     fn do_ignore(&mut self, lexeme: &JsString) -> usize {
-        if self.state().regex_index == 0 {
+        if self.states[&self.top_mode()].regex_index == 0 {
             let length = 1;
             self.mode_buffer.push_str(lexeme.slice(0, length));
             length
@@ -1356,8 +1325,8 @@ impl Highlighter<'_> {
     fn callback_ignores_for(&self, mode: usize, matched: &MatchInfo) -> bool {
         match self.language.modes[mode].on_end.as_deref() {
             Some("end_same_end") => {
-                let group = matched.groups.first().cloned().flatten();
-                let expected = self.begin_data.get(&mode).cloned();
+                let group = matched.groups.first().and_then(Option::as_ref);
+                let expected = self.begin_data.get(&mode);
                 !matches!((group, expected), (Some(group), Some(expected)) if group == expected)
             }
             _ => false,
