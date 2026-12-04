@@ -626,8 +626,7 @@ async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
     let is_json = response
         .headers
         .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-        .is_some_and(|(_, value)| value.contains("application/json"));
+        .any(|(name, value)| name.eq_ignore_ascii_case("content-type") && value.contains("application/json"));
     let text = match read_body_text(response.body).await {
         Ok(text) => text,
         Err(error) => return GoogleRequestError::new(error.error_or_json_message(), None),

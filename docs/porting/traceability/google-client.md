@@ -36,6 +36,8 @@ The public reader reports an error once. Native `google_stream_terminates_after_
 
 Pinned `@google/genai/dist/node/index.mjs:13465–13492` builds the body-based message before selecting `ApiError` (400–599) or ordinary `Error` (other non-OK statuses). The native `google_stream_acquisition_{302,400}_wraps_text_*` tests check both the message's numeric `error.code` and the direct client's separate status. Studio and Vertex expose only the message. These tests supply the final response; they do not test redirect following.
 
+`throwErrorIfNotOK` selects JSON when Fetch's combined `Content-Type` value contains the case-sensitive substring `application/json`; otherwise it reads text. The native `gemini_http_error_uses_json_body_with_duplicate_content_type_headers` regression sends raw HTTP/1 over loopback on the default transport: separate `text/plain` and `application/json` fields, in that order, select JSON for a 400 response. A separate loopback probe of pinned `@google/genai` 1.52.0 on Node 26.11.1 saw `text/plain, application/json` and parsed the JSON body. With the same status and body but only `text/plain`, the SDK wrapped the body as text. Both SDK cases returned `ApiError` with status 400 (`target/verify-pinned-google-repeat-type.log`).
+
 ## Behavior → proof
 | SDK behavior | Rust | Test |
 |---|---|---|

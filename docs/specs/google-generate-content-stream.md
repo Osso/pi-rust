@@ -8,6 +8,7 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 - [x] Remove one leading UTF-8 byte order mark before parsing a Google JSON error body, reporting a plain-text error body, or reading a Vertex OAuth token response. Preserve byte order marks inside message text.
 - [x] Deliver complete buffered `data:` frames in order before reading the next response chunk or reporting a later error. Ignore standalone ping and comment frames. Apply JavaScript `trim()` before matching `data:`, around its JSON payload, and to the tail at EOF. An empty or whitespace-only tail ends normally; an unterminated nonblank tail reports `Incomplete JSON segment at the end`.
 - [x] Return the first error from public `GoogleStream::next_chunk` once. Every later call returns `None` without reading or parsing more data.
+- [x] For a final non-OK response, parse the body as JSON if Fetch's combined `Content-Type` value contains the case-sensitive substring `application/json`. Otherwise, read it as text.
 - [x] When a final non-OK response body is read and parsed successfully, set the direct client's error status only for HTTP 400–599. Preserve the body-based message for final 3xx responses, without attaching an API status.
 - [x] If a complete body chunk in an HTTP 200 stream is a bare JSON error with a numeric code from 400 through 599, report its status and the entire chunk using JavaScript JSON key order and string escaping.
 - [x] Keep each text/thinking part in one response chunk as a separate content block. Merge continuation parts across chunks when their kind stays the same.
@@ -50,6 +51,7 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 - `crates/pi-ai/tests/differential_google_api.rs::google_retry_after_metadata_matches_frozen_for_both_apis` — actual-source retry metadata from RetryInfo details and prose.
 - `crates/pi-ai/tests/differential_google_api.rs::google_sdk_global_endpoint_overrides_match_in_an_isolated_process` — actual-source quota header comparison for Vertex ADC and API-key requests.
 - `crates/pi-ai/tests/google_api.rs::google_timeout_covers_response_headers_but_not_stream_body` — delayed fetch verifies header timeout, long body completion, and caller abort for both adapters.
+- `crates/pi-ai/tests/google_api.rs::gemini_http_error_uses_json_body_with_duplicate_content_type_headers` — raw HTTP/1 loopback on the default transport; see the [separate pinned SDK control](../porting/traceability/google-client.md#final-non-ok-http-response-api-status-vs-adapter-message).
 - `oracle/google-api-oracle.ts` — dispatches to the frozen provider modules.
 
 ## Known gaps (current cycle)

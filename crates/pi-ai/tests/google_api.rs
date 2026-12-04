@@ -674,6 +674,33 @@ async fn gemini_non_json_error_body_with_json_content_type_reports_the_parse_err
     );
 }
 
+#[tokio::test]
+async fn gemini_http_error_uses_json_body_with_duplicate_content_type_headers() {
+    let body = r#"{"error":{"code":400,"message":"Invalid model input","status":"INVALID_ARGUMENT"}}"#;
+    let (base_url, server) = sdk_error_http::serve_error_once(
+        "400 Bad Request",
+        &[("Content-Type", "text/plain"), ("Content-Type", "application/json")],
+        body,
+    )
+    .await;
+    let mut model = gemini_model("gemini-3-flash-preview");
+    model.base_url = base_url.into();
+    let options = StreamOptions {
+        request: ProviderRequestOptions {
+            api_key: Some("test-key".into()),
+            max_retries: Some(0.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let message = collect(gemini_stream(model, context(), options)).await;
+    server.await.expect("Google error server");
+    assert_eq!(message.stop_reason, pi_ai::types::StopReason::Error);
+    let error_message = message.error_message.expect("provider error message");
+    assert_eq!(error_message.to_utf8().expect("valid UTF-8 error message"), body);
+}
+
 async fn acquire_google_stream_text_error(status: u16, body: &str) -> GoogleRequestError {
     let model = gemini_model("gemini-2.5-flash");
     let client = GoogleClient::generative_ai(&model, &"test-key".into(), None);
