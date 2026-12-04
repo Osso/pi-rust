@@ -324,6 +324,63 @@ async fn refresh_reloads_custom_models_from_disk() {
 }
 
 #[tokio::test]
+async fn find_and_get_all_stay_in_sync_across_config_refresh() {
+    let dir = temp_dir("refresh-catalog");
+    let path = dir.join("models.json");
+    fs::write(
+        &path,
+        json!({
+            "providers": {},
+            "pools": {"flash": ["anthropic/claude-opus-4-8", "openai/gpt-5.5"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+    let assert_lookup = |models: &[Model], provider: &str, id: &str, visible: bool| {
+        let listed: Vec<_> = models
+            .iter()
+            .filter(|model| model.provider == provider && model.id == id)
+            .collect();
+        let found = registry.find(provider, id);
+        assert_eq!(listed.len(), usize::from(visible), "{provider}/{id}");
+        assert_eq!(listed.first().copied(), found.as_ref(), "{provider}/{id}");
+    };
+    assert!(registry.get_error().is_none());
+    let initial = registry.get_all();
+    assert_lookup(&initial, "anthropic", "claude-opus-4-8", true);
+    assert_lookup(&initial, "openai", "gpt-5.5", true);
+    assert_lookup(&initial, "pool", "flash", true);
+    assert_lookup(&initial, "pool", "replacement", false);
+
+    fs::write(
+        &path,
+        json!({
+            "providers": {"anthropic": {"disabledModels": ["claude-opus-4-8"]}},
+            "pools": {"replacement": ["openai/gpt-5.5"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    registry.refresh().unwrap();
+    assert!(registry.get_error().is_none());
+    let refreshed = registry.get_all();
+    assert_lookup(&refreshed, "anthropic", "claude-opus-4-8", false);
+    assert_lookup(&refreshed, "openai", "gpt-5.5", true);
+    assert_lookup(&refreshed, "pool", "flash", false);
+    assert_lookup(&refreshed, "pool", "replacement", true);
+
+    let mut expected = initial;
+    expected.retain(|model| {
+        let disabled_member = model.provider == "anthropic" && model.id == "claude-opus-4-8";
+        model.provider != "pool" && !disabled_member
+    });
+    expected.push(registry.find("pool", "replacement").unwrap());
+    assert_eq!(refreshed, expected);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn get_api_key_for_provider_swallows_resolution_errors() {
     let registry = registry(storage_with(&[]), None).await;
     assert_eq!(registry.get_api_key_for_provider("unknown").await.unwrap(), None);

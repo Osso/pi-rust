@@ -161,7 +161,6 @@ struct ProviderRequestConfig {
 struct RegistryState {
     catalog_models: Vec<Model>,
     models: Vec<Model>,
-    pool_models: Vec<Model>,
     pool_configs: PoolConfigs,
     pool_error: Option<JsString>,
     disabled_providers: HashSet<String>,
@@ -275,19 +274,10 @@ impl ModelRegistry {
     }
     pub fn find(&self, provider: impl Into<JsString>, id: impl Into<JsString>) -> Option<Model> {
         let (provider, id) = (provider.into(), id.into());
-        let state = lock(&self.state);
-        if provider == "pool" {
-            return state.pool_models.iter().find(|model| id == model.id.as_str()).cloned();
-        }
-        state
+        lock(&self.state)
             .models
             .iter()
-            .find(|model| {
-                provider == model.provider.as_str()
-                    && id == model.id.as_str()
-                    && !state.disabled_providers.contains(&model.provider)
-                    && !is_model_disabled_in(&state.disabled_models, &model.provider, &model.id)
-            })
+            .find(|model| provider == model.provider.as_str() && id == model.id.as_str())
             .cloned()
     }
     pub fn has_configured_auth(&self, model: &Model) -> Result<bool, pi_js_compat::node_error::NativeNodeError> {
@@ -700,8 +690,7 @@ impl ModelRegistry {
         let (pool_models, errors) = self.model_pools.configure(&pool_configs, &models);
         let mut state = lock(&self.state);
         state.models = models;
-        state.models.extend(pool_models.iter().cloned());
-        state.pool_models = pool_models;
+        state.models.extend(pool_models);
         state.pool_error = (!errors.is_empty()).then(|| JsString::join(errors, "\n"));
     }
     fn load_custom_config(&self) -> Result<(JsObject, PoolConfigs), JsString> {
