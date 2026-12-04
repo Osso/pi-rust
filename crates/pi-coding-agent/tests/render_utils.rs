@@ -85,6 +85,12 @@ fn only_relative_home_needs_a_readable_cwd() {
         std::env::set_current_dir(dir.path()).unwrap();
         dir.close().unwrap();
         let cwd_error = pi_js_compat::process_cwd::cwd().unwrap_err();
+        use pi_coding_agent::utils::paths::relative_path;
+        for identical in ["", "relative", "./relative/"] {
+            assert_eq!(relative_path(identical, identical).unwrap(), "");
+        }
+        let distinct = relative_path("relative", "./relative").unwrap_err();
+        assert_eq!(distinct.native_error().unwrap().value(), cwd_error.value());
         let target = JsString::from("/home/alex/file");
         let error = shorten_home_path(&target, &".".into()).unwrap_err();
         assert_eq!(error.value(), cwd_error.value());

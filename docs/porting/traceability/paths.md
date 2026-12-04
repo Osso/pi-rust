@@ -42,7 +42,9 @@ The `d53e21f39` fixtures `local_path_detection_trims_js_whitespace_and_matches_o
 
 The deleted-cwd child in `tests/render_utils.rs::only_relative_home_needs_a_readable_cwd` now also checks error precedence: `getCwdRelativePath` reports the cwd error before processing `file:///bad%2Fname`, whereas `formatPathRelativeToCwdOrAbsolute` reports `ERR_INVALID_FILE_URL_PATH` first. The latter resolves the file with the supplied base before resolving cwd for display. Inside-directory selection uses normalized UTF-16 components, not a bare string prefix. These additions are fixture coverage, pending gate results.
 
-See [loaded-resource display](loaded-resources-format.md) for its different empty-home and relative-input rules.
+VERIFIED: Node `relative` compares the raw operands for equality before resolving either operand or reading cwd. With cwd deleted, `relative("x", "x")` and `relative("", "")` return `""`; `relative("x", "./x")` throws `ENOENT` from `uv_cwd`, and `relative("/x", "/y")` returns `"../y"` (`target/node-relative-equal-deleted-cwd.log`). The pre-fix native `relative_path` read cwd for equal relative operands: the extended `only_relative_home_needs_a_readable_cwd` failed when unwrapping the result (`target/relative-equal-cwd-red.log`, 0 passed, 1 failed). The correction checks raw UTF-16 equality before resolution. Post-fix proof is pending.
+
+See [loaded-resource display](loaded-resources-format.md) for its different empty-home and relative-input rules, and for package short paths that explicitly resolve both operands before calling `relative`.
 
 ## Shared Node file-URL authority
 

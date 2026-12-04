@@ -13677,6 +13677,20 @@ mod ui_tests {
             let expected = pi_js_compat::process_cwd::cwd().unwrap_err();
             let error = format_context_path(&"/repo/AGENTS.md".into(), &"/repo".into()).unwrap_err();
             assert_eq!(error.value(), expected.value());
+
+            let path = JsString::from("node_modules/pkg/extensions/index.ts");
+            let mut source_info = crate::core::source_info::SourceInfo {
+                path: path.clone(),
+                source: "npm:pkg".into(),
+                scope: crate::core::source_info::SourceScope::Project,
+                origin: crate::core::source_info::SourceOrigin::TopLevel,
+                base_dir: Some(path.clone()),
+            };
+            let error = get_short_path(&path, Some(&source_info)).unwrap_err();
+            assert_eq!(error.value(), expected.value());
+
+            source_info.source = "local".into();
+            assert_eq!(get_short_path(&path, Some(&source_info)).unwrap(), path);
             return;
         }
         let result = std::process::Command::new(std::env::current_exe().unwrap())

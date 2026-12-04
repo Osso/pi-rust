@@ -405,8 +405,19 @@ fn relative_within_directory<'a>(directory: &JsString, path: &'a JsString) -> Op
 }
 
 pub fn relative_path(from: impl Into<JsString>, to: impl Into<JsString>) -> Result<JsString, PathError> {
-    let from = node_resolve("", from)?;
-    let to = node_resolve("", to)?;
+    let from = from.into();
+    let to = to.into();
+    if from == to {
+        return Ok(JsString::default());
+    }
+    relative_path_after_resolving(&from, &to)
+}
+
+/// `path.relative(path.resolve(from), path.resolve(to))`: resolve both inputs even when equal.
+pub fn relative_path_after_resolving(from: &JsString, to: &JsString) -> Result<JsString, PathError> {
+    let base = JsString::default();
+    let from = resolve_posix(&base, from)?;
+    let to = resolve_posix(&base, to)?;
     let mut from_parts = posix_components(&from).peekable();
     let mut to_parts = posix_components(&to).peekable();
     while from_parts.peek().is_some() && from_parts.peek() == to_parts.peek() {

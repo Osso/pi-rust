@@ -5,7 +5,7 @@ use crate::core::source_info::{SourceInfo, SourceScope};
 use crate::modes::interactive::theme::{Theme, ThemeColor, with_theme};
 use crate::utils::git::parse_git_url;
 use crate::utils::paths::{
-    get_cwd_relative_path, node_basename, node_extname, node_is_absolute, node_resolve, relative_path,
+    get_cwd_relative_path, node_basename, node_extname, node_is_absolute, node_resolve, relative_path_after_resolving,
     shorten_home_path,
 };
 use indexmap::IndexMap;
@@ -114,7 +114,7 @@ pub(super) fn get_short_path(
         && let Some(base_dir) = source_info.base_dir.as_ref().filter(|dir| !dir.is_empty())
         && is_package_source(Some(source_info))
     {
-        let relative = relative_path(base_dir, full_path).map_err(resource_path_error)?;
+        let relative = relative_path_after_resolving(base_dir, full_path).map_err(resource_path_error)?;
         if !relative.is_empty() && relative != "." && !relative.starts_with("..") && !node_is_absolute(&relative) {
             return Ok(normalize_slashes(&relative));
         }
