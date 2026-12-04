@@ -595,11 +595,6 @@ fn format_session_info(stats: &crate::core::agent_session::SessionStats, name: O
 // Loaded-resource formatting
 // ============================================================================
 
-fn package_path_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"^(.*/node_modules)/(@?[^/]+(?:/[^/]+)?)$").expect("valid node_modules regex"))
-}
-
 fn node_modules_path_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(r"node_modules/(@?[^/]+(?:/[^/]+)?)/(.*)").expect("valid npm path regex"))
@@ -669,11 +664,8 @@ fn format_display_path_keeps_dot_dot_named_home_children() {
 
 pub(crate) fn format_extension_display_path(path: &JsString) -> ResourceDisplayResult<JsString> {
     let display = format_display_path(path)?;
-    Ok(display
-        .strip_suffix("/index.ts")
-        .or_else(|| display.strip_suffix("/index.js"))
-        .unwrap_or(display.clone())
-        .to_owned())
+    let display = display.strip_suffix("/index.ts").unwrap_or(display);
+    Ok(display.strip_suffix("/index.js").unwrap_or(display))
 }
 
 pub(crate) fn format_context_path(path: &JsString, cwd: &JsString) -> ResourceDisplayResult<JsString> {
@@ -705,40 +697,25 @@ pub(crate) fn get_short_path(
     full_path: &JsString,
     source_info: Option<&SourceInfo>,
 ) -> ResourceDisplayResult<JsString> {
-    let normalized_full_path = normalize_slashes(full_path);
     if let Some(source_info) = source_info
-        && let Some(base_dir) = source_info.base_dir.as_ref()
+        && let Some(base_dir) = source_info.base_dir.as_ref().filter(|dir| !dir.is_empty())
         && is_package_source(Some(source_info))
     {
-        let normalized_base_dir = normalize_slashes(base_dir);
-        if let Some(captures) = package_path_regex().captures(&normalized_base_dir) {
-            let root = captures.get(1).map(|capture| capture.text()).unwrap_or_default();
-            if !root.is_empty() && normalized_full_path.starts_with(&js_format!("{}/", root)) {
-                return Ok(posix_relative(&normalized_base_dir, &normalized_full_path));
-            }
-        }
-
-        let relative = relative_path(resolve_path_string(base_dir), resolve_path_string(full_path))
-            .unwrap_or_else(|error| throw_uncaught(ERROR, error.message().clone()));
-        if !relative.is_empty()
-            && relative != "."
-            && !relative.starts_with("..")
-            && !relative.starts_with(&js_format!("..{}", std::path::MAIN_SEPARATOR))
-            && !node_is_absolute(&relative)
-        {
+        let relative = posix_relative(&resolve_path_string(base_dir), &resolve_path_string(full_path));
+        if !relative.is_empty() && relative != "." && !relative.starts_with("..") && !node_is_absolute(&relative) {
             return Ok(normalize_slashes(&relative));
         }
     }
 
-    let source = source_info.map(|info| info.source.clone()).unwrap_or_default();
-    if let Some(captures) = node_modules_path_regex().captures(&normalized_full_path)
-        && source.starts_with("npm:")
+    let source = source_info.map(|info| &info.source);
+    if source.is_some_and(|source| source.starts_with("npm:"))
+        && let Some(captures) = node_modules_path_regex().captures(full_path)
         && let Some(path) = captures.get(2)
     {
         return Ok(path.text());
     }
-    if let Some(captures) = git_path_regex().captures(&normalized_full_path)
-        && source.starts_with("git:")
+    if source.is_some_and(|source| source.starts_with("git:"))
+        && let Some(captures) = git_path_regex().captures(full_path)
         && let Some(path) = captures.get(1)
     {
         return Ok(path.text());
@@ -27407,6 +27384,23 @@ mod tests {
     }
 
     #[test]
+    fn package_short_paths_outside_the_base_use_the_frozen_source_match() {
+        let base = "/fixture/node_modules/pkg";
+        for (path, dir, expected) in [
+            ("/fixture/node_modules/other/extensions/index.ts", base, "index.ts"),
+            ("/fixture/node_modules/pkg/..notes/test.ts", base, "test.ts"),
+            (
+                r"plain\node_modules\pkg\extensions\index.ts",
+                "",
+                r"plain\node_modules\pkg\extensions\index.ts",
+            ),
+        ] {
+            let npm = source_info(path, "npm:pkg", SourceScope::Project, Some(dir));
+            assert_eq!(get_short_path(&path.into(), Some(&npm)).unwrap(), expected, "{path}");
+        }
+    }
+
+    #[test]
     fn compact_package_labels_match_source() {
         let npm = source_info(
             "/tmp/project/.pi/npm/node_modules/pi-markdown-preview/extensions/index.ts",
@@ -27558,6 +27552,14 @@ mod tests {
 
     #[test]
     fn extension_display_path_strips_index() {
+        assert_eq!(
+            format_extension_display_path(&"/fixture/index.js/index.ts".into()).unwrap(),
+            "/fixture"
+        );
+        assert_eq!(
+            format_extension_display_path(&"/fixture/index.ts/index.js".into()).unwrap(),
+            "/fixture/index.ts"
+        );
         assert_eq!(
             format_extension_display_path(&JsString::from("/tmp/extensions/plan-mode/index.ts")).unwrap(),
             "/tmp/extensions/plan-mode"
