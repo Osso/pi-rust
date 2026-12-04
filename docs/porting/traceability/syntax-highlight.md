@@ -8,7 +8,7 @@ Frozen source: `packages/coding-agent/src/utils/syntax-highlight.ts` at `57306b4
 | --- | --- | --- |
 | highlight with a named language or alias | `highlight` / `highlight_html` | existing themed differential; all 189 generated grammar keys, raw HTML differential |
 | empty/missing language selects auto | `HighlightOptions.language` | raw-unit differential with plaintext subset |
-| explicit empty top-level auto subset selects plaintext only | `highlight_auto_internal(code, Some(&[]))` | source audit; direct empty-subset differential still needed |
+| explicit empty top-level auto subset selects plaintext only | `highlight_auto_internal(code, Some(&[]))` | common-pin `auto-empty-subset` differential (JSON input, explicit empty subset) |
 | empty embedded sublanguage list selects default auto candidates | `process_sub_language` passes `None` to `highlight_auto_internal` | HTTP JSON-body differential matches the common pin for both `ignoreIllegals` values |
 | nonempty unknown language throws Error | `Result<JsString, HighlightError>`; exact `message: JsString` | unknown scalar/raw language names; no escaped-text fallback or panic |
 | registered name/alias lookup | `supports_language(&JsString)` via `resolve_language` and the shared key/alias index | existing supports cases, raw unknown names |
@@ -45,6 +45,19 @@ New all-189 differential: 4.63 s including TS oracle; previous engine's native a
 Each `LanguageEntry` owns its own `OnceLock<CompiledLanguage>`. Compilation occurs on the first call to `entry.compiled()`; subsequent highlights through the canonical key or any alias of that entry borrow the same compiled grammar. Name resolution alone does not compile a grammar.
 
 Default auto-detection iterates `grammar_file().languages` directly in generated registration order, without building a separate list of names or iterating aliases. An explicit subset resolves its names in subset order, omitting unknown names. Both paths call `highlight_auto_candidate`, which excludes `disable_autodetect` entries before requesting their compiled grammar. That exclusion applies only to auto-detection, not explicit named highlights.
+
+## Variant inheritance
+
+Pinned highlight.js 10.7.3 `lib/core.js:70–82,1201–1205` expands variants with `inherit(mode, { variants: null }, variant)`. `inherit` copies properties in argument order: an explicitly present `null` or empty array replaces the base value; an omitted property leaves the base value intact. `oracle/hljs-grammar-gen.mjs` preserves these distinctions in `grammars.json` through its own-key iteration and null/array serialization. The generated mode IDs below are local to each language.
+
+| Grammar and pinned source | Generated base / variant IDs | Observable behavior |
+| --- | --- | --- |
+| JavaScript and TypeScript, `lib/languages/{javascript,typescript}.js:462–481` | Base 40 (`className: "params"`); variant 42 explicitly has `className: null`, `skip: true`; variants 41 and 43 omit `className` | Empty arrow-function parameters have no `params` span; nonempty parameter variants inherit the scope. |
+| Elixir, `lib/languages/elixir.js:124–164` | Base 1 (`className: "string"`, `contains` refs 2–3: escape and substitution); uppercase `~S` variants 44–47 explicitly have `contains: []`; ordinary quoted variants 42–43 and 48–49 omit `contains` | Uppercase string sigils retain literal interpolation text; ordinary strings retain the inherited interpolation and escape rules. All these variants inherit the string scope. |
+
+Previously, native variant merging treated null class names and empty child lists as omitted properties, retaining the base scope or child rules. `ModeDef` now uses `present_or_empty` for `class_name` and `contains`: omission deserializes to `None`, while explicit null becomes `Some` of the empty default and an explicit empty array becomes `Some(vec![])`. `merge_variant` selects the present variant value before the base value. `compiled_mode_metadata` removes the empty class name before emitting spans; `expand_contains` expands an explicitly empty list without inheriting any child rules.
+
+Raw-HTML differentials in `crates/pi-coding-agent/tests/lossless_syntax_highlight.rs` exercise both override and inheritance in the same input: `frozen_variants_clear_arrow_parameter_scope` compares `const f = () => 42; const g = (x) => x;` for JavaScript and TypeScript; `frozen_variants_clear_elixir_interpolation` compares `a = ~S"#{true}"; b = "#{true}"` for Elixir. These fixtures cover the concrete variants above, not arbitrary variant-property overrides.
 
 ## Shared input and rule selection
 

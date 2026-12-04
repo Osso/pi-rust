@@ -111,6 +111,26 @@ fn frozen_alias_code_preserves_unpaired_utf16() {
     }
 }
 
+fn compare_variant(language: &str, code: &str) {
+    let mut oracle = oracle::TsOracle::spawn(
+        "lossless-highlight-oracle.mjs",
+        "packages/coding-agent/src/utils/syntax-highlight.ts",
+    );
+    compare(&mut oracle, "raw", &code.into(), Some(&language.into()), None);
+}
+
+#[test]
+fn frozen_variants_clear_arrow_parameter_scope() {
+    for language in ["javascript", "typescript"] {
+        compare_variant(language, "const f = () => 42; const g = (x) => x;");
+    }
+}
+
+#[test]
+fn frozen_variants_clear_elixir_interpolation() {
+    compare_variant("elixir", r##"a = ~S"#{true}"; b = "#{true}""##);
+}
+
 #[test]
 fn frozen_cpp_raw_string_preserves_rejected_closing_delimiter() {
     let mut oracle = oracle::TsOracle::spawn(

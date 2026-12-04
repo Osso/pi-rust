@@ -60,7 +60,7 @@ struct LanguageEntry {
 struct ModeDef {
     #[serde(default)]
     id: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_or_empty")]
     class_name: Option<String>,
     #[serde(default)]
     begin: Option<Pattern>,
@@ -70,8 +70,8 @@ struct ModeDef {
     illegal: Option<Illegal>,
     #[serde(default)]
     keywords: Option<Value>,
-    #[serde(default, deserialize_with = "null_as_default")]
-    contains: Vec<ContainsEntry>,
+    #[serde(default, deserialize_with = "present_or_empty")]
+    contains: Option<Vec<ContainsEntry>>,
     #[serde(default)]
     relevance: Option<f64>,
     #[serde(default)]
@@ -231,6 +231,15 @@ where
     T: Default + Deserialize<'de>,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// A present but null class name or child list clears the inherited value; only omission inherits.
+fn present_or_empty<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    null_as_default(deserializer).map(Some)
 }
 
 fn grammar_file() -> &'static GrammarFile {
@@ -434,7 +443,7 @@ fn compile_mode(
 
 fn compiled_mode_metadata(def: &ModeDef, parent: Option<usize>) -> CompiledMode {
     CompiledMode {
-        class_name: def.class_name.clone(),
+        class_name: def.class_name.as_ref().filter(|name| !name.is_empty()).cloned(),
         first_parent: parent,
         relevance: def.relevance.unwrap_or(1.0),
         exclude_begin: def.exclude_begin,
@@ -578,7 +587,7 @@ enum Expansion {
 /// Expands `contains` the way `[].concat(...mode.contains.map(expandOrCloneMode))` does.
 fn expand_contains(entry: &LanguageEntry, def: &ModeDef, variant_ids: &mut HashMap<(u32, u32), u32>) -> Vec<Expansion> {
     let mut expanded = Vec::new();
-    for contains in &def.contains {
+    for contains in def.contains.as_deref().unwrap_or_default() {
         expand_entry(entry, contains, variant_ids, &mut expanded);
     }
     expanded
@@ -637,9 +646,7 @@ fn merge_variant(base: &ModeDef, variant: &ModeDef, id: u32) -> ModeDef {
     merged.lexemes = variant.lexemes.clone().or(merged.lexemes);
     merged.illegal = variant.illegal.clone().or(merged.illegal);
     merged.keywords = variant.keywords.clone().or(merged.keywords);
-    if !variant.contains.is_empty() {
-        merged.contains = variant.contains.clone();
-    }
+    merged.contains = variant.contains.clone().or(merged.contains);
     merged.relevance = variant.relevance.or(merged.relevance);
     merged.exclude_begin |= variant.exclude_begin;
     merged.exclude_end |= variant.exclude_end;
