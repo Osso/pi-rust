@@ -296,12 +296,22 @@ async fn wait_for_rpc(
 }
 
 async fn wait_for_provider_events(receiver: &mut UnboundedReceiver<ProviderEvent>, expected: &[ProviderEvent]) {
+    if let Err(remaining) = try_wait_for_provider_events(receiver, expected).await {
+        panic!("timed out waiting for provider events {remaining:?}");
+    }
+}
+
+/// Returns the events still missing when no provider event arrives within `EVENT_TIMEOUT`.
+async fn try_wait_for_provider_events(
+    receiver: &mut UnboundedReceiver<ProviderEvent>,
+    expected: &[ProviderEvent],
+) -> Result<(), Vec<ProviderEvent>> {
     let mut remaining = expected.to_vec();
     while !remaining.is_empty() {
-        let event = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv())
-            .await
-            .unwrap_or_else(|_| panic!("timed out waiting for provider events {remaining:?}"))
-            .expect("provider server remains active");
+        let Ok(event) = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await else {
+            return Err(remaining);
+        };
+        let event = event.expect("provider server remains active");
         if let ProviderEvent::Unexpected(request) = event {
             panic!("unexpected provider request: {request}");
         }
@@ -310,6 +320,7 @@ async fn wait_for_provider_events(receiver: &mut UnboundedReceiver<ProviderEvent
         };
         remaining.remove(index);
     }
+    Ok(())
 }
 
 fn assert_no_early_provider_event(receiver: &mut UnboundedReceiver<ProviderEvent>) {
@@ -443,6 +454,15 @@ impl RpcProcess {
         wait_for_rpc(&mut self.output, label, matches).await
     }
 
+    /// Diagnostics only: the RPC lines the CLI wrote and the test has not read yet.
+    async fn drain_available_output(&mut self) -> String {
+        let mut lines = Vec::new();
+        while let Ok(Ok(Some(line))) = tokio::time::timeout(Duration::from_secs(1), self.output.next_line()).await {
+            lines.push(line);
+        }
+        lines.join("\n")
+    }
+
     async fn wait_for_response(&mut self, id: &str) -> Value {
         self.wait_for(id, |value| value["id"] == id && value.get("success").is_some())
             .await
@@ -497,11 +517,11 @@ async fn spawn_worker_and_wait_for_child(
         .await;
     let response = process.wait_for_response("spawn").await;
     assert_eq!(response["success"], true);
-    wait_for_provider_events(
-        provider_events,
-        &[ProviderEvent::ChildPending, ProviderEvent::ParentFinished],
-    )
-    .await;
+    let expected = [ProviderEvent::ChildPending, ProviderEvent::ParentFinished];
+    if let Err(remaining) = try_wait_for_provider_events(provider_events, &expected).await {
+        let output = process.drain_available_output().await;
+        panic!("timed out waiting for provider events {remaining:?}; RPC output so far:\n{output}");
+    }
     wait_for_parent_agent_end(process).await;
     assert!(is_process_identity_alive(process_identity));
     assert_no_early_provider_event(provider_events);
