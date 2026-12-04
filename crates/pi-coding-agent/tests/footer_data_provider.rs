@@ -155,6 +155,25 @@ fn footer_executable_name_ignores_the_first_user_argument() {
 }
 
 #[test]
+fn footer_executable_prefers_configured_name_then_invocation_basename() {
+    use std::os::unix::process::CommandExt;
+    for (configured, expected) in [
+        ("pi-configured", "pi-configured"),
+        ("pi", "pi-wrapper"),
+        ("", "pi-wrapper"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_footer_executable_name_probe"))
+            .arg0("/opt/bin/pi-wrapper")
+            .arg("pi-user-argument")
+            .env("PI_EXECUTABLE_NAME", configured)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+    }
+}
+
+#[test]
 fn find_git_paths_reads_regular_and_worktree_layouts() {
     let temp = temp_dir("paths");
     let repo = create_plain_repo(&temp);

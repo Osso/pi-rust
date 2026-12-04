@@ -247,10 +247,15 @@ fn read_trimmed_git_text(path: &JsString) -> Option<String> {
 
 /// `normalizeFooterExecutableName`: `None` for the default `pi` binary.
 pub fn normalize_footer_executable_name(name: &JsString) -> Option<JsString> {
-    if name.is_empty() || name == "pi" {
-        return None;
-    }
     name.starts_with("pi-").then(|| name.clone())
+}
+
+fn footer_name_from_path(path: impl Into<JsString>) -> Option<JsString> {
+    normalize_footer_executable_name(&node_basename(path))
+}
+
+fn footer_name_from_os_path(path: &std::ffi::OsStr) -> Option<JsString> {
+    footer_name_from_path(pi_js_compat::node_fs::decode_node_path(path))
 }
 
 /// Resolves the executable name shown by the footer.
@@ -261,24 +266,17 @@ pub fn resolve_footer_executable_name_with_env(
     if let Some(name) = configured_name.and_then(normalize_footer_executable_name) {
         return Some(name);
     }
-    paths
-        .iter()
-        .filter(|path| !path.is_empty())
-        .map(node_basename)
-        .find_map(|name| normalize_footer_executable_name(&name))
+    paths.iter().find_map(footer_name_from_path)
 }
 
 /// Resolves the executable name from `PI_EXECUTABLE_NAME` and native executable paths.
 pub fn resolve_footer_executable_name() -> Option<JsString> {
     let configured = pi_js_compat::process_env::get("PI_EXECUTABLE_NAME").map(JsString::from);
-    let invocation_path = std::env::args_os()
-        .next()
-        .map(|value| JsString::from(value.to_string_lossy().as_ref()));
-    let exec_path = std::env::current_exe()
-        .ok()
-        .map(|value| JsString::from(value.to_string_lossy().as_ref()));
-    let paths = invocation_path.into_iter().chain(exec_path).collect::<Vec<_>>();
-    resolve_footer_executable_name_with_env(&paths, configured.as_ref())
+    configured
+        .as_ref()
+        .and_then(normalize_footer_executable_name)
+        .or_else(|| footer_name_from_os_path(&std::env::args_os().next()?))
+        .or_else(|| footer_name_from_os_path(std::env::current_exe().ok()?.as_os_str()))
 }
 
 fn is_wsl_environment() -> bool {
