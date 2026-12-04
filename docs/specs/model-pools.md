@@ -6,7 +6,7 @@ Model pools expose an ordered set of configured provider models as one selectabl
 
 ### Configuration and model identity
 - [x] Resolve pool member references by provider and model ID, then expose a named synthetic model.
-- [ ] Select the first exact provider/ID match before rejecting nested pools (`provider == "pool"` or `api == "pool"`). Do not skip a rejected match to use a later duplicate.
+- [x] Select the first exact provider/ID match before rejecting nested pools (`provider == "pool"` or `api == "pool"`). Do not skip a rejected match to use a later duplicate.
 - [x] Expose the configured name and provider/API identity, and derive the context-window and output-token limits from the smallest member limits.
 - [x] Intersect the members' input modalities, reasoning support, and thinking levels; copy the first member's cost rates.
 - [x] Treat a pool as authenticated when at least one member has configured auth; attribute a member response to its pool. AgentSession must also accept that response for idle eligibility and context-overflow recovery, and use the member's API/model when it calculates the idle deadline.
@@ -42,7 +42,7 @@ Model pools expose an ordered set of configured provider models as one selectabl
 
 ## Known gaps (current cycle)
 
-- [ ] Confirm the native regression for duplicate member resolution passes; see [pool traceability](../porting/traceability/model-pool.md#evidence).
+None tracked.
 
 ## Out of scope
 
