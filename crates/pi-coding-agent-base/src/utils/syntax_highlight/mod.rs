@@ -120,7 +120,7 @@ fn scope_formatter<'a>(units: &[u16], theme: &'a HighlightTheme) -> Option<&'a H
     if let Some(formatter) = theme_formatter(units, theme) {
         return Some(formatter);
     }
-    for separator in [b'.', b'-'] {
+    for &separator in b".-" {
         if let Some(index) = units.iter().position(|&unit| unit == u16::from(separator))
             && let Some(formatter) = theme_formatter(&units[..index], theme)
         {
