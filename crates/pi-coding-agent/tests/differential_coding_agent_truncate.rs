@@ -65,6 +65,39 @@ fn integer_byte_suffix_and_line_limit_contract() {
 }
 
 #[test]
+fn bounded_tail_matches_node_with_paired_and_lone_surrogates_before_blank_lines() {
+    use pi_js_compat::js_json::{JsString, JsValue, to_value};
+
+    let content = JsString::from("x".repeat(4096))
+        + JsString::from_utf16(vec![0xdfff, 0xd83d, 0xde00, 0xd800, 0xe9, 0x0a, 0x20, 0x0a]);
+    let options = |bytes: usize| TruncationOptions {
+        max_lines: 4.0,
+        max_bytes: bytes as f64,
+    };
+    let cases: Vec<_> = (0..=16)
+        .map(|bytes| {
+            pi_js_compat::js_json!({
+                "kind":"tail", "content":content, "options":{"maxLines":4,"maxBytes":bytes}
+            })
+        })
+        .collect();
+    let mut oracle = oracle::TsOracle::spawn(
+        "coding-agent-truncate-oracle.ts",
+        "packages/coding-agent/src/core/tools/truncate.ts",
+    );
+    let expected: JsValue = oracle.request(&pi_js_compat::js_json!({"id":27008,"cases":cases}));
+    let outputs = expected["output"].as_array().expect("Node tail results");
+    assert_eq!(outputs.len(), 17);
+    for (bytes, output) in outputs.iter().enumerate() {
+        assert_eq!(
+            to_value(&truncate_tail(&content, options(bytes))).unwrap(),
+            *output,
+            "budget {bytes}"
+        );
+    }
+}
+
+#[test]
 fn fractional_tail_byte_offset_throws_outside_the_typed_domain() {
     let mut oracle = oracle::TsOracle::spawn(
         "coding-agent-truncate-oracle.ts",
