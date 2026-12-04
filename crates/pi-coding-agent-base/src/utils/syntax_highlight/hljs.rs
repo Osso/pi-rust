@@ -430,11 +430,9 @@ fn compile_mode(
     // Publish the partially compiled mode so cyclic children can read it.
     language.modes[index] = mode;
     let contains = compile_mode_contains(language, entry, def, index, context);
-    let mut mode = std::mem::take(&mut language.modes[index]);
-    mode.begin_rule_count = contains.len();
-    mode.starts = compile_mode_starts(language, entry, def, parent, context);
-    mode.rules = build_rules(language, index, &mode, &contains, illegal.as_ref());
-    language.modes[index] = mode;
+    language.modes[index].begin_rule_count = contains.len();
+    language.modes[index].starts = compile_mode_starts(language, entry, def, parent, context);
+    language.modes[index].rules = build_rules(language, &language.modes[index], &contains, illegal.as_ref());
     index
 }
 
@@ -736,15 +734,13 @@ fn compile_keyword_list<'a>(
 
 fn build_rules(
     language: &CompiledLanguage,
-    index: usize,
     mode: &CompiledMode,
     children: &[usize],
     illegal: Option<&JsString>,
 ) -> Vec<Rule> {
     let mut rules = Vec::new();
     for &child in children {
-        // The current mode is temporarily outside its slot while rules are built.
-        let child_mode = if child == index { mode } else { &language.modes[child] };
+        let child_mode = &language.modes[child];
         rules.push(Rule {
             kind: RuleKind::Begin,
             mode: Some(child),

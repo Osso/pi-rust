@@ -21,6 +21,9 @@ fn write_streaming_preview_matches_frozen_component_history() {
     let comment = JsString::from("/*\n") + "comment\n".repeat(51) + "const pending";
     let appended = comment.clone() + " = 1;";
     let closed = appended.clone() + "\n*/\nconst after = 2;";
+    // The delta completes `${` on a line inside a template opened on an earlier line.
+    let template_prefix = JsString::from("const message = `prefix\nvalue $");
+    let template_closed = template_prefix.clone() + "{42}`;\nconst next = 1;";
     let sequences = vec![
         json!({"steps":[
             {"args":{"path":"example.ts","content":comment}},
@@ -29,6 +32,12 @@ fn write_streaming_preview_matches_frozen_component_history() {
             {"args":{"path":"example.ts","content":closed}},
             {"args":{"path":"other.ts","content":closed}},
             {"args":{"path":"other.js","content":"const reset = 1;\n\n"}},
+        ]}),
+        json!({"steps":[
+            {"args":{"path":"template.ts","content":template_prefix}},
+            {"args":{"path":"template.ts","content":template_closed}},
+            {"args":{"path":"template.ts","content":template_closed}},
+            {"args":{"path":"template.ts","content":template_closed},"complete":true},
         ]}),
         json!({"steps":[
             {"args":{"path":"example.ts","content":"const prefix = 1;\n"}},
@@ -59,6 +68,7 @@ fn write_streaming_preview_matches_frozen_component_history() {
     );
     let expected: JsValue = oracle.request(&json!({"id":1,"cases":sequences}));
     assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
+    let mut failures = Vec::new();
     for (sequence_index, sequence) in sequences.iter().enumerate() {
         let mut previous = None;
         let state = ToolRenderState::new();
@@ -94,13 +104,16 @@ fn write_streaming_preview_matches_frozen_component_history() {
                 }
             };
             let expected_step = &expected["output"][sequence_index][step_index];
-            assert!(
-                actual == *expected_step,
-                "sequence {sequence_index}, step {step_index}: expected {}",
-                pi_js_compat::js_json::stringify_lossless(expected_step)
-            );
+            if actual != *expected_step {
+                failures.push(format!(
+                    "sequence {sequence_index}, step {step_index}: actual {}, expected {}",
+                    json::stringify_lossless(&actual),
+                    json::stringify_lossless(expected_step)
+                ));
+            }
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

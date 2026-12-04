@@ -126,6 +126,18 @@ fn frozen_variants_clear_arrow_parameter_scope() {
     }
 }
 
+const MULTILINE_TEMPLATE_LITERAL: &str = "const msg = `prefix\nvalue ${42}`;\nconst next = 1;";
+
+#[test]
+fn frozen_multiline_template_literal_typescript() {
+    compare_raw_language("typescript", MULTILINE_TEMPLATE_LITERAL);
+}
+
+#[test]
+fn frozen_multiline_template_literal_javascript() {
+    compare_raw_language("javascript", MULTILINE_TEMPLATE_LITERAL);
+}
+
 #[test]
 fn frozen_variants_clear_elixir_interpolation() {
     compare_raw_language("elixir", r##"a = ~S"#{true}"; b = "#{true}""##);

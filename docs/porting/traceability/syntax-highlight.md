@@ -54,6 +54,10 @@ For a child with variants, `compile_variants` traverses the listed variants in o
 
 `compile_mode` memoizes indices by definition ID and, for modes that depend on their parent through `ends_with_parent` or `starts`, the parent index. It inserts the index before recursive compilation and publishes partially compiled mode metadata, bounds, illegal rules and keywords before traversing `contains`. Cyclic references can reuse that index and read the partial mode. Compilation then completes the child list, records `begin_rule_count` from its length, and sets `starts` and matcher rules at the same index. Each compiled `Rule` owns an `Arc<JsRegex>` handle obtained through `compile_cached_regex`.
 
+In both JavaScript and TypeScript, `grammars.json` defines mode 6 with begin `` html` `` and `starts` reference 7. Mode 7 embeds XML and contains mode 8 (`subst`, from `${` to `}`); mode 8 in turn contains mode 6. For this `6 -> starts 7 -> contains 8 -> contains 6` cycle, the matcher for mode 8 must use the original begin pattern `` html` `` for mode 6, not a default or empty begin read from a temporarily vacated compiled-mode slot.
+
+Regression fixtures: `lossless_syntax_highlight::frozen_multiline_template_literal_typescript` and `lossless_syntax_highlight::frozen_multiline_template_literal_javascript` compare raw HTML against the frozen source for a multiline template with `${42}` followed by a separate `const` declaration. `differential_write_render_sequence::write_streaming_preview_matches_frozen_component_history` includes a `template.ts` write-stream sequence whose next update completes `${` on the second line, closes the template, and adds the following declaration. These are fixture descriptions, not recorded pass results.
+
 Keyword compilation borrows keyword definitions and uses an explicit keyword dictionary before considering `beginKeywords` defaults. Native modes compile a keyword matcher only when the resulting dictionary is nonempty, unlike highlight.js, which eagerly compiles `keywordPatternRe`. This optimization is scoped to the generated grammars, not arbitrary highlight.js mode definitions.
 
 ## Variant inheritance
