@@ -28,7 +28,7 @@ use tokio::task::{JoinHandle, LocalSet};
 use crate::config::get_user_state_root;
 use crate::core::agent_session::{
     AgentSession, AgentSessionEvent, CycleDirection, ExecuteBashOptions, ExtensionBindings, NavigateTreeOptions,
-    PromptOptions, StreamingBehavior,
+    PromptOptions, StreamingBehavior, should_continue_interrupted_session,
 };
 use crate::core::agent_session_runtime::{
     AgentSessionRuntime, ForkPosition, NewSessionOptions as RuntimeNewSessionOptions,
@@ -263,7 +263,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
 /// Continues a restored session that was interrupted or asked for a continuation.
 fn resume_interrupted_session(session: AgentSession) {
     let extension_requested = session.consume_resume_continuation_request();
-    if !extension_requested && !crate::core::agent_session::should_continue_interrupted_session(&session.messages()) {
+    if !extension_requested && !session.agent().with_messages(should_continue_interrupted_session) {
         return;
     }
     // An extension command callback can execute outside the RPC LocalSet.

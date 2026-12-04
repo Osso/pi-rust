@@ -1,5 +1,7 @@
 # rpc-mode traceability
 
+The RPC continuation check borrows the current messages instead of copying the transcript. An explicit extension continuation request still takes precedence. The state lock is released before `continue_run` starts. The decision cases are covered by `tests/session_continuation.rs`.
+
 ## Queued input image presence (w105)
 
 At `0da55c1d3`, `rpc-mode.ts:450–459` forwards `command.images` as-is for `steer` and `follow_up`. The Rust dispatch now passes `images.as_deref()` without defaulting absent images to an empty slice. `rpc_input_images_preserve_absent_empty_and_populated_extension_input` sends all three values to the frozen and native RPC processes for `prompt`, `steer`, and `follow_up`; it compares the registered hook's output and the RPC responses. The wire format is unchanged.

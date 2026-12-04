@@ -79,6 +79,17 @@ fn custom_message(custom_type: &str, content: &str, details: Option<serde_json::
 }
 
 #[test]
+fn continuation_uses_the_current_transcript_after_replacement() {
+    use pi_agent_core::agent::{Agent, AgentOptions};
+
+    let agent = Agent::new(AgentOptions::default()).unwrap();
+    agent.set_messages(vec![user_message("resume this request")]);
+    assert!(agent.with_messages(should_continue_interrupted_session));
+    agent.set_messages(vec![assistant_message(Vec::new(), StopReason::Stop)]);
+    assert!(!agent.with_messages(should_continue_interrupted_session));
+}
+
+#[test]
 fn empty_message_list_does_not_continue() {
     assert!(!should_continue_interrupted_session(&[]));
 }
