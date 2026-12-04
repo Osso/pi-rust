@@ -89,6 +89,10 @@ The pinned `generateContentConfigToMldev` and `generateContentConfigToVertex` co
 
 `payload_replacement_matches_null_and_string_config` compares complete serialized request bodies with the pinned SDK on both adapters. A null instruction is omitted; an explicit `""` sends `{"parts":[{"text":""}],"role":"user"}`. The nonempty case preserves `Answer in français 😀`. All cases omit null tool settings and retain numeric `temperature: 0`. Object-valued instructions still use the existing content transformer.
 
+## Function declarations after `onPayload` replacement
+
+VERIFIED (pinned SDK source): For `config.tools[].functionDeclarations` in a complete replacement, `toolToVertex` rebuilds each declaration with non-null `description`, `name`, `parameters`, `parametersJsonSchema`, `response`, and `responseJsonSchema`, in that order. Studio's `toolToMldev$1` passes whole declarations through unchanged. Neither converter rewrites non-null schemas, including nested `default: null` (`@google/genai/dist/node/index.mjs:9924–9953,12238–12248,12308–12319`). `payload_replacement_function_declarations_match_frozen_wire_order` compares the entire request body on each adapter, including declaration order, an empty description, and null defaults inside two schemas.
+
 ## `enableEnhancedCivicAnswers` after `onPayload` replacement
 
 The pinned `generateContentParametersToVertex` converts the model and contents before it calls `generateContentConfigToVertex`. The config converter checks `enableEnhancedCivicAnswers` with `!== undefined`, so both `false` and `null` cause `enableEnhancedCivicAnswers parameter is not supported in Gemini Enterprise Agent Platform (previously known as Vertex AI).` before HTTP. AI Studio uses `!= null` and sends `false` in `generationConfig.enableEnhancedCivicAnswers` but omits `null` (`@google/genai/dist/node/index.mjs:10111–10116,10288–10290,10326–10346`).

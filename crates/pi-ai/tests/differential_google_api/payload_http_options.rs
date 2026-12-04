@@ -294,6 +294,47 @@ async fn payload_replacement_tool_config_matches_frozen_wire_order() {
 }
 
 #[tokio::test]
+async fn payload_replacement_function_declarations_match_frozen_wire_order() {
+    let declarations = json!([
+        {
+            "name": "lookup_weather",
+            "responseJsonSchema": {"type": ["string", "null"], "default": null},
+            "parameters": null,
+            "parametersJsonSchema": {"type": "object", "properties": {
+                "city": {"type": "string"},
+                "units": {"type": ["string", "null"], "default": null},
+            }},
+            "response": null,
+            "description": null,
+        },
+        {
+            "name": "list_forecast_alerts",
+            "responseJsonSchema": null,
+            "response": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "parametersJsonSchema": null,
+            "parameters": {"type": "OBJECT", "properties": {"region": {"type": "STRING"}}},
+            "description": "",
+        },
+    ]);
+    let mut source = source_oracle();
+    for (api, mut model) in [
+        ("google-generative-ai", gemini_model(MODEL_ID)),
+        ("google-vertex", vertex_model(MODEL_ID)),
+    ] {
+        let (listener, origin) = bind_capture().await;
+        model["baseUrl"] = json!(origin);
+        let case = Scenario::new(1, api, model)
+            .responses(vec![sse_events_response(&text_events("ok"))])
+            .on_payload_patch(json!({
+                "model": MODEL_ID,
+                "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+                "config": {"tools": [{"functionDeclarations": declarations}]},
+            }));
+        capture_payload_request(&mut source, case, default_fetch(), accept_capture(listener)).await;
+    }
+}
+
+#[tokio::test]
 async fn headers_replace_exact_keys_then_append_case_variants_before_auth() {
     let mut source = source_oracle();
     for api in ["google-generative-ai", "google-vertex"] {

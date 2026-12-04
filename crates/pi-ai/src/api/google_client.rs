@@ -992,9 +992,7 @@ fn transform_function_declaration(declaration: &JsValue) -> JsValue {
         "response",
         "responseJsonSchema",
     ] {
-        if let Some(value) = declaration.get(key) {
-            result.insert(key.into(), value.clone());
-        }
+        copy_non_null_field(&mut result, declaration, key);
     }
     JsValue::Object(result)
 }
