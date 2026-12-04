@@ -1245,19 +1245,30 @@ fn format_read_result_lines(
     };
     let lines = trim_trailing_empty_lines(rendered_lines);
     let max_lines = if options.expanded { lines.len() } else { 10 };
-    let display_lines = lines.iter().take(max_lines);
     let remaining = lines.len().saturating_sub(max_lines);
-    let text = js_format!(
-        "\n{}",
-        JsString::join(
-            display_lines.map(|line| match lang {
-                Some(_) => replace_tabs(line),
-                None => theme.fg(ThemeColor::ToolOutput, replace_tabs(line)),
-            }),
-            "\n"
-        )
-    );
-    Ok((text, remaining))
+    let visible = lines.into_iter().take(max_lines);
+    Ok((format_visible_read_lines(visible, lang.is_some(), theme), remaining))
+}
+
+fn format_visible_read_lines(lines: impl Iterator<Item = JsString>, highlighted: bool, theme: &Theme) -> JsString {
+    let newline = u16::from(b'\n');
+    let mut output = vec![newline];
+    for (index, line) in lines.enumerate() {
+        if index > 0 {
+            output.push(newline);
+        }
+        let line = if line.units().contains(&u16::from(b'\t')) {
+            replace_tabs(&line)
+        } else {
+            line
+        };
+        if highlighted {
+            output.extend_from_slice(line.units());
+        } else {
+            theme.append_fg_units(&mut output, ThemeColor::ToolOutput, line.units());
+        }
+    }
+    JsString::from_utf16(output)
 }
 
 fn append_read_remaining_notice(text: &mut JsString, remaining: usize, theme: &Theme) {

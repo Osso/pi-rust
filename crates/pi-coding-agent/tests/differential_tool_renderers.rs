@@ -142,6 +142,9 @@ fn coding_agent_tool_renderers_match_the_pinned_typescript_source() {
 #[test]
 fn read_renderer_branch_matrix_matches_frozen() {
     let theme = dark_theme();
+    let mut collapsed_truncation = truncation(2500);
+    collapsed_truncation["outputLines"] = json!(15);
+    collapsed_truncation["maxLines"] = json!(15);
     let mut cases = vec![
         json!({"tool":"read", "kind":"call", "args":{"path":"file.txt", "offset":"25", "limit":"13"}}),
         json!({"tool":"read", "kind":"result", "args":{"path":"pixel.png"}, "expanded":false,
@@ -150,10 +153,19 @@ fn read_renderer_branch_matrix_matches_frozen() {
         json!({"tool":"read", "kind":"call", "args":{"path":"file.txt", "offset":0, "limit":1}}),
         json!({"tool":"read", "kind":"call", "args":{"path":"file.txt", "offset":1.5, "limit":0.5}}),
         json!({"tool":"read", "kind":"call", "args":{"path":"AGENTS.override.md"}, "expanded":false}),
+        json!({"tool":"read", "kind":"result", "args":{"path":"file.txt"}, "expanded":true,
+            "result":{"content":[{"type":"text", "text":"  alpha\tbeta  \n\n\tgamma  delta\n\n"}]}}),
+        json!({"tool":"read", "kind":"result", "args":{"path":"file.rs"}, "expanded":true,
+            "result":{"content":[{"type":"text", "text":"fn main() {\n\tlet value = 42;\n\tprintln!(\"{}\", value);\n}\n"}]}}),
+        json!({"tool":"read", "kind":"result", "args":{"path":"file.txt"}, "expanded":true,
+            "result":{"content":[{"type":"text", "text":""}]}}),
+        json!({"tool":"read", "kind":"result", "args":{"path":"file.txt"}, "expanded":true,
+            "result":{"content":[{"type":"text", "text":"\n\n\n"}]}}),
         json!({"tool":"read", "kind":"result", "args":{"path":"file.rs"}, "isError":true,
             "result":{"content":[{"type":"text", "text":"let error = true;"}]}}),
         json!({"tool":"read", "kind":"result", "args":{"path":"file.txt"}, "isError":true, "expanded":false,
-            "result":{"content":[{"type":"text", "text":(1..=15).map(|line| line.to_string()).collect::<Vec<_>>().join("\n")}]}}),
+            "result":{"content":[{"type":"text", "text":(1..=15).map(|line| line.to_string()).collect::<Vec<_>>().join("\n")}],
+                "details":{"truncation":collapsed_truncation}}}),
     ];
     for path in [
         "AGENTS.md",
