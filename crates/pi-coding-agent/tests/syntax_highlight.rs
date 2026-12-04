@@ -55,6 +55,21 @@ fn keeps_parent_formatting_across_unscoped_nested_spans() {
 }
 
 #[test]
+fn span_lookup_prefers_exact_then_dot_then_dash_and_restores_the_parent() {
+    let theme = theme(&[
+        ("a-b.c", "exact"),
+        ("a-b", "dot"),
+        ("a", "dash"),
+        ("constructor", "own"),
+    ]);
+    let html = "<span class='hljs-a-b.c'>1<span class='hljs-a-b.other'>2<span class='hljs-a-z.other'>3</span>4</span>5</span><span class='hljs-constructor'>6</span>";
+    assert_eq!(
+        render_highlighted_html(&html.into(), &theme),
+        "[exact:1][dot:2][dash:3][dot:4][exact:5][own:6]"
+    );
+}
+
+#[test]
 fn applies_theme_formatters_to_each_line_of_multiline_tokens() {
     let html = "<span class=\"hljs-comment\">line one\n\nline two</span>";
     assert_eq!(

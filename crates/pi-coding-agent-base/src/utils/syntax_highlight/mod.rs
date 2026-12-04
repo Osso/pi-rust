@@ -33,26 +33,30 @@ pub struct HighlightError {
 // ASCII tag delimiters, compared directly against borrowed UTF-16 slices.
 const SPAN_OPEN: &[u16] = &[60, 115, 112, 97, 110]; // <span
 const SPAN_CLOSE: &[u16] = &[60, 47, 115, 112, 97, 110, 62]; // </span>
-const HIGHLIGHT_CLASS_PREFIX: &str = "hljs-";
+const HIGHLIGHT_CLASS_PREFIX: &[u16] = &[104, 108, 106, 115, 45]; // hljs-
 
 /// Applies theme formatters to highlight.js HTML without encoding its text.
 pub fn render_highlighted_html(html: &JsString, theme: &HighlightTheme) -> JsString {
     let mut output = JsString::default();
     let mut text_buffer = JsString::default();
-    let mut scopes = Vec::new();
+    let mut parents = Vec::new();
+    let mut formatter = theme.get("default");
     let mut index = 0;
     while index < html.len() {
         if is_span_open_tag_start(html, index)
             && let Some(tag_end) = html.find_from(">", index + 5)
         {
-            flush_text(&mut output, &mut text_buffer, &scopes, theme);
-            scopes.push(scope_from_span_tag(&html.slice(index, tag_end + 1)));
+            flush_text(&mut output, &mut text_buffer, formatter);
+            parents.push(formatter);
+            formatter = span_formatter(html.slice(index, tag_end + 1), theme).or(formatter);
             index = tag_end + 1;
             continue;
         }
         if html.units()[index..].starts_with(SPAN_CLOSE) {
-            flush_text(&mut output, &mut text_buffer, &scopes, theme);
-            scopes.pop();
+            flush_text(&mut output, &mut text_buffer, formatter);
+            if let Some(parent) = parents.pop() {
+                formatter = parent;
+            }
             index += SPAN_CLOSE.len();
             continue;
         }
@@ -66,16 +70,16 @@ pub fn render_highlighted_html(html: &JsString, theme: &HighlightTheme) -> JsStr
         text_buffer.push_unit(html.units()[index]);
         index += 1;
     }
-    flush_text(&mut output, &mut text_buffer, &scopes, theme);
+    flush_text(&mut output, &mut text_buffer, formatter);
     output
 }
 
-fn flush_text(output: &mut JsString, buffer: &mut JsString, scopes: &[Option<JsString>], theme: &HighlightTheme) {
+fn flush_text(output: &mut JsString, buffer: &mut JsString, formatter: Option<&HighlightFormatter>) {
     if buffer.is_empty() {
         return;
     }
     let text = std::mem::take(buffer);
-    let formatted = match active_formatter(scopes, theme) {
+    let formatted = match formatter {
         Some(formatter) => format_each_line(&text, formatter),
         None => text,
     };
@@ -109,22 +113,16 @@ pub fn supports_language(name: &JsString) -> bool {
     hljs::supports_language(name)
 }
 
-fn active_formatter<'a>(scopes: &[Option<JsString>], theme: &'a HighlightTheme) -> Option<&'a HighlightFormatter> {
-    for scope in scopes.iter().rev().flatten().filter(|scope| !scope.is_empty()) {
-        if let Some(formatter) = scope_formatter(scope, theme) {
-            return Some(formatter);
-        }
+fn scope_formatter<'a>(units: &[u16], theme: &'a HighlightTheme) -> Option<&'a HighlightFormatter> {
+    if units.is_empty() {
+        return None;
     }
-    theme.get("default")
-}
-
-fn scope_formatter<'a>(scope: &JsString, theme: &'a HighlightTheme) -> Option<&'a HighlightFormatter> {
-    if let Some(formatter) = theme_formatter(scope, theme) {
+    if let Some(formatter) = theme_formatter(units, theme) {
         return Some(formatter);
     }
-    for separator in [".", "-"] {
-        if let Some(index) = scope.find(separator)
-            && let Some(formatter) = theme_formatter(&scope.slice(0, index), theme)
+    for separator in [b'.', b'-'] {
+        if let Some(index) = units.iter().position(|&unit| unit == u16::from(separator))
+            && let Some(formatter) = theme_formatter(&units[..index], theme)
         {
             return Some(formatter);
         }
@@ -132,8 +130,9 @@ fn scope_formatter<'a>(scope: &JsString, theme: &'a HighlightTheme) -> Option<&'
     None
 }
 
-fn theme_formatter<'a>(scope: &JsString, theme: &'a HighlightTheme) -> Option<&'a HighlightFormatter> {
-    if let Some((_, formatter)) = theme.iter().find(|(key, _)| scope == *key) {
+fn theme_formatter<'a>(units: &[u16], theme: &'a HighlightTheme) -> Option<&'a HighlightFormatter> {
+    let scope = String::from_utf16(units).ok()?;
+    if let Some(formatter) = theme.get(&scope) {
         return Some(formatter);
     }
     // The frozen plain object inherits Object.prototype.constructor.
@@ -146,12 +145,15 @@ fn is_span_open_tag_start(html: &JsString, index: usize) -> bool {
         && matches!(html.units().get(index + SPAN_OPEN.len()), Some(62 | 32 | 9 | 10 | 13))
 }
 
-fn scope_from_span_tag(tag: &JsString) -> Option<JsString> {
+fn span_formatter(tag: JsString, theme: &HighlightTheme) -> Option<&HighlightFormatter> {
     static CLASS: LazyLock<JsRegex> =
         LazyLock::new(|| JsRegex::new(r#"\sclass\s*=\s*(?:"([^"]*)"|'([^']*)')"#).expect("class attribute regex"));
-    static WORD: LazyLock<JsRegex> = LazyLock::new(|| JsRegex::new(r"\S+").expect("class word regex"));
-    let captures = CLASS.captures(tag)?;
-    let class_value = captures.get(1).or_else(|| captures.get(2))?.text();
-    WORD.find_iter(class_value)
-        .find_map(|word| word.text().strip_prefix(HIGHLIGHT_CLASS_PREFIX))
+    let tag = Arc::new(tag);
+    let captures = CLASS.captures_from_shared(&tag, 0)?;
+    let class_range = captures.get(1).or_else(|| captures.get(2))?.range();
+    let class_units = &tag.units()[class_range];
+    let scope = class_units
+        .split(|unit| pi_js_compat::string::is_js_whitespace_unit(*unit))
+        .find_map(|word| word.strip_prefix(HIGHLIGHT_CLASS_PREFIX))?;
+    scope_formatter(scope, theme)
 }

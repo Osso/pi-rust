@@ -245,6 +245,11 @@ fn frozen_html_entities_scopes_and_unknown_language_errors() {
         JsString::from("<span class=\"hljs-string\">") + &raw + "&#55296;&#xDC00;&#x1f600;&amp;</span>",
         JsString::from("<span class='hljs-") + &raw + "'>raw</span>",
         JsString::from("<span class='hljs-constructor'>") + &raw + "</span>",
+        JsString::from("<span class='hljs-keyword'>a<span class='other\u{feff}hljs- hljs-string'>b</span>c")
+            + "<span class='other\u{2003}hljs-string."
+            + &raw
+            + "'>d</span>e</span>f</span>g",
+        JsString::from("<span class='other\u{85}hljs-string'>not separated by JS whitespace</span>"),
         JsString::from("\nfirst\n\nsecond\n<span class='hljs-string.extra'>\nthird\n\nfourth\n</span>\n")
             + "<span class='hljs-constructor'>\n"
             + &raw

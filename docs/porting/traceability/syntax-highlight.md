@@ -124,6 +124,14 @@ Verified with the frozen engine and the explicit subsets used in `differential_s
 
 Bug record: `do` is not among the 11 common keywords in frozen highlight.js 10.7.3 and defaults to relevance 1, not 0. With this correction, the explicit Haskell auto-detection candidate beats plaintext for `main = do\n  action`; differential fixture `auto-haskell-do-contributes-relevance` in `crates/pi-coding-agent/tests/differential_syntax_highlight.rs`.
 
+## Renderer span parsing and formatter resolution
+
+Source audit: `syntax_highlight/mod.rs` against frozen `syntax-highlight.ts`. Opening spans require `<span` followed by `>`, space, tab, LF or CR and consume through the first `>`; closing spans match exactly `</span>`. `span_formatter` uses the frozen quoted-class regex and splits the captured UTF-16 units on shared JS whitespace (`pi_js_compat::string::is_js_whitespace_unit`). The first `hljs-` class wins even if its suffix is empty; an empty scope selects no formatter rather than trying later classes.
+
+`scope_formatter` tries the exact scope, then the prefix before the first dot, then the prefix before the first dash. Prefix boundaries are located on raw units; each candidate independently uses checked `String::from_utf16` and `theme.get`, so an invalid full scope does not prevent a valid prefix lookup. The inherited `constructor` identity is preserved.
+
+`render_highlighted_html` starts with the borrowed default formatter. At each opening span it flushes text, pushes the current resolved formatter reference (including `None`), and selects the new scope's formatter or inherits the current one. At each closing span it flushes and restores the saved reference if present. `flush_text` receives the resolved reference directly: no formatter `Arc` clone, theme-map scan or open-scope scan per flush. Nonempty lines are formatted separately; empty lines and newline separators are retained.
+
 ## Raw HTML emission
 
 `render_node` writes span tags and escaped text into one UTF-16 buffer. Keyword and mode-buffer flushes move their owned strings into text nodes. Plaintext auto-detection, illegal results and safe-mode results use the same escaping routine to produce standalone HTML. `raw_html_preserves_utf16_around_adjacent_escaped_characters` checks all five escapes and unpaired surrogates through both explicit plaintext and auto-detection.
