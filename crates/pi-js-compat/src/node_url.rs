@@ -51,6 +51,9 @@ impl FileUrl {
                 ),
             ));
         }
+        if !self.path.contains('%') {
+            return Ok(self.path.into());
+        }
         if self
             .path
             .as_bytes()
