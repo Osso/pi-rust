@@ -381,10 +381,7 @@ async fn read_success_body(
 }
 
 async fn read_http_error(response: HttpResponse) -> ProviderError {
-    let text = match crate::request::read_body_text(response.body).await {
-        Ok(text) => JsString::from(text),
-        Err(error) => stainless_fetch::cast_to_error(&error).message,
-    };
+    let text = stainless_fetch::read_status_error_text(response.body).await;
     let mut error = provider_error_from_body(response.status, text);
     for (name, value) in response.headers {
         error.headers.insert(name, value);
@@ -948,6 +945,44 @@ mod tests {
                 Some(&pi_js_compat::js_json!({"message":"rejection details","code":"read_failed"})),
             ),
         );
+    }
+
+    async fn assert_anthropic_body_read_rejection(rejection: JsValue, expected_message: JsString) {
+        use crate::api::anthropic_sdk::{SdkRequest, execute};
+
+        let request = SdkRequest {
+            url: "http://127.0.0.1:1/v1/messages".into(),
+            headers: vec![],
+            body: "{}".to_owned(),
+            timeout_ms: 1_000.0,
+        };
+        let rejection = CallbackError::from_rejection(AbortReason::Value(rejection));
+        let fetch = Arc::new(BadRequestFetch(rejection));
+        let result = tokio::time::timeout(Duration::from_secs(1), execute(&request, fetch, None))
+            .await
+            .expect("the scripted response body read must finish");
+        let Err(ProviderRequestError::Provider(error)) = result else {
+            panic!("expected an Anthropic HTTP 400 provider error, got {:?}", result.err());
+        };
+        assert_eq!(error.status, Some(400.0));
+        assert_eq!(error.headers.get("x-request-id"), Some("req_body_read"));
+        assert_eq!(error.body, None, "the partial JSON body must be discarded");
+        assert_eq!(error.inner_error, None, "the partial JSON error must be discarded");
+        assert_eq!(error.message, expected_message);
+    }
+
+    #[tokio::test]
+    async fn anthropic_body_read_rejection_preserves_raw_string_utf16() {
+        let mut message = JsString::from("raw error ");
+        message.push_unit(0xD800);
+        let expected = pi_js_compat::js_format!("400 {}", message);
+        assert_anthropic_body_read_rejection(JsValue::String(message), expected).await;
+    }
+
+    #[tokio::test]
+    async fn anthropic_body_read_rejection_formats_raw_object_as_json() {
+        let rejection = pi_js_compat::js_json!({"detail":"object rejection"});
+        assert_anthropic_body_read_rejection(rejection, r#"400 {"detail":"object rejection"}"#.into()).await;
     }
 
     struct FailingFetch(CallbackError);

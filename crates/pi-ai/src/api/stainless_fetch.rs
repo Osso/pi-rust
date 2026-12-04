@@ -1,5 +1,5 @@
 //! Shared observable fetchWithTimeout/castToError behavior of the pinned Stainless SDKs.
-use crate::request::{CallbackError, Fetch, HttpRequest, HttpResponse};
+use crate::request::{CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse, read_body_text};
 use crate::utils::abort::AbortError;
 use crate::utils::error_body::{provider_error_cause_from_abort_reason, with_cause_detail};
 use crate::utils::provider_retry::{ProviderError, ProviderErrorHeaders, ProviderRequestError};
@@ -64,7 +64,15 @@ pub(super) fn append_callback_cause(message: &JsString, error: &CallbackError) -
     with_cause_detail(message, cause.as_deref())
 }
 
-pub(super) fn cast_to_error(error: &CallbackError) -> pi_js_compat::node_error::NativeNodeError {
+/// Both SDKs use `response.text().catch(err => castToError(err).message)` for HTTP status errors.
+pub(super) async fn read_status_error_text(body: Box<dyn HttpBody>) -> JsString {
+    match read_body_text(body).await {
+        Ok(text) => text.into(),
+        Err(error) => cast_to_error(&error).message,
+    }
+}
+
+fn cast_to_error(error: &CallbackError) -> pi_js_compat::node_error::NativeNodeError {
     match error.thrown_value() {
         AbortReason::Error(error) | AbortReason::DomException(error) => error,
         AbortReason::Value(value) => {

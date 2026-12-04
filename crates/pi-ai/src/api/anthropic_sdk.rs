@@ -13,7 +13,7 @@ use std::sync::Arc;
 use pi_js_compat::abort::AbortSignal;
 
 use super::stainless_fetch;
-use crate::request::{CallbackError, Fetch, HttpRequest, HttpResponse, read_body_text};
+use crate::request::{CallbackError, Fetch, HttpRequest, HttpResponse};
 use crate::types::{Model, ProviderHeaders};
 use crate::utils::abort::AbortError;
 use crate::utils::headers::headers_to_record;
@@ -166,10 +166,7 @@ pub async fn execute(
         return Ok(response);
     }
 
-    let text = match read_body_text(response.body).await {
-        Ok(text) => JsString::from(text),
-        Err(error) => error.message,
-    };
+    let text = stainless_fetch::read_status_error_text(response.body).await;
     Err(ProviderRequestError::Provider(status_error(
         response.status,
         &text,
