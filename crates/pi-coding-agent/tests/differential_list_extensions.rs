@@ -180,6 +180,30 @@ fn specs(case: usize) -> Vec<ExtensionSpec> {
                 tools: 0,
                 handlers: 0,
             },
+            ExtensionSpec {
+                path: "/extensions/other\\t\t/read.ts",
+                source: "package:other",
+                scope: "project",
+                commands: 0,
+                tools: 2,
+                handlers: 0,
+            },
+            ExtensionSpec {
+                path: "/extensions/user/read.ts",
+                source: "package:shared",
+                scope: "user",
+                commands: 0,
+                tools: 0,
+                handlers: 1,
+            },
+            ExtensionSpec {
+                path: "/extensions/gamma\\\t/read.ts",
+                source: "package:shared",
+                scope: "project",
+                commands: 3,
+                tools: 0,
+                handlers: 0,
+            },
         ],
         _ => vec![
             ExtensionSpec {

@@ -10,7 +10,7 @@ Rust: `crates/pi-coding-agent-tools/src/cli/list_extensions.rs`; the coding-agen
 
 ## Current-pin deltas
 
-**VERIFIED (pinned source diff):** Non-first-party paths whose basename matches `index.[cm]?[jt]s` use `basename(dirname(path))/<filename>` as the extension label. If multiple rows share `(scope, source, extension)`, each label becomes its full path. Column widths and padding use `visibleWidth`, not UTF-16 string length.
+**VERIFIED (pinned source diff):** Non-first-party paths whose basename matches `index.[cm]?[jt]s` use `basename(dirname(path))/<filename>` as the extension label. Duplicate detection uses the exact original `(scope, source, extension)` tuple before escaping. Duplicate rows select their full paths; unique rows select their original labels, which can pass through unchanged when no escaping is necessary. Column widths and padding use `visibleWidth`, not UTF-16 string length.
 
 Rust now builds the same index labels with the shared Node path helpers, disambiguates duplicate labels before calculating widths, and uses `pi_tui::visible_width` for widths and padding. Existing path sorting, scope/source labels, counts, trimming, empty output, and the `console.log` newline remain unchanged.
 
@@ -23,7 +23,7 @@ Rust now builds the same index labels with the shared Node path helpers, disambi
 | Match `index.js`, `index.ts`, `index.cjs`, `index.cts`, `index.mjs`, and `index.mts` as `<parent-directory>/<filename>`; keep other basenames unchanged | Pinned differential case 1 |
 | Use source-info scope/source for non-first-party rows; display command/tool/handler counts | Pinned differential cases 1 and 3 |
 | Sort by path with stable locale comparison | Pinned differential case 2 |
-| Replace duplicate `(scope, source, extension)` labels with each full path | Pinned differential case 4 |
+| Select full paths for exact duplicate tuples; retain unique labels before escaping | Pinned differential case 4 (identical basenames with different scopes or sources, and a selected path that requires escaping) |
 | Align columns by visible terminal width and pad by visible width | Pinned differential case 3 (CJK path/source values) |
 | Trim trailing whitespace from each output line | Pinned differential cases 1–4 |
 | `listExtensions` appends the `console.log` newline | `list_extensions_appends_the_console_log_newline` |

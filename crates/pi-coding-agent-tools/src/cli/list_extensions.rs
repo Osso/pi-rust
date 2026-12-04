@@ -110,22 +110,28 @@ fn disambiguate_extension_labels(rows: &mut [ExtensionInventoryRow]) {
         *counts.entry(extension_label_key(row)).or_insert(0) += 1;
     }
     for row in rows {
-        let label = if counts[&extension_label_key(row)] > 1 {
-            &row.path
-        } else {
-            &row.extension
-        };
-        row.extension = escape_inventory_label(label);
+        if counts[&extension_label_key(row)] > 1 {
+            row.extension = std::mem::take(&mut row.path);
+        }
+        escape_inventory_label(&mut row.extension);
     }
 }
 
-fn escape_inventory_label(label: &JsString) -> JsString {
+fn escape_inventory_label(label: &mut JsString) {
     static AMBIGUOUS_BACKSLASHES: LazyLock<JsRegex> =
         LazyLock::new(|| JsRegex::new(r"\\+(?=[t\t])").expect("valid inventory label pattern"));
-    if std::path::MAIN_SEPARATOR == '\\' {
-        return label.replace("\t", r"\t");
+    if !label
+        .units()
+        .iter()
+        .any(|&unit| unit == u16::from(b'\t') || unit == u16::from(b'\\'))
+    {
+        return;
     }
-    AMBIGUOUS_BACKSLASHES.replace_all(label, "$&$&").replace("\t", r"\t")
+    *label = if std::path::MAIN_SEPARATOR == '\\' {
+        label.replace("\t", r"\t")
+    } else {
+        AMBIGUOUS_BACKSLASHES.replace_all(label, "$&$&").replace("\t", r"\t")
+    };
 }
 
 fn scope_label(extension: &ExtensionState) -> JsString {
