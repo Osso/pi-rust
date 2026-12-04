@@ -2,7 +2,7 @@
 
 Pinned source: `packages/coding-agent/src/utils/git.ts` at `57306b4d8`. Its blob (`485a29f206499784dde01d29dd79e7c8a6f652f6`) is unchanged from `258073c32`.
 
-Differential proof: request `26008` executes the real pinned module across 56 URL, shorthand, ref, host, percent-encoding, and unsafe-path cases. Focused tests: `crates/pi-coding-agent/tests/git.rs`.
+Differential proof: request `26008` executes the real pinned module across 61 URL, shorthand, ref, host, percent-encoding, and unsafe-path cases. Focused tests: `crates/pi-coding-agent/tests/git.rs`.
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
@@ -20,13 +20,14 @@ Hosted parsing ports the pinned `hosted-git-info@9.0.3` subset: GitHub, Bitbucke
 
 - The earlier pin rewrote `git://` as an invalid https-prefixed URL. The 258073c32 source fixes this; Rust now accepts `git://` as a protocol and preserves its normalized repository URL.
 - Source quirk preserved: `https://github.com/user/repo@main#x` yields `ref = "x#main"` and `repo` ending in `#x`. Focused `preserves_hash_and_ref_interaction_from_source`.
+- Source quirk preserved in `is_github_shorthand`: the required slash can occur after the first `#`, so `git:owner#topic/repo` is accepted with `path = "null/owner"` and `ref = "topic/repo"`. The second-slash, `@`, `:`, and ECMAScript whitespace checks apply only before the first `#`.
 - Gist single-segment URLs produce `path = "null/abc123"` because the source interpolates a `null` user; preserved and covered by differential cases.
 - `url` crate parsing replaces the JavaScript WHATWG parser; differential cases cover protocols, credentials, ports, case, and percent-encoding.
 
 ## Proof inventory
 
 - Native parser tests: `suite_core_3 git::`.
-- Differential request: `26008`, 56 inputs.
+- Differential request: `26008`, 61 inputs.
 
 ## Re-pin delta: protocol URL normalization
 
@@ -47,5 +48,12 @@ result to frozen utils/git.ts through the existing oracle. VERIFIED: this differ
   - `git:owner/repo#100%25` → `{"type":"git","repo":"https://owner/repo#100%25","host":"github.com","path":"owner/repo","ref":"100%","pinned":true}`.
   - `git:ow%ner/repo` → `null`.
   - VERIFIED native pre-fix failure (`target/git-shorthand-decode-red.log`, `git::shorthand_decode_errors_do_not_turn_into_missing_fields`): the first input returned a Git source with `repo = "https://owner/repo#100%"`, `host = "github.com"`, `path = "owner/repo"`, `reference = None`, and `pinned = false`, silently losing the invalid ref instead of rejecting the source.
+
+- Shorthand whitespace classification: `is_github_shorthand` uses `pi_js_compat::string::is_js_whitespace_char` before the first `#` rather than Rust's whitespace classification. VERIFIED pinned outputs (`target/frozen-shorthand-whitespace.log`):
+  - `git:owner/re\uFEFFpo` → `null`; `git:owner/re\u0085po` → GitHub source with the U+0085 preserved in the repository URL and path, no ref, and `pinned = false` (escapes denote literal code points).
+  - `git:owner/repo#topic\uFEFFx` and `git:owner/repo#topic x` → pinned GitHub sources with the fragment preserved as the ref.
+  - `git:owner#topic/repo` → `repo = "https://owner#topic/repo"`, `host = "github.com"`, `path = "null/owner"`, `ref = "topic/repo"`, `pinned = true`.
+  - `git:owner/repo#topic/a:b@2` → `repo = "https://owner/repo#topic/a:b"`, `path = "owner/repo"`, `ref = "topic/a:b#2"`, `pinned = true`; `git:user/`, `git:/repo`, and `git:owner/repo/sub` → `null`.
+  - VERIFIED native pre-fix failure (`target/git-shorthand-whitespace-red.log`, `git::shorthand_uses_javascript_whitespace_before_the_fragment`): the U+FEFF path input incorrectly returned an unpinned GitHub source with the U+FEFF preserved in both repo and path. The regression also checks U+0085, post-hash U+FEFF, and the fragment-only slash. VERIFIED: At `463cefe26`, all 11 native Git tests passed, all 61 differential inputs matched the pin, the lossless reference test passed, and strict all-features library Clippy passed. This includes a mixed-case scheme with case-sensitive repository and ref. See `target/verify-shorthand-prefix.log`.
 
 VERIFIED: At `461357e3e` all 10 native Git tests passed, including the new regression. Both differential tests passed: request `26008` compared all 56 inputs and `lossless_git_source` checked the unpaired reference. Strict all-features library Clippy passed for `pi-coding-agent-base`. See `target/verify-git-shortcut-escapes.log`.
