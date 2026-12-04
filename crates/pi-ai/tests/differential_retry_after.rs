@@ -59,6 +59,18 @@ fn retry_after_helpers_match_the_pinned_typescript_module() {
             None,
         ),
         (vec![], Some(r#"{"retryDelay":"120.500s"}"#), vec![], None),
+        (
+            vec![],
+            Some(r#"{"retryDelay":"120.500s"} Please retry in 2s."#),
+            vec![],
+            None,
+        ),
+        (
+            vec![],
+            Some(r#"Please retry in 3 days. {"retryDelay":"7.25s"}"#),
+            vec![],
+            None,
+        ),
         (vec![], Some("no delay here"), vec![], None),
         (
             vec![],

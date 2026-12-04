@@ -14,6 +14,8 @@ The deterministic differential excludes HTTP-date values because both sides read
 
 Both header values use ECMAScript whitespace trimming: NBSP (U+00A0) is stripped, but NEL (U+0085) is not. A NEL-wrapped `retry-after-ms` therefore falls through to valid `retry-after` seconds. The existing differential verified the pre-fix mismatch: Rust returned 1500 ms, frozen TypeScript returned 9000 ms.
 
+Retry text patterns inspect the same UTF-16 message. Recognized prose with a delay takes priority over JSON `retryDelay` regardless of its position in the message. The JSON pattern is checked when prose does not yield a delay.
+
 ## Re-pin delta (e731bb033)
 
 Text parsing now accepts `retry in`, `reset after`, and JSON `retryDelay` durations. Hour-only and minute-only values are valid; fractional seconds are rounded with the frozen millisecond rule. `retry_after::parses_new_pinned_retry_text_forms_and_rounds_milliseconds` and the current-pin differential cover these forms.

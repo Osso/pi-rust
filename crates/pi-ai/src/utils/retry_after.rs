@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use pi_js_compat::date::date_parse;
 use pi_js_compat::js_json::JsString;
@@ -56,8 +56,8 @@ pub fn get_retry_after_ms(headers: Option<&ProviderErrorHeaders>) -> Option<f64>
 
 /// Parse a provider-stated delay such as `Please try again in 2m4s.`
 pub fn get_retry_after_ms_from_text(text: Option<&JsString>) -> Option<f64> {
-    let text = text.filter(|text| !text.is_empty())?;
-    if let Some(captures) = retry_after_text_pattern().captures(text.clone()) {
+    let text = Arc::new(text.filter(|text| !text.is_empty())?.clone());
+    if let Some(captures) = retry_after_text_pattern().captures_from_shared(&text, 0) {
         let has_delay = (1..=3).any(|index| captures.get(index).is_some());
         if has_delay {
             let hours = capture_number(&captures, 1).unwrap_or(0.0);
@@ -68,7 +68,7 @@ pub fn get_retry_after_ms_from_text(text: Option<&JsString>) -> Option<f64> {
         }
     }
 
-    let captures = retry_info_delay_pattern().captures(text.clone())?;
+    let captures = retry_info_delay_pattern().captures_from_shared(&text, 0)?;
     let seconds = capture_number(&captures, 1)?;
     let delay = seconds * 1000.0;
     delay.is_finite().then_some(delay.max(0.0).round())
