@@ -63,18 +63,24 @@ fn google_const_schemas_match_frozen_conversion() {
             "flag":{"type":"boolean","const":true},
             "existing":{"type":"string","const":"kept","enum":["kept","other"]},
             "list":{"type":"array","items":{"const":"x"}},
-            "const":{"type":"string"}
+            "const":{"type":"string"},
+            "properties":{"type":"string","const":"literal"}
         },
         "required":["origin"]
     });
-    let tools = js_json!([{"name":"read","description":"Read","parameters":parameters.clone()}]);
+    let tools = js_json!([{"name":"read","description":"Read","parameters":parameters}]);
     let mut source = spawn_oracle();
     let expected = source.request(&js_json!({"operation":"tools","tools":tools,"legacy":false}));
     assert_eq!(expected["ok"], js_json!(true));
     let native: Vec<pi_ai::types::Tool> = pi_js_compat::js_json::from_value(&tools).unwrap();
+    let parameters_before = native[0].parameters.to_string();
     let actual = js_json!(convert_tools(&native, false));
     assert_eq!(stringify_lossless(&actual), stringify_lossless(&expected["output"]));
-    assert_eq!(parameters["properties"]["origin"]["const"], js_json!("zq-src-7"));
+    assert_eq!(
+        actual[0]["functionDeclarations"][0]["parametersJsonSchema"]["properties"]["properties"],
+        js_json!({"type":"string","enum":["literal"]})
+    );
+    assert_eq!(native[0].parameters.to_string(), parameters_before);
 }
 
 #[test]

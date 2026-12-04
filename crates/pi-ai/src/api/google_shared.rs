@@ -465,21 +465,23 @@ pub fn convert_tools(tools: &[Tool], use_parameters: bool) -> Option<Vec<JsValue
     }
     let mut declarations = Vec::with_capacity(tools.len());
     for tool in tools {
-        let parameters = tool.parameters.clone();
         let mut declaration = JsObject::new();
         declaration.insert("name".into(), JsValue::String(tool.name.clone().into()));
         declaration.insert("description".into(), JsValue::String(tool.description.clone()));
         if use_parameters {
-            declaration.insert("parameters".into(), sanitize_for_open_api(&parameters).into());
+            declaration.insert("parameters".into(), sanitize_for_open_api(&tool.parameters).into());
         } else {
             declaration.insert(
                 "parametersJsonSchema".into(),
-                rewrite_const_as_enum(&parameters, false).into(),
+                rewrite_const_as_enum(&tool.parameters, false).into(),
             );
         }
         declarations.push(JsValue::Object(declaration));
     }
-    Some(vec![pi_js_compat::js_json!({"functionDeclarations": declarations})])
+    Some(vec![JsValue::object([(
+        "functionDeclarations",
+        JsValue::Array(declarations),
+    )])])
 }
 
 /// Map a tool choice string to `FunctionCallingConfigMode`.
