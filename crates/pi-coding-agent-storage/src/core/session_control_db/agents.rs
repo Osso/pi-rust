@@ -2964,14 +2964,7 @@ pub fn upsert_multi_agent_mailbox_message(
     with_control_db(&control_db_path, |db| {
         for _ in 0..MULTI_AGENT_MAILBOX_UPSERT_MAX_ATTEMPTS {
             let plan = prepare_multi_agent_mailbox_upsert(db, session_path, &id, data)?;
-            if super::is_mailbox_message_expired(
-                super::parse_stored_json_object_lossless(&plan.serialized, &js_format!("{}#{}", session_path, id))?
-                    .get("createdAt")
-                    .and_then(Value::as_string)
-                    .map(JsString::from)
-                    .as_ref(),
-                pi_js_compat::date::js_now_millis(),
-            ) {
+            if super::is_mailbox_message_expired(plan.created_at.as_ref(), pi_js_compat::date::js_now_millis()) {
                 return Ok(());
             }
             if plan.existing.as_ref().map(|existing| existing.data.as_str()) == Some(plan.serialized.as_str()) {
@@ -3002,6 +2995,7 @@ struct MultiAgentMailboxRowSnapshot {
 struct MultiAgentMailboxUpsertPlan {
     existing: Option<MultiAgentMailboxRowSnapshot>,
     parent_target: Option<ParentRequestTargetSnapshot>,
+    created_at: Option<JsString>,
     serialized: String,
 }
 
@@ -3011,34 +3005,33 @@ fn prepare_multi_agent_mailbox_upsert(
     id: &JsString,
     data: &JsValue,
 ) -> Result<MultiAgentMailboxUpsertPlan, ControlDbError> {
-    let sql_id = id;
+    use std::borrow::Cow;
     let parent_target = read_parent_request_target_snapshot(db, session_path, data)?;
-    let existing = read_multi_agent_mailbox_row_snapshot(db, session_path, sql_id)?;
-    let mut serialized = js_json::stringify_lossless(data);
-    if let Some(existing) = &existing {
+    let existing = read_multi_agent_mailbox_row_snapshot(db, session_path, id)?;
+    let canonical = if let Some(existing) = &existing {
         let previous = super::parse_stored_json_object_lossless(&existing.data, &JsString::from("mailbox upsert"))?;
-        let next = super::parse_stored_json_object_lossless(&serialized, &JsString::from("mailbox upsert"))?;
+        let next =
+            super::parse_stored_json_object_lossless(&js_json::stringify_lossless(data), &"mailbox upsert".into())?;
         if !super::mailbox::same_mailbox_message_identity(&previous, &next, id) {
             return Err(ControlDbError::new(js_format!(
                 "Mailbox message ID collision: {}#{}",
                 session_path,
-                sql_id
+                id
             )));
         }
-        serialized = js_json::stringify_lossless(&JsValue::Object(merge_canonical_mailbox_update(&previous, &next)));
+        Cow::Owned(JsValue::Object(merge_canonical_mailbox_update(&previous, &next)))
     } else if data.get("createdAt").is_none_or(JsValue::is_null) {
-        let mut incoming =
-            super::parse_stored_json_object_lossless(&serialized, &js_format!("{}#{}", session_path, sql_id))?;
-        incoming.insert(
-            "createdAt".into(),
-            JsValue::String(crate::utils::iso_time::now_iso_string().into()),
-        );
-        serialized = js_json::stringify_lossless(&JsValue::Object(incoming));
-    }
+        let mut incoming = data.clone();
+        incoming["createdAt"] = JsValue::String(crate::utils::iso_time::now_iso_string().into());
+        Cow::Owned(incoming)
+    } else {
+        Cow::Borrowed(data)
+    };
     Ok(MultiAgentMailboxUpsertPlan {
         existing,
         parent_target,
-        serialized,
+        created_at: canonical.get("createdAt").and_then(JsValue::as_string).cloned(),
+        serialized: js_json::stringify_lossless(&canonical),
     })
 }
 
@@ -3048,14 +3041,7 @@ fn commit_multi_agent_mailbox_upsert(
     id: &JsString,
     plan: &MultiAgentMailboxUpsertPlan,
 ) -> Result<bool, ControlDbError> {
-    if super::is_mailbox_message_expired(
-        super::parse_stored_json_object_lossless(&plan.serialized, &js_format!("{}#{}", session_path, id))?
-            .get("createdAt")
-            .and_then(Value::as_string)
-            .map(JsString::from)
-            .as_ref(),
-        pi_js_compat::date::js_now_millis(),
-    ) {
+    if super::is_mailbox_message_expired(plan.created_at.as_ref(), pi_js_compat::date::js_now_millis()) {
         return Ok(true);
     }
     let has_parent_target = i64::from(plan.parent_target.is_some());

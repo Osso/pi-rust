@@ -9,6 +9,11 @@ fn call(ts: &mut oracle::TsOracle, name: &str, args: Value) -> Value {
     assert_eq!(r["output"][0]["ok"], json!(true), "{r:?}");
     r["output"][0]["value"].clone()
 }
+fn fixture_sql(ts: &mut oracle::TsOracle, db: &str, sql: &str, params: Value) -> Value {
+    let response = ts.request(&json!({"id":1,"steps":[{"op":"fixtureSql","args":[db,sql,params]}]}));
+    assert_eq!(response["output"][0]["ok"], json!(true), "{response:?}");
+    response["output"][0]["value"].clone()
+}
 fn agent(now: &str) -> Value {
     json!({"id":"child","parentId":"main","displayName":"child","agentType":"worker","lifecycle":"running","revision":1,"createdAt":now,"updatedAt":now,"cwd":"/fixture","permission":{"policy":"on-request","narrowed":true}})
 }
@@ -45,6 +50,62 @@ fn upsert_keeps_original_birth_and_peer_claim_after_newer_snapshot() {
         .is_null()
     );
 }
+#[test]
+fn fresh_direct_upsert_cannot_revive_expired_persisted_row() {
+    use pi_coding_agent::utils::iso_time::format_iso_millis;
+
+    const SESSION: &str = "/fixture/s";
+    const ID: &str = "m";
+    const READ_ROW: &str = "SELECT data, updated_at FROM multi_agent_mailbox_messages
+                            WHERE session_path = ? AND message_id = ?";
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("control.sqlite");
+    let db = path.to_str().expect("utf-8 test path");
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    // Open both retained connections before seeding. Otherwise opening a connection runs cleanup
+    // and deletes the old row before upsert can check its persisted birth.
+    let retained = ts.request(&json!({"id":1,"steps":[{"op":"call","args":["retainControlDbConnection",[db]]}]}));
+    assert_eq!(retained["output"][0]["ok"], json!(true), "{retained:?}");
+    let _native_connection = retain_control_db_connection(db).unwrap();
+
+    let now = pi_js_compat::date::js_now_millis() as i64;
+    let incoming = json!({
+        "id": ID, "fromAgentId": "main", "toAgentId": "child", "kind": "message",
+        "status": "pending", "createdAt": format_iso_millis(now), "body": "new body"
+    });
+    let mut stored = incoming.clone();
+    stored["createdAt"] = json!(format_iso_millis(now - 2 * MAILBOX_MESSAGE_RETENTION_MS));
+    stored["body"] = json!("stored body");
+    let data = js_json::stringify_lossless(&stored);
+    let updated_at = format_iso_millis(now - 1000);
+    let seeded = fixture_sql(
+        &mut ts,
+        db,
+        "INSERT INTO multi_agent_mailbox_messages (session_path, message_id, data, updated_at)
+         VALUES (?, ?, ?, ?) RETURNING data, updated_at",
+        json!([SESSION, ID, data, updated_at]),
+    );
+    assert_eq!(seeded, json!([{"data": data, "updated_at": updated_at}]));
+
+    // Fresh update control: repin_control_mailbox::cas_payload_changed_by_source_actor_rejects_old_delivery_snapshot.
+    call(
+        &mut ts,
+        "upsertMultiAgentMailboxMessage",
+        json!([db, SESSION, ID, incoming]),
+    );
+    assert_eq!(
+        fixture_sql(&mut ts, db, READ_ROW, json!([SESSION, ID])),
+        seeded,
+        "frozen source"
+    );
+    upsert_multi_agent_mailbox_message(db, SESSION, ID, &incoming).unwrap();
+    assert_eq!(
+        fixture_sql(&mut ts, db, READ_ROW, json!([SESSION, ID])),
+        seeded,
+        "native"
+    );
+}
+
 #[test]
 fn rust_terminal_commit_peer_delete_and_identical_replay_do_not_require_outbox() {
     let t = tempfile::tempdir().unwrap();
