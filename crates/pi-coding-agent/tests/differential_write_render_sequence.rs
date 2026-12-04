@@ -15,9 +15,7 @@ fn dark_theme() -> Arc<Theme> {
     theme
 }
 
-#[test]
-fn write_streaming_preview_matches_frozen_component_history() {
-    let theme = dark_theme();
+fn build_streaming_preview_sequences() -> Vec<JsValue> {
     let comment = JsString::from("/*\n") + "comment\n".repeat(51) + "const pending";
     let appended = comment.clone() + " = 1;";
     let closed = appended.clone() + "\n*/\nconst after = 2;";
@@ -27,7 +25,7 @@ fn write_streaming_preview_matches_frozen_component_history() {
     let raw_units = JsString::from_utf16(vec![0xd800, b'x' as u16, 0xdc00]);
     let raw_content = JsString::from("const raw = \"") + raw_units + "\";";
     let raw_appended = raw_content.clone() + "\n\tconst next = 2;\n";
-    let sequences = vec![
+    vec![
         json!({"steps":[
             {"args":{"path":"example.ts","content":comment}},
             {"args":{"path":"example.ts","content":appended}},
@@ -72,7 +70,13 @@ fn write_streaming_preview_matches_frozen_component_history() {
             {"args":{"path":"line.ts","content":"const value = 1;\r\nnext();"}},
             {"args":{"path":"line.ts","content":"const value = 1;\r\nnext();"}},
         ]}),
-    ];
+    ]
+}
+
+#[test]
+fn write_streaming_preview_matches_frozen_component_history() {
+    let theme = dark_theme();
+    let sequences = build_streaming_preview_sequences();
     let mut oracle = oracle::TsOracle::spawn_with_environment(
         "write-render-sequence-oracle.ts",
         "packages/coding-agent/src/core/tools/write.ts",

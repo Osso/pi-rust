@@ -298,8 +298,7 @@ fn request(entries: Vec<Value>) -> Value {
     json!({"main":data("Main",entries),"second":data("Second",vec![entry("assistant",json!([77,8,0,0,0.01]))]),"child":data("Child",vec![entry("assistant",json!([123,45,67,89,0.02]))]),"width":180,"providerCount":2,"statuses":[],"steps":[],"env":{"HOME":"/home/proof","USERPROFILE":null,"PI_EXPERIMENTAL":"0"}})
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn footer_usage_override_truthiness_and_lifecycle_match_frozen() {
+fn footer_usage_cases() -> Vec<(&'static str, Value)> {
     let main_usage = entry("assistant", json!([10000, 2000, 3000, 4000, 0.1234]));
     let mut no_manager = request(vec![main_usage.clone()]);
     no_manager["override"] = override_("none");
@@ -397,6 +396,12 @@ async fn footer_usage_override_truthiness_and_lifecycle_match_frozen() {
     let mut raw_name = request(vec![]);
     raw_name["main"]["name"] = json!([77, 55296]);
     cases.push(("raw-session-name", raw_name));
+    cases
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn footer_usage_override_truthiness_and_lifecycle_match_frozen() {
+    let cases = footer_usage_cases();
     let mut oracle = oracle::TsOracle::spawn("footer-oracle.ts", "packages/coding-agent/src");
     let mut failed = Vec::new();
     for (name, request) in cases {
