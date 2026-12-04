@@ -4,7 +4,7 @@
 
 The pinned resource-formatting helpers are extracted into `crates/pi-coding-agent-interactive/src/modes/interactive/loaded_resources_format.rs`: display and context paths, extension labels, scope grouping, source-qualified paths, and diagnostic formatting. Compact-list formatting and loaded-section headers and bodies remain in `interactive_mode.rs`, which also owns resource reads and listing assembly.
 
-The proof recorded below predates this extraction; no post-extraction test result is recorded yet.
+VERIFIED: At `554d64cd0`, 38 moved declarations matched their pre-extraction definitions apart from visibility and formatting. All 41 selected tests and strict library Clippy passed. `loaded_section_toggle_uses_current_heading_color_and_original_bodies` changed the theme after creating a section and checked its heading and body on both expansion and collapse. See `target/verify-resource-module.log`.
 
 ## Re-pin e731bb033
 
