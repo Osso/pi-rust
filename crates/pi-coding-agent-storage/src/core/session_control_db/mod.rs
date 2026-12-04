@@ -1236,7 +1236,7 @@ fn decode_validated_agent_snapshot(agent: JsObject, context: &JsString) -> Resul
 }
 
 pub(crate) fn serialize_agent(agent: &AgentSnapshot) -> Result<String, ControlDbError> {
-    agent_value(agent).map(|value| js_json::stringify_lossless(&value))
+    serde_json::to_string(agent).map_err(|error| ControlDbError::new(error.to_string()))
 }
 
 pub(crate) fn agent_value(agent: &AgentSnapshot) -> Result<JsValue, ControlDbError> {

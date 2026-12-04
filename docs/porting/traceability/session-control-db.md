@@ -12,6 +12,8 @@ Mailbox and agent result validation checks `fileRefs` without building an owned 
 
 The detach-mark and active-parent paths parse JSON and validate the persisted object once per retrieved row; the active-parent path validates before checking lifecycle and converts only nonterminal parents to typed snapshots.
 
+For steering delivery, detach marking, and acquired ownership, write the already-typed `AgentSnapshot` to SQLite with its existing Serde serializer directly, without parsing and stringifying the result again.
+
 ## Re-pin bf0730a4e exact session queries
 
 | Source module / operation | Rust mapping | Proof |

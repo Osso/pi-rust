@@ -110,6 +110,7 @@ fn agent_data(agent_id: &str) -> Value {
         "id": agent_id,
         "parentId": "main",
         "displayName": format!("{agent_id} fixture"),
+        "customState": {"preserve": ["one", {"two": true}]},
         "agentType": "worker",
         "lifecycle": "running",
         "revision": 1,
@@ -117,15 +118,13 @@ fn agent_data(agent_id: &str) -> Value {
         "updatedAt": fixture_time(0),
         "cwd": "/fixture",
         "permission": {"policy": "on-request", "narrowed": true},
-        "detached": false,
         "currentActivity": {
             "phase": "tool",
             "startedAt": fixture_time(0),
             "toolCallId": "call-1",
             "toolName": "fixture",
-            "detail": "working"
-        },
-        "customState": {"preserve": ["one", {"two": true}]}
+            "detail": "Analyse du café\nPhase \"outil\""
+        }
     })
 }
 
