@@ -5,7 +5,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::number::{js_math_max, js_slice_index};
-use pi_js_compat::string::is_js_whitespace_unit;
+use pi_js_compat::string::js_trim;
 use std::fs::File;
 use std::io::{self, Write};
 
@@ -57,8 +57,7 @@ pub struct OutputAccumulator {
     max_rolling_bytes: f64,
     decoder: Utf8StreamDecoder,
     raw_chunks: Vec<Vec<u8>>,
-    tail_text: JsString,
-    tail_bytes: usize,
+    tail_text: String,
     tail_starts_at_line_boundary: bool,
     total_raw_bytes: usize,
     total_decoded_bytes: usize,
@@ -84,8 +83,7 @@ impl OutputAccumulator {
             max_rolling_bytes: js_math_max(options.max_bytes * 2.0, 1.0),
             decoder: Utf8StreamDecoder::new(),
             raw_chunks: Vec::new(),
-            tail_text: JsString::default(),
-            tail_bytes: 0,
+            tail_text: String::new(),
             tail_starts_at_line_boundary: true,
             total_raw_bytes: 0,
             total_decoded_bytes: 0,
@@ -222,8 +220,7 @@ impl OutputAccumulator {
 
         self.total_decoded_bytes += text.len();
         self.tail_text.push_str(text);
-        self.tail_bytes += text.len();
-        if self.tail_bytes as f64 > self.max_rolling_bytes * 2.0 {
+        if self.tail_text.len() as f64 > self.max_rolling_bytes * 2.0 {
             self.trim_tail();
         }
         self.update_line_counters(text);
@@ -247,12 +244,7 @@ impl OutputAccumulator {
     }
 
     fn trim_tail(&mut self) {
-        let encoded = encode_node_utf8(&self.tail_text);
-        let buffer = encoded.as_bytes();
-        if buffer.len() as f64 <= self.max_rolling_bytes {
-            self.tail_bytes = buffer.len();
-            return;
-        }
+        let buffer = self.tail_text.as_bytes();
 
         let mut start = buffer.len() as f64 - self.max_rolling_bytes;
         while start < buffer.len() as f64 && start.fract() == 0.0 && (buffer[start as usize] & 0xC0) == 0x80 {
@@ -263,26 +255,17 @@ impl OutputAccumulator {
             self.tail_starts_at_line_boundary = start.fract() == 0.0 && buffer[start as usize - 1] == b'\n';
         }
         let offset = js_slice_index(start, buffer.len());
-        let decoded = String::from_utf8_lossy(&buffer[offset..]);
-        self.tail_bytes = decoded.len();
-        self.tail_text = decoded.as_ref().into();
+        self.tail_text = String::from_utf8_lossy(&buffer[offset..]).into_owned();
     }
 
-    fn snapshot_text(&self) -> JsString {
-        if self.tail_starts_at_line_boundary {
-            return self.tail_text.clone();
+    fn snapshot_text(&self) -> &str {
+        if !self.tail_starts_at_line_boundary
+            && let Some((_, clipped)) = self.tail_text.split_once('\n')
+            && !js_trim(clipped).is_empty()
+        {
+            return clipped;
         }
-
-        let clipped = self
-            .tail_text
-            .find('\n')
-            .map(|first_newline| self.tail_text.slice(first_newline + 1, self.tail_text.len()))
-            .unwrap_or_default();
-        if clipped.units().iter().copied().all(is_js_whitespace_unit) {
-            self.tail_text.clone()
-        } else {
-            clipped
-        }
+        &self.tail_text
     }
 
     fn final_newline_bytes(&self) -> f64 {

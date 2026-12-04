@@ -418,8 +418,14 @@ fn targeted_cases() -> Vec<Case> {
         persist_if_truncated: false,
         append_after_finish: false,
     };
+    let clipped_tail = |name, trailing: &str| Case {
+        max_bytes: 8,
+        ..case(name, vec![format!("{}🙂\n{trailing}\n", "é".repeat(25)).into_bytes()])
+    };
     vec![
         case("empty", vec![]),
+        clipped_tail("rolling-js-blank", "\u{00a0}"),
+        clipped_tail("rolling-js-nonblank", "\u{0085}"),
         case("ascii", vec![b"one\ntwo\nthree".to_vec()]),
         case("split-euro", vec![vec![b'a', 0xE2, 0x82], vec![0xAC, b'b']]),
         case("bom-whole", vec![vec![0xEF, 0xBB, 0xBF, b'a']]),
