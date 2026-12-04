@@ -239,6 +239,14 @@ fn capture_footer_frames(
                         .unwrap();
                 }
             }
+            "mainDisplay" => {
+                main_session
+                    .agent()
+                    .set_model(display_model(&step["model"], base).unwrap());
+                main_session
+                    .agent()
+                    .set_thinking_level(serde_json::from_value(step["thinking"].clone()).unwrap());
+            }
             "append" => append(
                 &managers
                     .iter()
@@ -336,7 +344,16 @@ async fn footer_usage_override_truthiness_and_lifecycle_match_frozen() {
         {"op":"credential","target":"second","provider":"faux","value":{"type":"oauth","access":"access","refresh":"refresh","expires":9999999999999_f64}},
         {"op":"session"}
     ]);
+    let mut live_model = request(vec![]);
+    let renamed = json!({"id":"new-model","provider":"faux","reasoning":true,"contextWindow":100000});
+    live_model["steps"] = json!([
+        {"op":"mainDisplay","model":renamed,"thinking":"low"},
+        {"op":"override","value":override_("none")},
+        {"op":"mainDisplay","model":renamed,"thinking":"medium"},
+        {"op":"clearOverride"}
+    ]);
     let mut cases = vec![
+        ("live-model-and-effort", live_model),
         ("live-displayed-provider-credentials", credentials),
         (
             "assistant-only-usage",

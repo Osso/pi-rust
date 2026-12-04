@@ -152,15 +152,13 @@ impl FooterComponent {
 
 impl FooterComponent {
     pub fn render_checked(&mut self, width: usize) -> Result<Vec<JsString>, CallbackError> {
-        let state = self.session.state();
-        let displayed_model: Option<Model> = self
-            .session_override
-            .as_ref()
-            .map_or_else(|| Some(state.model.clone()), |override_| override_.model.clone());
-        let displayed_thinking_level = self.session_override.as_ref().map_or_else(
-            || state.thinking_level.as_str().into(),
-            |override_| override_.thinking_level.clone(),
-        );
+        let (displayed_model, displayed_thinking_level) = match &self.session_override {
+            Some(view) => (view.model.clone(), view.thinking_level.clone()),
+            None => {
+                let (model, level) = self.session.agent().model_and_thinking_level();
+                (Some(model), level.as_str().into())
+            }
+        };
         let session_data = self.get_session_data();
 
         let context_usage = session_data.context_usage;
@@ -168,13 +166,7 @@ impl FooterComponent {
             .as_ref()
             .map(|usage| usage.context_window)
             .or_else(|| displayed_model.as_ref().map(|model| model.context_window))
-            .unwrap_or_else(|| {
-                if self.session_override.is_some() {
-                    0.0
-                } else {
-                    state.model.context_window
-                }
-            });
+            .unwrap_or(0.0);
         let context_percent_value = context_usage.as_ref().and_then(|usage| usage.percent).unwrap_or(0.0);
         let context_percent = context_usage
             .as_ref()
@@ -200,24 +192,26 @@ impl FooterComponent {
         let model_name = displayed_model
             .as_ref()
             .filter(|model| !model.id.is_empty())
-            .map_or_else(|| "no-model".to_owned(), |model| model.id.clone());
-        let mut right_side_without_provider = JsString::from(model_name);
-        if displayed_model.as_ref().is_some_and(|model| model.reasoning) {
-            right_side_without_provider =
-                js_format!("{} • effort {}", right_side_without_provider, displayed_thinking_level);
-        }
+            .map_or("no-model", |model| model.id.as_str());
+        let model_label = if displayed_model.as_ref().is_some_and(|model| model.reasoning) {
+            js_format!("{} • effort {}", model_name, displayed_thinking_level)
+        } else {
+            JsString::from(model_name)
+        };
 
-        let mut right_side = right_side_without_provider.clone();
-        if self.footer_data.get_available_provider_count() > 1.0
+        let provider_label = if self.footer_data.get_available_provider_count() > 1.0
             && let Some(model) = &displayed_model
         {
-            right_side = js_format!("({}) {}", model.provider, right_side_without_provider);
-            if stats_left_width + min_padding + visible_width(&right_side) > width {
-                right_side = right_side_without_provider.clone();
-            }
-        }
-
-        let right_side_width = visible_width(&right_side);
+            let label = js_format!("({}) {}", model.provider, model_label);
+            let label_width = visible_width(&label);
+            (stats_left_width + min_padding + label_width <= width).then_some((label, label_width))
+        } else {
+            None
+        };
+        let (right_side, right_side_width) = provider_label.unwrap_or_else(|| {
+            let label_width = visible_width(&model_label);
+            (model_label, label_width)
+        });
         let total_needed = stats_left_width + min_padding + right_side_width;
 
         let remainder = if total_needed <= width {

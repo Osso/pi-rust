@@ -619,6 +619,12 @@ impl Agent {
         self.state_lock().model.clone()
     }
 
+    /// Snapshot the model and effort together without copying the conversation history.
+    pub fn model_and_thinking_level(&self) -> (Model, ThinkingLevel) {
+        let state = self.state_lock();
+        (state.model.clone(), state.thinking_level)
+    }
+
     pub fn set_model(&self, model: Model) {
         let mut storage = self.state_lock();
         storage.model_generation = storage

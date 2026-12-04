@@ -91,7 +91,8 @@ async function main(): Promise<void> {
 			getAvailableProviderCount: () => request.providerCount,
 			getExtensionStatuses: () => statuses,
 		};
-		const footer = new FooterComponent(session("main"), provider);
+		const main = session("main");
+		const footer = new FooterComponent(main, provider);
 		function override(value: any): void {
 			footer.setSessionOverride({
 				cwd: text(value.cwd),
@@ -120,6 +121,10 @@ async function main(): Promise<void> {
 				case "credential":
 					if (step.value === null) auth[step.target as "main" | "second"].remove(step.provider);
 					else auth[step.target as "main" | "second"].set(step.provider, step.value);
+					break;
+				case "mainDisplay":
+					main.state.model = step.model;
+					main.state.thinkingLevel = step.thinking;
 					break;
 				case "append":
 					data[step.target as keyof typeof data].entries.push(step.entry);

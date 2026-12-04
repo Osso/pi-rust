@@ -9,7 +9,7 @@ Evidence and exclusions: [slice-1 proof ledger](agent-core-api-repin.md). Comple
 | defaultConvertToLlm, DEFAULT_MODEL, EMPTY_USAGE, createMutableAgentState | default_convert_to_llm, default_model, owned initial state, failure message builder | default/custom state and unsupported-default-provider tests |
 | PendingMessageQueue enqueue/hasItems/drain/clear | batched `PendingMessageQueue` | all/one-at-a-time queue tests, restored-tool batch delivery, terminal cleanup and queue-clear return tests |
 | constructor provider callbacks and mutable public configuration | explicit on_payload/on_response/on_retry; Rust setters for provider functions, hooks, budgets, retry cap, transport/session/tool mode | frozen callback/config test; existing forwarding tests |
-| state, steeringMode, followUpMode | owned snapshots/accessors, queue setters; Agent-owned reference metadata for frozen built-ins | state/queue tests; reference proof below |
+| state, steeringMode, followUpMode | owned snapshots/accessors, queue setters; `model_and_thinking_level()` snapshots only the model and effort under one state lock for the [footer](interactive-footer.md); Agent-owned reference metadata for frozen built-ins | state/queue tests; reference proof below |
 | subscribe | subscribe/unsubscribe, Arc callback identity dedup, live monotonically ordered subscription iteration | live Set and duplicate listener regression |
 | steer/followUp/clear queues/hasQueuedMessages/signal/abort/waitForIdle | corresponding methods | steering interruption, continuation queue and awaited listener lifecycle tests |
 | reset | reset, returns unit even during active run, keeps run reservation | active reset regression and pending-response test |

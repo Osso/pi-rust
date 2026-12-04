@@ -14,7 +14,7 @@ Authority: complete 251-line module at pin `258073c32`; compare the earlier 271-
 | numeric truthiness | shared JsValue truthiness omits NaN totals/cost | all-NaN assistant source/native frames |
 | cwd, labels, names | truthy strings only; HOME || USERPROFILE | empty-HOME source RED; raw U+D800 session name full render; branch/no-branch and override omission |
 | context percentage/window | nullish defaults, exact fixed display and >70/>90 colors | 0/70/70.1/90/90.1/NaN/unknown, null model/context, original 25/75/95/unknown fixtures |
-| model and thinking | empty ID -> no-model; empty effort string retained | real-source empty model/effort RED; full fixed frames |
+| model and thinking | live main model/effort snapshot on each render without an override; override supplies its own model/effort; empty ID -> no-model; empty effort string retained | real-source empty model/effort RED; full fixed frames; `live-model-and-effort` differential fixture below |
 | auto/experimental/provider/width | source indicator/styling/layout branches | auto on/off, experimental marker, provider fallback and widths180/80/40/12/1/0 |
 | extension statuses | shared formatter, exact truncation | raw status + normal status and width transitions |
 | dispose | Component's no-op instance method; free module API removed | append/name -> dispose leaves source/native cached frame unchanged; parent-authorized interactive cleanup line5992 calls actual footer instance |
@@ -24,7 +24,9 @@ Authority: complete 251-line module at pin `258073c32`; compare the earlier 271-
 
 The five RED counterexamples are native mismatches, not frozen source bugs: included tool-result usage, leaked main values for null override manager, NaN truthiness, empty model/effort substitution and empty HOME fallback. Native tests expecting leaked names/tool-inclusive totals were pre-repin contracts; the stats fixture now explicitly supplies the desired manager and asserts assistant-only 10k/2.0k, while the separate differential proves null-manager isolation.
 
-The frozen class intentionally caches session data until explicit invalidation. That observed cache lifetime is retained and is not classified as a source bug. No new frozen bug was found in the non-auth branches. ContextUsage's unused tokens field need not be carried in the private cached rendering record; consumed contextWindow/percent remain exact.
+The frozen class intentionally caches session data until explicit invalidation. That observed cache lifetime is retained and is not classified as a source bug. Native `render_checked` reads the main model and effort together through `Agent::model_and_thinking_level()` under one state lock, without cloning the full `AgentState`. An active override instead supplies its own model and effort. The display selection is evaluated on every render, independently of the session-data cache. `get_session_data` is unchanged: cache misses still collect context usage, session name and usage totals, including the session-entry scan; this change does not remove entry scans globally.
+
+The `live-model-and-effort` case in `crates/pi-coding-agent/tests/differential_footer.rs` uses `mainDisplay` to change the main model and effort to `new-model`/`low`, sets an override, changes the main effort to `medium` while overridden, and uses `clearOverride` to restore the current main display. This fixture compares complete source/native rendered frames. No new frozen bug was found in the non-auth branches. ContextUsage's unused tokens field need not be carried in the private cached rendering record; consumed contextWindow/percent remain exact.
 
 ## Source harness reconciliation
 
