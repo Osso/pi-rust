@@ -77,7 +77,11 @@ VERIFIED: `suite_core_1 differential_google_api::` passed 19 tests with 2 isolat
 
 ## Complete request `contents` after `onPayload` replacement
 
-`payload_replacement_null_contents_google_{generative_ai,vertex}` compares the full loopback request with the pinned SDK. A null `role` is absent; a part with only null `functionCall`, `functionResponse`, `inlineData`, `text`, `thought`, and `thoughtSignature` stays in place as `{}`. The next part keeps `text: ""`, `thought: false`, and `thoughtSignature: ""`. The comparison does not cover nested payload values.
+`payload_replacement_null_contents_google_{generative_ai,vertex}` compares the full loopback request with the pinned SDK. A null `role` is absent; a part with only null `functionCall`, `functionResponse`, `inlineData`, `text`, `thought`, and `thoughtSignature` stays in place as `{}`. The next part keeps `text: ""`, `thought: false`, and `thoughtSignature: ""`.
+
+VERIFIED (pinned SDK source): For present objects in request `contents`, Studio omits null `functionCall.id`, `.args`, and `.name`, and null `inlineData.data` and `.mimeType`. Vertex copies the `functionCall` and `inlineData` objects unchanged, including null fields. Both adapters preserve null values inside a non-null `functionCall.args` object; neither filters user arguments recursively (`@google/genai/dist/node/index.mjs:9068–9081,9884–9897,11734–11748,11807–11820`).
+
+The same tests compare these nested fields on the wire: Studio drops the null members, Vertex retains them, and `args.region: null` survives on both.
 
 ## Null config fields after `onPayload` replacement
 

@@ -936,9 +936,7 @@ fn transform_part(vertexai: bool, part: &JsValue) -> JsValue {
 fn transform_function_call(function_call: &JsValue) -> JsValue {
     let mut result = JsObject::new();
     for key in ["id", "args", "name"] {
-        if let Some(value) = function_call.get(key) {
-            result.insert(key.into(), value.clone());
-        }
+        copy_non_null_field(&mut result, function_call, key);
     }
     JsValue::Object(result)
 }
@@ -946,9 +944,7 @@ fn transform_function_call(function_call: &JsValue) -> JsValue {
 fn transform_inline_data(inline_data: &JsValue) -> JsValue {
     let mut result = JsObject::new();
     for key in ["data", "mimeType"] {
-        if let Some(value) = inline_data.get(key) {
-            result.insert(key.into(), value.clone());
-        }
+        copy_non_null_field(&mut result, inline_data, key);
     }
     JsValue::Object(result)
 }

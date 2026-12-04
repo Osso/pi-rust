@@ -208,16 +208,35 @@ async fn assert_null_contents_wire(api: &'static str, mut model: Value) {
                     "text": null, "thought": null, "thoughtSignature": null,
                 },
                 {"thoughtSignature": "", "thought": false, "text": ""},
+                {"functionCall": {"name": null, "args": {"region": null, "city": "Paris"}, "id": null}},
+                {"functionCall": {"name": "lookup_weather", "args": null}},
+                {"inlineData": {"mimeType": "image/png", "data": null}},
+                {"inlineData": {"mimeType": null, "data": "aGVsbG8="}},
             ]}],
             "config": {},
         }));
+    let expected_contents = if api == "google-vertex" {
+        json!([{"parts": [
+            {},
+            {"text": "", "thought": false, "thoughtSignature": ""},
+            {"functionCall": {"name": null, "args": {"region": null, "city": "Paris"}, "id": null}},
+            {"functionCall": {"name": "lookup_weather", "args": null}},
+            {"inlineData": {"mimeType": "image/png", "data": null}},
+            {"inlineData": {"mimeType": null, "data": "aGVsbG8="}},
+        ]}])
+    } else {
+        json!([{"parts": [
+            {},
+            {"text": "", "thought": false, "thoughtSignature": ""},
+            {"functionCall": {"args": {"region": null, "city": "Paris"}}},
+            {"functionCall": {"name": "lookup_weather"}},
+            {"inlineData": {"mimeType": "image/png"}},
+            {"inlineData": {"data": "aGVsbG8="}},
+        ]}])
+    };
     let request = capture_payload_request(&mut source_oracle(), case, default_fetch(), accept_capture(listener)).await;
     let body: Value = serde_json::from_str(&request.body).expect("request JSON");
-    assert_eq!(
-        body["contents"].to_string(),
-        r#"[{"parts":[{},{"text":"","thought":false,"thoughtSignature":""}]}]"#,
-        "{api}"
-    );
+    assert_eq!(body["contents"].to_string(), expected_contents.to_string(), "{api}");
 }
 
 #[tokio::test]
