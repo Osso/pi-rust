@@ -10,6 +10,7 @@ use pi_js_compat::node_error::NativeNodeError;
 use pi_js_compat::number::{js_number_to_string, parse_number};
 use pi_js_compat::string::trim_js_units;
 use pi_tui::{get_capabilities, get_image_dimensions, hyperlink, image_fallback};
+use std::borrow::Cow;
 
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use crate::utils::ansi::for_each_ansi_free_span;
@@ -82,9 +83,13 @@ pub fn shorten_path(path: &JsString) -> Result<JsString, NativeNodeError> {
 
 /// `str`: strings pass through, `null`/`undefined` become `""`, other types become `null`.
 pub fn str_value(value: Option<&JsValue>) -> Option<JsString> {
+    str_argument(value).map(Cow::into_owned)
+}
+
+pub(super) fn str_argument(value: Option<&JsValue>) -> Option<Cow<'_, JsString>> {
     match value {
-        Some(JsValue::String(text)) => Some(text.clone()),
-        None | Some(JsValue::Null) => Some(JsString::default()),
+        Some(JsValue::String(text)) => Some(Cow::Borrowed(text)),
+        None | Some(JsValue::Null) => Some(Cow::Owned(JsString::default())),
         Some(_) => None,
     }
 }

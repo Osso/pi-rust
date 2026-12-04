@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use super::file_mutation_queue::with_file_mutation_queue;
 use super::node_fs::node_fs_error;
 use super::path_utils::resolve_to_cwd;
-use super::render_utils::{normalize_display_text, render_args_path, render_tool_path, replace_tabs, str_value};
+use super::render_utils::{normalize_display_text, render_args_path, render_tool_path, replace_tabs, str_argument};
 use super::tool_definition_wrapper::{create_tool_definition_from_agent_tool, wrap_agent_tool};
 use crate::core::extensions::types::{HandlerError, ToolDefinition, ToolRenderContext, ToolRenderResultOptions};
 use crate::modes::interactive::components::keybinding_hints::key_hint;
@@ -197,8 +197,8 @@ impl WriteCallRenderComponent {
 
     fn update(&mut self, args: &JsValue, theme: &Theme, context: &ToolRenderContext) -> Result<(), HandlerError> {
         let raw_path = render_args_path(args);
-        let content = str_value(args.get("content"));
-        match content.as_ref() {
+        let content = str_argument(args.get("content"));
+        match content.as_deref() {
             None => self.cache = None,
             Some(content) if context.args_complete => {
                 self.cache = rebuild_write_highlight_cache_full(raw_path, content)?
@@ -211,7 +211,7 @@ impl WriteCallRenderComponent {
         };
         self.text.set_text(format_write_call(
             args,
-            content.as_ref(),
+            content.as_deref(),
             &options,
             theme,
             self.cache.as_ref(),
@@ -298,12 +298,12 @@ fn update_write_highlight_cache_incremental(
         return Ok(());
     }
     let delta = content.slice(existing.raw_content.len(), content.len());
-    existing.raw_content.push_str(&delta);
-    append_write_highlight_delta(existing, &delta)
+    append_write_highlight_delta(existing, delta)
 }
 
-fn append_write_highlight_delta(cache: &mut WriteHighlightCache, delta: &JsString) -> Result<(), HandlerError> {
-    let normalized = replace_tabs(&normalize_display_text(delta));
+fn append_write_highlight_delta(cache: &mut WriteHighlightCache, delta: JsString) -> Result<(), HandlerError> {
+    let normalized = replace_tabs(&normalize_display_text(&delta));
+    cache.raw_content.push_str(delta);
     if cache.normalized_lines.is_empty() {
         cache.normalized_lines.push(JsString::default());
         cache.highlighted_lines.push(JsString::default());

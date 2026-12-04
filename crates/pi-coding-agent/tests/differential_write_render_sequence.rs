@@ -24,6 +24,9 @@ fn write_streaming_preview_matches_frozen_component_history() {
     // The delta completes `${` on a line inside a template opened on an earlier line.
     let template_prefix = JsString::from("const message = `prefix\nvalue $");
     let template_closed = template_prefix.clone() + "{42}`;\nconst next = 1;";
+    let raw_units = JsString::from_utf16(vec![0xd800, b'x' as u16, 0xdc00]);
+    let raw_content = JsString::from("const raw = \"") + raw_units + "\";";
+    let raw_appended = raw_content.clone() + "\n\tconst next = 2;\n";
     let sequences = vec![
         json!({"steps":[
             {"args":{"path":"example.ts","content":comment}},
@@ -47,6 +50,15 @@ fn write_streaming_preview_matches_frozen_component_history() {
             {"args":{"path":"example.ts","content":""}},
             {"args":{"path":"example.ts","content":"const restarted = 3;"}},
             {"args":{"path":"example.unknown","content":"\tplain\n\n"}},
+        ]}),
+        json!({"steps":[
+            {"args":{"path":"example.ts","content":"const previous = 1;"}},
+            {"args":{"path":"example.ts","content":null}},
+            {"args":{"path":"example.ts"}},
+            {"args":{"path":"example.ts","content":42}},
+            {"args":{"path":"example.ts","content":raw_content}},
+            {"args":{"path":"example.ts","content":raw_appended}},
+            {"args":{"path":"example.ts","content":raw_appended}},
         ]}),
         json!({"steps":[
             {"args":{"path":"long.txt","content":"line\n".repeat(12)},"expanded":false},
