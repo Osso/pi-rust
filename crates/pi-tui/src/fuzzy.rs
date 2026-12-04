@@ -21,21 +21,20 @@ const NO_MATCH: FuzzyMatch = FuzzyMatch {
 
 /// Match `query` against `text` using the TypeScript algorithm.
 pub fn fuzzy_match(query: impl Into<JsString>, text: impl Into<JsString>) -> FuzzyMatch {
-    let query = query.into();
-    let text = text.into();
-    let query_lower = fold_case(&query);
-    let text_lower = fold_case(&text);
+    match_folded(&fold_case(&query.into()), &fold_case(&text.into()))
+}
 
-    let primary_match = match_query(&query_lower, &text_lower);
+fn match_folded(query_lower: &JsString, text_lower: &JsString) -> FuzzyMatch {
+    let primary_match = match_query(query_lower, text_lower);
     if primary_match.matches {
         return primary_match;
     }
 
-    let Some(swapped_query) = swapped_alphanumeric(&query_lower) else {
+    let Some(swapped_query) = swapped_alphanumeric(query_lower) else {
         return primary_match;
     };
 
-    let swapped_match = match_query(&swapped_query, &text_lower);
+    let swapped_match = match_query(&swapped_query, text_lower);
     if !swapped_match.matches {
         return primary_match;
     }
@@ -75,11 +74,10 @@ fn match_query(normalized_query: &JsString, text_lower: &JsString) -> FuzzyMatch
         search_from += 1;
     }
 
-    let mut score = score_positions(text, &positions);
+    let mut score = score_positions(text, positions);
     for start in 0..=text.len() - query.len() {
         if &text[start..start + query.len()] == query {
-            let contiguous: Vec<usize> = (start..start + query.len()).collect();
-            score = score.min(score_positions(text, &contiguous));
+            score = score.min(score_positions(text, start..start + query.len()));
         }
     }
 
@@ -90,12 +88,12 @@ fn match_query(normalized_query: &JsString, text_lower: &JsString) -> FuzzyMatch
     FuzzyMatch { matches: true, score }
 }
 
-fn score_positions(text: &[u16], positions: &[usize]) -> f64 {
+fn score_positions(text: &[u16], positions: impl IntoIterator<Item = usize>) -> f64 {
     let mut score = 0.0;
     let mut last_match_index: i64 = -1;
     let mut consecutive_matches = 0;
 
-    for &index in positions {
+    for index in positions {
         let is_consecutive = last_match_index == index as i64 - 1;
         if is_consecutive {
             consecutive_matches += 1;
@@ -162,7 +160,7 @@ pub fn fuzzy_filter<T: Clone, S: Into<JsString>>(
         .units()
         .split(|unit| is_js_whitespace_unit(*unit) || *unit == u16::from(b'/'))
         .filter(|token| !token.is_empty())
-        .map(|token| JsString::from_utf16(token.to_vec()))
+        .map(|token| fold_case(&JsString::from_utf16(token.to_vec())))
         .collect();
     if tokens.is_empty() {
         return items.to_vec();
@@ -170,7 +168,7 @@ pub fn fuzzy_filter<T: Clone, S: Into<JsString>>(
 
     let mut results: Vec<(T, f64)> = Vec::new();
     for item in items {
-        let candidates: Vec<JsString> = get_text(item).into_iter().map(Into::into).collect();
+        let candidates: Vec<JsString> = get_text(item).into_iter().map(|text| fold_case(&text.into())).collect();
         let mut total_score = 0.0;
         let mut all_match = true;
 
@@ -196,7 +194,7 @@ pub fn fuzzy_filter<T: Clone, S: Into<JsString>>(
 fn best_token_match(token: &JsString, candidates: &[JsString]) -> FuzzyMatch {
     let mut best = NO_MATCH;
     for candidate in candidates {
-        let matched = fuzzy_match(token, candidate);
+        let matched = match_folded(token, candidate);
         if matched.matches && (!best.matches || matched.score < best.score) {
             best = matched;
         }

@@ -78,6 +78,16 @@ const MATCH_CASES: &[MatchCase] = &[
         query: "😀",
         text: "a😀b",
     },
+    // The second contiguous occurrence overlaps the first and starts at a word boundary.
+    MatchCase {
+        query: "😀/😀",
+        text: "x😀/😀/😀",
+    },
+    // The contiguous suffix beats the scattered greedy alignment in "alphabetic".
+    MatchCase {
+        query: "abc",
+        text: "alphabetic/abc",
+    },
     MatchCase {
         query: "strasse",
         text: "straße",
@@ -211,6 +221,18 @@ const FILTER_CASES: &[FilterCase] = &[
     FilterCase {
         query: "test",
         items: &[&["test"], &["TEST"], &["t_e_s_t"], &["testing"]],
+    },
+    FilterCase {
+        query: "Ος / GPT5 2CLAUDE",
+        items: &[
+            // Each token picks its own best field; both swapped rows tie.
+            &["provider/5gpt", "οσ", "5gpt", "claude2"],
+            &["ΟΣ", "5GPT", "CLAUDE2"],
+            // The GPT5 token cannot span the two fields.
+            &["Ος", "5", "gpt", "claude2"],
+            // Unswapped exact matches rank ahead of the tied rows.
+            &["gpt5", "2claude", "ος"],
+        ],
     },
 ];
 

@@ -32,6 +32,7 @@ Source: `packages/tui/src/fuzzy.ts` (161 lines). Rust: `crates/pi-tui/src/fuzzy.
 
 ## Behavioral notes
 
+- The Rust implementation scores greedy indices and contiguous index ranges in the same UTF-16 index order. Filtering reuses prepared folded query tokens and per-item folded candidate strings across comparisons. The alpha-digit swap is tried only when the primary match fails.
 - Scoring iterates UTF-16 code units (`encode_utf16`), matching JavaScript string indexing for astral characters. Differential case `😀` / `a😀b` asserts exact score bits.
 - The source seeds `lastMatchIndex = -1`, so the first matched character at index 0 satisfies `lastMatchIndex === i - 1` and receives the consecutive bonus. This is preserved (not a bug fix). The pinned delta also scores every contiguous occurrence because the greedy alignment can miss a better later run.
 - `String.prototype.toLowerCase()` is followed by final-sigma folding (`ς` to `σ`) before matching, so uppercase Greek queries match inside words. `matches_uppercase_greek_queries_ending_in_sigma_inside_a_word` covers this; differential cases cover `Ä`/`ä`, `İ`, `ß`/`SS`.
