@@ -276,7 +276,7 @@ fn validate_existing_stored_runtime_mailbox_message(
     input: &EnqueueStoredRuntimeMailboxMessageInput,
     prepared: &PreparedStoredRuntimeMailboxMessage,
 ) -> Result<RoutedMailboxMessage, ControlDbError> {
-    let previous = super::parse_stored_json_object_lossless(&existing.data, &JsString::from(&prepared.context))?;
+    let previous = super::parse_stored_json_object_lossless(&existing.data, &prepared.context)?;
     super::retention::assert_mailbox_message_fresh(&previous, &prepared.context)?;
     if !same_mailbox_message_identity(&previous, &prepared.routed, &input.store_ref.message_id) {
         return Err(ControlDbError::new(js_format!(
@@ -286,7 +286,7 @@ fn validate_existing_stored_runtime_mailbox_message(
         )));
     }
     super::schema::assert_runtime_mailbox_routing_with_fields(
-        &super::parse_canonical_mailbox_payload_lossless(existing)?,
+        &previous,
         &EnqueueRuntimeMailboxMessageInput {
             recipient_host: input.recipient_host.clone(),
             recipient: input.recipient.clone(),
@@ -296,8 +296,8 @@ fn validate_existing_stored_runtime_mailbox_message(
         },
         &prepared.routed,
     )?;
-    if strip_runtime_mailbox_delivery_state(&existing.data, prepared.defaulted_birth)?
-        != strip_runtime_mailbox_delivery_state(&prepared.serialized, prepared.defaulted_birth)?
+    if serialize_mailbox_retry_identity(previous, prepared.defaulted_birth)
+        != serialize_mailbox_retry_identity(prepared.routed.clone(), prepared.defaulted_birth)
     {
         return Err(ControlDbError::new(js_format!(
             "Mailbox message ID collision: {}#{}",
@@ -333,19 +333,14 @@ pub(crate) fn same_mailbox_message_identity(
         && previous.get("threadId") == next.get("threadId")
 }
 
-fn strip_runtime_mailbox_delivery_state(
-    serialized: &str,
-    omit_defaulted_birth: bool,
-) -> Result<String, ControlDbError> {
-    let mut message =
-        super::parse_stored_json_object_lossless(serialized, &JsString::from("runtime_mailbox_identity"))?;
+fn serialize_mailbox_retry_identity(mut message: js_json::JsObject, omit_defaulted_birth: bool) -> String {
     for key in ["claimedAt", "claimantProcessIdentity", "error", "status", "updatedAt"] {
-        message.shift_remove(&JsString::from(key));
+        message.shift_remove(key);
     }
     if omit_defaulted_birth {
-        message.shift_remove(&JsString::from("createdAt"));
+        message.shift_remove("createdAt");
     }
-    Ok(js_json::stringify_lossless(&JsValue::Object(message)))
+    js_json::stringify_object_lossless(&message)
 }
 
 /// `readRuntimeMailboxMessageForDelivery`.

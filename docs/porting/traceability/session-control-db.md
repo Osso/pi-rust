@@ -220,6 +220,8 @@ Source commits `253c264f8` and `5b08c4721` are in this row. The former changes `
 
 VERIFIED (scoped comparison): For an existing canonical row, routing acts on the owned record after identity validation, preserves key order and escaped human fields, and leaves the row unchanged on retry; stored enqueue and migration use the same routing helper.
 
+On a stored enqueue retry, reuse the previously decoded SQLite row for routing and serialized identity comparison, ignoring delivery state and ignoring `createdAt` only if it was defaulted; a mismatch does not rewrite the row.
+
 `session-control-db.test.ts` changes the recovery callers to supply `() => false`; `253c264f8` adds no new assertions. The new false-callback test passes 1/1 (`/tmp/pi-rust-repin2/storage3/pending-requeue-green.log`). The current `repin_control_mailbox` group passes 14/14; the reciprocal Rust-write/TypeScript-read test passes 1/1, current mailbox delta tests pass 2/2, and the lossless retry test passes 1/1. Targeted coding-agent Clippy passes with `-D warnings` (`/tmp/pi-rust-repin2/storage3/clippy-enqueue-tests.log`). The separate registration-module row owns the callback-supply gate.
 
 ## Runtime mailbox delivery

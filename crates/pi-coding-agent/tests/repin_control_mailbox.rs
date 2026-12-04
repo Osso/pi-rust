@@ -59,21 +59,61 @@ fn undated_enqueue_retry_after_ts_birth_is_idempotent() {
         .expect("utf-8 test path")
         .to_owned();
     let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
-    let data = input("retry");
-    let id = call(&mut ts, "enqueueStoredRuntimeMailboxMessage", json!([db, data]))
-        .as_f64()
-        .unwrap() as i64;
-    assert_eq!(
-        enqueue_stored_runtime_mailbox_message(&db, &js_json::from_value(&data.clone()).unwrap()).unwrap(),
-        id
-    );
-    let mut collision = data;
-    collision["message"]["body"] = json!("changed");
-    assert!(enqueue_stored_runtime_mailbox_message(&db, &js_json::from_value(&collision).unwrap()).is_err());
-    assert_eq!(
-        call(&mut ts, "readRuntimeMailboxMessage", json!([db, id]))["body"],
-        json!("  hello\n\n")
-    );
+    let now = jiff::Timestamp::now();
+    let original_time = now.checked_sub(jiff::Span::new().minutes(1)).unwrap().to_string();
+    let retry_time = now.to_string();
+    let mut data = input("retry");
+    data["message"]["clientTag"] = json!("original");
+    let mut original = data.clone();
+    original["message"]["updatedAt"] = json!(original_time);
+    original["updatedAt"] = json!(original_time);
+
+    let enqueue = "enqueueStoredRuntimeMailboxMessage";
+    let id = call(&mut ts, enqueue, json!([db, original]));
+    let read_rows = |ts: &mut oracle::TsOracle| {
+        let sql = "SELECT rowid, data, updated_at FROM multi_agent_mailbox_messages";
+        step(ts, "fixtureSql", json!([db, sql]))
+    };
+    let original_rows = read_rows(&mut ts);
+    assert_eq!(original_rows.as_array().unwrap().len(), 1);
+    assert_eq!(original_rows[0]["rowid"], id);
+    assert_eq!(original_rows[0]["updated_at"], json!(original_time));
+
+    let mut retry = data;
+    retry["message"]["status"] = json!("failed");
+    retry["message"]["updatedAt"] = json!(retry_time);
+    retry["message"]["error"] = json!("delivery failed");
+    retry["updatedAt"] = json!(retry_time);
+    let native_retry = js_json::from_value(&retry).unwrap();
+    let native_id = enqueue_stored_runtime_mailbox_message(&db, &native_retry).unwrap();
+    assert_eq!(json!(native_id), id);
+    assert_eq!(read_rows(&mut ts), original_rows, "native retry");
+    assert_eq!(call(&mut ts, enqueue, json!([db, retry])), id);
+    assert_eq!(read_rows(&mut ts), original_rows, "pinned retry");
+
+    let expected_error = JsString::from("Mailbox message ID collision: /fixture/source.jsonl#retry");
+    for (field, value) in [
+        ("body", "changed"),
+        ("clientTag", "changed"),
+        ("createdAt", original_time.as_str()),
+    ] {
+        let mut collision = retry.clone();
+        collision["message"][field] = json!(value);
+        let native_input = js_json::from_value(&collision).unwrap();
+        let native_error = enqueue_stored_runtime_mailbox_message(&db, &native_input).unwrap_err();
+        assert_eq!(native_error.message(), &expected_error, "native {field}");
+        assert_eq!(read_rows(&mut ts), original_rows, "native {field} collision");
+
+        let response = ts.request(&json!({"id":1,"steps":[{"op":"call","args":[enqueue,[db,collision]]}]}));
+        let result = &response["output"][0];
+        assert_eq!(result["ok"], json!(false), "pinned {field}: {response:?}");
+        assert_eq!(
+            result["error"]["message"].as_string(),
+            Some(&expected_error),
+            "pinned {field}"
+        );
+        assert_eq!(read_rows(&mut ts), original_rows, "pinned {field} collision");
+    }
 }
 #[test]
 fn take_claims_and_payload_cas_delivery_deletes_visible_peer_row() {
