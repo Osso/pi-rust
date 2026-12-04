@@ -51,16 +51,17 @@ pub(super) fn render_listing_preview(
 ) -> JsString {
     let output = get_text_output(Some(result), show_images);
     let units = trim_js_units(output.units());
-    let mut text = JsString::default();
     if units.is_empty() {
-        return text;
+        return JsString::default();
     }
+    let mut preview = Vec::new();
     let mut lines = units.split(|&unit| unit == u16::from(b'\n'));
     let limit = if expanded { usize::MAX } else { collapsed_lines };
     for line in lines.by_ref().take(limit) {
-        text.push_unit(u16::from(b'\n'));
-        text.push_str(theme.fg(ThemeColor::ToolOutput, JsString::from_utf16(line.to_vec())));
+        preview.push(u16::from(b'\n'));
+        theme.append_fg_units(&mut preview, ThemeColor::ToolOutput, line);
     }
+    let mut text = JsString::from_utf16(preview);
     let remaining = lines.count();
     if remaining > 0 {
         text.push_str(js_format!(

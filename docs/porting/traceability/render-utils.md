@@ -25,6 +25,10 @@ Key-hint helpers (`formatKeyText`, `keyText`, `keyDisplayText`, `keyHint`, `rawK
 
 Differential: `oracle/coding-agent-render-utils-oracle.ts` calls the real pinned module with the built-in dark theme (request `27100`), including 21 `formatReadLineRange` cases and ANSI/C1 text cases, and compares output byte-for-byte.
 
+## Shared listing preview assembly
+
+`render_listing_preview` writes LF before each displayed line. `Theme::append_fg_units` appends the foreground sequence, the borrowed UTF-16 units, and `ESC[39m` to the same buffer, even for an empty interior line. `differential_ls_render_sequence` compares a result containing lone high and low surrogates separated by a blank line with the pinned renderer.
+
 ## Re-pin delta: home-directory boundary
 
 VERIFIED (e731bb033 diff, commit `c2ae840a1`): tool rendering now calls `shortenHomePath`; a path that only shares the home string prefix is not abbreviated. Rust compares normalized POSIX path components and retains the original outside-home path. `shorten_home_path_only_abbreviates_directory_descendants` covers equal, child, sibling-prefix, relative, and normalized paths; `suite_interactive differential_render_utils::` passes 1 test against the pinned module.

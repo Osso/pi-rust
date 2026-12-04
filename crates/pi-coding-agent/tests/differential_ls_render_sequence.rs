@@ -96,6 +96,7 @@ fn ls_render_steps() -> Vec<JsValue> {
         json!({"kind":"result","result":{"content":[]}}),
         json!({"kind":"result","result":{"content":[{"type":"text","text":"line\n".repeat(22)}]}}),
         json!({"kind":"result","expanded":true,"result":{"content":[{"type":"text","text":"line\n".repeat(22)}]}}),
+        json!({"kind":"result","result":{"content":[{"type":"text","text":JsString::from("high-")+JsString::from_utf16(vec![0xd800])+"\n\nlow-"+JsString::from_utf16(vec![0xdc00])}]}}),
         json!({"kind":"result","result":{"content":[{"type":"text","text":"\u{feff} body \u{feff}"}],"details":{"entryLimitReached":0}}}),
         json!({"kind":"result","result":{"content":[],"details":{"entryLimitReached":1.5}}}),
         json!({"kind":"result","result":{"content":[],"details":{"entryLimitReached":-1}}}),

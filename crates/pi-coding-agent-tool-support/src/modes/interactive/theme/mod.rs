@@ -596,8 +596,16 @@ impl Theme {
 
     /// Wrap `text` in the foreground color and reset only the foreground.
     pub fn fg(&self, color: ThemeColor, text: impl Into<JsString>) -> JsString {
-        let text = text.into();
-        js_format!("{}{}\x1b[39m", self.fg_ansi(color), text)
+        let mut output = Vec::new();
+        self.append_fg_units(&mut output, color, text.into().units());
+        JsString::from_utf16(output)
+    }
+
+    /// Append a foreground-styled UTF-16 span without copying it into a temporary string.
+    pub fn append_fg_units(&self, output: &mut Vec<u16>, color: ThemeColor, text: &[u16]) {
+        output.extend(self.fg_ansi(color).encode_utf16());
+        output.extend_from_slice(text);
+        output.extend("\x1b[39m".encode_utf16());
     }
 
     /// Wrap `text` in the background color and reset only the background.
