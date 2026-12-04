@@ -51,7 +51,7 @@ VERIFIED (behavioral proof): `suite_core_1 differential_changelog::` passes 4 te
 
 ## Proof inventory
 
-- Differential matrix: 16 link fixtures × 2 version strings = 32 link requests + 1 parse + 1 missing-file parse + 3 comparisons + 8 new-entry queries. The packaged changelog test also compares parsing and link normalization for each release, using its own version.
+- Differential matrix: 16 link fixtures × 2 version strings = 32 link requests + 1 parse + 1 missing-file parse + 3 comparisons + 8 new-entry queries. VERIFIED at `106c1bb06`: all 32 short link outputs and all 255 packaged releases’ complete normalized Markdown matched pinned TypeScript. The packaged comparison uses each release’s own version. All 7 focused tests and strict all-features library Clippy passed (`target/verify-changelog-link-whitespace.log`).
 - VERIFIED at `ea4ab7d3a`: the packaged `CHANGELOG.md` (771,742 bytes) produced the same 255 entries in order, with identical versions and complete content, under Rust and pinned TypeScript. All 7 changelog tests, 3 interactive consumer tests, and strict all-features library Clippy passed (`target/verify-changelog-sections.log`).
 - Bug-hunt fix (w29): read failures print `Warning: Could not parse changelog: Error: <Node readFileSync message>`; test `unreadable_changelog_warns_with_the_node_read_error`.
 - Bug-hunt fix (w29): directory detection uses Node `path.posix.basename` (ignores trailing separators); link case `[Examples](docs\\v1.0\\)` in the differential.
