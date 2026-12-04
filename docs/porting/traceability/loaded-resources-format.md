@@ -26,4 +26,6 @@ VERIFIED: `target/frozen-resource-short-paths.log` records these five outputs fr
 | `formatExtensionDisplayPath` | `/fixture/index.js/index.ts` | `/fixture` |
 | `formatExtensionDisplayPath` | `/fixture/index.ts/index.js` | `/fixture/index.ts` |
 
-VERIFIED: `target/short-path-labels-red.log` records two pre-fix Rust failures: `extension_display_path_strips_index` returned `/fixture/index.js` for the first chained suffix case, and `package_short_paths_outside_the_base_use_the_frozen_source_match` returned `../other/extensions/index.ts` for the sibling package path. These logs do not establish a post-fix Rust pass or a runtime result for the compact segment test.
+VERIFIED: `target/short-path-labels-red.log` records two pre-fix Rust failures: `extension_display_path_strips_index` returned `/fixture/index.js` for the first chained suffix case, and `package_short_paths_outside_the_base_use_the_frozen_source_match` returned `../other/extensions/index.ts` for the sibling package path. Both regressions and the compact segment test passed on the final Rust blobs (`target/verify-resource-labels.log`).
+
+`formatContextPath` uses display shortening only when `getCwdRelativePath` returns no relative path. It does not catch errors. VERIFIED: With a deleted working directory and absolute arguments, pinned Node throws `ENOENT` from `uv_cwd`. Before `6800a1ead`, Rust instead returned `/repo/AGENTS.md`. The isolated regression now checks the native error record. See `target/frozen-resource-context-error.log` and `target/resource-context-error-red.log`.
