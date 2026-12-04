@@ -663,6 +663,17 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
     fs::remove_dir_all(dir).unwrap();
 }
 
+fn pool_refresh_config(api: &str) -> Value {
+    json!({
+        "providers": {
+            "pool-first": {"api": api, "baseUrl": "https://first.example.test/v1", "apiKey": "first-key", "models": [{"id": "first-model"}]},
+            "pool-second": {"api": api, "baseUrl": "https://second.example.test/v1", "apiKey": "second-key", "models": [{"id": "second-model"}]},
+            "pool-new": {"api": api, "baseUrl": "https://new.example.test/v1", "apiKey": "new-key", "models": [{"id": "new-model"}]}
+        },
+        "pools": {"flash": ["pool-first/first-model", "pool-second/second-model"]}
+    })
+}
+
 #[tokio::test]
 #[ignore = "child process probe"]
 async fn pool_stream_keeps_in_flight_members_across_same_name_refresh() {
@@ -678,14 +689,7 @@ async fn pool_stream_keeps_in_flight_members_across_same_name_refresh() {
     const SECOND_RETRY_AFTER_MS: f64 = 37_123.0;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("models.json");
-    let mut config = json!({
-        "providers": {
-            "pool-first": {"api": API, "baseUrl": "https://first.example.test/v1", "apiKey": "first-key", "models": [{"id": "first-model"}]},
-            "pool-second": {"api": API, "baseUrl": "https://second.example.test/v1", "apiKey": "second-key", "models": [{"id": "second-model"}]},
-            "pool-new": {"api": API, "baseUrl": "https://new.example.test/v1", "apiKey": "new-key", "models": [{"id": "new-model"}]}
-        },
-        "pools": {"flash": ["pool-first/first-model", "pool-second/second-model"]}
-    });
+    let mut config = pool_refresh_config(API);
     fs::write(&path, config.to_string()).unwrap();
     let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
     let calls = Arc::new(Mutex::new(Vec::new()));
