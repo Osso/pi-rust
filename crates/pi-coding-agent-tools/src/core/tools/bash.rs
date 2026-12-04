@@ -2159,12 +2159,17 @@ fn append_bash_output(component: &mut Container, output: &JsString, options: &To
     if output.is_empty() {
         return;
     }
-    let styled = JsString::join(
-        output.split('\n').map(|line| theme.fg(ThemeColor::ToolOutput, line)),
-        "\n",
-    );
+    let newline = u16::from(b'\n');
+    let mut styled_units = Vec::with_capacity(output.len());
+    for (index, line) in output.units().split(|&unit| unit == newline).enumerate() {
+        if options.expanded || index > 0 {
+            styled_units.push(newline);
+        }
+        theme.append_fg_units(&mut styled_units, ThemeColor::ToolOutput, line);
+    }
+    let styled = JsString::from_utf16(styled_units);
     let body: ComponentRef = if options.expanded {
-        Rc::new(RefCell::new(Text::new(js_format!("\n{}", styled), 0, 0)))
+        Rc::new(RefCell::new(Text::new(styled, 0, 0)))
     } else {
         Rc::new(RefCell::new(BashPreviewComponent {
             styled_output: styled,

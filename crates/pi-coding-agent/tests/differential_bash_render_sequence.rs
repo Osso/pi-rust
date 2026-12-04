@@ -111,6 +111,7 @@ fn bash_renderers_reuse_components_and_keep_cross_kind_errors() {
 
 fn bash_render_steps() -> Vec<JsValue> {
     let raw = JsString::from_utf16(vec![0xd800]);
+    let compact_raw_output = JsString::from_utf16(vec![0xd800, u16::from(b'\n'), u16::from(b'\n'), 0xdc00]);
     vec![
         json!({"kind":"call","args":{}}),
         json!({"kind":"call","args":{"command":raw,"timeout":1.25}}),
@@ -120,6 +121,8 @@ fn bash_render_steps() -> Vec<JsValue> {
         json!({"kind":"result","result":{"content":[{"type":"text","text":"line\n".repeat(9)}]}}),
         json!({"kind":"result","width":20,"result":{"content":[{"type":"text","text":"wide line ".repeat(30)}]}}),
         json!({"kind":"result","expanded":true,"result":{"content":[{"type":"text","text":raw}]}}),
+        json!({"kind":"result","expanded":true,"result":{"content":[{"type":"text","text":compact_raw_output}]}}),
+        json!({"kind":"result","expanded":false,"result":{"content":[{"type":"text","text":compact_raw_output}]}}),
         json!({"kind":"result","wrongComponent":true,"result":{"content":[]}}),
         json!({"kind":"result","result":{"content":[{"type":"text","text":"recovered"}]}}),
         json!({"kind":"result","result":{"content":[{"type":"text","text":"changed"}]}}),
