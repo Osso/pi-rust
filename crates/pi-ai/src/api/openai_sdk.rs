@@ -425,7 +425,7 @@ pub struct SseJsonStream {
     signal: Option<AbortSignal>,
     headers: BTreeMap<String, String>,
     pending: VecDeque<SseEvent>,
-    decoder: SseState,
+    decoder: SdkLineDecoder,
 }
 
 impl SseJsonStream {
@@ -438,7 +438,7 @@ impl SseJsonStream {
             signal,
             headers: headers.into_iter().collect(),
             pending: VecDeque::new(),
-            decoder: SseState::default(),
+            decoder: SdkLineDecoder::default(),
         }
     }
 
@@ -496,7 +496,8 @@ impl SseJsonStream {
         loop {
             if let Some(separator) = find_sse_separator(&self.buffer[search_from..]) {
                 let end = search_from + separator.end;
-                decode_segment(&self.buffer[..end], &mut self.decoder, &mut self.pending);
+                self.decoder
+                    .decode_segment(&self.buffer[..end], false, &mut self.pending);
                 self.buffer.drain(..end);
                 search_from = 0;
                 if !self.pending.is_empty() {
@@ -505,11 +506,8 @@ impl SseJsonStream {
                 continue;
             }
             if self.eof {
-                if self.buffer.is_empty() {
-                    return Ok(());
-                }
-                let remaining = std::mem::take(&mut self.buffer);
-                decode_segment(&remaining, &mut self.decoder, &mut self.pending);
+                self.decoder.decode_segment(&self.buffer, true, &mut self.pending);
+                self.buffer.clear();
                 return Ok(());
             }
             // A split CRLF CRLF can begin up to three bytes before the next read.
@@ -525,22 +523,44 @@ impl SseJsonStream {
                         || self.signal.as_ref().is_some_and(AbortSignal::aborted) =>
                 {
                     self.buffer.clear();
+                    self.decoder.pending_cr = false;
                     self.eof = true;
                     return Ok(());
                 }
-                Some(Err(error)) => return Err(SdkError::Message(error.message)),
+                Some(Err(error)) => {
+                    self.decoder.pending_cr = false;
+                    return Err(SdkError::Message(error.message));
+                }
                 None => self.eof = true,
             }
         }
     }
 }
 
-fn decode_segment(bytes: &[u8], decoder: &mut SseState, pending: &mut VecDeque<SseEvent>) {
-    let normalized = String::from_utf8_lossy(bytes).replace("\r\n", "\n").replace('\r', "\n");
-    pending.extend(normalized.split_terminator('\n').filter_map(|line| {
-        // The pinned OpenAI SDK calls TextDecoder.decode separately for each line.
-        decoder.decode_line(line.strip_prefix('\u{feff}').unwrap_or(line))
-    }));
+#[derive(Default)]
+struct SdkLineDecoder {
+    fields: SseState,
+    pending_cr: bool,
+}
+
+impl SdkLineDecoder {
+    fn decode_segment(&mut self, mut bytes: &[u8], at_eof: bool, events: &mut VecDeque<SseEvent>) {
+        if self.pending_cr {
+            events.extend(self.fields.decode_line(""));
+            bytes = bytes.strip_prefix(b"\n").unwrap_or(bytes);
+        }
+        // A non-final segment ends in a complete separator. For CR CR, the
+        // second CR is a blank line whose possible LF lies in the next segment.
+        self.pending_cr = !at_eof && bytes.ends_with(b"\r\r");
+        if self.pending_cr {
+            bytes = &bytes[..bytes.len() - 1];
+        }
+        let normalized = String::from_utf8_lossy(bytes).replace("\r\n", "\n").replace('\r', "\n");
+        events.extend(normalized.split_terminator('\n').filter_map(|line| {
+            // The pinned OpenAI SDK calls TextDecoder.decode separately for each line.
+            self.fields.decode_line(line.strip_prefix('\u{feff}').unwrap_or(line))
+        }));
+    }
 }
 
 fn write_sse_parse_diagnostics(event: &SseEvent) -> Result<(), SdkError> {
@@ -808,6 +828,55 @@ mod tests {
             .await
             .expect_err("reader must surface the late body rejection instead of ending successfully");
         assert_eq!(format_sdk_error(&error, None), "body failed after marker");
+    }
+
+    #[tokio::test]
+    async fn sse_defers_cr_tail_until_next_segment_or_clean_eof() {
+        let cr_tail = b"data: {\"id\":\"tail\"}\r\r";
+        let lf_tail = b"data: {\"id\":\"tail\"}\n\n";
+        let read_failure = "body read failed";
+        let cases = [
+            ("CR tail at clean EOF", cr_tail, None, None, true),
+            ("LF tail before rejection", lf_tail, None, Some(read_failure), true),
+            ("CR tail before rejection", cr_tail, None, Some(read_failure), false),
+            (
+                "incomplete next segment",
+                cr_tail,
+                Some("\n"),
+                Some(read_failure),
+                false,
+            ),
+            (
+                "complete next segment",
+                cr_tail,
+                Some("\n: ping\n\n"),
+                Some(read_failure),
+                true,
+            ),
+        ];
+        let first = pi_js_compat::js_json!({"id":"first"});
+        let tail = pi_js_compat::js_json!({"id":"tail"});
+
+        for (case, tail_chunk, following_chunk, rejection, yields_tail) in cases {
+            let mut chunks = VecDeque::from([Ok(b"data: {\"id\":\"first\"}\n\n".to_vec()), Ok(tail_chunk.to_vec())]);
+            if let Some(chunk) = following_chunk {
+                chunks.push_back(Ok(chunk.as_bytes().to_vec()));
+            }
+            if let Some(message) = rejection {
+                chunks.push_back(Err(CallbackError::new(message)));
+            }
+            let mut stream = SseJsonStream::new(Some(Box::new(ScriptedBody(chunks))), None, vec![]);
+            assert_eq!(stream.next_event().await.unwrap().as_ref(), Some(&first), "{case}");
+            if yields_tail {
+                assert_eq!(stream.next_event().await.unwrap().as_ref(), Some(&tail), "{case}");
+            }
+            let terminal = stream
+                .next_event()
+                .await
+                .map_err(|error| format_sdk_error(&error, None));
+            let expected = rejection.map_or(Ok(None), |message| Err(message.into()));
+            assert_eq!(terminal, expected, "{case}");
+        }
     }
 
     #[tokio::test]

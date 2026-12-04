@@ -13,6 +13,7 @@ The OpenAI Responses and Azure OpenAI Responses adapters build streaming Respons
 - [x] After a successful terminal event, drop unfinished tool calls only for `length`; otherwise return the frozen unfinished-call error.
 - [x] Send `session-id` and `x-client-request-id` for nonempty cache-affinity session IDs, unless compat disables `session-id`.
 - [x] End SSE iteration without yielding a partial frame when the transport rejects with an `AbortError` object or an object whose message contains `FetchRequestCanceledException`, even without a caller abort signal. A bare string with that marker is not an abort.
+- [x] Defer the blank line from the second CR in a `\r\r` SSE frame terminator until another framed segment or clean EOF resolves it. Do not yield that pending frame on body-read rejection. A `\n\n` frame already yielded stays delivered.
 - [x] Stop yielding events at `[DONE]`, but keep reading the HTTP body until EOF. Ignore later event payloads; do not report success if a subsequent body read fails with a non-abort error.
 - [x] Strip one leading UTF-8 byte order mark from each decoded SSE line before interpreting its field. Preserve byte order marks inside field values.
 - [x] If an HTTP error body fails during reading, discard the partial bytes and interpret the read error's message as the response text. Keep the HTTP status and headers.
@@ -32,6 +33,7 @@ The OpenAI Responses and Azure OpenAI Responses adapters build streaming Respons
 
 - [OpenAI Responses adapter traceability](../porting/traceability/openai-responses.md)
 - [Shared Responses conversion and stream traceability](../porting/traceability/openai-responses-shared.md)
+- [OpenAI SDK stream traceability](../porting/traceability/openai-sdk.md)
 - [Azure OpenAI Responses traceability](../porting/traceability/azure-openai-responses.md)
 - [Retry-after parsing](retry-after.md)
 
@@ -49,6 +51,7 @@ The OpenAI Responses and Azure OpenAI Responses adapters build streaming Respons
 
 - `crates/pi-ai/tests/differential_openai_responses.rs` — request, error, routing, service-tier (including `fast`), reasoning, retry-delay, and session-header differentials.
 - `crates/pi-ai/tests/differential_openai_responses_shared.rs` — frozen conversion and stream behavior, including cache-write usage, reasoning backfill/replay, trailing reasoning, completed tool-call status, and terminal image failure.
+- `crates/pi-ai/src/api/openai_sdk.rs` — `sse_defers_cr_tail_until_next_segment_or_clean_eof` is the focused native regression for CR CR at clean EOF and body rejection, with LF LF as the rejection control. The separate pinned SDK runtime probe is in `target/verify-pinned-openai-deferred-cr.log`.
 - `crates/pi-ai/tests/openai_responses_shared.rs` — native output-state assertions for malformed arguments, failed images, incomplete responses, and unfinished calls.
 - `crates/pi-ai/tests/differential_azure_openai_responses.rs` — Azure token floor, reasoning-level, and retry-delay differentials (scenarios 12–13).
 - `crates/pi-ai/tests/types.rs` — `AssistantMessage.retryAfterMs` round-trip and omission.
