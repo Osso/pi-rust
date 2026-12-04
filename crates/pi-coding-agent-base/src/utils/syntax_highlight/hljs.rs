@@ -1331,9 +1331,9 @@ impl Highlighter<'_> {
 
     fn end_of_mode(&self, entry: usize, matched: &MatchInfo) -> Option<(usize, usize)> {
         let mode = self.entries[entry].mode;
-        let remainder = self.code.slice(matched.index, self.code.len());
+        let remainder = &self.code.units()[matched.index..];
         let end = self.end_overrides.get(&mode).or(self.language.modes[mode].end.as_ref());
-        let starts_with_end = end.is_some_and(|end| end.find(&remainder).is_some_and(|found| found.start() == 0));
+        let starts_with_end = end.is_some_and(|end| end.matches_prefix(remainder));
         if starts_with_end {
             if self.language.modes[mode].on_end.is_some() && self.callback_ignores_for(mode, matched) {
                 return None;

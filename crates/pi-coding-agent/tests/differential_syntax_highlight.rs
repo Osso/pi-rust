@@ -221,6 +221,13 @@ fn cases() -> Vec<Case> {
         cases.push(snippet_case("rejected-closing-delimiter", language, code, true));
     }
 
+    cases.push(snippet_case(
+        "parent-terminator",
+        "yaml",
+        "{outer: [true, {inner: 1}], next: false}\nafter: 2",
+        true,
+    ));
+
     let tricky = [
         "unterminated \"string\nnext line",
         "/* unterminated comment\nmore",

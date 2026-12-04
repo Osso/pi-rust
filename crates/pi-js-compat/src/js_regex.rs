@@ -97,10 +97,20 @@ impl JsRegex {
 
     pub fn is_match(&self, text: impl Into<JsString>) -> bool {
         let text = text.into();
+        self.first_match(text.units(), 0).is_some()
+    }
+
+    /// Test whether a match begins at index zero of this independent UTF-16 input.
+    pub fn matches_prefix(&self, units: &[u16]) -> bool {
+        self.first_match(units, 0)
+            .is_some_and(|matched| matched.range.start == 0)
+    }
+
+    fn first_match(&self, units: &[u16], start: usize) -> Option<regress::Match> {
         if self.unicode {
-            self.regex.find_from_utf16(text.units(), 0).next().is_some()
+            self.regex.find_from_utf16(units, start).next()
         } else {
-            self.regex.find_from_ucs2(text.units(), 0).next().is_some()
+            self.regex.find_from_ucs2(units, start).next()
         }
     }
 
@@ -121,11 +131,7 @@ impl JsRegex {
     /// Search an already-shared input without copying its UTF-16 units.
     pub fn captures_from_shared(&self, input: &Arc<JsString>, start: usize) -> Option<JsCaptures> {
         let start = self.normalize_start(input, start);
-        let matched = if self.unicode {
-            self.regex.find_from_utf16(input.units(), start).next()
-        } else {
-            self.regex.find_from_ucs2(input.units(), start).next()
-        }?;
+        let matched = self.first_match(input.units(), start)?;
         Some(JsCaptures {
             input: Arc::clone(input),
             matched,

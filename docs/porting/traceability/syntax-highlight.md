@@ -54,6 +54,8 @@ Named highlighting and top-level auto-detection each create one `Arc<JsString>` 
 
 `highlight_auto_internal` passes the same shared input to every eligible default or explicit-subset candidate through `highlight_auto_candidate`. The plaintext emitter and rendered results still own their output text. For embedded languages, `process_sub_language` takes the accumulated mode buffer and moves it into a new `Arc`; named embedded highlights use that buffer directly, and embedded auto-detection shares it among its candidates.
 
+`end_of_mode` uses [`JsRegex::matches_prefix`](js-regex.md) over borrowed UTF-16 suffix units. Recursive parent-mode checks receive the same suffix as independent regex input, preserving the semantics of `^`, word boundaries and lookbehind without exposing the preceding source text.
+
 ## Rejected closing matches
 
 In the pinned highlight.js 10.7.3 `lib/core.js:1840–1841`, `doEndMatch` returns `NO_MATCH` if no mode accepts the candidate end. `processLexeme` (`1929–1934`, `1965–1966`) then appends the entire matched lexeme to the current `modeBuffer` and returns its UTF-16 length. A rejected closing match remains literal text in the current mode; it neither closes the mode nor discards the matched text.

@@ -13,6 +13,10 @@ Rust authority: `crates/pi-js-compat/src/js_regex.rs`. Validation's `pi-ai/utils
 | `JsRegex::replace_all_with` | Same test proves callback order and retained captures; `native_capture_ranges_groups_and_replacements_match_node_regexp` compares replacement output with Node |
 | Constructor failures | regress error contract retained for validation; worker independently classifies/formats tested V8 failures, listed in [worker trace](worker-matching.md) |
 
+## Borrowed input prefix matching
+
+`JsRegex::matches_prefix` searches borrowed UTF-16 units and accepts only a match starting at unit zero. The slice is independent regex input, not a start offset into a larger haystack; anchors (`^`), word boundaries and lookbehind use that slice's context.
+
 ## Shared input capture lookup
 
 `captures_from_shared(&Arc<JsString>, start)` searches the existing UTF-16 units directly with regress. Unicode mode normalizes a start inside a valid surrogate pair to the pair's first unit; legacy mode retains the supplied offset. A successful search stores the match ranges and an `Arc` handle to the input. Numbered and named capture lookup clones only that handle; `JsMatch::text()` materializes the selected UTF-16 slice. `captures_from` delegates through a newly shared input. Callers that search multiple rules against an existing shared input do not clone the full input for each rule.
