@@ -91,7 +91,7 @@ VERIFIED (pinned SDK source): `generateContentParametersToMldev` converts `conte
 
 VERIFIED (pinned SDK source): Vertex uses `contentToVertex` for both paths and copies each non-null `functionCall` or `inlineData` object unchanged, including these members and explicit nulls (`dist/node/index.mjs:9237–9254,10126–10133,10326–10346,11806–11819`). This is SDK conversion evidence, not evidence of live API acceptance.
 
-`payload_replacement_part_backend_fields_match_frozen` compares the supported Vertex request and checks Studio's exact error and zero outbound requests, including an object-valued system instruction and a part containing all three fields.
+`payload_replacement_part_backend_fields_match_frozen` compares the supported Vertex request and checks Studio's exact error and zero outbound requests, including an object-valued system instruction and a part containing all three fields. The test supplies `contents` as an array of content objects. Native `request_body` does not normalize SDK shorthand (a single content, a bare part, or a list of bare parts).
 
 ## Null config fields after `onPayload` replacement
 
