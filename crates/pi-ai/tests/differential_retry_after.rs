@@ -107,27 +107,38 @@ fn retry_after_helpers_match_the_pinned_typescript_module() {
 
     let mut oracle = oracle::TsOracle::spawn("retry-after-oracle.ts", "packages/ai/src/utils/retry-after.ts");
     for (id, (header_pairs, text, error_header_pairs, error_message)) in cases.into_iter().enumerate() {
-        let header_values = headers(&header_pairs);
-        let error_header_values = headers(&error_header_pairs);
-        let text = text.map(JsString::from);
-        let error_message = error_message.map(JsString::from);
-        let request = json!({
-            "id": id,
-            "headers": header_pairs,
-            "text": text,
-            "errorHeaders": error_header_pairs,
-            "errorMessage": error_message,
-        });
-        let expected = oracle.request(&request);
-        let observed = json!({
-            "id": id,
-            "ok": true,
-            "output": {
-                "headerMs": get_retry_after_ms(Some(&header_values)),
-                "textMs": get_retry_after_ms_from_text(text.as_ref()),
-                "errorMs": get_error_retry_after_ms(Some(&error_header_values), error_message.as_ref()),
-            }
-        });
-        crate::shared_json_compare::assert_json_eq_ordered(&observed, &expected, &format!("request {id}"));
+        assert_retry_hints_match(&mut oracle, id, &header_pairs, text, &error_header_pairs, error_message);
     }
+}
+
+fn assert_retry_hints_match(
+    oracle: &mut oracle::TsOracle,
+    id: usize,
+    header_pairs: &[(&str, &str)],
+    text: Option<&str>,
+    error_header_pairs: &[(&str, &str)],
+    error_message: Option<&str>,
+) {
+    let header_values = headers(header_pairs);
+    let error_header_values = headers(error_header_pairs);
+    let text = text.map(JsString::from);
+    let error_message = error_message.map(JsString::from);
+    let request = json!({
+        "id": id,
+        "headers": header_pairs,
+        "text": text,
+        "errorHeaders": error_header_pairs,
+        "errorMessage": error_message,
+    });
+    let expected = oracle.request(&request);
+    let observed = json!({
+        "id": id,
+        "ok": true,
+        "output": {
+            "headerMs": get_retry_after_ms(Some(&header_values)),
+            "textMs": get_retry_after_ms_from_text(text.as_ref()),
+            "errorMs": get_error_retry_after_ms(Some(&error_header_values), error_message.as_ref()),
+        }
+    });
+    crate::shared_json_compare::assert_json_eq_ordered(&observed, &expected, &format!("request {id}"));
 }

@@ -1447,7 +1447,8 @@ async fn google_thinking_level_maps_match_frozen_for_both_apis() {
             )
             .await;
             if thinking_level_map["low"] == "hıgh" {
-                let body: Value = serde_json::from_str(actual["requests"][0]["body"].as_str().unwrap()).unwrap();
+                let recorded_body = actual["requests"][0]["body"].as_str().expect("recorded request body");
+                let body: Value = serde_json::from_str(recorded_body).expect("JSON request body");
                 assert_eq!(
                     body["generationConfig"]["thinkingConfig"]["thinkingLevel"], "HIGH",
                     "{api}"
