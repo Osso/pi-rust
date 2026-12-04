@@ -212,7 +212,7 @@ impl ModelPools {
             .and_then(|options| options.stream.request.max_retry_delay_ms)
             .unwrap_or(DEFAULT_MAX_RETRY_DELAY_MS);
         let mut last_error = None;
-        let mut last_rate_limit_error = None;
+        let mut last_rate_limit_message = None;
         let mut rate_limited_now = HashSet::new();
 
         let members = self.get_members(&request.model);
@@ -249,20 +249,20 @@ impl ModelPools {
             else {
                 return Ok(());
             };
-            let cooldown = match &rotation_error {
-                AssistantMessageEvent::Error { error, .. } => member_cooldown(error, max_retry_delay_ms),
-                _ => return Err("pool rotation requires an error event".into()),
+            let AssistantMessageEvent::Error { error, .. } = &rotation_error else {
+                return Err("pool rotation requires an error event".into());
             };
-            last_error = Some(rotation_error.clone());
+            let cooldown = member_cooldown(error, max_retry_delay_ms);
             if cooldown.rate_limited {
-                last_rate_limit_error = last_error.clone();
+                last_rate_limit_message = error.error_message.clone();
                 rate_limited_now.insert(key.clone());
             }
+            last_error = Some(rotation_error);
             lock(&self.owner.cooldowns).insert(key, cooldown);
         }
 
         let event = self
-            .rate_limited_pool_error(&request.model, last_rate_limit_error.as_ref(), &rate_limited_now)
+            .rate_limited_pool_error(&request.model, last_rate_limit_message.as_ref(), &rate_limited_now)
             .or(last_error)
             .unwrap_or_else(|| {
                 create_error_event(
@@ -304,7 +304,7 @@ impl ModelPools {
     fn rate_limited_pool_error(
         &self,
         model: &Model,
-        last_rate_limit_error: Option<&AssistantMessageEvent>,
+        last_rate_limit_message: Option<&JsString>,
         rate_limited_now: &HashSet<String>,
     ) -> Option<AssistantMessageEvent> {
         let now = Instant::now();
@@ -322,8 +322,7 @@ impl ModelPools {
             .min()?;
         // Frozen subtracts integer `Date.now()` values; the ceiling is one of its possible results.
         let retry_after_ms = (retry_after.as_secs_f64() * 1000.0).ceil();
-        let last_message = last_rate_limit_error.and_then(error_message_from_event);
-        let suffix = last_message
+        let suffix = last_rate_limit_message
             .filter(|message| !message.is_empty())
             .map(|message| js_format!(" Last error: {}", message))
             .unwrap_or_default();
@@ -669,13 +668,6 @@ fn remaining_cooldown(cooldown: MemberCooldown, now: Instant) -> Option<Duration
 
 fn member_key(member: &Model) -> String {
     format!("{}/{}", member.provider, member.id)
-}
-
-fn error_message_from_event(event: &AssistantMessageEvent) -> Option<&JsString> {
-    match event {
-        AssistantMessageEvent::Error { error, .. } => error.error_message.as_ref(),
-        _ => None,
-    }
 }
 
 fn create_error_event(model: &Model, message: JsString, reason: ErrorReason) -> AssistantMessageEvent {

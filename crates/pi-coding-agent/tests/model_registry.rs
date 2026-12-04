@@ -935,12 +935,13 @@ async fn pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_
                     let mut message =
                         AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
                     message.stop_reason = StopReason::Error;
-                    message.error_message = Some("rate limit exceeded".into());
-                    message.retry_after_ms = Some(if model.provider == "pool-first" {
-                        20_000.0
+                    let (reason, delay) = if model.provider == "pool-first" {
+                        ("rate limit exceeded by first member", 20_000.0)
                     } else {
-                        40_000.0
-                    });
+                        ("rate limit exceeded by second member", 40_000.0)
+                    };
+                    message.error_message = Some(reason.into());
+                    message.retry_after_ms = Some(delay);
                     let (sender, stream) = create_assistant_message_event_stream();
                     sender.push(AssistantMessageEvent::Error {
                         reason: ErrorReason::Error,
@@ -965,25 +966,32 @@ async fn pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_
         first.error_message,
         *calls.lock().unwrap()
     );
-    assert!(
-        first
-            .error_message
-            .as_ref()
-            .unwrap()
-            .to_utf8()
-            .unwrap()
-            .contains("every member is rate limited")
-    );
-    assert!(first.retry_after_ms.is_some_and(|wait| wait > 0.0 && wait <= 20_000.0));
+    let first_wait = first.retry_after_ms.unwrap();
+    assert!(first_wait > 0.0 && first_wait <= 20_000.0);
     // Frozen subtracts integer Date.now() values.
-    assert_eq!(first.retry_after_ms.unwrap().fract(), 0.0);
+    assert_eq!(first_wait.fract(), 0.0);
+    assert_eq!(
+        first.error_message,
+        Some(JsString::from(format!(
+            "Pool \"flash\": every member is rate limited or out of quota; the next frees in {}s. Last error: rate limit exceeded by second member",
+            (first_wait / 1000.0).ceil()
+        )))
+    );
 
     let next = stream_pool(pool, SimpleStreamOptions::default())
         .result()
         .await
         .unwrap();
     assert_eq!(next.provider, "pool");
-    assert!(next.retry_after_ms.is_some_and(|wait| wait > 0.0 && wait <= 20_000.0));
+    let next_wait = next.retry_after_ms.unwrap();
+    assert!(next_wait > 0.0 && next_wait <= first_wait);
+    assert_eq!(
+        next.error_message,
+        Some(JsString::from(format!(
+            "Pool \"flash\": every member is rate limited or out of quota; the next frees in {}s.",
+            (next_wait / 1000.0).ceil()
+        )))
+    );
     assert_eq!(*calls.lock().unwrap(), vec!["pool-first", "pool-second"]);
     fs::remove_dir_all(dir).unwrap();
 }
@@ -1061,6 +1069,12 @@ async fn pool_stream_preserves_zero_retry_after_when_a_rate_limit_expires_during
         .unwrap();
     assert_eq!(error.provider, "pool");
     assert_eq!(error.retry_after_ms, Some(0.0));
+    assert_eq!(
+        error.error_message,
+        Some(JsString::from(
+            "Pool \"flash\": every member is rate limited or out of quota; the next frees in 0s. Last error: rate limit exceeded"
+        ))
+    );
     assert!(pi_ai::utils::retry::is_retryable_assistant_error(&error));
 
     let recovery = stream_pool(pool, SimpleStreamOptions::default())
@@ -1151,6 +1165,12 @@ async fn pool_stream_preserves_zero_retry_after_when_a_skipped_rate_limit_expire
         .unwrap();
     assert_eq!(error.provider, "pool");
     assert_eq!(error.retry_after_ms, Some(0.0));
+    assert_eq!(
+        error.error_message,
+        Some(JsString::from(
+            "Pool \"flash\": every member is rate limited or out of quota; the next frees in 0s."
+        ))
+    );
     assert!(pi_ai::utils::retry::is_retryable_assistant_error(&error));
 
     let recovery = stream_pool(pool, SimpleStreamOptions::default())
