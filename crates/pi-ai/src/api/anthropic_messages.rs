@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::text_decoder::Utf8StreamDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -1449,12 +1450,11 @@ pub struct AnthropicEventReader {
     signal: Option<AbortSignal>,
     queue: std::collections::VecDeque<SseEvent>,
     buffer: String,
-    pending: Vec<u8>,
+    decoder: Utf8StreamDecoder,
     state: SseState,
     finished: bool,
     saw_message_start: bool,
     saw_message_stop: bool,
-    at_start: bool,
 }
 
 impl AnthropicEventReader {
@@ -1464,12 +1464,11 @@ impl AnthropicEventReader {
             signal,
             queue: std::collections::VecDeque::new(),
             buffer: String::new(),
-            pending: Vec::new(),
+            decoder: Utf8StreamDecoder::new(),
             state: SseState::default(),
             finished: false,
             saw_message_start: false,
             saw_message_stop: false,
-            at_start: true,
         }
     }
 
@@ -1490,7 +1489,7 @@ impl AnthropicEventReader {
             match self.body.next_chunk().await {
                 None => {
                     self.finished = true;
-                    let text = decode_available(&mut self.pending, true);
+                    let text = self.decoder.finish();
                     self.push_text(&text, true);
                     if !self.buffer.is_empty() {
                         let line = std::mem::take(&mut self.buffer);
@@ -1509,8 +1508,7 @@ impl AnthropicEventReader {
                     return Err(append_callback_cause(&error.error_or_json_message(), &error));
                 }
                 Some(Ok(bytes)) => {
-                    self.pending.extend_from_slice(&bytes);
-                    let text = decode_available(&mut self.pending, false);
+                    let text = self.decoder.decode(&bytes);
                     self.push_text(&text, false);
                 }
             }
@@ -1518,12 +1516,6 @@ impl AnthropicEventReader {
     }
 
     fn push_text(&mut self, text: &str, is_final: bool) {
-        let text = if self.at_start && !text.is_empty() {
-            self.at_start = false;
-            text.strip_prefix('\u{feff}').unwrap_or(text)
-        } else {
-            text
-        };
         self.buffer.push_str(text);
         loop {
             let Some((line_end, next)) = next_line_break(&self.buffer, is_final) else {
@@ -1599,41 +1591,6 @@ fn next_line_break(text: &str, is_final: bool) -> Option<(usize, usize)> {
         next += 1;
     }
     Some((index, next))
-}
-
-fn decode_available(pending: &mut Vec<u8>, flush: bool) -> String {
-    let mut output = String::new();
-    loop {
-        let (valid, error_len) = match std::str::from_utf8(pending) {
-            Ok(text) => {
-                let owned = text.to_owned();
-                output.push_str(&owned);
-                pending.clear();
-                return output;
-            }
-            Err(error) => (error.valid_up_to(), error.error_len()),
-        };
-        if valid > 0 {
-            let valid_text = std::str::from_utf8(&pending[..valid])
-                .expect("valid_up_to prefix")
-                .to_owned();
-            output.push_str(&valid_text);
-            pending.drain(..valid);
-        }
-        match error_len {
-            Some(length) => {
-                output.push('\u{fffd}');
-                pending.drain(..length);
-            }
-            None => {
-                if flush {
-                    output.push('\u{fffd}');
-                    pending.clear();
-                }
-                return output;
-            }
-        }
-    }
 }
 
 pub fn stream(model: Model, context: Context, options: StreamOptions) -> AssistantMessageEventStream {

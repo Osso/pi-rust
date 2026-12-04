@@ -1211,6 +1211,29 @@ async fn lazy_api_wrapper_streams_the_response() {
 }
 
 #[tokio::test]
+async fn sse_error_preserves_text_across_utf8_chunks_and_clean_eof() {
+    let response = ScriptedResponse {
+        chunks: vec![
+            b"\xEF".to_vec(),
+            b"\xBB\xBFevent: error\ndata: prefix".to_vec(),
+            b"\xEF\xBB\xBFbody\xFF\xF0\x9F".to_vec(),
+            b"\x98\x80\xE2\x82".to_vec(),
+        ],
+        ..ScriptedResponse::sse(&[])
+    };
+    let (_events, result, _requests) = run_stream(
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("hi"))]), None, None),
+        api_key(),
+        vec![response],
+        None,
+    )
+    .await;
+    assert_eq!(result["stopReason"], json!("error"));
+    assert_eq!(result["errorMessage"], json!("prefix\u{feff}body�😀�"));
+}
+
+#[tokio::test]
 async fn unparseable_sse_event_reports_decoder_context() {
     let events = vec![("message_start".to_owned(), "not json".to_owned())];
     let (_events, result, _requests) = run_stream(
