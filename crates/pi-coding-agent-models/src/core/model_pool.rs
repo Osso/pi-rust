@@ -47,7 +47,7 @@ pub(super) struct ModelPools {
 
 struct PoolOwner {
     id: u64,
-    members: Mutex<HashMap<String, Vec<Model>>>,
+    members: Mutex<HashMap<String, Arc<[Model]>>>,
     cooldowns: Mutex<HashMap<String, MemberCooldown>>,
     auth_storage: crate::core::auth_storage::AuthStorage,
     registry_state: Weak<Mutex<RegistryState>>,
@@ -122,7 +122,7 @@ impl ModelPools {
             }
             let mut pool_model = create_pool_model(name, &members);
             pool_model.properties.set_runtime_pool_owner_id(self.owner.id);
-            members_by_pool.insert(name.clone(), members);
+            members_by_pool.insert(name.clone(), Arc::from(members));
             pool_models.push(pool_model);
         }
 
@@ -131,19 +131,19 @@ impl ModelPools {
         (pool_models, errors)
     }
 
-    pub(super) fn get_members(&self, model: &Model) -> Vec<Model> {
+    pub(super) fn get_members(&self, model: &Model) -> Arc<[Model]> {
         if model.provider != "pool" {
-            return Vec::new();
+            return Arc::default();
         }
         lock(&self.owner.members).get(&model.id).cloned().unwrap_or_default()
     }
 
     pub(super) fn has_configured_auth(&self, model: &Model) -> Result<bool, pi_js_compat::node_error::NativeNodeError> {
-        for member in self.get_members(model) {
+        for member in self.get_members(model).iter() {
             let state = self.owner.registry_state.upgrade().ok_or_else(|| {
                 pi_js_compat::node_error::NativeNodeError::new("Error", "Model registry is no longer available")
             })?;
-            if ModelRegistry::has_configured_auth_from_state(&self.owner.auth_storage, &state, &member)? {
+            if ModelRegistry::has_configured_auth_from_state(&self.owner.auth_storage, &state, member)? {
                 return Ok(true);
             }
         }
@@ -215,15 +215,16 @@ impl ModelPools {
         let mut last_rate_limit_error = None;
         let mut rate_limited_now = HashSet::new();
 
-        for member in self.get_members(&request.model) {
-            let key = member_key(&member);
+        let members = self.get_members(&request.model);
+        for member in members.iter() {
+            let key = member_key(member);
             let earlier_cooldown = lock(&self.owner.cooldowns).get(&key).copied();
             if earlier_cooldown
                 .is_some_and(|cooldown| cooldown.rate_limited && is_cooling_down(cooldown, Instant::now()))
             {
                 rate_limited_now.insert(key.clone());
             }
-            let auth = self.resolve_available_member(&member).await?;
+            let auth = self.resolve_available_member(member).await?;
             if is_aborted(request.options.as_ref()) {
                 return Ok(());
             }
@@ -235,7 +236,7 @@ impl ModelPools {
                 .await
                 .map_err(|error| error.message)?;
             let Some(rotation_error) = forward_member(
-                &member,
+                member,
                 input,
                 &request.sender,
                 request
@@ -309,9 +310,9 @@ impl ModelPools {
         let now = Instant::now();
         let retry_after = self
             .get_members(model)
-            .into_iter()
+            .iter()
             .filter_map(|member| {
-                let key = member_key(&member);
+                let key = member_key(member);
                 let cooldown = lock(&self.owner.cooldowns).get(&key).copied()?;
                 if !cooldown.rate_limited {
                     return None;

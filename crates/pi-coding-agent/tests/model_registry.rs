@@ -563,6 +563,7 @@ async fn configured_pool_uses_restrictive_metadata_and_member_auth() {
 fn pool_stream_cases_run_in_isolated_processes() {
     for test_name in [
         "pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members",
+        "pool_stream_keeps_in_flight_members_across_same_name_refresh",
         "pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited",
         "pool_stream_preserves_zero_retry_after_when_a_rate_limit_expires_during_quota_fallback",
         "pool_stream_preserves_zero_retry_after_when_a_skipped_rate_limit_expires_during_quota_fallback",
@@ -657,6 +658,112 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
         ]
     );
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn pool_stream_keeps_in_flight_members_across_same_name_refresh() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    use tokio::sync::oneshot;
+    use tokio::time::timeout;
+
+    const API: &str = "pool-refresh-fixture-api";
+    const LIMIT: Duration = Duration::from_secs(10);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("models.json");
+    let mut config = json!({
+        "providers": {
+            "pool-first": {"api": API, "baseUrl": "https://first.example.test/v1", "apiKey": "first-key", "models": [{"id": "first-model"}]},
+            "pool-second": {"api": API, "baseUrl": "https://second.example.test/v1", "apiKey": "second-key", "models": [{"id": "second-model"}]},
+            "pool-new": {"api": API, "baseUrl": "https://new.example.test/v1", "apiKey": "new-key", "models": [{"id": "new-model"}]}
+        },
+        "pools": {"flash": ["pool-first/first-model", "pool-second/second-model"]}
+    });
+    fs::write(&path, config.to_string()).unwrap();
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    let (started_sender, started_receiver) = oneshot::channel();
+    let (release_sender, release_receiver) = oneshot::channel();
+    let gate = Mutex::new(Some((started_sender, release_receiver)));
+    registry
+        .register_provider(
+            "pool-refresh-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    captured.lock().unwrap().push(model.provider.clone());
+                    let mut message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    if model.provider == "pool-first" {
+                        let (started, release) = gate.lock().unwrap().take().expect("first attempt only");
+                        tokio::spawn(async move {
+                            started.send(()).unwrap();
+                            release.await.unwrap();
+                            message.stop_reason = StopReason::Error;
+                            message.error_message = Some("insufficient_quota".into());
+                            sender.push(AssistantMessageEvent::Error {
+                                reason: ErrorReason::Error,
+                                error: message,
+                            });
+                        });
+                    } else {
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let in_flight = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default());
+    timeout(LIMIT, started_receiver)
+        .await
+        .expect("first member started")
+        .unwrap();
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
+
+    config["pools"]["flash"] = json!(["pool-new/new-model"]);
+    fs::write(&path, config.to_string()).unwrap();
+    registry.refresh().unwrap();
+    assert!(registry.get_error().is_none());
+    release_sender.send(()).unwrap();
+
+    let original = timeout(LIMIT, in_flight.result())
+        .await
+        .expect("original request completed")
+        .unwrap();
+    assert_eq!(
+        (
+            original.provider.as_str(),
+            original.model.as_str(),
+            original.stop_reason
+        ),
+        ("pool-second", "second-model", StopReason::Stop)
+    );
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first", "pool-second"]);
+
+    let next = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default());
+    let refreshed = timeout(LIMIT, next.result())
+        .await
+        .expect("refreshed request completed")
+        .unwrap();
+    assert_eq!(
+        (
+            refreshed.provider.as_str(),
+            refreshed.model.as_str(),
+            refreshed.stop_reason
+        ),
+        ("pool-new", "new-model", StopReason::Stop)
+    );
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first", "pool-second", "pool-new"]);
 }
 
 /// Frozen model-pool.ts:118-124 spreads into a new object when either side supplied one, so a
