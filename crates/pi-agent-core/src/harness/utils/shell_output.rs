@@ -201,15 +201,14 @@ fn finalize_capture(
     sender: &UnboundedSender<WriteOperation>,
 ) -> (JsString, bool, Option<ExecutionError>) {
     let mut state = state.lock().expect("capture state lock");
-    let tail = state.output();
-    let truncation = truncate_tail(&tail, TruncationOptions::default());
+    let truncation = truncate_tail(state.output(), TruncationOptions::default());
     if truncation.truncated && !state.full_output_requested && state.capture_error.is_none() {
         state.full_output_requested = true;
-        send_write(&mut state, sender, Some(WriteOperation::Create(tail.clone())));
+        let full_output = state.output();
+        send_write(&mut state, sender, Some(WriteOperation::Create(full_output)));
     }
-    let output = if truncation.truncated { truncation.content } else { tail };
     (
-        output,
+        truncation.content,
         truncation.truncated || state.full_output_requested,
         state.capture_error.take(),
     )
