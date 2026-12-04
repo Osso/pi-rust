@@ -676,9 +676,14 @@ async fn attach_snapshots_only_the_in_progress_assistant_separately() {
         json!({"role":"assistant","content":"Build passed"}),
         serde_json::Value::Null,
     );
-    let last = chunk(json!({"content":" with no warnings."}), json!("stop"));
+    let last = chunk(json!({"content":" with no warnings."}), serde_json::Value::Null);
+    let end_turn = chunk(
+        json!({"tool_calls":[{"index":0,"id":"attach-end","type":"function","function":{"name":"end_turn","arguments":"{\"reason\":\"build status reported\"}"}}]}),
+        serde_json::Value::Null,
+    );
+    let finish = chunk(json!({}), json!("tool_calls"));
     let first = format!("data: {first}\n\n");
-    let tail = format!("data: {last}\n\ndata: [DONE]\n\n");
+    let tail = format!("data: {last}\n\ndata: {end_turn}\n\ndata: {finish}\n\ndata: [DONE]\n\n");
     let part = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{first}",
         first.len() + tail.len()
