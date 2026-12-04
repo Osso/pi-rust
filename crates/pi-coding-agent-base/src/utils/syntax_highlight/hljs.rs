@@ -10,7 +10,7 @@ use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_regex::JsRegex;
 
 type GrammarRegexCache = Mutex<BTreeMap<(JsString, bool), Arc<JsRegex>>>;
-type CompiledKeywords = BTreeMap<JsString, (String, i64)>;
+type CompiledKeywords = BTreeMap<JsString, (String, f64)>;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -22,10 +22,10 @@ const DEFAULT_KEYWORD_CLASS: &str = "keyword";
 const GRAMMARS: &str = include_str!("grammars.json");
 
 /// Result of highlighting one snippet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HighlightResult {
     pub value: JsString,
-    pub relevance: i64,
+    pub relevance: f64,
     pub language: String,
     pub illegal: bool,
 }
@@ -73,7 +73,7 @@ struct ModeDef {
     #[serde(default, deserialize_with = "null_as_default")]
     contains: Vec<ContainsEntry>,
     #[serde(default)]
-    relevance: Option<i64>,
+    relevance: Option<f64>,
     #[serde(default)]
     exclude_begin: bool,
     #[serde(default)]
@@ -185,7 +185,7 @@ struct CompiledMode {
     keywords: CompiledKeywords,
     keyword_pattern: Option<Arc<JsRegex>>,
     contains: Vec<usize>,
-    relevance: i64,
+    relevance: f64,
     exclude_begin: bool,
     exclude_end: bool,
     return_begin: bool,
@@ -302,7 +302,7 @@ fn highlight_auto_internal(code: &Arc<JsString>, subset: Option<&[JsString]>) ->
     let mut results = vec![(
         HighlightResult {
             value: escape_html(code),
-            relevance: 0,
+            relevance: 0.0,
             language: String::new(),
             illegal: false,
         },
@@ -316,7 +316,11 @@ fn highlight_auto_internal(code: &Arc<JsString>, subset: Option<&[JsString]>) ->
     }
     results.sort_by(|(left, _), (right, _)| {
         if left.relevance != right.relevance {
-            return right.relevance.cmp(&left.relevance);
+            // Array.sort treats a NaN comparison result as equal.
+            return right
+                .relevance
+                .partial_cmp(&left.relevance)
+                .unwrap_or(std::cmp::Ordering::Equal);
         }
         let left_superset = superset_of(&left.language);
         let right_superset = superset_of(&right.language);
@@ -432,7 +436,7 @@ fn compiled_mode_metadata(def: &ModeDef, parent: Option<usize>) -> CompiledMode 
     CompiledMode {
         class_name: def.class_name.clone(),
         first_parent: parent,
-        relevance: def.relevance.unwrap_or(1),
+        relevance: def.relevance.unwrap_or(1.0),
         exclude_begin: def.exclude_begin,
         exclude_end: def.exclude_end,
         return_begin: def.return_begin,
@@ -464,7 +468,7 @@ fn resolve_mode_begin(
         mode.on_begin = Some("skip_if_preceding_dot".to_owned());
         keywords = keywords.or_else(|| Some(Value::String(begin_keywords.clone())));
         if def.relevance.is_none() {
-            mode.relevance = 0;
+            mode.relevance = 0.0;
         }
     }
     (begin, keywords)
@@ -740,9 +744,9 @@ fn compile_keyword_list(words: &[&str], case_insensitive: bool, class_name: &str
         };
         let mut parts = word.split('|');
         let keyword = parts.next().unwrap_or_default();
-        let score = match parts.next() {
-            Some(provided) => provided.parse::<i64>().unwrap_or(0),
-            None => i64::from(!COMMON_KEYWORDS.contains(&keyword.to_lowercase().as_str())),
+        let score = match parts.next().filter(|score| !score.is_empty()) {
+            Some(provided) => pi_js_compat::number::parse_number(provided),
+            None => f64::from(!COMMON_KEYWORDS.contains(&keyword.to_lowercase().as_str())),
         };
         compiled.insert(keyword.into(), (class_name.to_owned(), score));
     }
@@ -1001,7 +1005,7 @@ fn append_escaped_html(output: &mut Vec<u16>, text: &JsString) {
 
 struct Highlighted {
     value: JsString,
-    relevance: i64,
+    relevance: f64,
     illegal: bool,
     language: String,
     top: usize,
@@ -1028,7 +1032,7 @@ struct Highlighter<'a> {
     emitter: Emitter,
     entries: Vec<Entry>,
     mode_buffer: JsString,
-    relevance: i64,
+    relevance: f64,
     index: usize,
     iterations: u64,
     resume_scan: bool,
@@ -1054,7 +1058,7 @@ fn highlight_compiled(
         emitter: Emitter::new(),
         entries: vec![Entry { mode: top, parent: top }],
         mode_buffer: JsString::default(),
-        relevance: 0,
+        relevance: 0.0,
         index: 0,
         iterations: 0,
         resume_scan: false,
@@ -1090,7 +1094,7 @@ impl Highlighter<'_> {
         self.process_buffer();
         Highlighted {
             value: self.emitter.to_html(),
-            relevance: self.relevance,
+            relevance: self.relevance.floor(),
             illegal: false,
             language: String::new(),
             top: self.top_mode(),
@@ -1101,7 +1105,7 @@ impl Highlighter<'_> {
     fn illegal_result(&mut self) -> Highlighted {
         Highlighted {
             value: escape_html(self.code),
-            relevance: 0,
+            relevance: 0.0,
             illegal: true,
             language: String::new(),
             top: self.top_mode(),
@@ -1112,7 +1116,7 @@ impl Highlighter<'_> {
     fn safe_mode_result(&mut self) -> Highlighted {
         Highlighted {
             value: escape_html(self.code),
-            relevance: 0,
+            relevance: 0.0,
             illegal: false,
             language: String::new(),
             top: self.top_mode(),
@@ -1437,7 +1441,7 @@ impl Highlighter<'_> {
             }
             None => return,
         };
-        if self.language.modes[self.top_mode()].relevance > 0 {
+        if self.language.modes[self.top_mode()].relevance > 0.0 {
             self.relevance += result.relevance;
         }
         self.emitter.add_sublanguage(result.emitter, &result.language);

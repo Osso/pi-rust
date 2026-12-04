@@ -303,6 +303,19 @@ fn cases() -> Vec<Case> {
         ignore_illegals: false,
         subset: Some(vec!["json".to_owned(), "rust".to_owned()]),
     });
+    // Erlang directives score 1.5. Add fractions across tokens, but rank only the final floored score.
+    for (name, other, code) in [
+        ("accumulate", "haml", "-module(example).\n-include(\"foo.hrl\")."),
+        ("floor-before-ranking", "haskell", "-module(example)."),
+    ] {
+        cases.push(Case::Highlight {
+            name: format!("auto-fractional-keywords-{name}"),
+            code: code.to_owned(),
+            language: None,
+            ignore_illegals: false,
+            subset: Some(vec![other.to_owned(), "erlang".to_owned()]),
+        });
+    }
     // The earlier c-like registration disables autodetection; the later cpp alias does not.
     for (name, subset) in [
         ("auto-later-alias-with-unknown", vec!["not-a-language", "CC"]),

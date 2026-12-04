@@ -80,6 +80,19 @@ Verified against the common pin's `node_modules/highlight.js` version 10.7.3 (`p
 - `lib/core.js:1690–1710`, `processSubLanguage`: an empty mode buffer returns immediately. A named embedded language uses `_highlight` with `ignoreIllegals=true` and its continuation; a list uses `highlightAuto(modeBuffer, top.subLanguage.length ? top.subLanguage : null)`. Thus an empty embedded list requests default auto-detection, not plaintext-only. Auto candidates use `ignoreIllegals=false` independently of the outer highlight call. Native `process_sub_language` implements this distinction at the embedded call site.
 - `lib/languages/http.js` sets `starts: { subLanguage: [], endsWithParent: true }` after the blank line separating headers from the body. The HTTP response fixture in `crates/pi-coding-agent/tests/differential_syntax_highlight.rs` uses `Content-Type: application/json` and body `{"answer": 42, "ready": true}` with outer `ignoreIllegals=true` and `false`. Both exercise default embedded auto-detection rather than an empty candidate set; the header does not select JSON explicitly. Before `7aea829db`, both comparisons failed because the body had only default styling. Both now match the pin for attribute names, the number and the literal; the `auto-empty-subset` case separately matches top-level plaintext.
 
+## Fractional keyword relevance
+
+Bug record: highlight.js 10.7.3 `lib/core.js:799–806,1675,2020,2099–2117` parses explicit keyword scores with `Number(providedScore)`, adds their fractional values to relevance, then floors the total before auto-detection ranking and tie-breaking. The loaded `grammars.json` Erlang mode 23 contains `-module|1.5` and `-include|1.5`. Integer-only keyword scoring lost these fractions.
+
+Verified with the frozen engine and the explicit subsets used in `differential_syntax_highlight.rs`:
+
+| Input (escaped newline) | Subset order | Frozen result |
+| --- | --- | --- |
+| `-module(example).\n-include("foo.hrl").` | Haml, Erlang | Erlang (6), Haml (5) |
+| `-module(example).` | Haskell, Erlang | Haskell (2), Erlang (2); subset order breaks the tie |
+
+`target/fractional-highlight-red.log` records the first case selecting Haml-style output instead of Erlang directive highlighting. The second case guards against ranking unrounded totals.
+
 ## Raw HTML emission
 
 `render_node` writes span tags and escaped text into one UTF-16 buffer. Keyword and mode-buffer flushes move their owned strings into text nodes. Plaintext auto-detection, illegal results and safe-mode results use the same escaping routine to produce standalone HTML. `raw_html_preserves_utf16_around_adjacent_escaped_characters` checks all five escapes and unpaired surrogates through both explicit plaintext and auto-detection.
