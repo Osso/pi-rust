@@ -420,6 +420,7 @@ fn api_error_detail(error: &JsValue) -> JsString {
 pub struct SseJsonStream {
     body: Option<Box<dyn HttpBody>>,
     buffer: Vec<u8>,
+    frame_start: usize,
     eof: bool,
     saw_done_marker: bool,
     signal: Option<AbortSignal>,
@@ -433,6 +434,7 @@ impl SseJsonStream {
         Self {
             body,
             buffer: Vec::new(),
+            frame_start: 0,
             eof: false,
             saw_done_marker: false,
             signal,
@@ -492,19 +494,22 @@ impl SseJsonStream {
                 "Attempted to iterate over a response with no body".into(),
             ));
         };
-        let mut search_from = 0;
+        let mut search_from = self.frame_start;
         loop {
             if let Some(separator) = find_sse_separator(&self.buffer[search_from..]) {
                 let end = search_from + separator.end;
                 self.decoder
-                    .decode_segment(&self.buffer[..end], false, &mut self.pending);
-                self.buffer.drain(..end);
-                search_from = 0;
+                    .decode_segment(&self.buffer[self.frame_start..end], false, &mut self.pending);
+                self.frame_start = end;
+                search_from = end;
                 if !self.pending.is_empty() {
                     return Ok(());
                 }
                 continue;
             }
+            // Only move the partial frame once all complete segments in this read are consumed.
+            self.buffer.drain(..self.frame_start);
+            self.frame_start = 0;
             if self.eof {
                 self.decoder.decode_segment(&self.buffer, true, &mut self.pending);
                 self.buffer.clear();
@@ -801,6 +806,31 @@ mod tests {
             assert_eq!(stream.next_event().await.unwrap().as_ref(), Some(&completed), "{case}");
             assert_eq!(stream.next_event().await.unwrap(), None, "{case}");
         }
+    }
+
+    #[tokio::test]
+    async fn sse_yields_coalesced_and_split_frames_before_body_rejection() {
+        let first_chunk = b"data: {\"id\":\"one\"}\n\n\
+                            : ping\n\n\
+                            data: {\"id\":\"two\"}\n\n\
+                            data: {\"id\":\"three\"}\r\n\r";
+        let read_failure = "body read failed after three frames";
+        let body = ScriptedBody(VecDeque::from([
+            Ok(first_chunk.to_vec()),
+            Ok(b"\n".to_vec()),
+            Err(CallbackError::new(read_failure)),
+        ]));
+        let mut stream = SseJsonStream::new(Some(Box::new(body)), None, vec![]);
+
+        for id in ["one", "two", "three"] {
+            assert_eq!(
+                stream.next_event().await.unwrap(),
+                Some(pi_js_compat::js_json!({"id":id}))
+            );
+        }
+        let error = stream.next_event().await.expect_err("expected the late body rejection");
+        assert_eq!(format_sdk_error(&error, None), read_failure);
+        assert_eq!(stream.next_event().await.unwrap(), None);
     }
 
     #[tokio::test]
