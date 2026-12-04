@@ -8,6 +8,8 @@ Eight writes in `agents.rs`, `mailbox.rs`, `mod.rs`, and `requests.rs` pass an e
 
 Mailbox and agent payload validation borrow the parsed records and preserve the order of the applicable checks: non-object, empty object, legacy fields, then typed validation. `readMultiAgentState` (`read_multi_agent_state` in Rust) returns the original parsed rows without re-parsing them.
 
+Mailbox and agent result validation checks `fileRefs` without building an owned list. `second_file_ref_validates_path_before_label_without_creating_db` checks the index, error precedence, and absence of a database after rejection against the pin. Reading references still distinguishes a missing field from an empty array.
+
 ## Re-pin bf0730a4e exact session queries
 
 | Source module / operation | Rust mapping | Proof |

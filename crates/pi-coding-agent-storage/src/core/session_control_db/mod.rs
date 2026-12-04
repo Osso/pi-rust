@@ -627,7 +627,7 @@ fn validate_mailbox_object(payload: &JsObject, context: &JsString) -> Result<(),
     if payload.get("body").is_some() {
         require_native_string_field(payload, "body", context)?;
     }
-    parse_file_refs(payload.get("fileRefs"), context)?;
+    validate_file_refs(payload.get("fileRefs"), context)?;
     parse_steering_checkpoint(payload.get("targetCheckpoint"), context)?;
     if payload
         .get("fromUser")
@@ -690,7 +690,7 @@ pub(crate) fn validate_persisted_agent_payload(data: &JsObject, context: &JsStri
                 context
             )));
         };
-        parse_file_refs(result.get("fileRefs"), &js_format!("{}.result", context))?;
+        validate_file_refs(result.get("fileRefs"), &js_format!("{}.result", context))?;
     }
     Ok(())
 }
@@ -722,10 +722,7 @@ fn reject_legacy_artifact_keys(object: &JsObject, context: &JsString) -> Result<
     Ok(())
 }
 
-pub(crate) fn parse_file_refs(
-    value: Option<&JsValue>,
-    context: &JsString,
-) -> Result<Option<Vec<AgentFileReference>>, ControlDbError> {
+fn file_ref_items<'a>(value: Option<&'a JsValue>, context: &JsString) -> Result<Option<&'a [JsValue]>, ControlDbError> {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -735,43 +732,56 @@ pub(crate) fn parse_file_refs(
             context
         )));
     };
+    Ok(Some(items))
+}
+
+fn file_ref_fields<'a>(
+    item: &'a JsValue,
+    index: usize,
+    context: &JsString,
+) -> Result<(&'a JsString, Option<&'a JsString>), ControlDbError> {
+    let invalid = |reason: &str| {
+        ControlDbError::new(js_format!(
+            "Invalid file reference at {}[{}]{}",
+            context,
+            index.to_string(),
+            reason
+        ))
+    };
+    let reference = item.as_object().ok_or_else(|| invalid(""))?;
+    let path = reference
+        .get("path")
+        .and_then(JsValue::as_string)
+        .filter(|path| path.starts_with("/"))
+        .ok_or_else(|| invalid(": path must be absolute"))?;
+    let label = match reference.get("label") {
+        None => None,
+        Some(JsValue::String(label)) => Some(label),
+        Some(_) => return Err(invalid(": label must be a string")),
+    };
+    Ok((path, label))
+}
+
+fn validate_file_refs(value: Option<&JsValue>, context: &JsString) -> Result<(), ControlDbError> {
+    for (index, item) in file_ref_items(value, context)?.unwrap_or_default().iter().enumerate() {
+        file_ref_fields(item, index, context)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_file_refs(
+    value: Option<&JsValue>,
+    context: &JsString,
+) -> Result<Option<Vec<AgentFileReference>>, ControlDbError> {
+    let Some(items) = file_ref_items(value, context)? else {
+        return Ok(None);
+    };
     let mut refs = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
-        let JsValue::Object(reference) = item else {
-            return Err(ControlDbError::new(js_format!(
-                "Invalid file reference at {}[{}]",
-                context,
-                index.to_string()
-            )));
-        };
-        let Some(JsValue::String(path)) = reference.get("path") else {
-            return Err(ControlDbError::new(js_format!(
-                "Invalid file reference at {}[{}]: path must be absolute",
-                context,
-                index.to_string()
-            )));
-        };
-        if !path.starts_with("/") {
-            return Err(ControlDbError::new(js_format!(
-                "Invalid file reference at {}[{}]: path must be absolute",
-                context,
-                index.to_string()
-            )));
-        }
-        let label = match reference.get("label") {
-            None => None,
-            Some(JsValue::String(label)) => Some(label.clone()),
-            Some(_) => {
-                return Err(ControlDbError::new(js_format!(
-                    "Invalid file reference at {}[{}]: label must be a string",
-                    context,
-                    index.to_string()
-                )));
-            }
-        };
+        let (path, label) = file_ref_fields(item, index, context)?;
         refs.push(AgentFileReference {
             path: path.clone(),
-            label,
+            label: label.cloned(),
         });
     }
     Ok(Some(refs))
