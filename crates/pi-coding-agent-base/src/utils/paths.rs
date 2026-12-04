@@ -1,5 +1,6 @@
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
+use pi_js_compat::string::trim_js_units;
 
 /// Options for the source `utils/paths.ts` input normalization.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -137,46 +138,59 @@ fn is_pipe_or_socket(metadata: &std::fs::Metadata) -> bool {
 }
 
 pub fn is_local_path(value: impl Into<JsString>) -> bool {
-    let trimmed = value.into().trim();
+    let value = value.into();
+    let trimmed = trim_js_units(value.units());
     !["npm:", "git:", "github:", "http:", "https:", "ssh:"]
         .iter()
-        .any(|prefix| starts_with_ascii_case_insensitive(&trimmed, prefix))
+        .any(|prefix| starts_with_ascii_case_insensitive(trimmed, prefix))
 }
 
-fn starts_with_ascii_case_insensitive(value: &JsString, prefix: &str) -> bool {
-    let units = value.units();
+fn starts_with_ascii_case_insensitive(units: &[u16], prefix: &str) -> bool {
     units.len() >= prefix.len()
-        && units.iter().zip(prefix.bytes()).all(|(unit, byte)| {
-            let lowered_unit = if (u16::from(b'A')..=u16::from(b'Z')).contains(unit) {
-                unit + 0x20
-            } else {
-                *unit
-            };
-            lowered_unit == u16::from(byte.to_ascii_lowercase())
+        && units.iter().zip(prefix.bytes()).all(|(&unit, byte)| {
+            unit == u16::from(byte.to_ascii_lowercase()) || unit == u16::from(byte.to_ascii_uppercase())
         })
 }
 
-pub fn normalize_path(input: impl Into<JsString>, options: &PathInputOptions) -> Result<JsString, PathError> {
-    let input = input.into();
-    let mut normalized = if options.trim { input.trim() } else { input };
-    if options.normalize_unicode_spaces {
-        normalized = JsString::from_utf16(
-            normalized
-                .units()
+fn is_unicode_path_space(unit: u16) -> bool {
+    matches!(unit, 0x00a0 | 0x2000..=0x200a | 0x202f | 0x205f | 0x3000)
+}
+
+fn normalize_path_options(input: JsString, options: &PathInputOptions) -> JsString {
+    let units = if options.trim {
+        trim_js_units(input.units())
+    } else {
+        input.units()
+    };
+    // Space replacement cannot introduce or remove '@', so skip it in the borrowed slice.
+    let units = if options.strip_at_prefix {
+        units.strip_prefix(&[u16::from(b'@')]).unwrap_or(units)
+    } else {
+        units
+    };
+    if options.normalize_unicode_spaces && units.iter().copied().any(is_unicode_path_space) {
+        JsString::from_utf16(
+            units
                 .iter()
+                .copied()
                 .map(|unit| {
-                    if matches!(unit, 0x00a0 | 0x2000..=0x200a | 0x202f | 0x205f | 0x3000) {
-                        0x20
+                    if is_unicode_path_space(unit) {
+                        u16::from(b' ')
                     } else {
-                        *unit
+                        unit
                     }
                 })
                 .collect(),
-        );
+        )
+    } else if units.len() != input.len() {
+        JsString::from_utf16(units.to_vec())
+    } else {
+        input
     }
-    if options.strip_at_prefix && normalized.starts_with('@') {
-        normalized = normalized.slice(1, normalized.len());
-    }
+}
+
+pub fn normalize_path(input: impl Into<JsString>, options: &PathInputOptions) -> Result<JsString, PathError> {
+    let normalized = normalize_path_options(input.into(), options);
     if options.expand_tilde.unwrap_or(true) {
         let home = options.home_dir.clone().map(Ok).unwrap_or_else(home_directory)?;
         if normalized == "~" {
