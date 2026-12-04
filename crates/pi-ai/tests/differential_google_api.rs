@@ -2165,6 +2165,40 @@ async fn google_buffer_drain_matches_frozen() {
 }
 
 #[tokio::test]
+async fn google_sse_delimiter_splits_match_frozen() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let buffered = json!({"candidates": [{"content": {"parts": [{"text": "buffered "}]}}]});
+    let final_text = "final é😀 marker";
+    let final_frame = format!("data: {}", text_events(final_text)[0]);
+    // End a partial frame immediately after the four-byte emoji so a byte-based
+    // delimiter search resuming near the previous buffer end can start inside it.
+    let emoji_end = final_frame.find('😀').expect("emoji in frame") + '😀'.len_utf8();
+    let (partial_frame, remaining_frame) = final_frame.split_at(emoji_end);
+    let mut id = 470;
+    for delimiter in ["\n\n", "\r\r", "\r\n\r\n"] {
+        for split in 1..delimiter.len() {
+            let (prefix, suffix) = delimiter.split_at(split);
+            let chunks = vec![
+                format!("event: ping{prefix}").into_bytes(),
+                format!("{suffix}data: {buffered}{delimiter}{partial_frame}").into_bytes(),
+                format!("{remaining_frame}{prefix}").into_bytes(),
+                suffix.as_bytes().to_vec(),
+            ];
+            let scenario = Scenario::new(id, "google-generative-ai", gemini_model("gemini-2.5-flash"))
+                .responses(vec![sse_response(chunks)]);
+            let capture = run_scenario(&mut oracle, scenario).await;
+            assert_eq!(capture["result"]["stopReason"], "stop", "{delimiter:?} split {split}");
+            assert_eq!(
+                capture["result"]["content"],
+                json!([{"type": "text", "text": format!("buffered {final_text}")}]),
+                "{delimiter:?} split {split}"
+            );
+            id += 1;
+        }
+    }
+}
+
+#[tokio::test]
 async fn google_utf8_chunk_boundaries_match_frozen() {
     let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
     let split_bom = vec![

@@ -533,11 +533,10 @@ fn google_request_signal(caller: Option<&AbortSignal>) -> Option<AbortSignal> {
 impl GoogleStream {
     /// Next parsed stream chunk; `None` at end of stream.
     pub async fn next_chunk(&mut self) -> Option<Result<GoogleChunk, GoogleRequestError>> {
+        let mut search_from = 0;
         loop {
-            while let Some(event) = take_sse_event(&mut self.buffer) {
-                if let Some(chunk) = parse_sse_event(&event) {
-                    return Some(chunk);
-                }
+            if let Some(chunk) = next_buffered_chunk(&mut self.buffer, search_from) {
+                return Some(chunk);
             }
             if self.done {
                 if !js_trim(&self.buffer).is_empty() {
@@ -545,6 +544,8 @@ impl GoogleStream {
                 }
                 return None;
             }
+            // Only a prefix of the longest delimiter (CRLF CRLF) can span reads.
+            search_from = self.buffer.len().saturating_sub(3);
             match self.body.next_chunk().await {
                 None => self.done = true,
                 Some(Err(error)) => return Some(Err(GoogleRequestError::new(error.error_or_json_message(), None))),
@@ -560,11 +561,16 @@ impl GoogleStream {
     }
 }
 
-fn take_sse_event(buffer: &mut String) -> Option<String> {
-    let separator = super::find_sse_separator(buffer.as_bytes())?;
-    let event = buffer[..separator.start].to_owned();
-    buffer.drain(..separator.end);
-    Some(event)
+fn next_buffered_chunk(buffer: &mut String, mut search_from: usize) -> Option<Result<GoogleChunk, GoogleRequestError>> {
+    while let Some(separator) = super::find_sse_separator(&buffer.as_bytes()[search_from..]) {
+        let chunk = parse_sse_event(&buffer[..search_from + separator.start]);
+        buffer.drain(..search_from + separator.end);
+        if chunk.is_some() {
+            return chunk;
+        }
+        search_from = 0;
+    }
+    None
 }
 
 fn parse_sse_event(event: &str) -> Option<Result<GoogleChunk, GoogleRequestError>> {

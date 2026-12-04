@@ -24,6 +24,8 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 
 Pinned `@google/genai/dist/node/index.mjs:13217–13298` drains complete frames before the next body read. `google_buffer_drain_matches_frozen` checks both Studio and Vertex: a ping and a comment before final data must not turn a valid response into an incomplete one; buffered text must also be delivered before a later error chunk. An unterminated nonblank tail still raises `Incomplete JSON segment at the end`.
 
+`google_sse_delimiter_splits_match_frozen` splits `\n\n`, `\r\r`, and `\r\n\r\n` at each interior byte boundary. After an incomplete frame, the next scan includes at most the last three bytes of the previous buffer to catch a split delimiter.
+
 `google_sse_whitespace_matches_frozen` covers JavaScript `trim()` before the `data:` prefix, around the JSON payload, and on the EOF tail. U+FEFF is whitespace; U+0085 is not. These checks run after UTF-8 decoding; they do not depend on a leading byte order mark.
 
 ## Behavior → proof
@@ -35,7 +37,7 @@ Pinned `@google/genai/dist/node/index.mjs:13217–13298` drains complete frames 
 | `generateContentParametersTo{Mldev,Vertex}` + config/part/tool transformers | `request_body`, `transform_*` | differential request bodies |
 | `getDefaultHeaders` + `patchHttpOptions` + `Headers.append` semantics | `HeaderList`, `GoogleClient::request_headers` | differential request headers |
 | `NodeAuth.addKeyHeader` / `addGoogleAuthHeaders` | `request_headers` auth branch | differential headers |
-| `processStreamResponse` SSE split (`\n\n`, `\r\r`, `\r\n\r\n`), `data:` prefix, incomplete tail | `GoogleStream::next_chunk`, `take_sse_event` | differential ids 39-43 |
+| `processStreamResponse` SSE split (`\n\n`, `\r\r`, `\r\n\r\n`), `data:` prefix, incomplete tail | `GoogleStream::next_chunk`, `next_buffered_chunk` | differential ids 39-43 |
 | Bare JSON error in a decoded body chunk of an HTTP 200 stream (not an SSE `data:` frame) | `check_chunk_error` | SDK source `dist/node/index.mjs:13238–13251`: for error codes 400–599, the diagnostic is `got status: ${status}. ${JSON.stringify(chunkJson)}`. It serializes the entire parsed chunk in JavaScript property enumeration order and escapes unmatched UTF-16 surrogate units. `google_stream_error_json_matches_frozen` checks the full diagnostic on both adapters for integer-index detail keys and a message containing `\ud800`. |
 | Studio/Vertex part boundaries, signature-only parts, finishReason tracking, prompt-block errors and EOF failure | `GoogleChunk`, `pump_stream`, `apply_chunk`, `apply_part`, `apply_finish_reason` | 24 actual-source cases in `differential_google_api.rs`; all pass |
 | Streamed text/thinking signatures | `append_text`, `open_block` | `google_stream_signatures_update_and_stay_within_their_blocks` compares seven chunks on Studio and Vertex: a nonempty signature replaces the previous one, empty and missing signatures retain it, and a new text block does not inherit the thinking signature. |
