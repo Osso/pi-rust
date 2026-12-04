@@ -115,6 +115,10 @@ fn native_cwd_formatting_matches_frozen_node_paths() {
             ),
             (JsString::from("/else/") + &raw, JsString::from("/home/user")),
             (JsString::from("~/") + &raw, JsString::from("/")),
+            (JsString::from("work/./") + &raw, JsString::from("work")),
+            (JsString::from("work/../sibling/") + &raw, JsString::from("work")),
+            (JsString::from("/work/..draft/") + &raw, JsString::from("/work")),
+            (JsString::from("/work/") + &raw + "/..", JsString::from("/work")),
             (JsString::from("\u{85}") + &raw, JsString::from("/")),
         ] {
             let expected = oracle.request(&json!({"operation":"cwd","cwdUnits":cwd.units(),"homeUnits":home.units()}));

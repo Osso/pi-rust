@@ -1,6 +1,5 @@
-use crate::utils::paths::{node_is_absolute, node_resolve, relative_path};
+use crate::utils::paths::{abbreviate_resolved_home, node_resolve};
 use pi_js_compat::{
-    js_format,
     js_json::JsString,
     number::{js_number_to_string, to_fixed},
 };
@@ -31,16 +30,5 @@ pub fn format_cwd_for_footer(cwd: &JsString, home: Option<&JsString>) -> JsStrin
         .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message()));
     let resolved_home = node_resolve("", home)
         .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message()));
-    let relative = relative_path(&resolved_home, &resolved_cwd)
-        .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message()));
-    let is_inside =
-        relative.is_empty() || (relative != ".." && !relative.starts_with("../") && !node_is_absolute(&relative));
-    if !is_inside {
-        return cwd.clone();
-    }
-    if relative.is_empty() {
-        "~".into()
-    } else {
-        js_format!("~/{}", relative)
-    }
+    abbreviate_resolved_home(cwd, &resolved_cwd, &resolved_home)
 }

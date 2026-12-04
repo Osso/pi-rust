@@ -385,11 +385,17 @@ pub fn shorten_home_path(path: &JsString, home_dir: &JsString) -> Result<JsStrin
     }
     let home = resolve_posix(&JsString::default(), home_dir)?;
     let target = resolve_posix(&JsString::default(), path)?;
-    Ok(match relative_within_directory(&home, &target) {
+    Ok(abbreviate_resolved_home(path, &target, &home))
+}
+
+/// Display the resolved path relative to home, keeping the original spelling outside home.
+/// `path` and `home` must be absolute and normalized by POSIX `resolve`.
+pub fn abbreviate_resolved_home(original: &JsString, path: &JsString, home: &JsString) -> JsString {
+    match relative_within_directory(home, path) {
         Some([]) => "~".into(),
-        Some(suffix) => JsString::from("~/") + JsString::from_utf16(suffix.to_vec()),
-        None => path.clone(),
-    })
+        Some(suffix) => JsString::from_utf16([&[b'~' as u16, SLASH_UNIT], suffix].concat()),
+        None => original.clone(),
+    }
 }
 
 /// Both paths must be resolved POSIX paths: absolute, with no trailing slash except root.
