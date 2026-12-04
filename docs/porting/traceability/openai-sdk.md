@@ -23,6 +23,7 @@ Tests: covered indirectly by `crates/pi-ai/tests/differential_openai_responses.r
 ## Representation
 - `SdkClient` builds `HttpRequest` values and sends them through `Fetch` (`options.request.fetch` or `http::default_fetch()`).
 - `SseJsonStream` decodes `\n\n` / `\r\r` / `\r\n\r\n`-delimited SSE chunks, joins multi-line `data:` fields, stops at `[DONE]`, and maps `data.error` to `ProviderError` exactly like `new APIError(undefined, data.error, ...)`.
+- Frozen SDK `internal/decoders/line.ts` buffers bytes and calls `decodeUTF8` separately for each line. `internal/utils/bytes.ts` uses a cached default `TextDecoder.decode` without streaming options, so each line is an independent decode: one leading UTF-8 BOM is ignored per line, while interior BOMs are preserved.
 - HTTP failures reproduce `APIError.generate` message construction and `normalizeProviderError` field probing. `ProviderError` was extended with `body` (parsed SDK inner error text) and `inner_error` so `formatProviderError` produces the same status/body output as TypeScript.
 - `X-Stainless-Runtime-Version` is emitted as `unknown`; Rust has no Node `process.version`. Differential tests scope normalization to environment-derived `x-stainless-os/arch/runtime/runtime-version` headers; deterministic SDK user-agent strings compare exactly. [Normalizer audit](../ai-scripted-provider-oracles.md#provider-oracle-normalizer-audit-2026-10-22).
 

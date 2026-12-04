@@ -924,6 +924,9 @@ async fn sdk_sse_line_framing_comments_thread_events_and_eof_match_frozen() {
         format!(
             "event: thread.ignore\ndata: {{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{{\"type\":\"message\",\"id\":\"ignored\"}}}}\n\n{complete}"
         ),
+        "\u{feff}data: {\"error\":{\"message\":\"A\u{feff}B\"}}\n\n".into(),
+        ": heartbeat\n\u{feff}data: {\"error\":{\"message\":\"second line error\"}}\n\n".into(),
+        format!(": heartbeat\n\u{feff}\u{feff}data: {{\"error\":{{\"message\":\"ignored error\"}}}}\n\n{complete}"),
     ];
     for (id, body) in cases.into_iter().enumerate() {
         run_scenario(

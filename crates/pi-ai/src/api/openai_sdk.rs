@@ -563,6 +563,8 @@ impl SseDecoder {
     }
 
     fn decode_line(&mut self, line: &str) -> Option<SseEvent> {
+        // The pinned SDK calls TextDecoder.decode separately for each line.
+        let line = line.strip_prefix('\u{feff}').unwrap_or(line);
         if line.is_empty() {
             if self.event.as_ref().is_none_or(String::is_empty) && self.data.is_empty() {
                 return None;
