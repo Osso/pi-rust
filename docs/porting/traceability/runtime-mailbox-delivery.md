@@ -36,6 +36,8 @@ VERIFIED (static Rust audit): `AgentSession::complete_runtime_mailbox_steering_t
 
 The lifecycle mapping remains `aborted` → Aborted, `error` → Failed, and all other stop reasons or no assistant → Completed. Aborted turns carry no detail; failure detail uses the trimmed provider error and retains the existing default error when absent or empty. Completion detail uses trimmed assistant text when present. Terminal finalization still defers the lifecycle and detail when finalization cannot proceed with active descendants; the store update subscriber retains the existing deferred retry path.
 
+VERIFIED at `cc9373211`: all 42 focused tests passed (36 mailbox, 2 continuation/recovery, 4 interactive changelog). Strict all-features library Clippy passed for both changed crates. See `target/verify-session-transcript-reads.log`.
+
 ## Approved automatic idle wake cooldown requirement (2026-12-03)
 
 [Spec](../../specs/lossless-runtime-mailbox.md#automatic-idle-wake-during-anthropic-proxy-cooldown). The prior Anthropic proxy aggregate credential-cooldown fix covers retries within one request only, not subsequent automatically started turns. The session reads the last reply from its selected provider, API and model and uses the persisted absolute reset time. It does not restart the relative countdown on a signal, poll or worker restart.
