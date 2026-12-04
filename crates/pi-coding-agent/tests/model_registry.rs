@@ -674,6 +674,8 @@ async fn pool_stream_keeps_in_flight_members_across_same_name_refresh() {
 
     const API: &str = "pool-refresh-fixture-api";
     const LIMIT: Duration = Duration::from_secs(10);
+    const SECOND_ERROR: &str = "original second member rate limit exceeded";
+    const SECOND_RETRY_AFTER_MS: f64 = 37_123.0;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("models.json");
     let mut config = json!({
@@ -713,6 +715,14 @@ async fn pool_stream_keeps_in_flight_members_across_same_name_refresh() {
                                 error: message,
                             });
                         });
+                    } else if model.provider == "pool-second" {
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some(SECOND_ERROR.into());
+                        message.retry_after_ms = Some(SECOND_RETRY_AFTER_MS);
+                        sender.push(AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        });
                     } else {
                         sender.push(AssistantMessageEvent::Done {
                             reason: DoneReason::Stop,
@@ -743,14 +753,13 @@ async fn pool_stream_keeps_in_flight_members_across_same_name_refresh() {
         .await
         .expect("original request completed")
         .unwrap();
-    assert_eq!(
-        (
-            original.provider.as_str(),
-            original.model.as_str(),
-            original.stop_reason
-        ),
-        ("pool-second", "second-model", StopReason::Stop)
-    );
+    // The original members are cooling down, but the refreshed pool has no cooldown.
+    // Its final retry summary must not replace the second member's error.
+    let mut expected = AssistantMessage::empty(API, "pool-second", "second-model", 1.0);
+    expected.stop_reason = StopReason::Error;
+    expected.error_message = Some(SECOND_ERROR.into());
+    expected.retry_after_ms = Some(SECOND_RETRY_AFTER_MS);
+    assert_eq!(original, expected);
     assert_eq!(*calls.lock().unwrap(), vec!["pool-first", "pool-second"]);
 
     let next = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default());

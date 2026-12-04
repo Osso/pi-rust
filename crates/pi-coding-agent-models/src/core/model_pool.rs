@@ -301,25 +301,30 @@ impl ModelPools {
         Ok(auth.ok().filter(|auth| matches!(auth, ResolvedRequestAuth::Ok { .. })))
     }
 
+    fn earliest_retry_delay(&self, model: &Model, rate_limited_now: &HashSet<String>) -> Option<Duration> {
+        let now = Instant::now();
+        let members = self.get_members(model);
+        let cooldowns = lock(&self.owner.cooldowns);
+        members
+            .iter()
+            .filter_map(|member| {
+                let key = member_key(member);
+                let cooldown = cooldowns.get(&key).copied()?;
+                if !cooldown.rate_limited {
+                    return None;
+                }
+                remaining_cooldown(cooldown, now).or_else(|| rate_limited_now.contains(&key).then_some(Duration::ZERO))
+            })
+            .min()
+    }
+
     fn rate_limited_pool_error(
         &self,
         model: &Model,
         last_rate_limit_message: Option<&JsString>,
         rate_limited_now: &HashSet<String>,
     ) -> Option<AssistantMessageEvent> {
-        let now = Instant::now();
-        let retry_after = self
-            .get_members(model)
-            .iter()
-            .filter_map(|member| {
-                let key = member_key(member);
-                let cooldown = lock(&self.owner.cooldowns).get(&key).copied()?;
-                if !cooldown.rate_limited {
-                    return None;
-                }
-                remaining_cooldown(cooldown, now).or_else(|| rate_limited_now.contains(&key).then_some(Duration::ZERO))
-            })
-            .min()?;
+        let retry_after = self.earliest_retry_delay(model, rate_limited_now)?;
         // Frozen subtracts integer `Date.now()` values; the ceiling is one of its possible results.
         let retry_after_ms = (retry_after.as_secs_f64() * 1000.0).ceil();
         let suffix = last_rate_limit_message
