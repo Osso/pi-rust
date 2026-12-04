@@ -24,6 +24,8 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 
 Pinned `@google/genai/dist/node/index.mjs:13217–13298` drains complete frames before the next body read. `google_buffer_drain_matches_frozen` checks both Studio and Vertex: a ping and a comment before final data must not turn a valid response into an incomplete one; buffered text must also be delivered before a later error chunk. An unterminated nonblank tail still raises `Incomplete JSON segment at the end`.
 
+`google_sse_whitespace_matches_frozen` covers JavaScript `trim()` before the `data:` prefix, around the JSON payload, and on the EOF tail. U+FEFF is whitespace; U+0085 is not. These checks run after UTF-8 decoding; they do not depend on a leading byte order mark.
+
 ## Behavior → proof
 | SDK behavior | Rust | Test |
 |---|---|---|

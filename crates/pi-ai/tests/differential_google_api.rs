@@ -2151,6 +2151,56 @@ async fn google_utf8_chunk_boundaries_match_frozen() {
 }
 
 #[tokio::test]
+async fn google_sse_whitespace_matches_frozen() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let event = json!({"candidates": [{"content": {"parts": [{"text": "trimmed"}]}, "finishReason": "STOP"}]});
+    let frame = format!("data: {event}\n\n");
+    let cases = [
+        ("after ping", vec![format!("event: ping\n\n\u{feff}{frame}")], None),
+        (
+            "after data prefix",
+            vec![format!("data:\u{feff}\u{feff}{event}\n\n")],
+            None,
+        ),
+        ("BOM at EOF", vec![frame.clone(), "\u{feff}".to_owned()], None),
+        (
+            "NEL at EOF",
+            vec![frame, "\u{0085}".to_owned()],
+            Some("Incomplete JSON segment at the end"),
+        ),
+    ];
+    for (id, api, model) in [
+        (440, "google-generative-ai", gemini_model("gemini-2.5-flash")),
+        (444, "google-vertex", vertex_model("gemini-2.5-flash")),
+    ] {
+        for (index, (name, chunks, error)) in cases.iter().enumerate() {
+            let chunks = chunks.iter().map(|chunk| chunk.as_bytes().to_vec()).collect();
+            let capture = run_scenario(
+                &mut oracle,
+                Scenario::new(id + index as u32, api, model.clone()).responses(vec![sse_response(chunks)]),
+            )
+            .await;
+            let result = &capture["result"];
+            assert_eq!(
+                result["stopReason"],
+                if error.is_some() { "error" } else { "stop" },
+                "{api}: {name}"
+            );
+            assert_eq!(
+                result.get("errorMessage").and_then(Value::as_str),
+                *error,
+                "{api}: {name}"
+            );
+            assert_eq!(
+                result["content"],
+                json!([{"type": "text", "text": "trimmed"}]),
+                "{api}: {name}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn google_absent_function_name_keeps_the_literal_source_generated_id_prefix() {
     let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
     let events =

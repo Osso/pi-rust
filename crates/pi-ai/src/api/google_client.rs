@@ -15,6 +15,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::string::js_trim;
 use pi_js_compat::text_decoder::Utf8StreamDecoder;
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
@@ -537,7 +538,7 @@ impl GoogleStream {
                 }
             }
             if self.done {
-                if !self.buffer.trim().is_empty() {
+                if !js_trim(&self.buffer).is_empty() {
                     return Some(Err(GoogleRequestError::new("Incomplete JSON segment at the end", None)));
                 }
                 return None;
@@ -565,8 +566,8 @@ fn take_sse_event(buffer: &mut String) -> Option<String> {
 }
 
 fn parse_sse_event(event: &str) -> Option<Result<GoogleChunk, GoogleRequestError>> {
-    let trimmed = event.trim();
-    let payload = trimmed.strip_prefix("data:")?.trim();
+    let data = js_trim(event).strip_prefix("data:")?;
+    let payload = js_trim(data);
     Some(
         pi_js_compat::js_json::parse_lossless(payload)
             .map_err(|error| GoogleRequestError::new(error.to_string(), None))
