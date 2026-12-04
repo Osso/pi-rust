@@ -1,7 +1,7 @@
-# Reuse workspace compilation state for fast edit/check/build/test loops.
-# Integration-test consolidation bounds the number of incremental caches.
+# Incremental caches grew to hundreds of GiB across test binaries (2026-12-04);
+# full rebuilds with CARGO_BUILD_JOBS=8 take a few minutes.
 [build]
-incremental = true
+incremental = false
 
 [alias]
 # `cargo pi -- <args>` runs the coding-agent CLI.

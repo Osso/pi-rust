@@ -10,7 +10,9 @@ Use the targeted check for repeated type-only feedback. When a behavior test is 
 
 ## Incremental compilation
 
-Checkpoint `b5d47697a` changes only `.cargo/config.toml`, enabling incremental compilation for both development and tests. Test consolidation in the parallel lane bounds test cache duplication; this checkpoint does not change test discovery or the runner.
+**Disabled again (user decision 2026-12-04).** `.cargo/config.toml` sets `incremental = false`. On 2026-12-04 `target/debug` held 275 GiB (29 GiB incremental, 239 GiB stale test binaries), and free disk fell to 139 GiB. The trade-off is slower edit loops, as the table below shows. Set `CARGO_INCREMENTAL=1` for one command when a hot loop needs it.
+
+Historical: checkpoint `b5d47697a` changes only `.cargo/config.toml`, enabling incremental compilation for both development and tests. Test consolidation in the parallel lane bounds test cache duplication; this checkpoint does not change test discovery or the runner.
 
 | Touch | Disabled check | Enabled check | Disabled pi build | Enabled pi build |
 |---|---:|---:|---:|---:|

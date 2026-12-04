@@ -17,8 +17,6 @@ pi-coding-agent-base = { version = "=0.0.0", path = "../pi-coding-agent-base" }
 pi-coding-agent-core = { version = "=0.0.0", path = "../pi-coding-agent-core" }
 pi-coding-agent-extensions = { version = "=0.0.0", path = "../pi-coding-agent-extensions" }
 pi-coding-agent-interactive = { version = "=0.0.0", path = "../pi-coding-agent-interactive" }
-# Native normalization for rehomed edit/path primitives (Node ICU semantics).
-icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 # Supplies typed agent-harness values and the shared truncation size formatter.
 pi-agent-core = { version = "=0.0.0", path = "../pi-agent-core" }
 # Supplies the shared HTTP `Fetch` contract and default client.
@@ -39,9 +37,7 @@ jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-s
 # Local-time label timestamps in the session tree selector.
 # `Math.random()` jitter between Supervisor request attempts.
 getrandom = "=0.4.3"
-serde_yaml_ng = "=0.10.0"
 url = "=2.5.8"
-percent-encoding = "=2.3.2"
 tokio = { version = "=1.53.3", features = ["rt", "macros", "time", "sync", "process", "io-util", "io-std", "fs", "net", "signal"] }
 notify = "=8.2.0"
 # Same photon-rs release and transitive `image` stack as the WASM build behind @silvia-odwyer/photon-node 0.3.4.
@@ -63,21 +59,15 @@ image = { version = "=0.24.9", default-features = false, features = [
     "tiff",
     "webp",
 ] }
-# The clipboard-rs release vendored by @mariozechner/clipboard 0.3.9.
-clipboard-rs = "=0.3.4"
 # Filesystem access checks, process signals, and Node stderr descriptor classification (SO_TYPE/getsockname).
 rustix = { version = "=1.1.5", features = ["fs", "net", "process"] }
 # npm semver validation/range matching for package sources.
 semver = "=1.0.28"
-# `glob` manifest-entry expansion in `core::package_manager`.
-globset = "=0.4.20"
 # `.gitignore`/`.ignore`/`.fdignore` matching for package resource discovery.
 # `createHash("sha256")` for temporary install directory names.
 sha2 = "=0.10.9"
 # Bounded-concurrency update checks and git updates.
 futures-util = "=0.3.34"
-# Opt-in Doom WAD downloader: Node gunzipSync parity.
-flate2 = "=1.0.34"
 # Frozen coding-agent archived session transcripts.
 zstd = "=0.14.3"
 # Shared control.sqlite access.

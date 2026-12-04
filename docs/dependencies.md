@@ -73,7 +73,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `percent-encoding = 2.3.2` — decodes percent-encoded URL components in `utils::git` and `utils::paths`.
 - `tokio = 1.53.3` (`rt`, `macros`, `time`, `sync`, `process`, `io-util`, `io-std`, `fs`) — provides async sleep, cancellation, process I/O for `utils::{sleep, abort, child_process}`, and the stdin/stdout line read behind `main::prompt_confirm`.
 - `notify = 8.2.0` — provides the platform file watcher behind `utils::fs_watch`.
-- Removed the unused coding-agent `fancy-regex` dependency: session-selector search, syntax highlighting and bwrap grep use shared native UTF-16 `pi-js-compat::js_regex::JsRegex`. The separate pi-tui dependency is unchanged.
+- Removed the unused coding-agent `fancy-regex` dependency: session-selector search, syntax highlighting and bwrap grep use shared native UTF-16 `pi-js-compat::js_regex::JsRegex`. The separate pi-tui declaration was also unused and was removed on 2026-12-04.
 - `photon-rs = 0.3.3` (exact, `default-features = false`) — the Rust image library compiled to the `@silvia-odwyer/photon-node` 0.3.4 WASM used by `utils::{photon, exif_orientation, image_convert, image_resize_core}`. Resize (Lanczos3), flips, and `PhotonImage` come from this crate so output bytes match.
 - `image = 0.24.9` (exact, `default-features = false`, codec features mirroring photon-rs) — supplies the fallible `load_from_memory`/`DynamicImage::write_to` calls behind `utils::photon`, replacing photon-rs' panicking wrappers; pinned with the `png 0.17.14`, `jpeg-decoder 0.3.1`, `gif 0.13.1`, `tiff 0.9.1`, `flate2 1.0.34`, `miniz_oxide 0.8.0`, `fdeflate 0.3.6`, `weezl 0.1.8` versions embedded in that WASM build (see `docs/porting/traceability/photon.md`).
 - `clipboard-rs = 0.3.4` (exact) — the release vendored by `@mariozechner/clipboard` 0.3.9, providing the native X11/Wayland/macOS/Windows clipboard behind `utils::clipboard_native`.
@@ -170,3 +170,19 @@ All direct versions exactly match workspace pins. `pi-coding-agent` reuses RPC c
 `pi-orchestrator` test-only `tokio-util = =0.7.20` names the shared Fetch cancellation-token argument for fake transports.
 
 - `pi-coding-agent` directly uses the already-pinned `jiff =0.2.38` (`std`, `tz-system`, `tzdb-zoneinfo`, no defaults) for frozen codex-usage's America/Chicago reset labels, including DST; no process TZ mutation.
+
+## Unused declarations removed (2026-12-04)
+
+Each crate below declared these dependencies, but no source compiled for that crate used them. Each crate was checked alone with `cargo check -p <crate> --all-targets`. Most were copied during the crate splits; the purposes listed above now belong to the crates that still declare them. Resolved third-party features are unchanged, except that `fancy-regex` and the `regex-automata` DFA features that only it enabled are gone.
+
+- `pi-coding-agent`: `clipboard-rs`, `flate2`, `globset`, `icu_normalizer`, `percent-encoding`, `serde_yaml_ng`
+- `pi-coding-agent-core`: `gethostname`, `getrandom`, `icu_normalizer`, `nix`, `pi-coding-agent-base`, `rusqlite`, `rustix`, `sha2`, `zstd`
+- `pi-coding-agent-data`: `gethostname`, `getrandom`, `icu_normalizer`, `nix`, `regex`, `rusqlite`, `serde_json`, `sha2`, `tempfile`, `url`, `zstd`
+- `pi-coding-agent-interactive`: `nix`
+- `pi-coding-agent-models`: `futures-util`, `gethostname`, `icu_normalizer`, `nix`, `notify`, `pi-tui`, `regex`, `rusqlite`, `sha2`, `zstd` (`rustix` stays: the `include!`d catalog retry test support uses it)
+- `pi-coding-agent-packages`: `gethostname`, `getrandom`, `icu_normalizer`, `nix`, `notify`, `pi-tui`, `regex`, `rusqlite`, `url`, `zstd`
+- `pi-coding-agent-settings`: `futures-util`, `gethostname`, `getrandom`, `icu_normalizer`, `indexmap`, `nix`, `notify`, `pi-tui`, `regex`, `rusqlite`, `rustix`, `serde_json`, `sha2`, `tempfile`, `tokio`, `url`, `zstd`
+- `pi-coding-agent-storage`: `futures-util`, `icu_normalizer`, `pi-tui`, `regex`
+- `pi-coding-agent-tool-support`: `futures-util`, `gethostname`, `rusqlite`, `rustix`, `serde_json`, `sha2`, `tempfile`, `url`, `zstd`
+- `pi-coding-agent-tools`: `icu_normalizer`, `rusqlite`, `zstd`
+- `pi-tui`: `fancy-regex`
