@@ -26,8 +26,8 @@ use crate::cli::server_session_admin::{
     handle_archive_session, handle_list_archived_sessions, handle_rename_session, handle_unarchive_session,
 };
 use crate::cli::server_worker::{
-    MappedLaunch, control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_summaries,
-    session_summary_for_id, start_worker, write_worker_line,
+    MappedLaunch, control_db_path, end_worker, rpc_attach_messages, rpc_command, rpc_command_until_exit,
+    session_summaries, session_summary_for_id, start_worker, write_worker_line,
 };
 use crate::core::session_control_db::ControlDbError;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
@@ -848,24 +848,23 @@ fn register_worker_client(clients: &mut Vec<Arc<std::sync::Mutex<Client>>>, clie
 
 async fn collect_attach_snapshot(worker: &SharedWorker) -> Result<(JsObject, u64), JsString> {
     let mut snapshot = JsObject::new();
-    let mut watermark = worker.lock().expect("worker state lock").sequence;
-    for command in ["get_state", "get_messages", "get_agents"] {
-        let response = rpc_command(worker, rpc_command_frame(command)).await?;
-        if response.get("success").and_then(JsValue::as_bool) == Some(true)
-            && let Some(data) = response.get("data")
-        {
-            snapshot.insert(command.into(), data.clone());
-        }
-        if command == "get_messages" {
-            let worker = worker.lock().expect("worker state lock");
-            watermark = worker.sequence;
-            snapshot.insert(
-                "pending_dialogs".into(),
-                JsValue::Array(worker.pending_dialogs.values().cloned().collect()),
-            );
-        }
+    let state = rpc_command(worker, rpc_command_frame("get_state")).await?;
+    insert_attach_reply(&mut snapshot, "get_state", state);
+    let (messages, boundary) = rpc_attach_messages(worker).await?;
+    insert_attach_reply(&mut snapshot, "get_messages", messages);
+    snapshot.insert("pending_dialogs".into(), JsValue::Array(boundary.pending_dialogs));
+    let agents = rpc_command(worker, rpc_command_frame("get_agents")).await?;
+    insert_attach_reply(&mut snapshot, "get_agents", agents);
+    Ok((snapshot, boundary.sequence))
+}
+
+fn insert_attach_reply(snapshot: &mut JsObject, command: &str, response: JsValue) {
+    if let Some(mut response) = response.into_object()
+        && response.get("success").and_then(JsValue::as_bool) == Some(true)
+        && let Some(data) = response.shift_remove("data")
+    {
+        snapshot.insert(command.into(), data);
     }
-    Ok((snapshot, watermark))
 }
 
 fn flush_buffered_events(

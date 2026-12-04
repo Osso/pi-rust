@@ -306,32 +306,91 @@ fn session_attachment(status: SessionLiveStatus, is_owned: bool) -> &'static str
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WorkerRpcKind {
+    Command,
+    Startup,
+    AttachMessages,
+}
+
+pub struct PendingWorkerRpc {
+    sender: oneshot::Sender<WorkerRpcReply>,
+    kind: WorkerRpcKind,
+}
+
+struct WorkerRpcReply {
+    frame: JsValue,
+    attach_boundary: Option<AttachBoundary>,
+}
+
+pub(super) struct AttachBoundary {
+    pub sequence: u64,
+    pub pending_dialogs: Vec<JsValue>,
+}
+
+impl WorkerRpcReply {
+    fn capture(worker: &Worker, frame: JsValue, kind: WorkerRpcKind) -> Self {
+        let attach_boundary = (kind == WorkerRpcKind::AttachMessages).then(|| AttachBoundary {
+            sequence: worker.sequence,
+            pending_dialogs: worker.pending_dialogs.values().cloned().collect(),
+        });
+        Self { frame, attach_boundary }
+    }
+}
+
+impl PendingWorkerRpc {
+    fn resolve(self, worker: &Worker, frame: JsValue) {
+        let _ = self.sender.send(WorkerRpcReply::capture(worker, frame, self.kind));
+    }
+}
+
 /// Sends one RPC command and resolves its matching response frame.
 pub async fn rpc_command(worker: &SharedWorker, command: JsObject) -> Result<JsValue, JsString> {
-    send_rpc_command(worker, command, false).await
+    Ok(send_rpc_command(worker, command, WorkerRpcKind::Command).await?.frame)
 }
 
 /// Startup loading has no deadline other than the worker's exit.
 pub(super) async fn rpc_command_until_exit(worker: &SharedWorker, command: JsObject) -> Result<JsValue, JsString> {
-    send_rpc_command(worker, command, true).await
+    Ok(send_rpc_command(worker, command, WorkerRpcKind::Startup).await?.frame)
 }
 
-async fn send_rpc_command(worker: &SharedWorker, mut command: JsObject, until_exit: bool) -> Result<JsValue, JsString> {
+/// Captures the event sequence and pending dialogs when the attach history reply is read.
+pub(super) async fn rpc_attach_messages(worker: &SharedWorker) -> Result<(JsValue, AttachBoundary), JsString> {
+    let command = JsObject::from([
+        ("type".into(), JsValue::String("get_messages".into())),
+        ("includeStreaming".into(), JsValue::Bool(true)),
+    ]);
+    let reply = send_rpc_command(worker, command, WorkerRpcKind::AttachMessages).await?;
+    let boundary = reply
+        .attach_boundary
+        .ok_or_else(|| JsString::from("Missing replay boundary for attach get_messages reply"))?;
+    Ok((reply.frame, boundary))
+}
+
+async fn send_rpc_command(
+    worker: &SharedWorker,
+    mut command: JsObject,
+    kind: WorkerRpcKind,
+) -> Result<WorkerRpcReply, JsString> {
     let (id, receiver, unbounded) = {
         let mut worker = worker.lock().expect("worker state lock");
         if std::mem::take(&mut worker.spawn_error) {
-            return Ok(worker_exit_response(&worker.stderr));
+            return Ok(WorkerRpcReply::capture(
+                &worker,
+                worker_exit_response(&worker.stderr),
+                kind,
+            ));
         }
         worker.request_number = worker.request_number.wrapping_add(1);
         let id = pi_js_compat::js_format!("server-{}", worker.request_number);
-        let unbounded = until_exit
+        let unbounded = kind == WorkerRpcKind::Startup
             || command
                 .get("type")
                 .and_then(JsValue::as_string)
                 .is_some_and(|kind| matches!(kind.to_utf8_lossy().as_str(), "prompt" | "steer" | "follow_up"));
         command.insert("id".into(), JsValue::String(id.clone()));
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        worker.pending.insert(id.clone(), sender);
+        let (sender, receiver) = oneshot::channel();
+        worker.pending.insert(id.clone(), PendingWorkerRpc { sender, kind });
         (id, receiver, unbounded)
     };
 
@@ -381,7 +440,8 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
     let Some(frame_type) = frame.get("type").and_then(JsValue::as_string).cloned() else {
         return;
     };
-    if resolve_worker_response(worker, &frame, &frame_type) {
+    if frame_type == "response" {
+        resolve_worker_response(worker, frame);
         return;
     }
     update_worker_turn(worker, &frame_type);
@@ -400,16 +460,12 @@ fn parse_worker_frame(worker: &mut Worker, line: &str) -> Option<JsValue> {
     }
 }
 
-fn resolve_worker_response(worker: &mut Worker, frame: &JsValue, frame_type: &JsString) -> bool {
-    if frame_type != "response" {
-        return false;
-    }
+fn resolve_worker_response(worker: &mut Worker, frame: JsValue) {
     if let Some(id) = frame.get("id").and_then(JsValue::as_string)
-        && let Some(sender) = worker.pending.shift_remove(id)
+        && let Some(pending) = worker.pending.shift_remove(id)
     {
-        let _ = sender.send(frame.clone());
+        pending.resolve(worker, frame);
     }
-    true
 }
 
 fn update_worker_turn(worker: &mut Worker, frame_type: &JsString) {
@@ -797,7 +853,7 @@ fn spawn_exit_watcher(
         worker.pending_dialogs.clear();
         let response = worker_exit_response(&worker.stderr);
         for (_, pending) in std::mem::take(&mut worker.pending) {
-            let _ = pending.send(response.clone());
+            pending.resolve(&worker, response.clone());
         }
         let _ = exited.send(status);
     });
