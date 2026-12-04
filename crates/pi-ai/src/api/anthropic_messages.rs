@@ -20,6 +20,7 @@ use crate::api::github_copilot_headers::{build_copilot_dynamic_headers, has_copi
 use crate::api::simple_options::{
     adjust_max_tokens_for_thinking, build_base_options, clamp_max_tokens_to_context, model_thinking_level,
 };
+use crate::api::sse_fields::{SseEvent, SseState};
 use crate::api::stainless_fetch::append_callback_cause;
 use crate::api::transform_messages::{
     GroupedMessage, group_tool_results, move_error_tool_result_images, transform_messages_with,
@@ -1395,59 +1396,6 @@ fn apply_message_delta(
     }
     update_total_and_cost(model, output);
     Ok(())
-}
-
-struct SseEvent {
-    event: Option<String>,
-    data: String,
-    raw: Vec<String>,
-}
-
-#[derive(Default)]
-struct SseState {
-    event: Option<String>,
-    data: Option<String>,
-    raw: Vec<String>,
-}
-
-impl SseState {
-    fn flush(&mut self) -> Option<SseEvent> {
-        if self.event.as_deref().is_none_or(str::is_empty) && self.data.is_none() {
-            return None;
-        }
-        Some(SseEvent {
-            event: self.event.take(),
-            data: self.data.take().unwrap_or_default(),
-            raw: std::mem::take(&mut self.raw),
-        })
-    }
-
-    fn decode_line(&mut self, line: &str) -> Option<SseEvent> {
-        if line.is_empty() {
-            return self.flush();
-        }
-        self.raw.push(line.to_owned());
-        if line.starts_with(':') {
-            return None;
-        }
-        let (field, value) = match line.find(':') {
-            Some(index) => (&line[..index], &line[index + 1..]),
-            None => (line, ""),
-        };
-        let value = value.strip_prefix(' ').unwrap_or(value);
-        if field == "event" {
-            self.event = Some(value.to_owned());
-        } else if field == "data" {
-            match &mut self.data {
-                Some(data) => {
-                    data.push('\n');
-                    data.push_str(value);
-                }
-                None => self.data = Some(value.to_owned()),
-            }
-        }
-        None
-    }
 }
 
 /// Incremental Anthropic SSE decoder shared with opt-in native provider examples.

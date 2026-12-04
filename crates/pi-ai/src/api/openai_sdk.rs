@@ -12,6 +12,7 @@ use pi_js_compat::text_decoder::decode_utf8_body;
 
 use super::find_sse_separator;
 use super::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
+use super::sse_fields::{SseEvent, SseState};
 use super::stainless_fetch;
 use crate::request::{BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse};
 use crate::types::{Context, Model, ProviderHeaders};
@@ -424,20 +425,7 @@ pub struct SseJsonStream {
     signal: Option<AbortSignal>,
     headers: BTreeMap<String, String>,
     pending: VecDeque<SseEvent>,
-    decoder: SseDecoder,
-}
-
-struct SseEvent {
-    data: String,
-    event: Option<String>,
-    raw: Vec<String>,
-}
-
-#[derive(Default)]
-struct SseDecoder {
-    data: Vec<String>,
-    event: Option<String>,
-    raw: Vec<String>,
+    decoder: SseState,
 }
 
 impl SseJsonStream {
@@ -450,7 +438,7 @@ impl SseJsonStream {
             signal,
             headers: headers.into_iter().collect(),
             pending: VecDeque::new(),
-            decoder: SseDecoder::default(),
+            decoder: SseState::default(),
         }
     }
 
@@ -508,10 +496,7 @@ impl SseJsonStream {
         loop {
             if let Some(separator) = find_sse_separator(&self.buffer[search_from..]) {
                 let end = search_from + separator.end;
-                self.pending.extend(
-                    self.decoder
-                        .decode_segment(&String::from_utf8_lossy(&self.buffer[..end])),
-                );
+                decode_segment(&self.buffer[..end], &mut self.decoder, &mut self.pending);
                 self.buffer.drain(..end);
                 search_from = 0;
                 if !self.pending.is_empty() {
@@ -524,8 +509,7 @@ impl SseJsonStream {
                     return Ok(());
                 }
                 let remaining = std::mem::take(&mut self.buffer);
-                self.pending
-                    .extend(self.decoder.decode_segment(&String::from_utf8_lossy(&remaining)));
+                decode_segment(&remaining, &mut self.decoder, &mut self.pending);
                 return Ok(());
             }
             // A split CRLF CRLF can begin up to three bytes before the next read.
@@ -551,45 +535,12 @@ impl SseJsonStream {
     }
 }
 
-impl SseDecoder {
-    fn decode_segment(&mut self, segment: &str) -> Vec<SseEvent> {
-        let normalized = segment.replace("\r\n", "\n").replace('\r', "\n");
-        normalized
-            .split_terminator('\n')
-            .filter_map(|line| self.decode_line(line))
-            .collect()
-    }
-
-    fn decode_line(&mut self, line: &str) -> Option<SseEvent> {
-        // The pinned SDK calls TextDecoder.decode separately for each line.
-        let line = line.strip_prefix('\u{feff}').unwrap_or(line);
-        if line.is_empty() {
-            if self.event.as_ref().is_none_or(String::is_empty) && self.data.is_empty() {
-                return None;
-            }
-            let event = SseEvent {
-                data: self.data.join("\n"),
-                event: self.event.take(),
-                raw: std::mem::take(&mut self.raw),
-            };
-            self.data.clear();
-            return Some(event);
-        }
-        self.raw.push(line.to_owned());
-        if line.starts_with(':') {
-            return None;
-        }
-        let (field, value) = match line.split_once(':') {
-            Some((field, value)) => (field, value.strip_prefix(' ').unwrap_or(value)),
-            None => (line, ""),
-        };
-        match field {
-            "data" => self.data.push(value.to_owned()),
-            "event" => self.event = Some(value.to_owned()),
-            _ => {}
-        }
-        None
-    }
+fn decode_segment(bytes: &[u8], decoder: &mut SseState, pending: &mut VecDeque<SseEvent>) {
+    let normalized = String::from_utf8_lossy(bytes).replace("\r\n", "\n").replace('\r', "\n");
+    pending.extend(normalized.split_terminator('\n').filter_map(|line| {
+        // The pinned OpenAI SDK calls TextDecoder.decode separately for each line.
+        decoder.decode_line(line.strip_prefix('\u{feff}').unwrap_or(line))
+    }));
 }
 
 fn write_sse_parse_diagnostics(event: &SseEvent) -> Result<(), SdkError> {
@@ -801,6 +752,34 @@ mod tests {
         fn next_chunk(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
             let chunk = self.0.pop_front();
             Box::pin(async move { chunk })
+        }
+    }
+
+    #[tokio::test]
+    async fn sse_decodes_multiline_data_and_preserves_event_field_whitespace() {
+        let cases = [
+            ("no event field", ""),
+            ("extra space", "event:  thread.created\n"),
+            ("tab", "event:\tthread.created\n"),
+        ];
+        let thread = pi_js_compat::js_json!({"event":"thread.created","data":{"id":"thread_123"}});
+        let completed = pi_js_compat::js_json!({"type":"response.completed","response":{"status":"completed"}});
+        let completion_data = concat!(
+            r#"data: {"type":"response.completed","response":{"status":"completed"}}"#,
+            "\n\n"
+        );
+
+        for (case, event_field) in cases {
+            let body = ScriptedBody(VecDeque::from([
+                Ok(b"event: thread.created\ndata: {\n: keepalive\n".to_vec()),
+                Ok(b"unknown: ignored\ndata:\ndata: \"id\":\"thread_123\"}\n\n".to_vec()),
+                Ok(format!("{event_field}{completion_data}").into_bytes()),
+            ]));
+            let mut stream = SseJsonStream::new(Some(Box::new(body)), None, vec![]);
+
+            assert_eq!(stream.next_event().await.unwrap().as_ref(), Some(&thread), "{case}");
+            assert_eq!(stream.next_event().await.unwrap().as_ref(), Some(&completed), "{case}");
+            assert_eq!(stream.next_event().await.unwrap(), None, "{case}");
         }
     }
 
