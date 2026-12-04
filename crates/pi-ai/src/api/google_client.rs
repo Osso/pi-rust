@@ -145,15 +145,24 @@ impl HeaderList {
     /// `Headers.append`: ByteString conversion, then HTTP whitespace trim.
     fn append(&mut self, name: &str, value: &JsString) -> Result<(), GoogleRequestError> {
         let value = header_value(value).map_err(|error| GoogleRequestError::new(error.message, None))?;
-        let name = name.to_ascii_lowercase();
-        let value = value.trim_matches(|character| matches!(character, ' ' | '\t' | '\n' | '\r'));
-        match self.entries.iter_mut().find(|(existing, _)| existing == &name) {
+        let name = reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
+            GoogleRequestError::new(format!("Headers.append: \"{name}\" is an invalid header name."), None)
+        })?;
+        let name = name.as_str();
+        let value = value.trim_matches([' ', '\t', '\n', '\r']);
+        if value.contains(['\0', '\r', '\n']) {
+            return Err(GoogleRequestError::new(
+                format!("Headers.append: \"{value}\" is an invalid header value."),
+                None,
+            ));
+        }
+        match self.entries.iter_mut().find(|(existing, _)| existing == name) {
             Some((_, existing)) => {
                 let separator = if name == "cookie" { "; " } else { ", " };
                 existing.push_str(separator);
                 existing.push_str(value);
             }
-            None => self.entries.push((name, value.to_owned())),
+            None => self.entries.push((name.to_owned(), value.to_owned())),
         }
         Ok(())
     }

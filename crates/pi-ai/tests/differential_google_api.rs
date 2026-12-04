@@ -1401,6 +1401,43 @@ async fn payload_replacement_function_declaration_behavior_matches_frozen() {
 }
 
 #[tokio::test]
+async fn payload_replacement_invalid_api_key_headers_match_frozen() {
+    const MODEL: &str = "gemini-2.5-flash";
+
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let response = sse_events_response(&text_events("ok"));
+    let cases = [
+        (
+            541,
+            "google-generative-ai",
+            gemini_model(MODEL),
+            json!({"Bad Name": "value"}),
+            "Headers.append: \"Bad Name\" is an invalid header name.",
+        ),
+        (
+            542,
+            "google-vertex",
+            vertex_model(MODEL),
+            json!({"x-invalid": " \tfirst\nsecond\t "}),
+            "Headers.append: \"first\nsecond\" is an invalid header value.",
+        ),
+    ];
+    for (id, api, model, headers, error) in cases {
+        let scenario = Scenario::new(id, api, model)
+            .on_payload_patch(json!({
+                "model": MODEL,
+                "contents": [{"role": "user", "parts": [{"text": "patched"}]}],
+                "config": {"httpOptions": {"headers": headers}},
+            }))
+            .responses(vec![response.clone()]);
+        let capture = run_scenario(&mut oracle, scenario).await;
+        assert_eq!(capture["requests"], json!([]), "{api}");
+        assert_eq!(capture["result"]["stopReason"], "error", "{api}");
+        assert_eq!(capture["result"]["errorMessage"], error, "{api}");
+    }
+}
+
+#[tokio::test]
 async fn supplied_tool_ids_that_look_generated_remain_exact() {
     let id = "caller_1234567890123_7";
     let events = vec![json!({"candidates":[{"content":{"parts":[{"functionCall":{

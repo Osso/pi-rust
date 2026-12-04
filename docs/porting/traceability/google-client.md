@@ -133,6 +133,10 @@ Both pinned adapters pass the hook's replacement to `Models.generateContentStrea
 
 `apiCall` reads `retryOptions` from the client, not the patched request options (`13309–13325`); neither adapter sets client retry options. SDK `httpOptions.timeout` and the separate `config.abortSignal` retain the recorded gaps below.
 
+### Post-hook request header validation
+
+The pinned SDK appends the merged headers before auth and `streamApiCall` (`dist/node/index.mjs:13145–13159,13335–13348`). `payload_replacement_invalid_api_key_headers_match_frozen` compares the error and empty request log for `Bad Name` on Studio and an embedded LF on Vertex. The name diagnostic retains its original case; the value diagnostic omits the surrounding space and tab but retains the LF. Both cases use an API key, not ADC.
+
 ## Vertex ADC quota project (w101 finding 1)
 
 At [the current pin](../source-lock.json), `google-auth-library` reads `quota_project_id` in both `refreshclient.js:115` and `jwtclient.js:241`. `googleauth.js:248–292,751–767` applies a nonempty process `GOOGLE_CLOUD_QUOTA_PROJECT` during default discovery, not for an explicit `keyFilename`. Pi passes `GOOGLE_APPLICATION_CREDENTIALS` (including a provider-scoped value) as `keyFilename`. `authclient.js:145–153` adds a nonempty quota project to the credential headers. SDK `NodeAuth` adds it only when that case-insensitive request header is absent (`@google/genai/dist/node/index.mjs:19469–19482`). API-key mode does not add an ADC quota header.
