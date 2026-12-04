@@ -235,6 +235,14 @@ fn cases() -> Vec<Case> {
         true,
     ));
 
+    for (language, code) in [
+        ("haskell", "module A where\ninfixr 5 +++"),
+        ("abnf", "token = ALPHA / DIGIT"),
+        ("handlebars", "{{#each users}}{{this.name}}{{/each}}"),
+    ] {
+        cases.push(snippet_case("keyword-declaration", language, code, true));
+    }
+
     let tricky = [
         "unterminated \"string\nnext line",
         "/* unterminated comment\nmore",

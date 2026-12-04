@@ -54,6 +54,8 @@ For a child with variants, `compile_variants` traverses the listed variants in o
 
 `compile_mode` memoizes indices by definition ID and, for modes that depend on their parent through `ends_with_parent` or `starts`, the parent index. It inserts the index before recursive compilation and publishes partially compiled mode metadata, bounds, illegal rules and keywords before traversing `contains`. Cyclic references can reuse that index and read the partial mode. Compilation then completes the child list, records `begin_rule_count` from its length, and sets `starts` and matcher rules at the same index. Each compiled `Rule` owns an `Arc<JsRegex>` handle obtained through `compile_cached_regex`.
 
+Keyword compilation borrows keyword definitions and uses an explicit keyword dictionary before considering `beginKeywords` defaults. Native modes compile a keyword matcher only when the resulting dictionary is nonempty, unlike highlight.js, which eagerly compiles `keywordPatternRe`. This optimization is scoped to the generated grammars, not arbitrary highlight.js mode definitions.
+
 ## Variant inheritance
 
 Pinned highlight.js 10.7.3 `lib/core.js:70–82,1201–1205` expands variants with `inherit(mode, { variants: null }, variant)`. `inherit` copies properties in argument order: an explicitly present `null` or empty array replaces the base value; an omitted property leaves the base value intact. `oracle/hljs-grammar-gen.mjs` preserves these distinctions in `grammars.json` through its own-key iteration and null/array serialization. The generated mode IDs below are local to each language.

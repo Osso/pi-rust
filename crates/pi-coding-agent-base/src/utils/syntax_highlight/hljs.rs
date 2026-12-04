@@ -418,13 +418,13 @@ fn compile_mode(
     context.compiled.insert(cache_key, index);
 
     let mut mode = compiled_mode_metadata(def, parent);
-    let (begin, keywords) = resolve_mode_begin(def, parent, &mut mode);
+    let begin_keywords = parent.and(def.begin_keywords.as_deref());
     if parent.is_some() {
         let parent_terminator = parent_terminator(def, parent, language);
-        compile_mode_bounds(entry, def, begin, parent_terminator, &mut mode);
+        compile_mode_bounds(entry, def, begin_keywords, parent_terminator, &mut mode);
     }
     let illegal = illegal_source(def);
-    compile_mode_keywords(entry, def, keywords, &mut mode);
+    compile_mode_keywords(def, begin_keywords, entry.case_insensitive, &mut mode);
 
     // Publish the partially compiled mode so cyclic children can read it.
     language.modes[index] = mode;
@@ -457,28 +457,6 @@ fn compiled_mode_metadata(def: &ModeDef, parent: Option<usize>) -> CompiledMode 
     }
 }
 
-/// Resolves `begin`/`match` and `beginKeywords` into the mode's begin pattern.
-fn resolve_mode_begin(
-    def: &ModeDef,
-    parent: Option<usize>,
-    mode: &mut CompiledMode,
-) -> (Option<Pattern>, Option<Value>) {
-    let mut begin = def.begin.clone().or_else(|| def.match_.clone());
-    let mut keywords = def.keywords.clone();
-    if parent.is_some()
-        && let Some(begin_keywords) = &def.begin_keywords
-    {
-        let alternation = begin_keywords.split(' ').collect::<Vec<_>>().join("|");
-        begin = Some(Pattern::Literal(format!("\\b({alternation})(?!\\.)(?=\\b|\\s)")));
-        mode.on_begin = Some("skip_if_preceding_dot".to_owned());
-        keywords = keywords.or_else(|| Some(Value::String(begin_keywords.clone())));
-        if def.relevance.is_none() {
-            mode.relevance = 0.0;
-        }
-    }
-    (begin, keywords)
-}
-
 fn parent_terminator<'a>(def: &ModeDef, parent: Option<usize>, language: &'a CompiledLanguage) -> Option<&'a JsString> {
     if !def.ends_with_parent {
         return None;
@@ -491,23 +469,34 @@ fn parent_terminator<'a>(def: &ModeDef, parent: Option<usize>, language: &'a Com
 fn compile_mode_bounds(
     entry: &LanguageEntry,
     def: &ModeDef,
-    begin: Option<Pattern>,
+    begin_keywords: Option<&str>,
     parent_terminator: Option<&JsString>,
     mode: &mut CompiledMode,
 ) {
-    let begin = begin.as_ref().map(Pattern::source).unwrap_or("\\B|\\b");
-    mode.begin_source = begin.into();
-    let end = if def.end_same_as_begin {
-        Some(begin)
+    const BOUNDARY: &str = r"\B|\b";
+    mode.begin_source = if let Some(words) = begin_keywords {
+        mode.on_begin = Some("skip_if_preceding_dot".to_owned());
+        mode.relevance = def.relevance.unwrap_or(0.0);
+        let alternation = words.replace(' ', "|");
+        format!(r"\b({alternation})(?!\.)(?=\b|\s)").into()
     } else {
-        def.end
+        def.begin
             .as_ref()
+            .or(def.match_.as_ref())
             .map(Pattern::source)
-            .or_else(|| (!def.ends_with_parent).then_some("\\B|\\b"))
+            .unwrap_or(BOUNDARY)
+            .into()
+    };
+    let end = if def.end_same_as_begin {
+        Some(mode.begin_source.clone())
+    } else if let Some(end) = &def.end {
+        Some(end.source().into())
+    } else {
+        (!def.ends_with_parent).then(|| BOUNDARY.into())
     };
     if let Some(end) = end {
-        mode.terminator_end = end.into();
-        mode.end = Some(compile_cached_regex(&mode.terminator_end, entry.case_insensitive));
+        mode.end = Some(compile_cached_regex(&end, entry.case_insensitive));
+        mode.terminator_end = end;
     }
     if let Some(parent_terminator) = parent_terminator.filter(|terminator| !terminator.is_empty()) {
         if !mode.terminator_end.is_empty() {
@@ -528,11 +517,28 @@ fn illegal_source(def: &ModeDef) -> Option<JsString> {
     })
 }
 
-fn compile_mode_keywords(entry: &LanguageEntry, def: &ModeDef, keywords: Option<Value>, mode: &mut CompiledMode) {
-    let (compiled_keywords, keyword_pattern) =
-        compile_keywords(keywords.as_ref(), def.lexemes.as_ref(), entry.case_insensitive);
-    mode.keywords = compiled_keywords;
-    mode.keyword_pattern = keyword_pattern;
+fn compile_mode_keywords(def: &ModeDef, begin_keywords: Option<&str>, case_insensitive: bool, mode: &mut CompiledMode) {
+    let mut pattern = def.lexemes.as_ref().map(Pattern::source);
+    if let Some(raw) = &def.keywords {
+        compile_keyword_value(
+            raw,
+            case_insensitive,
+            DEFAULT_KEYWORD_CLASS,
+            &mut mode.keywords,
+            &mut pattern,
+        );
+    } else if let Some(words) = begin_keywords {
+        compile_keyword_list(
+            words.split(' '),
+            case_insensitive,
+            DEFAULT_KEYWORD_CLASS,
+            &mut mode.keywords,
+        );
+    }
+    if !mode.keywords.is_empty() {
+        let source = pattern.unwrap_or(r"\w+");
+        mode.keyword_pattern = Some(compile_cached_regex(&source.into(), case_insensitive));
+    }
 }
 
 fn compile_mode_contains(
@@ -670,46 +676,31 @@ fn compile_cached_regex(source: &JsString, case_insensitive: bool) -> Arc<JsRege
         .clone()
 }
 
-fn compile_keywords(
-    raw: Option<&Value>,
-    lexemes: Option<&Pattern>,
-    case_insensitive: bool,
-) -> (CompiledKeywords, Option<Arc<JsRegex>>) {
-    let mut compiled = BTreeMap::new();
-    let mut pattern = lexemes.map(|pattern| pattern.source().to_owned());
-    if let Some(raw) = raw {
-        compile_keyword_value(
-            raw,
-            case_insensitive,
-            DEFAULT_KEYWORD_CLASS,
-            &mut compiled,
-            &mut pattern,
-        );
-    }
-    let pattern = pattern.unwrap_or_else(|| "\\w+".to_owned());
-    (compiled, Some(compile_cached_regex(&pattern.into(), case_insensitive)))
-}
-
-fn compile_keyword_value(
-    raw: &Value,
+fn compile_keyword_value<'a>(
+    raw: &'a Value,
     case_insensitive: bool,
     class_name: &str,
     compiled: &mut CompiledKeywords,
-    pattern: &mut Option<String>,
+    pattern: &mut Option<&'a str>,
 ) {
     match raw {
         Value::String(list) => {
-            let words = list.split(' ').collect::<Vec<_>>();
-            compile_keyword_list(&words, case_insensitive, class_name, compiled);
+            compile_keyword_list(list.split(' '), case_insensitive, class_name, compiled);
         }
         Value::Array(list) => {
-            let words = list.iter().filter_map(Value::as_str).collect::<Vec<_>>();
-            compile_keyword_list(&words, case_insensitive, class_name, compiled);
+            compile_keyword_list(
+                list.iter().filter_map(Value::as_str),
+                case_insensitive,
+                class_name,
+                compiled,
+            );
         }
         Value::Object(map) => {
             for (key, value) in map {
                 if key == "$pattern" {
-                    *pattern = keyword_pattern_source(value).or_else(|| pattern.clone());
+                    if let Some(source) = keyword_pattern_source(value) {
+                        *pattern = Some(source);
+                    }
                     continue;
                 }
                 compile_keyword_value(value, case_insensitive, key, compiled, pattern);
@@ -719,28 +710,23 @@ fn compile_keyword_value(
     }
 }
 
-fn keyword_pattern_source(value: &Value) -> Option<String> {
-    if let Some(source) = value.as_str() {
-        return Some(source.to_owned());
-    }
-    value
-        .as_object()
-        .and_then(|object| object.get("$regex"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
+fn keyword_pattern_source(value: &Value) -> Option<&str> {
+    value.as_str().or_else(|| value.get("$regex").and_then(Value::as_str))
 }
 
-fn compile_keyword_list(words: &[&str], case_insensitive: bool, class_name: &str, compiled: &mut CompiledKeywords) {
+fn compile_keyword_list<'a>(
+    words: impl Iterator<Item = &'a str>,
+    case_insensitive: bool,
+    class_name: &str,
+    compiled: &mut CompiledKeywords,
+) {
     for word in words {
-        let word = if case_insensitive {
-            word.to_lowercase()
-        } else {
-            (*word).to_owned()
-        };
-        let mut parts = word.split('|');
+        let lowercase = case_insensitive.then(|| word.to_lowercase());
+        let mut parts = lowercase.as_deref().unwrap_or(word).split('|');
         let keyword = parts.next().unwrap_or_default();
         let score = match parts.next().filter(|score| !score.is_empty()) {
             Some(provided) => pi_js_compat::number::parse_number(provided),
+            None if case_insensitive => f64::from(!COMMON_KEYWORDS.contains(&keyword)),
             None => f64::from(!COMMON_KEYWORDS.contains(&keyword.to_lowercase().as_str())),
         };
         compiled.insert(keyword.into(), (class_name.to_owned(), score));
@@ -1321,10 +1307,6 @@ impl Highlighter<'_> {
         let language = self.language;
         let mode = &language.modes[self.top_mode()];
         let buffer = std::mem::take(&mut self.mode_buffer);
-        if mode.keywords.is_empty() {
-            self.emitter.add_text(buffer);
-            return;
-        }
         let Some(pattern) = mode.keyword_pattern.as_ref() else {
             self.emitter.add_text(buffer);
             return;
