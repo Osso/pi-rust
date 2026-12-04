@@ -5,6 +5,11 @@
 //! mode itself. Component factories and the TUI event loop are Rust-native;
 //! deviations are recorded in `docs/porting/traceability/interactive-mode.md`.
 
+use crate::modes::interactive::loaded_resources_format::{
+    ResourceDisplayResult, ScopeGroupItem, build_scope_groups, format_context_path, format_diagnostics,
+    format_display_path, format_extension_display_path, format_scope_groups, get_compact_extension_labels,
+    get_compact_path_label, get_short_path,
+};
 use crate::modes::interactive::login_options::LoginAuthType;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -14,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
 use std::time::{Duration, Instant};
@@ -134,10 +138,7 @@ use crate::modes::interactive::scoped_model_patterns::{create_scoped_model_patte
 use crate::modes::interactive::theme::{Theme, ThemeColor, with_theme};
 use crate::utils::fs_watch::{FS_WATCH_RETRY_DELAY_MS, WatchEventKind, watch_with_error_handler};
 use crate::utils::git::parse_git_url;
-use crate::utils::paths::{
-    PathInputOptions, get_cwd_relative_path, node_basename, node_dirname, node_extname, node_is_absolute, node_join,
-    node_resolve, relative_path, resolve_path, shorten_home_path,
-};
+use crate::utils::paths::{PathInputOptions, node_basename, node_dirname, node_join, resolve_path};
 use crate::utils::shell::kill_tracked_detached_children;
 use crate::utils::uncaught::{ERROR, format_uncaught, set_process_crash_handler, swallow_panics, throw_uncaught};
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, encode_node_utf8};
@@ -595,584 +596,8 @@ fn format_session_info(stats: &crate::core::agent_session::SessionStats, name: O
 // Loaded-resource formatting
 // ============================================================================
 
-fn node_modules_path_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"node_modules/(@?[^/]+(?:/[^/]+)?)/(.*)").expect("valid npm path regex"))
-}
-
-fn git_path_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"git/[^/]+/[^/]+/(.*)").expect("valid git path regex"))
-}
-
-type ResourceDisplayResult<T> = Result<T, pi_js_compat::node_error::NativeNodeError>;
-
-pub(crate) fn format_display_path(path: &JsString) -> ResourceDisplayResult<JsString> {
-    if !node_is_absolute(path) {
-        return Ok(path.clone());
-    }
-    let home = pi_js_compat::node_os::homedir()?;
-    format_display_path_under(path, &home)
-}
-
-/// `formatDisplayPath`: unlike `shortenHomePath`, a home child named `..x` stays unshortened.
-fn format_display_path_under(path: &JsString, home: &JsString) -> ResourceDisplayResult<JsString> {
-    // Node path.relative("", path) uses the current directory for an empty home.
-    let cwd;
-    let home = if home.is_empty() {
-        cwd = pi_js_compat::process_cwd::cwd()?;
-        &cwd
-    } else {
-        home
-    };
-    let shortened = shorten_home_path(path, home)?;
-    Ok(if shortened.starts_with("~/..") {
-        path.clone()
-    } else {
-        shortened
-    })
-}
-
-#[cfg(test)]
-#[test]
-fn loaded_resource_empty_home_resolves_against_cwd() {
-    let cwd = pi_js_compat::process_cwd::cwd().unwrap();
-    let empty = JsString::default();
-    assert_eq!(format_display_path_under(&cwd, &empty).unwrap(), "~");
-    let child = cwd + "/AGENTS.md";
-    assert_eq!(format_display_path_under(&child, &empty).unwrap(), "~/AGENTS.md");
-}
-
-#[cfg(test)]
-#[test]
-fn format_display_path_keeps_dot_dot_named_home_children() {
-    let home = JsString::from("/home/alex");
-    for (path, expected) in [
-        ("/home/alex", "~"),
-        ("/home/alex/notes", "~/notes"),
-        ("/home/alex/..backup", "/home/alex/..backup"),
-        ("/home/alex/a/..b", "~/a/..b"),
-        ("/home/alex-work/x", "/home/alex-work/x"),
-    ] {
-        assert_eq!(
-            format_display_path_under(&JsString::from(path), &home).unwrap(),
-            expected,
-            "{path}"
-        );
-    }
-}
-
-pub(crate) fn format_extension_display_path(path: &JsString) -> ResourceDisplayResult<JsString> {
-    let display = format_display_path(path)?;
-    let display = display.strip_suffix("/index.ts").unwrap_or(display);
-    Ok(display.strip_suffix("/index.js").unwrap_or(display))
-}
-
-pub(crate) fn format_context_path(path: &JsString, cwd: &JsString) -> ResourceDisplayResult<JsString> {
-    let cwd = node_resolve("", cwd).map_err(resource_path_error)?;
-    let absolute = node_resolve(&cwd, path).map_err(resource_path_error)?;
-    if let Some(relative) = get_cwd_relative_path(&absolute, &cwd).map_err(resource_path_error)? {
-        return Ok(relative);
-    }
-    format_display_path(&absolute)
-}
-
-fn resource_path_error(error: crate::utils::paths::PathError) -> pi_js_compat::node_error::NativeNodeError {
-    error
-        .native_error()
-        .expect("lexical path resolution errors retain their native cause")
-        .clone()
-}
-
-fn normalize_slashes(path: &JsString) -> JsString {
-    path.replace('\\', "/")
-}
-
-pub(crate) fn get_short_path(
-    full_path: &JsString,
-    source_info: Option<&SourceInfo>,
-) -> ResourceDisplayResult<JsString> {
-    if let Some(source_info) = source_info
-        && let Some(base_dir) = source_info.base_dir.as_ref().filter(|dir| !dir.is_empty())
-        && is_package_source(Some(source_info))
-    {
-        let relative = relative_path(base_dir, full_path).map_err(resource_path_error)?;
-        if !relative.is_empty() && relative != "." && !relative.starts_with("..") && !node_is_absolute(&relative) {
-            return Ok(normalize_slashes(&relative));
-        }
-    }
-
-    let source = source_info.map(|info| &info.source);
-    if source.is_some_and(|source| source.starts_with("npm:"))
-        && let Some(captures) = node_modules_path_regex().captures(full_path)
-        && let Some(path) = captures.get(2)
-    {
-        return Ok(path.text());
-    }
-    if source.is_some_and(|source| source.starts_with("git:"))
-        && let Some(captures) = git_path_regex().captures(full_path)
-        && let Some(path) = captures.get(1)
-    {
-        return Ok(path.text());
-    }
-    format_display_path(full_path)
-}
-
-pub(crate) fn get_compact_path_label(
-    resource_path: &JsString,
-    source_info: Option<&SourceInfo>,
-) -> ResourceDisplayResult<JsString> {
-    let short_path = get_short_path(resource_path, source_info)?;
-    let last = compact_segments(&short_path)
-        .next_back()
-        .map(|units| JsString::from_utf16(units.to_vec()));
-    Ok(last.unwrap_or(short_path))
-}
-
-pub(crate) fn get_compact_package_source_label(source_info: Option<&SourceInfo>) -> JsString {
-    let source = source_info.map(|info| info.source.clone()).unwrap_or_default();
-    if let Some(stripped) = source.strip_prefix("npm:") {
-        return if stripped.is_empty() {
-            source.to_owned()
-        } else {
-            stripped.to_owned()
-        };
-    }
-    if let Some(git_source) = parse_git_url(&source) {
-        return if git_source.path.is_empty() {
-            source.to_owned()
-        } else {
-            git_source.path
-        };
-    }
-    source.to_owned()
-}
-
-pub(crate) fn get_compact_extension_label(
-    resource_path: &JsString,
-    source_info: Option<&SourceInfo>,
-) -> ResourceDisplayResult<JsString> {
-    if !is_package_source(source_info) {
-        return get_compact_path_label(resource_path, source_info);
-    }
-    let source_label = get_compact_package_source_label(source_info);
-    if source_label.is_empty() {
-        return get_compact_path_label(resource_path, source_info);
-    }
-    let short_path = normalize_slashes(&get_short_path(resource_path, source_info)?);
-    let package_path = short_path.strip_prefix("extensions/").unwrap_or(short_path.clone());
-    let parsed = parse_posix_path(&package_path);
-    if parsed.name == "index" {
-        if parsed.dir.is_empty() || parsed.dir == "." {
-            return Ok(source_label);
-        }
-        return Ok(js_format!("{}:{}", source_label, parsed.dir));
-    }
-    Ok(js_format!("{}:{}", source_label, package_path))
-}
-
-struct ParsedPath {
-    dir: JsString,
-    name: JsString,
-}
-
-fn parse_posix_path(path: &JsString) -> ParsedPath {
-    let base = node_basename(path);
-    let extension = node_extname(&base);
-    let units = path.units();
-    let root_length = usize::from(units.first() == Some(&u16::from(b'/')));
-    let last_component_end = units.iter().rposition(|unit| *unit != u16::from(b'/'));
-    let directory_end = last_component_end
-        .and_then(|end| units[..=end].iter().rposition(|unit| *unit == u16::from(b'/')))
-        .unwrap_or(root_length)
-        .max(root_length);
-    ParsedPath {
-        dir: path.slice(0, directory_end),
-        name: base.slice(0, base.len() - extension.len()),
-    }
-}
-
-pub(crate) fn get_compact_display_path_segments(resource_path: &JsString) -> ResourceDisplayResult<Vec<JsString>> {
-    let display = format_display_path(resource_path)?;
-    Ok(compact_segments(&display)
-        .map(|units| JsString::from_utf16(units.to_vec()))
-        .collect())
-}
-
-fn compact_segments(path: &JsString) -> impl DoubleEndedIterator<Item = &[u16]> {
-    path.units()
-        .split(|&unit| unit == u16::from(b'/') || unit == u16::from(b'\\'))
-        .filter(|part| !part.is_empty() && *part != [u16::from(b'~')])
-}
-
-fn compact_non_package_extension_label(
-    resource_path: &JsString,
-    index: usize,
-    all_paths: &[Vec<JsString>],
-) -> ResourceDisplayResult<JsString> {
-    let Some(segments) = all_paths.get(index) else {
-        return get_compact_path_label(resource_path, None);
-    };
-    if segments.is_empty() {
-        return get_compact_path_label(resource_path, None);
-    }
-    for segment_count in 1..=segments.len() {
-        let start = segments.len() - segment_count;
-        let candidate = &segments[start..];
-        let unique = all_paths
-            .iter()
-            .enumerate()
-            .all(|(i, other)| i == index || !other.ends_with(candidate));
-        if unique {
-            return Ok(JsString::join(candidate, "/"));
-        }
-    }
-    Ok(JsString::join(segments, "/"))
-}
-
-pub(crate) fn get_compact_extension_labels(
-    extensions: &[(JsString, Option<SourceInfo>)],
-) -> ResourceDisplayResult<Vec<JsString>> {
-    let non_package: Vec<&(JsString, Option<SourceInfo>)> = extensions
-        .iter()
-        .filter(|(_, source_info)| !is_package_source(source_info.as_ref()))
-        .collect();
-    let non_package_segments: Vec<Vec<JsString>> = non_package
-        .iter()
-        .map(|(path, _)| {
-            let mut segments = get_compact_display_path_segments(path)?;
-            if segments.len() > 1
-                && segments
-                    .last()
-                    .is_some_and(|last| last == "index.ts" || last == "index.js")
-            {
-                segments.pop();
-            }
-            Ok(segments)
-        })
-        .collect::<ResourceDisplayResult<_>>()?;
-
-    extensions
-        .iter()
-        .map(|(path, source_info)| {
-            if is_package_source(source_info.as_ref()) {
-                return get_compact_extension_label(path, source_info.as_ref());
-            }
-            match non_package.iter().position(|(candidate, _)| candidate == path) {
-                Some(index) => compact_non_package_extension_label(path, index, &non_package_segments),
-                None => get_compact_path_label(path, source_info.as_ref()),
-            }
-        })
-        .collect()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DisplaySourceInfo {
-    pub label: JsString,
-    pub scope_label: Option<JsString>,
-    pub color: ThemeColor,
-}
-
-pub(crate) fn get_display_source_info(source_info: Option<&SourceInfo>) -> DisplaySourceInfo {
-    let source = source_info
-        .map(|info| info.source.clone())
-        .unwrap_or_else(|| "local".into());
-    let scope = source_info.map(|info| info.scope).unwrap_or(SourceScope::Project);
-    if source == "local" {
-        return match scope {
-            SourceScope::User => DisplaySourceInfo {
-                label: JsString::from("user"),
-                scope_label: None,
-                color: ThemeColor::Muted,
-            },
-            SourceScope::Project => DisplaySourceInfo {
-                label: JsString::from("project"),
-                scope_label: None,
-                color: ThemeColor::Muted,
-            },
-            SourceScope::Temporary => DisplaySourceInfo {
-                label: JsString::from("path"),
-                scope_label: Some(JsString::from("temp")),
-                color: ThemeColor::Muted,
-            },
-        };
-    }
-    if source == "cli" {
-        return DisplaySourceInfo {
-            label: JsString::from("path"),
-            scope_label: (scope == SourceScope::Temporary).then(|| JsString::from("temp")),
-            color: ThemeColor::Muted,
-        };
-    }
-    let scope_label = match scope {
-        SourceScope::User => Some(JsString::from("user")),
-        SourceScope::Project => Some(JsString::from("project")),
-        SourceScope::Temporary => Some(JsString::from("temp")),
-    };
-    DisplaySourceInfo {
-        label: source,
-        scope_label,
-        color: ThemeColor::Accent,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScopeGroupKind {
-    User,
-    Project,
-    Path,
-}
-
-impl ScopeGroupKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::User => "user",
-            Self::Project => "project",
-            Self::Path => "path",
-        }
-    }
-}
-
-pub(crate) fn get_scope_group(source_info: Option<&SourceInfo>) -> ScopeGroupKind {
-    let Some(info) = source_info else {
-        return ScopeGroupKind::Project;
-    };
-    if info.source == "cli" {
-        return ScopeGroupKind::Path;
-    }
-    match info.scope {
-        SourceScope::User => ScopeGroupKind::User,
-        SourceScope::Project => ScopeGroupKind::Project,
-        SourceScope::Temporary => ScopeGroupKind::Path,
-    }
-}
-
-pub(crate) fn is_package_source(source_info: Option<&SourceInfo>) -> bool {
-    package_source(source_info).is_some()
-}
-
-fn package_source(source_info: Option<&SourceInfo>) -> Option<&JsString> {
-    let source = &source_info?.source;
-    (source.starts_with("npm:") || source.starts_with("git:")).then_some(source)
-}
-
-#[derive(Debug)]
-pub(crate) struct ScopeGroupItem {
-    pub path: JsString,
-    pub source_info: Option<SourceInfo>,
-}
-
-#[derive(Debug)]
-pub(crate) struct ScopeGroup {
-    pub scope: ScopeGroupKind,
-    pub paths: Vec<ScopeGroupItem>,
-    pub packages: IndexMap<JsString, Vec<ScopeGroupItem>>,
-}
-
-pub(crate) fn build_scope_groups(items: impl IntoIterator<Item = ScopeGroupItem>) -> Vec<ScopeGroup> {
-    let mut user = ScopeGroup {
-        scope: ScopeGroupKind::User,
-        paths: Vec::new(),
-        packages: IndexMap::new(),
-    };
-    let mut project = ScopeGroup {
-        scope: ScopeGroupKind::Project,
-        paths: Vec::new(),
-        packages: IndexMap::new(),
-    };
-    let mut path = ScopeGroup {
-        scope: ScopeGroupKind::Path,
-        paths: Vec::new(),
-        packages: IndexMap::new(),
-    };
-    for item in items {
-        let group = match get_scope_group(item.source_info.as_ref()) {
-            ScopeGroupKind::User => &mut user,
-            ScopeGroupKind::Project => &mut project,
-            ScopeGroupKind::Path => &mut path,
-        };
-        if let Some(source) = package_source(item.source_info.as_ref()) {
-            group.packages.entry(source.clone()).or_default().push(item);
-        } else {
-            group.paths.push(item);
-        }
-    }
-    [project, user, path]
-        .into_iter()
-        .filter(|group| !group.paths.is_empty() || !group.packages.is_empty())
-        .collect()
-}
-
-pub(crate) fn format_scope_groups(
-    groups: &[ScopeGroup],
-    format_path: impl Fn(&ScopeGroupItem) -> ResourceDisplayResult<JsString>,
-    format_package_path: impl Fn(&ScopeGroupItem, &JsString) -> ResourceDisplayResult<JsString>,
-) -> ResourceDisplayResult<JsString> {
-    with_theme(|theme| {
-        let mut lines: Vec<JsString> = Vec::new();
-        for group in groups {
-            lines.push(js_format!("  {}", theme.fg(ThemeColor::Accent, group.scope.as_str())));
-
-            let mut sorted_paths: Vec<&ScopeGroupItem> = group.paths.iter().collect();
-            sorted_paths.sort_by(|left, right| {
-                pi_js_compat::collator::locale_compare_utf16(left.path.units(), right.path.units())
-            });
-            for item in sorted_paths {
-                lines.push(theme.fg(ThemeColor::Dim, &js_format!("    {}", format_path(item)?)));
-            }
-
-            let mut sorted_packages: Vec<(&JsString, &Vec<ScopeGroupItem>)> = group.packages.iter().collect();
-            sorted_packages.sort_by(|(left, _), (right, _)| {
-                pi_js_compat::collator::locale_compare_utf16(left.units(), right.units())
-            });
-            for (source, items) in sorted_packages {
-                lines.push(js_format!("    {}", theme.fg(ThemeColor::MdLink, source)));
-                let mut sorted_items: Vec<&ScopeGroupItem> = items.iter().collect();
-                sorted_items.sort_by(|left, right| {
-                    pi_js_compat::collator::locale_compare_utf16(left.path.units(), right.path.units())
-                });
-                for item in sorted_items {
-                    lines.push(theme.fg(
-                        ThemeColor::Dim,
-                        &js_format!("      {}", format_package_path(item, source)?),
-                    ));
-                }
-            }
-        }
-        Ok(JsString::join(lines, "\n"))
-    })
-}
-
 fn loaded_theme_source_path(theme: &Theme) -> Option<&JsString> {
     theme.source_path.as_ref().filter(|path| !path.is_empty())
-}
-
-pub(crate) fn find_source_info_for_path<'a>(
-    path: &JsString,
-    source_infos: &'a HashMap<JsString, SourceInfo>,
-) -> Option<&'a SourceInfo> {
-    if let Some(exact) = source_infos.get(path) {
-        return Some(exact);
-    }
-    let mut current = path.clone();
-    while let Some(index) = current.units().iter().rposition(|unit| *unit == 0x2f) {
-        current = current.slice(0, index);
-        if let Some(parent) = source_infos.get(&current) {
-            return Some(parent);
-        }
-    }
-    None
-}
-
-pub(crate) fn format_path_with_source(
-    path: &JsString,
-    source_info: Option<&SourceInfo>,
-) -> ResourceDisplayResult<JsString> {
-    if let Some(source_info) = source_info {
-        let short_path = get_short_path(path, Some(source_info))?;
-        let display = get_display_source_info(Some(source_info));
-        let label_text = match display.scope_label {
-            Some(scope_label) => js_format!("{} ({})", display.label, scope_label),
-            None => display.label,
-        };
-        return Ok(js_format!("{} {}", label_text, short_path));
-    }
-    format_display_path(path)
-}
-
-pub(crate) fn format_diagnostics(
-    diagnostics: &[ResourceDiagnostic],
-    source_infos: &HashMap<JsString, SourceInfo>,
-) -> ResourceDisplayResult<JsString> {
-    with_theme(|theme| {
-        let mut lines: Vec<JsString> = Vec::new();
-        let mut collisions = IndexMap::new();
-        let mut other: Vec<&ResourceDiagnostic> = Vec::new();
-        for diagnostic in diagnostics {
-            if diagnostic.diagnostic_type == ResourceDiagnosticType::Collision
-                && let Some(collision) = &diagnostic.collision
-            {
-                collisions
-                    .entry(&collision.name)
-                    .or_insert_with(Vec::new)
-                    .push(collision);
-            } else {
-                other.push(diagnostic);
-            }
-        }
-
-        push_collision_lines(&mut lines, theme, &collisions, source_infos)?;
-        push_other_diagnostic_lines(&mut lines, theme, &other, source_infos)?;
-        Ok(JsString::join(lines, "\n"))
-    })
-}
-
-fn push_collision_lines(
-    lines: &mut Vec<JsString>,
-    theme: &Theme,
-    collisions: &IndexMap<&JsString, Vec<&crate::core::diagnostics::ResourceCollision>>,
-    source_infos: &HashMap<JsString, SourceInfo>,
-) -> ResourceDisplayResult<()> {
-    for (name, collision_list) in collisions {
-        let Some(first) = collision_list.first() else {
-            continue;
-        };
-        lines.push(theme.fg(ThemeColor::Warning, &js_format!("  \"{}\" collision:", name)));
-        lines.push(theme.fg(
-            ThemeColor::Dim,
-            &js_format!(
-                "    {} {}",
-                theme.fg(ThemeColor::Success, "✓"),
-                format_path_with_source(
-                    &first.winner_path,
-                    find_source_info_for_path(&first.winner_path, source_infos)
-                )?
-            ),
-        ));
-        for collision in collision_list {
-            lines.push(theme.fg(
-                ThemeColor::Dim,
-                &js_format!(
-                    "    {} {} (skipped)",
-                    theme.fg(ThemeColor::Warning, "✗"),
-                    format_path_with_source(
-                        &collision.loser_path,
-                        find_source_info_for_path(&collision.loser_path, source_infos)
-                    )?
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn push_other_diagnostic_lines(
-    lines: &mut Vec<JsString>,
-    theme: &Theme,
-    other: &[&ResourceDiagnostic],
-    source_infos: &HashMap<JsString, SourceInfo>,
-) -> ResourceDisplayResult<()> {
-    for diagnostic in other {
-        let color = if diagnostic.diagnostic_type == ResourceDiagnosticType::Error {
-            ThemeColor::Error
-        } else {
-            ThemeColor::Warning
-        };
-        match diagnostic.path.as_ref().filter(|path| !path.is_empty()) {
-            Some(path) => {
-                lines.push(theme.fg(
-                    color,
-                    &js_format!(
-                        "  {}",
-                        format_path_with_source(path, find_source_info_for_path(path, source_infos))?
-                    ),
-                ));
-                lines.push(theme.fg(color, &js_format!("    {}", diagnostic.message)));
-            }
-            None => lines.push(theme.fg(color, &js_format!("  {}", diagnostic.message))),
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn format_compact_list(items: &[JsString], sort: bool) -> JsString {
@@ -1187,8 +612,8 @@ pub(crate) fn format_compact_list(items: &[JsString], sort: bool) -> JsString {
     with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("  {}", JsString::join(labels, ", "))))
 }
 
-pub(crate) fn section_header(name: &JsString, color: ThemeColor) -> JsString {
-    with_theme(|theme| theme.fg(color, &js_format!("[{}]", name)))
+pub(crate) fn section_header(name: &str) -> JsString {
+    with_theme(|theme| theme.fg(ThemeColor::MdHeading, &js_format!("[{}]", name)))
 }
 
 /// `ExpandableText`: text whose content depends on the expansion state.
@@ -5994,13 +5419,7 @@ impl InteractiveMode {
             self.show_context_and_rule_sections(&agents_files, &rules_files, &cwd, expanded)?;
             if !active_tools.is_empty() {
                 let tool_list = format_compact_list(&active_tools, true);
-                self.add_loaded_section(
-                    &JsString::from("Tools"),
-                    &tool_list,
-                    &tool_list,
-                    ThemeColor::MdHeading,
-                    expanded,
-                );
+                self.add_loaded_section("Tools", tool_list.clone(), tool_list, expanded);
             }
             self.show_skill_section(&skills, expanded)?;
             let prompt_templates = self.session().prompt_templates();
@@ -6069,10 +5488,9 @@ impl InteractiveMode {
                 .map(|file| format_context_path(&file.path, cwd))
                 .collect::<ResourceDisplayResult<Vec<_>>>()?;
             self.add_loaded_section(
-                &JsString::from("Context"),
-                &format_compact_list(&compact_items, false),
-                &expanded_body,
-                ThemeColor::MdHeading,
+                "Context",
+                format_compact_list(&compact_items, false),
+                expanded_body,
                 expanded,
             );
         }
@@ -6094,10 +5512,9 @@ impl InteractiveMode {
                 .map(|file| format_display_path(&file.path))
                 .collect::<ResourceDisplayResult<Vec<_>>>()?;
             self.add_loaded_section(
-                &JsString::from("User Rules"),
-                &format_compact_list(&compact_items, false),
-                &expanded_body,
-                ThemeColor::MdHeading,
+                "User Rules",
+                format_compact_list(&compact_items, false),
+                expanded_body,
                 expanded,
             );
         }
@@ -6121,10 +5538,9 @@ impl InteractiveMode {
             )?;
             let compact_items = skills.skills.iter().map(|skill| skill.name.clone()).collect::<Vec<_>>();
             self.add_loaded_section(
-                &JsString::from("Skills"),
-                &format_compact_list(&compact_items, true),
-                &expanded_body,
-                ThemeColor::MdHeading,
+                "Skills",
+                format_compact_list(&compact_items, true),
+                expanded_body,
                 expanded,
             );
         }
@@ -6161,10 +5577,9 @@ impl InteractiveMode {
                 .map(|template| js_format!("/{}", template.name))
                 .collect::<Vec<_>>();
             self.add_loaded_section(
-                &JsString::from("Prompts"),
-                &format_compact_list(&compact_items, true),
-                &expanded_body,
-                ThemeColor::MdHeading,
+                "Prompts",
+                format_compact_list(&compact_items, true),
+                expanded_body,
                 expanded,
             );
         }
@@ -6197,10 +5612,9 @@ impl InteractiveMode {
             )?;
             let compact_labels = get_compact_extension_labels(&listed_extensions)?;
             self.add_loaded_section(
-                &JsString::from("Extensions"),
-                &format_compact_list(&compact_labels, true),
-                &expanded_body,
-                ThemeColor::MdHeading,
+                "Extensions",
+                format_compact_list(&compact_labels, true),
+                expanded_body,
                 expanded,
             );
         }
@@ -6235,10 +5649,9 @@ impl InteractiveMode {
                 })
                 .collect::<ResourceDisplayResult<Vec<_>>>()?;
             self.add_loaded_section(
-                &JsString::from("Themes"),
-                &format_compact_list(&compact_items, true),
-                &expanded_body,
-                ThemeColor::MdHeading,
+                "Themes",
+                format_compact_list(&compact_items, true),
+                expanded_body,
                 expanded,
             );
         }
@@ -6264,17 +5677,13 @@ impl InteractiveMode {
 
     fn add_loaded_section(
         &self,
-        name: &JsString,
-        collapsed_body: &JsString,
-        expanded_body: &JsString,
-        color: ThemeColor,
+        name: &'static str,
+        collapsed_body: JsString,
+        expanded_body: JsString,
         expanded: bool,
     ) {
         // Frozen getters rebuild the header from the live theme on every expansion toggle.
-        let section_text = |body: &JsString| {
-            let (name, body) = (name.clone(), body.clone());
-            move || js_format!("{}\n{}", section_header(&name, color), body)
-        };
+        let section_text = move |body: JsString| move || js_format!("{}\n{}", section_header(name), body);
         let section = ExpandableText::new(
             section_text(collapsed_body),
             section_text(expanded_body),
@@ -27303,6 +26712,11 @@ mod ui_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modes::interactive::loaded_resources_format::{
+        DisplaySourceInfo, ScopeGroupKind, find_source_info_for_path, get_compact_display_path_segments,
+        get_compact_extension_label, get_display_source_info,
+    };
+    use crate::utils::paths::relative_path;
 
     fn js_path(path: &Path) -> JsString {
         JsString::from(path.to_str().expect("utf-8 test path"))
@@ -27710,25 +27124,6 @@ mod tests {
             get_compact_display_path_segments(&JsString::from("/tmp/x/index.ts")).unwrap(),
             vec!["tmp".to_owned(), "x".to_owned(), "index.ts".to_owned()]
         );
-    }
-
-    #[test]
-    fn parsed_posix_paths_match_node_shape() {
-        assert_eq!(parse_posix_path(&JsString::from("index.ts")).dir, "");
-        assert_eq!(parse_posix_path(&JsString::from("index.ts")).name, "index");
-        assert_eq!(parse_posix_path(&JsString::from("subagents/index.ts")).dir, "subagents");
-        assert_eq!(parse_posix_path(&JsString::from("subagents/index.ts")).name, "index");
-        assert_eq!(parse_posix_path(&JsString::from("answer.ts")).name, "answer");
-        for (path, dir) in [
-            ("/a.ts", "/"),
-            ("foo//", ""),
-            ("//foo", "/"),
-            ("a//b.ts", "a/"),
-            ("///", "/"),
-            ("", ""),
-        ] {
-            assert_eq!(parse_posix_path(&JsString::from(path)).dir, dir, "path {path}");
-        }
     }
 
     #[test]
