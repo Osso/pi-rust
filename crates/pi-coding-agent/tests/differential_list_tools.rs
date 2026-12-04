@@ -110,12 +110,22 @@ fn cases() -> Vec<Case> {
         Case {
             id: 28_505,
             name: "combining marks and visible column widths",
-            tools: vec![tool(
-                "日本語",
-                &"e\u{0301}".repeat(30),
-                "package:日本語",
-                "/pkg/日本語.ts",
-            )],
+            tools: vec![
+                tool("日本語", &"e\u{0301}".repeat(30), "package:日本語", "/pkg/日本語.ts"),
+                tool(
+                    "wide-👩‍💻",
+                    "\x1b[32m界 👩‍💻\x1b[0m",
+                    "package:\x1b[35m界\x1b[0m",
+                    "/pkg/wide.ts",
+                ),
+                tool(
+                    "longer-tool-name",
+                    "Longer description forces visible column widths",
+                    "extension:/ext/longer-tool.ts",
+                    "/ext/longer-tool.ts",
+                ),
+                tool("日本語z", "", "package:last\u{feff}", "/pkg/last.ts"),
+            ],
             active: Vec::new(),
         },
     ]

@@ -8,7 +8,7 @@ Rust: `crates/pi-coding-agent-tools/src/cli/list_tools.rs`; the coding-agent fac
 
 **VERIFIED (pinned source diff):** Descriptions replace each ECMAScript whitespace run with one space and trim both ends. The formatter returns normalized text when its visible width is at most 54 columns; otherwise, it takes a strict 51-column slice, trims its end, and appends `...`. Table widths, right padding, and dash separators use visible terminal columns.
 
-Rust now normalizes with `is_js_whitespace_unit`, truncates with `pi_tui::slice_by_column(..., true)`, and uses `pi_tui::visible_width` for column widths and padding. It preserves source labels, active flags, locale name sorting, two-space separators, line trimming, empty output, and the `console.log` newline.
+Rust now normalizes with `is_js_whitespace_unit`, truncates with `pi_tui::slice_by_column(..., true)`, and uses `pi_tui::visible_width` for column widths and padding. It preserves source labels, active flags, locale name sorting, empty output, and the `console.log` newline. The shared tools and [extensions inventory](list-extensions.md) table builder pads non-final cells to their column widths using visible terminal columns and joins cells with two spaces. It applies JavaScript `trimEnd` semantics to the complete row, including when the final cell is empty. The separator row is built independently from column-width dash runs joined with two spaces.
 
 ## Behavior and proof mapping
 
@@ -26,7 +26,7 @@ The source oracle runs from `crates/pi-coding-agent/tests/differential_list_tool
 
 ## Test status
 
-**VERIFIED (pinned Node v26.11.1 + Rust):** `PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64 CARGO_BUILD_JOBS=4 cargo test -p pi-coding-agent --test suite_tools differential_list_tools:: -- --nocapture` passes 3/3 native tests. The source differential matches all six fixtures (`/tmp/pi-rust-repin2/cli/logs/list-tools-targeted-current-pin.log`).
+**VERIFIED (pinned Node v26.11.1 + Rust):** `PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64 CARGO_BUILD_JOBS=4 cargo test -p pi-coding-agent --test suite_tools differential_list_tools:: -- --nocapture` passes 3/3 native tests. The frozen TypeScript output comparison is byte-for-byte and matches all six fixtures (`/tmp/pi-rust-repin2/cli/logs/list-tools-targeted-current-pin.log`).
 
 ## Discrepancies
 
