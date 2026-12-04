@@ -36,6 +36,10 @@ Debug-build first compile+match times on the same multi-construct snippet, gramm
 
 New all-189 differential: 4.63 s including TS oracle; previous engine's native all-189 loop: 16.05 s. SAS's bounded slowdown is reported, not hidden behind an alternate matcher.
 
+## Raw HTML emission
+
+`render_node` writes span tags and escaped text into one UTF-16 buffer. Keyword and mode-buffer flushes move their owned strings into text nodes. Plaintext auto-detection, illegal results and safe-mode results use the same escaping routine to produce standalone HTML. `raw_html_preserves_utf16_around_adjacent_escaped_characters` checks all five escapes and unpaired surrogates through both explicit plaintext and auto-detection.
+
 ## Proof ledger and boundaries
 
 `/tmp/pi-rust-repin-lossless-js-libs/` contains `red-highlight.log` (old scalar API replaces a TS-created lone surrogate), `green-highlight-initial.log`, `green-highlight-expanded.log`, `highlight-development-suites1.log` (23 tests, including the existing all-189 and themed differentials), and `highlight-baseline-wall-time.log` (temporary old-engine benchmark). All runtime proofs use the mandatory runner; standalone harness uses the actual worktree sources because unrelated coding-agent lanes block the crate. `green-highlight-final-suites.log` covers the final source (24 tests across six dedicated suites, including direct raw HTML/entity APIs and all 189 generated grammars); all PASS, with no compiler warnings. The frozen oracle intentionally logs three unknown-language diagnostics to stderr.

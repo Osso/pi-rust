@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pi_coding_agent::utils::syntax_highlight::{
-    HighlightOptions, HighlightTheme, highlight, render_highlighted_html, supports_language,
+    HighlightOptions, HighlightTheme, highlight, highlight_html, render_highlighted_html, supports_language,
 };
 
 fn theme(pairs: &[(&str, &str)]) -> HighlightTheme {
@@ -96,6 +96,23 @@ fn unregistered_languages_return_the_frozen_error() {
         },
     );
     assert_eq!(rendered.unwrap_err().message, "Unknown language: \"not-a-language\"");
+}
+
+#[test]
+fn raw_html_preserves_utf16_around_adjacent_escaped_characters() {
+    let prefix = JsString::from("left ") + JsString::from_utf16(vec![0xd800]);
+    let suffix = JsString::from_utf16(vec![0xdc00]) + " right";
+    let code = prefix.clone() + "&<>\"'&lt;" + &suffix;
+    let expected = prefix + "&amp;&lt;&gt;&quot;&#x27;&amp;lt;" + suffix;
+    // Explicit plaintext uses the token emitter; an empty subset selects the plain auto result.
+    for language in [Some("plaintext".into()), None] {
+        let options = HighlightOptions {
+            language,
+            language_subset: Some(vec![]),
+            ..Default::default()
+        };
+        assert_eq!(highlight_html(&code, &options).unwrap(), expected);
+    }
 }
 
 #[test]

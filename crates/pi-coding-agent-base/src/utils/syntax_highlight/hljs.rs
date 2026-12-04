@@ -14,8 +14,6 @@ type CompiledKeywords = BTreeMap<JsString, (String, i64)>;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use super::escape_html;
-
 const CLASS_PREFIX: &str = "hljs-";
 const COMMON_KEYWORDS: [&str; 12] = [
     "of", "and", "for", "in", "not", "or", "if", "then", "parent", "list", "value", "do",
@@ -310,7 +308,7 @@ fn highlight_auto_internal(code: &JsString, subset: Option<&[JsString]>) -> (Hig
             .collect(),
     };
     let mut plaintext_emitter = Emitter::new();
-    plaintext_emitter.add_text(code);
+    plaintext_emitter.add_text(code.clone());
     let mut results = vec![(
         HighlightResult {
             value: escape_html(code),
@@ -913,11 +911,11 @@ impl Emitter {
         }
     }
 
-    fn add_text(&mut self, text: &JsString) {
+    fn add_text(&mut self, text: JsString) {
         if text.is_empty() {
             return;
         }
-        self.children().push(Child::Text(text.to_owned()));
+        self.children().push(Child::Text(text));
     }
 
     fn open_node(&mut self, kind: &str) {
@@ -937,7 +935,7 @@ impl Emitter {
         }
     }
 
-    fn add_keyword(&mut self, text: &JsString, kind: &str) {
+    fn add_keyword(&mut self, text: JsString, kind: &str) {
         if text.is_empty() {
             return;
         }
@@ -968,30 +966,56 @@ impl Emitter {
     }
 
     fn to_html(&self) -> JsString {
-        let mut output = JsString::default();
+        let mut output = Vec::new();
         render_node(&self.nodes, 0, &mut output);
-        output
+        JsString::from_utf16(output)
     }
 }
 
-fn render_node(nodes: &[EmitNode], index: usize, output: &mut JsString) {
+fn render_node(nodes: &[EmitNode], index: usize, output: &mut Vec<u16>) {
     let node = &nodes[index];
     if let Some(kind) = &node.kind {
-        if node.sublanguage {
-            output.push_str(format!("<span class=\"{kind}\">"));
-        } else {
-            output.push_str(format!("<span class=\"{CLASS_PREFIX}{kind}\">"));
+        output.extend("<span class=\"".encode_utf16());
+        if !node.sublanguage {
+            output.extend(CLASS_PREFIX.encode_utf16());
         }
+        output.extend(kind.encode_utf16());
+        output.extend("\">".encode_utf16());
     }
     for child in &node.children {
         match child {
-            Child::Text(text) => output.push_str(escape_html(text)),
+            Child::Text(text) => append_escaped_html(output, text),
             Child::Node(child) => render_node(nodes, *child, output),
         }
     }
     if node.kind.is_some() {
-        output.push_str("</span>");
+        output.extend("</span>".encode_utf16());
     }
+}
+
+fn escape_html(text: &JsString) -> JsString {
+    let mut output = Vec::with_capacity(text.len());
+    append_escaped_html(&mut output, text);
+    JsString::from_utf16(output)
+}
+
+fn append_escaped_html(output: &mut Vec<u16>, text: &JsString) {
+    let units = text.units();
+    let mut start = 0;
+    for (index, &unit) in units.iter().enumerate() {
+        let entity = match unit {
+            38 => "&amp;",
+            60 => "&lt;",
+            62 => "&gt;",
+            34 => "&quot;",
+            39 => "&#x27;",
+            _ => continue,
+        };
+        output.extend_from_slice(&units[start..index]);
+        output.extend(entity.encode_utf16());
+        start = index + 1;
+    }
+    output.extend_from_slice(&units[start..]);
 }
 
 struct Highlighted {
@@ -1358,13 +1382,8 @@ impl Highlighter<'_> {
 
     fn start_new_mode(&mut self, mode: usize) {
         if let Some(class_name) = &self.language.modes[mode].class_name {
-            let kind = self
-                .language
-                .class_name_aliases
-                .get(class_name)
-                .cloned()
-                .unwrap_or_else(|| class_name.clone());
-            self.emitter.open_node(&kind);
+            let kind = self.language.class_name_aliases.get(class_name).unwrap_or(class_name);
+            self.emitter.open_node(kind);
         }
         let parent = self.top_mode();
         self.entries.push(Entry { mode, parent });
@@ -1384,11 +1403,11 @@ impl Highlighter<'_> {
         let mode = &language.modes[self.top_mode()];
         let buffer = std::mem::take(&mut self.mode_buffer);
         if mode.keywords.is_empty() {
-            self.emitter.add_text(&buffer);
+            self.emitter.add_text(buffer);
             return;
         }
         let Some(pattern) = mode.keyword_pattern.as_ref() else {
-            self.emitter.add_text(&buffer);
+            self.emitter.add_text(buffer);
             return;
         };
         let case_insensitive = self.language.case_insensitive;
@@ -1397,33 +1416,28 @@ impl Highlighter<'_> {
         for matched in pattern.find_iter(&buffer) {
             let (start, end, text) = (matched.start(), matched.end(), matched.text());
             pending.push_str(buffer.slice(last, start));
-            let key = if case_insensitive {
-                text.to_lowercase()
+            let keyword = if case_insensitive {
+                mode.keywords.get(&text.to_lowercase())
             } else {
-                text.clone()
+                mode.keywords.get(&text)
             };
-            match mode.keywords.get(&key) {
+            match keyword {
                 Some((kind, score)) => {
-                    self.emitter.add_text(&pending);
-                    pending = JsString::default();
+                    self.emitter.add_text(std::mem::take(&mut pending));
                     self.relevance += score;
                     if kind.starts_with('_') {
-                        pending.push_str(&text);
+                        pending.push_str(text);
                     } else {
-                        let class_name = language
-                            .class_name_aliases
-                            .get(kind)
-                            .cloned()
-                            .unwrap_or_else(|| kind.clone());
-                        self.emitter.add_keyword(&text, &class_name);
+                        let class_name = language.class_name_aliases.get(kind).unwrap_or(kind);
+                        self.emitter.add_keyword(text, class_name);
                     }
                 }
-                None => pending.push_str(&text),
+                None => pending.push_str(text),
             }
             last = end;
         }
         pending.push_str(buffer.slice(last, buffer.len()));
-        self.emitter.add_text(&pending);
+        self.emitter.add_text(pending);
     }
 
     fn process_sub_language(&mut self) {
@@ -1435,11 +1449,11 @@ impl Highlighter<'_> {
         let result = match sub_language {
             Some(SubLanguage::One(name)) => {
                 let Some(key) = resolve_language(&JsString::from(&name)) else {
-                    self.emitter.add_text(&buffer);
+                    self.emitter.add_text(buffer);
                     return;
                 };
                 let Some(language) = compiled(&key) else {
-                    self.emitter.add_text(&buffer);
+                    self.emitter.add_text(buffer);
                     return;
                 };
                 let continuation = self.continuations.get(&key).copied();
@@ -1480,7 +1494,7 @@ impl Highlighter<'_> {
         let mut current = self.top_mode();
         while current != language.root {
             if let Some(class_name) = &language.modes[current].class_name {
-                chain.push(class_name.clone());
+                chain.push(class_name);
             }
             let Some(parent) = language.modes[current].first_parent else {
                 break;
@@ -1488,13 +1502,8 @@ impl Highlighter<'_> {
             current = parent;
         }
         for class_name in chain.into_iter().rev() {
-            let kind = self
-                .language
-                .class_name_aliases
-                .get(&class_name)
-                .cloned()
-                .unwrap_or(class_name);
-            self.emitter.open_node(&kind);
+            let kind = language.class_name_aliases.get(class_name).unwrap_or(class_name);
+            self.emitter.open_node(kind);
         }
     }
 }

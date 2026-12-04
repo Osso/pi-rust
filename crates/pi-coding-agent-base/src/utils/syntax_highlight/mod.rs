@@ -155,18 +155,3 @@ fn scope_from_span_tag(tag: &JsString) -> Option<JsString> {
     WORD.find_iter(class_value)
         .find_map(|word| word.text().strip_prefix(HIGHLIGHT_CLASS_PREFIX))
 }
-
-fn escape_html(text: &JsString) -> JsString {
-    let mut output = JsString::default();
-    for unit in text.units() {
-        match unit {
-            38 => output.push_str("&amp;"),
-            60 => output.push_str("&lt;"),
-            62 => output.push_str("&gt;"),
-            34 => output.push_str("&quot;"),
-            39 => output.push_str("&#x27;"),
-            other => output.push_unit(*other),
-        }
-    }
-    output
-}
