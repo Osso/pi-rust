@@ -56,7 +56,7 @@ pub struct OutputAccumulator {
     max_bytes: f64,
     max_rolling_bytes: f64,
     decoder: Utf8StreamDecoder,
-    raw_chunks: Vec<Vec<u8>>,
+    pending_raw_bytes: Vec<u8>,
     tail_text: String,
     tail_starts_at_line_boundary: bool,
     total_raw_bytes: usize,
@@ -82,7 +82,7 @@ impl OutputAccumulator {
             max_bytes: options.max_bytes,
             max_rolling_bytes: js_math_max(options.max_bytes * 2.0, 1.0),
             decoder: Utf8StreamDecoder::new(),
-            raw_chunks: Vec::new(),
+            pending_raw_bytes: Vec::new(),
             tail_text: String::new(),
             tail_starts_at_line_boundary: true,
             total_raw_bytes: 0,
@@ -126,8 +126,8 @@ impl OutputAccumulator {
         if self.temp_file.is_some() || self.should_use_temp_file() {
             self.ensure_temp_file()?;
             self.write_to_temp_file(data);
-        } else if !data.is_empty() {
-            self.raw_chunks.push(data.to_vec());
+        } else {
+            self.pending_raw_bytes.extend_from_slice(data);
         }
         Ok(())
     }
@@ -295,7 +295,7 @@ impl OutputAccumulator {
         if let Some(error) = pi_js_compat::node_fs::node_path_argument_error(&path) {
             return Err(NativeNodeError::from(error));
         }
-        let chunks = std::mem::take(&mut self.raw_chunks);
+        let pending = std::mem::take(&mut self.pending_raw_bytes);
         self.temp_file_stream_exists = true;
         match File::create(encode_node_utf8(&path)) {
             Ok(file) => self.temp_file = Some(file),
@@ -306,9 +306,7 @@ impl OutputAccumulator {
                 return Ok(());
             }
         }
-        for chunk in chunks {
-            self.write_to_temp_file(&chunk);
-        }
+        self.write_to_temp_file(&pending);
         Ok(())
     }
 

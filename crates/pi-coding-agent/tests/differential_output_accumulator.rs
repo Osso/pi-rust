@@ -422,8 +422,14 @@ fn targeted_cases() -> Vec<Case> {
         max_bytes: 8,
         ..case(name, vec![format!("{}🙂\n{trailing}\n", "é".repeat(25)).into_bytes()])
     };
+    let mut spill_chunks = vec![b"\xef\xbb\xbf\xff\n".to_vec(), vec![]];
+    spill_chunks.extend((0..40).map(|index| format!("line-{index:02}\n").into_bytes()));
     vec![
         case("empty", vec![]),
+        Case {
+            max_bytes: 256,
+            ..case("many-small-chunks-spill", spill_chunks)
+        },
         clipped_tail("rolling-js-blank", "\u{00a0}"),
         clipped_tail("rolling-js-nonblank", "\u{0085}"),
         case("ascii", vec![b"one\ntwo\nthree".to_vec()]),
