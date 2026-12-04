@@ -130,7 +130,9 @@ fn escape_inventory_label(label: &mut JsString) {
     *label = if std::path::MAIN_SEPARATOR == '\\' {
         label.replace("\t", r"\t")
     } else {
-        AMBIGUOUS_BACKSLASHES.replace_all(label, "$&$&").replace("\t", r"\t")
+        AMBIGUOUS_BACKSLASHES
+            .replace_all(std::mem::take(label), "$&$&")
+            .replace("\t", r"\t")
     };
 }
 
