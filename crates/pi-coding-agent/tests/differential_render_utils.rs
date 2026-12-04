@@ -140,6 +140,9 @@ fn text_and_path_render_cases(home: &str) -> Vec<(Value, Value)> {
         vec!["one", "two"],
         vec!["\u{1b}[31mred\u{1b}[0m\r\n", "x\u{0}y"],
         vec!["text\u{7f}\u{80}\u{9f}end"],
+        // An OSC would be stripped across even a newline if blocks were joined first.
+        // Per-block sanitation instead yields "before]\n0;titleafter\n\nlast".
+        vec!["before\u{1b}]", "0;title\u{7}after", "\u{0}\u{7f}\u{80}\r", "last"],
     ] {
         let content = texts
             .iter()

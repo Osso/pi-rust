@@ -169,6 +169,11 @@ pub fn sanitize_tool_display_text(text: &JsString) -> JsString {
 
 fn filter_tool_display_text(text: &JsString, preserve_carriage_returns: bool) -> JsString {
     let mut output = Vec::new();
+    append_filtered_display_text(&mut output, text, preserve_carriage_returns);
+    JsString::from_utf16(output)
+}
+
+fn append_filtered_display_text(output: &mut Vec<u16>, text: &JsString, preserve_carriage_returns: bool) {
     for_each_ansi_free_span(text, |span| {
         output.extend(span.iter().copied().filter(|&unit| {
             let preserve_cr = preserve_carriage_returns || unit != 0x0d;
@@ -176,7 +181,6 @@ fn filter_tool_display_text(text: &JsString, preserve_carriage_returns: bool) ->
             preserve_cr && !is_c1_control && is_shell_display_unit(unit)
         }));
     });
-    JsString::from_utf16(output)
 }
 
 /// `linkPath`: wrap styled text in an OSC 8 link when the terminal supports hyperlinks.
@@ -204,10 +208,17 @@ pub fn get_text_output(result: Option<&AgentToolResult>, show_images: bool) -> J
         return JsString::default();
     };
     let texts = result.content.iter().filter_map(|block| match block {
-        TextOrImageContent::Text(text) => Some(normalize_display_text(&text.text)),
+        TextOrImageContent::Text(text) => Some(&text.text),
         TextOrImageContent::Image(_) => None,
     });
-    let mut output = JsString::join(texts, "\n");
+    let mut units = Vec::new();
+    for (index, text) in texts.enumerate() {
+        if index > 0 {
+            units.push(u16::from(b'\n'));
+        }
+        append_filtered_display_text(&mut units, text, false);
+    }
+    let mut output = JsString::from_utf16(units);
     if get_capabilities().images.is_some() && show_images {
         return output;
     }
