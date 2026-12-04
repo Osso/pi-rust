@@ -1,6 +1,7 @@
 //! Bash execution with streaming and truncation (`core/bash-executor.ts`).
 
 use crate::utils::paths::node_join;
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
 use std::sync::Arc;
@@ -95,8 +96,8 @@ struct OutputCollector {
 
 struct CollectorState {
     on_chunk: Option<BashChunkCallback>,
-    output_chunks: Vec<JsString>,
-    output_bytes: usize,
+    output_chunks: VecDeque<JsString>,
+    retained_units: usize,
     total_bytes: usize,
     temp_file_path: Option<JsString>,
     temp_file: SpillFile,
@@ -116,8 +117,8 @@ impl OutputCollector {
         Self {
             state: Arc::new(std::sync::Mutex::new(CollectorState {
                 on_chunk,
-                output_chunks: Vec::new(),
-                output_bytes: 0,
+                output_chunks: VecDeque::new(),
+                retained_units: 0,
                 total_bytes: 0,
                 temp_file_path: None,
                 temp_file: SpillFile::Absent,
@@ -148,8 +149,7 @@ impl OutputCollector {
         self.flush_output()?;
         let result = {
             let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let full_output = JsString::join(&state.output_chunks, "");
-            let truncation = truncate_tail(full_output, TruncationOptions::default());
+            let truncation = truncate_tail(state.retained_output(), TruncationOptions::default());
             if truncation.truncated {
                 state.ensure_temp_file();
             }
@@ -209,20 +209,30 @@ impl CollectorState {
             self.ensure_temp_file();
         }
         self.write_temp_file(&text);
-        self.output_bytes += text.len();
         let notification = self.on_chunk.as_ref().map(|callback| (callback.clone(), text.clone()));
-        self.output_chunks.push(text);
-        while self.output_chunks.len() > 1 {
-            let Some(first) = self.output_chunks.first() else {
-                break;
-            };
-            if self.output_bytes - first.len() < DEFAULT_MAX_BYTES * 2 {
+        self.retain_chunk(text);
+        notification
+    }
+
+    fn retain_chunk(&mut self, text: JsString) {
+        self.retained_units += text.len();
+        self.output_chunks.push_back(text);
+        while let Some(first) = self.output_chunks.front() {
+            let remaining = self.retained_units - first.len();
+            if remaining < DEFAULT_MAX_BYTES * 2 {
                 break;
             }
-            let removed = self.output_chunks.remove(0);
-            self.output_bytes -= removed.len();
+            self.output_chunks.pop_front();
+            self.retained_units = remaining;
         }
-        notification
+    }
+
+    fn retained_output(&self) -> JsString {
+        let mut units = Vec::with_capacity(self.retained_units);
+        for chunk in &self.output_chunks {
+            units.extend_from_slice(chunk.units());
+        }
+        JsString::from_utf16(units)
     }
 
     fn ensure_temp_file(&mut self) {
