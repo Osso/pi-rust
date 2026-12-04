@@ -1400,13 +1400,12 @@ fn apply_message_delta(
 
 /// Incremental Anthropic SSE decoder shared with opt-in native provider examples.
 pub struct AnthropicEventReader {
-    body: Box<dyn crate::request::HttpBody>,
+    body: Option<Box<dyn crate::request::HttpBody>>,
     signal: Option<AbortSignal>,
     queue: std::collections::VecDeque<SseEvent>,
     buffer: String,
     decoder: Utf8StreamDecoder,
     state: SseState,
-    finished: bool,
     saw_message_start: bool,
     saw_message_stop: bool,
 }
@@ -1414,19 +1413,27 @@ pub struct AnthropicEventReader {
 impl AnthropicEventReader {
     pub fn new(body: Box<dyn crate::request::HttpBody>, signal: Option<AbortSignal>) -> Self {
         Self {
-            body,
+            body: Some(body),
             signal,
             queue: std::collections::VecDeque::new(),
             buffer: String::new(),
             decoder: Utf8StreamDecoder::new(),
             state: SseState::default(),
-            finished: false,
             saw_message_start: false,
             saw_message_stop: false,
         }
     }
 
-    pub async fn next_event(&mut self) -> Result<Option<JsValue>, pi_js_compat::js_json::JsString> {
+    pub async fn next_event(&mut self) -> Result<Option<JsValue>, JsString> {
+        let result = self.read_event().await;
+        if result.is_err() {
+            self.body = None;
+            self.queue.clear();
+        }
+        result
+    }
+
+    async fn read_event(&mut self) -> Result<Option<JsValue>, JsString> {
         loop {
             if let Some(event) = self.queue.pop_front() {
                 if let Some(event) = self.decode_event(event)? {
@@ -1434,15 +1441,15 @@ impl AnthropicEventReader {
                 }
                 continue;
             }
-            if self.finished {
+            let Some(body) = &mut self.body else {
                 return Ok(None);
-            }
+            };
             if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
                 return Err("Request was aborted".to_owned().into());
             }
-            match self.body.next_chunk().await {
+            match body.next_chunk().await {
                 None => {
-                    self.finished = true;
+                    self.body = None;
                     let text = self.decoder.finish();
                     self.push_text(&text, true);
                     if !self.buffer.is_empty() {

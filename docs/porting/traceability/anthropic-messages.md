@@ -22,6 +22,8 @@ Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-l
 
 Anthropic shares the [SSE field rules](openai-sdk.md#representation), not the byte or line reader. `Utf8StreamDecoder` removes one stream-leading BOM; the text buffer keeps incomplete lines and defers a trailing CR until the next read or clean EOF. Clean EOF finishes UTF-8 decoding, processes the last line, and attempts a final field flush. Read errors and aborts return errors without that EOF flush.
 
+Pinned `iterateAnthropicEvents` exits when it throws. The native `reader_closes_after_*` tests call `next_event` again after a provider error or body rejection. Queued, unread and partial events do not escape. These are native tests, not direct comparisons with the private generator.
+
 `anthropic_source_sse_retains_raw_after_empty_event_only_block` compares the parse diagnostic with pinned `flushSseEvent` and `iterateAnthropicEvents`: `event:` with no `data:` retains `raw` across a blank line; an empty `data:` is present and makes the flush clear that state.
 
 VERIFIED: current-pin scenario42 supplies nonempty text/thinking/signature fields at `content_block_start`, then errors before block stop; native event snapshots and final message now retain the supplied start values.

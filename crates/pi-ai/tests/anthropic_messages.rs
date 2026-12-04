@@ -1,10 +1,11 @@
 use crate::shared_anthropic as support;
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pi_ai::api::anthropic_messages::stream;
-use pi_ai::request::{ProviderRequestOptions, StreamOptions};
+use pi_ai::api::anthropic_messages::{AnthropicEventReader, stream};
+use pi_ai::request::{BoxFuture, CallbackError, HttpBody, ProviderRequestOptions, StreamOptions};
 use pi_ai::types::{AssistantContent, Model, StopReason};
 use pi_js_compat::abort::AbortSignal;
 use serde_json::{Value, json};
@@ -1208,6 +1209,48 @@ async fn lazy_api_wrapper_streams_the_response() {
     )
     .await;
     assert_eq!(result.stop_reason, StopReason::Stop);
+}
+
+struct ReaderBody(VecDeque<Result<Vec<u8>, CallbackError>>);
+
+impl HttpBody for ReaderBody {
+    fn next_chunk(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
+        Box::pin(async { self.0.pop_front() })
+    }
+}
+
+#[tokio::test]
+async fn reader_closes_after_provider_error() {
+    let body = ReaderBody(
+        [
+            Ok(b"event: error\ndata: overloaded\n\n\
+                 event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                .to_vec()),
+            Ok(b"event: message_delta\ndata: {\"type\":\"message_delta\"}\n\n".to_vec()),
+        ]
+        .into(),
+    );
+    let mut reader = AnthropicEventReader::new(Box::new(body), None);
+
+    assert_eq!(reader.next_event().await.unwrap_err(), "overloaded");
+    let buffered = reader.next_event().await;
+    let later = reader.next_event().await;
+    assert_eq!([buffered, later], [Ok(None), Ok(None)]);
+}
+
+#[tokio::test]
+async fn reader_closes_after_body_rejection_without_flushing_partial_frame() {
+    let body = ReaderBody(
+        [
+            Ok(b"event: message_stop\r\ndata: {\"type\":\"message_stop\"}\r".to_vec()),
+            Err(CallbackError::new("body read failed")),
+        ]
+        .into(),
+    );
+    let mut reader = AnthropicEventReader::new(Box::new(body), None);
+
+    assert_eq!(reader.next_event().await.unwrap_err(), "body read failed");
+    assert_eq!(reader.next_event().await, Ok(None));
 }
 
 #[tokio::test]
