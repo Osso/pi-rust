@@ -1877,8 +1877,14 @@ fn google_sdk_global_endpoint_overrides_match_in_an_isolated_process() {
         .env("GCLOUD_PROJECT", "fixture-project")
         .env("GOOGLE_CLOUD_QUOTA_PROJECT", "process-billing")
         .env("PI_GOOGLE_ENV_CHILD", "1")
-        .env("GOOGLE_GEMINI_BASE_URL", "https://studio-global.invalid/root")
-        .env("GOOGLE_VERTEX_BASE_URL", "https://vertex-global.invalid/root")
+        .env(
+            "GOOGLE_GEMINI_BASE_URL",
+            "\u{feff}https://studio-global.invalid/root\u{feff}",
+        )
+        .env(
+            "GOOGLE_VERTEX_BASE_URL",
+            "\u{feff}https://vertex-global.invalid/root\u{feff}",
+        )
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1908,7 +1914,13 @@ async fn google_environment_child() {
         &[("NODE_TLS_REJECT_UNAUTHORIZED", "0".into())],
     );
     let events = text_events("global endpoint");
-    for (index, api) in ["google-generative-ai", "google-vertex"].into_iter().enumerate() {
+    for (index, (api, expected_url_prefix)) in [
+        ("google-generative-ai", "https://studio-global.invalid/root/v1beta/"),
+        ("google-vertex", "https://vertex-global.invalid/root/v1/"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut model = if api == "google-vertex" {
             vertex_model("gemini-2.5-flash")
         } else {
@@ -1923,6 +1935,11 @@ async fn google_environment_child() {
         assert_eq!(actual["result"]["stopReason"], json!("stop"));
         let requests = actual["requests"].as_array().unwrap();
         assert_eq!(requests.len(), 1);
+        let url = requests[0]["url"].as_str().unwrap();
+        assert!(
+            url.starts_with(expected_url_prefix),
+            "{api}: unexpected request URL {url}"
+        );
         assert!(requests[0]["headers"].get("x-goog-user-project").is_none());
     }
     compare_vertex_adc_quota_headers(&mut source, &events).await;

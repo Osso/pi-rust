@@ -84,7 +84,7 @@ For JSON with a string `error`, Gaxios makes that string the message (`gaxios/bu
 ## Gaps
 - GCE metadata credentials, external/impersonated credential types, and universe-domain token URLs.
 - gaxios retry config, proxy support, SDK `httpOptions.timeout`, and multipart/upload paths (not used by the adapters); the adapter's separate header-only `timeoutMs` behavior is covered above.
-- SDK global process-env endpoint overrides and HOME-based ADC discovery have an isolated native/source proof; malformed credential/OS fault messages are not generalized from successful token-grant proofs.
+- SDK global endpoint overrides (`GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`) read process environment values and apply JavaScript `trim()`, including U+FEFF. This is distinct from scoped provider environment lookup; scoped values do not configure these SDK globals. The isolated native/source endpoint differential covers BOM-padded `.invalid` override URLs. HOME-based ADC discovery has separate isolated coverage; malformed credential/OS fault messages are not generalized from successful token-grant proofs.
 
 ## Discrepancies
 - Query-bearing base URLs retain the pinned SDK's literal concatenation: the appended model path becomes part of the existing query before URLSearchParams writes alt=sse. The native port preserves that source output, even when it is unsuitable for the intended server route.
