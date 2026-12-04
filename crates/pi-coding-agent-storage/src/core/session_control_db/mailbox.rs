@@ -2,7 +2,6 @@
 
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::JsValueParts;
 
 use pi_js_compat::js_json::{JsObject as Map, JsValue as Value};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -19,7 +18,8 @@ use super::{
     read_canonical_mailbox_row_by_store_ref, read_multi_agent_runtime_ownership_row, read_runtime_mailbox_listener_row,
     require_native_string_field, runtime_mailbox_agent_id_key, runtime_mailbox_listener_rows_equal,
     runtime_mailbox_message_from_canonical_row, session_health_rows_equal, to_runtime_mailbox_message_status,
-    trusted_runtime_mailbox_session_path, validate_mailbox_payload, with_control_db, with_immediate_transaction,
+    trusted_runtime_mailbox_session_path, validate_mailbox_object, validate_mailbox_payload, with_control_db,
+    with_immediate_transaction,
 };
 use crate::core::runtime_process::{is_verified_pi_runtime_process, read_process_identity};
 use crate::core::session_health::{SessionHealthRecord, empty_session_health, end_session_health};
@@ -91,7 +91,7 @@ fn route_runtime_mailbox_message(
             input.store_ref.message_id
         );
         let mut message = parse_stored_json_object_lossless(&row.data, &context)?;
-        validate_mailbox_payload(&Value::Object(message.clone()), &context)?;
+        validate_mailbox_object(&message, &context)?;
         add_runtime_mailbox_routing(&mut message, input)?;
         let serialized = js_json::stringify_object_lossless(&message);
         if serialized == row.data {
@@ -138,13 +138,7 @@ pub(crate) fn prepare_stored_runtime_mailbox_message(
         input.store_ref.session_path,
         input.store_ref.message_id
     );
-    validate_mailbox_payload(&input.message, &context)?;
-    let JsValueParts::Object(mut incoming) = input.message.clone().into_parts() else {
-        return Err(ControlDbError::new(js_format!(
-            "Invalid persisted object at {}",
-            context
-        )));
-    };
+    let mut incoming = validate_mailbox_payload(&input.message, &context)?.clone();
     let defaulted_birth = incoming.get(&JsString::from("createdAt")).is_none_or(JsValue::is_null);
     if defaulted_birth {
         incoming.insert(

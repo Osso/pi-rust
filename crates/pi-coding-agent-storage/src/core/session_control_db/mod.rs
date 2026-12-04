@@ -589,20 +589,25 @@ pub(crate) fn require_native_string_field(
     }
 }
 
-pub(crate) fn validate_mailbox_payload(data: &JsValue, context: &JsString) -> Result<(), ControlDbError> {
+fn validate_mailbox_payload<'a>(data: &'a JsValue, context: &JsString) -> Result<&'a JsObject, ControlDbError> {
     let JsValue::Object(payload) = data else {
         return Err(ControlDbError::new(js_format!(
             "Invalid persisted mailbox payload at {}",
             context
         )));
     };
+    validate_mailbox_object(payload, context)?;
+    Ok(payload)
+}
+
+fn validate_mailbox_object(payload: &JsObject, context: &JsString) -> Result<(), ControlDbError> {
     if payload.is_empty() {
         return Err(ControlDbError::new(js_format!(
             "Invalid persisted mailbox payload at {}: expected fields",
             context
         )));
     }
-    reject_legacy_artifact_fields(data, context)?;
+    reject_legacy_artifact_keys(payload, context)?;
     for field in [
         "id",
         "fromAgentId",
@@ -643,7 +648,7 @@ pub(crate) fn validate_persisted_agent_payload(data: &JsObject, context: &JsStri
             context
         )));
     }
-    reject_legacy_artifact_fields(&JsValue::Object(data.clone()), context)?;
+    reject_legacy_artifact_keys(data, context)?;
     if let Some(revision) = data.get("revision") {
         let valid = revision
             .as_f64()
@@ -690,7 +695,7 @@ pub(crate) fn validate_persisted_agent_payload(data: &JsObject, context: &JsStri
     Ok(())
 }
 
-pub(crate) fn reject_legacy_artifact_fields(value: &JsValue, context: &JsString) -> Result<(), ControlDbError> {
+fn reject_legacy_artifact_fields(value: &JsValue, context: &JsString) -> Result<(), ControlDbError> {
     match value {
         JsValue::Array(items) => {
             for (index, item) in items.iter().enumerate() {
@@ -698,21 +703,23 @@ pub(crate) fn reject_legacy_artifact_fields(value: &JsValue, context: &JsString)
             }
             Ok(())
         }
-        JsValue::Object(object) => {
-            for (key, nested) in object {
-                if key == "artifactIds" || key == "artifactRefs" {
-                    return Err(ControlDbError::new(js_format!(
-                        "Legacy artifact fields are not supported at {}.{}",
-                        context,
-                        key
-                    )));
-                }
-                reject_legacy_artifact_fields(nested, &js_format!("{}.{}", context, key))?;
-            }
-            Ok(())
-        }
+        JsValue::Object(object) => reject_legacy_artifact_keys(object, context),
         _ => Ok(()),
     }
+}
+
+fn reject_legacy_artifact_keys(object: &JsObject, context: &JsString) -> Result<(), ControlDbError> {
+    for (key, nested) in object {
+        if key == "artifactIds" || key == "artifactRefs" {
+            return Err(ControlDbError::new(js_format!(
+                "Legacy artifact fields are not supported at {}.{}",
+                context,
+                key
+            )));
+        }
+        reject_legacy_artifact_fields(nested, &js_format!("{}.{}", context, key))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_file_refs(
@@ -1062,7 +1069,7 @@ fn mailbox_row_from_row(row: &Row<'_>) -> rusqlite::Result<RuntimeMailboxRow> {
 pub(crate) fn parse_canonical_mailbox_payload(row: &RuntimeMailboxRow) -> Result<JsObject, ControlDbError> {
     let context = js_format!("multi_agent_mailbox_messages:{}#{}", row.session_path, row.message_id);
     let message = parse_stored_json_object_lossless(&row.data, &context)?;
-    validate_mailbox_payload(&JsValue::Object(message.clone()), &context)?;
+    validate_mailbox_object(&message, &context)?;
     Ok(message)
 }
 

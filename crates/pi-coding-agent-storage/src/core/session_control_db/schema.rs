@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
     ControlDbError, parse_stored_json_object_lossless, require_native_string_field, to_runtime_mailbox_message_kind,
-    to_runtime_mailbox_message_status, validate_mailbox_payload, with_immediate_transaction,
+    to_runtime_mailbox_message_status, validate_mailbox_object, with_immediate_transaction,
     write_canonical_mailbox_payload,
 };
 use crate::core::runtime_process::{is_pi_runtime_process_alive, is_process_identity_alive};
@@ -989,7 +989,7 @@ fn migrate_legacy_runtime_mailbox_row(
         row.store_message_id
     );
     let mut message = parse_stored_json_object_lossless(&canonical.data, &context)?;
-    validate_mailbox_payload(&Value::Object(message.clone()), &context)?;
+    validate_mailbox_object(&message, &context)?;
     let input = super::EnqueueRuntimeMailboxMessageInput {
         recipient_host: None,
         kind: to_runtime_mailbox_message_kind(&row.kind),

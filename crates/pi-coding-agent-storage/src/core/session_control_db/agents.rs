@@ -17,7 +17,8 @@ use super::{
     parse_agent_snapshot, parse_process_identity, parse_stored_json_object_lossless, process_identity_is_alive,
     read_multi_agent_runtime_ownership_row, read_runtime_mailbox_listener_row, require_native_string_field,
     runtime_mailbox_agent_id_key, serialize_process_identity, trusted_runtime_mailbox_session_path,
-    validate_mailbox_payload, validate_persisted_agent_payload, with_control_db, with_immediate_transaction,
+    validate_mailbox_object, validate_mailbox_payload, validate_persisted_agent_payload, with_control_db,
+    with_immediate_transaction,
 };
 use crate::core::multi_agent_store::{
     AgentLifecycle, AgentMailboxMessage, AgentSnapshot, MailboxMessageKindValue, MailboxMessageStatusValue,
@@ -1143,7 +1144,7 @@ pub(super) fn read_steering_delivery_plan(
         input.message_id
     );
     let message = parse_stored_json_object_lossless(&message_data, &message_context)?;
-    validate_mailbox_payload(&Value::Object(message.clone()), &message_context)?;
+    validate_mailbox_object(&message, &message_context)?;
     let is_steering_message = message
         .get("kind")
         .and_then(Value::as_string)
@@ -3627,9 +3628,9 @@ pub fn read_multi_agent_state(
                 if table == "multi_agent_agents" {
                     validate_persisted_agent_payload(&parsed, &context)?;
                 } else {
-                    validate_mailbox_payload(&Value::Object(parsed.clone()), &context)?;
+                    validate_mailbox_object(&parsed, &context)?;
                 }
-                values.push(js_json::parse_lossless(data).map_err(|error| ControlDbError::new(error.to_string()))?);
+                values.push(JsValue::Object(parsed));
             }
             Ok(values)
         };

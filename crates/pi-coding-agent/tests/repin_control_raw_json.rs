@@ -219,6 +219,49 @@ fn idempotent_enqueue_does_not_alias_raw_surrogate_body_with_replacement() {
 }
 
 #[test]
+fn direct_mailbox_upsert_matches_frozen_validation_precedence() {
+    let temporary = tempfile::tempdir().unwrap();
+    let database = temporary.path().join("control.sqlite");
+    let path = database.to_str().unwrap();
+    let session = "/fixture/s";
+    let id = "m";
+    let upsert = "upsertMultiAgentMailboxMessage";
+    let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let seed =
+        json!({"id":id,"fromAgentId":"main","toAgentId":"main","kind":"message","status":"pending","body":"original"});
+    let wire = serde_json::to_string(&json!([path, session, id, seed])).unwrap();
+    source_call(&mut source, upsert, &wire);
+    let original = persisted_row(&mut source, path);
+
+    let cases = [
+        (
+            json!({"body":42,"nested":[{"artifactRefs":[]}]}),
+            "Legacy artifact fields are not supported at multi_agent_mailbox_messages:/fixture/s#m.nested[0].artifactRefs",
+        ),
+        (
+            json!({"body":42}),
+            "Invalid persisted body at multi_agent_mailbox_messages:/fixture/s#m: expected a string",
+        ),
+        (
+            json!([{"artifactRefs":[]}]),
+            "Invalid persisted mailbox payload at multi_agent_mailbox_messages:/fixture/s#m",
+        ),
+    ];
+    for (payload, expected) in cases {
+        let peer = source.request(&json!({"id":1,"steps":[{"op":"call","args":[upsert,[path,session,id,payload]]}]}));
+        let result = &peer["output"][0];
+        assert_eq!(result["ok"], json!(false), "{peer:?}");
+        let frozen_error = result["error"]["message"].as_string().unwrap();
+        assert_eq!(frozen_error, expected);
+        assert_eq!(persisted_row(&mut source, path), original, "frozen rejection");
+
+        let native_error = upsert_multi_agent_mailbox_message(path, session, id, &payload).unwrap_err();
+        assert_eq!(native_error.message(), frozen_error);
+        assert_eq!(persisted_row(&mut source, path), original, "native rejection");
+    }
+}
+
+#[test]
 fn raw_writer_multi_agent_failure_preserves_source_payload() {
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary
