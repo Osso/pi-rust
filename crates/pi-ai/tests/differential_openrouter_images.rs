@@ -344,6 +344,10 @@ fn fixtures() -> Vec<Value> {
     slow_body["options"]["timeoutMs"] = json!(10);
     slow_body["options"]["response"]["bodyDelayMs"] = json!(100);
     cases.push(slow_body);
+    let mut bom_body = cases[0].clone();
+    bom_body["id"] = json!(20);
+    bom_body["options"]["response"]["body"] = json!(format!("\u{feff}{}", success_body()));
+    cases.push(bom_body);
     cases
 }
 

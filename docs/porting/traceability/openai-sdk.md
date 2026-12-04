@@ -25,6 +25,7 @@ Tests: covered indirectly by `crates/pi-ai/tests/differential_openai_responses.r
 - `SseJsonStream` decodes `\n\n` / `\r\r` / `\r\n\r\n`-delimited SSE chunks, joins multi-line `data:` fields, and maps `data.error` to `ProviderError` like `new APIError(undefined, data.error, ...)`.
 - In the pinned SDK (`core/streaming.ts`, `fromSSEResponse`), `[DONE]` stops yielding events and parsing subsequent event JSON, but `_iterSSEMessages` continues consuming the HTTP response body. A non-abort body-read failure before EOF still rejects the stream; normal EOF completes it successfully.
 - Frozen SDK `internal/decoders/line.ts` buffers bytes and calls `decodeUTF8` separately for each line. `internal/utils/bytes.ts` uses a cached default `TextDecoder.decode` without streaming options, so each line is an independent decode: one leading UTF-8 BOM is ignored per line, while interior BOMs are preserved.
+- Whole HTTP bodies use a separate decode boundary from SSE lines. For a body with a single leading UTF-8 BOM, Fetch removes it even if its bytes span chunks, and preserves interior BOMs. Responses non-2xx uses `response.text()` before `safeJSON` (`client.ts:722–723`), so the leading BOM is absent from raw error text and does not prevent JSON error parsing. OpenRouter Images uses the non-streaming chat completion path, which calls `response.json()` for JSON success bodies (`internal/parse.ts:66`), so a leading BOM does not prevent success JSON parsing.
 - HTTP failures reproduce `APIError.generate` message construction and `normalizeProviderError` field probing. `ProviderError` was extended with `body` (parsed SDK inner error text) and `inner_error` so `formatProviderError` produces the same status/body output as TypeScript.
 - `X-Stainless-Runtime-Version` is emitted as `unknown`; Rust has no Node `process.version`. Differential tests scope normalization to environment-derived `x-stainless-os/arch/runtime/runtime-version` headers; deterministic SDK user-agent strings compare exactly. [Normalizer audit](../ai-scripted-provider-oracles.md#provider-oracle-normalizer-audit-2026-10-22).
 
@@ -54,6 +55,7 @@ W117, pin `0da55c1d3`: `48b40068d` already covers blank-message SSE errors in Ch
 - Environment identity headers cannot be byte-identical to Node and are normalized in differential tests.
 
 ## Discrepancies
+- `read_http_error` and `send_json` formerly retained the leading BOM. `sdk_http_error_body_boms_match_frozen` checks JSON and plain-text errors; `openrouter_images_matches_the_pinned_typescript_module` case 20 checks a BOM-prefixed success body.
 - Azure `AzureOpenAI.buildRequest` only prefixes `/deployments/{model}` for a fixed endpoint set that does **not** include `/responses`; the port reproduces that behavior (deployment name is sent as `body.model` only).
 - TypeScript stream events hold live `partial` references that mutate after `push`; Rust emits value snapshots. Differential oracles snapshot at `push` time, which is the observable value for a consumer reading each event.
 

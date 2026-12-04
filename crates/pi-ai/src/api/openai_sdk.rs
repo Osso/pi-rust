@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::text_decoder::decode_utf8_body;
 
 use super::find_sse_separator;
 use super::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
@@ -184,7 +185,8 @@ impl SdkClient {
         let response = self.send_raw(path, &params, signal.clone()).await?;
         let status = response.status;
         let headers = response.headers.clone();
-        let text = String::from_utf8_lossy(&read_success_body(response.body, signal.as_ref()).await?).into_owned();
+        let bytes = read_success_body(response.body, signal.as_ref()).await?;
+        let text = decode_utf8_body(&bytes);
         let json_content = headers.iter().any(|(name, value)| {
             name.eq_ignore_ascii_case("content-type") && (value.contains("application/json") || value.contains("+json"))
         });
@@ -390,7 +392,7 @@ async fn read_http_error(response: HttpResponse, signal: Option<AbortSignal>) ->
             Some(Err(_)) | None => break,
         }
     }
-    let text = String::from_utf8_lossy(&bytes);
+    let text = decode_utf8_body(&bytes);
     let mut error = provider_error_from_body(response.status, &text);
     for (name, value) in response.headers {
         error.headers.insert(name, value);

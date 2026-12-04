@@ -910,6 +910,29 @@ async fn sdk_sse_error_with_empty_message_uses_serialized_error() {
 }
 
 #[tokio::test]
+async fn sdk_http_error_body_boms_match_frozen() {
+    let mut oracle = TsOracle::spawn("openai-responses-oracle.ts", "packages/ai/src/api/openai-responses.ts");
+    for (status, content_type, body) in [
+        (
+            400,
+            "application/json",
+            "\u{feff}{\"error\":{\"message\":\"A\u{feff}B\",\"type\":\"invalid_request_error\"}}",
+        ),
+        (500, "text/plain", "\u{feff}A\u{feff}B"),
+    ] {
+        let response = ScriptedResponse {
+            status,
+            headers: vec![("content-type".into(), content_type.into())],
+            chunks: vec![body.as_bytes().to_vec()],
+        };
+        let scenario = Scenario::new(i64::from(status), base_model("openai", "gpt-5.5", false), &[])
+            .stream(json!({"maxRetries":0}))
+            .responses(vec![response]);
+        run_scenario(&mut oracle, scenario).await;
+    }
+}
+
+#[tokio::test]
 async fn sdk_sse_delimiter_splits_match_frozen() {
     let mut source = TsOracle::spawn("openai-responses-oracle.ts", "packages/ai/src/api/openai-responses.ts");
     let events = text_events("buffered é😀 text");
