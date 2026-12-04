@@ -4,7 +4,7 @@
 //! `oracle/hljs-grammar-gen.mjs`; this module compiles and interprets them.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_regex::JsRegex;
@@ -30,14 +30,16 @@ pub(crate) struct HighlightResult {
     pub illegal: bool,
 }
 
-#[derive(Debug, Deserialize)]
-pub(crate) struct GrammarFile {
+#[derive(Deserialize)]
+struct GrammarFile {
     languages: Vec<LanguageEntry>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LanguageEntry {
+    #[serde(skip)]
+    compiled: OnceLock<CompiledLanguage>,
     key: String,
     root: u32,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -163,8 +165,6 @@ struct Callback {
 }
 
 struct CompiledLanguage {
-    superset_of: Option<String>,
-    disable_autodetect: bool,
     case_insensitive: bool,
     class_name_aliases: HashMap<String, String>,
     modes: Vec<CompiledMode>,
@@ -239,39 +239,32 @@ fn grammar_file() -> &'static GrammarFile {
     &FILE
 }
 
-fn compiled(key: &str) -> Option<Arc<CompiledLanguage>> {
-    static CACHE: LazyLock<Mutex<HashMap<String, Option<Arc<CompiledLanguage>>>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
-    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(entry) = cache.get(key) {
-        return entry.clone();
+impl LanguageEntry {
+    fn compiled(&self) -> &CompiledLanguage {
+        self.compiled.get_or_init(|| compile_language(self))
     }
-    let entry = grammar_file()
-        .languages
-        .iter()
-        .find(|language| language.key == key)
-        .map(|language| Arc::new(compile_language(language.clone())));
-    cache.insert(key.to_owned(), entry.clone());
-    entry
 }
 
-/// Resolves a language key or alias to the canonical registered key.
-///
-/// Mirrors highlight.js `getLanguage(name)`: lowercase key, then alias; a later registration
-/// overwrites an earlier one's alias (`ls` is LiveScript, not Lasso).
-pub(crate) fn resolve_language(name: &JsString) -> Option<String> {
-    let lower = name.to_lowercase();
-    let languages = &grammar_file().languages;
-    languages
-        .iter()
-        .find(|language| lower == language.key)
-        .or_else(|| {
-            languages
-                .iter()
-                .rev()
-                .find(|language| language.aliases.iter().any(|alias| lower == *alias))
-        })
-        .map(|language| language.key.clone())
+fn language_index() -> &'static HashMap<&'static str, &'static LanguageEntry> {
+    static INDEX: LazyLock<HashMap<&str, &LanguageEntry>> = LazyLock::new(|| {
+        let languages = &grammar_file().languages;
+        let mut index = HashMap::new();
+        // Later registrations win alias collisions; canonical names always win over aliases.
+        for entry in languages {
+            for alias in &entry.aliases {
+                index.insert(alias.as_str(), entry);
+            }
+        }
+        index.extend(languages.iter().map(|entry| (entry.key.as_str(), entry)));
+        index
+    });
+    &INDEX
+}
+
+fn resolve_language(name: &JsString) -> Option<&'static LanguageEntry> {
+    // Registered names are scalars, so a name with an unpaired surrogate cannot match.
+    let lower = name.to_utf8().ok()?.to_lowercase();
+    language_index().get(lower.as_str()).copied()
 }
 
 /// True when highlight.js would find the language.
@@ -281,14 +274,13 @@ pub(crate) fn supports_language(name: &JsString) -> bool {
 
 /// Highlights `code` as `language`, mirroring `hljs.highlight(code, {language, ignoreIllegals})`.
 pub(crate) fn highlight(language: &JsString, code: &JsString, ignore_illegals: bool) -> Option<HighlightResult> {
-    let key = resolve_language(language)?;
-    let compiled = compiled(&key)?;
+    let entry = resolve_language(language)?;
     let mut continuations = HashMap::new();
-    let result = highlight_compiled(&compiled, code, ignore_illegals, None, &mut continuations);
+    let result = highlight_compiled(entry.compiled(), code, ignore_illegals, None, &mut continuations);
     Some(HighlightResult {
         value: result.value,
         relevance: result.relevance,
-        language: key,
+        language: entry.key.clone(),
         illegal: result.illegal,
     })
 }
@@ -299,14 +291,6 @@ pub(crate) fn highlight_auto(code: &JsString, subset: Option<&[JsString]>) -> Hi
 }
 
 fn highlight_auto_internal(code: &JsString, subset: Option<&[JsString]>) -> (HighlightResult, Emitter) {
-    let candidates: Vec<JsString> = match subset {
-        Some(subset) => subset.to_vec(),
-        None => grammar_file()
-            .languages
-            .iter()
-            .map(|language| JsString::from(&language.key))
-            .collect(),
-    };
     let mut plaintext_emitter = Emitter::new();
     plaintext_emitter.add_text(code.clone());
     let mut results = vec![(
@@ -318,27 +302,11 @@ fn highlight_auto_internal(code: &JsString, subset: Option<&[JsString]>) -> (Hig
         },
         plaintext_emitter,
     )];
-    for name in candidates {
-        let Some(key) = resolve_language(&JsString::from(&name)) else {
-            continue;
-        };
-        let Some(language) = compiled(&key) else {
-            continue;
-        };
-        if language.disable_autodetect {
-            continue;
-        }
-        let mut continuations = HashMap::new();
-        let result = highlight_compiled(&language, code, false, None, &mut continuations);
-        results.push((
-            HighlightResult {
-                value: result.value,
-                relevance: result.relevance,
-                language: key,
-                illegal: result.illegal,
-            },
-            result.emitter,
-        ));
+    let highlight_entry = |entry| highlight_auto_candidate(code, entry);
+    if let Some(subset) = subset {
+        results.extend(subset.iter().filter_map(resolve_language).filter_map(highlight_entry));
+    } else {
+        results.extend(grammar_file().languages.iter().filter_map(highlight_entry));
     }
     results.sort_by(|(left, _), (right, _)| {
         if left.relevance != right.relevance {
@@ -346,10 +314,10 @@ fn highlight_auto_internal(code: &JsString, subset: Option<&[JsString]>) -> (Hig
         }
         let left_superset = superset_of(&left.language);
         let right_superset = superset_of(&right.language);
-        if left_superset.as_deref() == Some(right.language.as_str()) {
+        if left_superset == Some(right.language.as_str()) {
             return std::cmp::Ordering::Greater;
         }
-        if right_superset.as_deref() == Some(left.language.as_str()) {
+        if right_superset == Some(left.language.as_str()) {
             return std::cmp::Ordering::Less;
         }
         std::cmp::Ordering::Equal
@@ -357,22 +325,39 @@ fn highlight_auto_internal(code: &JsString, subset: Option<&[JsString]>) -> (Hig
     results.remove(0)
 }
 
-fn superset_of(language: &str) -> Option<String> {
-    compiled(language).and_then(|compiled| compiled.superset_of.clone())
+fn highlight_auto_candidate(code: &JsString, entry: &LanguageEntry) -> Option<(HighlightResult, Emitter)> {
+    if entry.disable_autodetect {
+        return None;
+    }
+    let result = highlight_compiled(entry.compiled(), code, false, None, &mut HashMap::new());
+    Some((
+        HighlightResult {
+            value: result.value,
+            relevance: result.relevance,
+            language: entry.key.clone(),
+            illegal: result.illegal,
+        },
+        result.emitter,
+    ))
 }
 
-fn compile_language(entry: LanguageEntry) -> CompiledLanguage {
+fn superset_of(language: &str) -> Option<&'static str> {
+    language_index().get(language)?.superset_of.as_deref()
+}
+
+fn compile_language(entry: &LanguageEntry) -> CompiledLanguage {
     let mut language = CompiledLanguage {
-        superset_of: entry.superset_of.clone(),
-        disable_autodetect: entry.disable_autodetect,
         case_insensitive: entry.case_insensitive,
         class_name_aliases: entry.class_name_aliases.clone(),
         modes: Vec::new(),
         root: 0,
     };
-    let root_def = entry.defs.get(&entry.root).cloned().unwrap_or_default();
+    let root_def = entry
+        .defs
+        .get(&entry.root)
+        .expect("generated grammar must have a root mode");
     let mut context = CompileContext::default();
-    let root = compile_mode(&mut language, &entry, &root_def, None, &mut context);
+    let root = compile_mode(&mut language, entry, root_def, None, &mut context);
     language.root = root;
     language
 }
@@ -1448,19 +1433,15 @@ impl Highlighter<'_> {
         let sub_language = self.language.modes[self.top_mode()].sub_language.clone();
         let result = match sub_language {
             Some(SubLanguage::One(name)) => {
-                let Some(key) = resolve_language(&JsString::from(&name)) else {
+                let Some(entry) = resolve_language(&JsString::from(&name)) else {
                     self.emitter.add_text(buffer);
                     return;
                 };
-                let Some(language) = compiled(&key) else {
-                    self.emitter.add_text(buffer);
-                    return;
-                };
-                let continuation = self.continuations.get(&key).copied();
+                let continuation = self.continuations.get(&entry.key).copied();
                 let mut continuations = std::mem::take(&mut self.continuations);
-                let result = highlight_compiled(&language, &buffer, true, continuation, &mut continuations);
+                let result = highlight_compiled(entry.compiled(), &buffer, true, continuation, &mut continuations);
                 self.continuations = continuations;
-                self.continuations.insert(key, result.top);
+                self.continuations.insert(entry.key.clone(), result.top);
                 Highlighted {
                     language: name,
                     ..result

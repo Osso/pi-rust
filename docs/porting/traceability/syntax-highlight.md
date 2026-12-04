@@ -11,7 +11,7 @@ Frozen source: `packages/coding-agent/src/utils/syntax-highlight.ts` at `57306b4
 | explicit empty top-level auto subset selects plaintext only | `highlight_auto_internal(code, Some(&[]))` | source audit; direct empty-subset differential still needed |
 | empty embedded sublanguage list selects default auto candidates | `process_sub_language` passes `None` to `highlight_auto_internal` | HTTP JSON-body differential matches the common pin for both `ignoreIllegals` values |
 | nonempty unknown language throws Error | `Result<JsString, HighlightError>`; exact `message: JsString` | unknown scalar/raw language names; no escaped-text fallback or panic |
-| registered name/alias lookup | `supports_language(&JsString)` | existing supports cases, raw unknown names |
+| registered name/alias lookup | `supports_language(&JsString)` via `resolve_language` and the shared key/alias index | existing supports cases, raw unknown names |
 | legacy UTF-16 RegExp with `m` / `mi` | shared `JsRegex` directly | all-grammar differential; raw code in 19 languages/aliases and 5-language insertion matrix |
 | text buffering, captures, zero-width advance | native `JsString` slices and single-unit advancement | lone high/low units, valid pairs, replacement character, mixed pairs; no scalar roundtrip |
 | span stack, class extraction, formatter inheritance, dot/dash prefixes; apply formatter to each nonempty line separately | `render_highlighted_html`, `format_each_line` | multiline-token behavioral test, common-pin render differential, raw text/scopes, JS whitespace in attributes |
@@ -37,6 +37,14 @@ Debug-build first compile+match times on the same multi-construct snippet, gramm
 | SAS | 91.63 ms | 65.11 ms |
 
 New all-189 differential: 4.63 s including TS oracle; previous engine's native all-189 loop: 16.05 s. SAS's bounded slowdown is reported, not hidden behind an alternate matcher.
+
+## Grammar registry
+
+`grammar_file` lazily deserializes the generated grammar list. `language_index` lazily builds a single map of borrowed names to `LanguageEntry` references: aliases are inserted in registration order (last registration wins), then canonical keys are inserted (canonical names take precedence over aliases). `resolve_language` lowercases scalar names before lookup; names containing unpaired surrogates cannot match. Language support checks, named highlights and named embedded highlights share this resolution path; auto-detection tie-breaking reads `superset_of` from the same index.
+
+Each `LanguageEntry` owns its own `OnceLock<CompiledLanguage>`. Compilation occurs on the first call to `entry.compiled()`; subsequent highlights through the canonical key or any alias of that entry borrow the same compiled grammar. Name resolution alone does not compile a grammar.
+
+Default auto-detection iterates `grammar_file().languages` directly in generated registration order, without building a separate list of names or iterating aliases. An explicit subset resolves its names in subset order, omitting unknown names. Both paths call `highlight_auto_candidate`, which excludes `disable_autodetect` entries before requesting their compiled grammar. That exclusion applies only to auto-detection, not explicit named highlights.
 
 ## Auto-detection and embedded languages
 

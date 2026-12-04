@@ -186,12 +186,29 @@ fn cases() -> Vec<Case> {
         cases.push(snippet_case("grammar", language, GENERIC_SNIPPET, false));
     }
 
-    // highlight.js aliases: a later registration overwrites an earlier one.
-    for language in ["ls", "c", "ml", "h"] {
+    // Registered keys beat aliases; later alias registrations beat earlier ones.
+    // C highlights std::vector as built-ins, unlike the earlier c-like grammar.
+    for language in ["c", "C", "h", "H"] {
+        cases.push(snippet_case(
+            "c-registry-priority",
+            language,
+            "std::vector<int> values;",
+            true,
+        ));
+    }
+    // LiveScript highlights the arrow function; Lasso does not.
+    cases.push(snippet_case(
+        "alias",
+        "ls",
+        "square = (x) -> x * x\nint main() { return 0; }",
+        false,
+    ));
+    // SML highlights datatype and fn as keywords, unlike OCaml.
+    for language in ["ml", "ML"] {
         cases.push(snippet_case(
             "alias",
             language,
-            "square = (x) -> x * x\nint main() { return 0; }",
+            "datatype color = Red | Blue\nval same = fn x => x",
             false,
         ));
     }
@@ -213,7 +230,7 @@ fn cases() -> Vec<Case> {
         }
     }
 
-    for name in ["rust", "rs", "json", "Rust", "not-a-language", ""] {
+    for name in ["rust", "rs", "json", "Rust", "H", "ML", "not-a-language", ""] {
         cases.push(Case::Supports {
             name: format!("supports-{name}"),
             language: name.to_owned(),
@@ -264,6 +281,19 @@ fn cases() -> Vec<Case> {
         ignore_illegals: false,
         subset: Some(vec!["json".to_owned(), "rust".to_owned()]),
     });
+    // The earlier c-like registration disables autodetection; the later cpp alias does not.
+    for (name, subset) in [
+        ("auto-later-alias-with-unknown", vec!["not-a-language", "CC"]),
+        ("auto-unknown-only", vec!["not-a-language"]),
+    ] {
+        cases.push(Case::Highlight {
+            name: name.to_owned(),
+            code: "template <typename T> T identity(T x) { return x; }".to_owned(),
+            language: None,
+            ignore_illegals: false,
+            subset: Some(subset.into_iter().map(str::to_owned).collect()),
+        });
+    }
     cases.push(Case::Highlight {
         name: "auto-all".to_owned(),
         code: RUST.to_owned(),

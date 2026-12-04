@@ -112,6 +112,27 @@ fn frozen_alias_code_preserves_unpaired_utf16() {
 }
 
 #[test]
+fn frozen_registry_lookup_preserves_raw_scopes_and_unicode_lowercase() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "lossless-highlight-oracle.mjs",
+        "packages/coding-agent/src/utils/syntax-highlight.ts",
+    );
+    // c-like adds a built_in wrapper around sizeof that C does not emit.
+    let code = JsString::from("size_t size = sizeof(int);");
+    for language in ["c", "h"] {
+        compare(&mut oracle, "raw", &code, Some(&language.into()), None);
+    }
+
+    // JavaScript lowercases the Kelvin sign to ASCII k in both keys and aliases.
+    for language in ["Kotlin", "Kt"] {
+        let language = JsString::from(language);
+        let code = JsString::from("fun main() { val answer = 42 }");
+        compare(&mut oracle, "supports", &language, None, None);
+        compare(&mut oracle, "raw", &code, Some(&language), None);
+    }
+}
+
+#[test]
 fn frozen_html_entity_api_uses_unit_offsets_and_retains_surrogates() {
     let mut oracle = oracle::TsOracle::spawn(
         "lossless-highlight-oracle.mjs",
@@ -169,9 +190,13 @@ fn frozen_html_entities_scopes_and_unknown_language_errors() {
         raw.clone(),
         JsString::from("js") + &raw,
         JsString::from("unknown"),
+        JsString::from("RS "),
         "".into(),
     ] {
         compare(&mut oracle, "supports", &language, None, None);
+        if !language.is_empty() {
+            compare(&mut oracle, "raw", &raw, Some(&language), None);
+        }
         compare(
             &mut oracle,
             "highlight",
