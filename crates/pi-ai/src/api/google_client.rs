@@ -582,27 +582,28 @@ fn parse_sse_event(event: &str) -> Option<Result<GoogleChunk, GoogleRequestError
 }
 
 fn check_chunk_error(text: &str) -> Result<(), GoogleRequestError> {
-    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(text) else {
+    if !text.trim_start().starts_with('{') {
         return Ok(());
-    };
-    let Some(error) = object.get("error") else {
-        return Ok(());
-    };
-    let code = error.get("code").and_then(Value::as_f64);
-    let status = error
-        .get("status")
-        .map(|status| match status {
-            Value::String(status) => status.clone(),
-            other => other.to_string(),
-        })
-        .unwrap_or_else(|| "undefined".to_owned());
-    if let Some(code) = code
-        && (400.0..600.0).contains(&code)
-    {
-        let message = format!("got status: {status}. {}", js_json(&Value::Object(object.clone())));
-        return Err(GoogleRequestError::new(message, Some(code)));
     }
-    Ok(())
+    let Ok(chunk) = parse_lossless(text) else {
+        return Ok(());
+    };
+    let Some(error) = chunk.get("error") else {
+        return Ok(());
+    };
+    let Some(code) = error
+        .get("code")
+        .and_then(JsValue::as_f64)
+        .filter(|code| (400.0..600.0).contains(code))
+    else {
+        return Ok(());
+    };
+    let status = match error.get("status").map(to_js_string).transpose() {
+        Ok(status) => status.unwrap_or_else(|| "undefined".into()),
+        Err(_) => return Ok(()),
+    };
+    let message = pi_js_compat::js_format!("got status: {}. {}", status, stringify_lossless(&chunk));
+    Err(GoogleRequestError::new(message, Some(code)))
 }
 
 async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
@@ -624,7 +625,7 @@ async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
             Err(error) => return GoogleRequestError::new(error.into_message(), None),
         }
     } else {
-        js_json(&json!({
+        stringify_lossless(&pi_js_compat::js_json!({
             "error": {"message": text, "code": status, "status": response.status_text}
         }))
     };
@@ -1113,37 +1114,6 @@ fn sign_service_account_jwt(client_email: &str, private_key: &str) -> Result<Str
         "{signing_input}.{}",
         crate::auth::oauth::pkce::base64url_encode(&signature.to_vec())
     ))
-}
-
-/// `JSON.stringify` for JSON-shaped values, including JavaScript number formatting.
-pub(crate) fn js_json(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_owned(),
-        Value::Bool(value) => value.to_string(),
-        Value::Number(number) => match (number.as_i64(), number.as_u64()) {
-            (Some(value), _) => value.to_string(),
-            (_, Some(value)) => value.to_string(),
-            _ => pi_js_compat::number::js_number_to_string(number.as_f64().unwrap_or_default()),
-        },
-        Value::String(value) => serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned()),
-        Value::Array(values) => {
-            let items: Vec<String> = values.iter().map(js_json).collect();
-            format!("[{}]", items.join(","))
-        }
-        Value::Object(object) => {
-            let items: Vec<String> = object
-                .iter()
-                .map(|(key, value)| {
-                    format!(
-                        "{}:{}",
-                        serde_json::to_string(key).unwrap_or_else(|_| "\"\"".to_owned()),
-                        js_json(value)
-                    )
-                })
-                .collect();
-            format!("{{{}}}", items.join(","))
-        }
-    }
 }
 
 fn load_credentials(key_filename: Option<&JsString>) -> Result<Credentials, GoogleRequestError> {

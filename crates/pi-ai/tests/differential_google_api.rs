@@ -2238,6 +2238,37 @@ async fn google_http_error_body_boms_match_frozen() {
 }
 
 #[tokio::test]
+async fn google_stream_error_json_matches_frozen() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let cases = [
+        (
+            "numeric detail keys",
+            r#"{"error":{"code":429,"message":"quota exceeded","status":"RESOURCE_EXHAUSTED","details":{"zeta":"first","10":"ten","2":"two","alpha":"last"}}}"#,
+            r#"got status: RESOURCE_EXHAUSTED. {"error":{"code":429,"message":"quota exceeded","status":"RESOURCE_EXHAUSTED","details":{"2":"two","10":"ten","zeta":"first","alpha":"last"}}}"#,
+        ),
+        (
+            "unpaired surrogate",
+            r#"{"error":{"code":503,"message":"unavailable \ud800","status":"UNAVAILABLE"}}"#,
+            r#"got status: UNAVAILABLE. {"error":{"code":503,"message":"unavailable \ud800","status":"UNAVAILABLE"}}"#,
+        ),
+    ];
+    let before = json!({"candidates": [{"content": {"parts": [{"text": "before"}]}}]});
+    for (id, api, model) in [
+        (460, "google-generative-ai", gemini_model("gemini-2.5-flash")),
+        (462, "google-vertex", vertex_model("gemini-2.5-flash")),
+    ] {
+        for (index, (name, raw_error, expected)) in cases.into_iter().enumerate() {
+            let mut chunks = sse_events(std::slice::from_ref(&before));
+            chunks.push(raw_error.as_bytes().to_vec());
+            let scenario = Scenario::new(id + index as u32, api, model.clone()).responses(vec![sse_response(chunks)]);
+            let capture = run_scenario(&mut oracle, scenario).await;
+            assert_eq!(capture["result"]["stopReason"], "error", "{api}: {name}");
+            assert_eq!(capture["result"]["errorMessage"], expected, "{api}: {name}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn google_sse_whitespace_matches_frozen() {
     let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
     let event = json!({"candidates": [{"content": {"parts": [{"text": "trimmed"}]}, "finishReason": "STOP"}]});
