@@ -208,11 +208,14 @@ fn oracle_trigger_path(native: &Value) -> Option<std::path::PathBuf> {
 }
 
 pub fn run_oracle(name: &str, request: &Value) -> Value {
-    let mut oracle = oracle::TsOracle::spawn(
+    spawn_oracle(name).request(request)
+}
+
+pub fn spawn_oracle(name: &str) -> oracle::TsOracle {
+    oracle::TsOracle::spawn(
         "extension-examples-a-oracle.ts",
         &format!("packages/coding-agent/examples/extensions/{name}.ts"),
-    );
-    oracle.request(request)
+    )
 }
 
 pub async fn run(factory: impl FnOnce(Trace) -> ExtensionFactory, request: &Value) -> Value {

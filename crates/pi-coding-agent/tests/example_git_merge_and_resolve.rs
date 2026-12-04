@@ -93,6 +93,8 @@ async fn agent_end_complete_transcripts_and_repository_state_match() {
     if git_support::run_in_isolated_git_child("agent_end_complete_transcripts_and_repository_state_match") {
         return;
     }
+    let name = "git-merge-and-resolve";
+    let mut oracle = harness::spawn_oracle(name);
     for scenario in [
         "not-repo",
         "dirty",
@@ -111,8 +113,9 @@ async fn agent_end_complete_transcripts_and_repository_state_match() {
         let oracle_cwd = setup(ts.path(), scenario);
         let request = json!({"cwd":cwd,"steps":[{"op":"event","event":{"type":"agent_end","messages":[]}},{"op":"event","event":{"type":"agent_end","messages":[]}}]});
         if scenario == "not-repo" {
+            // Keep the independent one-shot comparison as a control.
             harness::compare(
-                "git-merge-and-resolve",
+                name,
                 harness::factory(example::git_merge_and_resolve_extension),
                 request.clone(),
             )
@@ -121,7 +124,7 @@ async fn agent_end_complete_transcripts_and_repository_state_match() {
         let actual = harness::run(harness::factory(example::git_merge_and_resolve_extension), &request).await;
         let mut oracle_request = request.clone();
         oracle_request["cwd"] = json!(oracle_cwd);
-        let expected = harness::run_oracle("git-merge-and-resolve", &oracle_request);
+        let expected = oracle.request(&oracle_request);
         let normalize = |v: Value, root: &Path| {
             serde_json::from_str::<Value>(
                 &serde_json::to_string(&v)

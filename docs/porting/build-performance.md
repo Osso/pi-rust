@@ -69,3 +69,23 @@ VERIFIED: with the runtime read, B's lock mtime (`1796242749777281061`) was newe
 - **Missing lock:** Hiding the lock directory with a read-only mount *inside* the test sandbox made the executable fail with the expected manifest-relative path and `No such file or directory`. No alternate source was selected.
 - **Historical fixture:** At both common pins, `selectSessionSource` returned the common path by default, rejected `historical` without approval, and selected the `0da55c1d3` session runtime with approval. Neither the selector nor the delta lock changed.
 - **Rust input control:** Changing the expected greeting rebuilt the binary and failed the assertion. Restoring the test and pin A passed and reproduced the runtime-read binary's full SHA-256.
+
+## Git example oracle reuse (2026-12-04)
+
+VERIFIED on `agent-server`, Rust base `a163eb928`, TypeScript pin `57306b4d8`, Node `v26.11.1`: both targets passed before and after via the canonical Cargo sandbox, in the default test profile (`target/debug`). The table uses one libtest elapsed sample per target and excludes compilation and runner startup. Host load varied between runs, so these are targeted observations, not a whole-suite estimate.
+
+```text
+CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=8 \
+PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64 \
+cargo test --locked --offline -p pi-coding-agent \
+  --test example_auto_commit_on_exit --test example_git_merge_and_resolve
+```
+
+| Target | `tsx` starts (from call sites) | Test time before → after | Tests passed |
+|---|---:|---:|---:|
+| `example_auto_commit_on_exit` | 12 → 2 | 37.84 s → 12.46 s | 3 / 3 |
+| `example_git_merge_and_resolve` | 11 → 2 | 90.02 s → 11.57 s | 1 / 1 |
+
+VERIFIED before reuse: each real oracle returned the same ordered results for three requests in one process as for the same requests in three fresh processes. The auto-commit probe alternated a titled commit and a fallback commit; the merge probe alternated a clean repo with a local tracking remote and a non-repo. Both oracle scripts create the runtime, extension registration, session manager, runner, and output trace per request. The E script also creates and removes its own Git fixture per request. The A script uses the supplied cwd and restores its temporary process-level overrides in `finally`.
+
+The loops still send one request per case and keep separate Git fixtures and all equality checks. Each differential auto-commit test owns its oracle. Merge keeps its extra one-shot non-repo comparison and uses one oracle for the ten paired scenarios. No process is shared across tests. `example_git_checkpoint` keeps the existing one-shot helper.

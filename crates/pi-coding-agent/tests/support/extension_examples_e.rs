@@ -55,10 +55,31 @@ pub fn factory(register: fn(&ExtensionApi) -> Result<(), HandlerError>) -> Exten
 }
 
 pub async fn compare(name: &str, factory: ExtensionFactory, request: Value) -> Value {
+    compare_with_oracle(&mut spawn_oracle(name), name, factory, request).await
+}
+
+pub(crate) fn spawn_oracle(name: &str) -> oracle::TsOracle {
+    oracle::TsOracle::spawn_with_environment(
+        "extension-examples-e-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{name}"),
+        &[
+            ("GIT_CONFIG_NOSYSTEM", "1".into()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
+            ("GIT_CONFIG_SYSTEM", "/dev/null".into()),
+        ],
+    )
+}
+
+pub(crate) async fn compare_with_oracle(
+    oracle: &mut oracle::TsOracle,
+    name: &str,
+    factory: ExtensionFactory,
+    request: Value,
+) -> Value {
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path().to_str().unwrap();
     let actual = run(name, factory, &request, cwd).await;
-    compare_fixture_output(name, cwd, &request, actual)
+    compare_fixture_output(oracle, name, cwd, &request, actual)
 }
 
 pub async fn run(name: &str, factory: ExtensionFactory, request: &Value, cwd: &str) -> Value {
@@ -129,7 +150,13 @@ pub async fn run(name: &str, factory: ExtensionFactory, request: &Value, cwd: &s
     json!({"commands":commands,"cases":cases,"errors":errors.lock().unwrap().clone()})
 }
 
-fn compare_fixture_output(name: &str, cwd: &str, request: &Value, actual: Value) -> Value {
+fn compare_fixture_output(
+    oracle: &mut oracle::TsOracle,
+    name: &str,
+    cwd: &str,
+    request: &Value,
+    actual: Value,
+) -> Value {
     let actual = support::normalize_with_token(
         &actual,
         &format!("{}/examples/extensions/dynamic-resources", env!("CARGO_MANIFEST_DIR")),
@@ -143,15 +170,6 @@ fn compare_fixture_output(name: &str, cwd: &str, request: &Value, actual: Value)
         } else {
             "<tmp>"
         },
-    );
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "extension-examples-e-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}"),
-        &[
-            ("GIT_CONFIG_NOSYSTEM", "1".into()),
-            ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
-            ("GIT_CONFIG_SYSTEM", "/dev/null".into()),
-        ],
     );
     let expected = oracle.request(request);
     assert_eq!(actual, expected, "example {name}: {request}");
