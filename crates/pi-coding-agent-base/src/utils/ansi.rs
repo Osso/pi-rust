@@ -30,24 +30,44 @@ fn unfinished_ansi_regex() -> Result<&'static JsRegex, JsRegexError> {
 
 /// Split off a bounded unfinished ANSI suffix before sanitizing streamed text.
 pub fn split_incomplete_ansi_suffix(value: &JsString) -> Result<(JsString, JsString), JsRegexError> {
-    if !value.contains('\u{1b}') && !value.contains('\u{9b}') {
+    let window_start = value.len().saturating_sub(MAX_PENDING_ANSI_LENGTH);
+    let window = &value.units()[window_start..];
+    if !has_ansi_introducer(window) {
         return Ok((value.clone(), JsString::default()));
     }
-    let window_start = value.len().saturating_sub(MAX_PENDING_ANSI_LENGTH);
-    let window = value.slice(window_start, value.len());
-    let Some(matched) = unfinished_ansi_regex()?.find(window) else {
+    let Some(matched) = unfinished_ansi_regex()?.first_match_range(window) else {
         return Ok((value.clone(), JsString::default()));
     };
-    let split_at = window_start + matched.start();
+    let split_at = window_start + matched.start;
     Ok((value.slice(0, split_at), value.slice(split_at, value.len())))
+}
+
+fn has_ansi_introducer(units: &[u16]) -> bool {
+    units.iter().any(|unit| matches!(unit, 0x1b | 0x9b))
+}
+
+/// Visit the original UTF-16 text between complete ANSI sequences, in order.
+pub fn for_each_ansi_free_span(value: &JsString, mut visit: impl FnMut(&[u16])) {
+    let units = value.units();
+    let mut start = 0;
+    if has_ansi_introducer(units) {
+        ansi_regex().for_each_match_range(units, |range| {
+            if start < range.start {
+                visit(&units[start..range.start]);
+            }
+            start = range.end;
+        });
+    }
+    if start < units.len() {
+        visit(&units[start..]);
+    }
 }
 
 /// Strip ANSI escape sequences without projecting the remaining JS string.
 pub fn strip_ansi(value: &JsString) -> JsString {
-    if !value.contains('\u{1b}') && !value.contains('\u{9b}') {
-        return value.clone();
-    }
-    ansi_regex().replace_all(value, "")
+    let mut output = Vec::new();
+    for_each_ansi_free_span(value, |span| output.extend_from_slice(span));
+    JsString::from_utf16(output)
 }
 
 #[cfg(test)]

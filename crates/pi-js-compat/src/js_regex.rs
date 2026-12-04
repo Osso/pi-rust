@@ -100,10 +100,14 @@ impl JsRegex {
         self.first_match(text.units(), 0).is_some()
     }
 
+    /// Return the first whole-match range relative to this UTF-16 input.
+    pub fn first_match_range(&self, units: &[u16]) -> Option<Range<usize>> {
+        self.first_match(units, 0).map(|matched| matched.range)
+    }
+
     /// Test whether a match begins at index zero of this independent UTF-16 input.
     pub fn matches_prefix(&self, units: &[u16]) -> bool {
-        self.first_match(units, 0)
-            .is_some_and(|matched| matched.range.start == 0)
+        self.first_match_range(units).is_some_and(|range| range.start == 0)
     }
 
     fn first_match(&self, units: &[u16], start: usize) -> Option<regress::Match> {

@@ -12,7 +12,7 @@ use pi_js_compat::string::trim_js_units;
 use pi_tui::{get_capabilities, get_image_dimensions, hyperlink, image_fallback};
 
 use crate::modes::interactive::theme::{Theme, ThemeColor};
-use crate::utils::ansi::strip_ansi;
+use crate::utils::ansi::for_each_ansi_free_span;
 use crate::utils::paths::{PathError, PathInputOptions, resolve_path};
 use crate::utils::shell::is_shell_display_unit;
 
@@ -167,13 +167,15 @@ pub fn sanitize_tool_display_text(text: &JsString) -> JsString {
 }
 
 fn filter_tool_display_text(text: &JsString, preserve_carriage_returns: bool) -> JsString {
-    let clean_ansi = strip_ansi(text);
-    let units = clean_ansi.units().iter().copied().filter(|&unit| {
-        let preserve_cr = preserve_carriage_returns || unit != 0x0d;
-        let is_c1_control = (0x7f..=0x9f).contains(&unit);
-        preserve_cr && !is_c1_control && is_shell_display_unit(unit)
+    let mut output = Vec::new();
+    for_each_ansi_free_span(text, |span| {
+        output.extend(span.iter().copied().filter(|&unit| {
+            let preserve_cr = preserve_carriage_returns || unit != 0x0d;
+            let is_c1_control = (0x7f..=0x9f).contains(&unit);
+            preserve_cr && !is_c1_control && is_shell_display_unit(unit)
+        }));
     });
-    JsString::from_utf16(units.collect())
+    JsString::from_utf16(output)
 }
 
 /// `linkPath`: wrap styled text in an OSC 8 link when the terminal supports hyperlinks.

@@ -15,7 +15,7 @@ Rust authority: `crates/pi-js-compat/src/js_regex.rs`. Validation's `pi-ai/utils
 
 ## Borrowed input prefix matching
 
-`JsRegex::matches_prefix` searches borrowed UTF-16 units and accepts only a match starting at unit zero. The slice is independent regex input, not a start offset into a larger haystack; anchors (`^`), word boundaries and lookbehind use that slice's context.
+`JsRegex::first_match_range(&self, units: &[u16]) -> Option<Range<usize>>` returns the first group-0 range relative to the borrowed slice (legacy `find_from_ucs2`, `u`/`v` `find_from_utf16`, starting at zero), without an owned capture wrapper. `matches_prefix` checks that range's start is zero; `is_match` uses the same first-match search. The slice is independent regex input: anchors (`^`), word boundaries and lookbehind use its context. ANSI suffix splitting uses this API on the last 256 units; the [raw ANSI differential](ansi.md) exercises window-relative offsets, including windows that bisect surrogate pairs.
 
 ## Borrowed whole-match range visitor
 
