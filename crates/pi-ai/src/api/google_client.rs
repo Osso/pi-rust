@@ -246,10 +246,9 @@ pub struct GoogleClient {
 
 /// Open streaming response; chunks are read with [`Self::next_chunk`].
 pub struct GoogleStream {
-    body: Box<dyn HttpBody>,
+    body: Option<Box<dyn HttpBody>>,
     decoder: Utf8StreamDecoder,
     buffer: String,
-    done: bool,
 }
 
 impl GoogleClient {
@@ -386,10 +385,9 @@ impl GoogleClient {
             return Err(read_http_error(response).await);
         }
         Ok(GoogleStream {
-            body: response.body,
+            body: Some(response.body),
             decoder: Utf8StreamDecoder::new(),
             buffer: String::new(),
-            done: false,
         })
     }
 
@@ -533,31 +531,33 @@ fn google_request_signal(caller: Option<&AbortSignal>) -> Option<AbortSignal> {
 impl GoogleStream {
     /// Next parsed stream chunk; `None` at end of stream.
     pub async fn next_chunk(&mut self) -> Option<Result<GoogleChunk, GoogleRequestError>> {
+        let body = self.body.as_mut()?;
         let mut search_from = 0;
-        loop {
+        let result = loop {
             if let Some(chunk) = next_buffered_chunk(&mut self.buffer, search_from) {
-                return Some(chunk);
-            }
-            if self.done {
-                if !js_trim(&self.buffer).is_empty() {
-                    return Some(Err(GoogleRequestError::new("Incomplete JSON segment at the end", None)));
-                }
-                return None;
+                break Some(chunk);
             }
             // Only a prefix of the longest delimiter (CRLF CRLF) can span reads.
             search_from = self.buffer.len().saturating_sub(3);
-            match self.body.next_chunk().await {
-                None => self.done = true,
-                Some(Err(error)) => return Some(Err(GoogleRequestError::new(error.error_or_json_message(), None))),
+            match body.next_chunk().await {
+                None => {
+                    break (!js_trim(&self.buffer).is_empty())
+                        .then(|| Err(GoogleRequestError::new("Incomplete JSON segment at the end", None)));
+                }
+                Some(Err(error)) => break Some(Err(GoogleRequestError::new(error.error_or_json_message(), None))),
                 Some(Ok(bytes)) => {
                     let text = self.decoder.decode(&bytes);
                     if let Err(error) = check_chunk_error(&text) {
-                        return Some(Err(error));
+                        break Some(Err(error));
                     }
                     self.buffer.push_str(&text);
                 }
             }
+        };
+        if !matches!(result, Some(Ok(_))) {
+            self.body = None;
         }
+        result
     }
 }
 

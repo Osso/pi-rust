@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use google_fetch::{RecordingFetch, ScriptedResponse};
+use pi_ai::api::google_client::{GoogleClient, GoogleStream};
 use pi_ai::api::google_generative_ai::{
     google_generative_ai_api, stream as gemini_stream, stream_simple as gemini_stream_simple,
 };
@@ -670,4 +671,65 @@ async fn gemini_non_json_error_body_with_json_content_type_reports_the_parse_err
             "Unexpected token 'B', \"Bad Gateway\" is not valid JSON"
         ))
     );
+}
+
+async fn open_scripted_google_stream(chunks: &[&str]) -> GoogleStream {
+    let model = gemini_model("gemini-2.5-flash");
+    let client = GoogleClient::generative_ai(&model, &"test-key".into(), None);
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(chunks)]);
+    let params = pi_js_compat::js_json!({"model": model.id});
+    client
+        .generate_content_stream(&params, fetch.as_ref(), None)
+        .await
+        .expect("open Google stream")
+}
+
+#[tokio::test]
+async fn google_stream_terminates_after_bare_api_error() {
+    let mut stream = open_scripted_google_stream(&[
+        r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}"#,
+        "data: {\"responseId\":\"after-error\"}\n\n",
+    ])
+    .await;
+
+    let error = stream
+        .next_chunk()
+        .await
+        .expect("API error item")
+        .expect_err("API error");
+    assert_eq!(
+        error.message,
+        r#"got status: RESOURCE_EXHAUSTED. {"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}"#
+    );
+    assert_eq!(error.status, Some(429.0));
+
+    let next = stream.next_chunk().await;
+    assert!(next.is_none(), "expected end of stream after API error, got {next:?}");
+}
+
+#[tokio::test]
+async fn google_stream_terminates_after_incomplete_eof_suffix() {
+    let mut stream = open_scripted_google_stream(&[
+        "data: {\"responseId\":\"before-eof\"}\n\n",
+        r#"data: {"responseId":"truncated"#,
+    ])
+    .await;
+
+    let prefix = stream
+        .next_chunk()
+        .await
+        .expect("complete prefix item")
+        .expect("valid prefix");
+    assert_eq!(prefix.response_id.as_deref(), Some("before-eof"));
+
+    let error = stream
+        .next_chunk()
+        .await
+        .expect("EOF error item")
+        .expect_err("EOF error");
+    assert_eq!(error.message, "Incomplete JSON segment at the end");
+    assert_eq!(error.status, None);
+
+    let next = stream.next_chunk().await;
+    assert!(next.is_none(), "expected end of stream after EOF error, got {next:?}");
 }
