@@ -375,17 +375,7 @@ impl GoogleClient {
         {
             return Err(GoogleRequestError::new("contents are required", None));
         }
-        if self.endpoint.vertexai
-            && params
-                .get("config")
-                .and_then(|config| config.get("enableEnhancedCivicAnswers"))
-                .is_some()
-        {
-            return Err(GoogleRequestError::new(
-                "enableEnhancedCivicAnswers parameter is not supported in Gemini Enterprise Agent Platform (previously known as Vertex AI).",
-                None,
-            ));
-        }
+        validate_backend_config(self.endpoint.vertexai, &params["config"])?;
         let options = RequestHttpOptions::from_params(params);
         let url = self.request_url(&model, &options)?;
         let request_signal = google_request_signal(signal);
@@ -1017,6 +1007,31 @@ fn transform_function_declaration(declaration: &JsValue) -> JsValue {
         }
     }
     JsValue::Object(result)
+}
+
+fn validate_backend_config(vertexai: bool, config: &JsValue) -> Result<(), GoogleRequestError> {
+    let tool_config = &config["toolConfig"];
+    let backend = if vertexai {
+        "Gemini Enterprise Agent Platform (previously known as Vertex AI)"
+    } else {
+        "Gemini API"
+    };
+    let unsupported =
+        |field| GoogleRequestError::new(format!("{field} parameter is not supported in {backend}."), None);
+    if vertexai {
+        if tool_config.get("includeServerSideToolInvocations").is_some() {
+            return Err(unsupported("includeServerSideToolInvocations"));
+        }
+        if config.get("enableEnhancedCivicAnswers").is_some() {
+            return Err(unsupported("enableEnhancedCivicAnswers"));
+        }
+    } else if tool_config["functionCallingConfig"]
+        .get("streamFunctionCallArguments")
+        .is_some()
+    {
+        return Err(unsupported("streamFunctionCallArguments"));
+    }
+    Ok(())
 }
 
 fn transform_tool_config(vertexai: bool, tool_config: &JsValue) -> JsValue {

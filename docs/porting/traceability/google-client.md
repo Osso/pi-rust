@@ -87,6 +87,10 @@ The pinned `generateContentParametersToVertex` converts the model and contents b
 
 `payload_replacement_civic_answers_matches_frozen` in `crates/pi-ai/tests/differential_google_api.rs` compares both values on both adapters. It checks zero requests and the exact error event and result on Vertex, and one request with the field set to `false` or absent on AI Studio. The validation order comes from the SDK source; this test supplies a valid model and contents.
 
+## Provider-specific `toolConfig` fields after `onPayload` replacement
+
+For JSON payloads, `payload_replacement_tool_config_backend_fields_match_frozen` compares `true`, `false`, and `null` on both adapters. Studio rejects a present `functionCallingConfig.streamFunctionCallArguments`; Vertex forwards its value unchanged. Vertex rejects a present `includeServerSideToolInvocations`; Studio sends booleans and omits `null`. The comparisons check the exact error and zero HTTP requests on rejection, and the recorded body on success (`@google/genai/dist/node/index.mjs:9906–9923,12169–12207`).
+
 ## Per-request `config.httpOptions` (w84 finding 2)
 
 Both pinned adapters pass the hook's replacement to `Models.generateContentStreamInternal`. SDK 1.52.0 forwards `config.httpOptions` (`dist/node/index.mjs:15128–15189`); `ApiClient` patches the client options before constructing the URL, merging the body, and appending auth (`13041–13184`, `13335–13350`, `13512–13570`, `19448–19481`). The five regressions in `crates/pi-ai/tests/differential_google_api/payload_http_options.rs` compare the frozen SDK request with the method, target, headers, and body sent to a Rust loopback capture server.

@@ -1196,6 +1196,76 @@ async fn payload_replacement_civic_answers_matches_frozen() {
 }
 
 #[tokio::test]
+async fn payload_replacement_tool_config_backend_fields_match_frozen() {
+    const MODEL: &str = "gemini-2.5-flash";
+    const STUDIO: &str = "google-generative-ai";
+    const VERTEX: &str = "google-vertex";
+    const STREAM_ARGS: &str = "streamFunctionCallArguments";
+    const SERVER_TOOLS: &str = "includeServerSideToolInvocations";
+    const GEMINI_API: &str = "Gemini API";
+    const VERTEX_API: &str = "Gemini Enterprise Agent Platform (previously known as Vertex AI)";
+
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let response = sse_events_response(&text_events("ok"));
+    let cases = [
+        (STUDIO, SERVER_TOOLS, Some(false), None),
+        (STUDIO, SERVER_TOOLS, Some(true), None),
+        (STUDIO, SERVER_TOOLS, None, None),
+        (VERTEX, STREAM_ARGS, Some(false), None),
+        (VERTEX, STREAM_ARGS, Some(true), None),
+        (VERTEX, STREAM_ARGS, None, None),
+        (STUDIO, STREAM_ARGS, Some(true), Some(GEMINI_API)),
+        (STUDIO, STREAM_ARGS, Some(false), Some(GEMINI_API)),
+        (STUDIO, STREAM_ARGS, None, Some(GEMINI_API)),
+        (VERTEX, SERVER_TOOLS, Some(true), Some(VERTEX_API)),
+        (VERTEX, SERVER_TOOLS, Some(false), Some(VERTEX_API)),
+        (VERTEX, SERVER_TOOLS, None, Some(VERTEX_API)),
+    ];
+    for (id, (api, field, value, unsupported_in)) in (518..).zip(cases) {
+        let model = if api == STUDIO {
+            gemini_model(MODEL)
+        } else {
+            vertex_model(MODEL)
+        };
+        let tool_config = if field == STREAM_ARGS {
+            json!({"functionCallingConfig": {(field): value}})
+        } else {
+            json!({(field): value})
+        };
+        let scenario = Scenario::new(id, api, model)
+            .on_payload_patch(json!({
+                "model": MODEL,
+                "contents": [{"role": "user", "parts": [{"text": "patched"}]}],
+                "config": {"toolConfig": tool_config},
+            }))
+            .responses(vec![response.clone()]);
+        let capture = run_scenario(&mut oracle, scenario).await;
+        let result = &capture["result"];
+        if let Some(backend) = unsupported_in {
+            assert_eq!(capture["requests"], json!([]), "{api}: {field} = {value:?}");
+            assert_eq!(result["stopReason"], "error");
+            assert_eq!(
+                result["errorMessage"],
+                format!("{field} parameter is not supported in {backend}.")
+            );
+            continue;
+        }
+
+        assert_eq!(result["stopReason"], "stop");
+        let requests = capture["requests"].as_array().expect("recorded requests");
+        assert_eq!(requests.len(), 1, "{api}: {field} = {value:?}");
+        let raw_body = requests[0]["body"].as_str().expect("recorded request body");
+        let body: Value = serde_json::from_str(raw_body).expect("request JSON");
+        let expected = if api == STUDIO && value.is_none() {
+            json!({})
+        } else {
+            tool_config
+        };
+        assert_eq!(body["toolConfig"], expected, "{api}: {field} = {value:?}");
+    }
+}
+
+#[tokio::test]
 async fn supplied_tool_ids_that_look_generated_remain_exact() {
     let id = "caller_1234567890123_7";
     let events = vec![json!({"candidates":[{"content":{"parts":[{"functionCall":{
