@@ -38,11 +38,12 @@ fn entry_json(entry: &ChangelogEntry) -> Value {
     json!({"major": entry.major, "minor": entry.minor, "patch": entry.patch, "content": entry.content})
 }
 
-const LINK_CASES: [&str; 14] = [
+const LINK_CASES: [&str; 15] = [
     "[Examples](docs\\v1.0\\)",
     "[Project Trust](README.md#project-trust)\n[Extensions](docs/extensions.md#project_trust)\n[Examples](examples/extensions/)\n[Root README](../../README.md#supply-chain-hardening)",
     "[#5167](https://github.com/earendil-works/pi-mono/pull/5167)\n[#4163](https://github.com/badlogic/pi-mono/issues/4163)\n[Agent README](https://github.com/badlogic/pi-mono/blob/main/packages/agent/README.md)\n[External](https://example.com/docs)\n[Local anchor](#settings)",
     "[Master](https://github.com/earendil-works/pi/tree/master/packages/coding-agent/docs)",
+    "[Fixture](https://github.com/badlogic/pi-mono/blob/main/packages/agent-tools/packages/agent/test/packages/agent/README.md?raw=1#L2)",
     "[External repo](https://github.com/other/repo/blob/main/README.md)",
     "[No link](plain text) and [empty]()",
     "[Relative up](../../../../README.md)",

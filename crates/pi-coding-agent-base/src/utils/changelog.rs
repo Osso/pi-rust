@@ -1,6 +1,7 @@
 //! Port of `packages/coding-agent/src/utils/changelog.ts`.
 
 use std::path::Path;
+use std::sync::LazyLock;
 
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::string::push_percent_encoded_byte;
@@ -28,28 +29,25 @@ fn normalize_tag(version: &str) -> String {
     }
 }
 
-struct LocalTarget {
-    fragment: String,
-    path_part: String,
-    query: String,
+struct LocalTarget<'a> {
+    fragment: &'a str,
+    path_part: &'a str,
+    query: &'a str,
 }
 
-fn split_local_target(target: &str) -> LocalTarget {
+fn split_local_target(target: &str) -> LocalTarget<'_> {
     let (before_hash, fragment) = match target.find('#') {
-        Some(index) => (&target[..index], &target[index..]),
+        Some(index) => target.split_at(index),
         None => (target, ""),
     };
-    match before_hash.find('?') {
-        Some(index) => LocalTarget {
-            fragment: fragment.to_owned(),
-            path_part: before_hash[..index].to_owned(),
-            query: before_hash[index..].to_owned(),
-        },
-        None => LocalTarget {
-            fragment: fragment.to_owned(),
-            path_part: before_hash.to_owned(),
-            query: String::new(),
-        },
+    let (path_part, query) = match before_hash.find('?') {
+        Some(index) => before_hash.split_at(index),
+        None => (before_hash, ""),
+    };
+    LocalTarget {
+        fragment,
+        path_part,
+        query,
     }
 }
 
@@ -126,27 +124,6 @@ fn encode_uri(value: &str) -> String {
     encoded
 }
 
-/// Replaces `needle` when it ends at a path separator or the end of the string
-/// (the Rust regex crate has no look-ahead).
-fn replace_path_segment(haystack: &str, needle: &str, replacement: &str) -> String {
-    let mut result = String::new();
-    let mut rest = haystack;
-    while let Some(index) = rest.find(needle) {
-        let after = index + needle.len();
-        let boundary = rest[after..].is_empty() || rest[after..].starts_with('/');
-        result.push_str(&rest[..index]);
-        if boundary {
-            result.push_str(replacement);
-            rest = &rest[after..];
-        } else {
-            result.push_str(needle);
-            rest = &rest[after..];
-        }
-    }
-    result.push_str(rest);
-    result
-}
-
 fn normalize_changelog_link_target(target: &str, tag: &str) -> String {
     let repo_url = format!("https://github.com/{GITHUB_REPO}");
     let canonical_target = rewrite_legacy_repo(target, &repo_url);
@@ -172,13 +149,20 @@ fn rewrite_legacy_repo(target: &str, repo_url: &str) -> String {
     target.to_owned()
 }
 
-fn rewrite_agent_package_path(target: String, repo_url: &str) -> String {
+fn rewrite_agent_package_path(mut target: String, repo_url: &str) -> String {
     let is_repository_url =
         target.starts_with(&format!("{repo_url}/blob/")) || target.starts_with(&format!("{repo_url}/tree/"));
     if !is_repository_url {
         return target;
     }
-    replace_path_segment(&target, "/packages/agent", "/packages/agent-core")
+    let segment_end = target
+        .match_indices("/packages/agent")
+        .map(|(i, part)| i + part.len())
+        .find(|&end| target[end..].is_empty() || target[end..].starts_with('/'));
+    if let Some(end) = segment_end {
+        target.insert_str(end, "-core");
+    }
+    target
 }
 
 fn pin_floating_ref(target: String, repo_url: &str, tag: &str) -> String {
@@ -194,8 +178,9 @@ fn pin_floating_ref(target: String, repo_url: &str, tag: &str) -> String {
 }
 
 fn is_external_target(target: &str) -> bool {
-    let scheme_regex = Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.-]*:").expect("static regex");
-    target.starts_with('#') || target.starts_with("//") || scheme_regex.is_match(target)
+    static URL_SCHEME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.-]*:").expect("valid URL scheme regex"));
+    target.starts_with('#') || target.starts_with("//") || URL_SCHEME.is_match(target)
 }
 
 fn pin_local_target(target: &str, tag: &str) -> String {
@@ -207,19 +192,18 @@ fn pin_local_target(target: &str, tag: &str) -> String {
     if path_part.is_empty() {
         return target.to_owned();
     }
-    let Some(repository_path) = resolve_repository_path(&path_part) else {
+    let Some(repository_path) = resolve_repository_path(path_part) else {
         return target.to_owned();
     };
-    let route = if is_directory_target(&path_part, &repository_path) {
+    let route = if is_directory_target(path_part, &repository_path) {
         "tree"
     } else {
         "blob"
     };
     format!(
-        "https://github.com/{GITHUB_REPO}/{route}/{tag}/{}",
+        "https://github.com/{GITHUB_REPO}/{route}/{tag}/{}{query}{fragment}",
         encode_uri(&repository_path)
-    ) + &query
-        + &fragment
+    )
 }
 
 /// Rewrites inline changelog links to tag-pinned GitHub URLs.
@@ -230,8 +214,10 @@ pub fn normalize_changelog_links(markdown: &str, version: &str) -> String {
 /// Same as [`normalize_changelog_links`] for a parsed entry.
 pub fn normalize_changelog_links_for_entry(markdown: &str, version: &str) -> String {
     let tag = normalize_tag(version);
-    let link_regex = Regex::new(r"(!?\[[^\]\n]+\]\()([^\s)]+)((?:\s+[^)]*)?\))").expect("static regex");
-    link_regex
+    static INLINE_LINK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(!?\[[^\]\n]+\]\()([^\s)]+)((?:\s+[^)]*)?\))").expect("valid inline Markdown link regex")
+    });
+    INLINE_LINK
         .replace_all(markdown, |captures: &regex::Captures<'_>| {
             format!(
                 "{}{}{}",
