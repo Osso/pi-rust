@@ -80,6 +80,8 @@ proof now uses the common re-pin only; its former separate 8f8 module selector
 and frozen discrepancy comparison are superseded. See
 [resident traceability](traceability/resident-session.md).
 
+Tests see their own cgroup as `/`, even when the test runner starts in a systemd user service. This keeps detached-runner fixtures from requesting a scope on the host user bus, which is not mounted in the sandbox.
+
 Focused infrastructure regression: `python3 scripts/test-sandbox.py -- python3
 scripts/test_test_sandbox.py`. Tests exercise actual Git repositories and changed/
 missing module bytes, read-only delta visibility, private state/network isolation,

@@ -133,6 +133,11 @@ class SandboxTests(unittest.TestCase):
         )
         self.run_guard(["/usr/bin/python3", "-c", probe])
 
+    def test_children_see_only_their_own_cgroup_root(self):
+        probe = "from pathlib import Path; print(Path('/proc/self/cgroup').read_text(), end='')"
+        output = self.run_guard(["/usr/bin/python3", "-c", probe])
+        self.assertIn("0::/", output.splitlines())
+
     def test_device_entropy_and_getrandom_survive_nested_guards(self):
         probe = (
             "import os; "

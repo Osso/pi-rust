@@ -240,6 +240,7 @@ def launch(command):
         "--die-with-parent",
         "--unshare-user",
         "--unshare-net",
+        "--unshare-cgroup",
         "--cap-add",
         "CAP_NET_ADMIN",
         "--ro-bind",
