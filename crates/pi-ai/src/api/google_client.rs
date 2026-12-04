@@ -8,7 +8,7 @@
 
 use pi_js_compat::js_json::{
     JsObject, JsString, JsValue, encode_node_utf8, is_truthy, object_entries_lossless, parse_lossless,
-    stringify_lossless, to_js_string,
+    stringify_lossless, stringify_object_lossless, to_js_string,
 };
 use std::io::Write;
 use std::sync::Mutex;
@@ -1428,7 +1428,7 @@ fn emit_tool_call(sender: &AssistantMessageEventSender, output: &mut AssistantMe
     });
     sender.push(AssistantMessageEvent::ToolCallDelta {
         content_index: index,
-        delta: pi_js_compat::js_json::stringify_lossless(&JsValue::Object(tool_call.arguments.clone())).into(),
+        delta: stringify_object_lossless(&tool_call.arguments).into(),
         partial: output.clone(),
     });
     sender.push(AssistantMessageEvent::ToolCallEnd {

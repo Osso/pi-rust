@@ -4,7 +4,7 @@
 //! access. Token chunking and generated ids are not bit-identical to the
 //! TypeScript `Math.random` values; tests fix `tokenSize` and tool-call ids.
 
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, stringify_object_lossless};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -733,8 +733,7 @@ async fn stream_tool_call_deltas(
         content_index: index,
         partial: partial.clone(),
     });
-    let arguments =
-        pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json::JsValue::Object(block.arguments.clone()));
+    let arguments = stringify_object_lossless(&block.arguments);
     let chunks = split_text_by_token_size(&JsString::from(arguments), min_token_size, max_token_size);
     for chunk in &chunks {
         schedule_chunk(chunk, tokens_per_second).await;

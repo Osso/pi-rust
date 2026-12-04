@@ -468,7 +468,7 @@ impl<'de> serde::Deserialize<'de> for JsValue {
 /// carry lone surrogates through serde's map-key interface, so emit the whole
 /// object through the shared lossless value serializer.
 pub fn serialize_object<S: serde::Serializer>(object: &JsObject, serializer: S) -> Result<S::Ok, S::Error> {
-    serialize_fragment(write_json(WriteStep::Object(object, 0), None), serializer)
+    serialize_fragment(stringify_object_lossless(object), serializer)
 }
 
 pub fn deserialize_object<'de, D: serde::Deserializer<'de>>(d: D) -> Result<JsObject, D::Error> {
@@ -832,6 +832,11 @@ pub fn stringify_pretty(value: &Value) -> String {
 /// `JSON.stringify(value)` retaining lone surrogate escapes.
 pub fn stringify_lossless(value: &JsValue) -> String {
     write_json(WriteStep::Value(value, 0), None)
+}
+
+/// Compact `JSON.stringify` output for a borrowed object, retaining lone surrogate escapes.
+pub fn stringify_object_lossless(object: &JsObject) -> String {
+    write_json(WriteStep::Object(object, 0), None)
 }
 
 /// `JSON.stringify(value, null, 2)` retaining lone surrogate escapes.

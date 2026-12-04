@@ -2,10 +2,12 @@
 #[path = "../../pi-coding-agent/tests/js_json.rs"]
 mod legacy;
 
-use pi_js_compat::js_json::JsValueParts;
+use pi_js_compat::js_json::{JsObject, JsValueParts};
 use std::collections::HashSet;
 
-use pi_js_compat::js_json::{JsString, JsValue, parse, parse_lossless, stringify, stringify_lossless};
+use pi_js_compat::js_json::{
+    JsString, JsValue, parse, parse_lossless, stringify, stringify_lossless, stringify_object_lossless,
+};
 use serde_json::json;
 
 #[test]
@@ -67,6 +69,21 @@ fn legacy_parse_replaces_before_collisions_and_preserves_original_slot() {
     );
     let numbers = parse("[1e400,-0,9007199254740993,true,false,null]").unwrap();
     assert_eq!(stringify(&numbers), "[null,0,9007199254740992,true,false,null]");
+}
+
+#[test]
+fn compact_object_serialization_preserves_utf16_and_orders_numeric_keys() {
+    let object = JsObject::from([
+        (
+            JsString::from_utf16(vec![0xd800]),
+            JsValue::Array(vec![JsValue::String(JsString::from_utf16(vec![0xdfff]))]),
+        ),
+        (JsString::from("10"), JsValue::Null),
+        (JsString::from("2"), JsValue::String(JsString::from("😀"))),
+    ]);
+    let expected = r#"{"2":"😀","10":null,"\ud800":["\udfff"]}"#;
+
+    assert_eq!(stringify_object_lossless(&object), expected);
 }
 
 #[test]

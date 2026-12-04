@@ -1,3 +1,4 @@
+use pi_js_compat::js_json::stringify_object_lossless;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
@@ -75,10 +76,7 @@ pub fn estimate_assistant_message_chars(message: &AssistantMessage) -> usize {
             AssistantContent::Text(text) => text.text.len(),
             AssistantContent::Thinking(thinking) => thinking.thinking.len(),
             AssistantContent::ToolCall(call) => {
-                js_len(&call.name)
-                    + js_len(&pi_js_compat::js_json::stringify_lossless(
-                        &pi_js_compat::js_json::JsValue::Object(call.arguments.clone()),
-                    ))
+                js_len(&call.name) + js_len(&stringify_object_lossless(&call.arguments))
             }
         })
         .sum()

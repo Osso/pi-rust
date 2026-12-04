@@ -7,7 +7,7 @@ use crate::api::openai_sdk::{
     SdkClient, SdkError, SdkResponse, format_callback_error, format_request_error, format_sdk_error,
     ingress_metadata_text, validate_metadata_fields,
 };
-use pi_js_compat::js_json::{JsObject, JsString};
+use pi_js_compat::js_json::{JsObject, JsString, stringify_object_lossless};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
@@ -748,10 +748,7 @@ fn convert_responses_assistant_message(
                     ("name", JsValue::String(tool_call.name.clone().into())),
                     (
                         "arguments",
-                        JsValue::String(
-                            pi_js_compat::js_json::stringify_lossless(&JsValue::Object(tool_call.arguments.clone()))
-                                .into(),
-                        ),
+                        JsValue::String(stringify_object_lossless(&tool_call.arguments).into()),
                     ),
                     ("status", JsValue::String("completed".into())),
                 ];

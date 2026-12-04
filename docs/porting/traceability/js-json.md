@@ -32,6 +32,8 @@ The scalar and UTF-16 paths classify each key once. Only canonical numeric indic
 
 ## Borrowed object serialization
 
+For `pi-ai` tool argument text, `stringify_object_lossless` is the shared compact writer for a borrowed `JsObject`. It uses the same iterative traversal, key ordering, and escaping as `stringify_lossless` on the object value, matching `JSON.stringify`.
+
 `serialize_object` writes a borrowed object through the iterative lossless JSON writer, without cloning its descendants. `JsString` serde uses the same quoting routine as object keys and string values. `js_json_serde` checks exact raw bytes, numeric key order, and round trips inside derived records.
 
 A local debug-build probe serialized an `args` object containing 2,048 `{id, text}` rows. All 11 outputs per revision matched the independently constructed 70,589-byte string. Excluding two warmups, median serialization time fell from 0.826 ms at `82391ec54` to 0.410 ms at `3141fa38a`. This measures encoding only, not persistence or transport.
