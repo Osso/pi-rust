@@ -38,6 +38,24 @@ fn node_utf8_len_counts_mixed_utf16_units() {
 }
 
 #[test]
+fn node_utf8_tail_window_matches_the_last_bytes_of_the_full_encoding() {
+    use pi_js_compat::js_json::{encode_node_utf8, encode_node_utf8_tail_window};
+
+    let text = JsString::from_utf16(vec![
+        0xd800, 0x41, 0xd83d, 0xde00, 0xe9, 0xdfff, 0x20ac, 0xd83d, 0xde00, 0x42,
+    ]);
+    let full = encode_node_utf8(&text);
+    for budget in (0..=full.len()).chain([usize::MAX]) {
+        let window = encode_node_utf8_tail_window(text.units(), budget);
+        assert_eq!(
+            &window.as_bytes()[window.len().saturating_sub(budget)..],
+            &full.as_bytes()[full.len().saturating_sub(budget)..],
+            "budget {budget}"
+        );
+    }
+}
+
+#[test]
 fn object_fields_and_scalar_serde_value_inputs_are_exact() {
     #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
     struct Record {

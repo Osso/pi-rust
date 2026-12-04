@@ -38,7 +38,7 @@ pub enum TruncatedBy {
     Bytes,
 }
 
-use pi_js_compat::js_json::{JsString, node_utf8_len};
+use pi_js_compat::js_json::{JsString, encode_node_utf8_tail_window, node_utf8_len};
 const TRUNCATION_MARKER: &str = "... [truncated]";
 
 /// Truncated output and source-compatible metadata.
@@ -107,9 +107,9 @@ pub fn truncate_tail(content: impl Into<JsString>, options: TruncationOptions) -
     let mut selected = select_lines(lines, options);
     if selected.lines == 0 && selected.truncated_by == TruncatedBy::Bytes {
         let line = last_line.expect("byte overflow requires a line");
-        let partial = truncate_string_to_bytes_from_end(line, options.max_bytes);
+        let (partial, bytes) = truncate_string_to_bytes_from_end(line, options.max_bytes);
         selected.lines = 1;
-        selected.bytes = node_utf8_len(partial.units());
+        selected.bytes = bytes;
         selected.last_line_partial = true;
         return selected.into_result(partial, totals, options);
     }
@@ -289,18 +289,18 @@ fn slice_end(length: usize, end: f64) -> usize {
     }
 }
 
-fn truncate_string_to_bytes_from_end(value: &[u16], max_bytes: f64) -> JsString {
+fn truncate_string_to_bytes_from_end(value: &[u16], max_bytes: f64) -> (JsString, usize) {
     if max_bytes <= 0.0 {
-        return JsString::default();
+        return (JsString::default(), 0);
     }
     let max_bytes = max_bytes as usize;
-    let encoded = String::from_utf16_lossy(value);
+    let encoded = encode_node_utf8_tail_window(value, max_bytes);
     if encoded.len() <= max_bytes {
-        return JsString::from_utf16(value.to_vec());
+        return (JsString::from_utf16(value.to_vec()), encoded.len());
     }
     let mut start = encoded.len() - max_bytes;
     while start < encoded.len() && !encoded.is_char_boundary(start) {
         start += 1;
     }
-    encoded[start..].into()
+    (encoded[start..].into(), encoded.len() - start)
 }

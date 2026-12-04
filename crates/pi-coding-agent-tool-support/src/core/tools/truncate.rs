@@ -6,7 +6,7 @@ use pi_agent_core::harness::utils::slice_head;
 pub use pi_agent_core::harness::utils::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, GREP_MAX_LINE_LENGTH, TruncatedBy, TruncationOptions, format_size,
 };
-use pi_js_compat::js_json::{JsString, node_utf8_len};
+use pi_js_compat::js_json::{JsString, encode_node_utf8_tail_window, node_utf8_len};
 use pi_js_compat::number::js_slice_index;
 use pi_js_compat::string::is_js_whitespace_unit;
 const LF: u16 = b'\n' as u16;
@@ -145,8 +145,9 @@ fn select_tail(content: &JsString, totals: Totals, options: TruncationOptions) -
             let remaining_bytes = options.max_bytes - output_bytes as f64 - separator_bytes as f64;
             let only_blank_lines_follow = !is_blank(line) && output.iter().all(|after| is_blank(after));
             if output.is_empty() || (only_blank_lines_follow && remaining_bytes > 0.0) {
-                partial = truncate_string_to_bytes_from_end(line, remaining_bytes);
-                output_bytes += separator_bytes + node_utf8_len(partial.units());
+                let (suffix, suffix_bytes) = truncate_string_to_bytes_from_end(line, remaining_bytes);
+                partial = suffix;
+                output_bytes += separator_bytes + suffix_bytes;
                 output.push(partial.units());
                 last_line_partial = true;
             }
@@ -230,11 +231,11 @@ fn truncated_result(
     }
 }
 
-fn truncate_string_to_bytes_from_end(value: &[u16], max_bytes: f64) -> JsString {
-    let encoded = String::from_utf16_lossy(value);
+fn truncate_string_to_bytes_from_end(value: &[u16], max_bytes: f64) -> (JsString, usize) {
+    let encoded = encode_node_utf8_tail_window(value, max_bytes.ceil() as usize);
     let buffer = encoded.as_bytes();
     if buffer.len() as f64 <= max_bytes {
-        return JsString::from_utf16(value.to_vec());
+        return (JsString::from_utf16(value.to_vec()), buffer.len());
     }
     let mut start = buffer.len() as f64 - max_bytes;
     // Fractional Buffer properties are undefined; only slice coerces the offset.
@@ -242,5 +243,6 @@ fn truncate_string_to_bytes_from_end(value: &[u16], max_bytes: f64) -> JsString 
         start += 1.0;
     }
     let offset = js_slice_index(start, buffer.len());
-    String::from_utf8_lossy(&buffer[offset..]).into_owned().into()
+    let suffix = String::from_utf8_lossy(&buffer[offset..]);
+    (suffix.as_ref().into(), suffix.len())
 }

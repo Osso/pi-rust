@@ -132,10 +132,8 @@ impl JsString {
     }
 
     fn split_separator_unit(separator: char) -> u16 {
-        u16::try_from(u32::from(separator)).unwrap_or_else(|_| {
-            // Preserve the previous length assertion's panic message.
-            panic!("assertion `left == right` failed: split requires one UTF-16 code unit\n  left: 2\n right: 1")
-        })
+        assert_eq!(separator.len_utf16(), 1, "split requires one UTF-16 code unit");
+        separator as u16
     }
 
     pub fn trim_start(&self) -> Self {
@@ -371,6 +369,14 @@ impl From<&str> for JsString {
 /// external boundary; JSON serialization must use the lossless writer instead.
 pub fn encode_node_utf8(text: &JsString) -> String {
     String::from_utf16_lossy(text.units())
+}
+
+/// Encode enough trailing UTF-16 units to inspect the final `max_bytes` of Node's UTF-8 output.
+/// Each unit contributes at least one byte on average, including the two units of a surrogate pair.
+/// The extra unit keeps a split pair's leading replacement outside the byte window.
+pub fn encode_node_utf8_tail_window(units: &[u16], max_bytes: usize) -> String {
+    let start = units.len().saturating_sub(max_bytes.saturating_add(1));
+    String::from_utf16_lossy(&units[start..])
 }
 
 /// Counts Node UTF-8 bytes without allocating, including replacements for lone surrogates.
