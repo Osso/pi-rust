@@ -70,6 +70,9 @@ fn native_posix_path_helpers_match_node_with_raw_components() {
         "/x/.y",
         "x.y/",
         "s.jsonl.zst",
+        "//work/.env.local///",
+        "dir/..hidden.",
+        "../🌱/sub/../../",
     ]
     .into_iter()
     .map(JsString::from)
@@ -77,6 +80,7 @@ fn native_posix_path_helpers_match_node_with_raw_components() {
     texts.extend([
         JsString::from_utf16(vec![0xd800]),
         JsString::from_utf16(vec![0xdfff]),
+        JsString::from("dir/.notes.") + JsString::from_utf16(vec![0xd800]) + "/",
         JsString::from("a/") + JsString::from_utf16(vec![0xd800]) + "/../" + JsString::from_utf16(vec![0xdfff]),
     ]);
     for base in &texts {

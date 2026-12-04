@@ -292,23 +292,27 @@ pub fn process_cwd() -> Result<JsString, PathError> {
 
 /// Native POSIX path operations. Separators/dot components are ASCII; all other units are opaque.
 pub fn node_is_absolute(path: impl Into<JsString>) -> bool {
-    path.into().starts_with('/')
+    is_absolute_posix(&path.into())
+}
+
+fn is_absolute_posix(path: &JsString) -> bool {
+    path.units().first() == Some(&SLASH_UNIT)
 }
 
 pub fn node_normalize(path: impl Into<JsString>) -> JsString {
     let path = path.into();
-    if path.is_empty() {
-        return ".".into();
-    }
-    const SLASH: u16 = b'/' as u16;
+    let trailing = path.units().last() == Some(&SLASH_UNIT);
+    normalize_posix_paths(&path, &[], trailing)
+}
+
+fn normalize_posix_paths(first: &JsString, rest: &[&JsString], trailing: bool) -> JsString {
     const DOT: u16 = b'.' as u16;
-    let units = path.units();
-    let absolute = units.starts_with(&[SLASH]);
-    let trailing = units.ends_with(&[SLASH]);
+    let absolute = is_absolute_posix(first);
+    let paths = std::iter::once(first).chain(rest.iter().copied());
     let mut parts: Vec<&[u16]> = Vec::new();
-    for part in units.split(|&unit| unit == SLASH) {
+    for part in paths.flat_map(posix_components) {
         match part {
-            [] | [DOT] => {}
+            [DOT] => {}
             [DOT, DOT] => {
                 if parts.last().is_some_and(|&last| last != [DOT, DOT]) {
                     parts.pop();
@@ -319,21 +323,21 @@ pub fn node_normalize(path: impl Into<JsString>) -> JsString {
             _ => parts.push(part),
         }
     }
-    let mut result = Vec::with_capacity(units.len());
+    let mut result = Vec::with_capacity(first.len() + rest.iter().map(|path| path.len() + 1).sum::<usize>());
     if absolute {
-        result.push(SLASH);
+        result.push(SLASH_UNIT);
     }
     for (index, part) in parts.into_iter().enumerate() {
         if index > 0 {
-            result.push(SLASH);
+            result.push(SLASH_UNIT);
         }
         result.extend_from_slice(part);
     }
     if result.is_empty() {
         result.push(DOT);
     }
-    if trailing && result != [SLASH] {
-        result.push(SLASH);
+    if trailing && result != [SLASH_UNIT] {
+        result.push(SLASH_UNIT);
     }
     JsString::from_utf16(result)
 }
@@ -347,41 +351,34 @@ pub fn node_join(base: impl Into<JsString>, tail: impl Into<JsString>) -> JsStri
     if tail.is_empty() {
         return node_normalize(base);
     }
-    node_normalize(base + "/" + tail)
+    let trailing = tail.units().last() == Some(&SLASH_UNIT);
+    normalize_posix_paths(&base, &[&tail], trailing)
 }
 
 pub fn node_resolve(base: impl Into<JsString>, tail: impl Into<JsString>) -> Result<JsString, PathError> {
-    resolve_posix(base.into(), tail.into()).map_err(PathError::from)
+    resolve_posix(&base.into(), &tail.into()).map_err(PathError::from)
 }
 
-fn resolve_posix(base: JsString, tail: JsString) -> Result<JsString, NativeNodeError> {
-    let joined = if tail.units().first() == Some(&SLASH_UNIT) || base.is_empty() {
-        tail
-    } else {
-        base + "/" + tail
-    };
-    let joined = if joined.units().first() == Some(&SLASH_UNIT) {
-        joined
-    } else {
-        pi_js_compat::process_cwd::cwd()? + "/" + joined
-    };
-    let normalized = node_normalize(joined);
-    Ok(if normalized.len() > 1 && normalized.ends_with('/') {
-        normalized.slice(0, normalized.len() - 1)
-    } else {
-        normalized
-    })
+fn resolve_posix(base: &JsString, tail: &JsString) -> Result<JsString, NativeNodeError> {
+    if is_absolute_posix(tail) {
+        return Ok(normalize_posix_paths(tail, &[], false));
+    }
+    if is_absolute_posix(base) {
+        return Ok(normalize_posix_paths(base, &[tail], false));
+    }
+    let cwd = pi_js_compat::process_cwd::cwd()?;
+    Ok(normalize_posix_paths(&cwd, &[base, tail], false))
 }
 
 const SLASH_UNIT: u16 = b'/' as u16;
 
 /// Replace the resolved home directory with `~`. A relative home is resolved against cwd.
 pub fn shorten_home_path(path: &JsString, home_dir: &JsString) -> Result<JsString, NativeNodeError> {
-    if home_dir.is_empty() || path.units().first() != Some(&SLASH_UNIT) {
+    if home_dir.is_empty() || !is_absolute_posix(path) {
         return Ok(path.clone());
     }
-    let home = resolve_posix(JsString::default(), home_dir.clone())?;
-    let target = resolve_posix(JsString::default(), path.clone())?;
+    let home = resolve_posix(&JsString::default(), home_dir)?;
+    let target = resolve_posix(&JsString::default(), path)?;
     Ok(match relative_within_directory(&home, &target) {
         Some([]) => "~".into(),
         Some(suffix) => JsString::from("~/") + JsString::from_utf16(suffix.to_vec()),
@@ -427,51 +424,49 @@ fn posix_components(path: &JsString) -> impl Iterator<Item = &[u16]> {
         .filter(|part| !part.is_empty())
 }
 
+fn basename_range(units: &[u16]) -> std::ops::Range<usize> {
+    let end = units
+        .iter()
+        .rposition(|&unit| unit != SLASH_UNIT)
+        .map_or(0, |index| index + 1);
+    let start = units[..end]
+        .iter()
+        .rposition(|&unit| unit == SLASH_UNIT)
+        .map_or(0, |index| index + 1);
+    start..end
+}
+
 pub fn node_dirname(path: impl Into<JsString>) -> JsString {
     let path = path.into();
-    let end = path
-        .units()
-        .iter()
-        .rposition(|unit| *unit != u16::from(b'/'))
-        .map_or(0, |index| index + 1);
-    let Some(slash) = path.units()[..end].iter().rposition(|unit| *unit == u16::from(b'/')) else {
-        return if node_is_absolute(&path) {
-            "/".into()
-        } else {
-            ".".into()
-        };
-    };
-    if slash == 0 {
-        return "/".into();
+    let units = path.units();
+    let absolute = units.first() == Some(&SLASH_UNIT);
+    match basename_range(units).start {
+        0 if absolute => "/".into(),
+        0 => ".".into(),
+        1 => "/".into(),
+        // Node preserves two leading slashes immediately before the basename.
+        2 if absolute => "//".into(),
+        start => path.slice(0, start - 1),
     }
-    if slash == 1 && path.starts_with("//") {
-        return "//".into();
-    }
-    path.slice(0, slash)
 }
 
 pub fn node_basename(path: impl Into<JsString>) -> JsString {
     let path = path.into();
-    let end = path
-        .units()
-        .iter()
-        .rposition(|unit| *unit != u16::from(b'/'))
-        .map_or(0, |index| index + 1);
-    let start = path.units()[..end]
-        .iter()
-        .rposition(|unit| *unit == u16::from(b'/'))
-        .map_or(0, |index| index + 1);
-    path.slice(start, end)
+    let range = basename_range(path.units());
+    path.slice(range.start, range.end)
 }
 
 /// POSIX `path.extname`: the last `.` suffix of the basename, unless that dot leads it.
 pub fn node_extname(path: impl Into<JsString>) -> JsString {
-    let name = node_basename(path);
-    if name == ".." {
+    const DOT: u16 = b'.' as u16;
+    let path = path.into();
+    let range = basename_range(path.units());
+    let name = &path.units()[range.start..range.end];
+    if name == [DOT, DOT] {
         return JsString::default();
     }
-    match name.units().iter().rposition(|unit| *unit == u16::from(b'.')) {
-        Some(dot) if dot > 0 => name.slice(dot, name.len()),
+    match name.iter().rposition(|&unit| unit == DOT) {
+        Some(dot) if dot > 0 => path.slice(range.start + dot, range.end),
         _ => JsString::default(),
     }
 }
