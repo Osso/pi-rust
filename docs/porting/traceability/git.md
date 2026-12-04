@@ -1,8 +1,8 @@
 # coding-agent git traceability
 
-Pinned source: `packages/coding-agent/src/utils/git.ts` at `258073c32c31095f6c887f64585f3820893aa130`.
+Pinned source: `packages/coding-agent/src/utils/git.ts` at `57306b4d8`. Its blob (`485a29f206499784dde01d29dd79e7c8a6f652f6`) is unchanged from `258073c32`.
 
-Differential proof: request `26008` executes the real pinned module across 55 URL, shorthand, ref, host, percent-encoding, and unsafe-path cases. Focused tests: `crates/pi-coding-agent/tests/git.rs`.
+Differential proof: request `26008` executes the real pinned module across 56 URL, shorthand, ref, host, percent-encoding, and unsafe-path cases. Focused tests: `crates/pi-coding-agent/tests/git.rs`.
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
@@ -25,8 +25,8 @@ Hosted parsing ports the pinned `hosted-git-info@9.0.3` subset: GitHub, Bitbucke
 
 ## Proof inventory
 
-- Focused cases: 9.
-- Differential request: `26008`, 55 cases.
+- Native parser tests: `suite_core_3 git::`.
+- Differential request: `26008`, 56 inputs.
 
 ## Re-pin delta: protocol URL normalization
 
@@ -40,7 +40,12 @@ Node encoding only at the URL parse boundary; original repo and non-URL refs rem
 native. Percent validation decodes only percent byte runs and preserves unmatched
 non-percent units; invalid percent/UTF-8 runs reject the source explicitly.
 `lossless_git_source` covers an unpaired generic-git ref and compares the whole
-result to frozen utils/git.ts through the existing oracle. Written but unexecuted
-because the coding library is blocked. replacement-git-1:1728 total primaries,
-zero utils/git.rs primary diagnostics. No runtime PASS claimed.
+result to frozen utils/git.ts through the existing oracle. VERIFIED: this differential passed at `461357e3e` (`target/verify-git-shortcut-escapes.log`).
 - Bug-hunt fix (w29): gist extractor treats empty segments as absent (hosted-git-info truthiness); differential source `https://gist.github.com/<id>/`.
+- Shorthand decode failure: `extract_shortcut` rejects a candidate on a decode error instead of treating the failed field as absent. VERIFIED pinned outputs (`target/frozen-shorthand-escapes.log`):
+  - `git:owner/repo#100%` → `null`.
+  - `git:owner/repo#100%25` → `{"type":"git","repo":"https://owner/repo#100%25","host":"github.com","path":"owner/repo","ref":"100%","pinned":true}`.
+  - `git:ow%ner/repo` → `null`.
+  - VERIFIED native pre-fix failure (`target/git-shorthand-decode-red.log`, `git::shorthand_decode_errors_do_not_turn_into_missing_fields`): the first input returned a Git source with `repo = "https://owner/repo#100%"`, `host = "github.com"`, `path = "owner/repo"`, `reference = None`, and `pinned = false`, silently losing the invalid ref instead of rejecting the source.
+
+VERIFIED: At `461357e3e` all 10 native Git tests passed, including the new regression. Both differential tests passed: request `26008` compared all 56 inputs and `lossless_git_source` checked the unpaired reference. Strict all-features library Clippy passed for `pi-coding-agent-base`. See `target/verify-git-shortcut-escapes.log`.
