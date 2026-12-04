@@ -2132,8 +2132,9 @@ async fn compare_google_buffer_drain_at_eof(oracle: &mut TsOracle, id: u32, api:
 }
 
 async fn compare_google_buffer_drain_before_error(oracle: &mut TsOracle, id: u32, api: &'static str, model: Value) {
-    let event = json!({"candidates": [{"content": {"parts": [{"text": "buffered"}]}}]});
-    let chunk = format!("event: ping\n\ndata: {event}\n\n");
+    let [first, second, partial] = ["buffered", " second", " discard"]
+        .map(|text| json!({"candidates": [{"content": {"parts": [{"text": text}]}}]}));
+    let chunk = format!("event: ping\n\n: keepalive\n\ndata: {first}\n\ndata: {second}\n\ndata: {partial}\n");
     let raw_error = br#"{"error":{"code":503,"status":"UNAVAILABLE","message":"server unavailable"}}"#;
     let capture = run_scenario(
         oracle,
@@ -2143,12 +2144,12 @@ async fn compare_google_buffer_drain_before_error(oracle: &mut TsOracle, id: u32
     let events = capture["events"].as_array().expect("stream events");
     let (last, preceding) = events.split_last().expect("terminal error event");
     assert_eq!(last["type"], "error", "{api}");
-    assert!(
-        preceding
-            .iter()
-            .any(|event| event["type"] == "text_delta" && event["delta"] == "buffered"),
-        "{api}"
-    );
+    let deltas: Vec<_> = preceding
+        .iter()
+        .filter(|event| event["type"] == "text_delta")
+        .map(|event| &event["delta"])
+        .collect();
+    assert_eq!(deltas, [&json!("buffered"), &json!(" second")], "{api}");
     assert_eq!(capture["result"]["stopReason"], "error", "{api}");
 }
 

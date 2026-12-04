@@ -249,6 +249,7 @@ pub struct GoogleStream {
     body: Option<Box<dyn HttpBody>>,
     decoder: Utf8StreamDecoder,
     buffer: String,
+    frame_start: usize,
 }
 
 impl GoogleClient {
@@ -388,6 +389,7 @@ impl GoogleClient {
             body: Some(response.body),
             decoder: Utf8StreamDecoder::new(),
             buffer: String::new(),
+            frame_start: 0,
         })
     }
 
@@ -532,11 +534,14 @@ impl GoogleStream {
     /// Next parsed stream chunk; `None` at end of stream.
     pub async fn next_chunk(&mut self) -> Option<Result<GoogleChunk, GoogleRequestError>> {
         let body = self.body.as_mut()?;
-        let mut search_from = 0;
+        let mut search_from = self.frame_start;
         let result = loop {
-            if let Some(chunk) = next_buffered_chunk(&mut self.buffer, search_from) {
+            if let Some(chunk) = next_buffered_chunk(&self.buffer, &mut self.frame_start, search_from) {
                 break Some(chunk);
             }
+            // Keep only the partial frame when another body read is needed.
+            self.buffer.drain(..self.frame_start);
+            self.frame_start = 0;
             // Only a prefix of the longest delimiter (CRLF CRLF) can span reads.
             search_from = self.buffer.len().saturating_sub(3);
             match body.next_chunk().await {
@@ -561,14 +566,18 @@ impl GoogleStream {
     }
 }
 
-fn next_buffered_chunk(buffer: &mut String, mut search_from: usize) -> Option<Result<GoogleChunk, GoogleRequestError>> {
+fn next_buffered_chunk(
+    buffer: &str,
+    frame_start: &mut usize,
+    mut search_from: usize,
+) -> Option<Result<GoogleChunk, GoogleRequestError>> {
     while let Some(separator) = super::find_sse_separator(&buffer.as_bytes()[search_from..]) {
-        let chunk = parse_sse_event(&buffer[..search_from + separator.start]);
-        buffer.drain(..search_from + separator.end);
-        if chunk.is_some() {
-            return chunk;
+        let frame = &buffer[*frame_start..search_from + separator.start];
+        *frame_start = search_from + separator.end;
+        if let Some(chunk) = parse_sse_event(frame) {
+            return Some(chunk);
         }
-        search_from = 0;
+        search_from = *frame_start;
     }
     None
 }

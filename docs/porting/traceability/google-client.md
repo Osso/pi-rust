@@ -22,7 +22,9 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 
 ## SDK SSE frame draining
 
-Pinned `@google/genai/dist/node/index.mjs:13217–13298` drains complete frames before the next body read. `google_buffer_drain_matches_frozen` checks both Studio and Vertex: a ping and a comment before final data must not turn a valid response into an incomplete one; buffered values are delivered in order before a later error. At EOF, an unterminated nonblank tail raises `Incomplete JSON segment at the end`; an empty or JavaScript-whitespace-only tail ends normally.
+Pinned `@google/genai/dist/node/index.mjs:13217–13298` drains complete frames before the next body read. `google_buffer_drain_matches_frozen` checks both Studio and Vertex. At EOF, a ping and a comment do not hide the final data frame. In the error case, one read supplies two complete data frames and a partial third frame. Only the first two produce deltas, in order, before a later read supplies a bare JSON API error. The read itself does not reject.
+
+At EOF, an unterminated nonblank tail raises `Incomplete JSON segment at the end`; an empty or JavaScript-whitespace-only tail ends normally.
 
 The public reader reports an error once. Native `google_stream_terminates_after_*` tests check a bare API error followed by valid data and an incomplete EOF tail after a valid frame. The adapter pump already exits on its first error.
 
