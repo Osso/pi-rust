@@ -440,6 +440,11 @@ fn scoped_model_state_cases(base: Vec<Value>, custom_cancel: Value, inherited: V
         "exact-provider-id-ranks-first",
         request(vec![proxy_model, openai_model], None, vec![key("openai/gpt-5")]),
     ));
+    append_scoped_model_mutation_cases(&mut cases);
+    cases
+}
+
+fn append_scoped_model_mutation_cases(cases: &mut Vec<(&'static str, Value)>) {
     for enabled in [
         None,
         Some(vec![]),
@@ -474,7 +479,6 @@ fn scoped_model_state_cases(base: Vec<Value>, custom_cancel: Value, inherited: V
             ),
         ));
     }
-    cases
 }
 
 fn append_scoped_model_failure_and_edge_cases(cases: &mut Vec<(&'static str, Value)>) {
