@@ -90,10 +90,10 @@ fn route_runtime_mailbox_message(
             input.store_ref.session_path,
             input.store_ref.message_id
         );
-        let message = parse_stored_json_object_lossless(&row.data, &context)?;
+        let mut message = parse_stored_json_object_lossless(&row.data, &context)?;
         validate_mailbox_payload(&Value::Object(message.clone()), &context)?;
-        let routed = add_runtime_mailbox_routing(&message, input)?;
-        let serialized = js_json::stringify_lossless(&JsValue::Object(routed));
+        add_runtime_mailbox_routing(&mut message, input)?;
+        let serialized = js_json::stringify_object_lossless(&message);
         if serialized == row.data {
             return Ok(RoutedMailboxMessage {
                 id: row.id,
@@ -152,8 +152,8 @@ pub(crate) fn prepare_stored_runtime_mailbox_message(
             JsValue::String(crate::utils::iso_time::now_iso_string().into()),
         );
     }
-    let routed = add_runtime_mailbox_routing(
-        &incoming,
+    add_runtime_mailbox_routing(
+        &mut incoming,
         &EnqueueRuntimeMailboxMessageInput {
             recipient_host: input.recipient_host.clone(),
             recipient: input.recipient.clone(),
@@ -162,12 +162,12 @@ pub(crate) fn prepare_stored_runtime_mailbox_message(
             store_ref: input.store_ref.clone(),
         },
     )?;
-    super::retention::assert_mailbox_message_fresh(&routed, &context)?;
+    super::retention::assert_mailbox_message_fresh(&incoming, &context)?;
     Ok(PreparedStoredRuntimeMailboxMessage {
         defaulted_birth,
         context,
-        serialized: js_json::stringify_object_lossless(&routed),
-        routed,
+        serialized: js_json::stringify_object_lossless(&incoming),
+        routed: incoming,
         updated_at: input
             .updated_at
             .clone()

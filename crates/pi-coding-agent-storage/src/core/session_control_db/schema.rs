@@ -988,7 +988,7 @@ fn migrate_legacy_runtime_mailbox_row(
         row.store_session_path,
         row.store_message_id
     );
-    let message = parse_stored_json_object_lossless(&canonical.data, &context)?;
+    let mut message = parse_stored_json_object_lossless(&canonical.data, &context)?;
     validate_mailbox_payload(&Value::Object(message.clone()), &context)?;
     let input = super::EnqueueRuntimeMailboxMessageInput {
         recipient_host: None,
@@ -1003,7 +1003,7 @@ fn migrate_legacy_runtime_mailbox_row(
         },
         store_ref,
     };
-    let mut updated = add_runtime_mailbox_routing(&message, &input)?;
+    add_runtime_mailbox_routing(&mut message, &input)?;
     if message
         .get("status")
         .and_then(Value::as_string)
@@ -1022,11 +1022,11 @@ fn migrate_legacy_runtime_mailbox_row(
         &JsString::from(&context),
     )?);
     let status = migrated_mailbox_status(row, canonical_status);
-    apply_migrated_mailbox_fields(&mut updated, row, status, now_iso);
+    apply_migrated_mailbox_fields(&mut message, row, status, now_iso);
     write_canonical_mailbox_payload(
         db,
         canonical.id,
-        &updated,
+        &message,
         if row.updated_at.is_empty() {
             now_iso
         } else {
@@ -1098,12 +1098,11 @@ fn status_name(status: super::RuntimeMailboxMessageStatus) -> &'static str {
 }
 
 pub(crate) fn add_runtime_mailbox_routing(
-    message: &js_json::JsObject,
+    routed: &mut js_json::JsObject,
     input: &super::EnqueueRuntimeMailboxMessageInput,
-) -> Result<js_json::JsObject, ControlDbError> {
+) -> Result<(), ControlDbError> {
     use js_json::JsValue;
-    assert_runtime_mailbox_routing(message, input)?;
-    let mut routed = message.clone();
+    assert_runtime_mailbox_routing(routed, input)?;
     if let Some(host) = input.recipient_host.as_ref().filter(|host| !host.is_empty()) {
         routed.insert("recipientHost".into(), JsValue::String(host.clone()));
     }
@@ -1133,7 +1132,7 @@ pub(crate) fn add_runtime_mailbox_routing(
             .map(JsValue::String)
             .unwrap_or(JsValue::Null),
     );
-    Ok(routed)
+    Ok(())
 }
 
 pub(crate) fn assert_runtime_mailbox_routing(

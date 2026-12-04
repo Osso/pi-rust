@@ -12,12 +12,18 @@ fn source_call(source: &mut oracle::TsOracle, name: &str, arguments: &str) -> Js
     response["output"][0]["value"].clone()
 }
 
-fn persisted_raw(source: &mut oracle::TsOracle, path: &str) -> js_json::JsObject {
-    let response = source.request(
-        &json!({"id":1,"steps":[{"op":"fixtureSql","args":[path,"SELECT data FROM multi_agent_mailbox_messages",[]]}]}),
-    );
+fn persisted_row(source: &mut oracle::TsOracle, path: &str) -> JsValue {
+    let sql = "SELECT data, updated_at FROM multi_agent_mailbox_messages";
+    let response = source.request(&json!({"id":1,"steps":[{"op":"fixtureSql","args":[path,sql,[]]}]}));
     assert_eq!(response["output"][0]["ok"], json!(true), "{response:?}");
-    js_json::parse_lossless(response["output"][0]["value"][0]["data"].as_string().unwrap())
+    let rows = response["output"][0]["value"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    rows[0].clone()
+}
+
+fn persisted_raw(source: &mut oracle::TsOracle, path: &str) -> js_json::JsObject {
+    let row = persisted_row(source, path);
+    js_json::parse_lossless(row["data"].as_string().unwrap())
         .unwrap()
         .into_object()
         .expect("canonical object")
@@ -78,19 +84,25 @@ fn canonical_status_mutations_preserve_source_utf16_body_and_distinct_unknown_ke
 #[test]
 fn routing_existing_source_mailbox_preserves_raw_utf16_fields() {
     let temporary = tempfile::tempdir().unwrap();
-    let path = temporary
-        .path()
-        .join("control.sqlite")
-        .to_str()
-        .expect("utf-8 test path")
-        .to_owned();
+    let rust_db = temporary.path().join("rust.sqlite");
+    let source_db = temporary.path().join("source.sqlite");
+    let path = rust_db.to_str().unwrap();
+    let source_path = source_db.to_str().unwrap();
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let wire = format!(
         r#"[{},"/fixture/s","m",{{"id":"m","fromAgentId":"main","toAgentId":"main","kind":"message","status":"pending","body":"before\ud800after","unknown":{{"\ud800":"high","�":"replacement"}}}}]"#,
-        serde_json::to_string(&path).unwrap()
+        serde_json::to_string(path).unwrap()
     );
     source_call(&mut source, "upsertMultiAgentMailboxMessage", &wire);
-    let original = persisted_raw(&mut source, &path);
+    // Reuse the first seed's generated createdAt in the second database.
+    let seed = persisted_row(&mut source, path);
+    let data = seed["data"].as_string().unwrap().to_utf8().unwrap();
+    let wire = format!(
+        r#"[{},"/fixture/s","m",{data}]"#,
+        serde_json::to_string(source_path).unwrap()
+    );
+    source_call(&mut source, "upsertMultiAgentMailboxMessage", &wire);
+    assert_eq!(persisted_row(&mut source, source_path)["data"], seed["data"]);
     let input = EnqueueRuntimeMailboxMessageInput {
         recipient_host: None,
         recipient: RuntimeMailboxAddress {
@@ -107,21 +119,28 @@ fn routing_existing_source_mailbox_preserves_raw_utf16_fields() {
             message_id: "m".into(),
         },
     };
-    let id = enqueue_runtime_mailbox_message(&path, &input).unwrap();
-    assert_eq!(enqueue_runtime_mailbox_message(&path, &input).unwrap(), id);
-    let routed = persisted_raw(&mut source, &path);
-    for key in ["body", "unknown"] {
-        let key = js_json::JsString::from(key);
-        assert_eq!(
-            routed.get(&key),
-            original.get(&key),
-            "routing must preserve raw field {key:?}"
-        );
-    }
+    let wire = serde_json::to_string(&json!([source_path, input])).unwrap();
+    let source_id = source_call(&mut source, "enqueueRuntimeMailboxMessage", &wire);
+    let source_routed = persisted_row(&mut source, source_path);
+    let id = enqueue_runtime_mailbox_message(path, &input).unwrap();
+    let rust_routed = persisted_row(&mut source, path);
+    assert_eq!(source_id, json!(id.to_string()));
+
     assert_eq!(
-        routed.get(&js_json::JsString::from("recipientSessionId")),
-        Some(&JsValue::String(js_json::JsString::from("to")))
+        source_call(&mut source, "enqueueRuntimeMailboxMessage", &wire),
+        source_id
     );
+    assert_eq!(enqueue_runtime_mailbox_message(path, &input).unwrap(), id);
+    assert_eq!(persisted_row(&mut source, source_path), source_routed);
+    assert_eq!(persisted_row(&mut source, path), rust_routed);
+    assert_eq!(rust_routed["data"], source_routed["data"], "routed SQLite data TEXT");
+
+    let original = js_json::parse_lossless(&data).unwrap();
+    let routed = js_json::parse_lossless(rust_routed["data"].as_string().unwrap()).unwrap();
+    for key in ["body", "unknown"] {
+        assert_eq!(routed[key], original[key], "routing must preserve raw field {key:?}");
+    }
+    assert_eq!(routed["recipientSessionId"], json!("to"));
 }
 
 #[test]
