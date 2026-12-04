@@ -61,7 +61,7 @@ pub(crate) fn map_google_thinking_level(
     else {
         return Ok(fallback);
     };
-    let level = mapped.to_utf8().ok().map(|value| value.to_ascii_uppercase());
+    let level = mapped.to_utf8().ok().map(|value| value.to_uppercase());
     match level.as_deref() {
         Some("MINIMAL") => Ok(GoogleThinkingLevel::Minimal),
         Some("LOW") => Ok(GoogleThinkingLevel::Low),

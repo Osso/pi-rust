@@ -1425,7 +1425,12 @@ async fn differential_google_vertex() {
 #[tokio::test]
 async fn google_thinking_level_maps_match_frozen_for_both_apis() {
     let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
-    let maps = [json!({}), json!({"low":"HIGH"}), json!({"low":"medium"})];
+    let maps = [
+        json!({}),
+        json!({"low":"HIGH"}),
+        json!({"low":"medium"}),
+        json!({"low":"hıgh"}),
+    ];
     for (provider_index, api) in ["google-generative-ai", "google-vertex"].into_iter().enumerate() {
         for (map_index, thinking_level_map) in maps.iter().enumerate() {
             let mut model = if api == "google-vertex" {
@@ -1434,20 +1439,27 @@ async fn google_thinking_level_maps_match_frozen_for_both_apis() {
                 gemini_model("gemini-3-flash-preview")
             };
             model["thinkingLevelMap"] = thinking_level_map.clone();
-            run_scenario(
+            let actual = run_scenario(
                 &mut source,
                 Scenario::new(480 + (provider_index * maps.len() + map_index) as u32, api, model)
                     .reasoning("low")
                     .responses(vec![sse_events_response(&text_events("mapped"))]),
             )
             .await;
+            if thinking_level_map["low"] == "hıgh" {
+                let body: Value = serde_json::from_str(actual["requests"][0]["body"].as_str().unwrap()).unwrap();
+                assert_eq!(
+                    body["generationConfig"]["thinkingConfig"]["thinkingLevel"], "HIGH",
+                    "{api}"
+                );
+            }
         }
     }
     let mut gemma = gemini_model("gemma-4-26b-it");
     gemma["thinkingLevelMap"] = json!({"low":"HIGH"});
     run_scenario(
         &mut source,
-        Scenario::new(486, "google-generative-ai", gemma)
+        Scenario::new(488, "google-generative-ai", gemma)
             .reasoning("low")
             .responses(vec![sse_events_response(&text_events("gemma"))]),
     )
