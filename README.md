@@ -53,6 +53,14 @@ qualify them with the module prefix shown by `--list`. For example:
 python3 -B scripts/test_select_tests.py
 ```
 
+For a single regression, run its package, target, and exact test name. `focused` is a fixed list, not a selector for changed files. For example, the Vertex Gemini 4 request check is in `pi-ai`:
+
+```text
+cargo test --locked -p pi-ai --test suite_core_2 -- --exact google_api::vertex_gemini4_sends_supported_thinking_levels_never_a_budget
+```
+
+Check that the result reports one passed test, not zero matches. Use the workspace command for full integration coverage; a focused pass is not a workspace result.
+
 The workspace suite runs under `cargo-nextest`, which runs the ~400 test binaries
 in parallel (serial `cargo test` spends ~48 min of wall time in test execution alone).
 The `harness = false` targets answer nextest's `--list` through
