@@ -1266,34 +1266,37 @@ impl Highlighter<'_> {
     }
 
     fn do_end_match(&mut self, matched: MatchInfo) -> Lexeme {
-        let lexeme = matched.text.clone();
+        let length = matched.text.len();
         let Some((end_entry, end_mode)) = self.end_of_mode(self.entries.len() - 1, &matched) else {
-            return Lexeme::Advance(lexeme.len());
+            self.mode_buffer.push_str(matched.text);
+            return Lexeme::Advance(length);
         };
         let end_parent = self.entries[end_entry].parent;
         let origin = self.top_mode();
-        self.buffer_end_lexeme(origin, &lexeme);
+        self.buffer_end_lexeme(origin, matched.text);
         self.close_modes_through(end_parent);
         self.start_mode_after_end(end_mode);
         if self.language.modes[origin].return_end {
             Lexeme::Advance(0)
         } else {
-            Lexeme::Advance(lexeme.len())
+            Lexeme::Advance(length)
         }
     }
 
-    fn buffer_end_lexeme(&mut self, origin: usize, lexeme: &JsString) {
+    fn buffer_end_lexeme(&mut self, origin: usize, lexeme: JsString) {
         if self.language.modes[origin].skip {
             self.mode_buffer.push_str(lexeme);
             return;
         }
-        if !(self.language.modes[origin].return_end || self.language.modes[origin].exclude_end) {
+        if self.language.modes[origin].exclude_end {
+            self.process_buffer();
+            self.mode_buffer = lexeme;
+            return;
+        }
+        if !self.language.modes[origin].return_end {
             self.mode_buffer.push_str(lexeme);
         }
         self.process_buffer();
-        if self.language.modes[origin].exclude_end {
-            self.mode_buffer = lexeme.to_owned();
-        }
     }
 
     fn close_modes_through(&mut self, end_parent: usize) {

@@ -213,6 +213,14 @@ fn cases() -> Vec<Case> {
         ));
     }
 
+    for (language, code) in [
+        ("cpp", r#"auto text = R"tag(one)other" two)tag"; int n = 1;"#),
+        ("bash", "cat <<EOF\nfirst word\nsecond word\nEOF\necho done"),
+        ("latex", r"Before \verb|a+b| after"),
+    ] {
+        cases.push(snippet_case("rejected-closing-delimiter", language, code, true));
+    }
+
     let tricky = [
         "unterminated \"string\nnext line",
         "/* unterminated comment\nmore",

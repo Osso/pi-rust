@@ -112,6 +112,18 @@ fn frozen_alias_code_preserves_unpaired_utf16() {
 }
 
 #[test]
+fn frozen_cpp_raw_string_preserves_rejected_closing_delimiter() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "lossless-highlight-oracle.mjs",
+        "packages/coding-agent/src/utils/syntax-highlight.ts",
+    );
+    let code = JsString::from("auto text = R\"tag(before)ta")
+        + JsString::from_utf16(vec![0xd800])
+        + "\" after)tag\"; int value = 42;";
+    compare(&mut oracle, "raw", &code, Some(&"cpp".into()), None);
+}
+
+#[test]
 fn frozen_registry_lookup_preserves_raw_scopes_and_unicode_lowercase() {
     let mut oracle = oracle::TsOracle::spawn(
         "lossless-highlight-oracle.mjs",

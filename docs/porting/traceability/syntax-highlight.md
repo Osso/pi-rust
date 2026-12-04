@@ -54,6 +54,18 @@ Named highlighting and top-level auto-detection each create one `Arc<JsString>` 
 
 `highlight_auto_internal` passes the same shared input to every eligible default or explicit-subset candidate through `highlight_auto_candidate`. The plaintext emitter and rendered results still own their output text. For embedded languages, `process_sub_language` takes the accumulated mode buffer and moves it into a new `Arc`; named embedded highlights use that buffer directly, and embedded auto-detection shares it among its candidates.
 
+## Rejected closing matches
+
+In the pinned highlight.js 10.7.3 `lib/core.js:1840–1841`, `doEndMatch` returns `NO_MATCH` if no mode accepts the candidate end. `processLexeme` (`1929–1934`, `1965–1966`) then appends the entire matched lexeme to the current `modeBuffer` and returns its UTF-16 length. A rejected closing match remains literal text in the current mode; it neither closes the mode nor discards the matched text.
+
+The differential cases in `crates/pi-coding-agent/tests/differential_syntax_highlight.rs` exercise this with `ignoreIllegals=true`. Before the fix, Rust dropped the text listed below (`target/closing-delimiter-red.log`). After the fix, all three cases match the pin. `frozen_cpp_raw_string_preserves_rejected_closing_delimiter` also checks raw HTML containing an unpaired UTF-16 unit inside the rejected delimiter.
+
+| Case | Text retained by the oracle |
+| --- | --- |
+| C++ raw string | `)other"` inside `R"tag(one)other" two)tag"` |
+| Bash heredoc | `first word` and `second word` before the closing `EOF` |
+| LaTeX `\verb` | `a+b` inside `\verb\|a+b\|` |
+
 ## Auto-detection and embedded languages
 
 Verified against the common pin's `node_modules/highlight.js` version 10.7.3 (`package.json`):
