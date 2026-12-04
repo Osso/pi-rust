@@ -1423,6 +1423,39 @@ async fn differential_google_vertex() {
 }
 
 #[tokio::test]
+async fn google_vertex_authorized_user_token_body_bom_matches_frozen() {
+    let mut oracle = TsOracle::spawn_with_environment(
+        "google-api-oracle.ts",
+        "packages/ai/src/api",
+        &[("NODE_TLS_REJECT_UNAUTHORIZED", "0".into())],
+    );
+    // Keep the leading BOM and the JSON in one UTF-8 chunk for the loopback token server.
+    let token = ScriptedResponse::json(
+        200,
+        "\u{feff}{\"access_token\":\"bom-test-token\",\"expires_in\":3600,\"token_type\":\"Bearer\"}",
+    );
+    let capture = run_scenario(
+        &mut oracle,
+        Scenario::new(458, "google-vertex", vertex_model("gemini-2.5-flash"))
+            .stream(json!({
+                "project": "test-project", "location": "us-central1",
+                "env": {"GOOGLE_APPLICATION_CREDENTIALS": authorized_user_path()}
+            }))
+            .token_responses(vec![token])
+            .responses(vec![sse_events_response(&text_events("BOM token accepted"))]),
+    )
+    .await;
+    assert_eq!(capture["result"]["stopReason"], "stop");
+    assert_eq!(
+        capture["result"]["content"],
+        json!([{"type":"text","text":"BOM token accepted"}])
+    );
+    let requests = capture["requests"].as_array().expect("token and generation requests");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1]["headers"]["authorization"], "Bearer bom-test-token");
+}
+
+#[tokio::test]
 async fn google_thinking_level_maps_match_frozen_for_both_apis() {
     let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
     let maps = [
@@ -2146,6 +2179,60 @@ async fn google_utf8_chunk_boundaries_match_frozen() {
                 json!([{"type":"text","text":expected}]),
                 "{api}"
             );
+        }
+    }
+}
+
+async fn compare_google_http_error_body(
+    oracle: &mut TsOracle,
+    id: u32,
+    api: &'static str,
+    status: u16,
+    content_type: &str,
+) {
+    let model = if api == "google-vertex" {
+        vertex_model("gemini-2.5-flash")
+    } else {
+        gemini_model("gemini-2.5-flash")
+    };
+    let error_text = "A\u{feff}B";
+    let (body, expected_status) = if content_type == "application/json" {
+        let status_name = if status == 400 { "INVALID_ARGUMENT" } else { "INTERNAL" };
+        let body = json!({"error": {"code": status, "message": error_text, "status": status_name}});
+        (body.to_string(), status_name)
+    } else {
+        (error_text.to_owned(), "")
+    };
+    let mut final_chunk = vec![0xbf];
+    final_chunk.extend_from_slice(body.as_bytes());
+    let response = ScriptedResponse {
+        status,
+        headers: vec![("content-type".to_owned(), content_type.to_owned())],
+        chunks: vec![vec![0xef], vec![0xbb], final_chunk],
+        throw: None,
+    };
+    let capture = run_scenario(oracle, Scenario::new(id, api, model).responses(vec![response])).await;
+    let result = &capture["result"];
+    assert_eq!(result["stopReason"], "error");
+    let message = result["errorMessage"].as_str().expect("provider error message");
+    assert_eq!(message.matches('\u{feff}').count(), 1, "only the interior BOM survives");
+    let error: Value = serde_json::from_str(message).expect("provider error JSON");
+    assert_eq!(error["error"]["message"], error_text);
+    assert_eq!(error["error"]["code"], status);
+    assert_eq!(error["error"]["status"], expected_status);
+}
+
+#[tokio::test]
+async fn google_http_error_body_boms_match_frozen() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    for (first_id, api) in [(450, "google-generative-ai"), (454, "google-vertex")] {
+        for (offset, status, content_type) in [
+            (0, 400, "application/json"),
+            (1, 400, "text/plain"),
+            (2, 500, "application/json"),
+            (3, 500, "text/plain"),
+        ] {
+            compare_google_http_error_body(&mut oracle, first_id + offset, api, status, content_type).await;
         }
     }
 }

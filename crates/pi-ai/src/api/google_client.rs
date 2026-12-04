@@ -28,7 +28,7 @@ use serde_json::{Map, Value, json};
 use crate::api::google_shared::{GoogleRequestError, is_thinking_part, map_stop_reason, nonempty_thought_signature};
 use crate::http::{default_fetch, with_response_header_timeout};
 use crate::models::calculate_cost;
-use crate::request::{Fetch, HttpBody, HttpRequest, HttpResponse, header_value};
+use crate::request::{Fetch, HttpBody, HttpRequest, HttpResponse, header_value, read_body_text};
 use crate::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, DoneReason, Model, ProviderEnv, ProviderHeaders,
     StopReason, TextContent, ThinkingContent, ToolCall, Usage, UsageCost,
@@ -497,7 +497,9 @@ impl GoogleClient {
             .await
             .map_err(|error| GoogleRequestError::new(error.message, None))?;
         let status = response.status;
-        let text = read_body_text(response.body).await;
+        let text = read_body_text(response.body)
+            .await
+            .map_err(|error| GoogleRequestError::new(error.message, None))?;
         if !(200..300).contains(&status) {
             return Err(token_exchange_error(status, &credentials.grant, &text));
         }
@@ -610,7 +612,10 @@ async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
         .is_some_and(|(_, value)| value.contains("application/json"));
-    let text = read_body_text(response.body).await;
+    let text = match read_body_text(response.body).await {
+        Ok(text) => text,
+        Err(error) => return GoogleRequestError::new(error.error_or_json_message(), None),
+    };
     let message = if is_json {
         // SDK `throwErrorIfNotOK` awaits `response.json()` uncaught: a non-JSON body surfaces the
         // `SyntaxError` without the status.
@@ -624,17 +629,6 @@ async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
         }))
     };
     GoogleRequestError::new(message, Some(f64::from(status)))
-}
-
-async fn read_body_text(mut body: Box<dyn HttpBody>) -> String {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = body.next_chunk().await {
-        match chunk {
-            Ok(chunk) => bytes.extend_from_slice(&chunk),
-            Err(_) => break,
-        }
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn client_headers(model: &Model, option_headers: Option<&ProviderHeaders>) -> JsObject {
