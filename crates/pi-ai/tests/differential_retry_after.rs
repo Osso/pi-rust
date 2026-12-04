@@ -73,6 +73,24 @@ fn retry_after_helpers_match_the_pinned_typescript_module() {
             Some("Please try again in 2m4s."),
         ),
         (vec![], None, vec![], Some("plain error")),
+        (
+            vec![("retry-after-ms", "\u{00a0}1500\u{00a0}"), ("retry-after", "9")],
+            None,
+            vec![],
+            None,
+        ),
+        (
+            vec![("retry-after-ms", "invalid"), ("retry-after", "\u{00a0}9\u{00a0}")],
+            None,
+            vec![],
+            None,
+        ),
+        (
+            vec![("retry-after-ms", "\u{0085}1500\u{0085}"), ("retry-after", "9")],
+            None,
+            vec![],
+            None,
+        ),
     ];
 
     let mut oracle = oracle::TsOracle::spawn("retry-after-oracle.ts", "packages/ai/src/utils/retry-after.ts");

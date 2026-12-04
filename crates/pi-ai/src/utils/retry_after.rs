@@ -4,6 +4,7 @@ use pi_js_compat::date::date_parse;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_regex::JsRegex;
 use pi_js_compat::number::parse_number;
+use pi_js_compat::string::js_trim;
 
 use crate::request::now_millis;
 use crate::utils::provider_retry::{ProviderErrorHeaders, ProviderRequestError};
@@ -28,7 +29,7 @@ pub fn get_retry_after_ms(headers: Option<&ProviderErrorHeaders>) -> Option<f64>
     let headers = headers?;
     let milliseconds = headers
         .get("retry-after-ms")
-        .map(str::trim)
+        .map(js_trim)
         .filter(|value| !value.is_empty());
     if let Some(value) = milliseconds {
         let milliseconds = parse_number(value);
@@ -39,7 +40,7 @@ pub fn get_retry_after_ms(headers: Option<&ProviderErrorHeaders>) -> Option<f64>
 
     let retry_after = headers
         .get("retry-after")
-        .map(str::trim)
+        .map(js_trim)
         .filter(|value| !value.is_empty())?;
     let seconds = parse_number(retry_after);
     if seconds.is_finite() {
