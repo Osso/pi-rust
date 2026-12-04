@@ -7,20 +7,21 @@ use pi_js_compat::date::date_parse_utf16;
 use pi_js_compat::js_json::{self, JsObject, JsValue};
 
 use crate::core::agent_session::AgentSession;
-use crate::core::session_manager::SessionEntry;
+use crate::core::session_manager::{SessionEntry, SessionManager};
 
 pub(super) fn rpc_messages(session: &AgentSession) -> Result<JsValue, CallbackError> {
     let messages = js_json::to_value(&session.messages()).map_err(|error| CallbackError::new(error.to_string()))?;
-    let branch = session.session_manager().get_branch(None);
+    let starts = tool_call_starts(&session.session_manager());
     Ok(JsValue::object([
         ("messages", messages),
-        ("toolCallStarts", JsValue::Object(tool_call_starts(&branch))),
+        ("toolCallStarts", JsValue::Object(starts)),
     ]))
 }
 
-fn tool_call_starts(branch: &[SessionEntry]) -> JsObject {
+fn tool_call_starts(manager: &SessionManager) -> JsObject {
+    let branch: Vec<_> = manager.branch_from_leaf(None).collect();
     let mut starts = JsObject::new();
-    for entry in branch.iter().filter_map(SessionEntry::as_message) {
+    for entry in branch.into_iter().rev().filter_map(SessionEntry::as_message) {
         let AgentMessage::Assistant(message) = entry.message.as_ref() else {
             continue;
         };

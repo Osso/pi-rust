@@ -1222,6 +1222,8 @@ fn tree_traversal_and_branching() {
     assert!(child_ids.contains(&&id3));
     assert!(child_ids.contains(&&id4));
 
+    let active_path: Vec<_> = session.branch_from_leaf(None).filter_map(SessionEntry::id).collect();
+    assert_eq!(active_path, [&id4, &id2, &id1]);
     assert_eq!(session.get_leaf_entry().unwrap().id(), Some(&id4));
     assert_eq!(session.get_entry(&id1).unwrap().id(), Some(&id1));
     assert!(session.branch(&JsString::from("nonexistent")).is_err());
