@@ -132,6 +132,14 @@ fn frozen_variants_clear_elixir_interpolation() {
 }
 
 #[test]
+fn frozen_bash_reuses_comment_and_heredoc_rules_with_different_delimiters() {
+    compare_raw_language(
+        "bash",
+        "#!/bin/bash\ncat <<ONE\nTWO\nONE\n#!/bin/bash\ncat <<TWO\nONE\nTWO\necho done",
+    );
+}
+
+#[test]
 fn frozen_rust_nested_block_comments() {
     compare_raw_language("rust", "let /* outer /* inner */ return */ mut value = 42;");
 }

@@ -175,16 +175,12 @@ struct CompiledLanguage {
 struct CompiledMode {
     class_name: Option<String>,
     first_parent: Option<usize>,
-    begin: Option<Arc<JsRegex>>,
     begin_source: JsString,
     end: Option<Arc<JsRegex>>,
-    end_source: JsString,
-    illegal: Option<Arc<JsRegex>>,
-    illegal_source: JsString,
     terminator_end: JsString,
     keywords: CompiledKeywords,
     keyword_pattern: Option<Arc<JsRegex>>,
-    contains: Vec<usize>,
+    begin_rule_count: usize,
     relevance: f64,
     exclude_begin: bool,
     exclude_end: bool,
@@ -212,7 +208,7 @@ enum RuleKind {
 struct Rule {
     kind: RuleKind,
     mode: Option<usize>,
-    pattern: JsString,
+    regex: Arc<JsRegex>,
 }
 
 struct MatchInfo {
@@ -427,16 +423,16 @@ fn compile_mode(
         let parent_terminator = parent_terminator(def, parent, language);
         compile_mode_bounds(entry, def, begin, parent_terminator, &mut mode);
     }
-    compile_mode_illegal(entry, def, &mut mode);
+    let illegal = illegal_source(def);
     compile_mode_keywords(entry, def, keywords, &mut mode);
 
     // Publish the partially compiled mode so cyclic children can read it.
     language.modes[index] = mode;
     let contains = compile_mode_contains(language, entry, def, index, context);
     let mut mode = std::mem::take(&mut language.modes[index]);
-    mode.contains = contains;
+    mode.begin_rule_count = contains.len();
     mode.starts = compile_mode_starts(language, entry, def, parent, context);
-    mode.rules = build_rules(language, index, &mode);
+    mode.rules = build_rules(language, index, &mode, &contains, illegal.as_ref());
     language.modes[index] = mode;
     index
 }
@@ -499,22 +495,19 @@ fn compile_mode_bounds(
     parent_terminator: Option<&JsString>,
     mode: &mut CompiledMode,
 ) {
-    let begin = begin.unwrap_or(Pattern::Literal("\\B|\\b".to_owned()));
-    mode.begin_source = begin.source().into();
-    mode.begin = Some(compile_cached_regex(&mode.begin_source, entry.case_insensitive));
+    let begin = begin.as_ref().map(Pattern::source).unwrap_or("\\B|\\b");
+    mode.begin_source = begin.into();
     let end = if def.end_same_as_begin {
         Some(begin)
-    } else if let Some(end) = &def.end {
-        Some(end.clone())
-    } else if def.ends_with_parent {
-        None
     } else {
-        Some(Pattern::Literal("\\B|\\b".to_owned()))
+        def.end
+            .as_ref()
+            .map(Pattern::source)
+            .or_else(|| (!def.ends_with_parent).then_some("\\B|\\b"))
     };
     if let Some(end) = end {
-        mode.end_source = end.source().into();
-        mode.end = Some(compile_cached_regex(&mode.end_source, entry.case_insensitive));
-        mode.terminator_end = end.source().into();
+        mode.terminator_end = end.into();
+        mode.end = Some(compile_cached_regex(&mode.terminator_end, entry.case_insensitive));
     }
     if let Some(parent_terminator) = parent_terminator.filter(|terminator| !terminator.is_empty()) {
         if !mode.terminator_end.is_empty() {
@@ -524,19 +517,15 @@ fn compile_mode_bounds(
     }
 }
 
-fn compile_mode_illegal(entry: &LanguageEntry, def: &ModeDef, mode: &mut CompiledMode) {
-    let Some(illegal) = &def.illegal else {
-        return;
-    };
-    mode.illegal_source = match illegal {
+fn illegal_source(def: &ModeDef) -> Option<JsString> {
+    Some(match def.illegal.as_ref()? {
         Illegal::One(pattern) => pattern.source().into(),
         Illegal::Many(patterns) => format!(
             "({})",
             patterns.iter().map(Pattern::source).collect::<Vec<_>>().join("|")
         )
         .into(),
-    };
-    mode.illegal = Some(compile_cached_regex(&mode.illegal_source, entry.case_insensitive));
+    })
 }
 
 fn compile_mode_keywords(entry: &LanguageEntry, def: &ModeDef, keywords: Option<Value>, mode: &mut CompiledMode) {
@@ -758,91 +747,65 @@ fn compile_keyword_list(words: &[&str], case_insensitive: bool, class_name: &str
     }
 }
 
-fn build_rules(language: &CompiledLanguage, index: usize, mode: &CompiledMode) -> Vec<Rule> {
+fn build_rules(
+    language: &CompiledLanguage,
+    index: usize,
+    mode: &CompiledMode,
+    children: &[usize],
+    illegal: Option<&JsString>,
+) -> Vec<Rule> {
     let mut rules = Vec::new();
-    for child in &mode.contains {
-        let Some(child_mode) = language.modes.get(*child) else {
-            continue;
-        };
-        // A `self` child is the mode being built, whose slot still holds a placeholder.
-        let pattern = if *child == index {
-            mode.begin_source.clone()
-        } else {
-            child_mode.begin_source.clone()
-        };
+    for &child in children {
+        // The current mode is temporarily outside its slot while rules are built.
+        let child_mode = if child == index { mode } else { &language.modes[child] };
         rules.push(Rule {
             kind: RuleKind::Begin,
-            mode: Some(*child),
-            pattern,
+            mode: Some(child),
+            regex: compile_cached_regex(&child_mode.begin_source, language.case_insensitive),
         });
     }
     if !mode.terminator_end.is_empty() {
         rules.push(Rule {
             kind: RuleKind::End,
             mode: None,
-            pattern: mode.terminator_end.clone(),
+            regex: compile_cached_regex(&mode.terminator_end, language.case_insensitive),
         });
     }
-    if mode.illegal.is_some() {
+    if let Some(pattern) = illegal {
         rules.push(Rule {
             kind: RuleKind::Illegal,
             mode: None,
-            pattern: mode.illegal_source.clone(),
+            regex: compile_cached_regex(pattern, language.case_insensitive),
         });
     }
     rules
 }
 
-#[derive(Default)]
-struct MatcherState {
-    regexes: Vec<Option<Arc<JsRegex>>>,
-    regex_index: usize,
-}
-
 fn exec_matcher(
     mode: &CompiledMode,
-    state: &mut MatcherState,
+    next_rule: &mut usize,
     code: &Arc<JsString>,
     last_index: usize,
-    case_insensitive: bool,
 ) -> Option<MatchInfo> {
-    let mut regex_index = state.regex_index;
-    let mut result = exec_from(mode, state, code, last_index, regex_index, case_insensitive);
+    let mut regex_index = *next_rule;
+    let mut result = exec_from(mode, code, last_index, regex_index);
     if regex_index != 0 && result.as_ref().is_none_or(|found| found.index != last_index) {
         regex_index = 0;
-        result = exec_from(mode, state, code, last_index + 1, regex_index, case_insensitive);
+        result = exec_from(mode, code, last_index + 1, regex_index);
     }
     let found = result?;
-    let count = mode.rules.iter().filter(|rule| rule.kind == RuleKind::Begin).count();
     let mut next = regex_index + found.position + 1;
-    if next == count {
+    if next == mode.begin_rule_count {
         next = 0;
     }
-    state.regex_index = next;
+    *next_rule = next;
     Some(found)
 }
 
-fn exec_from(
-    mode: &CompiledMode,
-    state: &mut MatcherState,
-    code: &Arc<JsString>,
-    last_index: usize,
-    regex_index: usize,
-    case_insensitive: bool,
-) -> Option<MatchInfo> {
-    if regex_index >= mode.rules.len() {
-        return None;
-    }
-    if state.regexes.len() < mode.rules.len() {
-        state.regexes.resize_with(mode.rules.len(), || None);
-    }
+fn exec_from(mode: &CompiledMode, code: &Arc<JsString>, last_index: usize, regex_index: usize) -> Option<MatchInfo> {
     let mut best: Option<MatchInfo> = None;
-    for offset in 0..mode.rules.len() - regex_index {
-        let rule_index = regex_index + offset;
-        let rule = &mode.rules[rule_index];
-        let regex =
-            state.regexes[rule_index].get_or_insert_with(|| compile_cached_regex(&rule.pattern, case_insensitive));
-        let Some(found) = regex.captures_from_shared(code, last_index) else {
+    for (offset, rule) in mode.rules.iter().skip(regex_index).enumerate() {
+        let Some(found) = rule.regex.captures_from_shared(code, last_index) else {
             continue;
         };
         let whole = found.get(0).expect("whole regex match");
@@ -1033,7 +996,7 @@ struct Highlighter<'a> {
     language: &'a CompiledLanguage,
     code: &'a Arc<JsString>,
     ignore_illegals: bool,
-    states: HashMap<usize, MatcherState>,
+    next_rule: usize,
     continuations: HashMap<String, usize>,
     emitter: Emitter,
     entries: Vec<Entry>,
@@ -1059,7 +1022,7 @@ fn highlight_compiled(
         language,
         code,
         ignore_illegals,
-        states: HashMap::new(),
+        next_rule: 0,
         continuations: std::mem::take(continuations),
         emitter: Emitter::new(),
         entries: vec![Entry { mode: top, parent: top }],
@@ -1136,17 +1099,10 @@ impl Highlighter<'_> {
 
     fn next_match(&mut self) -> Option<MatchInfo> {
         let top = self.top_mode();
-        let state = self.states.entry(top).or_default();
         if !std::mem::take(&mut self.resume_scan) {
-            state.regex_index = 0;
+            self.next_rule = 0;
         }
-        exec_matcher(
-            &self.language.modes[top],
-            state,
-            self.code,
-            self.index,
-            self.language.case_insensitive,
-        )
+        exec_matcher(&self.language.modes[top], &mut self.next_rule, self.code, self.index)
     }
 
     fn process_lexeme(&mut self, matched: MatchInfo) -> Lexeme {
@@ -1234,7 +1190,7 @@ impl Highlighter<'_> {
     }
 
     fn do_ignore(&mut self, lexeme: &JsString) -> usize {
-        if self.states[&self.top_mode()].regex_index == 0 {
+        if self.next_rule == 0 {
             let length = 1;
             self.mode_buffer.push_str(lexeme.slice(0, length));
             length
