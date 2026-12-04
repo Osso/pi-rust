@@ -728,15 +728,10 @@ pub(crate) fn get_compact_path_label(
     source_info: Option<&SourceInfo>,
 ) -> ResourceDisplayResult<JsString> {
     let short_path = get_short_path(resource_path, source_info)?;
-    let normalized_path = normalize_slashes(&short_path);
-    let segments: Vec<JsString> = normalized_path
-        .split('/')
-        .filter(|segment| !segment.is_empty() && *segment != "~")
-        .collect();
-    if let Some(last) = segments.last() {
-        return Ok((*last).to_owned());
-    }
-    Ok(short_path)
+    let last = compact_segments(&short_path)
+        .next_back()
+        .map(|units| JsString::from_utf16(units.to_vec()));
+    Ok(last.unwrap_or(short_path))
 }
 
 pub(crate) fn get_compact_package_source_label(source_info: Option<&SourceInfo>) -> JsString {
@@ -803,10 +798,16 @@ fn parse_posix_path(path: &JsString) -> ParsedPath {
 }
 
 pub(crate) fn get_compact_display_path_segments(resource_path: &JsString) -> ResourceDisplayResult<Vec<JsString>> {
-    Ok(normalize_slashes(&format_display_path(resource_path)?)
-        .split('/')
-        .filter(|segment| !segment.is_empty() && *segment != "~")
+    let display = format_display_path(resource_path)?;
+    Ok(compact_segments(&display)
+        .map(|units| JsString::from_utf16(units.to_vec()))
         .collect())
+}
+
+fn compact_segments(path: &JsString) -> impl DoubleEndedIterator<Item = &[u16]> {
+    path.units()
+        .split(|&unit| unit == u16::from(b'/') || unit == u16::from(b'\\'))
+        .filter(|part| !part.is_empty() && *part != [u16::from(b'~')])
 }
 
 fn compact_non_package_extension_label(
@@ -822,16 +823,13 @@ fn compact_non_package_extension_label(
     }
     for segment_count in 1..=segments.len() {
         let start = segments.len() - segment_count;
-        let candidate = JsString::join(&segments[start..], "/");
-        let unique = all_paths.iter().enumerate().all(|(item_index, item)| {
-            if item_index == index {
-                return true;
-            }
-            let start = item.len().saturating_sub(segment_count);
-            JsString::join(&item[start..], "/") != candidate
-        });
+        let candidate = &segments[start..];
+        let unique = all_paths
+            .iter()
+            .enumerate()
+            .all(|(i, other)| i == index || !other.ends_with(candidate));
         if unique {
-            return Ok(candidate);
+            return Ok(JsString::join(candidate, "/"));
         }
     }
     Ok(JsString::join(segments, "/"))
@@ -27343,6 +27341,28 @@ mod tests {
         assert_eq!(
             get_compact_extension_labels(&extensions).unwrap(),
             vec!["answer.ts".to_owned(), "btw.ts".to_owned()]
+        );
+    }
+
+    #[test]
+    fn compact_extension_labels_compare_whole_segments_and_keep_duplicate_labels() {
+        let raw = JsString::from_utf16(vec![0xd800]);
+        let extensions = vec![
+            (JsString::from("one"), None),
+            (JsString::from(r"~\first\one\index.js"), None),
+            (JsString::from("first/one/index.ts"), None),
+            (JsString::from("prefix/") + &raw + "/one/index.ts", None),
+            (JsString::from("two/stone"), None),
+        ];
+        assert_eq!(
+            get_compact_extension_labels(&extensions).unwrap(),
+            vec![
+                JsString::from("one"),
+                "first/one".into(),
+                "first/one".into(),
+                raw + "/one",
+                "stone".into()
+            ]
         );
     }
 
