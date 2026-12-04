@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 const REQUEST_ID: u64 = 26_008;
 
-const SOURCES: [&str; 56] = [
+const SOURCES: [&str; 61] = [
     "https://github.com/user/repo",
     "https://github.com/user/repo@v1.0.0",
     "https://github.com/user/repo.git",
@@ -21,6 +21,11 @@ const SOURCES: [&str; 56] = [
     "https://github.com:443/user/repo",
     "https://user:pass@github.com/user/repo",
     "HTTPS://github.com/user/repo",
+    "\u{feff}git:  HtTpS://example.com/Owner/MixedCase@Release-A  ",
+    "git:owner/re\u{feff}po",
+    "git:owner/re\u{85}po",
+    "git:owner#topic/repo",
+    "git:owner/repo#topic\u{feff}x",
     "http://github.com/user/repo",
     "ssh://git@github.com/user/repo.git",
     "git://github.com/user/repo",

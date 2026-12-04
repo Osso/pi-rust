@@ -166,6 +166,37 @@ fn parses_git_prefixed_shorthands() {
 }
 
 #[test]
+fn shorthand_uses_javascript_whitespace_before_the_fragment() {
+    assert_eq!(parse_git_url(&"git:owner/re\u{feff}po".into()), None);
+    for (input, repo, path, reference) in [
+        (
+            "git:owner/re\u{85}po",
+            "https://owner/re\u{85}po",
+            "owner/re\u{85}po",
+            None,
+        ),
+        (
+            "git:owner/repo#topic\u{feff}x",
+            "https://owner/repo#topic\u{feff}x",
+            "owner/repo",
+            Some("topic\u{feff}x"),
+        ),
+        (
+            "git:owner#topic/repo",
+            "https://owner#topic/repo",
+            "null/owner",
+            Some("topic/repo"),
+        ),
+    ] {
+        assert_eq!(
+            parse_git_url(&input.into()),
+            Some(source(repo, "github.com", path, reference)),
+            "{input}"
+        );
+    }
+}
+
+#[test]
 fn shorthand_decode_errors_do_not_turn_into_missing_fields() {
     for input in ["git:owner/repo#100%", "git:ow%ner/repo"] {
         assert_eq!(parse_git_url(&input.into()), None, "{input}");

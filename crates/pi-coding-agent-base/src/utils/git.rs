@@ -2,6 +2,7 @@ use percent_encoding::percent_decode_str;
 use pi_js_compat::{
     js_format,
     js_json::{JsString, encode_node_utf8},
+    string::trim_js_units,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -37,14 +38,12 @@ pub enum GitSourceType {
 /// With a `git:` prefix all historical shorthand forms are accepted. Without
 /// the prefix only explicit protocol URLs are accepted.
 pub fn parse_git_url(source: &JsString) -> Option<GitSource> {
-    let trimmed = source.trim();
-    let has_git_prefix = trimmed.starts_with("git:") && !trimmed.starts_with("git://");
-    let url = if has_git_prefix {
-        trimmed.slice(4, trimmed.len()).trim()
-    } else {
-        trimmed.clone()
-    };
-    let url = lowercase_url_scheme(&url);
+    let trimmed = trim_js_units(source.units());
+    let shorthand = trimmed
+        .strip_prefix(JsString::from("git:").units())
+        .filter(|tail| !tail.starts_with(JsString::from("//").units()));
+    let has_git_prefix = shorthand.is_some();
+    let url = lowercase_url_scheme(shorthand.map_or(trimmed, trim_js_units));
 
     if !has_git_prefix && !has_explicit_protocol(&url) {
         return None;
@@ -116,30 +115,24 @@ fn build_from_hosted_info(repo: JsString, info: HostedGitInfo, split: &SplitRef)
     build_git_source(repo, info.domain.into(), path, reference)
 }
 
-fn lowercase_url_scheme(url: &JsString) -> JsString {
-    let Some(separator) = url.find("://") else {
-        return url.clone();
-    };
-    let scheme = url.slice(0, separator);
-    let is_ascii_scheme = !scheme.is_empty()
-        && scheme
-            .units()
-            .iter()
-            .all(|unit| matches!(unit, 0x41..=0x5a | 0x61..=0x7a));
-    if !is_ascii_scheme {
-        return url.clone();
+fn lowercase_url_scheme(url: &[u16]) -> JsString {
+    let separator = url
+        .iter()
+        .take_while(|&&unit| matches!(unit, 0x41..=0x5a | 0x61..=0x7a))
+        .count();
+    let mut normalized = url.to_vec();
+    if separator > 0 && url[separator..].starts_with(JsString::from("://").units()) {
+        for unit in &mut normalized[..separator] {
+            *unit = u16::from((*unit as u8).to_ascii_lowercase());
+        }
     }
-
-    let normalized_scheme = scheme.to_lowercase();
-    let url_suffix = url.slice(separator, url.len());
-    normalized_scheme + &url_suffix
+    JsString::from_utf16(normalized)
 }
 
 fn has_explicit_protocol(url: &JsString) -> bool {
-    let lowercase = url.to_lowercase();
     ["http://", "https://", "ssh://", "git://"]
         .iter()
-        .any(|prefix| lowercase.starts_with(*prefix))
+        .any(|prefix| url.starts_with(*prefix))
 }
 
 fn needs_https_prefix(repo: &JsString) -> bool {
@@ -451,32 +444,15 @@ fn split_limited(pathname: &str, limit: usize) -> Vec<&str> {
 }
 
 fn is_github_shorthand(argument: &str) -> bool {
-    let first_hash = argument.find('#');
-    let first_slash = argument.find('/');
-    let second_slash = first_slash.and_then(|index| argument[index + 1..].find('/').map(|offset| index + 1 + offset));
-    let first_colon = argument.find(':');
-    let first_space = argument.find(char::is_whitespace);
-    let first_at = argument.find('@');
-
-    let space_only_after_hash = first_space.is_none() || first_hash.is_some_and(|hash| first_space.unwrap() > hash);
-    let at_only_after_hash = first_at.is_none() || first_hash.is_some_and(|hash| first_at.unwrap() > hash);
-    let colon_only_after_hash = first_colon.is_none() || first_hash.is_some_and(|hash| first_colon.unwrap() > hash);
-    let second_slash_only_after_hash =
-        second_slash.is_none() || first_hash.is_some_and(|hash| second_slash.unwrap() > hash);
-    let has_slash = first_slash.is_some_and(|index| index > 0);
-    let does_not_end_with_slash = match first_hash {
-        Some(hash) => argument.as_bytes().get(hash.wrapping_sub(1)) != Some(&b'/'),
-        None => !argument.ends_with('/'),
-    };
-    let does_not_start_with_dot = !argument.starts_with('.');
-
-    space_only_after_hash
-        && has_slash
-        && does_not_end_with_slash
-        && does_not_start_with_dot
-        && at_only_after_hash
-        && colon_only_after_hash
-        && second_slash_only_after_hash
+    let before_hash = argument.split_once('#').map_or(argument, |(path, _)| path);
+    // hosted-git-info requires a slash somewhere, even if it is in the fragment.
+    if !argument.contains('/') || argument.starts_with(['/', '.']) || before_hash.ends_with('/') {
+        return false;
+    }
+    let has_second_slash = before_hash.matches('/').nth(1).is_some();
+    !has_second_slash
+        && !before_hash.contains(['@', ':'])
+        && !before_hash.contains(pi_js_compat::string::is_js_whitespace_char)
 }
 
 fn parse_url(giturl: &str) -> Option<Url> {
