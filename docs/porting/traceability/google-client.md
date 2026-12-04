@@ -38,6 +38,12 @@ Pinned `@google/genai/dist/node/index.mjs:13465–13492` builds the body-based m
 
 `throwErrorIfNotOK` selects JSON when Fetch's combined `Content-Type` value contains the case-sensitive substring `application/json`; otherwise it reads text. The native `gemini_http_error_uses_json_body_with_duplicate_content_type_headers` regression sends raw HTTP/1 over loopback on the default transport: separate `text/plain` and `application/json` fields, in that order, select JSON for a 400 response. A separate loopback probe of pinned `@google/genai` 1.52.0 on Node 26.11.1 saw `text/plain, application/json` and parsed the JSON body. With the same status and body but only `text/plain`, the SDK wrapped the body as text. Both SDK cases returned `ApiError` with status 400 (`target/verify-pinned-google-repeat-type.log`).
 
+## Empty GenerateContent input
+
+Pinned `@google/genai/dist/node/index.mjs:10304–10346` calls `tModel` before `tContents` in both parameter converters. The converters skip omitted and `null` `contents`; an explicit empty list reaches `tContents` (3104–3108) and throws `contents are required` before path formatting or `requestStream` (15128–15189).
+
+For `messages: []`, the pinned Studio and Vertex adapters supply an empty list, not dummy content. `google_empty_messages_and_model_validation_order_match_frozen` checks the error event, final result, zero requests, and precedence of `invalid model parameter` on both adapters.
+
 ## Behavior → proof
 | SDK behavior | Rust | Test |
 |---|---|---|

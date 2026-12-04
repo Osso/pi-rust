@@ -2014,6 +2014,36 @@ async fn raw_google_api_key_guards_reject_empty_values_before_http() {
     }
 }
 
+async fn assert_google_empty_messages_error(oracle: &mut TsOracle, scenario: Scenario, message: &str) {
+    let api = scenario.api;
+    let capture = run_scenario(oracle, scenario.context(json!({"messages": []}))).await;
+    let result = &capture["result"];
+    assert_eq!(capture["requests"], json!([]), "{api}");
+    assert_eq!(result["stopReason"], "error", "{api}");
+    assert_eq!(result["errorMessage"], message, "{api}");
+    assert_eq!(
+        capture["events"],
+        json!([{"type": "error", "reason": "error", "error": result}]),
+        "{api}"
+    );
+}
+
+#[tokio::test]
+async fn google_empty_messages_and_model_validation_order_match_frozen() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    for (id, model, error) in [
+        (510, "gemini-2.5-flash", "contents are required"),
+        (512, "gemini-2.5-flash?invalid", "invalid model parameter"),
+    ] {
+        for scenario in [
+            Scenario::new(id, "google-generative-ai", gemini_model(model)),
+            Scenario::new(id + 1, "google-vertex", vertex_model(model)),
+        ] {
+            assert_google_empty_messages_error(&mut oracle, scenario, error).await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn vertex_project_location_empty_options_use_truthy_source_precedence() {
     let mut source = TsOracle::spawn_with_environment(

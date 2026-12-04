@@ -367,6 +367,14 @@ impl GoogleClient {
             .transpose()
             .map_err(|_| GoogleRequestError::new("URI malformed", None))?
             .unwrap_or_default();
+        let model = transform_model_name(self.endpoint.vertexai, &model)?;
+        if params
+            .get("contents")
+            .and_then(JsValue::as_array)
+            .is_some_and(|contents| contents.is_empty())
+        {
+            return Err(GoogleRequestError::new("contents are required", None));
+        }
         let options = RequestHttpOptions::from_params(params);
         let url = self.request_url(&model, &options)?;
         let request_signal = google_request_signal(signal);
@@ -396,11 +404,10 @@ impl GoogleClient {
     /// The SDK hands the URL string to `new URL()`, a USVString: the Node
     /// UTF-8 view of the base and path is the exact parser input.
     fn request_url(&self, model: &str, options: &RequestHttpOptions<'_>) -> Result<String, GoogleRequestError> {
-        let model = transform_model_name(self.endpoint.vertexai, model)?;
         let base_url = options.base_url.unwrap_or(&self.endpoint.base_url);
         let api_version = options.api_version.unwrap_or(&self.endpoint.api_version);
         let collection_scope = options.collection_scope.unwrap_or(self.endpoint.collection_scope);
-        let path = self.stream_request_path(&model, !base_url.is_empty() && collection_scope);
+        let path = self.stream_request_path(model, !base_url.is_empty() && collection_scope);
         let base_url = encode_node_utf8(base_url);
         let mut base = base_url.strip_suffix('/').unwrap_or(&base_url).to_owned();
         if !api_version.is_empty() {

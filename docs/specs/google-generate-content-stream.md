@@ -4,6 +4,7 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 
 ## What it must do
 
+- [x] Check the model before `contents`. Reject an explicit `contents: []` with `contents are required` before building the request URL or sending HTTP. Do not apply this check to omitted or `null` SDK fields. For `messages: []`, both AI Studio and Vertex report the error without adding dummy content or sending a request.
 - [x] Decode response bytes across chunk boundaries. Strip one leading UTF-8 byte order mark, preserve one inside message text, and replace malformed bytes without corrupting the next valid character.
 - [x] Remove one leading UTF-8 byte order mark before parsing a Google JSON error body, reporting a plain-text error body, or reading a Vertex OAuth token response. Preserve byte order marks inside message text.
 - [x] Deliver complete buffered `data:` frames in order before reading the next response chunk or reporting a later error. Ignore standalone ping and comment frames. Apply JavaScript `trim()` before matching `data:`, around its JSON payload, and to the tail at EOF. An empty or whitespace-only tail ends normally; an unterminated nonblank tail reports `Incomplete JSON segment at the end`.
@@ -52,6 +53,7 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 - `crates/pi-ai/tests/differential_google_api.rs::google_sdk_global_endpoint_overrides_match_in_an_isolated_process` — actual-source quota header comparison for Vertex ADC and API-key requests.
 - `crates/pi-ai/tests/google_api.rs::google_timeout_covers_response_headers_but_not_stream_body` — delayed fetch verifies header timeout, long body completion, and caller abort for both adapters.
 - `crates/pi-ai/tests/google_api.rs::gemini_http_error_uses_json_body_with_duplicate_content_type_headers` — raw HTTP/1 loopback on the default transport; see the [separate pinned SDK control](../porting/traceability/google-client.md#final-non-ok-http-response-api-status-vs-adapter-message).
+- `crates/pi-ai/tests/differential_google_api.rs` — `google_empty_messages_and_model_validation_order_match_frozen` compares both adapter errors and request counts with the pin.
 - `oracle/google-api-oracle.ts` — dispatches to the frozen provider modules.
 
 ## Known gaps (current cycle)
