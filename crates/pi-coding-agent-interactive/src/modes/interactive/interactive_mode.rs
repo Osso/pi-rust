@@ -613,18 +613,39 @@ fn git_path_regex() -> &'static Regex {
 type ResourceDisplayResult<T> = Result<T, pi_js_compat::node_error::NativeNodeError>;
 
 pub(crate) fn format_display_path(path: &JsString) -> ResourceDisplayResult<JsString> {
+    if !node_is_absolute(path) {
+        return Ok(path.clone());
+    }
     let home = pi_js_compat::node_os::homedir()?;
     format_display_path_under(path, &home)
 }
 
 /// `formatDisplayPath`: unlike `shortenHomePath`, a home child named `..x` stays unshortened.
 fn format_display_path_under(path: &JsString, home: &JsString) -> ResourceDisplayResult<JsString> {
+    // Node path.relative("", path) uses the current directory for an empty home.
+    let cwd;
+    let home = if home.is_empty() {
+        cwd = pi_js_compat::process_cwd::cwd()?;
+        &cwd
+    } else {
+        home
+    };
     let shortened = shorten_home_path(path, home)?;
     Ok(if shortened.starts_with("~/..") {
         path.clone()
     } else {
         shortened
     })
+}
+
+#[cfg(test)]
+#[test]
+fn loaded_resource_empty_home_resolves_against_cwd() {
+    let cwd = pi_js_compat::process_cwd::cwd().unwrap();
+    let empty = JsString::default();
+    assert_eq!(format_display_path_under(&cwd, &empty).unwrap(), "~");
+    let child = cwd + "/AGENTS.md";
+    assert_eq!(format_display_path_under(&child, &empty).unwrap(), "~/AGENTS.md");
 }
 
 #[cfg(test)]
