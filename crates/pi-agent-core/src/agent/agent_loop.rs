@@ -127,7 +127,7 @@ pub(super) async fn run_agent_loop_finalizing(
     stream_fn: Option<StreamFn>,
 ) -> Result<Vec<AgentMessage>, AgentError> {
     let mut new_messages = Vec::with_capacity(prompts.len());
-    emit_event(&emit, AgentEvent::AgentStart).await?;
+    emit_agent_start(&emit).await?;
     emit_event(&emit, AgentEvent::TurnStart).await?;
     for prompt in prompts {
         emit_event(
@@ -172,7 +172,7 @@ pub(super) async fn run_agent_loop_continue_finalizing(
     let mut current_context = context;
     let mut continuation_config = config;
 
-    emit_event(&emit, AgentEvent::AgentStart).await?;
+    emit_agent_start(&emit).await?;
     emit_event(&emit, AgentEvent::TurnStart).await?;
 
     if let ResumeOutcome::Stop(messages) = resume_pending_tool_batch(
@@ -1579,6 +1579,14 @@ pub(super) async fn emit_message_end(
 
 async fn emit_event(emit: &FinalizingEventSink, event: AgentEvent) -> Result<(), AgentError> {
     emit(event).await?;
+    Ok(())
+}
+
+/// Frozen agent-loop.ts:109/162 `await emit({ type: "agent_start" })` yields to the caller after listeners run,
+/// so a caller that starts a run without awaiting it (idle steer) resumes before `turn_start`.
+async fn emit_agent_start(emit: &FinalizingEventSink) -> Result<(), AgentError> {
+    emit_event(emit, AgentEvent::AgentStart).await?;
+    tokio::task::yield_now().await;
     Ok(())
 }
 
