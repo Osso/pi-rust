@@ -30,7 +30,7 @@ Both replacements retain failing-boundary coverage and use `oracle/lossless-prov
 
 `ProviderRetryEvent.reason` is now `JsString`; Codex retry notifications use error message data, never Display. Native retry/overflow classification executes the existing patterns against UTF16 units with the existing regress dependency; public scalar overflow-pattern enumeration remains available for callers.
 
-Retry classification retains frozen non-Unicode `/i` behavior (no Unicode lowercasing projection): `retry::frozen_regex_uses_javascript_characters` rejected the initial Kelvin-sign fold; regress `i` also folded long-s unlike frozen non-Unicode JS. The matcher now folds ASCII code units only and uses native UCS2 regex without flags. Unmatched units and all non-ASCII units remain unchanged.
+Retry classification retains frozen non-Unicode `/i` behavior (no Unicode lowercasing projection): `retry::frozen_regex_uses_javascript_characters` rejected the initial Kelvin-sign fold; regress `i` also folded long-s unlike frozen non-Unicode JS. The matcher now folds ASCII code units only and uses native UCS2 regex without flags. ASCII provider-pattern folding borrows the original UTF16 string if it contains no ASCII capital letters; otherwise it copies once and folds A–Z. Surrogate units and all other code units remain unchanged.
 
 ## Proof boundaries
 

@@ -480,6 +480,33 @@ fn retry_overflow_and_diagnostics_use_native_error_authority() {
         "",
     ));
     assert!(pi_ai::utils::overflow::is_context_overflow(&message, None));
+    for (marker, retryable, overflow) in [
+        ("server error", true, false),
+        ("SERVER ERROR", true, false),
+        ("ſerver error", false, false),
+        ("input token count exceeds the maximum", false, true),
+        ("INPUT TOKEN COUNT EXCEEDS THE MAXIMUM", false, true),
+        ("input token count exceedſ the maximum", false, false),
+    ] {
+        message.error_message = Some(JsString::join(
+            [
+                JsString::from_utf16(vec![0xd800]),
+                marker.into(),
+                JsString::from_utf16(vec![0xdfff]),
+            ],
+            "",
+        ));
+        assert_eq!(
+            pi_ai::utils::retry::is_retryable_assistant_error(&message),
+            retryable,
+            "{marker}"
+        );
+        assert_eq!(
+            pi_ai::utils::overflow::is_context_overflow(&message, None),
+            overflow,
+            "{marker}"
+        );
+    }
     let thrown = pi_ai::utils::diagnostics::ThrownValue::Error(pi_ai::utils::diagnostics::DiagnosticErrorInfo {
         name: Some("Error".into()),
         message: human_error(),

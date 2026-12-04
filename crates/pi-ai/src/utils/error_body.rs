@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use pi_js_compat::abort::AbortReason;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 
@@ -265,17 +267,16 @@ pub fn safe_json_stringify(value: &Value) -> JsString {
 
 /// These provider patterns contain ASCII letters only. JS non-Unicode `/i`
 /// never folds a non-ASCII code unit into an ASCII letter.
-pub(crate) fn fold_ascii_error_text(text: &JsString) -> JsString {
-    let units = text
-        .units()
-        .iter()
-        .map(|&unit| {
-            if (u16::from(b'A')..=u16::from(b'Z')).contains(&unit) {
-                unit + u16::from(b'a' - b'A')
-            } else {
-                unit
-            }
-        })
-        .collect();
-    JsString::from_utf16(units)
+pub(crate) fn fold_ascii_error_text(text: &JsString) -> Cow<'_, JsString> {
+    let uppercase = u16::from(b'A')..=u16::from(b'Z');
+    let Some(first) = text.units().iter().position(|unit| uppercase.contains(unit)) else {
+        return Cow::Borrowed(text);
+    };
+    let mut units = text.units().to_vec();
+    for unit in &mut units[first..] {
+        if uppercase.contains(unit) {
+            *unit += u16::from(b'a' - b'A');
+        }
+    }
+    Cow::Owned(JsString::from_utf16(units))
 }
