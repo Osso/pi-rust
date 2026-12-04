@@ -14,6 +14,7 @@ The OpenAI Responses and Azure OpenAI Responses adapters build streaming Respons
 - [x] Send `session-id` and `x-client-request-id` for nonempty cache-affinity session IDs, unless compat disables `session-id`.
 - [x] Stop yielding events at `[DONE]`, but keep reading the HTTP body until EOF. Ignore later event payloads; do not report success if a subsequent body read fails with a non-abort error.
 - [x] Strip one leading UTF-8 byte order mark from each decoded SSE line before interpreting its field. Preserve byte order marks inside field values.
+- [x] If an HTTP error body fails during reading, discard the partial bytes and interpret the read error's message as the response text. Keep the HTTP status and headers.
 - [x] Remove one leading UTF-8 byte order mark from completed HTTP error bodies before parsing JSON or reporting plain text. Preserve interior marks.
 - [x] Name non-OpenAI providers in HTTP error prefixes; keep `OpenAI API error` for provider `openai`.
 - [x] Subtract cached and cache-write tokens from input tokens, and report each in its own usage field.

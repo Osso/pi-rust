@@ -225,7 +225,7 @@ impl SdkClient {
             .map_err(|error| stainless_fetch::classify_fetch_error(&error, signal.as_ref()))?;
 
         if !(200..300).contains(&response.status) {
-            return Err(ProviderRequestError::Provider(read_http_error(response, signal).await));
+            return Err(ProviderRequestError::Provider(read_http_error(response).await));
         }
         Ok(response)
     }
@@ -380,20 +380,12 @@ async fn read_success_body(
     }
 }
 
-async fn read_http_error(response: HttpResponse, signal: Option<AbortSignal>) -> ProviderError {
-    let mut body = response.body;
-    let mut bytes = Vec::new();
-    loop {
-        if signal.as_ref().is_some_and(AbortSignal::aborted) {
-            break;
-        }
-        match body.next_chunk().await {
-            Some(Ok(chunk)) => bytes.extend_from_slice(&chunk),
-            Some(Err(_)) | None => break,
-        }
-    }
-    let text = decode_utf8_body(&bytes);
-    let mut error = provider_error_from_body(response.status, &text);
+async fn read_http_error(response: HttpResponse) -> ProviderError {
+    let text = match crate::request::read_body_text(response.body).await {
+        Ok(text) => JsString::from(text),
+        Err(error) => stainless_fetch::cast_to_error(&error).message,
+    };
+    let mut error = provider_error_from_body(response.status, text);
     for (name, value) in response.headers {
         error.headers.insert(name, value);
     }
@@ -404,11 +396,11 @@ fn is_plain_non_empty_object(value: &JsValue) -> bool {
     matches!(value, JsValue::Object(object) if !object.is_empty())
 }
 
-fn make_api_error_message(status: Option<u16>, error: Option<&JsValue>, raw_message: Option<&str>) -> JsString {
+fn make_api_error_message(status: Option<u16>, error: Option<&JsValue>, raw_message: Option<JsString>) -> JsString {
     let message = error
         .filter(|error| is_truthy_ingress(error))
         .map(api_error_detail)
-        .or_else(|| raw_message.map(JsString::from))
+        .or(raw_message)
         .filter(|message| !message.is_empty());
     match (status.filter(|status| *status != 0), message) {
         (Some(status), Some(message)) => JsString::join([format!("{status} ").into(), message], ""),
@@ -771,8 +763,9 @@ fn normalized_provider_error(error: &ProviderError) -> crate::utils::error_body:
 }
 
 /// Build the SDK's API error from the HTTP status and response text.
-pub fn provider_error_from_body(status: u16, body: &str) -> ProviderError {
-    let parsed = pi_js_compat::js_json::parse_lossless(body).ok();
+pub fn provider_error_from_body(status: u16, body: impl Into<JsString>) -> ProviderError {
+    let body = body.into();
+    let parsed = pi_js_compat::js_json::parse_lossless(&body).ok();
     let inner = parsed.as_ref().and_then(|value| value.get("error"));
     let has_truthy_json = parsed.as_ref().is_some_and(is_truthy_ingress);
     let raw_message = (!has_truthy_json).then_some(body);
@@ -791,14 +784,15 @@ pub fn provider_error_from_body(status: u16, body: &str) -> ProviderError {
 mod tests {
     use super::{SdkClient, SdkClientConfig, SseJsonStream, format_callback_error, format_sdk_error};
     use crate::request::{BoxFuture, Fetch, HttpBody, HttpRequest, HttpResponse};
-    use crate::utils::provider_retry::ProviderRequestError;
+    use crate::utils::provider_retry::{ProviderError, ProviderRequestError};
     use indexmap::IndexMap;
     use pi_js_compat::abort::{AbortReason, AbortSignal};
     use pi_js_compat::callback_error::CallbackError;
-    use pi_js_compat::js_json::{JsObject, JsValue};
+    use pi_js_compat::js_json::{JsObject, JsString, JsValue};
     use pi_js_compat::node_error::NativeNodeError;
     use std::collections::VecDeque;
     use std::sync::Arc;
+    use std::time::Duration;
 
     struct ScriptedBody(VecDeque<Result<Vec<u8>, CallbackError>>);
 
@@ -834,6 +828,78 @@ mod tests {
             .await
             .expect_err("reader must surface the late body rejection instead of ending successfully");
         assert_eq!(format_sdk_error(&error, None), "body failed after marker");
+    }
+
+    struct BadRequestFetch(CallbackError);
+
+    impl Fetch for BadRequestFetch {
+        fn fetch(
+            &self,
+            _request: HttpRequest,
+            _signal: Option<AbortSignal>,
+        ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+            let body = ScriptedBody(VecDeque::from([
+                Ok(br#"{"error":{"message":"discard this prefix","code":"partial"}}"#.to_vec()),
+                Err(self.0.clone()),
+            ]));
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status: 400,
+                    status_text: "Bad Request".into(),
+                    headers: vec![("x-request-id".into(), "req_body_read".into())],
+                    body: Box::new(body),
+                })
+            })
+        }
+    }
+
+    async fn send_bad_request_with_body_rejection(message: impl Into<JsString>) -> ProviderError {
+        let rejection = CallbackError::from_rejection(AbortReason::Error(NativeNodeError::new("Error", message)));
+        let client = SdkClient::new(SdkClientConfig {
+            api_key: "test".into(),
+            base_url: "http://127.0.0.1:1/v1".into(),
+            default_headers: IndexMap::new(),
+            timeout_ms: Some(1_000.0),
+            fetch: Some(Arc::new(BadRequestFetch(rejection))),
+            azure: None,
+        });
+        let request = client.create_response_stream(JsValue::Object(JsObject::new()), None);
+        let result = tokio::time::timeout(Duration::from_secs(1), request)
+            .await
+            .expect("the scripted response body read must finish");
+        let Err(ProviderRequestError::Provider(error)) = result else {
+            panic!("expected an HTTP 400 provider error, got {:?}", result.err());
+        };
+        assert_eq!(error.status, Some(400.0));
+        assert_eq!(error.headers.get("x-request-id"), Some("req_body_read"));
+        error
+    }
+
+    #[tokio::test]
+    async fn http_error_body_read_rejection_discards_prefix_and_preserves_utf16() {
+        let mut message = JsString::from("body read failed before ");
+        message.push_unit(0xD800);
+        message.push_str(" here");
+        let expected = pi_js_compat::js_format!("400 {}", message);
+        let error = send_bad_request_with_body_rejection(message).await;
+
+        assert_eq!((error.message, error.body, error.inner_error), (expected, None, None));
+    }
+
+    #[tokio::test]
+    async fn http_error_body_read_rejection_parses_json_message() {
+        let error =
+            send_bad_request_with_body_rejection(r#"{"error":{"message":"rejection details","code":"read_failed"}}"#)
+                .await;
+
+        assert_eq!(
+            (error.message, error.body, error.inner_error.as_deref()),
+            (
+                "400 rejection details".into(),
+                Some(r#"{"message":"rejection details","code":"read_failed"}"#.into()),
+                Some(&pi_js_compat::js_json!({"message":"rejection details","code":"read_failed"})),
+            ),
+        );
     }
 
     struct FailingFetch(CallbackError);

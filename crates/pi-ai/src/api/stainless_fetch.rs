@@ -64,7 +64,7 @@ pub(super) fn append_callback_cause(message: &JsString, error: &CallbackError) -
     with_cause_detail(message, cause.as_deref())
 }
 
-fn cast_to_error(error: &CallbackError) -> pi_js_compat::node_error::NativeNodeError {
+pub(super) fn cast_to_error(error: &CallbackError) -> pi_js_compat::node_error::NativeNodeError {
     match error.thrown_value() {
         AbortReason::Error(error) | AbortReason::DomException(error) => error,
         AbortReason::Value(value) => {
