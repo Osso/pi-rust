@@ -15,6 +15,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::text_decoder::Utf8StreamDecoder;
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
@@ -245,7 +246,7 @@ pub struct GoogleClient {
 /// Open streaming response; chunks are read with [`Self::next_chunk`].
 pub struct GoogleStream {
     body: Box<dyn HttpBody>,
-    decoder: Utf8Decoder,
+    decoder: Utf8StreamDecoder,
     buffer: String,
     done: bool,
 }
@@ -385,7 +386,7 @@ impl GoogleClient {
         }
         Ok(GoogleStream {
             body: response.body,
-            decoder: Utf8Decoder::default(),
+            decoder: Utf8StreamDecoder::new(),
             buffer: String::new(),
             done: false,
         })
@@ -552,28 +553,6 @@ impl GoogleStream {
                     self.buffer.push_str(&text);
                 }
             }
-        }
-    }
-}
-
-/// Incremental `TextDecoder('utf-8', {stream: true})`.
-#[derive(Default)]
-struct Utf8Decoder {
-    pending: Vec<u8>,
-}
-
-impl Utf8Decoder {
-    fn decode(&mut self, bytes: &[u8]) -> String {
-        let mut input = std::mem::take(&mut self.pending);
-        input.extend_from_slice(bytes);
-        match std::str::from_utf8(&input) {
-            Ok(text) => text.to_owned(),
-            Err(error) if error.error_len().is_none() => {
-                let valid = error.valid_up_to();
-                self.pending = input[valid..].to_vec();
-                String::from_utf8_lossy(&input[..valid]).into_owned()
-            }
-            Err(_) => String::from_utf8_lossy(&input).into_owned(),
         }
     }
 }

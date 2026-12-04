@@ -4,6 +4,7 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 
 ## What it must do
 
+- [x] Decode response bytes across chunk boundaries. Strip one leading UTF-8 byte order mark, preserve one inside message text, and replace malformed bytes without corrupting the next valid character.
 - [x] Deliver complete buffered `data:` frames before reading the next response chunk. Ignore standalone ping and comment frames. Report an incomplete nonblank tail at EOF.
 - [x] Keep each text/thinking part in one response chunk as a separate content block. Merge continuation parts across chunks when their kind stays the same.
 - [x] Treat a part with no text, a nonempty `thoughtSignature`, and no `functionCall` as an empty text part. The `thought` flag selects text or thinking, and the signature stays on that block. A function-call part must not create an extra empty text block.

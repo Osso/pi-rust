@@ -2115,6 +2115,42 @@ async fn google_buffer_drain_matches_frozen() {
 }
 
 #[tokio::test]
+async fn google_utf8_chunk_boundaries_match_frozen() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let split_bom = vec![
+        b"\xef".to_vec(),
+        b"\xbb".to_vec(),
+        b"\xbfdata: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"A\xef\xbb\xbfB\"}]},\"finishReason\":\"STOP\"}]}\n\n"
+            .to_vec(),
+    ];
+    let invalid_then_split_emoji = vec![
+        b"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"\xff\xf0\x9f".to_vec(),
+        b"\x98\x80\"}]},\"finishReason\":\"STOP\"}]}\n\n".to_vec(),
+    ];
+    for (id, api, model) in [
+        (430, "google-generative-ai", gemini_model("gemini-2.5-flash")),
+        (431, "google-vertex", vertex_model("gemini-2.5-flash")),
+    ] {
+        for (id, chunks, expected) in [
+            (id, &split_bom, "A\u{feff}B"),
+            (id + 2, &invalid_then_split_emoji, "�😀"),
+        ] {
+            let capture = run_scenario(
+                &mut oracle,
+                Scenario::new(id, api, model.clone()).responses(vec![sse_response(chunks.clone())]),
+            )
+            .await;
+            assert_eq!(capture["result"]["stopReason"], "stop", "{api}");
+            assert_eq!(
+                capture["result"]["content"],
+                json!([{"type":"text","text":expected}]),
+                "{api}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn google_absent_function_name_keeps_the_literal_source_generated_id_prefix() {
     let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
     let events =
