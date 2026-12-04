@@ -5,6 +5,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::string::is_js_whitespace_unit;
 use pi_tui::{slice_by_column, visible_width};
+use std::collections::HashSet;
 
 use crate::core::extensions::types::ToolInfo;
 
@@ -30,12 +31,13 @@ pub fn format_tool_inventory(tools: &[ToolInfo], active_tool_names: &[String]) -
         return "Available tools: none".into();
     }
 
+    let active: HashSet<&str> = active_tool_names.iter().map(String::as_str).collect();
     let mut sorted: Vec<&ToolInfo> = tools.iter().collect();
     sorted.sort_by(|left, right| locale_compare(&left.name, &right.name));
     let rows: Vec<ToolInventoryRow> = sorted
         .into_iter()
         .map(|tool| ToolInventoryRow {
-            active: if active_tool_names.contains(&tool.name) {
+            active: if active.contains(tool.name.as_str()) {
                 "yes"
             } else {
                 "no"

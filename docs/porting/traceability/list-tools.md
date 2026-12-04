@@ -19,7 +19,7 @@ Rust now normalizes with `is_js_whitespace_unit`, truncates with `pi_tui::slice_
 | Collapse whitespace runs, trim both ends, and do not truncate when normalized visible width is at most 54 | Pinned differential fixtures 28502, 28504, and 28505 |
 | Truncate over-width descriptions with a strict visible-column slice plus `...`; do not split a wide grapheme at the boundary | Pinned differential fixture 28502; `astral_truncation_respects_display_columns_without_splitting_wide_characters` |
 | Measure names, sources, descriptions, padding, and dash runs by visible width | Pinned differential fixture 28505 (CJK names/source and combining-mark description) |
-| Sort tool names with locale comparison and mark active names | Pinned differential fixture 28503 and fixtures 28501–28502 |
+| Sort tool names with locale comparison; mark active flags using a borrowed exact-name set independently of sorting. Duplicate or unknown active names do not add rows. | Existing `differential_list_tools` case; pinned differential fixtures 28503 and 28501–28502 |
 | Append the `console.log` newline | `list_tools_appends_the_console_log_newline` |
 
 The source oracle runs from `crates/pi-coding-agent/tests/differential_list_tools.rs` against the pinned TypeScript module. Six fixtures cover empty output, source/active flags, ASCII/CJK/astral truncation, locale ordering, whitespace normalization, and combining-mark/CJK column widths. The source module has no standalone TypeScript test file.

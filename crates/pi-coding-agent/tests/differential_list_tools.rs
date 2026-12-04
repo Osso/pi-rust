@@ -83,14 +83,15 @@ fn cases() -> Vec<Case> {
         },
         Case {
             id: 28_503,
-            name: "locale name ordering",
+            name: "locale name ordering and exact active membership",
             tools: vec![
                 tool("zeta", "z", "builtin", "<builtin:zeta>"),
                 tool("Alpha", "a", "builtin", "<builtin:Alpha>"),
                 tool("alpha", "a", "builtin", "<builtin:alpha>"),
-                tool("éclair", "e", "builtin", "<builtin:eclair>"),
+                tool("éclair", "composed", "builtin", "<builtin:eclair>"),
+                tool("e\u{0301}clair", "decomposed", "builtin", "<builtin:eclair-decomposed>"),
             ],
-            active: vec!["alpha"],
+            active: vec!["alpha", "alpha", "unknown", "éclair"],
         },
         Case {
             id: 28_504,
