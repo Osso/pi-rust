@@ -997,7 +997,6 @@ pub fn commit_multi_agent_detach_mark(
                 });
             };
             let context = js_format!("multi_agent_agents:{}#{}", input.session_path, input.agent_id);
-            let agent = parse_stored_json_object_lossless(&data, &context)?;
             let mut agent_snapshot = parse_agent_snapshot(&data, &context)?;
             let ownership = read_multi_agent_runtime_ownership_row(db, &input.session_path, &input.agent_id)?;
             let identity = ownership_identity(
@@ -1024,7 +1023,6 @@ pub fn commit_multi_agent_detach_mark(
             agent_snapshot.detached = Some(true);
             agent_snapshot.revision += 1;
             agent_snapshot.updated_at = input.updated_at.clone().into();
-            validate_persisted_agent_payload(&agent, &context)?;
             let updated_data = super::serialize_agent(&agent_snapshot)?;
             let persisted = db.execute(
                 "UPDATE multi_agent_agents SET data = ?, updated_at = ?
@@ -1895,7 +1893,7 @@ fn read_active_parent_snapshot(
     if !is_nonterminal_lifecycle(parent.get("lifecycle")) {
         return Ok(None);
     }
-    let agent = parse_agent_snapshot(&data, &context)?;
+    let agent = super::decode_validated_agent_snapshot(parent, &context)?;
     Ok(Some(ActiveParentSnapshot {
         agent: Some(agent),
         data: Some(data),

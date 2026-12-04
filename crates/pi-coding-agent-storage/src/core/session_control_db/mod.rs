@@ -1220,10 +1220,13 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
 }
 
 pub(crate) fn parse_agent_snapshot(serialized: &str, context: &JsString) -> Result<AgentSnapshot, ControlDbError> {
-    let validation = parse_stored_json_object_lossless(serialized, context)?;
-    validate_persisted_agent_payload(&validation, context)?;
-    let value = JsValue::Object(validation);
-    js_json::from_value(&value).map_err(|error| {
+    let agent = parse_stored_json_object_lossless(serialized, context)?;
+    validate_persisted_agent_payload(&agent, context)?;
+    decode_validated_agent_snapshot(agent, context)
+}
+
+fn decode_validated_agent_snapshot(agent: JsObject, context: &JsString) -> Result<AgentSnapshot, ControlDbError> {
+    js_json::from_value(&JsValue::Object(agent)).map_err(|error| {
         ControlDbError::new(js_format!(
             "Invalid persisted agent payload at {}: {}",
             context,

@@ -10,6 +10,8 @@ Mailbox and agent payload validation borrow the parsed records and preserve the 
 
 Mailbox and agent result validation checks `fileRefs` without building an owned list. `second_file_ref_validates_path_before_label_without_creating_db` checks the index, error precedence, and absence of a database after rejection against the pin. Reading references still distinguishes a missing field from an empty array.
 
+The detach-mark and active-parent paths parse JSON and validate the persisted object once per retrieved row; the active-parent path validates before checking lifecycle and converts only nonterminal parents to typed snapshots.
+
 ## Re-pin bf0730a4e exact session queries
 
 | Source module / operation | Rust mapping | Proof |
