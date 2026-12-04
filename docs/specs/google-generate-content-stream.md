@@ -55,7 +55,7 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 - `crates/pi-ai/tests/google_api.rs::google_timeout_covers_response_headers_but_not_stream_body` — delayed fetch verifies header timeout, long body completion, and caller abort for both adapters.
 - `crates/pi-ai/tests/google_api.rs::gemini_http_error_uses_json_body_with_duplicate_content_type_headers` — raw HTTP/1 loopback on the default transport; see the [separate pinned SDK control](../porting/traceability/google-client.md#final-non-ok-http-response-api-status-vs-adapter-message).
 - `crates/pi-ai/tests/differential_google_api.rs` — `google_empty_messages_and_model_validation_order_match_frozen` compares both adapter errors and request counts with the pin.
-- `crates/pi-ai/tests/differential_google_api/payload_http_options.rs::payload_replacement_omits_null_config_and_keeps_zero_temperature` — pinned SDK and loopback wire comparison for the three null fields and numeric zero on both adapters.
+- `crates/pi-ai/tests/differential_google_api/payload_http_options.rs::payload_replacement_matches_null_and_string_config` — pinned SDK and loopback wire comparison for null, empty, and non-ASCII system instructions, null tool settings, and numeric zero on both adapters.
 - `oracle/google-api-oracle.ts` — dispatches to the frozen provider modules.
 
 ## Known gaps (current cycle)

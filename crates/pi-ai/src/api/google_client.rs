@@ -959,19 +959,14 @@ fn transform_inline_data(inline_data: &JsValue) -> JsValue {
 }
 
 fn transform_system_instruction(vertexai: bool, instruction: &JsValue) -> JsValue {
-    match instruction {
-        JsValue::String(text) => transform_content(
-            vertexai,
-            &JsValue::object([
-                (
-                    "parts",
-                    JsValue::Array(vec![JsValue::object([("text", JsValue::String(text.clone()))])]),
-                ),
-                ("role", JsValue::String("user".into())),
-            ]),
-        ),
-        other => transform_content(vertexai, other),
+    if !matches!(instruction, JsValue::String(_)) {
+        return transform_content(vertexai, instruction);
     }
+    let part = JsValue::object([("text", instruction.clone())]);
+    JsValue::object([
+        ("parts", JsValue::Array(vec![part])),
+        ("role", JsValue::String("user".into())),
+    ])
 }
 
 fn transform_tool(vertexai: bool, tool: &JsValue) -> JsValue {

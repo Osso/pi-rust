@@ -79,7 +79,7 @@ VERIFIED: `suite_core_1 differential_google_api::` passed 19 tests with 2 isolat
 
 The pinned `generateContentConfigToMldev` and `generateContentConfigToVertex` converters use `!= null` guards for `systemInstruction`, `tools`, `toolConfig`, and `temperature` (`@google/genai/dist/node/index.mjs:9959–9969,10059–10072,10126–10136,10232–10245`). After an `onPayload` replacement sets the first three fields to `null`, the SDK omits them from the Studio and Vertex request bodies. A temperature of `0` stays in `generationConfig`. Rust `request_body` now skips null `systemInstruction` and `toolConfig`; its existing array check already skips `tools: null`.
 
-The scoped wire test `payload_replacement_omits_null_config_and_keeps_zero_temperature` compares the pinned SDK's serialized request body with the Rust default transport's loopback capture for each adapter. It asserts that the three keys are absent and that `generationConfig.temperature` is the number `0`. This case does not test other null config fields or contact live Google services.
+`payload_replacement_matches_null_and_string_config` compares complete serialized request bodies with the pinned SDK on both adapters. A null instruction is omitted; an explicit `""` sends `{"parts":[{"text":""}],"role":"user"}`. The nonempty case preserves `Answer in français 😀`. All cases omit null tool settings and retain numeric `temperature: 0`. Object-valued instructions still use the existing content transformer.
 
 ## Per-request `config.httpOptions` (w84 finding 2)
 
