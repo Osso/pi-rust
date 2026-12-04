@@ -669,28 +669,23 @@ pub(crate) fn format_extension_display_path(path: &JsString) -> ResourceDisplayR
 }
 
 pub(crate) fn format_context_path(path: &JsString, cwd: &JsString) -> ResourceDisplayResult<JsString> {
-    let cwd = resolve_path_string(cwd);
-    let absolute = if node_is_absolute(path) {
-        resolve_path_string(path)
-    } else {
-        resolve_path_string(&js_format!("{}/{}", cwd, path))
-    };
-    if let Ok(Some(relative)) = get_cwd_relative_path(&absolute, &cwd) {
+    let cwd = node_resolve("", cwd).map_err(resource_path_error)?;
+    let absolute = node_resolve(&cwd, path).map_err(resource_path_error)?;
+    if let Some(relative) = get_cwd_relative_path(&absolute, &cwd).map_err(resource_path_error)? {
         return Ok(relative);
     }
     format_display_path(&absolute)
 }
 
-fn resolve_path_string(path: &JsString) -> JsString {
-    node_resolve("", path).unwrap_or_else(|error| throw_uncaught(ERROR, error.message().clone()))
+fn resource_path_error(error: crate::utils::paths::PathError) -> pi_js_compat::node_error::NativeNodeError {
+    error
+        .native_error()
+        .expect("lexical path resolution errors retain their native cause")
+        .clone()
 }
 
 fn normalize_slashes(path: &JsString) -> JsString {
     path.replace('\\', "/")
-}
-
-fn posix_relative(from: &JsString, to: &JsString) -> JsString {
-    relative_path(from, to).unwrap_or_else(|error| throw_uncaught(ERROR, error.message().clone()))
 }
 
 pub(crate) fn get_short_path(
@@ -701,7 +696,7 @@ pub(crate) fn get_short_path(
         && let Some(base_dir) = source_info.base_dir.as_ref().filter(|dir| !dir.is_empty())
         && is_package_source(Some(source_info))
     {
-        let relative = posix_relative(&resolve_path_string(base_dir), &resolve_path_string(full_path));
+        let relative = relative_path(base_dir, full_path).map_err(resource_path_error)?;
         if !relative.is_empty() && relative != "." && !relative.starts_with("..") && !node_is_absolute(&relative) {
             return Ok(normalize_slashes(&relative));
         }
@@ -14298,6 +14293,31 @@ mod ui_tests {
         assert_eq!(format_context_path(&sibling, &sibling_cwd).unwrap(), sibling);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn loaded_resource_context_path_preserves_deleted_cwd_error() {
+        const CHILD: &str = "PI_TEST_CONTEXT_PATH_DELETED_CWD";
+        if std::env::var_os(CHILD).is_some() {
+            let dir = tempfile::tempdir().unwrap();
+            std::env::set_current_dir(dir.path()).unwrap();
+            dir.close().unwrap();
+            let expected = pi_js_compat::process_cwd::cwd().unwrap_err();
+            let error = format_context_path(&"/repo/AGENTS.md".into(), &"/repo".into()).unwrap_err();
+            assert_eq!(error.value(), expected.value());
+            return;
+        }
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("loaded_resource_context_path_preserves_deleted_cwd_error")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{result:?}"
+        );
+    }
+
     type TerminalLifecycleObserver = Rc<dyn Fn(&'static str) -> Result<(), CallbackError>>;
 
     struct CaptureTerminal {
@@ -27631,19 +27651,6 @@ mod tests {
         assert_eq!(text.render(40)[0].trim_end(), "[old] collapsed");
         text.set_expanded(true);
         assert_eq!(text.render(40)[0].trim_end(), "[new] expanded");
-    }
-
-    #[test]
-    fn unix_relative_paths_match_posix_relative() {
-        assert_eq!(
-            posix_relative(&JsString::from("/a/b"), &JsString::from("/a/b/c/d")),
-            "c/d"
-        );
-        assert_eq!(
-            posix_relative(&JsString::from("/a/b/c"), &JsString::from("/a/d")),
-            "../../d"
-        );
-        assert_eq!(posix_relative(&JsString::from("/a"), &JsString::from("/a")), "");
     }
 
     #[test]
