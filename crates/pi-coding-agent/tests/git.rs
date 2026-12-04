@@ -166,6 +166,22 @@ fn parses_git_prefixed_shorthands() {
 }
 
 #[test]
+fn shorthand_decode_errors_do_not_turn_into_missing_fields() {
+    for input in ["git:owner/repo#100%", "git:ow%ner/repo"] {
+        assert_eq!(parse_git_url(&input.into()), None, "{input}");
+    }
+    assert_eq!(
+        parse_git_url(&"git:owner/repo#100%25".into()),
+        Some(source(
+            "https://owner/repo#100%25",
+            "github.com",
+            "owner/repo",
+            Some("100%")
+        ))
+    );
+}
+
+#[test]
 fn rejects_unsupported_shorthands_without_git_prefix() {
     for input in ["git@github.com:user/repo", "github.com/user/repo", "user/repo"] {
         assert_eq!(parse_git_url(&JsString::from(input)), None, "{input}");

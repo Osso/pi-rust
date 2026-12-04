@@ -329,22 +329,20 @@ fn protocol_with_colon(scheme: &str) -> String {
 
 fn extract_shortcut(parsed: &Url) -> Option<(Option<String>, String, Option<String>)> {
     let path = parsed.path();
-    let mut pathname = path.strip_prefix('/').unwrap_or(path).to_owned();
-    if let Some(first_at) = pathname.find('@') {
-        pathname = pathname[first_at + 1..].to_owned();
-    }
-
-    let (user, project) = match pathname.rfind('/') {
-        Some(last_slash) => {
-            let user = decode_uri_component(&pathname[..last_slash]).filter(|value| !value.is_empty());
-            let project = decode_uri_component(&pathname[last_slash + 1..])?;
-            (user, project)
-        }
-        None => (None, decode_uri_component(&pathname)?),
+    let pathname = path.strip_prefix('/').unwrap_or(path);
+    let pathname = pathname.split_once('@').map_or(pathname, |(_, rest)| rest);
+    let (owner, project) = pathname.rsplit_once('/').unwrap_or(("", pathname));
+    let user = if owner.is_empty() {
+        None
+    } else {
+        Some(decode_uri_component(owner)?)
     };
-
+    let project = decode_uri_component(project)?;
     let project = project.strip_suffix(".git").unwrap_or(&project).to_owned();
-    let committish = parsed.fragment().and_then(decode_uri_component);
+    let committish = match parsed.fragment() {
+        Some(fragment) => Some(decode_uri_component(fragment)?),
+        None => None,
+    };
     Some((user, project, committish))
 }
 
