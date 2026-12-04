@@ -126,14 +126,32 @@ fn null_record_serializer_and_migration_throw_before_writing() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), original);
 }
 
-#[test]
-fn truncation_candidates_match_frozen_wire_and_changed_detection() {
+const ENTRY_LIMIT: usize = 1024 * 1024;
+const TRUNCATION_MARKER: &str = "\n[tool output truncated at 1 MiB]";
+
+fn base_tool_entry() -> Value {
+    json!({"type":"message","id":"raw","parentId":null,"timestamp":"fixture",
+        "extra":{"2":2,"1":1},"message":{"role":"toolResult","toolCallId":"fixture","toolName":"fixture",
+        "content":[{"type":"text","text":"small"}],"isError":false,"timestamp":1}})
+}
+
+fn compare_frozen_wire(ts: &mut oracle::TsOracle, name: &str, value: &Value) -> (String, bool) {
     use pi_coding_agent::core::session_manager::{SessionEntry, UnknownSessionEntry};
     use pi_coding_agent::core::session_tool_output::truncate_tool_result_for_persistence;
     use pi_js_compat::js_json::JsValue;
-    let base = json!({"type":"message","id":"raw","parentId":null,"timestamp":"fixture",
-        "extra":{"2":2,"1":1},"message":{"role":"toolResult","toolCallId":"fixture","toolName":"fixture",
-        "content":[{"type":"text","text":"small"}],"isError":false,"timestamp":1}});
+    let entry = SessionEntry::Unknown(UnknownSessionEntry(JsValue::from(value).into_object().unwrap()));
+    let expected = ts.request(&json!({"id":1,"op":"truncateWire","entry":value}));
+    assert_eq!(expected["output"]["ok"], true, "{name}: {expected}");
+    let (native, changed) = truncate_tool_result_for_persistence(&entry).unwrap();
+    let wire = serde_json::to_string(&native).unwrap();
+    assert_eq!(changed, expected["output"]["changed"], "{name}");
+    assert_eq!(wire, expected["output"]["wire"].as_str().unwrap(), "{name}");
+    (wire, changed)
+}
+
+#[test]
+fn truncation_candidates_match_frozen_wire_and_changed_detection() {
+    let base = base_tool_entry();
     let mut fixtures = vec![("small", base.clone())];
     for (name, content) in [
         (
@@ -167,22 +185,10 @@ fn truncation_candidates_match_frozen_wire_and_changed_detection() {
     minimal["message"]["toolName"] = json!("漢".repeat(100));
     fixtures.push(("minimal", minimal));
     let mut ts = oracle::TsOracle::spawn("storage-tool-output-oracle.mts", "packages/coding-agent/src/core");
-    let mut compare_frozen_wire = |name: &str, value: &Value| {
-        let entry = SessionEntry::Unknown(UnknownSessionEntry(JsValue::from(value).as_object().unwrap().clone()));
-        let expected = ts.request(&json!({"id":1,"op":"truncateWire","entry":value}));
-        assert_eq!(expected["output"]["ok"], true, "{name}: {expected}");
-        let (native, changed) = truncate_tool_result_for_persistence(&entry).unwrap();
-        let wire = serde_json::to_string(&native).unwrap();
-        assert_eq!(changed, expected["output"]["changed"], "{name}");
-        assert_eq!(wire, expected["output"]["wire"].as_str().unwrap(), "{name}");
-        (wire, changed)
-    };
     for (name, value) in fixtures {
-        compare_frozen_wire(name, &value);
+        compare_frozen_wire(&mut ts, name, &value);
     }
 
-    const ENTRY_LIMIT: usize = 1024 * 1024;
-    const TRUNCATION_MARKER: &str = "\n[tool output truncated at 1 MiB]";
     let sized_entry = |target_bytes, with_null_details| {
         let mut value = base.clone();
         if with_null_details {
@@ -196,7 +202,7 @@ fn truncation_candidates_match_frozen_wire_and_changed_detection() {
     };
 
     let exact = sized_entry(ENTRY_LIMIT, true);
-    let (wire, changed) = compare_frozen_wire("exact-entry-limit", &exact);
+    let (wire, changed) = compare_frozen_wire(&mut ts, "exact-entry-limit", &exact);
     assert!(!changed, "an entry at the limit must stay unchanged");
     let persisted: Value = serde_json::from_str(&wire).unwrap();
     assert!(
@@ -205,7 +211,7 @@ fn truncation_candidates_match_frozen_wire_and_changed_detection() {
     );
 
     let over_with_details = sized_entry(ENTRY_LIMIT + 1, true);
-    let (wire, changed) = compare_frozen_wire("one-byte-over-with-null-details", &over_with_details);
+    let (wire, changed) = compare_frozen_wire(&mut ts, "one-byte-over-with-null-details", &over_with_details);
     assert!(changed, "an entry one byte over must drop null details");
     let persisted: Value = serde_json::from_str(&wire).unwrap();
     assert!(persisted["message"].get("details").is_none());
@@ -215,14 +221,18 @@ fn truncation_candidates_match_frozen_wire_and_changed_detection() {
     );
 
     let over_without_details = sized_entry(ENTRY_LIMIT + 1, false);
-    let (wire, changed) = compare_frozen_wire("one-byte-over-without-details", &over_without_details);
+    let (wire, changed) = compare_frozen_wire(&mut ts, "one-byte-over-without-details", &over_without_details);
     assert!(changed, "an entry one byte over without details must truncate text");
     assert_eq!(wire.len(), ENTRY_LIMIT);
     let persisted: Value = serde_json::from_str(&wire).unwrap();
     let text = persisted["message"]["content"][0]["text"].as_str().unwrap();
     assert!(text.ends_with(TRUNCATION_MARKER));
+}
 
-    let mut entry_only = base.clone();
+#[test]
+fn entry_only_limit_preserves_interleaved_nontext_blocks() {
+    let mut ts = oracle::TsOracle::spawn("storage-tool-output-oracle.mts", "packages/coding-agent/src/core");
+    let mut entry_only = base_tool_entry();
     let first_text = "short 漢\n\"quoted\"";
     let long_chunk = "😀\\path\n";
     let long_text = long_chunk.repeat(1024);
@@ -240,7 +250,7 @@ fn truncation_candidates_match_frozen_wire_and_changed_detection() {
     entry_only["oversizedEnvelope"] = json!("x".repeat(ENTRY_LIMIT - 4096));
     assert!(serde_json::to_vec(&entry_only).unwrap().len() > ENTRY_LIMIT);
 
-    let (wire, changed) = compare_frozen_wire("entry-only-interleaved-content", &entry_only);
+    let (wire, changed) = compare_frozen_wire(&mut ts, "entry-only-interleaved-content", &entry_only);
     assert!(changed);
     assert!(wire.len() <= ENTRY_LIMIT);
     let persisted: Value = serde_json::from_str(&wire).unwrap();
