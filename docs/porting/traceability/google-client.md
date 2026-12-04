@@ -31,6 +31,7 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 | `NodeAuth.addKeyHeader` / `addGoogleAuthHeaders` | `request_headers` auth branch | differential headers |
 | `processStreamResponse` SSE split (`\n\n`, `\r\r`, `\r\n\r\n`), `data:` prefix, per-chunk error JSON, incomplete tail | `GoogleStream::next_chunk`, `take_sse_event`, `check_chunk_error` | differential ids 39-43 |
 | Studio/Vertex part boundaries, signature-only parts, finishReason tracking, prompt-block errors and EOF failure | `GoogleChunk`, `pump_stream`, `apply_chunk`, `apply_part`, `apply_finish_reason` | 24 actual-source cases in `differential_google_api.rs`; all pass |
+| Streamed text/thinking signatures | `append_text`, `open_block` | `google_stream_signatures_update_and_stay_within_their_blocks` compares seven chunks on Studio and Vertex: a nonempty signature replaces the previous one, empty and missing signatures retain it, and a new text block does not inherit the thinking signature. |
 | `TextDecoder('utf-8', {stream:true})` | `Utf8Decoder` | differential id 43 (multibyte split) |
 | `throwErrorIfNotOK` (JSON vs text body, `ApiError.status`) | `read_http_error` | differential ids 33, 34 |
 | `openGoogleStream` header timeout and caller abort forwarding | `open_generate_stream`, combined abort signal, cancellable header timer | `google_timeout_covers_response_headers_but_not_stream_body` — both adapters, delayed headers/body, and caller abort after headers |

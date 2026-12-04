@@ -2030,6 +2030,42 @@ async fn vertex_full_resource_model_does_not_get_a_second_project_prefix() {
 }
 
 #[tokio::test]
+async fn google_stream_signatures_update_and_stay_within_their_blocks() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let events = [
+        json!({"candidates": [{"content": {"parts": [
+            {"text": "first", "thought": true, "thoughtSignature": "OLD"}]}}]}),
+        json!({"candidates": [{"content": {"parts": [
+            {"text": " second", "thought": true, "thoughtSignature": "REPLACEMENT"}]}}]}),
+        json!({"candidates": [{"content": {"parts": [
+            {"text": " third", "thought": true, "thoughtSignature": ""}]}}]}),
+        json!({"candidates": [{"content": {"parts": [{"text": " fourth", "thought": true}]}}]}),
+        json!({"candidates": [{"content": {"parts": [{"text": "answer"}]}}]}),
+        json!({"candidates": [{"content": {"parts": [{"text": " signed", "thoughtSignature": "TEXT"}]}}]}),
+        json!({"candidates": [{"content": {"parts": [{"text": " end"}]}, "finishReason": "STOP"}]}),
+    ];
+    for (id, api, model) in [
+        (410, "google-generative-ai", gemini_model("gemini-2.5-flash")),
+        (411, "google-vertex", vertex_model("gemini-2.5-flash")),
+    ] {
+        let capture = run_scenario(
+            &mut oracle,
+            Scenario::new(id, api, model).responses(vec![sse_events_response(&events)]),
+        )
+        .await;
+        assert_eq!(capture["result"]["stopReason"], "stop", "{api}");
+        assert_eq!(
+            capture["result"]["content"],
+            json!([
+                {"type": "thinking", "thinking": "first second third fourth", "thinkingSignature": "REPLACEMENT"},
+                {"type": "text", "text": "answer signed end", "textSignature": "TEXT"}
+            ]),
+            "{api} final blocks"
+        );
+    }
+}
+
+#[tokio::test]
 async fn google_absent_function_name_keeps_the_literal_source_generated_id_prefix() {
     let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
     let events =

@@ -23,7 +23,7 @@ use rsa::signature::{SignatureEncoding, Signer};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::api::google_shared::{GoogleRequestError, is_thinking_part, map_stop_reason, retain_thought_signature};
+use crate::api::google_shared::{GoogleRequestError, is_thinking_part, map_stop_reason, nonempty_thought_signature};
 use crate::http::{default_fetch, with_response_header_timeout};
 use crate::models::calculate_cost;
 use crate::request::{Fetch, HttpBody, HttpRequest, HttpResponse, header_value};
@@ -1327,10 +1327,7 @@ fn apply_part(
     starts_new_part: bool,
 ) {
     let signature_only_text = JsString::default();
-    let has_signature = part
-        .thought_signature
-        .as_deref()
-        .is_some_and(|signature| !signature.is_empty());
+    let has_signature = nonempty_thought_signature(part.thought_signature.as_deref()).is_some();
     let text = part
         .text
         .as_ref()
@@ -1399,7 +1396,7 @@ fn apply_function_call_part(
         function_call.name.clone().unwrap_or_default(),
         tool_call_arguments(function_call),
     );
-    tool_call.thought_signature = part.thought_signature.clone().filter(|signature| !signature.is_empty());
+    tool_call.thought_signature = nonempty_thought_signature(part.thought_signature.as_deref()).map(str::to_owned);
     emit_tool_call(sender, output, tool_call);
 }
 
@@ -1530,16 +1527,16 @@ fn close_block(sender: &AssistantMessageEventSender, output: &AssistantMessage, 
 }
 
 fn append_text(output: &mut AssistantMessage, kind: BlockKind, index: usize, text: &JsString, signature: Option<&str>) {
-    match (kind, output.content.get_mut(index)) {
-        (BlockKind::Text, Some(AssistantContent::Text(block))) => {
-            block.text.push_str(text);
-            block.text_signature = retain_thought_signature(block.text_signature.as_deref(), signature);
-        }
+    let (content, stored_signature) = match (kind, output.content.get_mut(index)) {
+        (BlockKind::Text, Some(AssistantContent::Text(block))) => (&mut block.text, &mut block.text_signature),
         (BlockKind::Thinking, Some(AssistantContent::Thinking(block))) => {
-            block.thinking.push_str(text);
-            block.thinking_signature = retain_thought_signature(block.thinking_signature.as_deref(), signature);
+            (&mut block.thinking, &mut block.thinking_signature)
         }
-        _ => {}
+        _ => return,
+    };
+    content.push_str(text);
+    if let Some(incoming) = nonempty_thought_signature(signature) {
+        *stored_signature = Some(incoming.to_owned());
     }
 }
 

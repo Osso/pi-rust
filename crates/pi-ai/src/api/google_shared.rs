@@ -119,10 +119,11 @@ pub fn is_thinking_part(thought: Option<bool>) -> bool {
 
 /// Keeps the last non-empty thought signature within the current streamed block.
 pub fn retain_thought_signature(existing: Option<&str>, incoming: Option<&str>) -> Option<String> {
-    match incoming {
-        Some(incoming) if !incoming.is_empty() => Some(incoming.to_owned()),
-        _ => existing.map(str::to_owned),
-    }
+    nonempty_thought_signature(incoming).or(existing).map(str::to_owned)
+}
+
+pub(super) fn nonempty_thought_signature(signature: Option<&str>) -> Option<&str> {
+    signature.filter(|value| !value.is_empty())
 }
 
 /// Models that require explicit tool call IDs in function calls/responses.
