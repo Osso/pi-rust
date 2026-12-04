@@ -24,55 +24,16 @@ use pi_coding_agent::core::session_control_db::{
 use pi_js_compat::js_json::{JsValue, from_value};
 use serde_json::{Value, json};
 
-const LARGE_TRANSCRIPT_BYTES: usize = 200 * 1024 * 1024;
-const LARGE_TRANSCRIPT_ENTRIES: usize = 1024;
-const LARGE_TRANSCRIPT_PADDING_CHARS: usize = 1800;
+/// Leaves the transcript appendable but unreadable, so any reread fails explicitly.
+fn make_transcript_write_only(session_path: &JsString, write_only: bool) {
+    use std::os::unix::fs::PermissionsExt;
 
-fn append_large_transcript(session_path: &JsString) -> usize {
-    use std::io::Write;
-
-    let padding = "x".repeat(LARGE_TRANSCRIPT_PADDING_CHARS);
-    let mut chunk = Vec::new();
-    for index in 0..LARGE_TRANSCRIPT_ENTRIES {
-        let entry = serde_json::json!({
-            "type": "message",
-            "id": format!("padding-{index}"),
-            "parentId": index.checked_sub(1).map(|parent| format!("padding-{parent}")),
-            "timestamp": "2026-11-23T00:00:00.000Z",
-            "message": {
-                "role": "assistant",
-                "content": [
-                    {"type": "thinking", "thinking": format!("Checking the resolver output {index}. {padding}")},
-                    {"type": "text", "text": format!("Rerun the navigation probe {index}.")},
-                    {
-                        "type": "toolCall",
-                        "id": format!("call-{index}"),
-                        "name": "bash",
-                        "arguments": {"command": format!("cargo test navigation_{index}"), "timeout": 600}
-                    }
-                ],
-                "api": "openai-codex-responses",
-                "provider": "openai-codex",
-                "model": "gpt-6.1-terra",
-                "usage": {"input": 1200, "output": 340, "cacheRead": 280000, "cacheWrite": 0, "totalTokens": 281540},
-                "stopReason": "toolUse",
-                "timestamp": 1761660000000u64
-            }
-        });
-        serde_json::to_writer(&mut chunk, &entry).expect("serialize transcript padding");
-        chunk.push(b'\n');
-    }
-    let mut transcript = std::fs::OpenOptions::new()
-        .append(true)
-        .open(pi_js_compat::js_json::encode_node_utf8(session_path))
-        .expect("open recipient transcript");
-    let mut bytes_written = 0;
-    while bytes_written < LARGE_TRANSCRIPT_BYTES {
-        transcript.write_all(&chunk).expect("pad recipient transcript");
-        bytes_written += chunk.len();
-    }
-    transcript.sync_all().expect("sync recipient transcript");
-    bytes_written
+    let mode = if write_only { 0o200 } else { 0o600 };
+    std::fs::set_permissions(
+        pi_js_compat::js_json::encode_node_utf8(session_path),
+        std::fs::Permissions::from_mode(mode),
+    )
+    .expect("change recipient transcript mode");
 }
 
 #[tokio::test(start_paused = true)]
@@ -525,7 +486,7 @@ async fn mailbox_provider_failure_after_acceptance_keeps_message_delivered() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn accepted_mailbox_delivery_does_not_reopen_a_large_transcript() {
+async fn accepted_mailbox_delivery_does_not_reread_the_transcript() {
     let env = test_env(false).await;
     env.session
         .bind_extensions(ExtensionBindings {
@@ -537,23 +498,18 @@ async fn accepted_mailbox_delivery_does_not_reopen_a_large_transcript() {
     let session_path = session_path(&env);
     lock_session_manager(&env.session_manager)
         .persist_for_recovery()
-        .expect("persist recipient session before padding");
-    let padded_bytes = append_large_transcript(&session_path);
-    assert!(padded_bytes >= LARGE_TRANSCRIPT_BYTES);
+        .expect("persist recipient session before delivery");
     env.faux
         .set_responses(vec![faux_assistant_message("done", Default::default()).into()]);
-    let id = enqueue_stored_message(&env, "child finished", "large-transcript", None);
-    let started_at = std::time::Instant::now();
+    let id = enqueue_stored_message(&env, "child finished", "unread-transcript", None);
 
-    env.session
-        .drain_runtime_coordination()
-        .await
-        .expect("deliver accepted message");
+    make_transcript_write_only(&session_path, true);
+    let delivery = env.session.drain_runtime_coordination().await;
+    make_transcript_write_only(&session_path, false);
 
-    let elapsed = started_at.elapsed();
-    assert!(elapsed < Duration::from_millis(150), "delivery took {elapsed:?}");
+    delivery.expect("deliver accepted message without reading the transcript");
     assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
-    assert_receipts_accepted(&env, &[mailbox_store_ref(&env, "large-transcript")]);
+    assert_receipts_accepted(&env, &[mailbox_store_ref(&env, "unread-transcript")]);
 }
 
 #[tokio::test]

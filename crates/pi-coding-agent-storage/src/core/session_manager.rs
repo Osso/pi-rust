@@ -4161,7 +4161,6 @@ impl SessionManager {
             .as_ref()
             .ok_or_else(|| error("Cannot fsync an in-memory session"))?;
         OpenOptions::new()
-            .read(true)
             .write(true)
             .open(encode_node_utf8(path))
             .and_then(|file| file.sync_all())
