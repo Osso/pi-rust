@@ -148,6 +148,31 @@ fn assert_matches_frozen(captured: &CapturedRequest, requests: &Value, scenario:
 }
 
 #[tokio::test]
+async fn payload_replacement_omits_null_config_and_keeps_zero_temperature() {
+    let mut source = source_oracle();
+    for (api, mut model) in [
+        ("google-generative-ai", gemini_model(MODEL_ID)),
+        ("google-vertex", vertex_model(MODEL_ID)),
+    ] {
+        let (listener, origin) = bind_capture().await;
+        model["baseUrl"] = json!(origin);
+        let case = Scenario::new(1, api, model)
+            .responses(vec![sse_events_response(&text_events("ok"))])
+            .on_payload_patch(json!({
+                "model": MODEL_ID,
+                "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+                "config": {"systemInstruction": null, "toolConfig": null, "tools": null, "temperature": 0},
+            }));
+        let request = capture_payload_request(&mut source, case, default_fetch(), accept_capture(listener)).await;
+        let body: Value = serde_json::from_str(&request.body).expect("request JSON");
+        for field in ["systemInstruction", "toolConfig", "tools"] {
+            assert!(body.get(field).is_none(), "{api} sent {field}: {body}");
+        }
+        assert_eq!(body["generationConfig"]["temperature"], json!(0), "{api}");
+    }
+}
+
+#[tokio::test]
 async fn headers_replace_exact_keys_then_append_case_variants_before_auth() {
     let mut source = source_oracle();
     for api in ["google-generative-ai", "google-vertex"] {

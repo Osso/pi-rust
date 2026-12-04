@@ -75,6 +75,12 @@ VERIFIED: Studio and Vertex use the current pin's separate-source header merge, 
 
 VERIFIED: `suite_core_1 differential_google_api::` passed 19 tests with 2 isolated children ignored; `suite_core_2 google_api::` passed 10 native tests. The delayed-fetch matrix proves the 40 ms `timeoutMs` stops only header acquisition for both adapters, permits a 120 ms body, and keeps caller abort active after headers. RetryInfo and prose delays match frozen output. VERIFIED: source scenarios 35 and 119 omit `retryAfterMs` when the scripted HTTP response carries `Retry-After: 0.001`. INFERRED: the Google SDK error for these responses does not expose a `Headers` instance recognized by `getErrorRetryAfterMs`; Rust therefore parses the normalized error message instead of lifting raw response headers.
 
+## Null config fields after `onPayload` replacement
+
+The pinned `generateContentConfigToMldev` and `generateContentConfigToVertex` converters use `!= null` guards for `systemInstruction`, `tools`, `toolConfig`, and `temperature` (`@google/genai/dist/node/index.mjs:9959–9969,10059–10072,10126–10136,10232–10245`). After an `onPayload` replacement sets the first three fields to `null`, the SDK omits them from the Studio and Vertex request bodies. A temperature of `0` stays in `generationConfig`. Rust `request_body` now skips null `systemInstruction` and `toolConfig`; its existing array check already skips `tools: null`.
+
+The scoped wire test `payload_replacement_omits_null_config_and_keeps_zero_temperature` compares the pinned SDK's serialized request body with the Rust default transport's loopback capture for each adapter. It asserts that the three keys are absent and that `generationConfig.temperature` is the number `0`. This case does not test other null config fields or contact live Google services.
+
 ## Per-request `config.httpOptions` (w84 finding 2)
 
 Both pinned adapters pass the hook's replacement to `Models.generateContentStreamInternal`. SDK 1.52.0 forwards `config.httpOptions` (`dist/node/index.mjs:15128–15189`); `ApiClient` patches the client options before constructing the URL, merging the body, and appending auth (`13041–13184`, `13335–13350`, `13512–13570`, `19448–19481`). The five regressions in `crates/pi-ai/tests/differential_google_api/payload_http_options.rs` compare the frozen SDK request with the method, target, headers, and body sent to a Rust loopback capture server.

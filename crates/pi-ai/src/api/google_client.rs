@@ -840,7 +840,7 @@ fn request_body(vertexai: bool, params: &JsValue) -> JsObject {
     let Some(config) = params.get("config").filter(|config| config.is_object()) else {
         return body;
     };
-    if let Some(system_instruction) = config.get("systemInstruction") {
+    if let Some(system_instruction) = config.get("systemInstruction").filter(|value| !value.is_null()) {
         body.insert(
             "systemInstruction".into(),
             transform_system_instruction(vertexai, system_instruction),
@@ -852,7 +852,7 @@ fn request_body(vertexai: bool, params: &JsValue) -> JsObject {
             JsValue::Array(tools.iter().map(|tool| transform_tool(vertexai, tool)).collect()),
         );
     }
-    if let Some(tool_config) = config.get("toolConfig") {
+    if let Some(tool_config) = config.get("toolConfig").filter(|value| !value.is_null()) {
         body.insert("toolConfig".into(), transform_tool_config(vertexai, tool_config));
     }
     body.insert("generationConfig".into(), generation_config(vertexai, config));
