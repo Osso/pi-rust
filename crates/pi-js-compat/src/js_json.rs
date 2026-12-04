@@ -839,6 +839,11 @@ pub fn stringify_object_lossless(object: &JsObject) -> String {
     write_json(WriteStep::Object(object, 0), None)
 }
 
+/// Compact `JSON.stringify` output for a borrowed array slice.
+pub fn stringify_array_lossless(items: &[JsValue]) -> String {
+    write_json(WriteStep::Array(items, 0), None)
+}
+
 /// `JSON.stringify(value, null, 2)` retaining lone surrogate escapes.
 pub fn stringify_lossless_pretty(value: &JsValue) -> String {
     write_json(WriteStep::Value(value, 0), Some(2))
@@ -1246,9 +1251,9 @@ fn write_json(root: WriteStep<'_>, indent: Option<usize>) -> String {
                 schedule_members(&mut pending, entries, "}", depth, indent);
             }
             WriteStep::Value(JsValue::Array(items), depth) => {
-                output.push('[');
-                schedule_members(&mut pending, items.iter().map(|item| (None, item)), "]", depth, indent);
+                write_array(&mut output, &mut pending, items, depth, indent)
             }
+            WriteStep::Array(items, depth) => write_array(&mut output, &mut pending, items, depth, indent),
 
             WriteStep::Value(JsValue::Null, _) => output.push_str("null"),
             WriteStep::Value(JsValue::Bool(flag), _) => output.push_str(if *flag { "true" } else { "false" }),
@@ -1265,9 +1270,21 @@ fn write_json(root: WriteStep<'_>, indent: Option<usize>) -> String {
 enum WriteStep<'a> {
     Value(&'a JsValue, usize),
     Object(&'a JsObject, usize),
+    Array(&'a [JsValue], usize),
     Key(&'a JsString),
     Text(&'static str),
     LineBreak(usize),
+}
+
+fn write_array<'a>(
+    output: &mut String,
+    pending: &mut Vec<WriteStep<'a>>,
+    items: &'a [JsValue],
+    depth: usize,
+    indent: Option<usize>,
+) {
+    output.push('[');
+    schedule_members(pending, items.iter().map(|item| (None, item)), "]", depth, indent);
 }
 
 fn schedule_members<'a>(

@@ -7,7 +7,7 @@ use pi_ai::utils::random_uuid::random_uuid;
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{
-    JsObject, JsString, JsValue as Value, encode_node_utf8, node_utf8_len, stringify_lossless,
+    JsObject, JsString, JsValue as Value, encode_node_utf8, node_utf8_len, stringify_array_lossless,
     stringify_object_lossless,
 };
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
@@ -68,7 +68,7 @@ fn text_value(text: JsString) -> Value {
 }
 
 fn serialized_content_bytes(content: &[Value]) -> usize {
-    stringify_lossless(&Value::Array(content.to_vec())).len()
+    stringify_array_lossless(content).len()
 }
 
 fn cap_text_content(content: &[Value]) -> Vec<Value> {
@@ -115,11 +115,11 @@ fn cap_serialized_content(content: Vec<Value>) -> Vec<Value> {
     let encoded = encode_node_utf8(&text);
     let mut low = 0;
     let mut high = encoded.len();
-    let mut best = JsString::from(TOOL_RESULT_TRUNCATION_MARKER);
+    let mut best = text_value(TOOL_RESULT_TRUNCATION_MARKER.into());
     while low <= high {
         let middle = (low + high) / 2;
-        let candidate = prefix_from_encoded(&text, &encoded, middle) + TOOL_RESULT_TRUNCATION_MARKER;
-        if serialized_content_bytes(&[text_value(candidate.clone())]) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
+        let candidate = text_value(prefix_from_encoded(&text, &encoded, middle) + TOOL_RESULT_TRUNCATION_MARKER);
+        if serialized_content_bytes(std::slice::from_ref(&candidate)) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
             best = candidate;
             low = middle + 1;
         } else {
@@ -129,7 +129,7 @@ fn cap_serialized_content(content: Vec<Value>) -> Vec<Value> {
             high = middle - 1;
         }
     }
-    vec![text_value(best)]
+    vec![best]
 }
 
 fn build_tool_result_candidate(entry: &JsObject, message: &JsObject, content: Vec<Value>) -> JsObject {

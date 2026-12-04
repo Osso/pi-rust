@@ -6,7 +6,8 @@ use pi_js_compat::js_json::{JsObject, JsValueParts};
 use std::collections::HashSet;
 
 use pi_js_compat::js_json::{
-    JsString, JsValue, parse, parse_lossless, stringify, stringify_lossless, stringify_object_lossless,
+    JsString, JsValue, parse, parse_lossless, stringify, stringify_array_lossless, stringify_lossless,
+    stringify_object_lossless,
 };
 use serde_json::json;
 
@@ -84,6 +85,27 @@ fn compact_object_serialization_preserves_utf16_and_orders_numeric_keys() {
     let expected = r#"{"2":"😀","10":null,"\ud800":["\udfff"]}"#;
 
     assert_eq!(stringify_object_lossless(&object), expected);
+}
+
+#[test]
+fn compact_array_serialization_preserves_utf16_and_slice_bounds() {
+    let values = [
+        JsValue::Bool(false),
+        JsValue::Object(JsObject::from([(
+            JsString::from("nested"),
+            JsValue::Array(vec![JsValue::String(JsString::from("😀\n\"\\"))]),
+        )])),
+        JsValue::Array(vec![JsValue::String(JsString::from_utf16(vec![0xdfff]))]),
+        JsValue::Bool(true),
+    ];
+    let empty = &values[..0];
+    let slice = &values[1..3];
+
+    assert_eq!(stringify_array_lossless(empty), "[]");
+    assert_eq!(
+        stringify_array_lossless(slice),
+        r#"[{"nested":["😀\n\"\\"]},["\udfff"]]"#
+    );
 }
 
 #[test]

@@ -27,6 +27,8 @@ After the initial capped-content entry exceeds 1 MiB, frozen first removes `deta
 
 `read_session_file_for_migration` now calls the existing crate-visible `parse_session_file_entry` without changing its signature/visibility. Actual source-valid escaped receipt and unpaired summary extras previously counted malformed (RED:2 malformed/0 changes vs TS1 malformed/1 change). Focused migration differential covers semantic rewritten entries via frozen Node deep equality, raw receipt/extra tokens, immutable backup bytes, idempotence, malformed JSON and non-session counters; GREEN4403306e. Initial post-fix comparison returned lone-surrogate fields through the Value-only oracle transport and failed there; equality now runs inside Node without projecting those fields through serde. No generic public-serde rewrite.
 
+For the separate serialized-content cap, the same lossless JSON writer measures compact JSON bytes from the borrowed content slice without cloning blocks just to measure them, and the binary search retains the accepted text block directly.
+
 Complete entry sizing uses `stringify_object_lossless` on the borrowed candidate. A candidate at exactly 1,048,576 bytes still fits. If it exceeds that limit and has no `details` field, Rust skips sizing an identical details-free candidate. A present `details: null` is distinct from an absent field. These checks only affect persistence; the runtime entry stays unchanged. The escaped-text fixture compares the frozen truncation output, not only sizes.
 
 ## Storage migration ordering and timestamp fixes (2026-10-25)
