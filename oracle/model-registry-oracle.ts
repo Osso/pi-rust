@@ -1,6 +1,6 @@
 // Frozen registry and its default Agent dispatch consumer; no live provider requests.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { serve } from "./config-auth-oracle-support.ts";
 import {
@@ -148,6 +148,31 @@ async function main(): Promise<void> {
 		const registry = request.modelsPath
 			? ModelRegistry.create(storage, request.modelsPath)
 			: ModelRegistry.inMemory(storage);
+		if (request.operation === "pool_refresh") {
+			if (
+				typeof request.modelsPath !== "string" ||
+				!Array.isArray(request.lookups)
+			) {
+				throw new TypeError("pool_refresh requires modelsPath and lookups");
+			}
+			const lookups = request.lookups;
+			const snapshot = () => ({
+				error: registry.getError() ?? null,
+				ids: registry
+					.getAll()
+					.map((model: { provider: string; id: string }) => [
+						model.provider,
+						model.id,
+					]),
+				found: lookups.map(
+					([provider, id]) => registry.find(provider, id) ?? null,
+				),
+			});
+			const before = snapshot();
+			writeFileSync(request.modelsPath, JSON.stringify(request.nextConfig));
+			registry.refresh();
+			return { before, after: snapshot() };
+		}
 		if (request.operation === "modifier_throw") {
 			const provider = "registry-modifier-throw";
 			const credential = {
