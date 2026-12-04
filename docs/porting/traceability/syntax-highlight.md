@@ -116,6 +116,8 @@ Verified with the frozen engine and the explicit subsets used in `differential_s
 
 `target/fractional-highlight-red.log` records the first case selecting Haml-style output instead of Erlang directive highlighting. The second case guards against ranking unrounded totals.
 
+Bug record: `do` is not among the 11 common keywords in frozen highlight.js 10.7.3 and defaults to relevance 1, not 0. With this correction, the explicit Haskell auto-detection candidate beats plaintext for `main = do\n  action`; differential fixture `auto-haskell-do-contributes-relevance` in `crates/pi-coding-agent/tests/differential_syntax_highlight.rs`.
+
 ## Raw HTML emission
 
 `render_node` writes span tags and escaped text into one UTF-16 buffer. Keyword and mode-buffer flushes move their owned strings into text nodes. Plaintext auto-detection, illegal results and safe-mode results use the same escaping routine to produce standalone HTML. `raw_html_preserves_utf16_around_adjacent_escaped_characters` checks all five escapes and unpaired surrogates through both explicit plaintext and auto-detection.

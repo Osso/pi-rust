@@ -15,8 +15,8 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 const CLASS_PREFIX: &str = "hljs-";
-const COMMON_KEYWORDS: [&str; 12] = [
-    "of", "and", "for", "in", "not", "or", "if", "then", "parent", "list", "value", "do",
+const COMMON_KEYWORDS: [&str; 11] = [
+    "of", "and", "for", "in", "not", "or", "if", "then", "parent", "list", "value",
 ];
 const DEFAULT_KEYWORD_CLASS: &str = "keyword";
 const GRAMMARS: &str = include_str!("grammars.json");

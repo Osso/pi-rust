@@ -311,6 +311,13 @@ fn cases() -> Vec<Case> {
         ignore_illegals: false,
         subset: Some(vec!["json".to_owned(), "rust".to_owned()]),
     });
+    cases.push(Case::Highlight {
+        name: "auto-haskell-do-contributes-relevance".to_owned(),
+        code: "main = do\n  action".to_owned(),
+        language: None,
+        ignore_illegals: false,
+        subset: Some(vec!["haskell".to_owned()]),
+    });
     // Erlang directives score 1.5. Add fractions across tokens, but rank only the final floored score.
     for (name, other, code) in [
         ("accumulate", "haml", "-module(example).\n-include(\"foo.hrl\")."),
