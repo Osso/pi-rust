@@ -89,6 +89,10 @@ The pinned `generateContentParametersToVertex` converts the model and contents b
 
 ## Provider-specific `toolConfig` fields after `onPayload` replacement
 
+VERIFIED (pinned SDK source): `toolConfigToMldev` and `toolConfigToVertex` build a new outer object. Both omit missing or `null` `retrievalConfig` and `functionCallingConfig`, and write `retrievalConfig` before `functionCallingConfig` when both are non-null. An empty input object, or one with no fields left after conversion, sends `"toolConfig":{}`. Vertex copies the non-null `functionCallingConfig` value verbatim, including its nested keys, values, and key order. AI Studio builds a new nested object with only non-null `allowedFunctionNames` and `mode`, in that order, subject to the rejection below (`@google/genai/dist/node/index.mjs:9906–9923,10069–10072,10242–10245,12168–12207`).
+
+`payload_replacement_tool_config_matches_frozen_wire_order` compares the complete serialized body on both adapters. It checks an empty outer object after null omission, reversed input order, and a nested null that Vertex retains and Studio omits.
+
 For JSON payloads, `payload_replacement_tool_config_backend_fields_match_frozen` compares `true`, `false`, and `null` on both adapters. Studio rejects a present `functionCallingConfig.streamFunctionCallArguments`; Vertex forwards its value unchanged. Vertex rejects a present `includeServerSideToolInvocations`; Studio sends booleans and omits `null`. The comparisons check the exact error and zero HTTP requests on rejection, and the recorded body on success (`@google/genai/dist/node/index.mjs:9906–9923,12169–12207`).
 
 ## Per-request `config.httpOptions` (w84 finding 2)

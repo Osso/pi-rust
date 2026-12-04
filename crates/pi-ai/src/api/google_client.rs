@@ -1035,28 +1035,32 @@ fn validate_backend_config(vertexai: bool, config: &JsValue) -> Result<(), Googl
 }
 
 fn transform_tool_config(vertexai: bool, tool_config: &JsValue) -> JsValue {
-    if vertexai {
-        return tool_config.clone();
-    }
-    // SDK `toolConfigToMldev` / `functionCallingConfigToMldev` (`!= null` copies).
-    let present = |value: &JsValue, key: &str| value.get(key).filter(|value| !value.is_null()).cloned();
     let mut result = JsObject::new();
-    if let Some(value) = present(tool_config, "retrievalConfig") {
-        result.insert("retrievalConfig".into(), value);
+    copy_non_null_field(&mut result, tool_config, "retrievalConfig");
+    if let Some(calling) = tool_config
+        .get("functionCallingConfig")
+        .filter(|value| !value.is_null())
+    {
+        let calling = if vertexai {
+            calling.clone()
+        } else {
+            let mut selected = JsObject::new();
+            copy_non_null_field(&mut selected, calling, "allowedFunctionNames");
+            copy_non_null_field(&mut selected, calling, "mode");
+            JsValue::Object(selected)
+        };
+        result.insert("functionCallingConfig".into(), calling);
     }
-    if let Some(function_calling_config) = present(tool_config, "functionCallingConfig") {
-        let mut transformed = JsObject::new();
-        for key in ["allowedFunctionNames", "mode"] {
-            if let Some(value) = present(&function_calling_config, key) {
-                transformed.insert(key.into(), value);
-            }
-        }
-        result.insert("functionCallingConfig".into(), JsValue::Object(transformed));
-    }
-    if let Some(value) = present(tool_config, "includeServerSideToolInvocations") {
-        result.insert("includeServerSideToolInvocations".into(), value);
+    if !vertexai {
+        copy_non_null_field(&mut result, tool_config, "includeServerSideToolInvocations");
     }
     JsValue::Object(result)
+}
+
+fn copy_non_null_field(target: &mut JsObject, source: &JsValue, key: &str) {
+    if let Some(value) = source.get(key).filter(|value| !value.is_null()) {
+        target.insert(key.into(), value.clone());
+    }
 }
 
 fn now_millis_f64() -> f64 {
