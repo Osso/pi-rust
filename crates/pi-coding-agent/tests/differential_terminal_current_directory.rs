@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 const REQUEST_ID: u64 = 26_006;
 
-const CWD: [&str; 12] = [
+const CWD: [&str; 15] = [
     "/syncthing/Sync/Projects/wow/wow-ui-sim",
     "/tmp/project with spaces/#branch",
     "/tmp/caf\u{e9} 100%/x~y",
@@ -18,6 +18,9 @@ const CWD: [&str; 12] = [
     "/tmp/[]{}|\\^`\"<>",
     "/tmp/%2F%25",
     "/tmp/\u{4f60}\u{597d}",
+    "/tmp/\0\t\n\r\u{7f}",
+    "/tmp/🦀/x%2Fy/",
+    "/tmp/é/../emoji-🌱",
 ];
 
 #[test]
