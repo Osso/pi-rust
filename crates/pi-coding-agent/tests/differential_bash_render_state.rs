@@ -21,18 +21,30 @@ fn bash_result_render_state_and_path_truthiness_match_frozen() {
         cases.push(json!({"result":{"content":[]},"state":{"startedAt":0,"endedAt":duration}}));
     }
     let raw = JsString::from_utf16(vec![0xd800]);
+    let mut push_path_case = |path: JsString, text: JsString, truncated: bool| {
+        cases.push(json!({"result":{
+            "content":[{"type":"text","text":text}],
+            "details":{"fullOutputPath":path,"truncation":{
+                "content":"body", "truncated":truncated,"truncatedBy":"lines",
+                "totalLines":9,"totalBytes":100,"outputLines":1,"outputBytes":4,
+                "lastLinePartial":false,"firstLineExceedsLimit":false,"maxLines":1,"maxBytes":1024
+            }}
+        }}));
+    };
     for path in [JsString::default(), JsString::from("/log"), raw] {
         for truncated in [false, true] {
-            cases.push(json!({"result":{
-                "content":[{"type":"text","text":"body\n\n[Full output: /log]"}],
-                "details":{"fullOutputPath":path,"truncation":{
-                    "content":"body", "truncated":truncated,"truncatedBy":"lines",
-                    "totalLines":9,"totalBytes":100,"outputLines":1,"outputBytes":4,
-                    "lastLinePartial":false,"firstLineExceedsLimit":false,"maxLines":1,"maxBytes":1024
-                }}
-            }}));
+            push_path_case(path.clone(), "body\n\n[Full output: /log]".into(), truncated);
         }
     }
+    // A path in an earlier marker does not authorize stripping the last marker.
+    push_path_case("/log".into(), "body\n\n[Full output: /log]\n\n[keep this]".into(), true);
+    // Match the raw path in the final marker, then trim JS whitespace before it.
+    let mut raw_path = JsString::from("/log-");
+    raw_path.push_unit(0xd800);
+    let mut text = JsString::from("body\n\n[keep this] \t\u{a0}\u{feff}\n\n[Full output: ");
+    text.push_str(raw_path.clone());
+    text.push_str("]");
+    push_path_case(raw_path, text, true);
     let mut oracle = oracle::TsOracle::spawn(
         "bash-render-state-oracle.ts",
         "packages/coding-agent/src/core/tools/bash.ts",

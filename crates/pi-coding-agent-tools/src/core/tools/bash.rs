@@ -2106,15 +2106,15 @@ fn full_output_path(result: &AgentToolResult) -> Option<JsString> {
         .cloned()
 }
 fn strip_truncation_footer(
-    output: &JsString,
+    output: JsString,
     truncation: Option<&TruncationResult>,
     path: Option<&JsString>,
 ) -> JsString {
     let Some(path) = path else {
-        return output.clone();
+        return output;
     };
     if !truncation.is_some_and(|truncation| truncation.truncated) || !output.ends_with(']') {
-        return output.clone();
+        return output;
     }
     let marker = JsString::from("\n\n[");
     let Some(start) = output
@@ -2122,10 +2122,10 @@ fn strip_truncation_footer(
         .windows(marker.len())
         .rposition(|units| units == marker.units())
     else {
-        return output.clone();
+        return output;
     };
-    if !output.slice(start, output.len()).contains(path) {
-        return output.clone();
+    if output.find_from(path, start).is_none() {
+        return output;
     }
     output.slice(0, start).trim_end()
 }
@@ -2224,7 +2224,7 @@ fn rebuild_bash_result(
     let output = if options.is_partial {
         output
     } else {
-        strip_truncation_footer(&output, truncation.as_ref(), path.as_ref())
+        strip_truncation_footer(output, truncation.as_ref(), path.as_ref())
     };
     append_bash_output(component, &output, options, theme);
     if let Some(warnings) = format_truncation_warnings(truncation.as_ref(), path.as_ref()) {

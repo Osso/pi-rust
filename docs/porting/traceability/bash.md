@@ -25,6 +25,8 @@ Earlier retained runtime: `bash-close-consumers-green.log` passes30 test functio
 
 Earlier parentc0d8f420 (clipboard/shared spawnSync) merged09a4543b without changing the owned Bash code. Post-merge `bash-close-parent-c0-workspace.*` all-target0errors/0warnings; `bash-close-parent-c0-consumers.log` GREEN environment5/restored9/POSIX path+stdin lifetime (envp was deferred/ignored then; the helper was invoked by its outer test). Clippy counts above belong to their stated prior scope; no clean whole-package/integration lint claim.
 
+Current renderer proof: `differential_bash_render_state` covers final-result footer matching: only the suffix at the last marker qualifies; an earlier matching occurrence must not cause stripping. A match trims the retained prefix; a nonmatch preserves the output.
+
 ## Common-pin public API and branch matrix
 
 Baseline: immutable `4f9e6f8a4`, the entire `packages/coding-agent/src/core/tools/bash.ts` module. Current re-pin: immutable `258073c32`, `bash.ts` plus new `bash-runner.ts` and `utils/utf8-boundary.ts`. Native Bash and runner logic lives in `core/tools/bash.rs`; supporting [executor](bash-executor.md), [default accumulator consumer](output-accumulator.md), [child process](child-process.md#bash-stream-identity-for-utf-8-boundaries-258073c32), and [atomic writer prerequisite](detached-bash-runner.md#current-pin-atomic-writer-prerequisite) remain separate. Historical mappings below do not add proof to the current delta.
