@@ -5398,13 +5398,19 @@ impl AgentSession {
         self.validate_model_authentication().await?;
         self.queue_steer(&expanded, images, Some(source)).await;
         let start_messages = self.apply_continuation_before_agent_start().await;
-        drop(guard);
         let session = self.clone();
-        tokio::spawn(async move {
+        let mut continuation = Box::pin(async move {
             if let Err(error) = session.run_agent_continuation(start_messages, true).await {
                 eprintln!("Failed to continue idle steering: {error}");
             }
         });
+        // Frozen agent-session.ts:2610 starts the continuation before release and before steer()
+        // resolves, so agent_start precedes the caller's response. Poll once here, then detach.
+        let started = futures_util::poll!(continuation.as_mut());
+        drop(guard);
+        if started.is_pending() {
+            tokio::spawn(continuation);
+        }
         Ok(())
     }
 

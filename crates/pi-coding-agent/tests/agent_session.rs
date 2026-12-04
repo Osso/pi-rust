@@ -1547,6 +1547,26 @@ async fn steering_and_follow_up_messages_are_tracked_and_queued() {
     assert!(fixture.session.get_follow_up_messages().is_empty());
 }
 
+/// Frozen steer() starts the idle continuation before it resolves (agent-session.ts:2610), so RPC
+/// writes agent_start before the steer response. The current-thread runtime cannot run a detached task first.
+#[tokio::test(flavor = "current_thread")]
+async fn idle_steer_emits_agent_start_before_returning() {
+    let fixture = fixture().await;
+    let events = record_events(&fixture.session);
+    fixture.faux.set_responses(vec![
+        faux_assistant_message("steered", FauxAssistantMessageOptions::default()).into(),
+    ]);
+
+    fixture.session.steer("idle steer", Some(&[])).await.expect("steer");
+
+    let types = event_types(&events);
+    assert!(
+        types.contains(&"agent_start".to_owned()),
+        "events at steer return: {types:?}"
+    );
+    fixture.session.agent().wait_for_idle().await;
+}
+
 #[tokio::test]
 async fn queued_previews_keep_input_provenance_and_are_non_consuming_snapshots() {
     let fixture = fixture().await;
