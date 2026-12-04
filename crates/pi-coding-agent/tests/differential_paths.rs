@@ -71,13 +71,12 @@ enum Case {
     Resolve(&'static str, &'static str, Options),
     Relative(&'static str, &'static str),
     FormatRelative(&'static str, &'static str),
-    Canonicalize(PathBuf),
+    Canonicalize(PathBuf, Option<PathBuf>),
 }
 
-fn cases() -> Vec<Case> {
+fn cases(dir: &TempDir) -> Vec<Case> {
     let mut cases = path_value_cases();
 
-    let dir = TempDir::new().expect("temp dir");
     let file = dir.path().join("file.txt");
     fs::write(&file, "hello").expect("write file");
     let link = dir.path().join("link.txt");
@@ -86,11 +85,12 @@ fn cases() -> Vec<Case> {
     symlink(dir.path().join("missing-target"), &dangling).expect("dangling symlink");
     let missing = dir.path().join("missing.txt");
 
-    cases.push(Case::Canonicalize(file.clone()));
-    cases.push(Case::Canonicalize(dir.path().to_path_buf()));
-    cases.push(Case::Canonicalize(link));
-    cases.push(Case::Canonicalize(dangling));
-    cases.push(Case::Canonicalize(missing));
+    let canonical_target = fs::canonicalize(&file).expect("canonicalize symlink target");
+    cases.push(Case::Canonicalize(file, None));
+    cases.push(Case::Canonicalize(dir.path().to_path_buf(), None));
+    cases.push(Case::Canonicalize(link, Some(canonical_target)));
+    cases.push(Case::Canonicalize(dangling.clone(), Some(dangling)));
+    cases.push(Case::Canonicalize(missing, None));
 
     cases
 }
@@ -194,7 +194,8 @@ fn path_value_cases() -> Vec<Case> {
 
 #[test]
 fn coding_agent_paths_matches_the_pinned_typescript_source() {
-    let cases = cases();
+    let dir = TempDir::new().expect("temp dir");
+    let cases = cases(&dir);
     let mut oracle = oracle::TsOracle::spawn(
         "coding-agent-paths-oracle.ts",
         "packages/coding-agent/src/utils/paths.ts",
@@ -242,7 +243,7 @@ fn request(cases: &[Case]) -> Value {
                 Case::FormatRelative(file_path, cwd) => {
                     json!({"kind": "format_relative", "name": name, "filePath": file_path, "cwd": cwd})
                 }
-                Case::Canonicalize(path) => {
+                Case::Canonicalize(path, _) => {
                     json!({"kind": "canonicalize", "name": name, "path": path.to_string_lossy()})
                 }
             }
@@ -274,7 +275,13 @@ fn response(cases: &[Case]) -> Value {
                 Case::FormatRelative(file_path, cwd) => {
                     format_path_relative_to_cwd_or_absolute(*file_path, *cwd).map(scalar)
                 }
-                Case::Canonicalize(path) => Ok(scalar(canonicalize_path(path.to_str().expect("scalar fixture path")))),
+                Case::Canonicalize(path, expected) => {
+                    let value = scalar(canonicalize_path(path.to_str().expect("scalar fixture path")));
+                    if let Some(expected) = expected {
+                        assert_eq!(value, json!(expected), "canonicalize {}", path.display());
+                    }
+                    Ok(value)
+                }
             };
             match value {
                 Ok(value) => json!({"name": name, "ok": true, "value": value}),
