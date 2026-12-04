@@ -17,6 +17,10 @@ Rust authority: `crates/pi-js-compat/src/js_regex.rs`. Validation's `pi-ai/utils
 
 `JsRegex::matches_prefix` searches borrowed UTF-16 units and accepts only a match starting at unit zero. The slice is independent regex input, not a start offset into a larger haystack; anchors (`^`), word boundaries and lookbehind use that slice's context.
 
+## Borrowed whole-match range visitor
+
+`JsRegex::for_each_match_range` visits group-0 UTF-16 ranges in search order over a borrowed unit slice. It delegates iteration to `find_from_ucs2` in legacy mode and `find_from_utf16` in `u`/`v` modes, retaining the backend's mode-specific zero-width advancement. It neither collects matches nor constructs owned capture wrappers; the backend may still allocate capture storage.
+
 ## Shared input capture lookup
 
 `captures_from_shared(&Arc<JsString>, start)` searches the existing UTF-16 units directly with regress. Unicode mode normalizes a start inside a valid surrogate pair to the pair's first unit; legacy mode retains the supplied offset. A successful search stores the match ranges and an `Arc` handle to the input. Numbered and named capture lookup clones only that handle; `JsMatch::text()` materializes the selected UTF-16 slice. `captures_from` delegates through a newly shared input. Callers that search multiple rules against an existing shared input do not clone the full input for each rule.

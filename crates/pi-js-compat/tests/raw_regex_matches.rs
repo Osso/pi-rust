@@ -24,6 +24,9 @@ fn owned_capture_iteration_and_callbacks_preserve_raw_match_order() {
         let mut callbacks = Vec::new();
         let captures: std::vec::IntoIter<JsCaptures> = {
             let regex = JsRegex::with_flags(pattern, flags).unwrap();
+            let mut delivered = Vec::new();
+            regex.for_each_match_range(&units, |range| delivered.push(range));
+            assert_eq!(delivered, ranges, "pattern={pattern} flags={flags}");
             let text = JsString::from_utf16(units.to_vec());
             regex.replace_all_with(&text, |capture| {
                 callbacks.push(capture.clone());

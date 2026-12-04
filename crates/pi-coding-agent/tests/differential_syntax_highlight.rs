@@ -312,6 +312,13 @@ fn cases() -> Vec<Case> {
         subset: Some(vec!["json".to_owned(), "rust".to_owned()]),
     });
     cases.push(Case::Highlight {
+        name: "auto-arduino-unstyled-relevance-hint".to_owned(),
+        code: "unknown  pinMode  HIGH  tail".to_owned(),
+        language: None,
+        ignore_illegals: false,
+        subset: Some(vec!["sql".to_owned(), "arduino".to_owned()]),
+    });
+    cases.push(Case::Highlight {
         name: "auto-haskell-do-contributes-relevance".to_owned(),
         code: "main = do\n  action".to_owned(),
         language: None,

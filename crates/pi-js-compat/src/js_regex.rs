@@ -158,6 +158,21 @@ impl JsRegex {
         self.captures_iter(text).filter_map(|captures| captures.get(0))
     }
 
+    /// Visit whole-match UTF-16 ranges in search order without collecting matches.
+    pub fn for_each_match_range(&self, units: &[u16], visit: impl FnMut(Range<usize>)) {
+        if self.unicode {
+            self.regex
+                .find_from_utf16(units, 0)
+                .map(|matched| matched.range)
+                .for_each(visit);
+        } else {
+            self.regex
+                .find_from_ucs2(units, 0)
+                .map(|matched| matched.range)
+                .for_each(visit);
+        }
+    }
+
     pub fn replace_all(&self, text: impl Into<JsString>, replacement: impl Into<JsString>) -> JsString {
         let replacement = replacement.into();
         self.replace_all_with(text, |captures| expand_replacement(&replacement, captures))

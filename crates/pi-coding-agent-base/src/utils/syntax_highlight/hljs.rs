@@ -11,7 +11,7 @@ use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_regex::JsRegex;
 
 type GrammarRegexCache = Mutex<BTreeMap<(JsString, bool), Arc<JsRegex>>>;
-type CompiledKeywords = BTreeMap<JsString, (String, f64)>;
+type CompiledKeywords = BTreeMap<Vec<u16>, (String, f64)>;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -730,7 +730,7 @@ fn compile_keyword_list<'a>(
             None if case_insensitive => f64::from(!COMMON_KEYWORDS.contains(&keyword)),
             None => f64::from(!COMMON_KEYWORDS.contains(&keyword.to_lowercase().as_str())),
         };
-        compiled.insert(keyword.into(), (class_name.to_owned(), score));
+        compiled.insert(keyword.encode_utf16().collect(), (class_name.to_owned(), score));
     }
 }
 
@@ -1316,34 +1316,30 @@ impl Highlighter<'_> {
             self.emitter.add_text(buffer);
             return;
         };
-        let case_insensitive = self.language.case_insensitive;
-        let mut last = 0;
-        let mut pending = JsString::default();
-        for matched in pattern.find_iter(&buffer) {
-            let (start, end, text) = (matched.start(), matched.end(), matched.text());
-            pending.push_str(buffer.slice(last, start));
-            let keyword = if case_insensitive {
-                mode.keywords.get(&text.to_lowercase())
+        let mut plain_start = 0;
+        pattern.for_each_match_range(buffer.units(), |range| {
+            let keyword = if language.case_insensitive {
+                let lowercase = buffer.slice(range.start, range.end).to_lowercase();
+                mode.keywords.get(lowercase.units())
             } else {
-                mode.keywords.get(&text)
+                mode.keywords.get(&buffer.units()[range.clone()])
             };
-            match keyword {
-                Some((kind, score)) => {
-                    self.emitter.add_text(std::mem::take(&mut pending));
-                    self.relevance += score;
-                    if kind.starts_with('_') {
-                        pending.push_str(text);
-                    } else {
-                        let class_name = language.class_name_aliases.get(kind).unwrap_or(kind);
-                        self.emitter.add_keyword(text, class_name);
-                    }
-                }
-                None => pending.push_str(text),
+            let Some((kind, score)) = keyword else { return };
+            self.relevance += score;
+            if kind.starts_with('_') {
+                return;
             }
-            last = end;
+            self.emitter.add_text(buffer.slice(plain_start, range.start));
+            let class_name = language.class_name_aliases.get(kind).unwrap_or(kind);
+            self.emitter
+                .add_keyword(buffer.slice(range.start, range.end), class_name);
+            plain_start = range.end;
+        });
+        if plain_start == 0 {
+            self.emitter.add_text(buffer);
+        } else {
+            self.emitter.add_text(buffer.slice(plain_start, buffer.len()));
         }
-        pending.push_str(buffer.slice(last, buffer.len()));
-        self.emitter.add_text(pending);
     }
 
     fn process_sub_language(&mut self) {
