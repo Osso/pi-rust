@@ -242,9 +242,10 @@ pub fn normalize_changelog_links_for_entry(markdown: &str, version: &str) -> Str
 
 /// Parses `## x.y.z` entries from `CHANGELOG.md`.
 pub fn parse_changelog(changelog_path: &str) -> Vec<ChangelogEntry> {
-    let Some(content) = read_changelog_file(changelog_path) else {
+    let Some(bytes) = read_changelog_file(changelog_path) else {
         return Vec::new();
     };
+    let content = String::from_utf8_lossy(&bytes);
     // Even an unversioned heading ends the preceding release.
     static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^## ").expect("valid heading regex"));
     let mut headings = HEADING.find_iter(&content).peekable();
@@ -273,13 +274,13 @@ fn parse_section(section: &str) -> Option<ChangelogEntry> {
     })
 }
 
-fn read_changelog_file(changelog_path: &str) -> Option<String> {
+fn read_changelog_file(changelog_path: &str) -> Option<Vec<u8>> {
     if !Path::new(changelog_path).exists() {
         return None;
     }
     // readFileSync(changelogPath, "utf-8")
     match std::fs::read(changelog_path) {
-        Ok(content) => Some(String::from_utf8_lossy(&content).into_owned()),
+        Ok(bytes) => Some(bytes),
         Err(error) => {
             // `${error}` of the Node readFileSync error.
             let message = pi_js_compat::node_fs::node_read_error(&error, &JsString::from(changelog_path));

@@ -227,11 +227,22 @@ fn changelog_keeps_crlf_but_uses_javascript_version_digits_and_trimming() {
 
 #[test]
 fn changelog_replaces_invalid_utf8_without_dropping_sections() {
-    let dir = temp_dir();
-    let path = dir.join("CHANGELOG.md");
-    fs::write(&path, b"## 1.2.3\nbefore\xe2\x82after\xff\n## 1.2.2\nretained\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("CHANGELOG.md");
+    fs::write(
+        &path,
+        b"\xef\xbb\xbf## 2.0.0\nnot a heading\n## 1.2.3\nbefore\xe2\x82after\xff\n## 1.2.2\nretained\n",
+    )
+    .unwrap();
+    let entries = parse_changelog(path.to_str().unwrap());
+    let mut oracle = TsOracle::spawn("changelog-oracle.ts", "packages/coding-agent/src/utils/changelog.ts");
+    let response = oracle.request(&json!({"id": 1, "op": "parse", "path": path}));
     assert_eq!(
-        parse_changelog(&path.display().to_string()),
+        json!(entries.iter().map(entry_json).collect::<Vec<_>>()),
+        response["output"]["entries"]
+    );
+    assert_eq!(
+        entries,
         vec![
             entry(1, 2, 3, "## 1.2.3\nbefore\u{fffd}after\u{fffd}"),
             entry(1, 2, 2, "## 1.2.2\nretained")
