@@ -1517,16 +1517,15 @@ impl AnthropicEventReader {
 
     fn push_text(&mut self, text: &str, is_final: bool) {
         self.buffer.push_str(text);
-        loop {
-            let Some((line_end, next)) = next_line_break(&self.buffer, is_final) else {
-                return;
-            };
-            let line = self.buffer[..line_end].to_owned();
-            self.buffer = self.buffer[next..].to_owned();
-            if let Some(event) = self.state.decode_line(&line) {
+        let mut consumed = 0;
+        while let Some((line_end, next)) = next_line_break(&self.buffer[consumed..], is_final) {
+            let line = &self.buffer[consumed..consumed + line_end];
+            if let Some(event) = self.state.decode_line(line) {
                 self.queue.push_back(event);
             }
+            consumed += next;
         }
+        self.buffer.drain(..consumed);
     }
 
     fn decode_event(&mut self, sse: SseEvent) -> Result<Option<JsValue>, String> {
@@ -1576,13 +1575,7 @@ fn is_message_event(event: Option<&str>) -> bool {
 }
 
 fn next_line_break(text: &str, is_final: bool) -> Option<(usize, usize)> {
-    let carriage_return = text.find('\r');
-    let newline = text.find('\n');
-    let index = match (carriage_return, newline) {
-        (None, None) => return None,
-        (Some(index), None) | (None, Some(index)) => index,
-        (Some(carriage), Some(newline)) => carriage.min(newline),
-    };
+    let index = text.find(['\r', '\n'])?;
     if !is_final && index + 1 == text.len() && text.as_bytes()[index] == b'\r' {
         return None;
     }

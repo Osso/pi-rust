@@ -1068,6 +1068,19 @@ fn append_tool_arguments_and_sse_boundary_scenarios(scenarios: &mut Vec<Scenario
         json!({"apiKey":"test-key","cacheRetention":"none"}),
         vec![json!({"status":200,"headers":[["content-type","text/event-stream"]],"chunks":crlf_chunks})],
     ));
+
+    // Split CRLF after the first data line; only EOF can dispatch the full error.
+    let error_chunks = [
+        ": heartbeat\nevent:error\rdata: débit indisponible\r",
+        "\nx-ignored: not part of the error\ndata:\rdata: 再試行",
+    ];
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Hello"))]), None, None),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        vec![json!({"status":200,"headers":[["content-type","text/event-stream"]],"chunks":error_chunks})],
+    ));
 }
 
 fn scripted_response_from_json(value: &Value) -> ScriptedResponse {
