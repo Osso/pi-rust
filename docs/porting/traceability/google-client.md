@@ -75,6 +75,10 @@ VERIFIED: Studio and Vertex use the current pin's separate-source header merge, 
 
 VERIFIED: `suite_core_1 differential_google_api::` passed 19 tests with 2 isolated children ignored; `suite_core_2 google_api::` passed 10 native tests. The delayed-fetch matrix proves the 40 ms `timeoutMs` stops only header acquisition for both adapters, permits a 120 ms body, and keeps caller abort active after headers. RetryInfo and prose delays match frozen output. VERIFIED: source scenarios 35 and 119 omit `retryAfterMs` when the scripted HTTP response carries `Retry-After: 0.001`. INFERRED: the Google SDK error for these responses does not expose a `Headers` instance recognized by `getErrorRetryAfterMs`; Rust therefore parses the normalized error message instead of lifting raw response headers.
 
+## Complete request `contents` after `onPayload` replacement
+
+`payload_replacement_null_contents_google_{generative_ai,vertex}` compares the full loopback request with the pinned SDK. A null `role` is absent; a part with only null `functionCall`, `functionResponse`, `inlineData`, `text`, `thought`, and `thoughtSignature` stays in place as `{}`. The next part keeps `text: ""`, `thought: false`, and `thoughtSignature: ""`. The comparison does not cover nested payload values.
+
 ## Null config fields after `onPayload` replacement
 
 The pinned `generateContentConfigToMldev` and `generateContentConfigToVertex` converters use `!= null` guards for `systemInstruction`, `tools`, `toolConfig`, and `temperature` (`@google/genai/dist/node/index.mjs:9959–9969,10059–10072,10126–10136,10232–10245`). After an `onPayload` replacement sets the first three fields to `null`, the SDK omits them from the Studio and Vertex request bodies. A temperature of `0` stays in `generationConfig`. Rust `request_body` now skips null `systemInstruction` and `toolConfig`; its existing array check already skips `tools: null`.

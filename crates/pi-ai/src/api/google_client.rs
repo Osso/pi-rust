@@ -900,15 +900,13 @@ fn transform_content(vertexai: bool, content: &JsValue) -> JsValue {
             JsValue::Array(parts.iter().map(|part| transform_part(vertexai, part)).collect()),
         );
     }
-    if let Some(role) = content.get("role") {
-        result.insert("role".into(), role.clone());
-    }
+    copy_non_null_field(&mut result, content, "role");
     JsValue::Object(result)
 }
 
 fn transform_part(vertexai: bool, part: &JsValue) -> JsValue {
     let mut result = JsObject::new();
-    if let Some(function_call) = part.get("functionCall") {
+    if let Some(function_call) = part.get("functionCall").filter(|value| !value.is_null()) {
         result.insert(
             "functionCall".into(),
             if vertexai {
@@ -918,10 +916,8 @@ fn transform_part(vertexai: bool, part: &JsValue) -> JsValue {
             },
         );
     }
-    if let Some(function_response) = part.get("functionResponse") {
-        result.insert("functionResponse".into(), function_response.clone());
-    }
-    if let Some(inline_data) = part.get("inlineData") {
+    copy_non_null_field(&mut result, part, "functionResponse");
+    if let Some(inline_data) = part.get("inlineData").filter(|value| !value.is_null()) {
         result.insert(
             "inlineData".into(),
             if vertexai {
@@ -932,9 +928,7 @@ fn transform_part(vertexai: bool, part: &JsValue) -> JsValue {
         );
     }
     for key in ["text", "thought", "thoughtSignature"] {
-        if let Some(value) = part.get(key) {
-            result.insert(key.into(), value.clone());
-        }
+        copy_non_null_field(&mut result, part, key);
     }
     JsValue::Object(result)
 }

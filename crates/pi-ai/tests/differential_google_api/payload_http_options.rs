@@ -186,6 +186,41 @@ async fn payload_replacement_matches_null_and_string_config() {
 }
 
 #[tokio::test]
+async fn payload_replacement_null_contents_google_generative_ai() {
+    assert_null_contents_wire("google-generative-ai", gemini_model(MODEL_ID)).await;
+}
+
+#[tokio::test]
+async fn payload_replacement_null_contents_google_vertex() {
+    assert_null_contents_wire("google-vertex", vertex_model(MODEL_ID)).await;
+}
+
+async fn assert_null_contents_wire(api: &'static str, mut model: Value) {
+    let (listener, origin) = bind_capture().await;
+    model["baseUrl"] = json!(origin);
+    let case = Scenario::new(1, api, model)
+        .responses(vec![sse_events_response(&text_events("ok"))])
+        .on_payload_patch(json!({
+            "model": MODEL_ID,
+            "contents": [{"role": null, "parts": [
+                {
+                    "functionCall": null, "functionResponse": null, "inlineData": null,
+                    "text": null, "thought": null, "thoughtSignature": null,
+                },
+                {"thoughtSignature": "", "thought": false, "text": ""},
+            ]}],
+            "config": {},
+        }));
+    let request = capture_payload_request(&mut source_oracle(), case, default_fetch(), accept_capture(listener)).await;
+    let body: Value = serde_json::from_str(&request.body).expect("request JSON");
+    assert_eq!(
+        body["contents"].to_string(),
+        r#"[{"parts":[{},{"text":"","thought":false,"thoughtSignature":""}]}]"#,
+        "{api}"
+    );
+}
+
+#[tokio::test]
 async fn payload_replacement_tool_config_matches_frozen_wire_order() {
     let retrieval = json!({"languageCode": "en-US"});
     let calls = json!({"mode": "ANY", "allowedFunctionNames": ["lookup"]});
