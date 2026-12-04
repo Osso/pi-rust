@@ -554,14 +554,14 @@ fn compile_mode_contains(
     context: &mut CompileContext,
 ) -> Vec<usize> {
     let mut contains = Vec::new();
-    for expansion in expand_contains(entry, def, &mut context.variant_ids) {
-        match expansion {
-            Expansion::SelfRef => contains.push(index),
-            Expansion::Def(child) => {
-                contains.push(compile_mode(language, entry, &child, Some(index), context));
-            }
-        }
-    }
+    compile_child_list(
+        language,
+        entry,
+        def.contains.as_deref().unwrap_or_default(),
+        index,
+        context,
+        &mut contains,
+    );
     contains
 }
 
@@ -575,60 +575,59 @@ fn compile_mode_starts(
     let Some(ContainsEntry::Mode(reference)) = &def.starts else {
         return None;
     };
-    let start_def = entry.defs.get(&reference.id)?.clone();
-    Some(compile_mode(language, entry, &start_def, parent, context))
+    let start_def = entry.defs.get(&reference.id)?;
+    Some(compile_mode(language, entry, start_def, parent, context))
 }
 
-enum Expansion {
-    SelfRef,
-    Def(Box<ModeDef>),
-}
-
-/// Expands `contains` the way `[].concat(...mode.contains.map(expandOrCloneMode))` does.
-fn expand_contains(entry: &LanguageEntry, def: &ModeDef, variant_ids: &mut HashMap<(u32, u32), u32>) -> Vec<Expansion> {
-    let mut expanded = Vec::new();
-    for contains in def.contains.as_deref().unwrap_or_default() {
-        expand_entry(entry, contains, variant_ids, &mut expanded);
-    }
-    expanded
-}
-
-fn expand_entry(
+/// Flatten groups in grammar order and write compiled indices directly to the parent's `contains` list.
+fn compile_child_list(
+    language: &mut CompiledLanguage,
     entry: &LanguageEntry,
-    contains: &ContainsEntry,
-    variant_ids: &mut HashMap<(u32, u32), u32>,
-    expanded: &mut Vec<Expansion>,
+    children: &[ContainsEntry],
+    parent: usize,
+    context: &mut CompileContext,
+    compiled: &mut Vec<usize>,
 ) {
-    match contains {
-        ContainsEntry::SelfRef(name) => {
-            if name == "self" {
-                expanded.push(Expansion::SelfRef);
-            }
-        }
-        ContainsEntry::Group(group) => {
-            for nested in group {
-                expand_entry(entry, nested, variant_ids, expanded);
-            }
-        }
-        ContainsEntry::Mode(reference) => {
-            let Some(child) = entry.defs.get(&reference.id).cloned() else {
-                return;
-            };
-            if child.variants.is_empty() {
-                expanded.push(Expansion::Def(Box::new(child)));
-                return;
-            }
-            for variant in &child.variants {
-                if let ContainsEntry::Mode(variant_ref) = variant
-                    && let Some(variant_def) = entry.defs.get(&variant_ref.id)
-                {
-                    let id = *variant_ids
-                        .entry((child.id, variant_ref.id))
-                        .or_insert_with(synthetic_id);
-                    expanded.push(Expansion::Def(Box::new(merge_variant(&child, variant_def, id))));
+    for child in children {
+        match child {
+            ContainsEntry::SelfRef(name) if name == "self" => compiled.push(parent),
+            ContainsEntry::SelfRef(_) => {}
+            ContainsEntry::Group(group) => compile_child_list(language, entry, group, parent, context, compiled),
+            ContainsEntry::Mode(reference) => {
+                let Some(def) = entry.defs.get(&reference.id) else {
+                    continue;
+                };
+                if def.variants.is_empty() {
+                    compiled.push(compile_mode(language, entry, def, Some(parent), context));
+                } else {
+                    compile_variants(language, entry, def, parent, context, compiled);
                 }
             }
         }
+    }
+}
+
+fn compile_variants(
+    language: &mut CompiledLanguage,
+    entry: &LanguageEntry,
+    base: &ModeDef,
+    parent: usize,
+    context: &mut CompileContext,
+    compiled: &mut Vec<usize>,
+) {
+    for variant in &base.variants {
+        let ContainsEntry::Mode(reference) = variant else {
+            continue;
+        };
+        let Some(def) = entry.defs.get(&reference.id) else {
+            continue;
+        };
+        let id = *context
+            .variant_ids
+            .entry((base.id, def.id))
+            .or_insert_with(synthetic_id);
+        let merged = merge_variant(base, def, id);
+        compiled.push(compile_mode(language, entry, &merged, Some(parent), context));
     }
 }
 

@@ -111,7 +111,7 @@ fn frozen_alias_code_preserves_unpaired_utf16() {
     }
 }
 
-fn compare_variant(language: &str, code: &str) {
+fn compare_raw_language(language: &str, code: &str) {
     let mut oracle = oracle::TsOracle::spawn(
         "lossless-highlight-oracle.mjs",
         "packages/coding-agent/src/utils/syntax-highlight.ts",
@@ -122,13 +122,23 @@ fn compare_variant(language: &str, code: &str) {
 #[test]
 fn frozen_variants_clear_arrow_parameter_scope() {
     for language in ["javascript", "typescript"] {
-        compare_variant(language, "const f = () => 42; const g = (x) => x;");
+        compare_raw_language(language, "const f = () => 42; const g = (x) => x;");
     }
 }
 
 #[test]
 fn frozen_variants_clear_elixir_interpolation() {
-    compare_variant("elixir", r##"a = ~S"#{true}"; b = "#{true}""##);
+    compare_raw_language("elixir", r##"a = ~S"#{true}"; b = "#{true}""##);
+}
+
+#[test]
+fn frozen_rust_nested_block_comments() {
+    compare_raw_language("rust", "let /* outer /* inner */ return */ mut value = 42;");
+}
+
+#[test]
+fn frozen_ldif_attribute_value_runs_until_the_next_line() {
+    compare_raw_language("ldif", "description: unit #2\n# separate comment\ncn: Alice");
 }
 
 #[test]
