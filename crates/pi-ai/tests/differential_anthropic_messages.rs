@@ -1270,6 +1270,30 @@ async fn anthropic_source_sse_decoding_consumes_the_initial_bom() {
 }
 
 #[tokio::test]
+async fn anthropic_http_error_body_bom_json_matches_frozen() {
+    let error = json!({"type":"error","error":{"type":"invalid_request_error","message":"A\u{feff}B"}});
+    let body = format!("\u{feff}{error}");
+    let response = json!({"status":400,"headers":[["content-type","application/json"]],"chunks":[body]});
+    compare_anthropic_contract(
+        context(json!([user(json!("hi"))]), None, None),
+        json!({"apiKey":"key","maxRetries":0}),
+        vec![response],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn anthropic_http_error_body_bom_plaintext_matches_frozen() {
+    let response = json!({"status":500,"headers":[],"chunks":["\u{feff}A\u{feff}B"]});
+    compare_anthropic_contract(
+        context(json!([user(json!("hi"))]), None, None),
+        json!({"apiKey":"key","maxRetries":0}),
+        vec![response],
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn anthropic_source_sensitive_stop_reports_error_text() {
     let body = sse(&text_events()).replace("\"stop_reason\":\"end_turn\"", "\"stop_reason\":\"sensitive\"");
     compare_anthropic_contract(

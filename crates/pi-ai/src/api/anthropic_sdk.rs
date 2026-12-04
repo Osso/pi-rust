@@ -13,7 +13,7 @@ use std::sync::Arc;
 use pi_js_compat::abort::AbortSignal;
 
 use super::stainless_fetch;
-use crate::request::{CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse};
+use crate::request::{CallbackError, Fetch, HttpRequest, HttpResponse, read_body_text};
 use crate::types::{Model, ProviderHeaders};
 use crate::utils::abort::AbortError;
 use crate::utils::headers::headers_to_record;
@@ -166,26 +166,15 @@ pub async fn execute(
         return Ok(response);
     }
 
-    let HttpResponse {
-        status,
-        status_text: _,
-        headers,
-        mut body,
-    } = response;
-    let text = read_text(&mut *body).await;
-    Err(ProviderRequestError::Provider(status_error(status, &text, &headers)))
-}
-
-async fn read_text(body: &mut dyn HttpBody) -> pi_js_compat::js_json::JsString {
-    let mut bytes = Vec::new();
-    loop {
-        match body.next_chunk().await {
-            None => break,
-            Some(Ok(chunk)) => bytes.extend_from_slice(&chunk),
-            Some(Err(error)) => return error.message,
-        }
-    }
-    String::from_utf8_lossy(&bytes).into_owned().into()
+    let text = match read_body_text(response.body).await {
+        Ok(text) => JsString::from(text),
+        Err(error) => error.message,
+    };
+    Err(ProviderRequestError::Provider(status_error(
+        response.status,
+        &text,
+        &response.headers,
+    )))
 }
 
 fn status_error(status: u16, text: &pi_js_compat::js_json::JsString, headers: &[(String, String)]) -> ProviderError {

@@ -10,6 +10,7 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 
 ### Streaming and errors
 - [x] Keep message-start usage when a `message_delta` event omits usage.
+- [x] Remove one leading UTF-8 byte order mark from a completed HTTP error body before parsing JSON or reporting plain text. Preserve byte order marks inside the error message.
 - [x] Report the provider error text for the `sensitive` stop reason.
 - [x] Expose retry delay from a `Retry-After` response header in milliseconds, and parse a supported retry-delay phrase from the error text when the header is absent.
 - [x] For a structured Anthropic proxy HTTP 429 `rate_limit_error` that reports a model-wide credential cooldown with a retry delay above the configured positive cap, stop the request without retrying, sleeping for that delay, or falling back. Prefer retry headers to the aggregate reset duration. Retain the full delay in `AssistantMessage.retry_after_ms`, keep rate-limit classification, and display the model and UTC reset time without the per-credential list. Leave the default cap and all other retry paths unchanged.
