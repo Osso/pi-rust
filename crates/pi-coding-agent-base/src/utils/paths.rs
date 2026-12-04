@@ -283,34 +283,42 @@ pub fn node_normalize(path: impl Into<JsString>) -> JsString {
     if path.is_empty() {
         return ".".into();
     }
-    let absolute = node_is_absolute(&path);
-    let trailing = path.ends_with('/');
-    let mut parts: Vec<JsString> = Vec::new();
-    for part in path.split('/') {
-        if part.is_empty() || part == "." {
-            continue;
-        }
-        if part == ".." {
-            if parts.last().is_some_and(|last| last != "..") {
-                parts.pop();
-            } else if !absolute {
-                parts.push(part);
+    const SLASH: u16 = b'/' as u16;
+    const DOT: u16 = b'.' as u16;
+    let units = path.units();
+    let absolute = units.starts_with(&[SLASH]);
+    let trailing = units.ends_with(&[SLASH]);
+    let mut parts: Vec<&[u16]> = Vec::new();
+    for part in units.split(|&unit| unit == SLASH) {
+        match part {
+            [] | [DOT] => {}
+            [DOT, DOT] => {
+                if parts.last().is_some_and(|&last| last != [DOT, DOT]) {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push(part);
+                }
             }
-        } else {
-            parts.push(part);
+            _ => parts.push(part),
         }
     }
-    let mut result = JsString::join(parts, "/");
+    let mut result = Vec::with_capacity(units.len());
     if absolute {
-        result = JsString::from("/") + result;
+        result.push(SLASH);
+    }
+    for (index, part) in parts.into_iter().enumerate() {
+        if index > 0 {
+            result.push(SLASH);
+        }
+        result.extend_from_slice(part);
     }
     if result.is_empty() {
-        result = ".".into();
+        result.push(DOT);
     }
-    if trailing && result != "/" {
-        result.push_str("/");
+    if trailing && result != [SLASH] {
+        result.push(SLASH);
     }
-    result
+    JsString::from_utf16(result)
 }
 
 pub fn node_join(base: impl Into<JsString>, tail: impl Into<JsString>) -> JsString {
