@@ -15,22 +15,23 @@ pub struct FileUrl {
 impl FileUrl {
     /// Input has the literal file:// prefix, as checked by normalizePath.
     pub fn parse(input: &JsString) -> Self {
-        let text = encode_node_utf8(input);
+        let mut text = encode_node_utf8(input);
+        if text.contains(['\t', '\r', '\n']) {
+            text.retain(|ch| !matches!(ch, '\t' | '\r' | '\n'));
+        }
         let text = text.trim_matches(|character: char| character <= '\u{20}');
-        let text = text.replace(['\t', '\r', '\n'], "");
         let tail = &text[7..];
         let end = tail.find(['/', '\\', '?', '#']).unwrap_or(tail.len());
         let authority = &tail[..end];
-        let remainder = &tail[end..];
         let (host, path) = if is_drive_letter(authority) {
-            (String::new(), format!("/{authority}{remainder}"))
+            ("", tail)
         } else {
-            (authority.to_owned(), remainder.to_owned())
+            (authority, &tail[end..])
         };
-        let (path, fragment) = split_suffix(&path, '#');
+        let (path, fragment) = split_suffix(path, '#');
         let (path, query) = split_suffix(path, '?');
         Self {
-            host,
+            host: host.to_owned(),
             path: normalize_file_path(path),
             query: query.map(str::to_owned),
             fragment: fragment.map(str::to_owned),
@@ -116,31 +117,36 @@ fn encode_url_component(input: &str, component: UrlComponent) -> String {
 }
 
 fn normalize_file_path(input: &str) -> String {
-    let input = input.replace('\\', "/");
-    let input = input.strip_prefix('/').unwrap_or(&input);
-    let mut segments: Vec<String> = Vec::new();
-    let mut remaining = input.split('/').peekable();
+    let input = input.strip_prefix(['/', '\\']).unwrap_or(input);
+    let mut path = String::with_capacity(input.len() + 1);
+    let mut remaining = input.split(['/', '\\']).peekable();
     while let Some(segment) = remaining.next() {
-        append_file_path_segment(&mut segments, segment, remaining.peek().is_none());
+        append_file_path_segment(&mut path, segment, remaining.peek().is_none());
     }
-    format!("/{}", segments.join("/"))
+    path
 }
 
-fn append_file_path_segment(segments: &mut Vec<String>, segment: &str, is_last: bool) {
-    let lower = segment.to_ascii_lowercase();
-    let parent = matches!(lower.as_str(), ".." | ".%2e" | "%2e." | "%2e%2e");
-    let drive_root = segments.len() == 1 && is_drive_letter(&segments[0]);
-    if parent && !drive_root {
-        segments.pop();
-    }
-    if parent || matches!(lower.as_str(), "." | "%2e") {
-        if is_last {
-            segments.push(String::new());
+fn append_file_path_segment(path: &mut String, segment: &str, is_last: bool) {
+    let parent = segment == ".."
+        || [".%2e", "%2e.", "%2e%2e"]
+            .iter()
+            .any(|dot| segment.eq_ignore_ascii_case(dot));
+    if parent || segment == "." || segment.eq_ignore_ascii_case("%2e") {
+        if parent && !path.strip_prefix('/').is_some_and(is_drive_letter) {
+            path.truncate(path.rfind('/').unwrap_or(0));
         }
-    } else if segments.is_empty() && is_drive_letter(segment) {
-        segments.push(format!("{}:", &segment[..1]));
+        if is_last {
+            path.push('/');
+        }
+        return;
+    }
+    let first = path.is_empty();
+    path.push('/');
+    if first && is_drive_letter(segment) {
+        path.push(char::from(segment.as_bytes()[0]));
+        path.push(':');
     } else {
-        segments.push(segment.to_owned());
+        path.push_str(segment);
     }
 }
 
