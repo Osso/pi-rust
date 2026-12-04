@@ -2065,6 +2065,55 @@ async fn google_stream_signatures_update_and_stay_within_their_blocks() {
     }
 }
 
+async fn compare_google_buffer_drain_at_eof(oracle: &mut TsOracle, id: u32, api: &'static str, model: Value) {
+    let event = json!({"candidates": [{"content": {"parts": [{"text": "buffered"}]}, "finishReason": "STOP"}]});
+    let chunk = format!("event: ping\n\n: keepalive\n\ndata: {event}\n\n");
+    let capture = run_scenario(
+        oracle,
+        Scenario::new(id, api, model).responses(vec![sse_response(vec![chunk.into_bytes()])]),
+    )
+    .await;
+    assert_eq!(capture["result"]["stopReason"], "stop", "{api}");
+    assert_eq!(
+        capture["result"]["content"],
+        json!([{"type": "text", "text": "buffered"}]),
+        "{api}"
+    );
+}
+
+async fn compare_google_buffer_drain_before_error(oracle: &mut TsOracle, id: u32, api: &'static str, model: Value) {
+    let event = json!({"candidates": [{"content": {"parts": [{"text": "buffered"}]}}]});
+    let chunk = format!("event: ping\n\ndata: {event}\n\n");
+    let raw_error = br#"{"error":{"code":503,"status":"UNAVAILABLE","message":"server unavailable"}}"#;
+    let capture = run_scenario(
+        oracle,
+        Scenario::new(id, api, model).responses(vec![sse_response(vec![chunk.into_bytes(), raw_error.to_vec()])]),
+    )
+    .await;
+    let events = capture["events"].as_array().expect("stream events");
+    let (last, preceding) = events.split_last().expect("terminal error event");
+    assert_eq!(last["type"], "error", "{api}");
+    assert!(
+        preceding
+            .iter()
+            .any(|event| event["type"] == "text_delta" && event["delta"] == "buffered"),
+        "{api}"
+    );
+    assert_eq!(capture["result"]["stopReason"], "error", "{api}");
+}
+
+#[tokio::test]
+async fn google_buffer_drain_matches_frozen() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    for (id, api, model) in [
+        (420, "google-generative-ai", gemini_model("gemini-2.5-flash")),
+        (421, "google-vertex", vertex_model("gemini-2.5-flash")),
+    ] {
+        compare_google_buffer_drain_at_eof(&mut oracle, id, api, model.clone()).await;
+        compare_google_buffer_drain_before_error(&mut oracle, id + 2, api, model).await;
+    }
+}
+
 #[tokio::test]
 async fn google_absent_function_name_keeps_the_literal_source_generated_id_prefix() {
     let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");

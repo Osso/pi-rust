@@ -530,10 +530,10 @@ impl GoogleStream {
     /// Next parsed stream chunk; `None` at end of stream.
     pub async fn next_chunk(&mut self) -> Option<Result<GoogleChunk, GoogleRequestError>> {
         loop {
-            if let Some(event) = take_sse_event(&mut self.buffer)
-                && let Some(chunk) = parse_sse_event(&event)
-            {
-                return Some(chunk);
+            while let Some(event) = take_sse_event(&mut self.buffer) {
+                if let Some(chunk) = parse_sse_event(&event) {
+                    return Some(chunk);
+                }
             }
             if self.done {
                 if !self.buffer.trim().is_empty() {
