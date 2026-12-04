@@ -145,7 +145,7 @@ fn select_tail(content: &JsString, totals: Totals, options: TruncationOptions) -
             let remaining_bytes = options.max_bytes - output_bytes as f64 - separator_bytes as f64;
             let only_blank_lines_follow = !is_blank(line) && output.iter().all(|after| is_blank(after));
             if output.is_empty() || (only_blank_lines_follow && remaining_bytes > 0.0) {
-                let (suffix, suffix_bytes) = truncate_string_to_bytes_from_end(line, remaining_bytes);
+                let (suffix, suffix_bytes) = truncate_string_to_bytes_from_end(line, line_byte_count, remaining_bytes);
                 partial = suffix;
                 output_bytes += separator_bytes + suffix_bytes;
                 output.push(partial.units());
@@ -231,18 +231,20 @@ fn truncated_result(
     }
 }
 
-fn truncate_string_to_bytes_from_end(value: &[u16], max_bytes: f64) -> (JsString, usize) {
-    let encoded = encode_node_utf8_tail_window(value, max_bytes.ceil() as usize);
-    let buffer = encoded.as_bytes();
-    if buffer.len() as f64 <= max_bytes {
-        return (JsString::from_utf16(value.to_vec()), buffer.len());
+fn truncate_string_to_bytes_from_end(value: &[u16], total_bytes: usize, max_bytes: f64) -> (JsString, usize) {
+    if total_bytes as f64 <= max_bytes {
+        return (JsString::from_utf16(value.to_vec()), total_bytes);
     }
-    let mut start = buffer.len() as f64 - max_bytes;
-    // Fractional Buffer properties are undefined; only slice coerces the offset.
-    while start < buffer.len() as f64 && start.fract() == 0.0 && (buffer[start as usize] & 0xC0) == 0x80 {
-        start += 1.0;
+    // Compute the source's Buffer offset before narrowing the encoded window.
+    let start = total_bytes as f64 - max_bytes;
+    let keep = total_bytes - js_slice_index(start, total_bytes);
+    let encoded = encode_node_utf8_tail_window(value, keep);
+    let mut offset = encoded.len() - keep;
+    if start.fract() == 0.0 {
+        while !encoded.is_char_boundary(offset) {
+            offset += 1;
+        }
     }
-    let offset = js_slice_index(start, buffer.len());
-    let suffix = String::from_utf8_lossy(&buffer[offset..]);
+    let suffix = String::from_utf8_lossy(&encoded.as_bytes()[offset..]);
     (suffix.as_ref().into(), suffix.len())
 }
