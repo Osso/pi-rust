@@ -53,12 +53,9 @@ fn enable_all(enabled_ids: &EnabledIds, all_ids: &[JsString], target_ids: Option
         return None;
     };
     let targets = target_ids.unwrap_or(all_ids);
+    let mut seen: HashSet<&JsString> = ids.iter().collect();
     let mut result = ids.clone();
-    for id in targets {
-        if !result.contains(id) {
-            result.push(id.clone());
-        }
-    }
+    result.extend(targets.iter().filter(|id| seen.insert(id)).cloned());
     if result.len() == all_ids.len() {
         None
     } else {
@@ -67,17 +64,12 @@ fn enable_all(enabled_ids: &EnabledIds, all_ids: &[JsString], target_ids: Option
 }
 
 fn clear_all(enabled_ids: &EnabledIds, all_ids: &[JsString], target_ids: Option<&[JsString]>) -> EnabledIds {
-    let Some(ids) = enabled_ids else {
-        return Some(match target_ids {
-            Some(targets) => all_ids.iter().filter(|id| !targets.contains(id)).cloned().collect(),
-            None => Vec::new(),
-        });
+    let Some(target_ids) = target_ids else {
+        return Some(Vec::new());
     };
-    let targets: HashSet<&JsString> = match target_ids {
-        Some(targets) => targets.iter().collect(),
-        None => ids.iter().collect(),
-    };
-    Some(ids.iter().filter(|id| !targets.contains(id)).cloned().collect())
+    let targets: HashSet<_> = target_ids.iter().collect();
+    let enabled = enabled_ids.as_deref().unwrap_or(all_ids);
+    Some(enabled.iter().filter(|id| !targets.contains(id)).cloned().collect())
 }
 
 #[derive(Clone)]

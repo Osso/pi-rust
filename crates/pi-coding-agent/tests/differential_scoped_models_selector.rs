@@ -386,6 +386,34 @@ fn scoped_model_state_cases(base: Vec<Value>, custom_cancel: Value, inherited: V
             ),
         ),
         (
+            "bulk-enable-duplicate-catalog-then-filtered-clear",
+            request(
+                vec![fixture("a", "Alpha"), fixture("b", "Beta"), fixture("b", "Beta")],
+                Some(vec![]),
+                vec![
+                    key("\u{1}"), // Enable all -> explicit [a, b], not null.
+                    key("\u{13}"),
+                    key("Beta"),
+                    key("\u{18}"), // Clear filtered b -> [a].
+                    key("\u{13}"),
+                ],
+            ),
+        ),
+        (
+            "bulk-enable-duplicate-scope-normalizes-by-length",
+            request(
+                vec![fixture("a", "Alpha"), fixture("b", "Beta"), fixture("c", "Gamma")],
+                Some(vec!["provider/a", "provider/a"]),
+                vec![
+                    key("Beta"),
+                    key("\u{1}"), // [a, a, b] reaches catalog length -> null.
+                    key("\u{13}"),
+                    key("\u{18}"), // Clear filtered b from null -> [a, c].
+                    key("\u{13}"),
+                ],
+            ),
+        ),
+        (
             "live-search-input",
             request(
                 base.clone(),
