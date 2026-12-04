@@ -57,24 +57,22 @@ pub async fn list_models(
         io.stdout(&pi_js_compat::js_format!("No models matching \"{}\"\n", pattern));
         return Ok(());
     }
-    for line in render_model_table(filtered) {
-        io.stdout(&(JsString::from(line) + "\n"));
-    }
+    print_model_table(filtered, io);
     Ok(())
 }
 
-fn render_model_table(mut models: Vec<Model>) -> Vec<String> {
+fn print_model_table(mut models: Vec<Model>, io: &dyn ListModelsIo) {
     models.sort_by(|left, right| {
         pi_js_compat::collator::locale_compare(&left.provider, &right.provider)
             .then_with(|| pi_js_compat::collator::locale_compare(&left.id, &right.id))
     });
 
     let rows: Vec<[String; 6]> = models
-        .iter()
+        .into_iter()
         .map(|model| {
             [
-                model.provider.clone(),
-                model.id.clone(),
+                model.provider,
+                model.id,
                 format_token_count(model.context_window),
                 format_token_count(model.max_tokens),
                 yes_no(model.reasoning),
@@ -85,12 +83,10 @@ fn render_model_table(mut models: Vec<Model>) -> Vec<String> {
     let headers = ["provider", "model", "context", "max-out", "thinking", "images"];
     let widths = column_widths(&headers, &rows);
 
-    let mut lines = Vec::with_capacity(rows.len() + 1);
-    lines.push(padded_line(&headers.map(str::to_owned), &widths));
+    print_model_row(headers, &widths, io);
     for row in &rows {
-        lines.push(padded_line(row, &widths));
+        print_model_row(row.each_ref().map(String::as_str), &widths, io);
     }
-    lines
 }
 
 fn yes_no(value: bool) -> String {
@@ -107,13 +103,18 @@ fn column_widths(headers: &[&str; 6], rows: &[[String; 6]]) -> [usize; 6] {
     widths
 }
 
-fn padded_line(cells: &[String; 6], widths: &[usize; 6]) -> String {
-    cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| crate::cli::args::pad_end_utf16(cell, *width))
-        .collect::<Vec<_>>()
-        .join("  ")
+fn print_model_row(cells: [&str; 6], widths: &[usize; 6], io: &dyn ListModelsIo) {
+    let mut line = Vec::new();
+    for (index, cell) in cells.into_iter().enumerate() {
+        if index > 0 {
+            line.extend([u16::from(b' '); 2]);
+        }
+        let end = line.len() + widths[index];
+        line.extend(cell.encode_utf16());
+        line.resize(end, u16::from(b' '));
+    }
+    line.push(u16::from(b'\n'));
+    io.stdout(&JsString::from_utf16(line));
 }
 
 /// `formatTokenCount`: `200000 -> "200K"`, `1000000 -> "1M"`.

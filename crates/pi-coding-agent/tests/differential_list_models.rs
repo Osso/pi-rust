@@ -146,6 +146,15 @@ fn catalog_search_cases() -> Vec<Case> {
             models: vec![
                 model("モデル-é", "プロバイダー", 1000.0, 100.0, false, false),
                 model("ascii", "ascii", 2000.0, 200.0, true, true),
+                model(
+                    "long-𐐀-e\u{0301}-model",
+                    "long-𐐀-e\u{0301}-provider",
+                    1_000_000.0,
+                    8192.0,
+                    true,
+                    false,
+                ),
+                model("tiny", "short", 999.0, 32_768.0, false, true),
             ],
             search: None,
             load_error: None,

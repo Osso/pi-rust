@@ -9,7 +9,7 @@ Frozen source: `packages/coding-agent/src/cli/list-models.ts` at `e731bb033`. Ru
 | `listModels` reads `getAvailable()` and does not read or print `getError()` | `ListModelsRuntime::get_available`; the old `get_error` method and warning path are removed | `differential_list_models::list_models_matches_the_pinned_typescript_source` |
 | Empty catalog and no matching search | Exact stdout guidance and no-match line | Same current-pin differential |
 | Fuzzy search over `${provider} ${id}` | One concatenated native search key | Single-token cross-field fixture `opengpt` |
-| Provider/model locale sorting, six headers, feature flags and UTF-16 padding | `render_model_table`, shared JS collation and `pad_end_utf16` | Current-pin output fixtures for sorting and Unicode identifiers |
+| Provider/model locale sorting, six headers, feature flags and UTF-16 padding | `print_model_table` sorts by provider and ID, then moves both strings into the rows. `print_model_row` writes the header and each row separately to `ListModelsIo`, padding every column (including the last) to its maximum UTF-16 length, not its terminal width. | `differential_list_models::list_models_matches_the_pinned_typescript_source` (sorting and Unicode identifier output fixtures) |
 | Search and registry failures | `JsString` search; the complete availability error propagates without list-layer output | `list_models_preserves_native_search_and_propagates_availability_failure_without_output` |
 | Production startup diagnostics | Main reports model-registry diagnostics before calling `list_models`; the list module does not repeat them | Main startup diagnostics remain a separate caller behavior |
 
