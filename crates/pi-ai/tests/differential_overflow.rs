@@ -104,10 +104,30 @@ fn check_requests() -> Vec<Value> {
             "contextWindow": window}));
         id += 1;
     }
-    let mut cerebras_bodyless = assistant_json("400 status code (no body)", "error", 0, 0, 0);
-    cerebras_bodyless["provider"] = json!("cerebras");
-    requests.push(json!({"id": id, "operation": "check", "message": cerebras_bodyless, "contextWindow": null}));
-    id += 1;
+    let bodyless = "400 status code (no body)";
+    let rate_limited = "400 status code (no body): rate limit exceeded";
+    let too_many_requests = "400 status code (no body): too many requests";
+    // Cerebras error detection takes precedence only on an error stop; successful stops use usage.
+    for (message, stop_reason, input, output, window) in [
+        (bodyless, "error", 0, 0, None),
+        (rate_limited, "error", 0, 0, None),
+        (too_many_requests, "error", 0, 0, None),
+        (rate_limited, "error", 101, 0, Some(100)),
+        (too_many_requests, "error", 101, 0, Some(100)),
+        ("unexpected error", "error", 101, 0, Some(100)),
+        (bodyless, "stop", 100, 0, Some(100)),
+        (bodyless, "stop", 101, 0, Some(100)),
+        (rate_limited, "stop", 101, 0, Some(100)),
+        (bodyless, "length", 98, 0, Some(100)),
+        (bodyless, "length", 99, 0, Some(100)),
+        (too_many_requests, "length", 99, 0, Some(100)),
+        (bodyless, "length", 101, 1, Some(100)),
+    ] {
+        let mut assistant = assistant_json(message, stop_reason, input, 0, output);
+        assistant["provider"] = json!("cerebras");
+        requests.push(json!({"id": id, "operation": "check", "message": assistant, "contextWindow": window}));
+        id += 1;
+    }
     requests.push(json!({"id": id, "operation": "patterns", "samples": error_messages()}));
     requests
 }

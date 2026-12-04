@@ -65,22 +65,17 @@ fn compile(pattern: &str) -> regress::Regex {
 
 /// Check if an assistant message represents a context overflow error.
 pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<f64>) -> bool {
-    if let (StopReason::Error, Some(error_message)) = (message.stop_reason, &message.error_message) {
-        let error_message = super::error_body::fold_ascii_error_text(error_message);
-        let is_non_overflow = non_overflow_regexes()
-            .iter()
-            .any(|pattern| pattern.find_from_ucs2(error_message.units(), 0).next().is_some());
-        let matches_overflow = overflow_regexes()
-            .iter()
-            .any(|pattern| pattern.find_from_ucs2(error_message.units(), 0).next().is_some());
-        let is_cerebras_bodyless = message.provider == "cerebras"
-            && cerebras_bodyless_overflow_regex()
-                .find_from_ucs2(error_message.units(), 0)
-                .next()
-                .is_some();
-        if !is_non_overflow && (matches_overflow || is_cerebras_bodyless) {
-            return true;
+    if message.stop_reason == StopReason::Error {
+        let Some(text) = message.error_message.as_ref().filter(|text| !text.is_empty()) else {
+            return false;
+        };
+        let folded = super::error_body::fold_ascii_error_text(text);
+        let matches = |pattern: &regress::Regex| pattern.find_from_ucs2(folded.units(), 0).next().is_some();
+        if non_overflow_regexes().iter().any(matches) {
+            return false;
         }
+        return overflow_regexes().iter().any(matches)
+            || (message.provider == "cerebras" && matches(cerebras_bodyless_overflow_regex()));
     }
 
     let Some(context_window) = context_window.filter(|window| *window != 0.0 && !window.is_nan()) else {

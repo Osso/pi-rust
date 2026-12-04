@@ -14,6 +14,8 @@ Deleted old-only `range of input length should be` pattern and `isRecoverableLen
 
 RED: 3 overflow tests; exported Unicode regex differential; seeded coding-agent consumer test. GREEN: 14 behavioral + 1 differential + 1 seeded consumer. Revision `718805ff` + slice; `/tmp/pi-rust-repin-delta-ai/ledger.md`. Full agent_session target/checks recorded separately after commit.
 
+Stop-reason gates: error-pattern matching runs only for `error` with nonempty error text. Generic non-overflow exclusions take precedence over both generic overflow patterns and the Cerebras-only bodyless pattern. Usage-based overflow checks apply only to `stop` and `length`. The `differential_overflow` message matrix covers high usage with an excluded error and high usage with `stop`/`length`.
+
 No module-specific gaps or frozen source bugs identified. Typed Rust cannot contain invalid JavaScript message runtime shapes (approved exclusion).
 
 ## Re-pin delta (258073c32)
