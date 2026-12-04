@@ -1,6 +1,6 @@
 # Local `prompt-url-widget.ts`
 
-Source: `/home/osso/Repos/pi/.pi/extensions/prompt-url-widget.ts`, SHA-256 `788941bfbd6e0d319c70a79e9beed1ca39521656ac43e2cf6efa31c5f23e02f1`. This local extension is not part of the pinned `packages/` inventory. Native factory: `native_user_extensions::prompt_url_widget::extension(&ExtensionApi)`. The shared registry owns path selection.
+Source: `/syncthing/Sync/Projects/archive/pi/.pi/extensions/prompt-url-widget.ts`, SHA-256 `788941bfbd6e0d319c70a79e9beed1ca39521656ac43e2cf6efa31c5f23e02f1`. This local extension is not part of the pinned `packages/` inventory. Native factory: `native_user_extensions::prompt_url_widget::extension(&ExtensionApi)`. The shared registry owns path selection.
 
 | Source behavior | Native proof (`oracle/prompt-url-widget/cases.json`) |
 |---|---|
@@ -15,6 +15,6 @@ The fixture runs the actual source with its TUI package, a recording UI, a priva
 From the worktree root, reproduce the source trace and compare it with the committed fixture:
 
 ```sh
-TSX_DISABLE_CACHE=1 /home/osso/Repos/pi/node_modules/.bin/tsx oracle/prompt-url-widget/capture.mjs /home/osso/Repos/pi/.pi/extensions/prompt-url-widget.ts | diff -u oracle/prompt-url-widget/expected.json -
+TSX_DISABLE_CACHE=1 /syncthing/Sync/Projects/archive/pi/node_modules/.bin/tsx oracle/prompt-url-widget/capture.mjs /syncthing/Sync/Projects/archive/pi/.pi/extensions/prompt-url-widget.ts | diff -u oracle/prompt-url-widget/expected.json -
 cargo test --locked --offline -p pi-coding-agent-extensions --lib prompt_url_widget
 ```

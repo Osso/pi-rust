@@ -1,6 +1,6 @@
 # `.pi/extensions/tps.ts` → native TPS
 
-Local source: `/home/osso/Repos/pi/.pi/extensions/tps.ts`, Git blob `f19044b46473543394cd306f06d6cbd82dc67f8f`. This user extension is outside the locked `packages/` inventory. [Behavior contract](../../specs/local-tps.md).
+Local source: `/syncthing/Sync/Projects/archive/pi/.pi/extensions/tps.ts`, Git blob `f19044b46473543394cd306f06d6cbd82dc67f8f`. This user extension is outside the locked `packages/` inventory. [Behavior contract](../../specs/local-tps.md).
 
 | TypeScript behavior | Native replay evidence |
 |---|---|
@@ -14,6 +14,6 @@ Local source: `/home/osso/Repos/pi/.pi/extensions/tps.ts`, Git blob `f19044b4647
 From the repository root:
 
 ```text
-LC_ALL=en_US.UTF-8 node oracle/local-tps.mjs /home/osso/Repos/pi/.pi/extensions/tps.ts
+LC_ALL=en_US.UTF-8 node oracle/local-tps.mjs /syncthing/Sync/Projects/archive/pi/.pi/extensions/tps.ts
 cargo test -p pi-coding-agent-extensions --lib tps::tests::runner_replays_local_ts_sequence
 ```

@@ -20,7 +20,7 @@ entry reads. Rust already returns owned snapshots; no core change is needed.
 Pinned runtime behavior is retained except for these explicitly approved read
 isolation semantics.
 
-The mandatory sandbox hides `/home/osso/Repos/pi` source files. The oracle uses
+The mandatory sandbox hides `/syncthing/Sync/Projects/archive/pi` source files. The oracle uses
 `oracle/extension-examples-l-readonly-session-manager.ts`, a byte-identical copy
 of that commit's helper, wrapping the pinned runner's extension context exactly
 as the fixed runner does. This proves the fixed read contract, not full runtime

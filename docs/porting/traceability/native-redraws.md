@@ -1,6 +1,6 @@
 # Native redraws extension
 
-Source: `/home/osso/Repos/pi/.pi/extensions/redraws.ts`. Native entry: `pi_coding_agent_extensions::native_user_extensions::redraws::factory()`.
+Source: `/syncthing/Sync/Projects/archive/pi/.pi/extensions/redraws.ts`. Native entry: `pi_coding_agent_extensions::native_user_extensions::redraws::factory()`.
 
 | Source behavior | Rust behavior and proof |
 | --- | --- |
