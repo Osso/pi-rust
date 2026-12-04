@@ -371,6 +371,34 @@ async fn headers_replace_exact_keys_then_append_case_variants_before_auth() {
 }
 
 #[tokio::test]
+async fn absent_and_empty_request_header_overrides_keep_client_headers() {
+    let mut source = source_oracle();
+    for (override_kind, http_options) in [("absent", json!({})), ("empty", json!({"headers": {}}))] {
+        for api in ["google-generative-ai", "google-vertex"] {
+            let (listener, origin) = bind_capture().await;
+            let mut case = scenario(api, &origin, http_options.clone()).stream(json!({
+                "apiKey": "client-key",
+                "headers": {"x-shared": "caller", "x-only-caller": "keep-caller"},
+            }));
+            case.model["headers"] = json!({"x-shared": "model", "x-only-model": "keep-model"});
+            let request = capture_payload_request(&mut source, case, default_fetch(), accept_capture(listener)).await;
+            for (name, expected) in [
+                ("x-shared", "caller"),
+                ("x-only-model", "keep-model"),
+                ("x-only-caller", "keep-caller"),
+                ("x-goog-api-key", "client-key"),
+            ] {
+                assert_eq!(
+                    request.headers.get(name).map(String::as_str),
+                    Some(expected),
+                    "{api}, {override_kind}: {name}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn api_version_replaces_or_removes_the_client_version_segment() {
     let mut source = source_oracle();
     for (version, prefix) in [("v1beta1", "/gateway/v1beta1"), ("", "/gateway")] {

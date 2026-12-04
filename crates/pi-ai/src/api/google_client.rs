@@ -453,12 +453,14 @@ impl GoogleClient {
         fetch: &dyn Fetch,
         signal: Option<&AbortSignal>,
     ) -> Result<HeaderList, GoogleRequestError> {
-        // patchHttpOptions merges the record by exact key before Headers.append folds casing.
-        let mut entries = self.headers.clone();
-        if let Some(overrides) = overrides {
-            entries.extend(overrides.iter().map(|(name, value)| (name.clone(), value.clone())));
-        }
-        let mut headers = HeaderList::from_record(&entries)?;
+        let mut headers = if let Some(overrides) = overrides.filter(|headers| !headers.is_empty()) {
+            // Merge by exact key before Headers.append folds casing.
+            let mut merged = self.headers.clone();
+            merged.extend(overrides.iter().map(|(name, value)| (name.clone(), value.clone())));
+            HeaderList::from_record(&merged)?
+        } else {
+            HeaderList::from_record(&self.headers)?
+        };
         if let Some(api_key) = &self.api_key {
             if !headers.contains("x-goog-api-key") {
                 headers.append("x-goog-api-key", api_key)?;

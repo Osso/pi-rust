@@ -125,7 +125,7 @@ Both pinned adapters pass the hook's replacement to `Models.generateContentStrea
 
 | Field | SDK behavior and wire proof |
 |---|---|
-| `headers` | SDK defaults → merged model/caller record → request record (exact-key overwrite at the SDK layers) → case-insensitive append (`; ` for `Cookie`, `, ` for ordinary headers) → add only absent auth headers. ADC still resolves its token before skipping an existing `authorization` header. `headers_replace_exact_keys_then_append_case_variants_before_auth`. |
+| `headers` | SDK defaults → merged model/caller record → request record (exact-key overwrite at the SDK layers) → case-insensitive append (`; ` for `Cookie`, `, ` for ordinary headers) → add only absent auth headers. If `onPayload` omits `config.httpOptions.headers` or supplies an empty header record, the request retains the client headers. ADC still resolves its token before skipping an existing `authorization` header. `headers_replace_exact_keys_then_append_case_variants_before_auth`. |
 | `apiVersion` | Replace the client version; an empty string omits the segment. `api_version_replaces_or_removes_the_client_version_segment`. |
 | `baseUrl` | Replace the origin and base path, strip one trailing slash, and preserve the chosen version rather than re-detecting it. `base_url_changes_the_origin_and_path_without_recomputing_api_version`. |
 | `baseUrlResourceScope` | `COLLECTION` suppresses the Vertex ADC project/location prefix without clearing the version. `base_url_resource_scope_omits_the_vertex_adc_project_prefix`. |
