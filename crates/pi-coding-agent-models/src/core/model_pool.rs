@@ -16,7 +16,7 @@ use pi_ai::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
 use pi_ai::utils::provider_retry::DEFAULT_MAX_RETRY_DELAY_MS;
-use pi_ai::utils::retry::{is_quota_exhaustion_error, is_rate_limit_error};
+use pi_ai::utils::retry::classify_provider_error;
 use pi_js_compat::abort::{AbortSignal, AbortSubscription};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
@@ -235,7 +235,7 @@ impl ModelPools {
             let input = (request.stream_member)(member.clone(), request.context.clone(), request.options.clone(), auth)
                 .await
                 .map_err(|error| error.message)?;
-            let Some(rotation_error) = forward_member(
+            let Some((rotation_error, cooldown)) = forward_member(
                 member,
                 input,
                 &request.sender,
@@ -252,7 +252,6 @@ impl ModelPools {
             let AssistantMessageEvent::Error { error, .. } = &rotation_error else {
                 return Err("pool rotation requires an error event".into());
             };
-            let cooldown = member_cooldown(error, max_retry_delay_ms);
             if cooldown.rate_limited {
                 last_rate_limit_message = error.error_message.clone();
                 rate_limited_now.insert(key.clone());
@@ -534,7 +533,7 @@ async fn forward_member(
     sender: &AssistantMessageEventSender,
     signal: Option<&AbortSignal>,
     max_retry_delay_ms: f64,
-) -> Result<Option<AssistantMessageEvent>, JsString> {
+) -> Result<Option<(AssistantMessageEvent, MemberCooldown)>, JsString> {
     let first = match read_until_output(&mut input, signal).await {
         Ok(Some(first)) => first,
         Ok(None) => return Ok(None),
@@ -544,9 +543,9 @@ async fn forward_member(
         }
     };
     if let Some(AssistantMessageEvent::Error { error, .. }) = &first.event
-        && rotates_before_output(error, max_retry_delay_ms)
+        && let Some(cooldown) = rotation_cooldown(error, max_retry_delay_ms)
     {
-        return Ok(first.event);
+        return Ok(first.event.map(|event| (event, cooldown)));
     }
     let mut finished = first.event.as_ref().is_some_and(is_final_event);
     for event in first.starts.into_iter().chain(first.event) {
@@ -627,28 +626,24 @@ async fn next_member_event(
     }
 }
 
-fn rotates_before_output(message: &AssistantMessage, max_retry_delay_ms: f64) -> bool {
-    is_quota_exhaustion_error(message) || is_rate_limit_error(message) || exceeds_retry_cap(message, max_retry_delay_ms)
-}
-
-fn exceeds_retry_cap(message: &AssistantMessage, max_retry_delay_ms: f64) -> bool {
-    message
+fn rotation_cooldown(message: &AssistantMessage, max_retry_delay_ms: f64) -> Option<MemberCooldown> {
+    let exceeds_cap = message
         .retry_after_ms
-        .is_some_and(|delay| max_retry_delay_ms > 0.0 && delay > max_retry_delay_ms)
-}
-
-fn member_cooldown(message: &AssistantMessage, max_retry_delay_ms: f64) -> MemberCooldown {
-    let now = Instant::now();
-    let rate_limited = is_rate_limit_error(message) && !exceeds_retry_cap(message, max_retry_delay_ms);
+        .is_some_and(|delay| max_retry_delay_ms > 0.0 && delay > max_retry_delay_ms);
+    let classification = classify_provider_error(message);
+    if !exceeds_cap && !classification.quota_exhausted && !classification.rate_limited {
+        return None;
+    }
+    let rate_limited = classification.rate_limited && !exceeds_cap;
     let delay_ms = if rate_limited {
         message.retry_after_ms.unwrap_or(POOL_RATE_LIMIT_COOLDOWN_MS as f64)
     } else {
         POOL_EXHAUSTION_COOLDOWN_MS as f64
     };
-    MemberCooldown {
-        until: cooldown_expiry(now, delay_ms),
+    Some(MemberCooldown {
+        until: cooldown_expiry(Instant::now(), delay_ms),
         rate_limited,
-    }
+    })
 }
 
 fn cooldown_expiry(now: Instant, delay_ms: f64) -> Option<Instant> {

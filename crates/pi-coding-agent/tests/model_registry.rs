@@ -648,6 +648,7 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
         .await
         .unwrap();
     assert_eq!(expired_result.provider, "pool-third");
+    // Both failures requested the same short delay, but only the throughput cooldown expires.
     assert_eq!(
         *calls.lock().unwrap(),
         vec![
@@ -873,6 +874,7 @@ async fn pool_stream_skips_a_member_whose_auth_resolution_fails() {
 type PoolProviderCalls = Arc<Mutex<Vec<(String, Option<JsString>)>>>;
 
 fn register_pool_rotation_provider(registry: &ModelRegistry, api: &str, calls: &PoolProviderCalls) {
+    const RETRY_AFTER_MS: f64 = 2_000.0;
     let captured = Arc::clone(calls);
     registry
         .register_provider(
@@ -895,7 +897,8 @@ fn register_pool_rotation_provider(registry: &ModelRegistry, api: &str, calls: &
                     match model.provider.as_str() {
                         "pool-first" => {
                             message.stop_reason = StopReason::Error;
-                            message.error_message = Some("insufficient_quota".into());
+                            message.error_message = Some("429 insufficient_quota".into());
+                            message.retry_after_ms = Some(RETRY_AFTER_MS);
                             sender.push(AssistantMessageEvent::Error {
                                 reason: ErrorReason::Error,
                                 error: message,
@@ -903,8 +906,8 @@ fn register_pool_rotation_provider(registry: &ModelRegistry, api: &str, calls: &
                         }
                         "pool-second" => {
                             message.stop_reason = StopReason::Error;
-                            message.error_message = Some("rate limit exceeded".into());
-                            message.retry_after_ms = Some(2_000.0);
+                            message.error_message = Some("Request too large on tokens per min".into());
+                            message.retry_after_ms = Some(RETRY_AFTER_MS);
                             sender.push(AssistantMessageEvent::Error {
                                 reason: ErrorReason::Error,
                                 error: message,
