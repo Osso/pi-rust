@@ -422,6 +422,7 @@ pub struct SseJsonStream {
     buffer: Vec<u8>,
     frame_start: usize,
     eof: bool,
+    finished: bool,
     saw_done_marker: bool,
     signal: Option<AbortSignal>,
     headers: BTreeMap<String, String>,
@@ -436,6 +437,7 @@ impl SseJsonStream {
             buffer: Vec::new(),
             frame_start: 0,
             eof: false,
+            finished: false,
             saw_done_marker: false,
             signal,
             headers: headers.into_iter().collect(),
@@ -445,6 +447,18 @@ impl SseJsonStream {
     }
 
     pub async fn next_event(&mut self) -> Result<Option<JsValue>, SdkError> {
+        if self.finished {
+            return Ok(None);
+        }
+        let result = self.read_event().await;
+        if !matches!(result, Ok(Some(_))) {
+            self.finished = true;
+            self.body = None;
+        }
+        result
+    }
+
+    async fn read_event(&mut self) -> Result<Option<JsValue>, SdkError> {
         loop {
             if self.pending.is_empty() {
                 self.fill_events().await?;
@@ -532,10 +546,7 @@ impl SseJsonStream {
                     self.eof = true;
                     return Ok(());
                 }
-                Some(Err(error)) => {
-                    self.decoder.pending_cr = false;
-                    return Err(SdkError::Message(error.message));
-                }
+                Some(Err(error)) => return Err(SdkError::Message(error.message)),
                 None => self.eof = true,
             }
         }
@@ -933,6 +944,66 @@ mod tests {
             let expected = rejection.map_or(Ok(None), |message| Err(message.into()));
             assert_eq!(terminal, expected, "{case}");
         }
+    }
+
+    #[tokio::test]
+    async fn sse_fuses_after_buffered_provider_error() {
+        let chunk = b"data: {\"error\":{\"message\":\"provider failed\"}}\n\n\
+                      data: {\"id\":\"buffered\"}\n\n";
+        let body = ScriptedBody(VecDeque::from([Ok(chunk.to_vec())]));
+        let mut stream = SseJsonStream::new(Some(Box::new(body)), None, vec![]);
+
+        let error = stream.next_event().await.expect_err("expected the provider error");
+        let super::SdkError::Provider(error) = error else {
+            panic!("expected a provider error, got {error:?}");
+        };
+        assert_eq!(error.message, "provider failed");
+
+        let next = stream.next_event().await;
+        assert!(
+            matches!(next, Ok(None)),
+            "reader resumed after provider error: {next:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn sse_fuses_after_body_read_error() {
+        let tail = b"data: {\"id\":\"tail\"}\r\n\r";
+        let body = ScriptedBody(VecDeque::from([Ok(tail.to_vec())]));
+        let mut clean = SseJsonStream::new(Some(Box::new(body)), None, vec![]);
+        assert_eq!(
+            clean.next_event().await.unwrap(),
+            Some(pi_js_compat::js_json!({"id":"tail"}))
+        );
+        assert_eq!(clean.next_event().await.unwrap(), None);
+
+        let read_failure = "body read failed before EOF";
+        let body = ScriptedBody(VecDeque::from([
+            Ok(tail.to_vec()),
+            Err(CallbackError::new(read_failure)),
+        ]));
+        let mut stream = SseJsonStream::new(Some(Box::new(body)), None, vec![]);
+        let error = stream.next_event().await.expect_err("expected the body read error");
+        assert_eq!(format_sdk_error(&error, None), read_failure);
+
+        let next = stream.next_event().await;
+        assert!(
+            matches!(next, Ok(None)),
+            "reader resumed after body read error: {next:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn sse_fuses_after_missing_body_error() {
+        let mut stream = SseJsonStream::new(None, None, vec![]);
+        let error = stream.next_event().await.expect_err("expected the missing body error");
+        assert_eq!(
+            format_sdk_error(&error, None),
+            "Attempted to iterate over a response with no body"
+        );
+
+        let next = stream.next_event().await;
+        assert!(matches!(next, Ok(None)), "reader repeated missing body error: {next:?}");
     }
 
     #[tokio::test]
