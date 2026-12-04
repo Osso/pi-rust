@@ -81,6 +81,12 @@ The pinned `generateContentConfigToMldev` and `generateContentConfigToVertex` co
 
 `payload_replacement_matches_null_and_string_config` compares complete serialized request bodies with the pinned SDK on both adapters. A null instruction is omitted; an explicit `""` sends `{"parts":[{"text":""}],"role":"user"}`. The nonempty case preserves `Answer in français 😀`. All cases omit null tool settings and retain numeric `temperature: 0`. Object-valued instructions still use the existing content transformer.
 
+## `enableEnhancedCivicAnswers` after `onPayload` replacement
+
+The pinned `generateContentParametersToVertex` converts the model and contents before it calls `generateContentConfigToVertex`. The config converter checks `enableEnhancedCivicAnswers` with `!== undefined`, so both `false` and `null` cause `enableEnhancedCivicAnswers parameter is not supported in Gemini Enterprise Agent Platform (previously known as Vertex AI).` before HTTP. AI Studio uses `!= null` and sends `false` in `generationConfig.enableEnhancedCivicAnswers` but omits `null` (`@google/genai/dist/node/index.mjs:10111–10116,10288–10290,10326–10346`).
+
+`payload_replacement_civic_answers_matches_frozen` in `crates/pi-ai/tests/differential_google_api.rs` compares both values on both adapters. It checks zero requests and the exact error event and result on Vertex, and one request with the field set to `false` or absent on AI Studio. The validation order comes from the SDK source; this test supplies a valid model and contents.
+
 ## Per-request `config.httpOptions` (w84 finding 2)
 
 Both pinned adapters pass the hook's replacement to `Models.generateContentStreamInternal`. SDK 1.52.0 forwards `config.httpOptions` (`dist/node/index.mjs:15128–15189`); `ApiClient` patches the client options before constructing the URL, merging the body, and appending auth (`13041–13184`, `13335–13350`, `13512–13570`, `19448–19481`). The five regressions in `crates/pi-ai/tests/differential_google_api/payload_http_options.rs` compare the frozen SDK request with the method, target, headers, and body sent to a Rust loopback capture server.

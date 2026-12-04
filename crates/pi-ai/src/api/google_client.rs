@@ -375,6 +375,17 @@ impl GoogleClient {
         {
             return Err(GoogleRequestError::new("contents are required", None));
         }
+        if self.endpoint.vertexai
+            && params
+                .get("config")
+                .and_then(|config| config.get("enableEnhancedCivicAnswers"))
+                .is_some()
+        {
+            return Err(GoogleRequestError::new(
+                "enableEnhancedCivicAnswers parameter is not supported in Gemini Enterprise Agent Platform (previously known as Vertex AI).",
+                None,
+            ));
+        }
         let options = RequestHttpOptions::from_params(params);
         let url = self.request_url(&model, &options)?;
         let request_signal = google_request_signal(signal);

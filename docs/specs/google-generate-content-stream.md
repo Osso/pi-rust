@@ -21,6 +21,7 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 - [x] Apply JavaScript `trim()` to the SDK's `GOOGLE_GEMINI_BASE_URL` and `GOOGLE_VERTEX_BASE_URL` process environment overrides before constructing the request URL.
 - [x] On Vertex, convert `publisher/model/extra` to `publishers/publisher/models/model` and discard segments after the second. Leave valid names that start with `models/`, `projects/`, or `publishers/` unchanged at this step. On AI Studio, keep `models/` and `tunedModels/` names unchanged and add `models/` to other names without splitting them.
 - [x] After `onPayload` replaces the payload, omit `config.systemInstruction`, `config.toolConfig`, and `config.tools` from the AI Studio and Vertex request bodies when their values are `null`. Keep `config.temperature: 0` as `generationConfig.temperature: 0`.
+- [x] After `onPayload` replaces the payload, Vertex rejects a present `config.enableEnhancedCivicAnswers`, including `false` and `null`, after it checks the model and contents and before it sends HTTP. AI Studio sends `false` as `generationConfig.enableEnhancedCivicAnswers` and omits the field when its value is `null`.
 - [x] Merge model headers before caller headers. Caller values replace matching names case-insensitively, and a caller `null` value removes an earlier header.
 - [x] Use the authorized-user or service-account ADC quota project for the Vertex `x-goog-user-project` header. A nonempty process `GOOGLE_CLOUD_QUOTA_PROJECT` overrides the file during default discovery, not when Pi supplies a credential filename. An explicit request header wins, even if empty. API-key mode does not add an ADC quota header.
 - [x] Expose optional `GoogleChunk.prompt_feedback.block_reason` as `JsString` so the stream error preserves source string units.
@@ -56,6 +57,7 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 - `crates/pi-ai/tests/google_api.rs::gemini_http_error_uses_json_body_with_duplicate_content_type_headers` — raw HTTP/1 loopback on the default transport; see the [separate pinned SDK control](../porting/traceability/google-client.md#final-non-ok-http-response-api-status-vs-adapter-message).
 - `crates/pi-ai/tests/differential_google_api.rs` — `google_empty_messages_and_model_validation_order_match_frozen` compares both adapter errors and request counts with the pin.
 - `crates/pi-ai/tests/differential_google_api/payload_http_options.rs::payload_replacement_matches_null_and_string_config` — pinned SDK and loopback wire comparison for null, empty, and non-ASCII system instructions, null tool settings, and numeric zero on both adapters.
+- `crates/pi-ai/tests/differential_google_api.rs::payload_replacement_civic_answers_matches_frozen` — compares both adapters with the pinned SDK for `false` and `null`, including zero Vertex requests, the exact error, and the AI Studio request field.
 - `oracle/google-api-oracle.ts` — dispatches to the frozen provider modules.
 
 ## Known gaps (current cycle)

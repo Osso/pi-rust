@@ -1149,6 +1149,53 @@ async fn differential_google_generative_ai() {
 }
 
 #[tokio::test]
+async fn payload_replacement_civic_answers_matches_frozen() {
+    const MODEL: &str = "gemini-2.5-flash";
+    const FIELD: &str = "enableEnhancedCivicAnswers";
+    const UNSUPPORTED: &str = "enableEnhancedCivicAnswers parameter is not supported in Gemini Enterprise Agent Platform (previously known as Vertex AI).";
+
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let response = sse_events_response(&text_events("ok"));
+    for (id, api, model, value) in [
+        (514, "google-generative-ai", gemini_model(MODEL), Some(false)),
+        (515, "google-generative-ai", gemini_model(MODEL), None),
+        (516, "google-vertex", vertex_model(MODEL), Some(false)),
+        (517, "google-vertex", vertex_model(MODEL), None),
+    ] {
+        let scenario = Scenario::new(id, api, model)
+            .on_payload_patch(json!({
+                "model": MODEL,
+                "contents": [{"role": "user", "parts": [{"text": "patched"}]}],
+                "config": {(FIELD): value},
+            }))
+            .responses(vec![response.clone()]);
+        let capture = run_scenario(&mut oracle, scenario).await;
+        let result = &capture["result"];
+        if api == "google-vertex" {
+            assert_eq!(capture["requests"], json!([]), "{api}: {value:?}");
+            assert_eq!(result["stopReason"], "error", "{api}: {value:?}");
+            assert_eq!(result["errorMessage"], UNSUPPORTED, "{api}: {value:?}");
+            assert_eq!(
+                capture["events"],
+                json!([{"type": "error", "reason": "error", "error": result}])
+            );
+            continue;
+        }
+
+        assert_eq!(result["stopReason"], "stop", "{api}: {value:?}");
+        let requests = capture["requests"].as_array().expect("recorded requests");
+        assert_eq!(requests.len(), 1, "{api}: {value:?}");
+        let raw_body = requests[0]["body"].as_str().expect("recorded request body");
+        let body: Value = serde_json::from_str(raw_body).expect("request JSON");
+        assert_eq!(
+            body["generationConfig"].get(FIELD),
+            value.map(Value::Bool).as_ref(),
+            "{api}: {value:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn supplied_tool_ids_that_look_generated_remain_exact() {
     let id = "caller_1234567890123_7";
     let events = vec![json!({"candidates":[{"content":{"parts":[{"functionCall":{
