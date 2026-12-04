@@ -161,17 +161,18 @@ impl Chalk {
     /// Apply a style chain (outermost first) to `text`.
     pub fn paint(&self, styles: &[Style], text: impl Into<JsString>) -> JsString {
         let text = text.into();
-        if self.level == Level::Plain || text.is_empty() {
+        if self.level == Level::Plain || styles.is_empty() || text.is_empty() {
             return text;
         }
 
-        let open = styles.iter().map(|style| style.open()).collect::<String>();
-        let close = styles.iter().rev().map(|style| style.close()).collect::<String>();
-        let mut body = reopen_embedded_closes(&text, styles);
-        if body.contains('\n') {
-            body = encase_lines(&body, &close, &open);
-        }
-        JsString::from(open) + body + close
+        let open: Vec<u16> = styles.iter().flat_map(|style| style.open().encode_utf16()).collect();
+        let close: Vec<u16> = styles
+            .iter()
+            .rev()
+            .flat_map(|style| style.close().encode_utf16())
+            .collect();
+        let body = reopen_embedded_closes(text, styles);
+        encase_lines(body.units(), &open, &close)
     }
 
     pub fn red(&self, text: impl Into<JsString>) -> JsString {
@@ -440,29 +441,31 @@ fn has_flag(argv: &[String], flag: &str) -> bool {
     }
 }
 
-fn reopen_embedded_closes(text: &JsString, styles: &[Style]) -> JsString {
-    if !text.contains('\u{1b}') {
-        return text.to_owned();
+fn reopen_embedded_closes(text: JsString, styles: &[Style]) -> JsString {
+    if !text.units().contains(&0x1b) {
+        return text;
     }
-    styles.iter().rev().fold(text.to_owned(), |current, style| {
+    styles.iter().rev().fold(text, |current, style| {
         current.replace(style.close(), format!("{}{}", style.close(), style.open()))
     })
 }
 
-fn encase_lines(text: &JsString, prefix: &str, postfix: &str) -> JsString {
-    let mut result = JsString::default();
-    let mut line_start = 0;
-    while let Some(index) = text.find_from('\n', line_start) {
-        let has_carriage_return = index > 0 && text.units()[index - 1] == u16::from(b'\r');
-        let line_end = if has_carriage_return { index - 1 } else { index };
-        result.push_str(text.slice(line_start, line_end));
-        result.push_str(prefix);
-        result.push_str(if has_carriage_return { "\r\n" } else { "\n" });
-        result.push_str(postfix);
-        line_start = index + 1;
+fn encase_lines(text: &[u16], open: &[u16], close: &[u16]) -> JsString {
+    let mut output = Vec::with_capacity(open.len() + text.len() + close.len());
+    output.extend_from_slice(open);
+    let mut remaining = text;
+    while let Some(lf) = remaining.iter().position(|&unit| unit == u16::from(b'\n')) {
+        let line = &remaining[..lf];
+        let content = line.strip_suffix(&[u16::from(b'\r')]).unwrap_or(line);
+        output.extend_from_slice(content);
+        output.extend_from_slice(close);
+        output.extend_from_slice(&remaining[content.len()..=lf]);
+        output.extend_from_slice(open);
+        remaining = &remaining[lf + 1..];
     }
-    result.push_str(text.slice(line_start, text.len()));
-    result
+    output.extend_from_slice(remaining);
+    output.extend_from_slice(close);
+    JsString::from_utf16(output)
 }
 
 fn teamcity_version_regex() -> &'static Regex {

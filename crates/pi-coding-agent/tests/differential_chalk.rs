@@ -42,24 +42,49 @@ fn chalk_styling_matches_the_pinned_chalk_package() {
 fn native_chalk_styles_preserve_unmatched_units_and_reopen_lines() {
     use pi_js_compat::js_json::JsValue;
     let mut oracle = oracle::TsOracle::spawn("chalk-oracle.ts", "node_modules/chalk/source/index.js");
+    let cases: &[(&[Style], &str)] = &[
+        (&[Style::Bold, Style::Red], r#""\ud800""#),
+        (&[Style::Bold, Style::Red], r#""\udfff""#),
+        (&[Style::Bold, Style::Red], r#""\ud800\r\n\udfff\u001b[22m\ud800""#),
+        (&[Style::Bold, Style::Red], r#""😀\ud800\n\udfff""#),
+        (
+            &[Style::Bold, Style::Dim],
+            r#""\ud800\u001b[22m\u001b[22m\udfff\n\ud800\r\n\udfff""#,
+        ),
+        (
+            &[Style::Dim, Style::Bold],
+            r#""\udfff\u001b[22m\ud800\u001b[22m\udfff""#,
+        ),
+        (
+            &[Style::Red, Style::Blue],
+            r#""\ud800\u001b[39m\u001b[39m\udfff\r\n\ud800\n\udfff""#,
+        ),
+        (
+            &[Style::Blue, Style::Red],
+            r#""\udfff\u001b[39m\ud800\u001b[39m\udfff""#,
+        ),
+        (
+            &[Style::Reset, Style::Bold, Style::Reset],
+            r#""\ud800\u001b[0m\u001b[0m\udfff\n\u001b[22m\ud800\r\n""#,
+        ),
+    ];
     for level in [Level::Plain, Level::Basic, Level::Ansi256, Level::Ansi16m] {
-        for wire in [
-            r#""\ud800""#,
-            r#""\udfff""#,
-            r#""\ud800\r\n\udfff\u001b[22m\ud800""#,
-            r#""😀\ud800\n\udfff""#,
-        ] {
+        for &(styles, wire) in cases {
             let text = pi_js_compat::js_json::parse_lossless(wire)
                 .unwrap()
                 .as_string()
                 .unwrap()
                 .clone();
             let expected = oracle.request(&pi_js_compat::js_json!({
-                "id":REQUEST_ID,"operation":"style","cases":[{"name":"raw","level":level.number(),"styles":["bold","red"],"text":text}]
+                "id":REQUEST_ID,"operation":"style","cases":[{"name":"raw","level":level.number(),"styles":styles.iter().map(|style| chalk_name(*style)).collect::<Vec<_>>(),"text":text}]
             }));
             let expected = &expected["output"]["results"].as_array().unwrap()[0]["value"];
-            let actual = Chalk::new(level).paint(&[Style::Bold, Style::Red], &text);
-            assert_eq!(JsValue::String(actual), *expected);
+            let actual = Chalk::new(level).paint(styles, &text);
+            assert_eq!(
+                JsValue::String(actual),
+                *expected,
+                "chalk mismatch for {level:?}, {styles:?}, {wire}"
+            );
         }
     }
 }
@@ -172,7 +197,7 @@ fn chalk_name(style: Style) -> &'static str {
 }
 
 fn style_cases() -> Vec<StyleCase> {
-    let chains: [&[Style]; 18] = [
+    let chains: &[&[Style]] = &[
         &[],
         &[Style::Red],
         &[Style::Bold],
@@ -191,6 +216,13 @@ fn style_cases() -> Vec<StyleCase> {
         &[Style::Bold, Style::Cyan],
         &[Style::Bold, Style::Cyan, Style::Underline],
         &[Style::Red, Style::Underline, Style::Italic],
+        &[Style::Bold, Style::Dim],
+        &[Style::Dim, Style::Bold],
+        &[Style::Red, Style::Blue],
+        &[Style::Blue, Style::Red],
+        &[Style::Reset, Style::Reset],
+        &[Style::Reset, Style::Bold, Style::Reset],
+        &[Style::Bold, Style::Red, Style::Dim, Style::Blue],
     ];
     let texts = [
         "",
@@ -219,6 +251,13 @@ fn style_cases() -> Vec<StyleCase> {
         "a\x1b[33m\nb\x1b[39m",
         "line1\nline2\n",
         "a\r\nb\nc",
+        "\n\r\na\n\r\nb\r\n\n",
+        "a\x1b[22m\x1b[22mb\x1b[22mc",
+        "a\x1b[39m\x1b[39mb\x1b[39mc",
+        "a\x1b[0m\x1b[0mb\x1b[0mc",
+        "\x1b[22m\x1b[39m\x1b[0m\x1b[39m\x1b[22m",
+        "a\x1b[22m\r\n\x1b[39mb\n\x1b[0m\r\nc",
+        "\x1b[39m\n\x1b[22m\r\n\x1b[0m",
     ];
     let levels = [Level::Plain, Level::Basic, Level::Ansi256, Level::Ansi16m];
 

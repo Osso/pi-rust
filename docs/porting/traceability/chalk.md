@@ -8,10 +8,13 @@ Rust port: `crates/pi-coding-agent-base/src/utils/chalk.rs`.
 
 Differential proof:
 
-- Request `26100` runs the real `Chalk` class at levels 0-3 over 1872 generated cases
-  (4 levels x 18 style chains x 26 texts: empty, plain, spaces, tabs, `\n`, `\r\n`, mixed
-  newlines, trailing newline, lone `\r`, unicode, ESC-only, and strings containing the styles'
-  own close codes).
+- Request `26100` uses the real `Chalk` class at levels 0-3 over 3300 generated cases
+  (4 levels x 25 style chains x 33 texts). The fixture includes no styles, empty text, ordinary
+  text, Unicode, lone CR, consecutive and mixed LF/CRLF, leading/trailing newlines, ESC-only,
+  and repeated or mixed close codes with shared-close and repeated-reset chains.
+- `native_chalk_styles_preserve_unmatched_units_and_reopen_lines` compares 36 lossless cases
+  (4 levels x 9 chain/text pairs), using unmatched UTF-16 units, a non-BMP scalar, LF/CRLF,
+  repeated modifier/foreground closes in both stack orders, and repeated reset styles.
 - `oracle/chalk-detect-oracle.mjs` imports the pinned `createSupportsColor` in a child node
   process per environment/argv scenario and reports the levels for `isTTY` true and false;
   76 scenarios x 2 TTY states are compared with `detect_level_for`.
@@ -19,12 +22,13 @@ Differential proof:
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
 | `index.js` `applyOptions` | Level is an integer 0-3; invalid levels throw | `Level` enum (`Plain`/`Basic`/`Ansi256`/`Ansi16m`), `Level::number`, `Level::from_number`; typed API excludes invalid levels |
-| `index.js` `createStyler` | `openAll` = parent opens then own open; `closeAll` = own close then parent closes | `Chalk::paint` builds `open` in order and `close` in reverse order; `chained_styles_nest_open_and_close_codes`, differential 26100 |
+| `index.js` `createStyler` | `openAll` = parent opens then own open; `closeAll` = own close then parent closes | `Chalk::paint` encodes `open` once in order and `close` once in reverse order; `chained_styles_nest_open_and_close_codes`, differential 26100 |
 | `index.js` `applyStyle` level guard | Level 0 returns the input untouched | `plain_level_emits_no_codes`, differential 26100 (level 0) |
 | `index.js` `applyStyle` empty guard | Empty string returns `""` with no codes | `empty_text_stays_empty`, differential 26100 |
-| `index.js` `applyStyle` nested-close loop | When the text contains ESC, each style replaces its close code with `close + open` from innermost to outermost | `reopen_embedded_closes`; `embedded_close_code_reopens_the_style`, differential 26100 |
-| `utilities.js` `stringEncaseCRLFWithFirstIndex` | Close before and re-open after every `\n`; a preceding `\r` stays inside the escaped line break | `encase_lines`; `newlines_close_before_and_reopen_after`, differential 26100 |
-| `index.js` `createBuilder` | Single-argument builder applies the style chain | `Chalk::paint(&[Style], &str)` plus per-style helpers (`red`, `dim`, `yellow`, `bold`, `green`, `cyan`, `italic`, `strikethrough`, `blue`, `underline`, `gray`, `magenta`, `inverse`); `named_style_helpers_match_paint` |
+| `index.js` `applyStyle` no-styler guard | An empty style chain returns the input unchanged, including newlines | `Chalk::paint` bypasses wrapper assembly and line processing for no styles, just as for level 0 or empty text; `no_styles_leaves_text_untouched`, differential 26100 |
+| `index.js` `applyStyle` nested-close loop | When the text contains ESC, each style replaces its close code with `close + open` from innermost to outermost | `reopen_embedded_closes` retains the ordered innermost-to-outermost replacement passes (including shared closes and repeated resets); no ESC returns the body unchanged. `embedded_close_code_reopens_the_style`, both styling differential fixtures |
+| `utilities.js` `stringEncaseCRLFWithFirstIndex` | Close before and re-open after every `\n`; a preceding `\r` stays inside the escaped line break | `encase_lines` borrows UTF-16 line runs and LF/CRLF slices from the body; appends content, close, newline, and open to one output buffer with the outer wrappers, without constructing an intermediate encased string. `newlines_close_before_and_reopen_after`, both styling differential fixtures |
+| `index.js` `createBuilder` | Single-argument builder applies the style chain | `Chalk::paint(&[Style], impl Into<JsString>)` plus per-style helpers (`red`, `dim`, `yellow`, `bold`, `green`, `cyan`, `italic`, `strikethrough`, `blue`, `underline`, `gray`, `magenta`, `inverse`); `named_style_helpers_match_paint` |
 | `vendor/ansi-styles/index.js` `styles` | Exact open/close SGR codes for modifiers and foreground colors; `gray`/`grey` alias `blackBright` (90) | `Style::{open, close}` (9 modifiers, 16 foreground colors + `Gray`); `basic_style_codes_match_ansi_styles`, differential 26100 |
 | `vendor/supports-color/index.js` `hasFlag` | Flag lookup with `-`/`--` prefix and `--` terminator cutoff | `has_flag`; `level_detection_honors_color_argv_flags`, differential scenarios `flag *` |
 | `vendor/supports-color/index.js` `flagForceColor` | `--no-color(s)`, `--color=false/never` force 0; `--color(s)`, `--color=true/always` force 1 | `argv_force_color`; differential scenarios `flag color*`, `flag no color*` |
@@ -62,6 +66,7 @@ Differential proof:
 
 - Focused cases: 10 in `crates/pi-coding-agent/tests/chalk.rs`, 2 in
   `crates/pi-coding-agent/tests/deprecation.rs`.
-- Differential: request `26100` (1872 styling cases) and 76 environment/argv scenarios x 2 TTY
-  states for level detection.
+- Differential fixtures in `crates/pi-coding-agent/tests/differential_chalk.rs`: request `26100`
+  (3300 generated styling cases and 36 lossless styling cases) and 76 environment/argv scenarios
+  x 2 TTY states for level detection.
 - Bug-hunt fix (w31): frozen coding-agent never uses `chalkStderr`; `Chalk::stderr` is removed and every stderr message uses the default stdout-level instance. Test `argument_errors_are_colored_by_the_stdout_terminal`.
