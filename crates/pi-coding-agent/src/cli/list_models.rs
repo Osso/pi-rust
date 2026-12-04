@@ -34,7 +34,7 @@ impl ListModelsIo for StdioListModelsIo {
     }
 }
 
-/// `listModels`: console effects occur before a later registry rejection.
+/// `listModels`: an availability error propagates before any list output.
 pub async fn list_models(
     runtime: &dyn ListModelsRuntime,
     search_pattern: Option<&JsString>,
