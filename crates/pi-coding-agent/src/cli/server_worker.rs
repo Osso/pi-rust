@@ -510,6 +510,16 @@ pub(super) fn question_key(session_id: &JsString, dialog_id: &JsString) -> JsStr
     JsString::join([session_id.clone(), dialog_id.clone()], ":")
 }
 
+pub(super) fn dismiss_answered_dialog(worker: &mut Worker, id: &JsString) {
+    if worker.pending_dialogs.shift_remove(id).is_some() {
+        let event = JsValue::object([
+            ("type", JsValue::String("extension_ui_dismiss".into())),
+            ("id", JsValue::String(id.clone())),
+        ]);
+        forward_worker_event(worker, event);
+    }
+}
+
 fn forward_worker_event(worker: &mut Worker, event: JsValue) {
     worker.sequence = worker.sequence.wrapping_add(1);
     let sequence = worker.sequence;

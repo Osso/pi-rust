@@ -946,12 +946,34 @@ async fn late_attaching_client_receives_pending_secret_dialog_and_answer_removes
     );
     let expected_dialogs = source_pending_dialog_snapshot(&mut source, &fixture, &session, "control", &dialogs);
     assert_eq!(dialogs, expected_dialogs);
+
+    let mut observer = tokio::io::BufReader::new(UnixStream::connect(&socket_path).await.unwrap());
+    let observed = daemon_data(
+        daemon_request(
+            &mut observer,
+            json!({"id":"observe-before-answer","type":"attach_session","sessionId":session["sessionId"],"mode":"observe"}),
+        )
+        .await,
+    );
+    assert_eq!(observed["snapshot"]["pending_dialogs"], dialogs);
+    let first_sequence = observed["firstSequence"].as_u64().expect("observer attach sequence");
+
     daemon_rpc(
         &mut late_client,
         &session,
         json!({"type":"extension_ui_response","id":dialogs[0]["id"],"value":SECRET}),
     )
     .await;
+    let dismissed = daemon_event(&mut observer, |frame| frame["event"]["type"] == "extension_ui_dismiss").await;
+    assert_eq!(dismissed["type"], "session_event");
+    assert_eq!(dismissed["sessionId"], session["sessionId"]);
+    assert_eq!(dismissed["runtimeInstanceId"], session["runtimeInstanceId"]);
+    assert!(dismissed["sequence"].as_u64().expect("dismissal sequence") >= first_sequence);
+    assert_eq!(
+        dismissed["event"],
+        json!({"type":"extension_ui_dismiss","id":dialogs[0]["id"]})
+    );
+
     let (follow_up, context) = provider.request().await;
     assert!(context.to_string().contains("Saved secret to"));
     assert_eq!(std::fs::read_to_string(&destination).unwrap(), format!("{SECRET}\n"));
@@ -965,10 +987,10 @@ async fn late_attaching_client_receives_pending_secret_dialog_and_answer_removes
     .await;
     daemon_event(&mut late_client, |frame| frame["event"]["type"] == "agent_end").await;
 
-    let mut observer = tokio::io::BufReader::new(UnixStream::connect(socket_path).await.unwrap());
+    let mut late_observer = tokio::io::BufReader::new(UnixStream::connect(socket_path).await.unwrap());
     let observed = daemon_data(
         daemon_request(
-            &mut observer,
+            &mut late_observer,
             json!({"id":"attach-after-answer","type":"attach_session","sessionId":session["sessionId"],"mode":"observe"}),
         )
         .await,
@@ -979,7 +1001,7 @@ async fn late_attaching_client_receives_pending_secret_dialog_and_answer_removes
         remaining,
         source_pending_dialog_snapshot(&mut source, &fixture, &session, "observe", &remaining)
     );
-    drop((observer, late_client, client));
+    drop((late_observer, observer, late_client, client));
     fixture.stop(&mut server).await;
 }
 
