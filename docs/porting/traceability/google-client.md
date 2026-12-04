@@ -83,6 +83,16 @@ VERIFIED (pinned SDK source): For present objects in request `contents`, Studio 
 
 The same tests compare these nested fields on the wire: Studio drops the null members, Vertex retains them, and `args.region: null` survives on both.
 
+## Provider-specific part fields after `onPayload` replacement
+
+VERIFIED (pinned SDK source): For a non-null `functionCall` or `inlineData` object in the replacement payload, Studio rejects a present `partialArgs`, `willContinue`, or `displayName` in its respective object. The checks use `!== undefined`, so explicit `null` also fails. Each error is `<field> parameter is not supported in Gemini API.` and occurs before `requestStream` (`@google/genai/dist/node/index.mjs:9068–9082,9884–9905,15176–15189`).
+
+VERIFIED (pinned SDK source): `generateContentParametersToMldev` converts `contents` before `config`; the config converter uses the same content converter for an object-valued `systemInstruction` with a `parts` array. The content converter visits parts in array order. Within one part, `partToMldev$1` converts `functionCall` before `inlineData`, and `functionCallToMldev$1` checks `partialArgs` before `willContinue`. Therefore the same-part precedence is `partialArgs`, then `willContinue`, then `displayName`, independent of JSON key order (`dist/node/index.mjs:3042–3048,3061–3074,9219–9236,9898–9903,9959–9966,10304–10324,11734–11747`).
+
+VERIFIED (pinned SDK source): Vertex uses `contentToVertex` for both paths and copies each non-null `functionCall` or `inlineData` object unchanged, including these members and explicit nulls (`dist/node/index.mjs:9237–9254,10126–10133,10326–10346,11806–11819`). This is SDK conversion evidence, not evidence of live API acceptance.
+
+`payload_replacement_part_backend_fields_match_frozen` compares the supported Vertex request and checks Studio's exact error and zero outbound requests, including an object-valued system instruction and a part containing all three fields.
+
 ## Null config fields after `onPayload` replacement
 
 The pinned `generateContentConfigToMldev` and `generateContentConfigToVertex` converters use `!= null` guards for `systemInstruction`, `tools`, `toolConfig`, and `temperature` (`@google/genai/dist/node/index.mjs:9959–9969,10059–10072,10126–10136,10232–10245`). After an `onPayload` replacement sets the first three fields to `null`, the SDK omits them from the Studio and Vertex request bodies. A temperature of `0` stays in `generationConfig`. Rust `request_body` now skips null `systemInstruction` and `toolConfig`; its existing array check already skips `tools: null`.

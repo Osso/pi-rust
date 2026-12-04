@@ -1266,6 +1266,92 @@ async fn payload_replacement_tool_config_backend_fields_match_frozen() {
 }
 
 #[tokio::test]
+async fn payload_replacement_part_backend_fields_match_frozen() {
+    const MODEL: &str = "gemini-2.5-flash";
+
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let response = sse_events_response(&text_events("ok"));
+    let contents = |part| json!([{"role": "user", "parts": [part]}]);
+    let multiple_fields = contents(json!({
+        "inlineData": {"data": "aGk=", "displayName": "upload.png", "mimeType": "image/png"},
+        "functionCall": {
+            "name": "lookup", "willContinue": false,
+            "partialArgs": [{"jsonPath": "$.query", "stringValue": "hello"}],
+        },
+    }));
+    let system_instruction = json!({
+        "role": "user",
+        "parts": [{"inlineData": {"data": "aGk=", "displayName": null, "mimeType": "image/png"}}],
+    });
+
+    let vertex = Scenario::new(530, "google-vertex", vertex_model(MODEL))
+        .on_payload_patch(json!({
+            "model": MODEL,
+            "contents": multiple_fields,
+            "config": {"systemInstruction": system_instruction},
+        }))
+        .responses(vec![response.clone()]);
+    let capture = run_scenario(&mut oracle, vertex).await;
+    assert_eq!(capture["result"]["stopReason"], "stop");
+    let requests = capture["requests"].as_array().expect("recorded requests");
+    assert_eq!(requests.len(), 1);
+    let raw_body = requests[0]["body"].as_str().expect("recorded request body");
+    let body: Value = serde_json::from_str(raw_body).expect("request JSON");
+    assert_eq!(
+        body,
+        json!({
+            "contents": multiple_fields,
+            "systemInstruction": system_instruction,
+            "generationConfig": {},
+        })
+    );
+
+    let cases = [
+        (
+            "partialArgs",
+            contents(json!({"functionCall": {"name": "lookup", "partialArgs": null}})),
+            json!({}),
+        ),
+        (
+            "willContinue",
+            contents(json!({"functionCall": {"name": "lookup", "willContinue": null}})),
+            json!({}),
+        ),
+        (
+            "willContinue",
+            contents(json!({"functionCall": {"name": "lookup", "willContinue": false}})),
+            json!({}),
+        ),
+        (
+            "displayName",
+            contents(system_instruction["parts"][0].clone()),
+            json!({}),
+        ),
+        (
+            "displayName",
+            contents(json!({"text": "patched"})),
+            json!({"systemInstruction": system_instruction}),
+        ),
+        // The SDK checks partialArgs before willContinue and functionCall before inlineData.
+        ("partialArgs", multiple_fields, json!({})),
+    ];
+    for (id, (field, contents, config)) in (531..).zip(cases) {
+        let studio = Scenario::new(id, "google-generative-ai", gemini_model(MODEL))
+            .on_payload_patch(json!({"model": MODEL, "contents": contents, "config": config}))
+            .responses(vec![response.clone()]);
+        let capture = run_scenario(&mut oracle, studio).await;
+        let result = &capture["result"];
+        assert_eq!(capture["requests"], json!([]), "scenario {id}");
+        assert_eq!(result["stopReason"], "error", "scenario {id}");
+        assert_eq!(
+            result["errorMessage"],
+            format!("{field} parameter is not supported in Gemini API."),
+            "scenario {id}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn supplied_tool_ids_that_look_generated_remain_exact() {
     let id = "caller_1234567890123_7";
     let events = vec![json!({"candidates":[{"content":{"parts":[{"functionCall":{

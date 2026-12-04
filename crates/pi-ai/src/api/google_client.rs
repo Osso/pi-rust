@@ -375,11 +375,11 @@ impl GoogleClient {
         {
             return Err(GoogleRequestError::new("contents are required", None));
         }
-        validate_backend_config(self.endpoint.vertexai, &params["config"])?;
+        let body = request_body(self.endpoint.vertexai, params)?;
         let options = RequestHttpOptions::from_params(params);
         let url = self.request_url(&model, &options)?;
         let request_signal = google_request_signal(signal);
-        let body = encode_request_body(self.endpoint.vertexai, params, options.extra_body);
+        let body = encode_request_body(body, options.extra_body);
         let headers = self.request_headers(options.headers, fetch, signal).await?;
         let request = HttpRequest {
             method: "POST".to_owned(),
@@ -779,8 +779,7 @@ fn set_alt_to_sse(url: &mut url::Url) {
     url.query_pairs_mut().clear().extend_pairs(pairs);
 }
 
-fn encode_request_body(vertexai: bool, params: &JsValue, extra_body: Option<&JsObject>) -> Vec<u8> {
-    let mut body = request_body(vertexai, params);
+fn encode_request_body(mut body: JsObject, extra_body: Option<&JsObject>) -> Vec<u8> {
     if let Some(extra_body) = extra_body {
         merge_extra_body(&mut body, extra_body);
     }
@@ -825,7 +824,7 @@ fn json_typeof(value: &JsValue) -> &'static str {
 }
 
 /// Transform `GenerateContentParameters` into the wire body.
-fn request_body(vertexai: bool, params: &JsValue) -> JsObject {
+fn request_body(vertexai: bool, params: &JsValue) -> Result<JsObject, GoogleRequestError> {
     let mut body = JsObject::new();
     if let Some(contents) = params.get("contents").and_then(JsValue::as_array) {
         body.insert(
@@ -834,17 +833,17 @@ fn request_body(vertexai: bool, params: &JsValue) -> JsObject {
                 contents
                     .iter()
                     .map(|content| transform_content(vertexai, content))
-                    .collect(),
+                    .collect::<Result<_, _>>()?,
             ),
         );
     }
     let Some(config) = params.get("config").filter(|config| config.is_object()) else {
-        return body;
+        return Ok(body);
     };
     if let Some(system_instruction) = config.get("systemInstruction").filter(|value| !value.is_null()) {
         body.insert(
             "systemInstruction".into(),
-            transform_system_instruction(vertexai, system_instruction),
+            transform_system_instruction(vertexai, system_instruction)?,
         );
     }
     if let Some(tools) = config.get("tools").and_then(JsValue::as_array) {
@@ -853,11 +852,12 @@ fn request_body(vertexai: bool, params: &JsValue) -> JsObject {
             JsValue::Array(tools.iter().map(|tool| transform_tool(vertexai, tool)).collect()),
         );
     }
+    validate_backend_config(vertexai, config)?;
     if let Some(tool_config) = config.get("toolConfig").filter(|value| !value.is_null()) {
         body.insert("toolConfig".into(), transform_tool_config(vertexai, tool_config));
     }
     body.insert("generationConfig".into(), generation_config(vertexai, config));
-    body
+    Ok(body)
 }
 
 /// SDK `generateContentConfigTo{Mldev,Vertex}` pass-through generation fields, in SDK order.
@@ -892,19 +892,24 @@ fn generation_config(vertexai: bool, config: &JsValue) -> JsValue {
     JsValue::Object(generation_config)
 }
 
-fn transform_content(vertexai: bool, content: &JsValue) -> JsValue {
+fn transform_content(vertexai: bool, content: &JsValue) -> Result<JsValue, GoogleRequestError> {
     let mut result = JsObject::new();
     if let Some(parts) = content.get("parts").and_then(JsValue::as_array) {
         result.insert(
             "parts".into(),
-            JsValue::Array(parts.iter().map(|part| transform_part(vertexai, part)).collect()),
+            JsValue::Array(
+                parts
+                    .iter()
+                    .map(|part| transform_part(vertexai, part))
+                    .collect::<Result<_, _>>()?,
+            ),
         );
     }
     copy_non_null_field(&mut result, content, "role");
-    JsValue::Object(result)
+    Ok(JsValue::Object(result))
 }
 
-fn transform_part(vertexai: bool, part: &JsValue) -> JsValue {
+fn transform_part(vertexai: bool, part: &JsValue) -> Result<JsValue, GoogleRequestError> {
     let mut result = JsObject::new();
     if let Some(function_call) = part.get("functionCall").filter(|value| !value.is_null()) {
         result.insert(
@@ -912,7 +917,7 @@ fn transform_part(vertexai: bool, part: &JsValue) -> JsValue {
             if vertexai {
                 function_call.clone()
             } else {
-                transform_function_call(function_call)
+                transform_studio_part_field(function_call, &["id", "args", "name"], &["partialArgs", "willContinue"])?
             },
         );
     }
@@ -923,41 +928,42 @@ fn transform_part(vertexai: bool, part: &JsValue) -> JsValue {
             if vertexai {
                 inline_data.clone()
             } else {
-                transform_inline_data(inline_data)
+                transform_studio_part_field(inline_data, &["data", "mimeType"], &["displayName"])?
             },
         );
     }
     for key in ["text", "thought", "thoughtSignature"] {
         copy_non_null_field(&mut result, part, key);
     }
-    JsValue::Object(result)
+    Ok(JsValue::Object(result))
 }
 
-fn transform_function_call(function_call: &JsValue) -> JsValue {
-    let mut result = JsObject::new();
-    for key in ["id", "args", "name"] {
-        copy_non_null_field(&mut result, function_call, key);
+fn transform_studio_part_field(
+    value: &JsValue,
+    supported: &[&str],
+    unsupported: &[&str],
+) -> Result<JsValue, GoogleRequestError> {
+    for &field in unsupported {
+        if value.get(field).is_some() {
+            return Err(unsupported_field(false, field));
+        }
     }
-    JsValue::Object(result)
-}
-
-fn transform_inline_data(inline_data: &JsValue) -> JsValue {
     let mut result = JsObject::new();
-    for key in ["data", "mimeType"] {
-        copy_non_null_field(&mut result, inline_data, key);
+    for &field in supported {
+        copy_non_null_field(&mut result, value, field);
     }
-    JsValue::Object(result)
+    Ok(JsValue::Object(result))
 }
 
-fn transform_system_instruction(vertexai: bool, instruction: &JsValue) -> JsValue {
+fn transform_system_instruction(vertexai: bool, instruction: &JsValue) -> Result<JsValue, GoogleRequestError> {
     if !matches!(instruction, JsValue::String(_)) {
         return transform_content(vertexai, instruction);
     }
     let part = JsValue::object([("text", instruction.clone())]);
-    JsValue::object([
+    Ok(JsValue::object([
         ("parts", JsValue::Array(vec![part])),
         ("role", JsValue::String("user".into())),
-    ])
+    ]))
 }
 
 fn transform_tool(vertexai: bool, tool: &JsValue) -> JsValue {
@@ -997,27 +1003,29 @@ fn transform_function_declaration(declaration: &JsValue) -> JsValue {
     JsValue::Object(result)
 }
 
-fn validate_backend_config(vertexai: bool, config: &JsValue) -> Result<(), GoogleRequestError> {
-    let tool_config = &config["toolConfig"];
+fn unsupported_field(vertexai: bool, field: &str) -> GoogleRequestError {
     let backend = if vertexai {
         "Gemini Enterprise Agent Platform (previously known as Vertex AI)"
     } else {
         "Gemini API"
     };
-    let unsupported =
-        |field| GoogleRequestError::new(format!("{field} parameter is not supported in {backend}."), None);
+    GoogleRequestError::new(format!("{field} parameter is not supported in {backend}."), None)
+}
+
+fn validate_backend_config(vertexai: bool, config: &JsValue) -> Result<(), GoogleRequestError> {
+    let tool_config = &config["toolConfig"];
     if vertexai {
         if tool_config.get("includeServerSideToolInvocations").is_some() {
-            return Err(unsupported("includeServerSideToolInvocations"));
+            return Err(unsupported_field(vertexai, "includeServerSideToolInvocations"));
         }
         if config.get("enableEnhancedCivicAnswers").is_some() {
-            return Err(unsupported("enableEnhancedCivicAnswers"));
+            return Err(unsupported_field(vertexai, "enableEnhancedCivicAnswers"));
         }
     } else if tool_config["functionCallingConfig"]
         .get("streamFunctionCallArguments")
         .is_some()
     {
-        return Err(unsupported("streamFunctionCallArguments"));
+        return Err(unsupported_field(vertexai, "streamFunctionCallArguments"));
     }
     Ok(())
 }
