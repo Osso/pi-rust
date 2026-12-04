@@ -19,7 +19,7 @@ Rust now builds the same index labels with the shared Node path helpers, disambi
 | TypeScript behavior | Rust proof |
 |---|---|
 | Empty list returns `Loaded extensions: none` | `no_extensions_message` |
-| First-party paths use the text inside `<first-party:...>` and labels `runtime` / `built-in` | Pinned differential case 1 |
+| Exact `<first-party:` prefix and final `>` select the inner path text and `runtime` / `built-in` labels; otherwise use registration scope/source and ordinary basename rules | Pinned differential case 1 |
 | Match `index.js`, `index.ts`, `index.cjs`, `index.cts`, `index.mjs`, and `index.mts` as `<parent-directory>/<filename>`; keep other basenames unchanged | Pinned differential case 1 |
 | Use source-info scope/source for non-first-party rows; display command/tool/handler counts | Pinned differential cases 1 and 3 |
 | Sort by path with stable locale comparison | Pinned differential case 2 |

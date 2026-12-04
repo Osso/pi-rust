@@ -245,6 +245,22 @@ fn mixed_extension_specs() -> Vec<ExtensionSpec> {
             handlers: 1,
         },
         ExtensionSpec {
+            path: "<first-party:tools/status>",
+            source: "local",
+            scope: "temporary",
+            commands: 1,
+            tools: 0,
+            handlers: 0,
+        },
+        ExtensionSpec {
+            path: "<first-party:tools/status.ts",
+            source: "package:tools",
+            scope: "user",
+            commands: 0,
+            tools: 1,
+            handlers: 0,
+        },
+        ExtensionSpec {
             path: "/home/user/.pi/agent/extensions/notes/index.ts",
             source: "package:@scope/notes",
             scope: "project",
@@ -316,10 +332,17 @@ async fn list_extensions_matches_the_pinned_typescript_source() {
         for spec in &specs {
             extensions.push(build_extension(spec).await);
         }
+        let fixture = wire(&extensions);
+        for (index, spec) in specs.iter().enumerate() {
+            assert_eq!(
+                fixture[index]["path"], spec.path,
+                "oracle path: case {case}, row {index}"
+            );
+        }
         let expected = oracle.request(&json!({
             "id": 28_600 + case,
             "operation": "format",
-            "extensions": wire(&extensions),
+            "extensions": fixture,
         }));
         let actual = json!({
             "id": 28_600 + case,

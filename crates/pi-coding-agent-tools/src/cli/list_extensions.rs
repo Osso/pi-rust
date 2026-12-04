@@ -25,6 +25,30 @@ struct ExtensionInventoryRow {
 }
 
 impl ExtensionInventoryRow {
+    fn from_registration(registration: &ExtensionState) -> Self {
+        let path = &registration.path;
+        let (scope, source, extension) = if path.starts_with(FIRST_PARTY_PREFIX) && path.ends_with(">") {
+            let name = path.slice(FIRST_PARTY_PREFIX.len(), path.len() - 1);
+            ("runtime".into(), "built-in".into(), name)
+        } else {
+            let info = &registration.source_info;
+            (
+                info.scope.as_str().into(),
+                info.source.clone(),
+                file_extension_label(path),
+            )
+        };
+        Self {
+            path: path.clone(),
+            scope,
+            source,
+            extension,
+            commands: registration.commands.len().to_string().into(),
+            tools: registration.tools.len().to_string().into(),
+            handlers: registration.handlers.len().to_string().into(),
+        }
+    }
+
     fn cells(&self) -> [&JsString; 6] {
         [
             &self.scope,
@@ -45,18 +69,7 @@ pub fn format_extension_inventory(extensions: &[Extension]) -> JsString {
 
     let mut rows: Vec<ExtensionInventoryRow> = extensions
         .iter()
-        .map(|extension| {
-            let registration = extension.read();
-            ExtensionInventoryRow {
-                path: registration.path.clone(),
-                scope: scope_label(&registration),
-                source: source_label(&registration),
-                extension: extension_label(&registration),
-                commands: registration.commands.len().to_string().into(),
-                tools: registration.tools.len().to_string().into(),
-                handlers: registration.handlers.len().to_string().into(),
-            }
-        })
+        .map(|extension| ExtensionInventoryRow::from_registration(&extension.read()))
         .collect();
     rows.sort_by(|left, right| locale_compare_utf16(left.path.units(), right.path.units()));
     disambiguate_extension_labels(&mut rows);
@@ -74,19 +87,12 @@ pub fn list_extensions(extensions: &[Extension]) -> JsString {
     format_extension_inventory(extensions) + "\n"
 }
 
-fn is_first_party_path(path: &JsString) -> bool {
-    path.starts_with(FIRST_PARTY_PREFIX) && path.ends_with(">")
-}
-
-fn extension_label(extension: &ExtensionState) -> JsString {
-    if is_first_party_path(&extension.path) {
-        return extension.path.slice(FIRST_PARTY_PREFIX.len(), extension.path.len() - 1);
-    }
-    let file = node_basename(&extension.path);
+fn file_extension_label(path: &JsString) -> JsString {
+    let file = node_basename(path);
     if !is_directory_index(&file) {
         return file;
     }
-    let directory = node_basename(node_dirname(&extension.path));
+    let directory = node_basename(node_dirname(path));
     JsString::join([directory, JsString::from("/"), file], "")
 }
 
@@ -134,20 +140,6 @@ fn escape_inventory_label(label: &mut JsString) {
             .replace_all(std::mem::take(label), "$&$&")
             .replace("\t", r"\t")
     };
-}
-
-fn scope_label(extension: &ExtensionState) -> JsString {
-    if is_first_party_path(&extension.path) {
-        return "runtime".into();
-    }
-    extension.source_info.scope.as_str().into()
-}
-
-fn source_label(extension: &ExtensionState) -> JsString {
-    if is_first_party_path(&extension.path) {
-        return "built-in".into();
-    }
-    extension.source_info.source.clone()
 }
 
 fn headers() -> ExtensionInventoryRow {
