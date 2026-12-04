@@ -543,7 +543,7 @@ async fn forward_member(
     {
         return Ok(first.event);
     }
-    let mut last = first.event.clone();
+    let mut finished = first.event.as_ref().is_some_and(is_final_event);
     for event in first.starts.into_iter().chain(first.event) {
         sender.push(event);
     }
@@ -556,13 +556,9 @@ async fn forward_member(
                 return Ok(None);
             }
         };
-        last = Some(next.clone());
+        finished = is_final_event(&next);
         sender.push(next);
     }
-    let finished = matches!(
-        last,
-        Some(AssistantMessageEvent::Done { .. } | AssistantMessageEvent::Error { .. })
-    );
     if !finished && !signal.is_some_and(AbortSignal::aborted) {
         sender.push(create_error_event(
             member,
@@ -575,6 +571,13 @@ async fn forward_member(
         ));
     }
     Ok(None)
+}
+
+fn is_final_event(event: &AssistantMessageEvent) -> bool {
+    matches!(
+        event,
+        AssistantMessageEvent::Done { .. } | AssistantMessageEvent::Error { .. }
+    )
 }
 
 async fn read_until_output(

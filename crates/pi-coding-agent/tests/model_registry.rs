@@ -15,7 +15,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use pi_ai::request::SimpleStreamOptions;
-use pi_ai::types::{AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason, Model, StopReason};
+use pi_ai::types::{
+    AssistantContent, AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason, Model, StopReason,
+    TextContent,
+};
 use pi_ai::utils::event_stream::{AssistantMessageEventStream, StreamFailure, create_assistant_message_event_stream};
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::model_registry::ProviderConfigInput;
@@ -1277,8 +1280,15 @@ async fn pool_stream_does_not_rotate_after_partial_output() {
                         partial: message.clone(),
                     });
                     if model.provider == "pool-first" {
+                        message.content = vec![AssistantContent::Text(TextContent::new(""))];
                         sender.push(AssistantMessageEvent::TextStart {
                             content_index: 0,
+                            partial: message.clone(),
+                        });
+                        message.content = vec![AssistantContent::Text(TextContent::new("visible output"))];
+                        sender.push(AssistantMessageEvent::TextDelta {
+                            content_index: 0,
+                            delta: "visible output".into(),
                             partial: message.clone(),
                         });
                         message.stop_reason = StopReason::Error;
@@ -1306,21 +1316,34 @@ async fn pool_stream_does_not_rotate_after_partial_output() {
         events.push(event.unwrap());
     }
     let result = stream.result().await.unwrap();
-    assert_eq!(result.provider, "pool-first");
+    let start = AssistantMessage::empty(API, "pool-first", "first-model", 1.0);
+    let mut text_start = start.clone();
+    text_start.content = vec![AssistantContent::Text(TextContent::new(""))];
+    let mut text_delta = text_start.clone();
+    text_delta.content = vec![AssistantContent::Text(TextContent::new("visible output"))];
+    let mut error = text_delta.clone();
+    error.stop_reason = StopReason::Error;
+    error.error_message = Some("insufficient_quota".into());
     assert_eq!(
-        result.error_message.as_ref(),
-        Some(&JsString::from("insufficient_quota"))
+        events,
+        vec![
+            AssistantMessageEvent::Start { partial: start },
+            AssistantMessageEvent::TextStart {
+                content_index: 0,
+                partial: text_start,
+            },
+            AssistantMessageEvent::TextDelta {
+                content_index: 0,
+                delta: "visible output".into(),
+                partial: text_delta,
+            },
+            AssistantMessageEvent::Error {
+                reason: ErrorReason::Error,
+                error: error.clone(),
+            },
+        ]
     );
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, AssistantMessageEvent::TextStart { .. }))
-    );
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, AssistantMessageEvent::Error { .. }))
-    );
+    assert_eq!(result, error);
     assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
     fs::remove_dir_all(dir).unwrap();
 }
@@ -1369,20 +1392,28 @@ async fn pool_stream_reports_a_member_that_ends_without_a_final_event() {
         )
         .unwrap();
 
-    let result = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default())
-        .result()
-        .await
-        .unwrap();
-    assert_eq!(result.provider, "pool-first");
-    assert!(
-        result
-            .error_message
-            .as_ref()
-            .unwrap()
-            .to_utf8()
-            .unwrap()
-            .contains("provider stream ended without a final event")
+    let mut stream = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default());
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(event.unwrap());
+    }
+    let result = stream.result().await.unwrap();
+    assert!(result.timestamp.is_finite() && result.timestamp > 1.0);
+    let start = AssistantMessage::empty(API, "pool-first", "first-model", 1.0);
+    let mut error = AssistantMessage::empty(API, "pool-first", "first-model", result.timestamp);
+    error.stop_reason = StopReason::Error;
+    error.error_message = Some("pool-first/first-model: provider stream ended without a final event.".into());
+    assert_eq!(
+        events,
+        vec![
+            AssistantMessageEvent::Start { partial: start },
+            AssistantMessageEvent::Error {
+                reason: ErrorReason::Error,
+                error: error.clone(),
+            },
+        ]
     );
+    assert_eq!(result, error);
     assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
     fs::remove_dir_all(dir).unwrap();
 }
