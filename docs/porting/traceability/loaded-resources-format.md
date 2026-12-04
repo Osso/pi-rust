@@ -41,3 +41,13 @@ Source audit: `build_scope_groups` now takes ownership of items instead of cloni
 VERIFIED: For the compact theme listing, pinned `loaded-resources.ts` excludes a theme with an empty source path and uses the path label only when the name is absent. An explicitly empty name produces no compact label. The four-theme probe rendered `[Themes]`, `  custom, inferred.json`, and a spacer (`target/frozen-loaded-theme-labels.log`). Before `1fbbdad1b`, Rust also listed `empty-name.json` and `hidden` (`target/loaded-theme-label-red.log`).
 
 VERIFIED: On source blob `a1597ca2d085972186e18e50f377930888a10ca3`, all 15 selected tests passed, including the theme regression, scope grouping, collision formatting and frozen diagnostic frames. Strict all-features library Clippy passed for `pi-coding-agent-interactive`. See `target/verify-resource-groups.log`.
+
+## Pathless theme diagnostic source index (`f0b3dd2ad`)
+
+VERIFIED: Frozen `renderLoadedResources` inserts a theme into the diagnostic source index only if both `sourcePath` and `sourceInfo` are truthy. An absent or empty path is excluded even when source information exists; a whitespace-only path remains eligible. The custom-theme listing uses the same path truthiness check. Rust now shares `loaded_theme_source_path` between the two paths.
+
+VERIFIED: The extended `loaded_diagnostic_sections_match_frozen_skill_prompt_extension_theme_order` frame fixture supplies a theme with an empty source path and temporary extension source information to both Rust and the frozen oracle. The pre-fix exact UTF-16 frame comparison failed on row 1 at width 160: Rust rendered `  path (temp) /tmp/skill-warning`, whereas frozen TypeScript rendered `  /tmp/skill-warning` (ANSI styling and trailing padding omitted here). See `target/pathless-theme-source-red.log` (0 passed, 1 failed). The earlier proof on blob `a1597ca2d` does not cover this new fixture.
+
+## Listing-only resource reads
+
+Rust now matches the frozen listing branch: it reads agent files, rule files and `session.promptTemplates` only when the listing is visible. The earlier `getPrompts()` call remains separate because its result supplies the diagnostic source index and prompt diagnostics. For a nonempty active-tool list, both views reuse the same formatted compact list.

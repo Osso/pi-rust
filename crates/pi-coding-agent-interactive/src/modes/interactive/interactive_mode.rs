@@ -910,7 +910,7 @@ pub(crate) fn get_display_source_info(source_info: Option<&SourceInfo>) -> Displ
         SourceScope::Temporary => Some(JsString::from("temp")),
     };
     DisplaySourceInfo {
-        label: source.to_owned(),
+        label: source,
         scope_label,
         color: ThemeColor::Accent,
     }
@@ -1178,7 +1178,7 @@ fn push_other_diagnostic_lines(
 pub(crate) fn format_compact_list(items: &[JsString], sort: bool) -> JsString {
     let mut labels: Vec<JsString> = items
         .iter()
-        .map(|item| item.trim().to_owned())
+        .map(|item| item.trim())
         .filter(|item| !item.is_empty())
         .collect();
     if sort {
@@ -5959,15 +5959,12 @@ impl InteractiveMode {
         let skills = loader.get_skills();
         let prompts = loader.get_prompts();
         let themes = loader.get_themes();
-        let agents_files = loader.get_agents_files();
-        let rules_files = loader.get_rules_files();
         let extensions = loader.get_extensions();
         let active_tools: Vec<JsString> = session
             .get_active_tool_names()
             .into_iter()
             .map(JsString::from)
             .collect();
-        let prompt_templates = session.prompt_templates();
         let extension_runner = session.extension_runner();
         drop(session);
 
@@ -5992,17 +5989,21 @@ impl InteractiveMode {
         let cwd = self.cwd();
 
         if show_listing {
+            let agents_files = loader.get_agents_files();
+            let rules_files = loader.get_rules_files();
             self.show_context_and_rule_sections(&agents_files, &rules_files, &cwd, expanded)?;
             if !active_tools.is_empty() {
+                let tool_list = format_compact_list(&active_tools, true);
                 self.add_loaded_section(
                     &JsString::from("Tools"),
-                    &format_compact_list(&active_tools, true),
-                    &format_compact_list(&active_tools, true),
+                    &tool_list,
+                    &tool_list,
                     ThemeColor::MdHeading,
                     expanded,
                 );
             }
             self.show_skill_section(&skills, expanded)?;
+            let prompt_templates = self.session().prompt_templates();
             self.show_prompt_section(&prompt_templates, expanded)?;
             self.show_extension_section(&extensions, expanded)?;
             self.show_theme_section(&themes, expanded)?;
@@ -6045,7 +6046,7 @@ impl InteractiveMode {
         cwd: &JsString,
         expanded: bool,
     ) -> ResourceDisplayResult<()> {
-        let context_files: Vec<JsString> = agents_files.agents_files.iter().map(|file| file.path.clone()).collect();
+        let context_files = &agents_files.agents_files;
 
         if !context_files.is_empty() || !rules_files.rules_files.is_empty() {
             self.loaded_resources_container
@@ -6055,8 +6056,8 @@ impl InteractiveMode {
         if !context_files.is_empty() {
             let expanded_items = context_files
                 .iter()
-                .map(|path| {
-                    let display = format_display_path(path)?;
+                .map(|file| {
+                    let display = format_display_path(&file.path)?;
                     Ok(with_theme(|theme| {
                         theme.fg(ThemeColor::Dim, &js_format!("  {}", display))
                     }))
@@ -6065,7 +6066,7 @@ impl InteractiveMode {
             let expanded_body = JsString::join(expanded_items, "\n");
             let compact_items = context_files
                 .iter()
-                .map(|path| format_context_path(path, cwd))
+                .map(|file| format_context_path(&file.path, cwd))
                 .collect::<ResourceDisplayResult<Vec<_>>>()?;
             self.add_loaded_section(
                 &JsString::from("Context"),
