@@ -36,7 +36,7 @@ VERIFIED: `target/short-path-labels-red.log` records two pre-fix Rust failures: 
 
 `formatContextPath` uses display shortening only when `getCwdRelativePath` returns no relative path. It does not catch errors. VERIFIED: With a deleted working directory and absolute arguments, pinned Node throws `ENOENT` from `uv_cwd`. Before `6800a1ead`, Rust instead returned `/repo/AGENTS.md`. The isolated regression now checks the native error record. See `target/frozen-resource-context-error.log` and `target/resource-context-error-red.log`.
 
-The explicit package operand resolution preserves the frozen error boundary after the shared `relative_path` raw-equality correction. The shared Node probe and pre-fix native failure are recorded in `target/node-relative-equal-deleted-cwd.log` and `target/relative-equal-cwd-red.log`. These logs establish the shared helper discrepancy, not a post-fix package test pass. Post-fix proof is pending.
+The explicit package operand resolution preserves the frozen error boundary after the shared `relative_path` raw-equality correction. The shared Node probe and pre-fix native failure are recorded in `target/node-relative-equal-deleted-cwd.log` and `target/relative-equal-cwd-red.log`. VERIFIED at `aea1a4478`: in a deleted cwd, frozen `getShortPath` and the Rust regression both report `ENOENT` from `uv_cwd` for identical relative npm operands and return the original relative path for a local source (`target/verify-relative-cwd.log`).
 
 ## Diagnostic paths and scope groups (`e59c19770`)
 
