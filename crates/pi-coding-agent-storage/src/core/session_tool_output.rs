@@ -8,6 +8,7 @@ use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{
     JsObject, JsString, JsValue as Value, encode_node_utf8, node_utf8_len, stringify_lossless,
+    stringify_object_lossless,
 };
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::node_fs::{
@@ -140,7 +141,7 @@ fn build_tool_result_candidate(entry: &JsObject, message: &JsObject, content: Ve
 }
 
 fn entry_bytes(entry: &JsObject) -> usize {
-    stringify_lossless(&Value::Object(entry.clone())).len()
+    stringify_object_lossless(entry).len()
 }
 
 fn fit_tool_result_candidate(entry: &JsObject, message: &JsObject, content: &[Value]) -> JsObject {
@@ -205,17 +206,20 @@ fn cap_tool_result_entry(
     content: &[Value],
 ) -> Result<JsObject, Box<NativeNodeError>> {
     let capped_content = cap_serialized_content(cap_text_content(content));
-    let initial = build_tool_result_candidate(entry, message, capped_content.clone());
-    if entry_bytes(&initial) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
-        return Ok(initial);
+    let mut capped = build_tool_result_candidate(entry, message, capped_content);
+    if entry_bytes(&capped) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
+        return Ok(capped);
     }
-    let mut without_details = message.clone();
-    without_details.shift_remove("details");
-    let without_details_candidate = build_tool_result_candidate(entry, &without_details, capped_content);
-    if entry_bytes(&without_details_candidate) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
-        return Ok(without_details_candidate);
+    let removed_details = capped["message"]
+        .as_object_mut()
+        .expect("constructed tool result message")
+        .shift_remove("details")
+        .is_some();
+    if removed_details && entry_bytes(&capped) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
+        return Ok(capped);
     }
-    let candidate = fit_tool_result_candidate(entry, &without_details, content);
+    let without_details = capped["message"].as_object().expect("constructed tool result message");
+    let candidate = fit_tool_result_candidate(entry, without_details, content);
     if entry_bytes(&candidate) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
         return Ok(candidate);
     }

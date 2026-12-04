@@ -167,18 +167,59 @@ fn truncation_candidates_match_frozen_wire_and_changed_detection() {
     minimal["message"]["toolName"] = json!("漢".repeat(100));
     fixtures.push(("minimal", minimal));
     let mut ts = oracle::TsOracle::spawn("storage-tool-output-oracle.mts", "packages/coding-agent/src/core");
-    for (name, value) in fixtures {
-        let entry = SessionEntry::Unknown(UnknownSessionEntry(JsValue::from(&value).as_object().unwrap().clone()));
+    let mut compare_frozen_wire = |name: &str, value: &Value| {
+        let entry = SessionEntry::Unknown(UnknownSessionEntry(JsValue::from(value).as_object().unwrap().clone()));
         let expected = ts.request(&json!({"id":1,"op":"truncateWire","entry":value}));
         assert_eq!(expected["output"]["ok"], true, "{name}: {expected}");
         let (native, changed) = truncate_tool_result_for_persistence(&entry).unwrap();
+        let wire = serde_json::to_string(&native).unwrap();
         assert_eq!(changed, expected["output"]["changed"], "{name}");
-        assert_eq!(
-            serde_json::to_string(&native).unwrap(),
-            expected["output"]["wire"].as_str().unwrap(),
-            "{name}"
-        );
+        assert_eq!(wire, expected["output"]["wire"].as_str().unwrap(), "{name}");
+        (wire, changed)
+    };
+    for (name, value) in fixtures {
+        compare_frozen_wire(name, &value);
     }
+
+    const ENTRY_LIMIT: usize = 1024 * 1024;
+    let sized_entry = |target_bytes, with_null_details| {
+        let mut value = base.clone();
+        if with_null_details {
+            value["message"]["details"] = Value::Null;
+        }
+        value["message"]["content"][0]["text"] = json!("");
+        let envelope_bytes = serde_json::to_vec(&value).unwrap().len();
+        value["message"]["content"][0]["text"] = json!("x".repeat(target_bytes - envelope_bytes));
+        assert_eq!(serde_json::to_vec(&value).unwrap().len(), target_bytes);
+        value
+    };
+
+    let exact = sized_entry(ENTRY_LIMIT, true);
+    let (wire, changed) = compare_frozen_wire("exact-entry-limit", &exact);
+    assert!(!changed, "an entry at the limit must stay unchanged");
+    let persisted: Value = serde_json::from_str(&wire).unwrap();
+    assert!(
+        persisted == exact,
+        "an entry at the limit must retain null details and all text"
+    );
+
+    let over_with_details = sized_entry(ENTRY_LIMIT + 1, true);
+    let (wire, changed) = compare_frozen_wire("one-byte-over-with-null-details", &over_with_details);
+    assert!(changed, "an entry one byte over must drop null details");
+    let persisted: Value = serde_json::from_str(&wire).unwrap();
+    assert!(persisted["message"].get("details").is_none());
+    assert!(
+        persisted["message"]["content"] == over_with_details["message"]["content"],
+        "dropping null details must retain all text"
+    );
+
+    let over_without_details = sized_entry(ENTRY_LIMIT + 1, false);
+    let (wire, changed) = compare_frozen_wire("one-byte-over-without-details", &over_without_details);
+    assert!(changed, "an entry one byte over without details must truncate text");
+    assert_eq!(wire.len(), ENTRY_LIMIT);
+    let persisted: Value = serde_json::from_str(&wire).unwrap();
+    let text = persisted["message"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.ends_with("\n[tool output truncated at 1 MiB]"));
 }
 
 #[test]
