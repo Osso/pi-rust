@@ -453,7 +453,13 @@ async fn every_catalog_api_dispatches_to_an_implementation() {
                     model.clone(),
                     Context {
                         system_prompt: None,
-                        messages: Vec::new(),
+                        messages: vec![pi_ai::types::Message::User(pi_ai::types::UserMessage {
+                            role: Default::default(),
+                            content: pi_ai::types::UserContent::Text("hello".into()),
+                            input_source: None,
+                            provider_native: None,
+                            timestamp: 1.0,
+                        })],
                         tools: None,
                     },
                     options,
