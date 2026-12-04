@@ -1098,7 +1098,7 @@ async fn execute_session_rpc(request: SessionRpcRequest, context: &CommandContex
 
 fn remove_dialog_state(worker: &SharedWorker, dialog_id: &JsString) -> bool {
     let mut worker = worker.lock().expect("worker state lock");
-    worker.pending_dialogs.shift_remove(dialog_id);
+    super::server_worker::dismiss_answered_dialog(&mut worker, dialog_id);
     let key = super::server_worker::question_key(&worker.session_id, dialog_id);
     worker.direct_questions.shift_remove(&key).is_some()
 }
