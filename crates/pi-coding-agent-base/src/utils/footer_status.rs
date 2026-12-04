@@ -4,7 +4,7 @@ use pi_js_compat::{js_json::JsString, string::trim_js_units};
 const MISSION_STATUS_KEY: &str = "mission";
 const GOAL_STATUS_KEY: &str = "goal";
 
-/// Replace control whitespace with spaces, collapse spaces, and apply JS trim.
+/// Trim JS whitespace and collapse runs of spaces, CR, LF and tab into a single space.
 pub fn sanitize_footer_status_text(text: impl Into<JsString>) -> JsString {
     sanitize_status_units(text.into().units())
 }
@@ -16,13 +16,20 @@ fn sanitize_status_units(units: &[u16]) -> JsString {
 }
 
 fn append_status_units(output: &mut Vec<u16>, units: &[u16]) {
+    const TAB: u16 = b'\t' as u16;
+    const CR: u16 = b'\r' as u16;
+    const LF: u16 = b'\n' as u16;
+    const SPACE: u16 = b' ' as u16;
     let mut previous_was_space = false;
     for &unit in trim_js_units(units) {
-        let unit = if matches!(unit, 9 | 10 | 13) { 32 } else { unit };
-        if unit != 32 || !previous_was_space {
+        let unit = match unit {
+            TAB | CR | LF => SPACE,
+            other => other,
+        };
+        if unit != SPACE || !previous_was_space {
             output.push(unit);
         }
-        previous_was_space = unit == 32;
+        previous_was_space = unit == SPACE;
     }
 }
 
