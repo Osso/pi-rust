@@ -9,17 +9,6 @@ import {
 	setFetchScript,
 } from "./scripted-fetch.ts";
 
-const removedBuiltinProviders = new Set([
-	"amazon-bedrock",
-	"azure-openai-responses",
-	"github-copilot",
-	"mistral",
-]);
-
-function hasRetainedProvider(model: { provider: string }): boolean {
-	return !removedBuiltinProviders.has(model.provider);
-}
-
 function createStreamRejection(
 	kind: unknown,
 	value: unknown,
@@ -41,6 +30,13 @@ async function main(): Promise<void> {
 	);
 	installScriptedFetch();
 	const source = pathToFileURL(process.argv[2]);
+	// Remove only the retired catalog inputs, not user-defined models in registry output.
+	const { MODELS } = await import(
+		new URL("../../../ai/src/models.generated.ts", source).href
+	);
+	for (const id of ["amazon-bedrock", "github-copilot", "mistral"]) {
+		delete MODELS[id];
+	}
 	const { ModelRegistry, clearApiKeyCache } = await import(source.href);
 	const { AuthStorage } = await import(new URL("auth-storage.ts", source).href);
 	serve(async (request) => {
@@ -171,7 +167,6 @@ async function main(): Promise<void> {
 				error: registry.getError() ?? null,
 				ids: registry
 					.getAll()
-					.filter(hasRetainedProvider)
 					.map((model: { provider: string; id: string }) => [
 						model.provider,
 						model.id,
@@ -639,7 +634,7 @@ async function main(): Promise<void> {
 			return snapshot;
 		}
 		if (request.operation === "config_snapshot") {
-			const models = registry.getAll().filter(hasRetainedProvider);
+			const models = registry.getAll();
 			return {
 				error: registry.getError() ?? null,
 				models,

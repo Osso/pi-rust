@@ -112,6 +112,10 @@ fn thinking_compat_and_invalid_configuration_cases() -> Vec<(&'static str, &'sta
             r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","models":[{"id":"completions","compat":{"supportsFinishReason":false,"chatTemplateArgs":{"human":"\ud800"},"supportsThinkingTokenBudget":true,"supportsOpenAIGrammarTools":true,"deferredToolsMode":"kimi","sessionAffinityFormat":"openrouter"}},{"id":"responses","api":"openai-responses","compat":{"supportsReasoningEffort":false,"sessionAffinityFormat":"openrouter","supportsStrictMode":true,"supportsOpenAIGrammarTools":true,"supportsAdditionalTools":true,"supportsToolSearch":true,"supportsExplicitPromptCacheMode":true}},{"id":"anthropic","api":"anthropic-messages","compat":{"supportsStrictTools":true,"supportsToolReferences":true}}]}}}"#,
         ),
         (
+            "custom-provider-with-retired-id",
+            r#"{"providers":{"mistral":{"api":"openai-completions","baseUrl":"https://fixture.invalid","models":[{"id":"user-defined"}]}}}"#,
+        ),
+        (
             "custom-api-compat",
             r#"{"providers":{"local":{"api":"fixture-custom-api","baseUrl":"https://fixture.invalid","models":[{"id":"custom-api","compat":{"before":1,"supportsStore":null,"after":"kept"}}]}}}"#,
         ),
@@ -160,6 +164,13 @@ async fn frozen_configuration_schema_defaults_merge_and_error_snapshots_match() 
         assert_eq!(expected["ok"], JsValue::Bool(true), "{name}: {expected:?}");
         let registry = ModelRegistry::create(empty_auth(), Some(path.to_str().unwrap().into())).unwrap();
         let models = registry.get_all();
+        if name == "custom-provider-with-retired-id" {
+            assert!(
+                models
+                    .iter()
+                    .any(|model| model.provider == "mistral" && model.id == "user-defined")
+            );
+        }
         let serialized_models = serde_json::to_string(&models).unwrap();
         let actual = js_json!({"error":registry.get_error(),"models":models,"serializedModels":serialized_models});
         if actual != expected["output"] {
