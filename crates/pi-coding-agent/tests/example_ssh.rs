@@ -262,6 +262,10 @@ async fn ssh_fixture_remote_matches_pinned_example() {
     let cwd = root.join("local");
     let remote = root.join("remote");
     let log = root.join("ssh.log");
+    let mut oracle = oracle::TsOracle::spawn(
+        "example-ssh-oracle.ts",
+        "packages/coding-agent/examples/extensions/ssh.ts",
+    );
     for (index, flag) in [
         Value::Null,
         json!(""),
@@ -310,10 +314,6 @@ async fn ssh_fixture_remote_matches_pinned_example() {
         }
         seed(&cwd, &remote);
         std::fs::write(&log, "").unwrap();
-        let mut oracle = oracle::TsOracle::spawn(
-            "example-ssh-oracle.ts",
-            "packages/coding-agent/examples/extensions/ssh.ts",
-        );
         let expected = oracle.request(&request);
         assert_eq!(
             pi_js_compat::js_json::to_value(&actual).unwrap(),

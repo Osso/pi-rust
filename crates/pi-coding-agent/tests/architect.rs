@@ -670,7 +670,7 @@ impl pi_coding_agent::architect::main::ArchitectCycleObserver for FailingRenewal
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn architect_cycle_reports_request_renewal_failure_during_prompt() {
     let result = run_architect_cycle(Arc::new(FailingRenewalObserver), |_| async {
         tokio::time::sleep(std::time::Duration::from_millis(REQUEST_CLAIM_RENEW_INTERVAL_MS + 100)).await;
