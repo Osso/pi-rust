@@ -8,6 +8,22 @@ VERIFIED: Frozen `formatDisplayPath` abbreviates only the home directory or one 
 
 - `formatDisplayPath` returns relative input unchanged before calling `os.homedir()`. Absolute input uses `path.relative(home, input)`: an empty home means cwd, not “leave unchanged” as in [`shortenHomePath`](paths.md). `loaded_resource_empty_home_resolves_against_cwd` checks cwd → `~` and a child → `~/AGENTS.md` with an explicit empty home.
 - `formatDisplayPath` leaves the original path unchanged if the relative suffix begins with `..`. The existing `format_display_path_keeps_dot_dot_named_home_children` fixture checks the `..x` case (ddd167154). The generic shortening helper rejects parent traversal, not names that merely begin with `..`.
-- `formatExtensionDisplayPath` applies the terminal `/index.ts` and `/index.js` checks after display formatting. `extension_display_path_strips_index` checks both suffixes and an unchanged non-index basename. Compact non-package extension labels check the final segment for `index.ts` or `index.js` only if another segment precedes it. `compact_extension_labels_strip_index_and_disambiguate` checks index removal and selection of unique path suffixes.
+- `formatExtensionDisplayPath` formats the display path, removes a terminal `/index.ts` once, then removes a terminal `/index.js` once from the result (`c258f6504`). It does not repeat the first check. `extension_display_path_strips_index` covers both orders, single suffixes, and an unchanged non-index basename.
+- `getShortPath` tries the resolved package-relative path only for an npm or git source with a nonempty base directory. It accepts a nonempty, non-absolute result other than `.` that does not start with `..`, then converts backslashes to `/`. Otherwise it matches the npm or git pattern for the declared source against the raw input, without resolving it or changing its separators. If the pattern does not match, it uses `formatDisplayPath` on the raw input. The npm pattern can consume `extensions` as its optional second package segment: a path in a sibling package can return `index.ts` rather than `../other/extensions/index.ts` (`c258f6504`). The compact package label still uses the declared source: with `npm:pkg`, this sibling's `index.ts` gives `pkg`, not `other` (source inspection, not a separate runtime assertion).
+- Compact non-package labels split on `/` and `\`, discard empty and `~` segments, and remove one terminal `index.ts` or `index.js` only if another segment precedes it. They choose the shortest suffix unique among non-package entries by comparing whole segments, and keep the full segment label if no suffix is unique. `580f4f82a` compares UTF-16 segment slices before joining the output. `compact_extension_labels_strip_index_and_disambiguate` covers index removal and unique suffixes. `compact_extension_labels_compare_whole_segments_and_keep_duplicate_labels` covers mixed separators, duplicate labels, `one` versus `stone`, and a lone UTF-16 surrogate.
 
 VERIFIED: The native empty-home regression failed before `39e18f315` and passed afterward. With `HOME=""`, the pinned TypeScript `formatDisplayPath` under Node v26.11.1 returned `~` for cwd, `~/AGENTS.md` for its child, the original absolute path for its `..backup` child, and `relative/file` unchanged. Logs: `target/empty-resource-home-red.log`, `target/frozen-empty-resource-home.log`, and `target/verify-path-options.log`.
+
+## Short-path proof
+
+VERIFIED: `target/frozen-resource-short-paths.log` records these five outputs from the pinned TypeScript under Node. The npm cases use source `npm:pkg` and base `/fixture/node_modules/pkg`, except where marked empty.
+
+| Function | Input | Node output |
+| --- | --- | --- |
+| `getShortPath` | `/fixture/node_modules/other/extensions/index.ts` | `index.ts` |
+| `getShortPath` | `/fixture/node_modules/pkg/..notes/test.ts` | `test.ts` |
+| `getShortPath` | `plain\node_modules\pkg\extensions\index.ts` (empty base) | `plain\node_modules\pkg\extensions\index.ts` |
+| `formatExtensionDisplayPath` | `/fixture/index.js/index.ts` | `/fixture` |
+| `formatExtensionDisplayPath` | `/fixture/index.ts/index.js` | `/fixture/index.ts` |
+
+VERIFIED: `target/short-path-labels-red.log` records two pre-fix Rust failures: `extension_display_path_strips_index` returned `/fixture/index.js` for the first chained suffix case, and `package_short_paths_outside_the_base_use_the_frozen_source_match` returned `../other/extensions/index.ts` for the sibling package path. These logs do not establish a post-fix Rust pass or a runtime result for the compact segment test.
