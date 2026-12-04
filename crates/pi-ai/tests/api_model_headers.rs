@@ -146,7 +146,13 @@ async fn every_api_adapter_keeps_its_frozen_model_header_behavior_on_the_wire() 
                 model,
                 Context {
                     system_prompt: None,
-                    messages: Vec::new(),
+                    messages: vec![pi_ai::types::Message::User(pi_ai::types::UserMessage {
+                        role: Default::default(),
+                        content: pi_ai::types::UserContent::Text("hello".into()),
+                        input_source: None,
+                        provider_native: None,
+                        timestamp: 1.0,
+                    })],
                     tools: None,
                 },
                 proof_options(fetch.clone()),
