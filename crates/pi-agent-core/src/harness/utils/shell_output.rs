@@ -37,14 +37,11 @@ pub struct ShellCaptureResult {
 /// Filters frozen control ranges without changing any other UTF-16 units.
 pub fn sanitize_binary_output(input: impl Into<JsString>) -> JsString {
     let input = input.into();
-    JsString::from_utf16(
-        input
-            .units()
-            .iter()
-            .copied()
-            .filter(|unit| matches!(unit, 0x09 | 0x0a | 0x0d) || !(*unit <= 0x1f || (0xfff9..=0xfffb).contains(unit)))
-            .collect(),
-    )
+    JsString::from_utf16(input.encode_utf16().filter(|&unit| keep_output_unit(unit)).collect())
+}
+
+fn keep_output_unit(unit: u16) -> bool {
+    !matches!(unit, 0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f | 0xfff9..=0xfffb)
 }
 
 #[derive(Default)]
@@ -58,7 +55,11 @@ struct CaptureState {
 
 impl CaptureState {
     fn output(&self) -> JsString {
-        JsString::join(&self.chunks, "")
+        let mut units = Vec::with_capacity(self.retained_units);
+        for chunk in &self.chunks {
+            units.extend_from_slice(chunk.units());
+        }
+        JsString::from_utf16(units)
     }
 
     fn retain_chunk(&mut self, text: JsString) {
@@ -154,7 +155,10 @@ fn capture_chunk_handler(
     on_chunk: Option<Arc<ShellChunkHandler>>,
 ) -> Arc<crate::harness::types::ShellOutputHandler> {
     Arc::new(move |chunk| {
-        let text = sanitize_binary_output(chunk).replace("\r", "");
+        let units = chunk
+            .encode_utf16()
+            .filter(|&unit| unit != 0x0d && keep_output_unit(unit));
+        let text = JsString::from_utf16(units.collect());
         {
             let mut state = state.lock().expect("capture state lock");
             state.raw_bytes += chunk.len();
