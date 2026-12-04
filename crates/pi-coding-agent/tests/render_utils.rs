@@ -76,6 +76,34 @@ fn relative_home_is_resolved_from_the_process_directory() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn only_relative_home_needs_a_readable_cwd() {
+    const CHILD: &str = "PI_TEST_SHORTEN_HOME_DELETED_CWD";
+    if std::env::var_os(CHILD).is_some() {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        dir.close().unwrap();
+        let cwd_error = pi_js_compat::process_cwd::cwd().unwrap_err();
+        let target = JsString::from("/home/alex/file");
+        let error = shorten_home_path(&target, &".".into()).unwrap_err();
+        assert_eq!(error.value(), cwd_error.value());
+        assert_eq!(shorten_home_path(&target, &"/home/alex".into()).unwrap(), "~/file");
+        assert_eq!(shorten_home_path(&"relative".into(), &".".into()).unwrap(), "relative");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "only_relative_home_needs_a_readable_cwd"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+}
+
 #[test]
 fn str_value_maps_types_like_the_source() {
     assert_eq!(
