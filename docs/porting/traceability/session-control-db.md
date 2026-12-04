@@ -2,6 +2,10 @@
 
 Pinned source: `packages/coding-agent/src/core/session-control-db.ts` at `e731bb033` (234 lines). Rust parent: `crates/pi-coding-agent-storage/src/core/session_control_db/mod.rs`.
 
+## Borrowed serialization of persisted records
+
+Eight writes in `agents.rs`, `mailbox.rs`, `mod.rs`, and `requests.rs` pass an existing object to `stringify_object_lossless`. This removes a record clone and keeps the same JSON writer and SQLite schema. `lossless_runtime_mailbox` checks the stored supervisor payload bytes and the mailbox data prefix before the generated timestamp, including key order and escaped lone UTF-16 units.
+
 ## Re-pin bf0730a4e exact session queries
 
 | Source module / operation | Rust mapping | Proof |

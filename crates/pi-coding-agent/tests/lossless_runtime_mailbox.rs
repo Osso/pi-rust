@@ -1,6 +1,7 @@
 //! UTF-16 mailbox content must survive both persistent and in-memory public APIs.
 use pi_coding_agent::core::session_control_db::*;
 use pi_js_compat::js_json::{self, JsString, JsValue};
+use rusqlite::Connection;
 
 #[test]
 fn enqueue_retry_restore_retains_raw_payload_and_rejects_replacement_collision() {
@@ -16,6 +17,23 @@ fn enqueue_retry_restore_retains_raw_payload_and_rejects_replacement_collision()
         js_json::from_value(&js_json::parse_lossless(wire).unwrap()).unwrap();
     let id = enqueue_stored_runtime_mailbox_message(&database, &input).unwrap();
     assert_eq!(enqueue_stored_runtime_mailbox_message(&database, &input).unwrap(), id);
+    let stored_data: String = Connection::open(&database)
+        .unwrap()
+        .query_row(
+            "SELECT data FROM multi_agent_mailbox_messages WHERE session_path = ?1 AND message_id = ?2",
+            ["/fixture/s", "m"],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let expected_prefix = concat!(
+        r#"{"id":"m","fromAgentId":"main","toAgentId":"main","kind":"message","status":"pending","#,
+        r#""body":"before\ud800after","updatedAt":"\udfff","fileRefs":[{"path":"/raw/\udfff","label":"\ud800"}],"#,
+        r#""unknown":{"\ud800":"high","�":"replacement"},"createdAt":"#,
+    );
+    assert!(
+        stored_data.starts_with(expected_prefix),
+        "stored mailbox data: {stored_data}"
+    );
     let message = read_runtime_mailbox_message(&database, id).unwrap().unwrap();
     let projection = js_json::to_value(&message).unwrap();
     assert_eq!(projection.get("body"), input.message.get("body"));
@@ -73,7 +91,10 @@ fn supervisor_request_and_response_preserve_raw_content() {
         .to_str()
         .expect("utf-8 test path")
         .to_owned();
-    let payload = js_json::parse_lossless(r#"{"question":"why\ud800","\udfff":"low","�":"replacement"}"#).unwrap();
+    let payload = js_json::parse_lossless(
+        r#"{"question":"why\ud800","10":"ten","\udfff":"low","2":"two","nested":{"z":["\udfff",{"\ud800":"\udfff"}],"a":"�"},"�":"replacement"}"#,
+    )
+    .unwrap();
     let input = PostSupervisorRequestInput {
         sender_session_id: "from".into(),
         project_id: "p".into(),
@@ -83,6 +104,18 @@ fn supervisor_request_and_response_preserve_raw_content() {
         deadline_at: "2099-01-01T00:00:00.000Z".into(),
     };
     let id = post_supervisor_request(&database, &input).unwrap();
+    let stored_payload: String = Connection::open(&database)
+        .unwrap()
+        .query_row(
+            "SELECT payload_json FROM supervisor_requests WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        stored_payload,
+        r#"{"2":"two","10":"ten","question":"why\ud800","\udfff":"low","nested":{"z":["\udfff",{"\ud800":"\udfff"}],"a":"�"},"�":"replacement"}"#,
+    );
     let restored = read_supervisor_request(&database, id).unwrap().unwrap();
     assert_eq!(restored.payload, input.payload);
     let prompt = pi_coding_agent::supervisor::service::build_supervisor_prompt(&restored);

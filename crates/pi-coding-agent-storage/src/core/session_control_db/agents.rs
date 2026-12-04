@@ -1378,7 +1378,7 @@ fn read_lifecycle_mutation_plan(
         .filter(|_| lifecycle_changed)
         .map(|cancellation| build_detached_cancellation_message(input, cancellation, revision))
         .transpose()?;
-    let updated_data = js_json::stringify_lossless(&JsValue::Object(updated.clone()));
+    let updated_data = js_json::stringify_object_lossless(&updated);
     Ok(LifecycleMutationRead::Plan(LifecycleMutationPlan {
         data,
         updated,
@@ -2730,7 +2730,7 @@ fn update_multi_agent_agent_metadata(
                 .cloned()
                 .unwrap_or_else(|| JsString::from(row_updated_at.as_str()));
             apply_metadata_patch(&mut agent, metadata, updated_at);
-            let serialized = js_json::stringify_lossless(&JsValue::Object(agent.clone()));
+            let serialized = js_json::stringify_object_lossless(&agent);
             let update = MetadataUpdate {
                 data: &data,
                 row_updated_at: &row_updated_at,
@@ -3991,7 +3991,7 @@ fn prepare_dead_runtime_recovery(
         process_identity_data: serialize_process_identity(&expected_owner.process_identity),
         terminal_revision,
         terminal_transport,
-        updated_agent_data: js_json::stringify_lossless(&Value::Object(updated_agent.clone())),
+        updated_agent_data: js_json::stringify_object_lossless(&updated_agent),
         updated_agent,
     })
 }

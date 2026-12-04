@@ -166,7 +166,7 @@ pub(crate) fn prepare_stored_runtime_mailbox_message(
     Ok(PreparedStoredRuntimeMailboxMessage {
         defaulted_birth,
         context,
-        serialized: js_json::stringify_lossless(&JsValue::Object(routed.clone())),
+        serialized: js_json::stringify_object_lossless(&routed),
         routed,
         updated_at: input
             .updated_at
@@ -216,7 +216,7 @@ pub(crate) fn enqueue_lossless_stored_runtime_mailbox_message_in_transaction(
         js_json::to_value(&input.kind).map_err(|error| ControlDbError::new(error.to_string()))?;
     let mut prepared = prepare_stored_runtime_mailbox_message(&validation_input)?;
     prepared.routed.insert("kind".into(), literal_kind);
-    prepared.serialized = js_json::stringify_lossless(&JsValue::Object(prepared.routed.clone()));
+    prepared.serialized = js_json::stringify_object_lossless(&prepared.routed);
     Ok(persist_stored_runtime_mailbox_message(db, input, &prepared)?.id)
 }
 
@@ -838,7 +838,7 @@ fn claim_runtime_mailbox_candidate(
     claimed.insert("claimantProcessIdentity".into(), Value::String(process_identity.into()));
     claimed.insert("status".into(), Value::String("claimed".into()));
     claimed.insert("updatedAt".into(), Value::String(now_iso.into()));
-    let serialized = js_json::stringify_lossless(&Value::Object(claimed.clone()));
+    let serialized = js_json::stringify_object_lossless(&claimed);
     let updated = with_immediate_transaction(db, |db| {
         let current_authority =
             read_runtime_mailbox_authority_snapshot(db, recipient, &JsString::from(&candidate.row.session_path))?;

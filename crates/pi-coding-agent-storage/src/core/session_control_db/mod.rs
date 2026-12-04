@@ -1107,11 +1107,7 @@ pub(crate) fn write_canonical_mailbox_payload(
 ) -> Result<(), ControlDbError> {
     let updated = db.execute(
         "UPDATE multi_agent_mailbox_messages SET data = ?, updated_at = ? WHERE rowid = ?",
-        params![
-            js_json::stringify_lossless(&js_json::JsValue::Object(message.clone())),
-            updated_at,
-            id
-        ],
+        params![js_json::stringify_object_lossless(message), updated_at, id],
     )?;
     if updated != 1 {
         return Err(ControlDbError::new(format!("Canonical mailbox mutation lost row {id}")));

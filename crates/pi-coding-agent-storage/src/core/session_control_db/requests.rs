@@ -848,7 +848,7 @@ pub fn post_supervisor_request(
                 input.sender_session_id,
                 input.project_id,
                 input.kind.as_str(),
-                js_json::stringify_lossless(&JsValue::Object(input.payload.clone())),
+                js_json::stringify_object_lossless(&input.payload),
                 input.deadline_at,
                 crate::utils::iso_time::now_iso_string(),
                 reply_to_json
