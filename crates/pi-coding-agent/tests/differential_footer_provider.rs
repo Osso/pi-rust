@@ -152,6 +152,33 @@ async fn git_discovery_continues_past_non_file_metadata_but_stops_at_missing_hea
 }
 
 #[tokio::test]
+async fn worktree_head_decoding_matches_frozen_for_bom_and_malformed_utf8() {
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("checkout");
+    let metadata = root.path().join("meta");
+    std::fs::create_dir(&checkout).unwrap();
+    std::fs::create_dir(&metadata).unwrap();
+    std::fs::write(checkout.join(".git"), "\u{feff}gitdir:  ../meta\r\n").unwrap();
+    let cwd = checkout.to_str().unwrap();
+    let mut source = oracle::TsOracle::spawn("footer-provider-oracle.mts", SOURCE);
+    for (head, label) in [
+        (
+            b"\xef\xbb\xbfref: refs/heads/topic/\xff\xc2\x85\r\n".as_slice(),
+            "topic/�\u{85}",
+        ),
+        (b"ref: refs/heads/\n", ""),
+        (b"deadbeef\r\n", "detached"),
+    ] {
+        std::fs::write(metadata.join("HEAD"), head).unwrap();
+        let expected = source.request(&js_json!({"operation":"metadata","cwd":cwd}));
+        assert_eq!(expected, js_json!(label));
+        let provider = FooterDataProvider::new(cwd);
+        assert_eq!(js_json!(provider.get_git_branch()), expected);
+        provider.dispose();
+    }
+}
+
+#[tokio::test]
 async fn synchronous_branch_callback_rejection_retains_its_original_error_and_stops_iteration() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_str().unwrap();

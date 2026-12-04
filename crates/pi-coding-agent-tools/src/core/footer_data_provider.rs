@@ -9,6 +9,7 @@ use crate::utils::paths::{node_basename, node_dirname, node_join, node_resolve};
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_fs::exists_sync;
+use pi_js_compat::string::js_trim;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -118,8 +119,9 @@ const GIT_BRANCH_ARGS: [&str; 5] = ["--no-optional-locks", "symbolic-ref", "--qu
 const GIT_MAX_BUFFER_BYTES: usize = 1024 * 1024;
 
 fn decode_git_branch(bytes: &[u8]) -> Option<JsString> {
-    let branch = JsString::from(String::from_utf8_lossy(bytes).as_ref()).trim();
-    (!branch.is_empty()).then_some(branch)
+    let text = String::from_utf8_lossy(bytes);
+    let branch = js_trim(&text);
+    (!branch.is_empty()).then(|| JsString::from(branch))
 }
 
 impl GitBranchRunner for SystemGitBranchRunner {
@@ -186,9 +188,9 @@ pub fn find_git_paths(cwd: &JsString) -> Option<GitPaths> {
         if exists_sync(&git_path) {
             match std::fs::metadata(encode_node_utf8(&git_path)) {
                 Ok(metadata) if metadata.is_file() => {
-                    let content = read_git_text(&git_path)?.trim();
+                    let content = read_trimmed_git_text(&git_path)?;
                     if let Some(rest) = content.strip_prefix("gitdir: ") {
-                        return read_worktree_git_paths(&dir, &rest);
+                        return read_worktree_git_paths(&dir, rest);
                     }
                 }
                 Ok(metadata) if metadata.is_dir() => {
@@ -214,15 +216,15 @@ pub fn find_git_paths(cwd: &JsString) -> Option<GitPaths> {
     }
 }
 
-fn read_worktree_git_paths(dir: &JsString, git_dir_text: &JsString) -> Option<GitPaths> {
-    let git_dir = node_resolve(dir, git_dir_text.trim()).ok()?;
+fn read_worktree_git_paths(dir: &JsString, git_dir_text: &str) -> Option<GitPaths> {
+    let git_dir = node_resolve(dir, js_trim(git_dir_text)).ok()?;
     let head_path = node_join(&git_dir, "HEAD");
     if !exists_sync(&head_path) {
         return None;
     }
     let common_dir_path = node_join(&git_dir, "commondir");
     let common_git_dir = if exists_sync(&common_dir_path) {
-        node_resolve(&git_dir, read_git_text(&common_dir_path)?.trim()).ok()?
+        node_resolve(&git_dir, read_trimmed_git_text(&common_dir_path)?).ok()?
     } else {
         git_dir
     };
@@ -233,9 +235,14 @@ fn read_worktree_git_paths(dir: &JsString, git_dir_text: &JsString) -> Option<Gi
     })
 }
 
-fn read_git_text(path: &JsString) -> Option<JsString> {
+fn read_head_branch(path: &JsString) -> Option<JsString> {
+    let content = read_trimmed_git_text(path)?;
+    Some(content.strip_prefix("ref: refs/heads/").unwrap_or("detached").into())
+}
+
+fn read_trimmed_git_text(path: &JsString) -> Option<String> {
     let bytes = std::fs::read(encode_node_utf8(path)).ok()?;
-    Some(JsString::from(String::from_utf8_lossy(&bytes).as_ref()))
+    Some(js_trim(&String::from_utf8_lossy(&bytes)).to_owned())
 }
 
 /// `normalizeFooterExecutableName`: `None` for the default `pi` binary.
@@ -344,37 +351,29 @@ impl FooterState {
 
     fn resolve_branch_sync(&self) -> Option<JsString> {
         let paths = lock(&self.git_paths).clone()?;
-        let content = read_git_text(&paths.head_path)?;
-        let content = content.trim();
-        if let Some(branch) = content.strip_prefix("ref: refs/heads/") {
-            if branch == ".invalid" {
-                return Some(
-                    self.git
-                        .resolve_sync(&paths.repo_dir)
-                        .unwrap_or_else(|| "detached".into()),
-                );
-            }
-            return Some(branch.to_owned());
+        let branch = read_head_branch(&paths.head_path)?;
+        if branch == ".invalid" {
+            return Some(
+                self.git
+                    .resolve_sync(&paths.repo_dir)
+                    .unwrap_or_else(|| "detached".into()),
+            );
         }
-        Some("detached".into())
+        Some(branch)
     }
 
     async fn resolve_branch_async(&self) -> Option<JsString> {
         let paths = lock(&self.git_paths).clone()?;
-        let content = read_git_text(&paths.head_path)?;
-        let content = content.trim();
-        if let Some(branch) = content.strip_prefix("ref: refs/heads/") {
-            if branch == ".invalid" {
-                return Some(
-                    self.git
-                        .resolve_async(&paths.repo_dir)
-                        .await
-                        .unwrap_or_else(|| "detached".into()),
-                );
-            }
-            return Some(branch.to_owned());
+        let branch = read_head_branch(&paths.head_path)?;
+        if branch == ".invalid" {
+            return Some(
+                self.git
+                    .resolve_async(&paths.repo_dir)
+                    .await
+                    .unwrap_or_else(|| "detached".into()),
+            );
         }
-        Some("detached".into())
+        Some(branch)
     }
 }
 
@@ -445,9 +444,13 @@ impl FooterDataProvider {
 
     pub fn get_extension_statuses(&self) -> Result<IndexMap<JsString, JsString>, CallbackError> {
         let statuses = lock(&self.state.extension_statuses).clone();
-        let mut texts = IndexMap::new();
+        let mut texts = IndexMap::with_capacity(statuses.len());
         for (key, status) in statuses {
-            if let Some(text) = status.evaluate(self.get_session_override())? {
+            let text = match status {
+                ExtensionStatus::Text(text) => Some(text),
+                ExtensionStatus::Callback(callback) => callback(self.get_session_override())?,
+            };
+            if let Some(text) = text {
                 texts.insert(key, text);
             }
         }
