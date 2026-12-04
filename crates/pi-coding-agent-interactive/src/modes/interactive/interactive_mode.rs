@@ -1043,6 +1043,10 @@ pub(crate) fn format_scope_groups(
     })
 }
 
+fn loaded_theme_source_path(theme: &Theme) -> Option<&JsString> {
+    theme.source_path.as_ref().filter(|path| !path.is_empty())
+}
+
 pub(crate) fn find_source_info_for_path<'a>(
     path: &JsString,
     source_infos: &'a HashMap<JsString, SourceInfo>,
@@ -5979,7 +5983,7 @@ impl InteractiveMode {
             source_infos.insert(prompt.file_path.clone(), prompt.source_info.clone());
         }
         for theme in &themes.themes {
-            if let (Some(source_path), Some(source_info)) = (&theme.source_path, &theme.source_info) {
+            if let (Some(source_path), Some(source_info)) = (loaded_theme_source_path(theme), &theme.source_info) {
                 source_infos.insert(source_path.clone(), source_info.clone());
             }
         }
@@ -6210,10 +6214,7 @@ impl InteractiveMode {
         let custom_themes: Vec<_> = themes
             .themes
             .iter()
-            .filter_map(|theme| {
-                let path = theme.source_path.as_ref().filter(|path| !path.is_empty())?;
-                Some((path, theme))
-            })
+            .filter_map(|theme| loaded_theme_source_path(theme).map(|path| (path, theme)))
             .collect();
         if !custom_themes.is_empty() {
             let groups = build_scope_groups(custom_themes.iter().map(|&(path, theme)| ScopeGroupItem {
@@ -18282,6 +18283,11 @@ mod ui_tests {
                 )
                 .await
                 .unwrap();
+                init_zero_index_theme();
+                let mut pathless_theme = with_theme(Clone::clone);
+                pathless_theme.source_path = Some("".into());
+                let theme_source = extension.read().source_info.clone();
+                pathless_theme.source_info = Some(theme_source.clone());
                 let loader = Arc::new(StaticResourceLoader {
                     skills: crate::core::resource_loader::LoadedSkills {
                         skills: Vec::new(),
@@ -18292,7 +18298,7 @@ mod ui_tests {
                         diagnostics: prompt_diagnostics.clone(),
                     },
                     themes: crate::core::resource_loader::LoadedThemes {
-                        themes: Vec::new(),
+                        themes: vec![pathless_theme],
                         diagnostics: theme_diagnostics.clone(),
                     },
                     extensions: Some(crate::core::extensions::LoadExtensionsResult {
@@ -18311,6 +18317,10 @@ mod ui_tests {
                 fields.insert("skillDiagnostics".into(), to_value(&skill_diagnostics).unwrap());
                 fields.insert("promptDiagnostics".into(), to_value(&prompt_diagnostics).unwrap());
                 fields.insert("themeDiagnostics".into(), to_value(&theme_diagnostics).unwrap());
+                fields.insert(
+                    "themes".into(),
+                    to_value(&[serde_json::json!({"sourcePath": "", "sourceInfo": theme_source})]).unwrap(),
+                );
                 let mut source = crate::test_oracle::TsOracle::spawn(
                     "interactive-builtin-conflicts-oracle.mts",
                     "packages/coding-agent/src",

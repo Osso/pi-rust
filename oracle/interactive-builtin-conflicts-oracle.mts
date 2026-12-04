@@ -44,7 +44,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 					diagnostics: request.promptDiagnostics ?? [],
 				}),
 				getThemes: () => ({
-					themes: [],
+					themes: request.themes ?? [],
 					diagnostics: request.themeDiagnostics ?? [],
 				}),
 				getExtensions: () => ({ extensions, errors: [] }),
