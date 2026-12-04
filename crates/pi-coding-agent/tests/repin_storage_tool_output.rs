@@ -182,6 +182,7 @@ fn truncation_candidates_match_frozen_wire_and_changed_detection() {
     }
 
     const ENTRY_LIMIT: usize = 1024 * 1024;
+    const TRUNCATION_MARKER: &str = "\n[tool output truncated at 1 MiB]";
     let sized_entry = |target_bytes, with_null_details| {
         let mut value = base.clone();
         if with_null_details {
@@ -219,7 +220,39 @@ fn truncation_candidates_match_frozen_wire_and_changed_detection() {
     assert_eq!(wire.len(), ENTRY_LIMIT);
     let persisted: Value = serde_json::from_str(&wire).unwrap();
     let text = persisted["message"]["content"][0]["text"].as_str().unwrap();
-    assert!(text.ends_with("\n[tool output truncated at 1 MiB]"));
+    assert!(text.ends_with(TRUNCATION_MARKER));
+
+    let mut entry_only = base.clone();
+    let first_text = "short 漢\n\"quoted\"";
+    let long_chunk = "😀\\path\n";
+    let long_text = long_chunk.repeat(1024);
+    let nontext = [
+        json!({"type":"image","data":"first"}),
+        json!({"type":"other","data":"middle"}),
+        json!({"type":"image","data":"last"}),
+    ];
+    let content = json!([
+        nontext[0], {"type":"text","text":first_text}, nontext[1],
+        {"type":"text","text":long_text}, nontext[2]
+    ]);
+    assert!(serde_json::to_vec(&content).unwrap().len() < ENTRY_LIMIT);
+    entry_only["message"]["content"] = content;
+    entry_only["oversizedEnvelope"] = json!("x".repeat(ENTRY_LIMIT - 4096));
+    assert!(serde_json::to_vec(&entry_only).unwrap().len() > ENTRY_LIMIT);
+
+    let (wire, changed) = compare_frozen_wire("entry-only-interleaved-content", &entry_only);
+    assert!(changed);
+    assert!(wire.len() <= ENTRY_LIMIT);
+    let persisted: Value = serde_json::from_str(&wire).unwrap();
+    let blocks = persisted["message"]["content"].as_array().unwrap();
+    let (text_block, retained_nontext) = blocks.split_last().unwrap();
+    assert_eq!(retained_nontext, &nontext);
+    assert_eq!(text_block["type"], "text");
+    let text = text_block["text"].as_str().unwrap();
+    let prefix = text.strip_suffix(TRUNCATION_MARKER).unwrap();
+    let joined = format!("{first_text}\n{long_text}");
+    assert!(prefix.starts_with(&format!("{first_text}\n{long_chunk}")));
+    assert!(joined.starts_with(prefix) && prefix.len() < joined.len());
 }
 
 #[test]

@@ -31,6 +31,8 @@ For the separate serialized-content cap, the same lossless JSON writer measures 
 
 Complete entry sizing uses `stringify_object_lossless` on the borrowed candidate. A candidate at exactly 1,048,576 bytes still fits. If it exceeds that limit and has no `details` field, Rust skips sizing an identical details-free candidate. A present `details: null` is distinct from an absent field. These checks only affect persistence; the runtime entry stays unchanged. The escaped-text fixture compares the frozen truncation output, not only sizes.
 
+For entry-level fitting, nontext blocks stay in their original relative order, followed by one text block containing a prefix of the joined text and the truncation marker. The search does not need to copy or measure the fixed entry envelope for each prefix. If no candidate fits, the minimal fallback still applies.
+
 ## Storage migration ordering and timestamp fixes (2026-10-25)
 
 Actual frozen module RED/GREEN: `repin_storage_tool_output` compares the complete migration report for four malformed filenames created out of order and for a source-created oversized session changed from mtime -2 seconds to -1 second inside the scanner callback. Native previously emitted filesystem iteration order and silently projected both negative timestamps to0, then overwrote the changed file; frozen reports one error and leaves its bytes unchanged. Native now sorts entries by their OS filename before the source stack traversal and computes POSIX Node mtimeMs from seconds plus nanoseconds. No timestamp fallback remains; the non-POSIX metadata query propagates failure. Logs: `/tmp/pi-rust-repin-storage/tool-migration-order-time-{red,green}.log`. The complete module matrix is recorded below.

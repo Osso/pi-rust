@@ -8,7 +8,7 @@ use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{
     JsObject, JsString, JsValue as Value, encode_node_utf8, node_utf8_len, stringify_array_lossless,
-    stringify_object_lossless,
+    stringify_lossless, stringify_object_lossless,
 };
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::node_fs::{
@@ -111,16 +111,23 @@ fn cap_serialized_content(content: Vec<Value>) -> Vec<Value> {
     if serialized_content_bytes(&content) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
         return content;
     }
+    let block_budget = MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES - "[]".len();
+    let block = fit_text_block(&content, block_budget).expect("the marker fits in a 1 MiB content array");
+    vec![block]
+}
+
+fn fit_text_block(content: &[Value], byte_budget: usize) -> Option<Value> {
     let text = JsString::join(content.iter().filter_map(text_block), "\n");
     let encoded = encode_node_utf8(&text);
     let mut low = 0;
     let mut high = encoded.len();
-    let mut best = text_value(TOOL_RESULT_TRUNCATION_MARKER.into());
+    let mut best = None;
     while low <= high {
         let middle = (low + high) / 2;
-        let candidate = text_value(prefix_from_encoded(&text, &encoded, middle) + TOOL_RESULT_TRUNCATION_MARKER);
-        if serialized_content_bytes(std::slice::from_ref(&candidate)) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
-            best = candidate;
+        let prefix = prefix_from_encoded(&text, &encoded, middle);
+        let candidate = text_value(prefix + TOOL_RESULT_TRUNCATION_MARKER);
+        if stringify_lossless(&candidate).len() <= byte_budget {
+            best = Some(candidate);
             low = middle + 1;
         } else {
             if middle == 0 {
@@ -129,7 +136,7 @@ fn cap_serialized_content(content: Vec<Value>) -> Vec<Value> {
             high = middle - 1;
         }
     }
-    vec![best]
+    best
 }
 
 fn build_tool_result_candidate(entry: &JsObject, message: &JsObject, content: Vec<Value>) -> JsObject {
@@ -144,37 +151,23 @@ fn entry_bytes(entry: &JsObject) -> usize {
     stringify_object_lossless(entry).len()
 }
 
-fn fit_tool_result_candidate(entry: &JsObject, message: &JsObject, content: &[Value]) -> JsObject {
-    let text = JsString::join(content.iter().filter_map(text_block), "\n");
+fn fit_tool_result_candidate(mut candidate: JsObject, content: &[Value]) -> Option<JsObject> {
     let non_text: Vec<Value> = content
         .iter()
         .filter(|item| text_block(item).is_none())
         .cloned()
         .collect();
-    let encoded = encode_node_utf8(&text);
-    let mut low = 0;
-    let mut high = encoded.len();
-    let mut initial = non_text.clone();
-    initial.push(text_value(TOOL_RESULT_TRUNCATION_MARKER.into()));
-    let mut best = build_tool_result_candidate(entry, message, initial);
-    while low <= high {
-        let middle = (low + high) / 2;
-        let mut blocks = non_text.clone();
-        blocks.push(text_value(
-            prefix_from_encoded(&text, &encoded, middle) + TOOL_RESULT_TRUNCATION_MARKER,
-        ));
-        let candidate = build_tool_result_candidate(entry, message, blocks);
-        if entry_bytes(&candidate) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
-            best = candidate;
-            low = middle + 1;
-        } else {
-            if middle == 0 {
-                break;
-            }
-            high = middle - 1;
-        }
-    }
-    best
+    // Appending one block keeps both array brackets and adds a comma only after an existing block.
+    let separator_bytes = usize::from(!non_text.is_empty());
+    candidate["message"]["content"] = Value::Array(non_text);
+    let fixed_bytes = entry_bytes(&candidate) + separator_bytes;
+    let block_budget = MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES.checked_sub(fixed_bytes)?;
+    let block = fit_text_block(content, block_budget)?;
+    candidate["message"]["content"]
+        .as_array_mut()
+        .expect("constructed content array")
+        .push(block);
+    Some(candidate)
 }
 
 fn minimal_tool_identity(value: Option<&Value>) -> Result<JsString, Box<NativeNodeError>> {
@@ -218,9 +211,7 @@ fn cap_tool_result_entry(
     if removed_details && entry_bytes(&capped) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
         return Ok(capped);
     }
-    let without_details = capped["message"].as_object().expect("constructed tool result message");
-    let candidate = fit_tool_result_candidate(entry, without_details, content);
-    if entry_bytes(&candidate) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
+    if let Some(candidate) = fit_tool_result_candidate(capped, content) {
         return Ok(candidate);
     }
     let mut minimal = JsObject::new();
