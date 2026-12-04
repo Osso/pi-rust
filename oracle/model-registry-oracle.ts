@@ -635,22 +635,34 @@ async function main(): Promise<void> {
 		}
 		if (request.operation === "disabled_models_snapshot") {
 			const providers = request.providers as string[];
+			const queries = request.queries as Array<{
+				provider: string;
+				id: string;
+			}>;
 			const selectIds = (models: Array<{ provider: string; id: string }>) =>
 				models
 					.filter((model) => providers.includes(model.provider))
 					.map((model) => `${model.provider}/${model.id}`);
-			const otherGatewayModel = registry.find("other-gateway", "gemini-3.8-pro");
+			const otherGatewayModel = registry.find(
+				"other-gateway",
+				"gemini-3.8-pro",
+			);
 			const disabledAuth = otherGatewayModel
-				? registry.hasConfiguredAuth({ ...otherGatewayModel, provider: "fixture-google" })
+				? registry.hasConfiguredAuth({
+						...otherGatewayModel,
+						provider: "fixture-google",
+					})
 				: null;
 			return {
 				error: registry.getError() ?? null,
 				all: selectIds(registry.getAll()),
 				available: selectIds(registry.getAvailable()),
-				disabled: request.queries.map(({ provider, id }) =>
+				disabled: queries.map(({ provider, id }) =>
 					registry.isModelDisabled(provider, id),
 				),
-				found: request.queries.map(({ provider, id }) => registry.find(provider, id) !== undefined),
+				found: queries.map(
+					({ provider, id }) => registry.find(provider, id) !== undefined,
+				),
 				disabledAuth,
 				disabledIds: [
 					"gemini-3.8-pro",
