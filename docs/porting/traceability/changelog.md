@@ -1,6 +1,6 @@
 # changelog traceability
 
-Pinned source: `packages/coding-agent/src/utils/changelog.ts` at `258073c32c31095f6c887f64585f3820893aa130`.
+Pinned source: `packages/coding-agent/src/utils/changelog.ts` at the [common pin](../source-lock.json).
 Rust: `crates/pi-coding-agent-base/src/utils/changelog.rs`.
 
 Differential proof: `oracle/changelog-oracle.ts` drives the pinned module's link normalization, parsing,
@@ -42,7 +42,7 @@ VERIFIED (behavioral proof): `suite_core_1 differential_changelog::` passes 4 te
 ## Discrepancies
 
 - SUPERSEDED: the former split-part `getNewEntries` drift note (whitespace, exponent, hex, negative and fractional parts) and missing/invalid-parts-as-zero trace describe the old contract, not the leading-version regex documented above.
-- First matching path-segment rewrite: VERIFIED pre-fix RED (`target/changelog-first-match-red.log`), link fixture index 4 at `0.79.0`. For the legacy repository URL containing `packages/agent-tools/packages/agent/test/packages/agent/README.md?raw=1#L2`, pinned TypeScript leaves the second `packages/agent` unchanged; pre-fix Rust rewrites both to `packages/agent-core`. The current Rust implementation selects only the first matching segment, skipping `agent-tools`. Post-fix execution is not claimed here.
+- First matching path-segment rewrite: VERIFIED pre-fix RED (`target/changelog-first-match-red.log`), link fixture index 4 at `0.79.0`. For the legacy repository URL containing `packages/agent-tools/packages/agent/test/packages/agent/README.md?raw=1#L2`, pinned TypeScript leaves the second `packages/agent` unchanged; pre-fix Rust rewrites both to `packages/agent-core`. The current Rust implementation selects only the first matching segment, skipping `agent-tools`. VERIFIED: At `35943d1c2`, all 30 link outputs matched the pinned TypeScript. Five focused tests passed, including the non-root read-error check; strict all-features library Clippy passed for `pi-coding-agent-base`. See `target/verify-changelog-first-match.log`.
 
 ## Proof inventory
 
