@@ -1,6 +1,7 @@
 use crate::shared_oracle as oracle;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use pi_agent_core::AgentToolResult;
 use pi_ai::request::BoxFuture;
@@ -395,6 +396,40 @@ project  local   notes\\\\t.ts               0         0      0
 project  local   notes\backup.ts             0         0      0
 project  local   日報\t.ts                   0         0      0
 project  local   日報\\t.ts                  0         0      0"
+    );
+}
+
+#[tokio::test]
+async fn inventory_preserves_duplicate_shared_extensions() {
+    let extension = build_extension(&ExtensionSpec {
+        path: "/ext/shared.ts",
+        source: "local",
+        scope: "project",
+        commands: 2,
+        tools: 3,
+        handlers: 1,
+    })
+    .await;
+    let (sender, receiver) = mpsc::sync_channel(1);
+    // A deadlocked formatter must not prevent the test process from exiting.
+    let formatter = std::thread::spawn(move || {
+        let output = format_extension_inventory(&[extension.clone(), extension]);
+        sender.send(output).expect("inventory receiver remains alive");
+    });
+    let output = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("formatting duplicate shared extensions must finish within five seconds");
+    formatter.join().expect("inventory formatter completes");
+
+    assert_eq!(
+        text(&output),
+        concat!(
+            "Loaded extensions (2)\n\n",
+            "scope    source  extension       commands  tools  handlers\n",
+            "-------  ------  --------------  --------  -----  --------\n",
+            "project  local   /ext/shared.ts  2         3      1\n",
+            "project  local   /ext/shared.ts  2         3      1",
+        ),
     );
 }
 

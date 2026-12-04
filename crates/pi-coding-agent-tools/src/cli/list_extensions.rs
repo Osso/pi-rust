@@ -43,10 +43,8 @@ pub fn format_extension_inventory(extensions: &[Extension]) -> JsString {
         return "Loaded extensions: none".into();
     }
 
-    let mut sorted: Vec<&Extension> = extensions.iter().collect();
-    sorted.sort_by(|left, right| locale_compare_utf16(left.read().path.units(), right.read().path.units()));
-    let mut rows: Vec<ExtensionInventoryRow> = sorted
-        .into_iter()
+    let mut rows: Vec<ExtensionInventoryRow> = extensions
+        .iter()
         .map(|extension| {
             let registration = extension.read();
             ExtensionInventoryRow {
@@ -60,6 +58,7 @@ pub fn format_extension_inventory(extensions: &[Extension]) -> JsString {
             }
         })
         .collect();
+    rows.sort_by(|left, right| locale_compare_utf16(left.path.units(), right.path.units()));
     disambiguate_extension_labels(&mut rows);
 
     let mut lines = vec![js_format!("Loaded extensions ({})", rows.len()), JsString::default()];
