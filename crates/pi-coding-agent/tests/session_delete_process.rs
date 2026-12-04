@@ -176,7 +176,15 @@ async fn write_http_response(stream: &mut TcpStream, status: &str, content_type:
         .write_all(response.as_bytes())
         .await
         .expect("write fixture response");
-    stream.shutdown().await.expect("close fixture response");
+    // The client may close first once it has read Content-Length bytes; the response is already delivered.
+    if let Err(error) = stream.shutdown().await
+        && !matches!(
+            error.kind(),
+            std::io::ErrorKind::NotConnected | std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+        )
+    {
+        panic!("close fixture response: {error}");
+    }
 }
 
 async fn read_provider_request(
