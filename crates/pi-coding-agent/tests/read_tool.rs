@@ -254,22 +254,27 @@ impl ReadOperations for RangeOperations {
     }
 }
 
-struct TestStreamReader {
-    inner: tokio::io::BufReader<std::io::Cursor<Vec<u8>>>,
+struct SingleByteReader {
+    bytes: std::vec::IntoIter<u8>,
     close_count: Arc<AtomicUsize>,
 }
 
-impl tokio::io::AsyncRead for TestStreamReader {
+impl tokio::io::AsyncRead for SingleByteReader {
     fn poll_read(
-        self: std::pin::Pin<&mut Self>,
-        context: &mut std::task::Context<'_>,
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
         buffer: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        tokio::io::AsyncRead::poll_read(std::pin::Pin::new(&mut self.get_mut().inner), context, buffer)
+        if buffer.remaining() > 0
+            && let Some(byte) = self.bytes.next()
+        {
+            buffer.put_slice(&[byte]);
+        }
+        std::task::Poll::Ready(Ok(()))
     }
 }
 
-impl ReadStreamReader for TestStreamReader {
+impl ReadStreamReader for SingleByteReader {
     fn close<'a>(self: Box<Self>) -> BoxFuture<'a, std::io::Result<()>>
     where
         Self: 'a,
@@ -302,8 +307,8 @@ impl ReadOperations for StreamOperations {
         let close_count = Arc::clone(&self.close_count);
         Some(Box::pin(async move {
             stream_reads.fetch_add(1, Ordering::SeqCst);
-            let reader = TestStreamReader {
-                inner: tokio::io::BufReader::with_capacity(1, std::io::Cursor::new(bytes)),
+            let reader = SingleByteReader {
+                bytes: bytes.into_iter(),
                 close_count,
             };
             Ok(Box::new(reader) as Box<dyn ReadStreamReader>)
