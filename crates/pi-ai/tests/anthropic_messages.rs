@@ -1234,6 +1234,30 @@ async fn sse_error_preserves_text_across_utf8_chunks_and_clean_eof() {
 }
 
 #[tokio::test]
+async fn sse_error_scans_lines_across_raw_reads() {
+    const REPEATS: usize = 1024;
+    const CHUNK_BYTES: usize = 5;
+    let unicode_line = "😀é界".repeat(REPEATS);
+    let mut chunks = vec![b"event: error\r".to_vec(), Vec::new(), b"\ndata: ".to_vec()];
+    chunks.extend(unicode_line.as_bytes().chunks(CHUNK_BYTES).map(<[u8]>::to_vec));
+    chunks.extend([b"\r".to_vec(), b"data: final line".to_vec()]);
+    let response = ScriptedResponse {
+        chunks,
+        ..ScriptedResponse::sse(&[])
+    };
+    let (_events, result, _requests) = run_stream(
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("hi"))]), None, None),
+        api_key(),
+        vec![response],
+        None,
+    )
+    .await;
+    assert_eq!(result["stopReason"], json!("error"));
+    assert_eq!(result["errorMessage"], json!(format!("{unicode_line}\nfinal line")));
+}
+
+#[tokio::test]
 async fn unparseable_sse_event_reports_decoder_context() {
     let events = vec![("message_start".to_owned(), "not json".to_owned())];
     let (_events, result, _requests) = run_stream(

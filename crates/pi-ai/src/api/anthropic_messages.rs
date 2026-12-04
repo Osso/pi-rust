@@ -1516,14 +1516,17 @@ impl AnthropicEventReader {
     }
 
     fn push_text(&mut self, text: &str, is_final: bool) {
+        // Only a trailing CR can be an undecided line break from the previous read.
+        let mut search_from = self.buffer.len() - usize::from(self.buffer.ends_with('\r'));
         self.buffer.push_str(text);
         let mut consumed = 0;
-        while let Some((line_end, next)) = next_line_break(&self.buffer[consumed..], is_final) {
-            let line = &self.buffer[consumed..consumed + line_end];
+        while let Some((line_end, next)) = next_line_break(&self.buffer, search_from, is_final) {
+            let line = &self.buffer[consumed..line_end];
             if let Some(event) = self.state.decode_line(line) {
                 self.queue.push_back(event);
             }
-            consumed += next;
+            consumed = next;
+            search_from = next;
         }
         self.buffer.drain(..consumed);
     }
@@ -1574,8 +1577,8 @@ fn is_message_event(event: Option<&str>) -> bool {
     )
 }
 
-fn next_line_break(text: &str, is_final: bool) -> Option<(usize, usize)> {
-    let index = text.find(['\r', '\n'])?;
+fn next_line_break(text: &str, search_from: usize, is_final: bool) -> Option<(usize, usize)> {
+    let index = search_from + text[search_from..].find(['\r', '\n'])?;
     if !is_final && index + 1 == text.len() && text.as_bytes()[index] == b'\r' {
         return None;
     }
