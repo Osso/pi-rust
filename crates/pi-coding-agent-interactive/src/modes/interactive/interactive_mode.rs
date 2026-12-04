@@ -17761,6 +17761,35 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn loaded_section_toggle_uses_current_heading_color_and_original_bodies() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                init_dark_theme();
+                let heading = || with_theme(|theme| theme.fg(ThemeColor::MdHeading, "[Skills]"));
+                let original_heading = heading();
+                mode.add_loaded_section("Skills", "compact body".into(), "expanded body".into(), false);
+                let rows = || mode.loaded_resources_container.borrow_mut().render(80);
+                let initial = rows();
+                assert!(initial[0].contains(&original_heading));
+                assert!(initial[1].contains("compact body"));
+
+                init_zero_index_theme();
+                let current_heading = heading();
+                assert_ne!(original_heading, current_heading);
+                mode.set_tools_expanded(true).unwrap();
+                let expanded = rows();
+                assert!(expanded[0].contains(&current_heading));
+                assert!(expanded[1].contains("expanded body"));
+                mode.set_tools_expanded(false).unwrap();
+                let collapsed = rows();
+                assert!(collapsed[0].contains(&current_heading));
+                assert!(collapsed[1].contains("compact body"));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn loaded_theme_labels_distinguish_missing_names_from_empty_names_and_paths() {
         tokio::task::LocalSet::new()
             .run_until(async {
