@@ -1881,6 +1881,7 @@ async fn session_stats_count_messages_tools_and_usage() {
     assert_eq!(stats.user_messages, 1);
     assert_eq!(stats.assistant_messages, 1);
     assert_eq!(stats.tool_calls, 1);
+    assert_eq!(stats.tool_results, 1);
     assert_eq!(stats.total_messages, 3);
     // In-memory session: frozen RPC `get_session_stats` omits `sessionFile`.
     let wire = serde_json::to_value(&stats).expect("stats json");
@@ -2970,6 +2971,7 @@ async fn context_usage_after_compaction_estimates_messages_until_fresh_usage() {
     let usage = fixture.session.get_context_usage().expect("context usage");
 
     assert_eq!(usage.tokens, expected);
+    assert_eq!(fixture.session.get_session_stats().context_usage, Some(usage.clone()));
     assert!(
         usage.tokens < 10_000.0,
         "stale pre-compaction usage was reused: {}",

@@ -199,7 +199,7 @@ VERIFIED (2026-11-30): `reload_models_json::reload_refreshes_current_model_and_c
 | `AgentSessionEventListener` | `AgentSessionEventListener` | — |
 | `PromptOptions` | `PromptOptions` | prompt/steer tests |
 | `ModelCycleResult` | `ModelCycleResult` | cycle tests, differential |
-| `SessionStats` / `ContextUsage` | same | stats/context tests, differential |
+| `SessionStats` / `ContextUsage` | totals and token estimates read current messages under the agent lock without copying the transcript; branch selection is unchanged | stats/context tests, differential |
 | `SupervisorDecisionRequester` | same | LLM reviewer path |
 | `getAssistantMessageText` | `get_assistant_message_text` | duplicate/stat paths |
 | `shouldContinueInterruptedSession` | `should_continue_interrupted_session` | unit helper |

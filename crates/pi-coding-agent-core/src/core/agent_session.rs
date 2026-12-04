@@ -8277,8 +8277,10 @@ impl AgentSession {
     // =========================================================================
 
     pub fn get_session_stats(&self) -> SessionStats {
-        let messages = self.messages();
-        let totals = messages.iter().fold(SessionStatsTotals::default(), add_session_message);
+        let totals = self
+            .inner
+            .agent
+            .with_messages(|messages| messages.iter().fold(SessionStatsTotals::default(), add_session_message));
         let usage = totals.usage;
         SessionStats {
             session_file: self.session_file(),
@@ -8306,8 +8308,10 @@ impl AgentSession {
             return None;
         }
         let branch_entries = lock(&self.inner.session_manager).get_branch(None);
-        let messages = self.messages();
-        let tokens = estimate_branch_context_tokens(&branch_entries, &messages);
+        let tokens = self
+            .inner
+            .agent
+            .with_messages(|messages| estimate_branch_context_tokens(&branch_entries, messages));
         Some(ContextUsage {
             tokens,
             context_window,

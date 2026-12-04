@@ -666,6 +666,11 @@ impl Agent {
         self.state_lock().messages.clone()
     }
 
+    /// Read the transcript under the state lock without cloning it. The reader must not reenter the agent.
+    pub fn with_messages<T>(&self, read: impl FnOnce(&[AgentMessage]) -> T) -> T {
+        read(&self.state_lock().messages)
+    }
+
     pub fn message_count(&self) -> usize {
         self.state_lock().messages.len()
     }
