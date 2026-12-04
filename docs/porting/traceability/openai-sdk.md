@@ -22,7 +22,8 @@ Tests: covered indirectly by `crates/pi-ai/tests/differential_openai_responses.r
 
 ## Representation
 - `SdkClient` builds `HttpRequest` values and sends them through `Fetch` (`options.request.fetch` or `http::default_fetch()`).
-- `SseJsonStream` decodes `\n\n` / `\r\r` / `\r\n\r\n`-delimited SSE chunks, joins multi-line `data:` fields, stops at `[DONE]`, and maps `data.error` to `ProviderError` exactly like `new APIError(undefined, data.error, ...)`.
+- `SseJsonStream` decodes `\n\n` / `\r\r` / `\r\n\r\n`-delimited SSE chunks, joins multi-line `data:` fields, and maps `data.error` to `ProviderError` like `new APIError(undefined, data.error, ...)`.
+- In the pinned SDK (`core/streaming.ts`, `fromSSEResponse`), `[DONE]` stops yielding events and parsing subsequent event JSON, but `_iterSSEMessages` continues consuming the HTTP response body. A non-abort body-read failure before EOF still rejects the stream; normal EOF completes it successfully.
 - Frozen SDK `internal/decoders/line.ts` buffers bytes and calls `decodeUTF8` separately for each line. `internal/utils/bytes.ts` uses a cached default `TextDecoder.decode` without streaming options, so each line is an independent decode: one leading UTF-8 BOM is ignored per line, while interior BOMs are preserved.
 - HTTP failures reproduce `APIError.generate` message construction and `normalizeProviderError` field probing. `ProviderError` was extended with `body` (parsed SDK inner error text) and `inner_error` so `formatProviderError` produces the same status/body output as TypeScript.
 - `X-Stainless-Runtime-Version` is emitted as `unknown`; Rust has no Node `process.version`. Differential tests scope normalization to environment-derived `x-stainless-os/arch/runtime/runtime-version` headers; deterministic SDK user-agent strings compare exactly. [Normalizer audit](../ai-scripted-provider-oracles.md#provider-oracle-normalizer-audit-2026-10-22).
@@ -39,7 +40,7 @@ Tests: covered indirectly by `crates/pi-ai/tests/differential_openai_responses.r
 | `client.ts:722–738` and `APIError.makeMessage` (`core/error.ts:38–56`): raw text, message, serialized inner error, and no body | `provider_error_from_body`, `make_api_error_message` | responses 12-13, completions 22-23, `sdk_http_error_message_matches_frozen` |
 | `_iterSSEMessages` (`core/streaming.ts:219–234`): null body fails on iteration; an empty HTTP 200 stream still reaches EOF | `SdkClient::send`, `SseJsonStream::fill_events` | `sdk_no_content_response_has_no_body_message` covers 204, 205, and 200 |
 | SSE chunk splitting and line decoding | `find_sse_separator`, `SseJsonStream::fill_events`, `SseDecoder::decode_segment` | `sdk_sse_delimiter_splits_match_frozen` checks every interior split of `\n\n`, `\r\r`, and `\r\n\r\n` after a comment and between data frames. The emoji stays intact in the transport fixture; the byte scan can resume inside it. `sdk_sse_line_framing_comments_thread_events_and_eof_match_frozen` covers multiline data, BOM handling, thread events, and EOF. |
-| `[DONE]` handling | `SseJsonStream::next_event` | all stream scenarios |
+| `[DONE]`: ignore subsequent event JSON while consuming the body until EOF; propagate non-abort read failures | `SseJsonStream::next_event` | `sse_drains_after_done_and_surfaces_body_rejection` checks prefix delivery, ignored trailing frames and a late read failure; separate pinned SDK run: `target/verify-pinned-openai-done-drain.log` |
 | `data.error` stream error | `next_event` | covered by error fixtures |
 | HTTP retry policy (SDK `maxRetries: 0`, provider retry wrapper) | `utils::provider_retry` | responses 14, completions 23 |
 | Abort swallows stream errors | `fill_events` | responses 15, azure 8, completions 24 |

@@ -429,7 +429,7 @@ pub struct SseJsonStream {
     body: Option<Box<dyn HttpBody>>,
     buffer: Vec<u8>,
     eof: bool,
-    done: bool,
+    saw_done_marker: bool,
     signal: Option<AbortSignal>,
     headers: BTreeMap<String, String>,
     pending: VecDeque<SseEvent>,
@@ -455,7 +455,7 @@ impl SseJsonStream {
             body,
             buffer: Vec::new(),
             eof: false,
-            done: false,
+            saw_done_marker: false,
             signal,
             headers: headers.into_iter().collect(),
             pending: VecDeque::new(),
@@ -464,20 +464,22 @@ impl SseJsonStream {
     }
 
     pub async fn next_event(&mut self) -> Result<Option<JsValue>, SdkError> {
-        if self.done {
-            return Ok(None);
-        }
-        if self.pending.is_empty() {
-            self.fill_events().await?;
+        loop {
             if self.pending.is_empty() {
-                return Ok(None);
+                self.fill_events().await?;
             }
+            let Some(event) = self.pending.pop_front() else {
+                return Ok(None);
+            };
+            if self.saw_done_marker || event.data.starts_with("[DONE]") {
+                self.saw_done_marker = true;
+                continue;
+            }
+            return self.parse_event(event).map(Some);
         }
-        let event = self.pending.pop_front().expect("event is queued");
-        if event.data.starts_with("[DONE]") {
-            self.done = true;
-            return Ok(None);
-        }
+    }
+
+    fn parse_event(&self, event: SseEvent) -> Result<JsValue, SdkError> {
         let value = match pi_js_compat::js_json::parse_lossless(&event.data) {
             Ok(value) => value,
             Err(error) => {
@@ -486,7 +488,7 @@ impl SseJsonStream {
             }
         };
         if let Some(event) = event.event.filter(|event| event.starts_with("thread.")) {
-            return Ok(Some(pi_js_compat::js_json!({"event":event,"data":value})));
+            return Ok(pi_js_compat::js_json!({"event":event,"data":value}));
         }
         if let Some(error) = value.get("error").filter(|error| is_truthy_ingress(error)) {
             let message = make_api_error_message(None, Some(error), None);
@@ -502,7 +504,7 @@ impl SseJsonStream {
                 inner_error: Some(Box::new(error.clone())),
             })));
         }
-        Ok(Some(value))
+        Ok(value)
     }
 
     async fn fill_events(&mut self) -> Result<(), SdkError> {
@@ -785,15 +787,52 @@ pub fn provider_error_from_body(status: u16, body: &str) -> ProviderError {
 
 #[cfg(test)]
 mod tests {
-    use super::{SdkClient, SdkClientConfig, format_callback_error};
-    use crate::request::{BoxFuture, Fetch, HttpRequest, HttpResponse};
+    use super::{SdkClient, SdkClientConfig, SseJsonStream, format_callback_error, format_sdk_error};
+    use crate::request::{BoxFuture, Fetch, HttpBody, HttpRequest, HttpResponse};
     use crate::utils::provider_retry::ProviderRequestError;
     use indexmap::IndexMap;
     use pi_js_compat::abort::{AbortReason, AbortSignal};
     use pi_js_compat::callback_error::CallbackError;
     use pi_js_compat::js_json::{JsObject, JsValue};
     use pi_js_compat::node_error::NativeNodeError;
+    use std::collections::VecDeque;
     use std::sync::Arc;
+
+    struct ScriptedBody(VecDeque<Result<Vec<u8>, CallbackError>>);
+
+    impl HttpBody for ScriptedBody {
+        fn next_chunk(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
+            let chunk = self.0.pop_front();
+            Box::pin(async move { chunk })
+        }
+    }
+
+    #[tokio::test]
+    async fn sse_drains_after_done_and_surfaces_body_rejection() {
+        let body = ScriptedBody(VecDeque::from([
+            Ok(b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n".to_vec()),
+            Ok(b"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n".to_vec()),
+            Ok(b"data: [DONE]\n\n".to_vec()),
+            Ok(b"data: not-json\n\n".to_vec()),
+            Ok(b"data: {\"error\":{\"message\":\"ignored error\"}}\n\n".to_vec()),
+            Err(CallbackError::new("body failed after marker")),
+        ]));
+        let mut stream = SseJsonStream::new(Some(Box::new(body)), None, vec![]);
+
+        assert_eq!(
+            stream.next_event().await.unwrap(),
+            Some(pi_js_compat::js_json!({"type":"response.output_text.delta","delta":"hello"}))
+        );
+        assert_eq!(
+            stream.next_event().await.unwrap(),
+            Some(pi_js_compat::js_json!({"type":"response.completed","response":{"status":"completed"}}))
+        );
+        let error = stream
+            .next_event()
+            .await
+            .expect_err("reader must surface the late body rejection instead of ending successfully");
+        assert_eq!(format_sdk_error(&error, None), "body failed after marker");
+    }
 
     struct FailingFetch(CallbackError);
 
