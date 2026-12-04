@@ -33,6 +33,26 @@ fn include_restriction_message(message: &AgentMessage) -> bool {
 }
 
 #[test]
+fn conditional_assistant_removal_only_changes_a_matching_tail() {
+    let agent = Agent::new(AgentOptions::default()).unwrap();
+    let mut interrupted = AssistantMessage::empty("faux", "faux", "model", 0.0);
+    interrupted.stop_reason = pi_ai::StopReason::Aborted;
+    let prefix = agent.append_message(user("keep"));
+    let reply = agent.append_message(interrupted.into());
+    agent.remove_last_assistant_if(|stop| stop == pi_ai::StopReason::Error);
+    let user_tail = agent.append_message(user("follow-up"));
+    agent.remove_last_assistant_if(|_| true);
+    assert_eq!(
+        agent.identity_snapshot(|_| true).message_tokens(),
+        &[prefix.clone(), reply, user_tail]
+    );
+    agent.truncate_messages(2);
+    agent.remove_last_assistant_if(|stop| stop == pi_ai::StopReason::Aborted);
+    assert_eq!(agent.identity_snapshot(|_| true).message_tokens(), &[prefix]);
+    assert_eq!(agent.messages(), vec![user("keep")]);
+}
+
+#[test]
 fn reference_identity_matches_frozen_same_value_replacement_and_preserved_prefixes() {
     let mut oracle = oracle::TsOracle::spawn("agent-identity-oracle.ts", "packages/agent-core/src/agent.ts");
     for operations in [

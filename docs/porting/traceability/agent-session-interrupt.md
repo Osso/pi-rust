@@ -1,5 +1,7 @@
 # Traceability: `agent-session-interrupt.ts`
 
+Related session cleanup: [conditional assistant tail removal](agent-session.md#conditional-assistant-tail-removal) retains surviving message identities and does not search behind newer messages. The interruption predicates and queue ordering remain unchanged.
+
 Frozen source: `packages/coding-agent/src/core/agent-session-interrupt.ts` at locked pin `258073c32` (36 lines). Contract: [AgentSession interrupt](../../specs/agent-session-interrupt.md).
 
 | Frozen export / branch | Rust mapping | Behavioral proof |

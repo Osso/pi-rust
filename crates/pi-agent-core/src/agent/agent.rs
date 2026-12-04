@@ -14,7 +14,7 @@ use pi_js_compat::js_json::JsString;
 use tokio::sync::Notify;
 
 use crate::agent::agent_loop::{
-    FinalizingEventSink, emit_message_end, restored_pending_tool_message, run_agent_loop_continue_finalizing,
+    FinalizingEventSink, emit_message_end, has_restored_pending_tool_calls, run_agent_loop_continue_finalizing,
     run_agent_loop_finalizing,
 };
 use crate::agent::steering_interruption::{has_tool_call, update_block_open};
@@ -736,6 +736,17 @@ impl Agent {
         self.state_lock().truncate_messages(length);
     }
 
+    /// Remove only the current tail if it is an assistant reply with a matching stop reason.
+    pub fn remove_last_assistant_if(&self, matches: impl FnOnce(StopReason) -> bool) {
+        let mut state = self.state_lock();
+        if let Some(AgentMessage::Assistant(reply)) = state.messages.last()
+            && matches(reply.stop_reason)
+        {
+            let keep = state.messages.len() - 1;
+            state.truncate_messages(keep);
+        }
+    }
+
     /// Restores references from the session entries that own these message objects.
     pub fn set_messages_with_identities(
         &self,
@@ -948,18 +959,19 @@ impl Agent {
             process_queued_messages_first,
             start_messages,
         } = options;
-        let (last_message, has_pending_tool_calls) = {
+        let (has_messages, last_is_assistant, has_pending_tool_calls) = {
             let state = self.state_lock();
             (
-                state.messages.last().cloned(),
-                restored_pending_tool_message(&state.messages).is_some(),
+                !state.messages.is_empty(),
+                state
+                    .messages
+                    .last()
+                    .is_some_and(|message| message.has_role("assistant")),
+                has_restored_pending_tool_calls(&state.messages),
             )
         };
 
-        let process_queued_first = process_queued_messages_first
-            || last_message
-                .as_ref()
-                .is_some_and(|message| message.role() == "assistant");
+        let process_queued_first = process_queued_messages_first || last_is_assistant;
         if !has_pending_tool_calls && process_queued_first {
             let queued_steering = self.queue_lock(&self.inner.steering_queue).drain();
             let skip_initial_steering_poll = !queued_steering.is_empty();
@@ -979,7 +991,7 @@ impl Agent {
         let start_batch = self
             .queue_lock(&self.inner.steering_queue)
             .enqueue_batch(start_messages);
-        if last_message.is_none() {
+        if !has_messages {
             return Err(AgentError::no_messages_to_continue());
         }
         self.run_continuation(start_batch).await

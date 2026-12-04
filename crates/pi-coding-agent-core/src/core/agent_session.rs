@@ -4746,17 +4746,10 @@ impl AgentSession {
     }
 
     fn remove_trailing_interrupted_assistant(&self, remove_tool_use_assistant: bool) {
-        let messages = self.inner.agent.messages();
-        let Some(AgentMessage::Assistant(assistant)) = messages.last() else {
-            return;
-        };
-        let stop = assistant.stop_reason;
-        if stop == StopReason::Aborted
-            || stop == StopReason::Error
-            || (remove_tool_use_assistant && stop == StopReason::ToolUse)
-        {
-            self.inner.agent.truncate_messages(messages.len() - 1);
-        }
+        self.inner.agent.remove_last_assistant_if(|stop| {
+            matches!(stop, StopReason::Aborted | StopReason::Error)
+                || (remove_tool_use_assistant && stop == StopReason::ToolUse)
+        });
     }
 
     fn is_thinking_timeout_dispatch_active(&self, dispatch: &Arc<Mutex<ThinkingTimeoutDispatch>>) -> bool {
@@ -6092,10 +6085,7 @@ impl AgentSession {
             delay_ms,
             error_message: message.error_message.clone().unwrap_or_else(|| "Unknown error".into()),
         }));
-        let messages = self.inner.agent.messages();
-        if matches!(messages.last(), Some(AgentMessage::Assistant(_))) {
-            self.inner.agent.truncate_messages(messages.len() - 1);
-        }
+        self.inner.agent.remove_last_assistant_if(|_| true);
         let controller_token = AbortController::new();
         let token = controller_token.signal();
         *lock(&self.inner.retry_abort_controller) = Some(controller_token.clone());
@@ -7345,10 +7335,7 @@ impl AgentSession {
         }
         if post_run_check {
             self.inner.overflow_recovery_attempted.store(true, Ordering::SeqCst);
-            let messages = self.inner.agent.messages();
-            if matches!(messages.last(), Some(AgentMessage::Assistant(_))) {
-                self.inner.agent.truncate_messages(messages.len() - 1);
-            }
+            self.inner.agent.remove_last_assistant_if(|_| true);
         }
         self.run_auto_compaction("overflow", true, should_continue_after_compaction)
             .await
@@ -7529,12 +7516,9 @@ impl AgentSession {
                     error_message: None,
                 })));
                 if continue_after_compaction {
-                    let messages = self.inner.agent.messages();
-                    if let Some(AgentMessage::Assistant(assistant)) = messages.last()
-                        && (assistant.stop_reason == StopReason::Error || assistant.stop_reason == StopReason::Length)
-                    {
-                        self.inner.agent.truncate_messages(messages.len() - 1);
-                    }
+                    self.inner
+                        .agent
+                        .remove_last_assistant_if(|stop| matches!(stop, StopReason::Error | StopReason::Length));
                     true
                 } else {
                     self.inner.agent.has_queued_messages()

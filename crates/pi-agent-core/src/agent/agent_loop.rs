@@ -1,5 +1,6 @@
 //! Port of `packages/agent-core/src/agent-loop.ts`.
 
+use std::collections::BTreeSet;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -174,15 +175,14 @@ pub(super) async fn run_agent_loop_continue_finalizing(
     emit_event(&emit, AgentEvent::AgentStart).await?;
     emit_event(&emit, AgentEvent::TurnStart).await?;
 
-    if restored_pending_tool_message(&current_context.messages).is_some()
-        && let ResumeOutcome::Stop(messages) = resume_pending_tool_batch(
-            &mut current_context,
-            &mut new_messages,
-            &mut continuation_config,
-            &signal,
-            &emit,
-        )
-        .await?
+    if let ResumeOutcome::Stop(messages) = resume_pending_tool_batch(
+        &mut current_context,
+        &mut new_messages,
+        &mut continuation_config,
+        &signal,
+        &emit,
+    )
+    .await?
     {
         return Ok(messages);
     }
@@ -264,36 +264,40 @@ fn resolve_stream_fn(stream_fn: Option<StreamFn>) -> StreamFn {
 
 /// Returns the trailing assistant batch reduced to calls without a tool result.
 pub fn restored_pending_tool_message(messages: &[AgentMessage]) -> Option<AssistantMessage> {
-    let mut completed_tool_call_ids = std::collections::BTreeSet::new();
+    let (assistant, completed) = restored_tool_batch(messages)?;
+    if !has_unanswered_call(assistant, &completed) {
+        return None;
+    }
+    let mut message = assistant.clone();
+    message.content.retain(|content| match content {
+        AssistantContent::ToolCall(call) => !completed.contains(call.id.as_str()),
+        _ => true,
+    });
+    Some(message)
+}
+
+pub(super) fn has_restored_pending_tool_calls(messages: &[AgentMessage]) -> bool {
+    restored_tool_batch(messages).is_some_and(|(assistant, completed)| has_unanswered_call(assistant, &completed))
+}
+
+fn has_unanswered_call(assistant: &AssistantMessage, completed: &BTreeSet<&str>) -> bool {
+    assistant
+        .content
+        .iter()
+        .any(|content| matches!(content, AssistantContent::ToolCall(call) if !completed.contains(call.id.as_str())))
+}
+
+fn restored_tool_batch(messages: &[AgentMessage]) -> Option<(&AssistantMessage, BTreeSet<&str>)> {
+    let mut completed = BTreeSet::new();
     for message in messages.iter().rev() {
         match message {
             AgentMessage::ToolResult(result) => {
-                completed_tool_call_ids.insert(result.tool_call_id.clone());
-                continue;
+                completed.insert(result.tool_call_id.as_str());
             }
-            AgentMessage::Assistant(assistant) => {
-                if matches!(assistant.stop_reason, StopReason::Aborted | StopReason::Error) {
-                    return None;
-                }
-                let pending_ids: std::collections::BTreeSet<&str> = assistant
-                    .content
-                    .iter()
-                    .filter_map(|content| match content {
-                        AssistantContent::ToolCall(call) if !completed_tool_call_ids.contains(&call.id) => {
-                            Some(call.id.as_str())
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                if pending_ids.is_empty() {
-                    return None;
-                }
-                let mut message = assistant.as_ref().clone();
-                message.content.retain(|content| match content {
-                    AssistantContent::ToolCall(call) => pending_ids.contains(call.id.as_str()),
-                    _ => true,
-                });
-                return Some(message);
+            AgentMessage::Assistant(assistant)
+                if !matches!(assistant.stop_reason, StopReason::Aborted | StopReason::Error) =>
+            {
+                return Some((assistant, completed));
             }
             _ => return None,
         }
