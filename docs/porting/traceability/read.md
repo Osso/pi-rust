@@ -65,6 +65,14 @@ Source commit `266c3cd73` adds optional `createReadStream`, `canUseStreamRead`, 
 
 Current pin 57306b4d8, read.ts:226: streamed reads reuse the [shared UTF-8 decoder](js-compat.md#shared-utf-8-textdecoder-srctext_decoderrs) in BOM-preserving mode (`ignoreBOM: true`). Native `read_stream::tests` cover split BOM and malformed/incomplete UTF-8, selected-byte accounting, read error propagation and abort before reading.
 
+## Streamed page storage (`329163234`)
+
+VERIFIED by source inspection: pinned `selectLinesFromStream` (`read.ts:219–302`) checks the previous stored line and UTF-8 byte totals with strict `>` comparisons. It retains the current line even when that check detects that a cap has already been exceeded, then stops retaining subsequent lines. The per-line piece check also uses the previous byte count (`<= DEFAULT_MAX_BYTES`), so the piece that crosses that cap is retained. Rust `read_stream.rs::LineSelector` preserves these boundaries with one reusable current-line string and one joined content string, replacing the per-piece/per-line vectors and final join. The blank-line adjustment is made on the UTF-16 truncation input, not the returned stored content.
+
+Retention is independent of accounting: the selector continues to decode and scan through EOF, counts every selected line and its decoded UTF-8 bytes (including separators), records the actual first-line byte count and final blank-line state, and computes the full file line count even after it stops storing text. The streamed read delimiter remains LF only; CR is part of the line content, unlike the shared Node readline parser.
+
+`differential_read_tool` adds a file with 3,000 multibyte `éx` lines, a skipped first line, a blank line and a final `last` line. The offset 2 case exercises storage caps and continued accounting; offset 3001/limit 2 exercises a later bounded page near EOF. These fixture additions are recorded by inspection; no new test result or timing is claimed here.
+
 ## Complete-head EOF delta (`b2ecd4ef8`, `ca9ba92c4`)
 
 `split_read_lines` checks the raw buffer length against the file size. A bounded head read drops a cut trailing entry or the empty entry after a final newline, but keeps a complete final line with no newline at EOF.

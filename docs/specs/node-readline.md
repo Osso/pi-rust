@@ -15,7 +15,7 @@ One byte-to-line authority for agent-core file reads and coding-agent fd output.
 
 ## Implementation inventory
 
-- `crates/pi-js-compat/src/node_readline.rs`: unchanged shared LineBuffer, moved from agent-core.
+- `crates/pi-js-compat/src/node_readline.rs`: shared LineBuffer, originally moved from agent-core. At `230fb91f1`, scans for CR/LF delimiters and decodes complete lines directly from the input slice when no partial bytes are pending. Only unfinished lines need accumulation across chunks; a completed split line appends its final slice before lossy UTF-8 decoding. A CR emits the line immediately and leaves a flag to consume one following LF, even after an empty chunk or a completed-line drain. The limit comparison remains after line emission; reaching it discards the unconsumed suffix of that feed call, preserving the pending CRLF flag. The frozen file reader separately returns an empty result for nonpositive limits before opening the stream (`harness/env/nodejs.ts:407–423`).
 - `crates/pi-agent-core/src/harness/env/nodejs/read_lines.rs`: existing file/limit/abort reader; finishes an already-completed line when early limit reached.
 - `crates/pi-coding-agent-tools/src/core/tools/find.rs`: existing FD reader consumes bytes through the shared buffer; retains EOF-driven lifetime, not another module's idle-grace capture policy.
 - `crates/pi-coding-agent-tools/src/core/tools/grep.rs`: online rg consumer drains completed lines through mem::take only.
@@ -25,11 +25,11 @@ One byte-to-line authority for agent-core file reads and coding-agent fd output.
 
 - `crates/pi-agent-core/tests/repin_node_lines.rs`: actual frozen limit/line-ending matrix and FIFO early-close/abort boundaries.
 - `crates/pi-coding-agent/tests/differential_find_process.rs`: actual frozen FD argv/stream/result/error cases.
-- `crates/pi-js-compat/tests/node_readline.rs`: direct chunk-splitting/malformed-byte contract.
+- `crates/pi-js-compat/tests/node_readline.rs`: direct chunk-splitting/malformed-byte contract. Added at `230fb91f1`: mixed delimiters and empty lines, CRLF split by an empty chunk, a limit reached after completing a split line and then a CR-terminated line (including drain and subsequent LF), and zero-limit comparison only after a completed line. Fixture coverage recorded by source inspection; no new run result or timing claimed.
 
 ## Known gaps (current cycle)
 
-None. Shared-byte2/0, agent-core frozen/FIFO3/0, FD37-case differential GREEN; workspace all-target0 errors/0 warnings and js-compat/agent-core all-target clippy -D warnings pass. Package-wide coding-agent lint debt is tracked by the parent.
+No newly identified gap from the delimiter-scan change. Historical proof before `230fb91f1`: shared-byte2/0, agent-core frozen/FIFO3/0, FD37-case differential GREEN; workspace all-target0 errors/0 warnings and js-compat/agent-core all-target clippy -D warnings pass. Package-wide coding-agent lint debt is tracked by the parent.
 
 ## Out of scope
 
