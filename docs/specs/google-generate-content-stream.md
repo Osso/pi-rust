@@ -8,6 +8,7 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 - [x] Remove one leading UTF-8 byte order mark before parsing a Google JSON error body, reporting a plain-text error body, or reading a Vertex OAuth token response. Preserve byte order marks inside message text.
 - [x] Deliver complete buffered `data:` frames in order before reading the next response chunk or reporting a later error. Ignore standalone ping and comment frames. Apply JavaScript `trim()` before matching `data:`, around its JSON payload, and to the tail at EOF. An empty or whitespace-only tail ends normally; an unterminated nonblank tail reports `Incomplete JSON segment at the end`.
 - [x] Return the first error from public `GoogleStream::next_chunk` once. Every later call returns `None` without reading or parsing more data.
+- [x] When a final non-OK response body is read and parsed successfully, set the direct client's error status only for HTTP 400–599. Preserve the body-based message for final 3xx responses, without attaching an API status.
 - [x] If a complete body chunk in an HTTP 200 stream is a bare JSON error with a numeric code from 400 through 599, report its status and the entire chunk using JavaScript JSON key order and string escaping.
 - [x] Keep each text/thinking part in one response chunk as a separate content block. Merge continuation parts across chunks when their kind stays the same.
 - [x] Treat a part with no text, a nonempty `thoughtSignature`, and no `functionCall` as an empty text part. The `thought` flag selects text or thinking, and the signature stays on that block. A function-call part must not create an extra empty text block.
@@ -57,4 +58,4 @@ No gaps remain in this scoped stream contract. Broader SDK and ADC gaps remain i
 
 ## Out of scope
 
-Credential discovery, provider endpoint construction, SDK transport faults, and the remaining generic header-helper delta stay in their separate traceability rows. Live provider traffic is not part of this contract.
+Credential discovery, provider endpoint construction, SDK transport faults, and the remaining generic header-helper delta stay in their separate traceability rows. Live provider traffic and redirect-follow behavior are not part of this contract.

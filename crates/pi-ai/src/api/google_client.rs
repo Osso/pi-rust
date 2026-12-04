@@ -644,7 +644,8 @@ async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
             "error": {"message": text, "code": status, "status": response.status_text}
         }))
     };
-    GoogleRequestError::new(message, Some(f64::from(status)))
+    let api_status = (400..600).contains(&status).then(|| f64::from(status));
+    GoogleRequestError::new(message, api_status)
 }
 
 fn client_headers(model: &Model, option_headers: Option<&ProviderHeaders>) -> JsObject {

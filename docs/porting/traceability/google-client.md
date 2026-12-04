@@ -32,6 +32,10 @@ The public reader reports an error once. Native `google_stream_terminates_after_
 
 `google_sse_whitespace_matches_frozen` covers JavaScript `trim()` before the `data:` prefix, around the JSON payload, and on the EOF tail. U+FEFF is whitespace; U+0085 is not. These checks run after UTF-8 decoding; they do not depend on a leading byte order mark.
 
+## Final non-OK HTTP response: API status vs. adapter message
+
+Pinned `@google/genai/dist/node/index.mjs:13465–13492` builds the body-based message before selecting `ApiError` (400–599) or ordinary `Error` (other non-OK statuses). The native `google_stream_acquisition_{302,400}_wraps_text_*` tests check both the message's numeric `error.code` and the direct client's separate status. Studio and Vertex expose only the message. These tests supply the final response; they do not test redirect following.
+
 ## Behavior → proof
 | SDK behavior | Rust | Test |
 |---|---|---|
@@ -46,7 +50,7 @@ The public reader reports an error once. Native `google_stream_terminates_after_
 | Studio/Vertex part boundaries, signature-only parts, finishReason tracking, prompt-block errors and EOF failure | `GoogleChunk`, `pump_stream`, `apply_chunk`, `apply_part`, `apply_finish_reason` | 24 actual-source cases in `differential_google_api.rs`; all pass |
 | Streamed text/thinking signatures | `append_text`, `open_block` | `google_stream_signatures_update_and_stay_within_their_blocks` compares seven chunks on Studio and Vertex: a nonempty signature replaces the previous one, empty and missing signatures retain it, and a new text block does not inherit the thinking signature. |
 | Streaming UTF-8 decoding; the SDK checks the decoded buffer at EOF without flushing (`dist/node/index.mjs:13221–13237`). | `Utf8StreamDecoder` | `google_utf8_chunk_boundaries_match_frozen` checks split leading BOM removal, embedded BOM preservation, and malformed input followed by a split emoji on both adapters. Scenario 43 covers ordinary multibyte splits. |
-| `throwErrorIfNotOK` (non-2xx HTTP response body, JSON and plain text; separate from the HTTP 200 stream chunk diagnostic) | `read_http_error`, `request::read_body_text` | `google_http_error_body_boms_match_frozen` compares Studio and Vertex HTTP 400/500 diagnostics. A leading BOM split across three chunks is removed; the interior BOM, error code and status are preserved. |
+| `throwErrorIfNotOK` (non-2xx HTTP response body, JSON and plain text; separate from the HTTP 200 stream chunk diagnostic) | `read_http_error`, `request::read_body_text` | `google_http_error_body_boms_match_frozen` compares Studio and Vertex HTTP 400/500 diagnostics. A leading BOM split across three chunks is removed; the interior BOM and the JSON message's `error.code` and `error.status` members are preserved. |
 | `openGoogleStream` header timeout and caller abort forwarding | `open_generate_stream`, combined abort signal, cancellable header timer | `google_timeout_covers_response_headers_but_not_stream_body` — both adapters, delayed headers/body, and caller abort after headers |
 | `getErrorRetryAfterMs` plus formatted-message fallback | `get_retry_after_ms_from_text` on the normalized Google error message | `google_retry_after_metadata_matches_frozen_for_both_apis` — RetryInfo, prose, and absent delays; existing source scenarios 35/119 keep `retryAfterMs` absent for `Retry-After: 0.001` response headers |
 | `JSON.stringify` wire formatting (integral numbers) | `stringify_lossless` | differential request bodies (e.g. `maxOutputTokens: 100`) |

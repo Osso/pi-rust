@@ -13,6 +13,7 @@ use pi_ai::api::google_client::{GoogleClient, GoogleStream};
 use pi_ai::api::google_generative_ai::{
     google_generative_ai_api, stream as gemini_stream, stream_simple as gemini_stream_simple,
 };
+use pi_ai::api::google_shared::GoogleRequestError;
 use pi_ai::api::google_vertex::{google_vertex_api, stream as vertex_stream, stream_simple as vertex_stream_simple};
 use pi_ai::request::{
     BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse, ProviderRequestOptions, ProviderStreams,
@@ -671,6 +672,42 @@ async fn gemini_non_json_error_body_with_json_content_type_reports_the_parse_err
             "Unexpected token 'B', \"Bad Gateway\" is not valid JSON"
         ))
     );
+}
+
+async fn acquire_google_stream_text_error(status: u16, body: &str) -> GoogleRequestError {
+    let model = gemini_model("gemini-2.5-flash");
+    let client = GoogleClient::generative_ai(&model, &"test-key".into(), None);
+    let fetch = RecordingFetch::new(vec![ScriptedResponse {
+        status,
+        headers: vec![("content-type".to_owned(), "text/plain".to_owned())],
+        chunks: vec![body.as_bytes().to_vec()],
+        throw: None,
+    }]);
+    let params = pi_js_compat::js_json!({"model": model.id});
+    let Err(error) = client.generate_content_stream(&params, fetch.as_ref(), None).await else {
+        panic!("HTTP {status} must reject stream acquisition");
+    };
+    error
+}
+
+#[tokio::test]
+async fn google_stream_acquisition_302_wraps_text_without_status_metadata() {
+    let error = acquire_google_stream_text_error(302, "Moved temporarily").await;
+    assert_eq!(
+        error.message,
+        r#"{"error":{"message":"Moved temporarily","code":302,"status":""}}"#
+    );
+    assert_eq!(error.status, None);
+}
+
+#[tokio::test]
+async fn google_stream_acquisition_400_wraps_text_with_status_metadata() {
+    let error = acquire_google_stream_text_error(400, "Bad request body").await;
+    assert_eq!(
+        error.message,
+        r#"{"error":{"message":"Bad request body","code":400,"status":""}}"#
+    );
+    assert_eq!(error.status, Some(400.0));
 }
 
 async fn open_scripted_google_stream(chunks: &[&str]) -> GoogleStream {
