@@ -1060,14 +1060,10 @@ fn token_request_body(grant: &CredentialGrant) -> Result<(String, &'static str),
             private_key,
         } => {
             let assertion = sign_service_account_jwt(client_email, private_key)?;
-            let body = [
+            let body = crate::auth::oauth::support::form_encode(&[
                 ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
                 ("assertion", assertion.as_str()),
-            ]
-            .iter()
-            .map(|(name, value)| format!("{name}={}", form_encode(value)))
-            .collect::<Vec<_>>()
-            .join("&");
+            ]);
             Ok((body, "application/json"))
         }
         CredentialGrant::AuthorizedUser {
@@ -1075,16 +1071,12 @@ fn token_request_body(grant: &CredentialGrant) -> Result<(String, &'static str),
             client_secret,
             refresh_token,
         } => {
-            let body = [
+            let body = crate::auth::oauth::support::form_encode(&[
                 ("refresh_token", refresh_token.as_str()),
                 ("client_id", client_id.as_str()),
                 ("client_secret", client_secret.as_str()),
                 ("grant_type", "refresh_token"),
-            ]
-            .iter()
-            .map(|(name, value)| format!("{name}={}", form_encode(value)))
-            .collect::<Vec<_>>()
-            .join("&");
+            ]);
             Ok((body, "*/*"))
         }
     }
@@ -1178,18 +1170,6 @@ pub(crate) fn js_json(value: &Value) -> String {
             format!("{{{}}}", items.join(","))
         }
     }
-}
-
-fn form_encode(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => encoded.push(byte as char),
-            b' ' => encoded.push('+'),
-            _ => encoded.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    encoded
 }
 
 fn load_credentials(key_filename: Option<&JsString>) -> Result<Credentials, GoogleRequestError> {

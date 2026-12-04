@@ -431,25 +431,13 @@ fn command_code_summary_query(
     let mut values = Vec::new();
     for (key, value) in entries.into_iter().flatten() {
         let value = value.to_utf8().map_err(|_| HandlerError::new("URI malformed"))?;
-        values.push(format!("{key}={}", encode_search_param(&value)));
+        values.push(pi_ai::auth::oauth::support::form_encode(&[(key, &value)]));
     }
     Ok(if values.is_empty() {
         String::new()
     } else {
         format!("?{}", values.join("&"))
     })
-}
-
-fn encode_search_param(value: &str) -> String {
-    let mut encoded = String::new();
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => encoded.push(char::from(byte)),
-            b' ' => encoded.push('+'),
-            _ => encoded.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    encoded
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -549,6 +537,16 @@ mod tests {
     fn epoch_seconds(value: &str) -> f64 {
         let units: Vec<_> = value.encode_utf16().collect();
         pi_js_compat::date::date_parse_utf16(&units) / 1000.0
+    }
+
+    #[test]
+    fn command_code_summary_rejects_malformed_form_values() {
+        let malformed = JsString::from_utf16(vec![0xd800]);
+        let valid = JsString::from("org");
+        for (org_id, period_start) in [(Some(&malformed), None), (Some(&valid), Some(&malformed))] {
+            let error = command_code_summary_query(org_id, period_start).unwrap_err();
+            assert_eq!(error.message, "URI malformed");
+        }
     }
 
     #[test]

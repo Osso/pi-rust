@@ -857,20 +857,23 @@ async fn usage_deepseek_reads_each_pool_provider_and_keeps_partial_errors() {
                 "monthly": {"percent": 10.0, "resetsAt": "2026-12-04T21:17:30.000Z"}
             }}),
         ),
-        json_route("https://api.commandcode.ai/alpha/whoami", json!({"org": null})),
         json_route(
-            "https://api.commandcode.ai/alpha/billing/credits",
+            "https://api.commandcode.ai/alpha/whoami",
+            json!({"org": {"id": "Az09 *_-.~!+'()/%&=é😀"}}),
+        ),
+        json_route(
+            "https://api.commandcode.ai/alpha/billing/credits?orgId=Az09%20*_-.~!%2B'()%2F%25%26%3D%C3%A9%F0%9F%98%80",
             json!({"credits":{"monthlyCredits":69.99},"windowLimits":{
                 "fiveHour":{"used":7.0,"cap":14.0,"resetAt":0.0},
                 "weekly":{"used":17.5,"cap":35.0,"resetAt":1_800_604_800_000.0}
             }}),
         ),
         json_route(
-            "https://api.commandcode.ai/alpha/billing/subscriptions",
-            json!({"data":{"currentPeriodStart":"2026-11-04T21:58:11.000Z","currentPeriodEnd":"2026-12-04T21:58:11.000Z"}}),
+            "https://api.commandcode.ai/alpha/billing/subscriptions?orgId=Az09%20*_-.~!%2B'()%2F%25%26%3D%C3%A9%F0%9F%98%80",
+            json!({"data":{"currentPeriodStart":"since +~:*'ñ🚀","currentPeriodEnd":"2026-12-04T21:58:11.000Z"}}),
         ),
         json_route(
-            "https://api.commandcode.ai/alpha/usage/summary?since=2026-11-04T21%3A58%3A11.000Z",
+            "https://api.commandcode.ai/alpha/usage/summary?orgId=Az09+*_-.%7E%21%2B%27%28%29%2F%25%26%3D%C3%A9%F0%9F%98%80&since=since+%2B%7E%3A*%27%C3%B1%F0%9F%9A%80",
             json!({"totalMonthlyCredits":30.01}),
         ),
         (
@@ -933,6 +936,7 @@ async fn usage_deepseek_reads_each_pool_provider_and_keeps_partial_errors() {
     assert!(report.contains("10%"));
     assert!(report.contains("$69.99"));
     assert!(report.contains("commandcode"));
+    assert!(report.contains("30.0%"));
     assert!(report.contains("$50.00"));
     assert!(report.contains("deepseek"));
     assert!(report.contains("$176.69"));

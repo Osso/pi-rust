@@ -352,6 +352,7 @@ async fn service_account_tokens_are_signed_rs256_with_the_google_claims() {
     let requests = fetch.requests();
     assert_eq!(requests.len(), 2);
     let body = String::from_utf8(requests[0].body.clone().expect("token body")).expect("utf8");
+    assert!(body.starts_with("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion="));
     let assertion = body
         .split('&')
         .find_map(|pair| pair.strip_prefix("assertion="))
@@ -386,7 +387,7 @@ async fn service_account_tokens_are_signed_rs256_with_the_google_claims() {
 
 #[tokio::test]
 async fn authorized_user_tokens_use_the_refresh_token_grant() {
-    let credentials = format!("{FIXTURES}/authorized-user.json");
+    let credentials = format!("{FIXTURES}/authorized-user-form-encoding.json");
     let fetch = RecordingFetch::new(vec![token_response(), text_stream()]);
     let options = vertex_options(
         json!({"GOOGLE_APPLICATION_CREDENTIALS": credentials}),
@@ -404,7 +405,7 @@ async fn authorized_user_tokens_use_the_refresh_token_grant() {
     let body = String::from_utf8(fetch.requests()[0].body.clone().expect("token body")).expect("utf8");
     assert_eq!(
         body,
-        "refresh_token=refresh-token&client_id=client-id.apps.googleusercontent.com&client_secret=client-secret&grant_type=refresh_token"
+        "refresh_token=Az09+*_-.%7E%21%2B%27%28%29%2F%25%26%3D%C3%A9%F0%9F%98%80&client_id=id&client_secret=since+%2B%7E%3A*%27%C3%B1%F0%9F%9A%80&grant_type=refresh_token"
     );
     assert_eq!(
         fetch.requests()[0].headers,
