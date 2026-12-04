@@ -4,6 +4,7 @@
 //! `oracle/hljs-grammar-gen.mjs`; this module compiles and interprets them.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use pi_js_compat::js_json::JsString;
@@ -214,7 +215,7 @@ struct Rule {
 struct MatchInfo {
     index: usize,
     text: JsString,
-    groups: Vec<Option<JsString>>,
+    first_group: Option<Range<usize>>,
     kind: RuleKind,
     mode: Option<usize>,
     position: usize,
@@ -789,32 +790,33 @@ fn exec_matcher(
 }
 
 fn exec_from(mode: &CompiledMode, code: &Arc<JsString>, last_index: usize, regex_index: usize) -> Option<MatchInfo> {
-    let mut best: Option<MatchInfo> = None;
+    let mut earliest = usize::MAX;
+    let mut best = None;
     for (offset, rule) in mode.rules.iter().skip(regex_index).enumerate() {
         let Some(found) = rule.regex.captures_from_shared(code, last_index) else {
             continue;
         };
         let whole = found.get(0).expect("whole regex match");
         let start = whole.start();
-        if best.as_ref().is_some_and(|matched| start >= matched.index) {
+        if start >= earliest {
             continue;
         }
-        best = Some(MatchInfo {
-            index: start,
-            text: whole.text(),
-            groups: (1..found.len())
-                .map(|index| found.get(index).map(|group| group.text()))
-                .collect(),
-            kind: rule.kind,
-            mode: rule.mode,
-            position: offset,
-        });
+        earliest = start;
+        best = Some((offset, rule, whole, found));
         // No later rule can start earlier; the first rule wins an equal-position match.
         if start == last_index {
             break;
         }
     }
-    best
+    let (position, rule, whole, captures) = best?;
+    Some(MatchInfo {
+        index: whole.start(),
+        text: whole.text(),
+        first_group: captures.get(1).map(|group| group.range()),
+        kind: rule.kind,
+        mode: rule.mode,
+        position,
+    })
 }
 
 enum Child {
@@ -993,7 +995,7 @@ struct Highlighter<'a> {
     resume_scan: bool,
     last_empty_begin: Option<usize>,
     end_overrides: HashMap<usize, Arc<JsRegex>>,
-    begin_data: HashMap<usize, JsString>,
+    begin_data: HashMap<usize, Range<usize>>,
 }
 
 fn highlight_compiled(
@@ -1150,7 +1152,7 @@ impl Highlighter<'_> {
         match self.language.modes[mode].on_begin.as_deref() {
             Some("shebang") => matched.index != 0,
             Some("end_same_begin") => {
-                if let Some(group) = matched.groups.first_mut().and_then(Option::take) {
+                if let Some(group) = matched.first_group.take() {
                     self.begin_data.insert(mode, group);
                 }
                 false
@@ -1277,9 +1279,12 @@ impl Highlighter<'_> {
     fn callback_ignores_for(&self, mode: usize, matched: &MatchInfo) -> bool {
         match self.language.modes[mode].on_end.as_deref() {
             Some("end_same_end") => {
-                let group = matched.groups.first().and_then(Option::as_ref);
-                let expected = self.begin_data.get(&mode);
-                !matches!((group, expected), (Some(group), Some(expected)) if group == expected)
+                let Some(begin) = self.begin_data.get(&mode) else {
+                    return true;
+                };
+                let Some(end) = &matched.first_group else { return true };
+                let units = self.code.units();
+                units[begin.clone()] != units[end.clone()]
             }
             _ => false,
         }

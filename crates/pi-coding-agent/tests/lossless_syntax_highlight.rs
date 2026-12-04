@@ -162,6 +162,24 @@ fn frozen_cpp_raw_string_preserves_rejected_closing_delimiter() {
 }
 
 #[test]
+fn frozen_cpp_raw_string_matches_delimiter_units_not_offsets() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "lossless-highlight-oracle.mjs",
+        "packages/coding-agent/src/utils/syntax-highlight.ts",
+    );
+    let delimiter = JsString::from("tag") + JsString::from_utf16(vec![0xd800]);
+    let different_delimiter = JsString::from("tag") + JsString::from_utf16(vec![0xd801]);
+    let code = JsString::from("auto first = R\"(empty delimiter)\"; auto second = R\"")
+        + &delimiter
+        + "(before)"
+        + &different_delimiter
+        + "\" int inside = 17; )"
+        + &delimiter
+        + "\"; int outside = 42;";
+    compare(&mut oracle, "raw", &code, Some(&"cpp".into()), None);
+}
+
+#[test]
 fn frozen_registry_lookup_preserves_raw_scopes_and_unicode_lowercase() {
     let mut oracle = oracle::TsOracle::spawn(
         "lossless-highlight-oracle.mjs",
