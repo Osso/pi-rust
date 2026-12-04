@@ -1,7 +1,6 @@
-use std::fmt::Write as _;
-
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::string::push_percent_encoded_byte;
 
 use crate::utils::paths::{PathError, node_resolve};
 
@@ -45,7 +44,7 @@ pub fn encode_file_url_path(path: &str) -> String {
             encoded.push(char::from(byte));
             continue;
         }
-        let _ = write!(encoded, "%{byte:02X}");
+        push_percent_encoded_byte(&mut encoded, byte);
     }
     encoded
 }

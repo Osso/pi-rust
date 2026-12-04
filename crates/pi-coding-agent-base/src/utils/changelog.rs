@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::string::push_percent_encoded_byte;
 use regex::Regex;
 
 pub use crate::config::get_changelog_path;
@@ -119,7 +120,7 @@ fn encode_uri(value: &str) -> String {
         if UNRESERVED.contains(&byte) {
             encoded.push(byte as char);
         } else {
-            encoded.push_str(&format!("%{byte:02X}"));
+            push_percent_encoded_byte(&mut encoded, byte);
         }
     }
     encoded
