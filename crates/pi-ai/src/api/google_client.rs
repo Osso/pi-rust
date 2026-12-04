@@ -730,7 +730,9 @@ fn transform_model_name(vertexai: bool, model: &str) -> Result<String, GoogleReq
         if model.starts_with("publishers/") || model.starts_with("projects/") || model.starts_with("models/") {
             return Ok(model.to_owned());
         }
-        if let Some((publisher, name)) = model.split_once('/') {
+        if let Some((publisher, rest)) = model.split_once('/') {
+            // The SDK's split('/', 2) discards everything after the model segment.
+            let name = rest.split('/').next().unwrap_or_default();
             return Ok(format!("publishers/{publisher}/models/{name}"));
         }
         return Ok(format!("publishers/google/models/{model}"));

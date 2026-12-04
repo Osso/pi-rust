@@ -37,7 +37,7 @@ The public reader reports an error once. Native `google_stream_terminates_after_
 |---|---|---|
 | `getRequestUrlInternal` (trailing slash, optional version segment) | `GoogleClient::request_url` | differential URLs, all scenarios |
 | `constructUrl` + `shouldPrependVertexProjectPath` | `request_url` parsed URL/project/location prefix and source alt=sse setter | differential ids100-108 plus full projects/... resource and query-bearing base URL regressions |
-| `tModel` (Gemini `models/`, Vertex `publishers/...`) | `transform_model_name` | differential ids 100-107; model ids are plain in every scenario |
+| `tModel` (`@google/genai/dist/node/index.mjs:2943–2971`): Vertex takes only the first two segments of publisher/model shorthand; qualified resource names bypass the split. | `transform_model_name` | `vertex_multi_slash_model_urls_match_frozen` compares the requested URL for `partner/model/revision` with a fully qualified control that retains `/revision`. |
 | `generateContentParametersTo{Mldev,Vertex}` + config/part/tool transformers | `request_body`, `transform_*` | differential request bodies |
 | `getDefaultHeaders` + `patchHttpOptions` + `Headers.append` semantics | `HeaderList`, `GoogleClient::request_headers` | differential request headers |
 | `NodeAuth.addKeyHeader` / `addGoogleAuthHeaders` | `request_headers` auth branch | differential headers |

@@ -2080,6 +2080,34 @@ async fn vertex_full_resource_model_does_not_get_a_second_project_prefix() {
 }
 
 #[tokio::test]
+async fn vertex_multi_slash_model_urls_match_frozen() {
+    let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let events = text_events("model URL");
+    let base_url = "https://vertex.example.invalid";
+    for (id, model_id, expected_path) in [
+        (
+            391,
+            "publishers/partner/models/model/revision",
+            "publishers/partner/models/model/revision",
+        ),
+        (392, "partner/model/revision", "publishers/partner/models/model"),
+    ] {
+        let mut model = vertex_model(model_id);
+        model["baseUrl"] = json!(base_url);
+        let capture = run_scenario(
+            &mut source,
+            Scenario::new(id, "google-vertex", model).responses(vec![sse_events_response(&events)]),
+        )
+        .await;
+        assert_eq!(
+            capture["requests"][0]["url"],
+            format!("{base_url}/v1/{expected_path}:streamGenerateContent?alt=sse"),
+            "Vertex model ID {model_id}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn google_stream_signatures_update_and_stay_within_their_blocks() {
     let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
     let events = [
