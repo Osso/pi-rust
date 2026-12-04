@@ -4025,14 +4025,15 @@ impl SessionManager {
         self.get_header().cloned()
     }
 
+    pub fn iter_entries(&self) -> impl Iterator<Item = &SessionEntry> {
+        self.file_entries.iter().filter_map(|entry| match entry {
+            FileEntry::Entry(entry) => Some(entry),
+            FileEntry::Header(_) | FileEntry::Json(_) => None,
+        })
+    }
+
     pub fn get_entries(&self) -> Vec<SessionEntry> {
-        self.file_entries
-            .iter()
-            .filter_map(|entry| match entry {
-                FileEntry::Entry(entry) => Some(entry.clone()),
-                FileEntry::Header(_) | FileEntry::Json(_) => None,
-            })
-            .collect()
+        self.iter_entries().cloned().collect()
     }
 
     pub fn get_tree(&self) -> Vec<SessionTreeNode> {

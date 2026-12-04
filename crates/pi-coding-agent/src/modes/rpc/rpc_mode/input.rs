@@ -721,31 +721,28 @@ fn dispatch_query(
 
 fn entries(session: &AgentSession, command: &JsValue) -> Result<JsValue, CallbackError> {
     let manager = session.session_manager();
-    let mut entries = manager.get_entries();
-    if let Some(since) = command.get("since") {
-        let index = entries
-            .iter()
-            .position(|entry| entry.id().is_some_and(|id| since == &JsValue::String(id.clone())));
-        let Some(index) = index else {
-            return Err((JsString::from("Entry not found: ") + string_value(Some(since))?).into());
-        };
-        entries = entries.into_iter().skip(index + 1).collect();
+    let mut entries = manager.iter_entries();
+    if let Some(since) = command.get("since")
+        && !entries.any(|entry| entry.id().is_some_and(|id| Some(id) == since.as_string()))
+    {
+        return Err((JsString::from("Entry not found: ") + string_value(Some(since))?).into());
     }
-    if let Some(custom_type) = command.get("customType") {
-        entries.retain(|entry| {
-            entry.known().is_some_and(|entry| match entry.as_ref() {
-                crate::core::session_manager::KnownSessionEntry::Custom(custom) => {
-                    custom_type.as_string() == Some(&custom.custom_type)
-                }
-                _ => false,
-            })
-        });
-    }
+    let entries = match command.get("customType") {
+        Some(kind) => entries.filter(|entry| matches_custom_entry(entry, kind)).collect(),
+        None => entries.collect(),
+    };
     js_json::to_value(&EntriesResponseData {
         entries,
-        leaf_id: manager.get_leaf_id().cloned(),
+        leaf_id: manager.get_leaf_id(),
     })
     .map_err(|error| type_error(error.to_string()))
+}
+
+fn matches_custom_entry(entry: &SessionEntry, kind: &JsValue) -> bool {
+    // Do not decode imported message bodies just to reject their entry type.
+    entry.entry_type() == "custom"
+        && entry.known().is_some_and(|entry| matches!(entry.as_ref(),
+            crate::core::session_manager::KnownSessionEntry::Custom(custom) if kind.as_string() == Some(&custom.custom_type)))
 }
 
 async fn dispatch_navigate_tree(session: &AgentSession, command: &JsValue) -> Result<Option<JsValue>, CallbackError> {

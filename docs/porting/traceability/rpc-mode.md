@@ -34,7 +34,7 @@ VERIFIED: `rpc_queued_questions_preserve_frozen_request_and_result_bytes` sends 
 
 **VERIFIED (Rust tests):** `rpc_clear_session_name_matches_frozen_and_clears_the_state` compares the command and following state response against frozen; it passes 1/1. **VERIFIED (Node v26.11.1 + Rust):** `rpc_extension_state_filters_custom_entries_and_keeps_live_statuses` passes 1/1 and proves both the non-empty status snapshot and clearing.
 
-**VERIFIED (pinned source diff):** `rpc-tree.ts` filters `get_entries` by exact `customType`, adds `branchSummarySkipPrompt` to `get_tree`, and adds `navigate_tree`/`abort_branch_summary`; `rpc-mode.ts` adds `clear_queue` returning the removed steering/follow-up text.
+**VERIFIED (pinned source diff):** `rpc-tree.ts` filters `get_entries` by exact `customType` (native resolves `since` before filtering borrowed entries and skips message decoding for custom-only reads), adds `branchSummarySkipPrompt` to `get_tree`, and adds `navigate_tree`/`abort_branch_summary`; `rpc-mode.ts` adds `clear_queue` returning the removed steering/follow-up text.
 
 **Native mapping:** `rpc_mode/input.rs` dispatches those tree/queue commands; `rpc_mode.rs` adds the response field. **VERIFIED (Node v26.11.1 + Rust):** `rpc_tree_commands_match_frozen_state_and_navigation` and `rpc_clear_queue_returns_and_removes_queued_messages` pass 1/1 each; the queue test checks exact removal, zero pending messages after abort settlement, and no transcript delivery.
 

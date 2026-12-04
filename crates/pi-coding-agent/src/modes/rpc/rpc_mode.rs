@@ -732,10 +732,10 @@ struct ForkMessageData {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct EntriesResponseData {
-    entries: Vec<SessionEntry>,
+struct EntriesResponseData<'a> {
+    entries: Vec<&'a SessionEntry>,
     /// `getLeafId()` returns `null` for an empty session.
-    leaf_id: Option<JsString>,
+    leaf_id: Option<&'a JsString>,
 }
 
 #[derive(Serialize)]

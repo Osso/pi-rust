@@ -1603,6 +1603,18 @@ fn rpc_extension_state_filters_custom_entries_and_keeps_live_statuses() {
         ]
     );
 
+    let after_first = |receipt: &str| {
+        json!({"id":"after-first-status", "type":"get_entries", "customType":"supervisor-status", "since":first_entry_id(receipt)}).to_string()
+    };
+    session.ts.send(&after_first(&source));
+    session.rust.send(&after_first(&native));
+    let (source, native) = session.response("after-first-status");
+    session.assert_same(&source, &native);
+    let since: Value = serde_json::from_str(&native).expect("filtered entries after cursor");
+    let entries = since["data"]["entries"].as_array().expect("entry array");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["data"], data[1]);
+
     let (source, native) = session.command(json!({"id":"state","type":"get_state"}));
     session.assert_same(&source, &native);
     let state: Value = serde_json::from_str(&source).expect("state response");
