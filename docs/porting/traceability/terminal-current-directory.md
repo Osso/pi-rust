@@ -2,7 +2,7 @@
 
 Pinned source: `packages/coding-agent/src/utils/terminal-current-directory.ts` at the [common pin](../source-lock.json) (`57306b4d8442e673e1ec8020da9bf534002983ef`). Rust: `crates/pi-coding-agent-base/src/utils/terminal_current_directory.rs`.
 
-Differential proof: request `26006` in `crates/pi-coding-agent/tests/differential_terminal_current_directory.rs` compares the real pinned module across 15 absolute cwd cases. The expanded corpus includes spaces, percent signs, Unicode, punctuation, trailing slashes, duplicate slashes, dot segments, NUL/tab/LF/CR/DEL, and supplementary Unicode (including emoji with a literal percent escape and trailing slash). Updated proof pending verification. Focused tests: `crates/pi-coding-agent/tests/terminal_current_directory.rs`.
+Differential proof: request `26006` in `crates/pi-coding-agent/tests/differential_terminal_current_directory.rs` compares the real pinned module across 15 absolute cwd cases. The expanded corpus includes spaces, percent signs, Unicode, punctuation, trailing slashes, duplicate slashes, dot segments, NUL/tab/LF/CR/DEL, and supplementary Unicode (including emoji with a literal percent escape and trailing slash). Focused tests: `crates/pi-coding-agent/tests/terminal_current_directory.rs`.
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
@@ -18,5 +18,5 @@ Differential proof: request `26006` in `crates/pi-coding-agent/tests/differentia
 ## Proof inventory
 
 - Focused cases: 6, including hostname normalization and lone-surrogate replacement.
-- Differential request: `26006`, 15 cases (expanded from 12; updated proof pending verification).
+- VERIFIED at `5ec3691e5`: request `26006` matched all 15 OSC 7 sequences exactly. The six native OSC 7 tests and the OSC 8 hyperlink checks also passed, as did strict library Clippy. See `target/verify-file-text-osc.log`.
 - Bug-hunt fix (w29): OSC 7 hostname follows the WHATWG URL hostname setter (`localhost`/invalid → empty, lowercase, IDNA); test `hostname_is_normalized_like_the_url_hostname_setter`.
