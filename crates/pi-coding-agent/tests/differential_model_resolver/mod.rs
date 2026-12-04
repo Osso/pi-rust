@@ -428,16 +428,46 @@ fn compare_exact(oracle: &mut oracle::TsOracle, models: &[Model]) {
     .into_iter()
     .enumerate()
     {
-        let request = json!({
-            "id": index,
-            "operation": "exact",
-            "reference": reference,
-            "models": models_json(models),
-        });
-        let expected = oracle.request(&request);
-        assert!(expected["ok"].as_bool().unwrap(), "{expected}");
-        let actual = normalize_model(find_exact_model_reference_match(&reference.into(), models).as_ref());
-        assert_eq!(actual, expected["output"]["model"], "exact {reference}");
+        compare_exact_case(oracle, index, reference, models);
+    }
+    compare_exact_precedence(oracle);
+}
+
+fn compare_exact_case(oracle: &mut oracle::TsOracle, index: usize, reference: &str, models: &[Model]) -> Value {
+    let request = json!({
+        "id": index,
+        "operation": "exact",
+        "reference": reference,
+        "models": models_json(models),
+    });
+    let expected = oracle.request(&request);
+    assert!(expected["ok"].as_bool().unwrap(), "{expected}");
+    let actual = normalize_model(find_exact_model_reference_match(&reference.into(), models).as_ref());
+    assert_eq!(actual, expected["output"]["model"], "exact {reference}");
+    actual
+}
+
+fn compare_exact_precedence(oracle: &mut oracle::TsOracle) {
+    let qualified = model("Vendor", "Family/Model", "Qualified", false);
+    let cases = [
+        (
+            "  VeNdOr/FaMiLy/MoDeL  ",
+            model("vendor/family", "model", "Alternate canonical", false),
+            model("gateway", "vendor/family/model", "Bare canonical", false),
+        ),
+        (
+            "  VeNdOr / FaMiLy/MoDeL  ",
+            model("vendor", "family/model", "Alternate split", false),
+            model("gateway", "vendor / family/model", "Bare split", false),
+        ),
+    ];
+    for (index, (reference, alternate, bare)) in cases.into_iter().enumerate() {
+        let ambiguous = [qualified.clone(), alternate, bare.clone()];
+        let actual = compare_exact_case(oracle, index, reference, &ambiguous);
+        assert_eq!(actual, Value::Null, "ambiguous {reference}");
+
+        let actual = compare_exact_case(oracle, index, reference, std::slice::from_ref(&bare));
+        assert_eq!(actual, normalize_model(Some(&bare)), "bare {reference}");
     }
 }
 

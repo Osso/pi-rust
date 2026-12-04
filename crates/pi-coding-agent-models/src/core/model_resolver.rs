@@ -166,40 +166,32 @@ pub fn find_exact_model_reference_match(model_reference: &JsString, available_mo
     }
     let normalized = trimmed.to_lowercase();
 
-    let canonical: Vec<&Model> = available_models
+    let mut canonical = available_models
         .iter()
-        .filter(|model| js_format!("{}/{}", model.provider, model.id).to_lowercase() == normalized)
-        .collect();
-    match canonical.len() {
-        1 => return Some(canonical[0].clone()),
-        0 => {}
-        _ => return None,
+        .filter(|model| js_format!("{}/{}", model.provider, model.id).to_lowercase() == normalized);
+    if let Some(first) = canonical.next() {
+        return canonical.next().is_none().then(|| first.clone());
     }
 
     if let Some(slash_index) = trimmed.find_from('/', 0) {
-        let provider = trimmed.slice(0, slash_index).trim();
-        let model_id = trimmed.slice(slash_index + 1, trimmed.len()).trim();
+        let provider = trimmed.slice(0, slash_index).trim().to_lowercase();
+        let model_id = trimmed.slice(slash_index + 1, trimmed.len()).trim().to_lowercase();
         if !provider.is_empty() && !model_id.is_empty() {
-            let provider_matches: Vec<&Model> = available_models
-                .iter()
-                .filter(|model| {
-                    JsString::from(&model.provider).to_lowercase() == provider.to_lowercase()
-                        && JsString::from(&model.id).to_lowercase() == model_id.to_lowercase()
-                })
-                .collect();
-            match provider_matches.len() {
-                1 => return Some(provider_matches[0].clone()),
-                0 => {}
-                _ => return None,
+            let mut matches = available_models.iter().filter(|model| {
+                JsString::from(&model.provider).to_lowercase() == provider
+                    && JsString::from(&model.id).to_lowercase() == model_id
+            });
+            if let Some(first) = matches.next() {
+                return matches.next().is_none().then(|| first.clone());
             }
         }
     }
 
-    let id_matches: Vec<&Model> = available_models
+    let mut matches = available_models
         .iter()
-        .filter(|model| JsString::from(&model.id).to_lowercase() == normalized)
-        .collect();
-    (id_matches.len() == 1).then(|| id_matches[0].clone())
+        .filter(|model| JsString::from(&model.id).to_lowercase() == normalized);
+    let first = matches.next()?;
+    matches.next().is_none().then(|| first.clone())
 }
 
 /// Exact match first, then partial id/name matching with alias preference.

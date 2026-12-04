@@ -5,7 +5,7 @@ Frozen source: `packages/coding-agent/src/core/model-resolver.ts` at pin `258073
 | Behavior | Rust representation | Proof |
 |---|---|---|
 | Ordered provider defaults | `DEFAULT_MODEL_PER_PROVIDER` | VERIFIED: frozen defaults comparison in `differential_model_resolver`; native catalog test |
-| Exact references and duplicate IDs | canonical provider/id, explicit split, then unique bare ID; duplicate exact IDs use auth-aware CLI selection or an ambiguity error | VERIFIED: frozen exact/CLI comparisons; native duplicate, authenticated-provider, and thinking-suffix cases |
+| Exact references and duplicate IDs | canonical provider/id, independently trimmed provider and ID split at the first slash, then bare whole ID; ambiguity in any exact phase rejects without falling through; CLI duplicate-ID selection is separate | VERIFIED: frozen exact/CLI comparisons; native duplicate, authenticated-provider, and thinking-suffix cases |
 | Fuzzy model selection | provider-prefixed matching precedes cross-provider fuzzy matching; an authenticated provider can disambiguate fuzzy results | VERIFIED: frozen parse/CLI comparisons; native provider-prefix and authenticated-fuzzy cases |
 | Scope matching | minimatch treats `/` as a literal part of the reference; literal model IDs ending in a valid thinking-like suffix are matched before suffix parsing; result order and deduplication are retained | VERIFIED: frozen scope comparison; native slash, suffix-precedence, duplicate-ID, and invalid-suffix diagnostics cases |
 | Scope catalog choice | default scope uses available models; callers can request all models, including unauthenticated entries | VERIFIED: native runtime test covers both options and the empty-pattern result |
@@ -14,6 +14,18 @@ Frozen source: `packages/coding-agent/src/core/model-resolver.ts` at pin `258073
 | Session restoration | `restoreModelFromSession` is absent from the pinned resolver; session restoration belongs to the AgentSession path | VERIFIED: no resolver export at pin `258073c32`; the retired helper is not kept as a compatibility path |
 
 `ModelResolverRegistry` is a testable read surface implemented by `ModelRegistry`; it exposes catalog/availability, exact lookup, auth, and disabled-model queries. `ResolveModelScopeOptions::include_unauthenticated` maps the source option. The CLI enables it when `--api-key` is nonempty so the supplied key can be used with an otherwise unauthenticated scoped model.
+
+## Exact reference lookup
+
+`find_exact_model_reference_match` trims the whole reference, rejects an empty reference, and compares case-insensitively in this order:
+
+1. Canonical `provider/id` against the whole trimmed reference.
+2. Provider and ID split at the first slash, each trimmed independently; skip this phase if either part is empty.
+3. Bare model ID against the whole trimmed reference, including any slash.
+
+A unique match returns immediately. A second match in either higher-priority phase returns no match, without trying a lower-priority phase. The bare-ID phase also requires exactly one match. This is the contract of the exact lookup itself, not the separate CLI selection logic.
+
+VERIFIED against frozen `packages/coding-agent/src/core/model-resolver.ts:77–119` at `57306b4d8`: `findExactModelReferenceMatch` checks `canonicalMatches.length` before `indexOf("/")`, trims both substrings, checks `providerMatches.length` before the bare-ID filter, and returns an ID match only when `idMatches.length === 1`.
 
 ## Native candidate selection
 
