@@ -1,6 +1,6 @@
 # coding-agent footer-status traceability
 
-Pinned source: `packages/coding-agent/src/utils/footer-status.ts` at `258073c32c31095f6c887f64585f3820893aa130`.
+Pinned source: `packages/coding-agent/src/utils/footer-status.ts` at the [common pin](../source-lock.json).
 
 Differential proof: request `26004` executes the real pinned module with 8 sanitize and 10 line-formatting fixtures. Focused tests: `crates/pi-coding-agent/tests/footer_status.rs`.
 
@@ -21,7 +21,9 @@ The 258073c32 source removes `mission` from the joined extension-status line and
 - The former scalar-order discrepancy is closed in the implementation: ordinary keys use host-locale ICU4C UTF-16 collation with a stable sort.
 - The former Rust Unicode trim discrepancy is closed in the implementation: JavaScript trim removes U+FEFF but preserves U+0085. Control whitespace folding maps only CR/LF/TAB to ASCII space; repeated ASCII spaces collapse without collapsing internal non-ASCII whitespace.
 
-## Fixture inventory (inspected, not rerun)
+## Fixture inventory
+
+VERIFIED at `0d0f4cd2c`: 22 focused tests passed, including the 18 status fixtures, 27 raw cwd comparisons, and full interactive and default footer renders. Strict all-features library Clippy passed for both affected crates (`target/verify-footer-formats.log`). After naming the UTF-16 whitespace units at `fa3c791fd`, all 18 status fixtures and 3 raw status comparisons still matched pinned TypeScript; strict base library Clippy passed (`target/verify-footer-fold.log`).
 
 - `footer_status.rs`: 8 focused tests (including 5 sanitizer assertions in one test).
 - Differential request `26004`: 18 cases, including canonically equivalent keys in insertion order, empty mission/goal lines, and JS whitespace boundaries.
