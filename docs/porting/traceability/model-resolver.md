@@ -19,6 +19,8 @@ Frozen source: `packages/coding-agent/src/core/model-resolver.ts` at pin `258073
 
 After exact-reference and provider-prefix resolution, `try_match_model` considers exact IDs before partial ID/name matches. `preferred_model` keeps the first highest-ranked candidate without sorting: aliases take precedence over dated IDs, then the higher ID in locale order wins. Equal rank retains catalog order. The differential pattern cases reverse two providers with the same ID to distinguish first-match from last-match behavior. Public `find_exact_model_reference_match` still requires uniqueness; CLI duplicate-ID diagnostics are unchanged.
 
+For an existing custom-model fallback, `build_fallback_model` selects the configured default if present in the requested provider's catalog; otherwise, it selects that provider's first catalog entry. It retains all base model settings except `id` and `name`. The caller handles thinking behavior separately.
+
 ## Re-pin: exact glob references and inline API keys (e731bb033)
 
 Frozen `resolveModelScopeWithDiagnostics` checks `findExactModelReferenceMatch` for the full pattern before glob expansion. If a valid thinking suffix is present and the full reference misses, it checks the exact base ID before expanding a glob. This preserves literal IDs such as `bracketed-model[1m]` and applies `:high` to that exact base. Frozen `resolveCliModel` ignores configured-auth results for provider selection when `inlineApiKey` is true, and reports `--api-key does not choose a provider.` for ambiguous bare IDs. `main.ts` passes `Boolean(parsed.apiKey)`; Rust `build_session_options` now passes the equivalent nonempty-key flag.

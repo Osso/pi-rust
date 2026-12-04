@@ -246,16 +246,11 @@ fn preferred_model<'a>(matches: impl Iterator<Item = &'a Model>) -> Option<&'a M
 }
 
 fn build_fallback_model(provider: &str, model_id: &str, available_models: &[Model]) -> Option<Model> {
-    let provider_models: Vec<&Model> = available_models
-        .iter()
-        .filter(|model| model.provider == provider)
-        .collect();
-    if provider_models.is_empty() {
-        return None;
-    }
+    let mut provider_models = available_models.iter().filter(|model| model.provider == provider);
+    let first = provider_models.clone().next()?;
     let base = default_model_for_provider(provider)
-        .and_then(|default_id| provider_models.iter().find(|model| model.id == default_id).copied())
-        .unwrap_or(provider_models[0]);
+        .and_then(|default_id| provider_models.find(|model| model.id == default_id))
+        .unwrap_or(first);
     let mut fallback = base.clone();
     fallback.id = model_id.to_owned();
     fallback.name = model_id.into();

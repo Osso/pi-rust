@@ -593,6 +593,79 @@ fn cli_allows_custom_ids_without_double_prefixing() {
 }
 
 #[test]
+fn cli_custom_model_inherits_configured_provider_default() {
+    let default_id = default_model_for_provider("openai").expect("OpenAI has a configured default");
+    let first = model("openai", "gpt-4o", "GPT-4o");
+    let mut default = model("openai", default_id, "OpenAI default");
+    default.base_url = "https://default.example.test/v1".into();
+    default.context_window = 256000.0;
+    default.max_tokens = 32768.0;
+    let runtime = stub(vec![first.clone(), default.clone()], vec![]);
+
+    for known in [&first, &default] {
+        let result = resolve_cli_model(
+            &ResolveCliModelOptions {
+                cli_provider: Some("openai".into()),
+                cli_model: Some(known.id.as_str().into()),
+                ..Default::default()
+            },
+            &runtime,
+        )
+        .unwrap();
+        assert_eq!(result.error, None);
+        assert_eq!(result.model.as_ref(), Some(known));
+    }
+
+    let result = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_provider: Some("openai".into()),
+            cli_model: Some("fixture-unlisted".into()),
+            ..Default::default()
+        },
+        &runtime,
+    )
+    .unwrap();
+    assert_eq!(result.error, None);
+    let resolved = result.model.unwrap();
+    assert_eq!(resolved.id, "fixture-unlisted");
+    assert_eq!(resolved.name, "fixture-unlisted");
+    assert_eq!(resolved.provider, "openai");
+    assert_eq!(resolved.base_url, "https://default.example.test/v1");
+    assert_eq!(resolved.context_window, 256000.0);
+    assert_eq!(resolved.max_tokens, 32768.0);
+}
+
+#[test]
+fn cli_custom_model_inherits_first_provider_model_when_default_is_missing() {
+    let default_id = default_model_for_provider("openai").expect("OpenAI has a configured default");
+    let unrelated = model("openai-codex", default_id, "Codex default");
+    let mut first = model("openai", "gpt-4o-mini", "GPT-4o Mini");
+    first.base_url = "https://first.example.test/v1".into();
+    first.context_window = 64000.0;
+    first.max_tokens = 4096.0;
+    let later = model("openai", "gpt-4o", "GPT-4o");
+    let runtime = stub(vec![unrelated, first, later], vec![]);
+
+    let result = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_provider: Some("openai".into()),
+            cli_model: Some("fixture-unlisted".into()),
+            ..Default::default()
+        },
+        &runtime,
+    )
+    .unwrap();
+    assert_eq!(result.error, None);
+    let resolved = result.model.unwrap();
+    assert_eq!(resolved.id, "fixture-unlisted");
+    assert_eq!(resolved.name, "fixture-unlisted");
+    assert_eq!(resolved.provider, "openai");
+    assert_eq!(resolved.base_url, "https://first.example.test/v1");
+    assert_eq!(resolved.context_window, 64000.0);
+    assert_eq!(resolved.max_tokens, 4096.0);
+}
+
+#[test]
 fn cli_reports_no_models() {
     let runtime = stub(Vec::new(), vec![]);
     let (model, _, _, error) = cli(
