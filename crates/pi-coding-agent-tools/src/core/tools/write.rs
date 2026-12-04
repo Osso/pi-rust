@@ -246,10 +246,10 @@ fn refresh_write_highlight_prefix(cache: &mut WriteHighlightCache) -> Result<(),
         return Ok(());
     }
     let prefix = JsString::join(&cache.normalized_lines[..count], "\n");
-    let highlighted = highlight_code(&prefix, Some(&cache.lang))?;
+    let mut highlighted = highlight_code(&prefix, Some(&cache.lang))?.into_iter();
     for index in 0..count {
-        cache.highlighted_lines[index] = match highlighted.get(index) {
-            Some(line) => line.clone(),
+        cache.highlighted_lines[index] = match highlighted.next() {
+            Some(line) => line,
             None => highlight_single_line(&cache.normalized_lines[index], &cache.lang)?,
         };
     }
