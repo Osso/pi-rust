@@ -104,9 +104,18 @@ pub fn with_seekable_session_transcript<T>(
         return read(&source);
     }
     let prefix = crate::utils::paths::node_join(pi_js_compat::node_os::tmpdir(), "pi-transcript-");
-    let directory = pi_js_compat::node_fs::mkdtemp(&prefix).map_err(|error| CallbackError::from(*error))?;
+    read_archived_transcript(&source, &prefix, SPOOL_TIMEOUT, read)
+}
+
+fn read_archived_transcript<T>(
+    source: &JsString,
+    prefix: &JsString,
+    timeout: Duration,
+    read: impl FnOnce(&JsString) -> Result<T, CallbackError>,
+) -> Result<T, CallbackError> {
+    let directory = pi_js_compat::node_fs::mkdtemp(prefix).map_err(|error| CallbackError::from(*error))?;
     let plain = crate::utils::paths::node_join(directory.clone(), "transcript.jsonl");
-    let result = spool_archived_transcript(&source, &plain, SPOOL_TIMEOUT).and_then(|()| read(&plain));
+    let result = spool_archived_transcript(source, &plain, timeout).and_then(|()| read(&plain));
     remove_spool_directory(&directory)?;
     result
 }
@@ -162,8 +171,17 @@ mod tests {
             encoder.finish().err().map(|error| error.kind())
         });
         let source = JsString::from(archive.to_str().unwrap());
-        let target = JsString::from(directory.path().join("plain.jsonl").to_str().unwrap());
-        let error = spool_archived_transcript(&source, &target, Duration::from_millis(200)).unwrap_err();
+        assert_eq!(SPOOL_TIMEOUT, Duration::from_secs(90));
+        let prefix = JsString::from(directory.path().join("pi-transcript-").to_str().unwrap());
+        let error = read_archived_transcript(&source, &prefix, Duration::from_millis(200), |_| -> Result<(), _> {
+            panic!("a timed-out transcript must not reach the reader")
+        })
+        .unwrap_err();
+        let remaining: Vec<_> = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(remaining, [archive]);
         assert_eq!(
             error.message,
             JsString::from("Timed out decompressing session transcript: ") + &source
