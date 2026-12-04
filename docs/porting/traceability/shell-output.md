@@ -1,6 +1,17 @@
 # Agent-core shell-output traceability
 
-Pinned source: `packages/agent/src/harness/utils/shell-output.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Current pinned source: `packages/agent-core/src/harness/utils/shell-output.ts` at `57306b4d8`. The historical mapping below refers to `packages/agent/src/harness/utils/shell-output.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+
+## Current capture and sanitizer mapping
+
+At `ead6f9584`:
+
+- The exported sanitizer accepts `JsString`-convertible input and filters UTF-16 units with `keep_output_unit`. The removed ranges are U+0000–U+0008, U+000B–U+000C, U+000E–U+001F and U+FFF9–U+FFFB. All other units, including CR, supplementary pairs and lone surrogates, remain intact. The capture handler uses the same predicate but also removes CR. This extra removal is capture-only.
+- The native shell callback supplies byte-derived UTF-8 `&str` chunks. `raw_bytes` counts their byte length before filtering (the source uses `TextEncoder`); the retained chunks, callback text, full-output writes and final public output are filtered `JsString` text, not original bytes. This differs from the coding-agent [output accumulator](output-accumulator.md), whose spill file preserves raw input bytes.
+- Retention is based on whole chunks and UTF-16 unit counts, not UTF-8 byte lengths. `CaptureState::output` joins retained units in order. The current pinned API returns `ShellCaptureResult` with output, exit code, cancelled, truncated and optional full-output path; the chunk callback receives filtered text, not the historical progress snapshot.
+- `differential_shell_capture::chunk_retention_spill_errors_callbacks_and_cancellation_match_frozen` adds two exact chunk sequences: `['界\\r\\t🙂\\n\\uFFF8\\uFFF9', '\\uFFFA\\uFFFB\\uFFFC\\u007F\\u0080', '\\0\\r', '']` and `['start', '界\\r🙂'.repeat(4000), '\\r\\uFFF9end\\t']`. These cover filter boundaries, empty filtered callback text, supplementary content, and spill/tail behavior with mixed Unicode and CR. The fixture compares the result, captured file text and observed callback chunks against the pinned oracle.
+
+## Historical mapping (532f7d12c)
 
 The current slices map typed filesystem/execution error prerequisites, focused and pinned `FileKind`/`FileInfo` metadata proof, exported `sanitizeBinaryOutput`, and the full `executeShellWithCapture` pipeline. The metadata declaration and consumer mapping are maintained in [file-metadata traceability](file-metadata.md); `file_info.rs` provides focused value proof, `oracle/public-index-typecheck.mjs` proves the erased public types, and 10 runtime record/binary64 fixtures (`13014..=13023`) compare plain records through the persistent utility oracle. No runtime `FileInfo` constructor is claimed. The typed-error slice has focused and direct differential proof: 14 controlled `harness_error` fixtures (`13000..=13013`) invoke the real pinned classes through the public `packages/agent/src/index.ts` exports and persistent utility oracle. Sanitizer differential proof invokes the real pinned agent-core module through the same oracle. Eighteen valid-UTF-8 fixtures (`11000..=11017`) compare exact text, UTF-16 units, and code points; four source-only UTF-16 fixtures (`11018..=11021`) pin retained lone-surrogate behavior without constructing invalid Rust strings. Oracle framing uses a UTF-8 `StringDecoder` and LF-only boundaries; the whitespace fixture at `sanitize.rs:86` proves U+2028 and U+2029 remain payload data. Capture proof lives in `tests/shell_output_capture.rs` (6 tests) and the bash differential fixtures.
 
