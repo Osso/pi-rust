@@ -174,6 +174,22 @@ async fn model_selector_refresh_loading_input_and_render_match_frozen_registry()
       {"op": "key", "value": "model"}
   ]);
   compare(&mut source, reset).await;
+  let mut scope_query = base.clone();
+  scope_query["name"] = json!("live-query-across-scope-switches");
+  scope_query["scoped"] = json!([
+      {"provider": "zeta", "id": "model-08"},
+      {"provider": "zeta", "id": "model-11"},
+      {"provider": "zeta", "id": "model-03"}
+  ]);
+  scope_query["steps"] = json!([
+      {"op": "settle"},
+      {"op": "key", "value": "Updated 1"},
+      {"op": "key", "value": "\t"},
+      {"op": "key", "value": "\t"},
+      {"op": "key", "value": "\r"},
+      {"op": "key", "value": "\x15"}
+  ]);
+  compare(&mut source, scope_query).await;
   let mut cursor = base.clone();
   cursor["name"] = json!("unchanged-query-preserves-selection");
   cursor["scoped"] = json!([]);

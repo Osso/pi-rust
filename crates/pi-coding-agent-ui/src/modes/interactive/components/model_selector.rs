@@ -23,12 +23,6 @@ pub trait ModelSelectorUi {
     fn request_render(&self);
 }
 
-#[derive(Clone)]
-struct ModelItem {
-    provider: String,
-    id: String,
-    model: Model,
-}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModelScope {
     All,
@@ -38,12 +32,12 @@ enum ModelScope {
 /// Shared with Input.onSubmit so submitting the actual child never reborrows its parent.
 #[derive(Default)]
 struct Selection {
-    models: Vec<ModelItem>,
+    models: Vec<Rc<Model>>,
     index: usize,
 }
 impl Selection {
-    fn selected_model(&self) -> Option<Model> {
-        self.models.get(self.index).map(|item| item.model.clone())
+    fn selected_model(&self) -> Option<Rc<Model>> {
+        self.models.get(self.index).cloned()
     }
 }
 
@@ -51,9 +45,8 @@ pub struct ModelSelectorComponent {
     container: Container,
     search_input: Rc<RefCell<Input>>,
     list_container: Rc<RefCell<Container>>,
-    all_models: Vec<ModelItem>,
-    scoped_model_items: Vec<ModelItem>,
-    active_models: Vec<ModelItem>,
+    all_models: Vec<Rc<Model>>,
+    scoped_model_items: Vec<Rc<Model>>,
     selection: Rc<RefCell<Selection>>,
     current_model: Option<Model>,
     model_registry: ModelRegistry,
@@ -102,7 +95,6 @@ impl ModelSelectorComponent {
             list_container: Rc::new(RefCell::new(Container::new())),
             all_models: vec![],
             scoped_model_items: vec![],
-            active_models: vec![],
             selection,
             current_model,
             model_registry,
@@ -186,7 +178,7 @@ impl ModelSelectorComponent {
     }
 
     fn publish_models(&mut self, models: Vec<Model>) {
-        self.all_models = self.sort_models(models.into_iter().map(ModelItem::from).collect());
+        self.all_models = self.sort_models(models.into_iter().map(Rc::new).collect());
         let registry = &self.model_registry;
         self.scoped_model_items = self
             .scoped_models
@@ -197,30 +189,32 @@ impl ModelSelectorComponent {
                 if registry.is_model_disabled(provider, id) {
                     return None;
                 }
-                registry.find(provider, id).map(ModelItem::from)
+                registry.find(provider, id).map(Rc::new)
             })
             .collect();
-        self.active_models = if self.scope == ModelScope::Scoped {
-            self.scoped_model_items.clone()
-        } else {
-            self.all_models.clone()
-        };
         let mut selection = self.selection.borrow_mut();
-        selection.models = self.active_models.clone();
+        selection.models = self.active_models().to_vec();
         selection.index = self
             .current_index(&selection.models)
             .unwrap_or_else(|| selection.index.min(selection.models.len().saturating_sub(1)));
     }
 
-    fn current_index(&self, models: &[ModelItem]) -> Option<usize> {
-        models
-            .iter()
-            .position(|item| models_are_equal(self.current_model.as_ref(), Some(&item.model)))
+    fn active_models(&self) -> &[Rc<Model>] {
+        match self.scope {
+            ModelScope::All => &self.all_models,
+            ModelScope::Scoped => &self.scoped_model_items,
+        }
     }
 
-    fn sort_models(&self, mut models: Vec<ModelItem>) -> Vec<ModelItem> {
+    fn current_index(&self, models: &[Rc<Model>]) -> Option<usize> {
+        models
+            .iter()
+            .position(|model| models_are_equal(self.current_model.as_ref(), Some(model)))
+    }
+
+    fn sort_models(&self, mut models: Vec<Rc<Model>>) -> Vec<Rc<Model>> {
         models.sort_by(|a, b| {
-            let current = |item: &ModelItem| models_are_equal(self.current_model.as_ref(), Some(&item.model));
+            let current = |model: &Model| models_are_equal(self.current_model.as_ref(), Some(model));
             current(b)
                 .cmp(&current(a))
                 .then_with(|| locale_compare(&a.provider, &b.provider))
@@ -263,12 +257,7 @@ impl ModelSelectorComponent {
             return;
         }
         self.scope = scope;
-        self.active_models = if scope == ModelScope::Scoped {
-            self.scoped_model_items.clone()
-        } else {
-            self.all_models.clone()
-        };
-        self.selection.borrow_mut().index = self.current_index(&self.active_models).unwrap_or(0);
+        self.selection.borrow_mut().index = self.current_index(self.active_models()).unwrap_or(0);
         let query = self.search_input.borrow().get_value().clone();
         self.filter_models(&query);
         if let Some(text) = &self.scope_text {
@@ -277,12 +266,12 @@ impl ModelSelectorComponent {
     }
     fn filter_models(&mut self, query: &JsString) {
         let filtered = if query.is_empty() {
-            self.active_models.clone()
+            self.active_models().to_vec()
         } else {
-            search_models(&self.active_models, query, |item| ModelSearchItem {
-                id: item.id.clone(),
-                provider: item.provider.clone(),
-                name: Some(item.model.name.clone()),
+            search_models(self.active_models(), query, |model| ModelSearchItem {
+                id: model.id.clone(),
+                provider: model.provider.clone(),
+                name: Some(model.name.clone()),
             })
         };
         {
@@ -297,9 +286,9 @@ impl ModelSelectorComponent {
         self.update_list();
     }
 
-    fn model_line(&self, item: &ModelItem, index: usize, selected: usize) -> JsString {
+    fn model_line(&self, item: &Model, index: usize, selected: usize) -> JsString {
         with_theme(|theme| {
-            let current = models_are_equal(self.current_model.as_ref(), Some(&item.model));
+            let current = models_are_equal(self.current_model.as_ref(), Some(item));
             let badge = theme.fg(ThemeColor::Muted, js_format!("[{}]", item.provider));
             let check = if current {
                 theme.fg(ThemeColor::Success, " ✓")
@@ -360,7 +349,7 @@ impl ModelSelectorComponent {
                 with_theme(|theme| {
                     theme.fg(
                         ThemeColor::Muted,
-                        js_format!("  Model Name: {}", selection.models[selection.index].model.name),
+                        js_format!("  Model Name: {}", selection.models[selection.index].name),
                     )
                 }),
                 0,
@@ -380,15 +369,6 @@ impl ModelSelectorComponent {
     }
 }
 
-impl From<Model> for ModelItem {
-    fn from(model: Model) -> Self {
-        Self {
-            provider: model.provider.clone(),
-            id: model.id.clone(),
-            model,
-        }
-    }
-}
 impl Deref for ModelSelectorComponent {
     type Target = Container;
     fn deref(&self) -> &Container {

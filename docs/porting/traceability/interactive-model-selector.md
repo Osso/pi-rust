@@ -15,6 +15,10 @@ Authority: common-pin331-line `coding-agent/src/modes/interactive/components/mod
 | getSearchInput/focus | live Rc Input; shared filtered/index state feeds onSubmit without reborrowing parent | direct setter does not silently filter; direct submit reads selected model; raw units/focus retained |
 | inherited Container | add/remove/clear, render and invalidation operate on mounted children | extra child removal, clear before deferred publication, detached live Input still submits after clear |
 
+## Representation and proof
+
+Scope selects the all-model or scoped rows. Filtered selection shares immutable owned models with those rows; there is no extra active catalog copy or duplicate provider/id fields. Public rendering and callback scope are unchanged; existing `differential_model_selector` covers scope switching, filtering, rendering and selection callbacks.
+
 ## Removed pre-repin contracts
 
 Deleted old-only SettingsManager/theme constructor parameters, refresh-status row/fields, default-model persistence in handleSelect, dispose calls, separate mutable-input getter and hand-assembled render/invalidate paths. Source has none. `tests/model_selector.rs` was replaced by the actual frozen class differential: its valid sort/scope/confirm/cancel/no-match/wrap/raw contracts remain covered; old save-default assertions contradicted frozen behavior.
