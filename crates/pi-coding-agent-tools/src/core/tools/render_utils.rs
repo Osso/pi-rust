@@ -8,6 +8,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
 use pi_js_compat::number::{js_number_to_string, parse_number};
+use pi_js_compat::string::trim_js_units;
 use pi_tui::{get_capabilities, get_image_dimensions, hyperlink, image_fallback};
 
 use crate::modes::interactive::theme::{Theme, ThemeColor};
@@ -49,7 +50,7 @@ pub(super) fn render_listing_preview(
     collapsed_lines: usize,
 ) -> JsString {
     let output = get_text_output(Some(result), show_images);
-    let units = pi_js_compat::string::trim_js_units(output.units());
+    let units = trim_js_units(output.units());
     let mut text = JsString::default();
     if units.is_empty() {
         return text;
@@ -140,7 +141,15 @@ pub fn format_read_line_range(offset: Option<&JsValue>, limit: Option<&JsValue>)
 
 fn parse_line_number(value: &JsValue) -> Option<f64> {
     let number = match value {
-        JsValue::String(text) if !text.trim().is_empty() => parse_number(&text.to_utf8().ok()?),
+        JsValue::String(text) => {
+            let units = trim_js_units(text.units());
+            // Number maps blank strings to zero, but a line range rejects them.
+            if units.is_empty() {
+                return None;
+            }
+            let spelling = String::from_utf16(units).ok()?;
+            parse_number(&spelling)
+        }
         JsValue::Number(number) => *number,
         _ => return None,
     };
