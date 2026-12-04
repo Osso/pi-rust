@@ -9,17 +9,21 @@ pub struct DecodedHtmlEntity {
 
 /// Frozen `decodeHtmlEntity`: named entities or Number.parseInt numeric prefixes.
 pub fn decode_html_entity(entity: &JsString) -> Option<JsString> {
-    for (name, decoded) in [("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("apos", "'")] {
-        if entity == name {
-            return Some(decoded.into());
-        }
-    }
-    let (digits, radix) = if entity.starts_with("#x") || entity.starts_with("#X") {
-        (entity.slice(2, entity.len()), 16)
-    } else {
-        (entity.strip_prefix("#")?, 10)
+    decode_entity_units(entity.units())
+}
+
+fn decode_entity_units(entity: &[u16]) -> Option<JsString> {
+    let Some(number) = entity.strip_prefix(&[u16::from(b'#')]) else {
+        return [("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("apos", "'")]
+            .into_iter()
+            .find(|(name, _)| entity.iter().copied().eq(name.encode_utf16()))
+            .map(|(_, decoded)| decoded.into());
     };
-    let point = pi_js_compat::number::parse_int(digits.units(), radix);
+    let (digits, radix) = match number.split_first() {
+        Some((&prefix, digits)) if prefix == u16::from(b'x') || prefix == u16::from(b'X') => (digits, 16),
+        _ => (number, 10),
+    };
+    let point = pi_js_compat::number::parse_int(digits, radix);
     if !point.is_finite() {
         return None;
     }
@@ -28,14 +32,15 @@ pub fn decode_html_entity(entity: &JsString) -> Option<JsString> {
 
 /// Mirrors the source's direct indexed decoder, including its 16-unit bound.
 pub fn decode_html_entity_at(html: &JsString, index: usize) -> Option<DecodedHtmlEntity> {
-    let semicolon = html.find_from(";", index.saturating_add(1))?;
-    if semicolon.saturating_sub(index) > 16 {
-        return None;
-    }
-    let entity = html.slice(index.saturating_add(1), semicolon);
+    const MAX_SEMICOLON_DISTANCE: usize = 16;
+    let tail = html.units().get(index.checked_add(1)?..)?;
+    let entity_len = tail
+        .iter()
+        .take(MAX_SEMICOLON_DISTANCE)
+        .position(|&unit| unit == u16::from(b';'))?;
     Some(DecodedHtmlEntity {
-        text: decode_html_entity(&entity)?,
-        length: semicolon - index + 1,
+        text: decode_entity_units(&tail[..entity_len])?,
+        length: entity_len + 2, // opening unit and semicolon
     })
 }
 

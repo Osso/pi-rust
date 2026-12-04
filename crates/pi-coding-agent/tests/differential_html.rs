@@ -10,7 +10,7 @@ enum Case {
     At(&'static str, usize),
 }
 
-const CASES: [Case; 31] = [
+const CASES: [Case; 35] = [
     Case::Entity("amp"),
     Case::Entity("lt"),
     Case::Entity("gt"),
@@ -36,6 +36,10 @@ const CASES: [Case; 31] = [
     Case::Entity("#-1"),
     Case::Entity("#x10FFFF"),
     Case::At("a&amp;b", 1),
+    Case::At("😀&#65😀1234567890;", 2),
+    Case::At("😀&#65😀12345678901;", 2),
+    Case::At("&&&&&&&&&&&&&&&&&&&&&&&&amp;", 0),
+    Case::At("word;&lt;", 4),
     Case::At("&#65;", 0),
     Case::At("a&amp b", 1),
     Case::At("&0123456789abcdef;", 0),

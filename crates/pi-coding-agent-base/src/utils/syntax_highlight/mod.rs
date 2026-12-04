@@ -76,7 +76,7 @@ fn flush_text(output: &mut JsString, buffer: &mut JsString, scopes: &[Option<JsS
     }
     let text = std::mem::take(buffer);
     let formatted = match active_formatter(scopes, theme) {
-        Some(formatter) => format_each_line(&text, &formatter),
+        Some(formatter) => format_each_line(&text, formatter),
         None => text,
     };
     output.push_str(formatted);
@@ -85,8 +85,7 @@ fn flush_text(output: &mut JsString, buffer: &mut JsString, scopes: &[Option<JsS
 fn format_each_line(text: &JsString, formatter: &HighlightFormatter) -> JsString {
     let lines = text
         .split('\n')
-        .map(|line| if line.is_empty() { line } else { formatter(&line) })
-        .collect::<Vec<_>>();
+        .map(|line| if line.is_empty() { line } else { formatter(&line) });
     JsString::join(lines, "\n")
 }
 
@@ -110,16 +109,16 @@ pub fn supports_language(name: &JsString) -> bool {
     hljs::supports_language(name)
 }
 
-fn active_formatter(scopes: &[Option<JsString>], theme: &HighlightTheme) -> Option<HighlightFormatter> {
+fn active_formatter<'a>(scopes: &[Option<JsString>], theme: &'a HighlightTheme) -> Option<&'a HighlightFormatter> {
     for scope in scopes.iter().rev().flatten().filter(|scope| !scope.is_empty()) {
         if let Some(formatter) = scope_formatter(scope, theme) {
             return Some(formatter);
         }
     }
-    theme.get("default").cloned()
+    theme.get("default")
 }
 
-fn scope_formatter(scope: &JsString, theme: &HighlightTheme) -> Option<HighlightFormatter> {
+fn scope_formatter<'a>(scope: &JsString, theme: &'a HighlightTheme) -> Option<&'a HighlightFormatter> {
     if let Some(formatter) = theme_formatter(scope, theme) {
         return Some(formatter);
     }
@@ -133,12 +132,13 @@ fn scope_formatter(scope: &JsString, theme: &HighlightTheme) -> Option<Highlight
     None
 }
 
-fn theme_formatter(scope: &JsString, theme: &HighlightTheme) -> Option<HighlightFormatter> {
+fn theme_formatter<'a>(scope: &JsString, theme: &'a HighlightTheme) -> Option<&'a HighlightFormatter> {
     if let Some((_, formatter)) = theme.iter().find(|(key, _)| scope == *key) {
-        return Some(formatter.clone());
+        return Some(formatter);
     }
     // The frozen plain object inherits Object.prototype.constructor.
-    (scope == "constructor").then(|| Arc::new(JsString::clone) as HighlightFormatter)
+    static CONSTRUCTOR: LazyLock<HighlightFormatter> = LazyLock::new(|| Arc::new(JsString::clone));
+    (scope == "constructor").then(|| &*CONSTRUCTOR)
 }
 
 fn is_span_open_tag_start(html: &JsString, index: usize) -> bool {
