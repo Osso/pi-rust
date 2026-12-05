@@ -148,6 +148,53 @@ async fn assert_final_error(
 }
 
 #[tokio::test]
+async fn responses_provider_errors_remove_unfinished_tool_scratch_from_terminal_snapshots() {
+    use crate::shared_recording_fetch::{RecordingFetch, ScriptedResponse};
+    use serde_json::json;
+    let wire = concat!(
+        "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc_open\",\"call_id\":\"call_open\",\"name\":\"lookup\",\"arguments\":\"\"}}\n\n",
+        "data: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{\\\"n\\\":1\"}\n\n",
+        "data: {\"type\":\"error\",\"code\":\"probe\",\"message\":\"open tool failed\"}\n\n"
+    );
+    let start = json!({"type":"toolCall","id":"call_open|fc_open","name":"lookup","arguments":{},"partialJson":""});
+    let delta = json!({"type":"toolCall","id":"call_open|fc_open","name":"lookup","arguments":{"n":1},"partialJson":"{\"n\":1"});
+    let terminal = json!({"type":"toolCall","id":"call_open|fc_open","name":"lookup","arguments":{"n":1}});
+    for api in ["openai-responses", "openai-codex-responses"] {
+        let mut options = options(api);
+        options.request.fetch = Some(RecordingFetch::new(vec![ScriptedResponse::sse(&[wire])]));
+        let mut stream = stream_for(api, "https://example.test/v1", options);
+        let mut events = Vec::new();
+        while let Some(event) = stream.next().await {
+            events.push(serde_json::to_value(event.unwrap()).unwrap());
+        }
+        let start_event = events.iter().find(|event| event["type"] == "toolcall_start").unwrap();
+        let delta_event = events.iter().find(|event| event["type"] == "toolcall_delta").unwrap();
+        assert_eq!(start_event["partial"]["content"], json!([start]), "{api}");
+        assert_eq!(delta_event["partial"]["content"], json!([delta]), "{api}");
+        let error_event = events.last().unwrap();
+        assert_eq!(error_event["type"], "error", "{api}");
+        assert_eq!(error_event["error"]["content"], json!([terminal]), "{api}");
+        let result = stream.result().await.unwrap();
+        assert_eq!(result.stop_reason, StopReason::Error, "{api}");
+        assert!(
+            result
+                .error_message
+                .as_ref()
+                .unwrap()
+                .to_utf8()
+                .unwrap()
+                .contains("open tool failed"),
+            "{api}"
+        );
+        assert_eq!(
+            serde_json::to_value(result.content).unwrap(),
+            json!([terminal]),
+            "{api}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn codex_http_error_message_keeps_unmatched_units() {
     let (url, server) = serve_http(
         r#"{"error":{"message":"human\ud800end\udfff","code":"bad_request"}}"#,

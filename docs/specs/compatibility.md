@@ -7,6 +7,10 @@ The [direct-provider removal decision](retired-direct-providers.md) is an approv
 ## What it must do
 
 - [x] Overlay-QA stack fill rows clamp `innerW - 2` at zero.
+- [x] With `options: []` and `allowOther: false`, Down clamps to index 0, Enter does nothing, and Escape returns cancellation with no answers.
+- [x] Modal-editor normal-mode mappings use own keys only (post-pin TS fix `3abfead27`, user-approved October 20, 2026). Escape followed by chunks `constructor` and `toString` inserts `constructortoString` and keeps NORMAL mode.
+- [x] Keep Node filesystem formatting inside local read/write/edit/ls operations; preserve custom-operation messages except for explicitly specified transformations. Remote read/write/edit/bash must preserve TUI error output and U+FFFD projection; [proof and interface limits](../porting/traceability/core-ssh-errors.md).
+- [x] Preserve UTF-16 units in subagent previews (including Text padding), question/questionnaire answers and frames, and RPC OutputLog clipping. Native `JsString` components admit unmatched units; no String-boundary U+FFFD exception applies.
 
 - [x] Session selectors search only id/name/firstMessage/cwd; SessionInfo must not retain a whole-transcript text accumulator ([traceability](../porting/traceability/session-manager.md)).
 - [x] Resume discovery consumes control-owned listResumeSessionMetadata: only an entirely empty metadata table permits filesystem fallback, never a scoped-empty result. Exclude exact resident IDs and slash/backslash path segments ([predicate](../porting/traceability/resident-session.md)); preparation/cleanup remains pending.
@@ -59,12 +63,16 @@ The [direct-provider removal decision](retired-direct-providers.md) is an approv
 
 ### Shared Date.parse fixtures
 
-Native date parsing tests cover HTTP/ISO, invalid input, local time and DST disambiguation. The historical [fixture traceability](../porting/traceability/js-compat.md#dateparse-srcdaters) is not current test coverage.
+- [x] Match observed numeric-string, named-month, slash and pre-1970 HTTP/asctime fixtures. Numeric cases cover `0`, months `1..12`, invalid `13..31`, year pivots `32..49` → 2032..2049 and `50..99` → 1950..1999, plus tested sign/padding/long-year/`Z` boundaries; strict ISO parsing retains precedence.
+- [x] Preserve tested month order, local/GMT/UTC/numeric-offset times, day normalization, invalid inputs and Chicago DST transitions. Named-month seconds `60`, `61`, `99` reset to zero; slash/ISO second `60` rejects.
 
 ### en-US local-date formatting
 
 Shared helper: `pi_js_compat::date::to_locale_string`. See [date formatting](date-format.md).
 This slice does not claim all `Intl` options, arbitrary calendar ranges, or exhaustive time-zone parity.
+
+- [x] Pin `Date.prototype.toLocaleString()` date output to en-US regardless of host locale, retaining the process-local time zone (approved October 20, 2026, extending the en-US number-grouping deviation).
+- [x] Format supported epoch milliseconds as `M/D/YYYY, h:mm:ss AM`/`PM`: unpadded month/day/hour, two-digit minutes/seconds, ASCII spaces including before AM/PM. Truncate subsecond precision.
 
 ## How it works
 
@@ -84,8 +92,19 @@ This slice does not claim all `Intl` options, arbitrary calendar ranges, or exha
 - `crates/pi-js-compat/tests/base64.rs`
 - `crates/pi-coding-agent/tests/agent_core_edit_line_endings.rs`
 - `crates/pi-coding-agent/tests/example_overlay_qa_tests.rs`: width-three stack fill regression.
+- `crates/pi-coding-agent/tests/extension_examples_editors.rs::modal_editor_inherited_names_insert_text_without_leaving_normal_mode` — existing literal text and mode assertions.
+- `crates/pi-coding-agent/tests/extension_example_forms.rs::empty_questionnaire_options_do_not_select_and_escape_cancels` — unchanged Down/Enter frames and cancellation.
+- `crates/pi-coding-agent/tests/extension_example_forms.rs::question_preserves_unmatched_utf16_in_custom_answer_and_frame` and `::questionnaire_preserves_unmatched_utf16_in_custom_answer_and_frame` — exact unmatched answer units and pre/post-invalidation frames.
+- `crates/pi-coding-agent/tests/example_subagent.rs::subagent_preview_preserves_split_surrogate_and_text_padding` — exact truncated, padded UTF-16 line.
+- `crates/pi-coding-agent/tests/example_rpc_extension_ui.rs::rpc_output_log_clips_by_utf16_units_without_replacing_split_surrogates` — exact clipped UTF-16 units.
+- `crates/pi-coding-agent/tests/custom_operation_errors.rs::filesystem_local_operations_format_their_own_node_errors` and `::filesystem_custom_operations_keep_their_error_text` — local formatting and injected custom-operation error boundaries.
+- `crates/pi-coding-agent/tests/example_ssh.rs::remote_ssh_errors_render_and_invalid_utf16_projects_to_utf8_replacement` — inert SSH executable, read/write/edit/bash errors through real TUI rendering, invalid-byte read and unmatched-unit write projection.
 
-- `crates/pi-js-compat/tests/date.rs`
+- `crates/pi-js-compat/tests/date.rs::legacy_numeric_dates_use_months_and_year_pivots` — numerical month/year boundaries, sign and strict ISO precedence.
+- `crates/pi-js-compat/tests/date.rs::legacy_month_dates_normalize_days_and_distinguish_second_grammars` — month ordering, pre-epoch HTTP, zones, normalization, second limits and legacy DST.
+- `crates/pi-js-compat/tests/date.rs::locale_date_format_has_fixed_us_punctuation_and_clock` — exact New York date/time strings, midnight/noon, fractional milliseconds and DST transitions.
+- `crates/pi-js-compat/tests/date.rs::locale_date_format_uses_process_zone_but_not_process_locale` — subprocess with French locale and New York TZ returns en-US time.
+- `crates/pi-js-compat/tests/date.rs` — existing HTTP/ISO, local time and strict invalid input cases.
 
 - `crates/pi-coding-agent/tests/rpc_jsonl.rs`
 - `crates/pi-coding-agent/tests/config_value_references.rs`
@@ -105,18 +124,6 @@ This slice does not claim all `Intl` options, arbitrary calendar ranges, or exha
 - `crates/pi-agent-core/tests/prompt_template_diagnostic.rs`
 
 ## Known gaps (current cycle)
-
-- [ ] With `options: []` and `allowOther: false`, Down clamps to index 0, Enter does nothing, and Escape returns cancellation with no answers: no automated test since the TS oracle removal.
-- [ ] Modal-editor normal-mode mappings use own keys only (post-pin TS fix `3abfead27`, user-approved October 20, 2026). Escape followed by chunks `constructor` and `toString` inserts `constructortoString` and keeps NORMAL mode: no automated test since the TS oracle removal.
-- [ ] Keep Node filesystem formatting inside local read/write/edit/ls operations; preserve custom-operation messages except for explicitly specified transformations. Remote read/write/edit/bash must preserve TUI error output and U+FFFD projection; [proof and interface limits](../porting/traceability/core-ssh-errors.md): no automated test since the TS oracle removal.
-- [ ] Preserve exact coding-agent auth command names, usage strings, and help selection over Rust-representable strings: no automated test since the TS oracle removal.
-- [ ] Preserve exact coding-agent auth parser errors, argument ordering, flags, and field-specific expiry-number behavior: no automated test since the TS oracle removal.
-- [ ] Match observed numeric-string, named-month, slash and pre-1970 HTTP/asctime fixtures. Numeric cases cover `0`, months `1..12`, invalid `13..31`, year pivots `32..49` → 2032..2049 and `50..99` → 1950..1999, plus tested sign/padding/long-year/`Z` boundaries; strict ISO parsing retains precedence: no automated test since the TS oracle removal.
-- [ ] Preserve tested month order, local/GMT/UTC/numeric-offset times, day normalization, invalid inputs and Chicago DST transitions. Named-month seconds `60`, `61`, `99` reset to zero; slash/ISO second `60` rejects: no automated test since the TS oracle removal.
-- [ ] Pin `Date.prototype.toLocaleString()` date output to en-US regardless of host locale, retaining the process-local time zone (approved October 20, 2026, extending the en-US number-grouping deviation): no automated test since the TS oracle removal.
-- [ ] Format supported epoch milliseconds as `M/D/YYYY, h:mm:ss AM`/`PM`: unpadded month/day/hour, two-digit minutes/seconds, ASCII spaces including before AM/PM. Truncate subsecond precision: no automated test since the TS oracle removal.
-- [ ] Resolve named `TZ` zones with production zoneinfo data; preserve correct midnight/noon, AM/PM, single/double-digit and New York DST-boundary values. Return no value when the local zone cannot be resolved or the timestamp lies outside Jiff's supported calendar range; no UTC fallback: no automated test since the TS oracle removal.
-- [ ] Preserve UTF-16 units in subagent previews (including Text padding), question/questionnaire answers and frames, and RPC OutputLog clipping. Native `JsString` components admit unmatched units; no String-boundary U+FFFD exception applies: no automated test since the TS oracle removal.
 
 - [x] Payloads above 4 GiB (`framing.ts:30`) are a recorded numeric-extreme gap under the 2026-10-25 parity bar; allocating such a slice in a test is impractical.
 

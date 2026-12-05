@@ -122,6 +122,178 @@ async fn failed_pass_releases_claim_and_vanished_root_returns_empty() {
     assert_eq!(result, Default::default());
 }
 
+#[cfg(unix)]
+#[test]
+fn archive_and_restore_preserve_file_mode() {
+    use pi_coding_agent::core::session_archive_storage::{archive_session_file, restore_archived_session_file};
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("session.jsonl");
+    std::fs::write(&file, CONTENT).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let path = JsString::from(file.to_str().unwrap());
+    let archived = archive_session_file(&path).unwrap();
+    assert_eq!(archived, path.clone() + ".zst");
+    assert!(!file.exists());
+    assert_eq!(
+        encode_node_path(&archived).metadata().unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert_eq!(restore_archived_session_file(&archived).unwrap(), path);
+    assert!(!encode_node_path(&archived).exists());
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), CONTENT);
+}
+
+#[test]
+fn archive_failure_rolls_back_publication() {
+    use pi_coding_agent::core::session_archive_storage::archive_persisted_session;
+    let temp = tempfile::tempdir().unwrap();
+    let (file, _, _) = idle_fixture(temp.path());
+    let blocked = temp.path().join("blocked");
+    std::fs::write(&blocked, "not a directory").unwrap();
+    let db = JsString::from(blocked.join("control.db").to_str().unwrap());
+    let path = JsString::from(file.to_str().unwrap());
+    let error = archive_persisted_session(&db, &path).unwrap_err();
+    let pi_js_compat::abort::AbortReason::Error(error) =
+        pi_js_compat::callback_error::CallbackError::from(error).thrown_value()
+    else {
+        panic!("expected Error")
+    };
+    assert_eq!(
+        error.constructor_class(),
+        pi_js_compat::node_error::NativeErrorClass::Error
+    );
+    assert_eq!(
+        error.message,
+        format!("EEXIST: file already exists, mkdir '{}'", blocked.display())
+    );
+    assert_eq!(error.value()["code"], pi_js_compat::js_json!("EEXIST"));
+    assert_eq!(error.value()["errno"], pi_js_compat::js_json!(-17));
+    assert_eq!(error.value()["syscall"], pi_js_compat::js_json!("mkdir"));
+    assert_eq!(error.value()["path"], pi_js_compat::js_json!(blocked.to_str().unwrap()));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), CONTENT);
+    assert!(!file.with_extension("jsonl.zst").exists());
+}
+
+#[test]
+fn archive_restore_prefers_newer_plain_and_clears_metadata() {
+    use pi_coding_agent::core::session_archive_storage::{archive_persisted_session, restore_archived_session};
+    use pi_coding_agent::core::session_control_db::{archive_session, read_session_metadata};
+    for legacy in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (file, db, _) = idle_fixture(temp.path());
+        let plain = JsString::from(file.to_str().unwrap());
+        let archived = plain.clone() + ".zst";
+        write_session_metadata(
+            &db,
+            &WritableSessionMetadata {
+                session_path: plain.clone(),
+                id: "idle-old".into(),
+                cwd: "/fixture-project".into(),
+                name: None,
+                parent_session_path: None,
+                archived_at: None,
+                is_archived: Some(false),
+                is_subagent: Some(false),
+                subagent_name: None,
+                model_provider: None,
+                model_id: None,
+                thinking_level: None,
+                created_at: "2020-01-01T00:00:00.000Z".into(),
+                modified_at: "2020-01-01T00:00:00.000Z".into(),
+                message_count: 1,
+                first_message: "archive fixture".into(),
+            },
+        )
+        .unwrap();
+        if legacy {
+            archive_session(&db, &plain).unwrap();
+            std::fs::write(encode_node_path(&archived), b"old archive").unwrap();
+        } else {
+            assert_eq!(archive_persisted_session(&db, &plain).unwrap(), archived);
+            assert_eq!(
+                read_session_metadata(&db, &archived).unwrap().unwrap().is_archived,
+                Some(true)
+            );
+        }
+        std::fs::write(&file, b"newer transcript\n").unwrap();
+        assert_eq!(restore_archived_session(&db, &archived).unwrap(), plain);
+        assert_eq!(std::fs::read(&file).unwrap(), b"newer transcript\n");
+        assert!(!encode_node_path(&archived).exists());
+        assert_eq!(
+            read_session_metadata(&db, &plain).unwrap().unwrap().is_archived,
+            Some(false)
+        );
+        assert!(read_session_metadata(&db, &archived).unwrap().is_none());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn archive_and_restore_preserve_filesystem_and_decoder_errors() {
+    use pi_coding_agent::core::session_archive_storage::{archive_session_file, restore_archived_session_file};
+    use pi_js_compat::abort::AbortReason;
+    use pi_js_compat::callback_error::CallbackError;
+    use pi_js_compat::js_json as json;
+    use pi_js_compat::node_error::NativeErrorClass;
+    let temp = tempfile::tempdir().unwrap();
+    for (name, archive) in [("directory.jsonl", true), ("other-directory.jsonl.zst", false)] {
+        let path = temp.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        let source = JsString::from(path.to_str().unwrap());
+        let error = if archive {
+            archive_session_file(&source)
+        } else {
+            restore_archived_session_file(&source)
+        }
+        .unwrap_err();
+        let AbortReason::Error(error) = CallbackError::from(error).thrown_value() else {
+            panic!("expected Error")
+        };
+        assert_eq!(error.constructor_class(), NativeErrorClass::Error);
+        assert_eq!(error.message, "EISDIR: illegal operation on a directory, read");
+        assert_eq!(error.value()["errno"], json!(-21));
+        assert_eq!(error.value()["code"], json!("EISDIR"));
+        assert_eq!(error.value()["syscall"], json!("read"));
+        assert!(path.is_dir());
+    }
+    let path = temp.path().join("corrupt.jsonl.zst");
+    std::fs::write(&path, b"not a zstd archive").unwrap();
+    let error = restore_archived_session_file(&path.to_str().unwrap().into()).unwrap_err();
+    let AbortReason::Error(error) = CallbackError::from(error).thrown_value() else {
+        panic!("expected Error")
+    };
+    assert_eq!(error.constructor_class(), NativeErrorClass::Error);
+    assert_eq!(error.message, "Unknown frame descriptor");
+    assert_eq!(error.value()["errno"], json!(10));
+    assert_eq!(error.value()["code"], json!("ZSTD_error_prefix_unknown"));
+    assert_eq!(std::fs::read(&path).unwrap(), b"not a zstd archive");
+    assert!(!path.with_extension("").exists());
+}
+
+#[test]
+fn archive_short_circuits_preserve_existing_files() {
+    use pi_coding_agent::core::session_archive_storage::{archive_session_file, restore_archived_session_file};
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("session.jsonl");
+    let plain = JsString::from(file.to_str().unwrap());
+    let archived = plain.clone() + ".zst";
+    assert_eq!(archive_session_file(&archived).unwrap(), archived);
+    assert_eq!(restore_archived_session_file(&plain).unwrap(), plain);
+    assert!(archive_session_file(&plain).is_err());
+    assert!(restore_archived_session_file(&archived).is_err());
+    std::fs::write(&file, b"plain").unwrap();
+    assert_eq!(restore_archived_session_file(&archived).unwrap(), plain);
+    std::fs::write(encode_node_path(&archived), b"archive").unwrap();
+    assert!(archive_session_file(&plain).is_err());
+    assert!(restore_archived_session_file(&archived).is_err());
+    assert_eq!(archive_session_file(&archived).unwrap(), archived);
+    assert_eq!(restore_archived_session_file(&plain).unwrap(), plain);
+    assert_eq!(std::fs::read(&file).unwrap(), b"plain");
+    assert_eq!(std::fs::read(encode_node_path(&archived)).unwrap(), b"archive");
+}
+
 fn encode_node_path(path: &JsString) -> std::path::PathBuf {
     std::path::PathBuf::from(pi_js_compat::js_json::encode_node_utf8(path))
 }

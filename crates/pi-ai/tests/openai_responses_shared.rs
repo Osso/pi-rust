@@ -295,6 +295,47 @@ fn function_call_arguments_are_parsed_and_scratch_state_removed() {
     );
 }
 
+#[tokio::test]
+async fn responses_tool_snapshots_accumulate_initial_json_and_emit_only_done_suffix() {
+    let model = model("openai", "openai-responses", "gpt-5.5");
+    let mut output = AssistantMessage::empty("openai-responses", "openai", "gpt-5.5", 1234.0);
+    let mut source = VecResponsesEventSource::new(vec![
+        json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup","arguments":"{\"n\":"}}),
+        json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":"17"}),
+        json!({"type":"response.function_call_arguments.done","output_index":0,"arguments":"{\"n\":17,\"valid\":true}"}),
+        json!({"type":"response.output_item.done","output_index":0,
+            "item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup","arguments":"{\"n\":17,\"valid\":true}"}}),
+        json!({"type":"response.completed","response":{"id":"resp_1","status":"completed"}}),
+    ]);
+    let (sender, mut stream) = create_assistant_message_event_stream();
+    process_responses_stream(&mut source, &mut output, &sender, &model, None)
+        .await
+        .unwrap();
+    sender.end(None);
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(serde_json::to_value(event.unwrap()).unwrap());
+    }
+    let start = json!({"type":"toolCall","id":"call_1|fc_1","name":"lookup","arguments":{},"partialJson":"{\"n\":"});
+    let delta =
+        json!({"type":"toolCall","id":"call_1|fc_1","name":"lookup","arguments":{"n":17},"partialJson":"{\"n\":17"});
+    let done = json!({"type":"toolCall","id":"call_1|fc_1","name":"lookup","arguments":{"n":17,"valid":true},"partialJson":"{\"n\":17,\"valid\":true}"});
+    let end = json!({"type":"toolCall","id":"call_1|fc_1","name":"lookup","arguments":{"n":17,"valid":true}});
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[0]["type"], "toolcall_start");
+    assert_eq!(events[0]["partial"]["content"], json!([start]));
+    assert_eq!(events[1]["type"], "toolcall_delta");
+    assert_eq!(events[1]["delta"], "17");
+    assert_eq!(events[1]["partial"]["content"], json!([delta]));
+    assert_eq!(events[2]["type"], "toolcall_delta");
+    assert_eq!(events[2]["delta"], ",\"valid\":true}");
+    assert_eq!(events[2]["partial"]["content"], json!([done]));
+    assert_eq!(events[3]["type"], "toolcall_end");
+    assert_eq!(events[3]["partial"]["content"], json!([end]));
+    assert_eq!(serde_json::to_value(output.content).unwrap(), json!([end]));
+}
+
 #[test]
 fn malformed_final_arguments_are_reported_and_scratch_is_removed() {
     let model = model("openai", "openai-responses", "gpt-5.5");

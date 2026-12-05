@@ -377,6 +377,193 @@ fn stream_scripted_response(response: ScriptedResponse) -> AssistantMessageEvent
 }
 
 #[tokio::test]
+async fn fractional_tool_indices_keep_distinct_scratch_until_completion_or_error() {
+    let opening = json!({"id":"chat_open","choices":[{"index":0,"delta":{"tool_calls":[
+        {"index":0.5,"id":"call_a","type":"function","function":{"name":"a","arguments":"{\"n\":"}},
+        {"index":0.75,"id":"call_b","type":"function","function":{"name":"b","arguments":"{\"n\":"}}
+    ]}}]});
+    let next = json!({"id":"chat_open","choices":[{"index":0,"delta":{"tool_calls":[
+        {"index":0.75,"function":{"arguments":"2}"}},
+        {"index":0.5,"function":{"arguments":"1}"}}
+    ]}}]});
+    let finish = json!({"id":"chat_open","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]});
+    let a_start = json!({"type":"toolCall","id":"call_a","name":"a","arguments":{},"partialArgs":"","streamIndex":0.5});
+    let b_start =
+        json!({"type":"toolCall","id":"call_b","name":"b","arguments":{},"partialArgs":"","streamIndex":0.75});
+    let a_open =
+        json!({"type":"toolCall","id":"call_a","name":"a","arguments":{},"partialArgs":"{\"n\":","streamIndex":0.5});
+    let b_open =
+        json!({"type":"toolCall","id":"call_b","name":"b","arguments":{},"partialArgs":"{\"n\":","streamIndex":0.75});
+    let a_full = json!({"type":"toolCall","id":"call_a","name":"a","arguments":{"n":1},"partialArgs":"{\"n\":1}","streamIndex":0.5});
+    let b_full = json!({"type":"toolCall","id":"call_b","name":"b","arguments":{"n":2},"partialArgs":"{\"n\":2}","streamIndex":0.75});
+    let a_end = json!({"type":"toolCall","id":"call_a","name":"a","arguments":{"n":1}});
+    let b_end = json!({"type":"toolCall","id":"call_b","name":"b","arguments":{"n":2}});
+    for fail in [false, true] {
+        let last = if fail {
+            json!({"error":{"message":"open tool failed"}})
+        } else {
+            finish.clone()
+        };
+        let wire = format!("data: {opening}\n\ndata: {next}\n\ndata: {last}\n\ndata: [DONE]\n\n");
+        let mut stream = stream_scripted_response(ScriptedResponse::sse(&[&wire]));
+        let mut events = Vec::new();
+        while let Some(event) = stream.next().await {
+            events.push(serde_json::to_value(event.unwrap()).unwrap());
+        }
+        let tool_events: Vec<_> = events
+            .iter()
+            .filter(|event| event["type"].as_str().unwrap().starts_with("toolcall_"))
+            .collect();
+        let snapshots = [
+            ("toolcall_start", 0, json!([a_start])),
+            ("toolcall_delta", 0, json!([a_open])),
+            ("toolcall_start", 1, json!([a_open, b_start])),
+            ("toolcall_delta", 1, json!([a_open, b_open])),
+            ("toolcall_delta", 1, json!([a_open, b_full])),
+            ("toolcall_delta", 0, json!([a_full, b_full])),
+        ];
+        assert_eq!(tool_events.len(), if fail { 6 } else { 8 });
+        for (event, (kind, index, content)) in tool_events.iter().zip(snapshots) {
+            assert_eq!(event["type"], kind);
+            assert_eq!(event["contentIndex"], index);
+            assert_eq!(event["partial"]["content"], content);
+        }
+        let final_content = json!([a_end, b_end]);
+        let result = serde_json::to_value(stream.result().await.unwrap()).unwrap();
+        assert_eq!(result["content"], final_content);
+        if fail {
+            assert_eq!(result["stopReason"], "error");
+            assert!(result["errorMessage"].as_str().unwrap().contains("open tool failed"));
+            assert_eq!(events.last().unwrap()["error"]["content"], final_content);
+        } else {
+            assert_eq!(result["stopReason"], "toolUse");
+            for (event, index, expected) in [
+                (tool_events[6], 0, json!([a_end, b_full])),
+                (tool_events[7], 1, final_content.clone()),
+            ] {
+                assert_eq!(event["type"], "toolcall_end");
+                assert_eq!(event["contentIndex"], index);
+                assert_eq!(event["partial"]["content"], expected);
+            }
+            assert_eq!(events.last().unwrap()["message"]["content"], final_content);
+        }
+    }
+}
+
+#[tokio::test]
+async fn openrouter_reported_cost_changes_only_total_for_eligible_models() {
+    let cases = [
+        (
+            "openrouter",
+            "https://example.test",
+            json!({"cost":8,"is_byok":false}),
+            8.0,
+        ),
+        (
+            "custom",
+            "https://openrouter.ai/api/v1",
+            json!({"cost":8,"is_byok":false}),
+            8.0,
+        ),
+        (
+            "custom",
+            "https://example.test",
+            json!({"cost":8,"is_byok":false}),
+            4.25,
+        ),
+        (
+            "openrouter",
+            "https://openrouter.ai/api/v1",
+            json!({"cost":2,"is_byok":true,"cost_details":{"upstream_inference_cost":4}}),
+            6.0,
+        ),
+        (
+            "openrouter",
+            "https://openrouter.ai/api/v1",
+            json!({"cost":2,"is_byok":true,"cost_details":{"upstream_inference_prompt_cost":3,"upstream_inference_completions_cost":4}}),
+            9.0,
+        ),
+        (
+            "openrouter",
+            "https://openrouter.ai/api/v1",
+            json!({"cost":2,"is_byok":true,"cost_details":{"upstream_inference_cost":null,"upstream_inference_prompt_cost":3,"upstream_inference_completions_cost":4}}),
+            9.0,
+        ),
+        (
+            "openrouter",
+            "https://openrouter.ai/api/v1",
+            json!({"cost":2,"is_byok":true,"cost_details":{"upstream_inference_cost":-1,"upstream_inference_prompt_cost":3,"upstream_inference_completions_cost":4}}),
+            4.25,
+        ),
+        (
+            "openrouter",
+            "https://openrouter.ai/api/v1",
+            json!({"cost":-1,"is_byok":false}),
+            4.25,
+        ),
+        ("openrouter", "https://openrouter.ai/api/v1", json!({}), 4.25),
+    ];
+    for (provider, url, report, total) in cases {
+        assert_reported_cost(provider, url, report, total).await;
+    }
+}
+
+async fn assert_reported_cost(provider: &str, url: &str, report: Value, total: f64) {
+    let mut usage = json!({"prompt_tokens": 3000000,"completion_tokens": 1000000,"prompt_tokens_details":{"cached_tokens":1000000,"cache_write_tokens":1000000},"completion_tokens_details":{"reasoning_tokens":100}});
+    usage
+        .as_object_mut()
+        .unwrap()
+        .extend(report.as_object().unwrap().clone());
+    let event = json!({"id":"cost-test","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}],"usage":usage});
+    let wire = format!("data: {event}\n\ndata: [DONE]\n\n");
+    let result = stream(
+        model(provider, "test", url, false),
+        context(json!({"messages":[{"role":"user","content":"hi","timestamp":1}]})),
+        StreamOptions {
+            request: ProviderRequestOptions {
+                api_key: Some("test-key".into()),
+                fetch: Some(RecordingFetch::new(vec![ScriptedResponse::sse(&[&wire])])),
+                max_retries: Some(0.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .result()
+    .await
+    .unwrap();
+    assert_eq!(
+        result.stop_reason,
+        pi_ai::types::StopReason::Stop,
+        "{provider} {report}"
+    );
+    let usage = result.usage;
+    assert_eq!(usage.reasoning, Some(100.0));
+    assert_eq!(usage.cache_write_1h, None);
+    assert_eq!(
+        (
+            usage.input,
+            usage.output,
+            usage.cache_read,
+            usage.cache_write,
+            usage.total_tokens
+        ),
+        (1000000.0, 1000000.0, 1000000.0, 1000000.0, 4000000.0)
+    );
+    assert_eq!(
+        (
+            usage.cost.input,
+            usage.cost.output,
+            usage.cost.cache_read,
+            usage.cost.cache_write,
+            usage.cost.total
+        ),
+        (1.0, 2.0, 0.5, 0.75, total),
+        "{provider} {report}"
+    );
+}
+
+#[tokio::test]
 async fn http_error_retry_after_header_reaches_the_error_message() {
     let response =
         ScriptedResponse::json(429, r#"{"error":{"message":"rate limited"}}"#).with_header("retry-after", "7");

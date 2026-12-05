@@ -102,6 +102,46 @@ async fn runner(
 }
 
 #[tokio::test]
+async fn subagent_preview_preserves_split_surrogate_and_text_padding() {
+    use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path};
+    use pi_coding_agent::utils::ansi::strip_ansi;
+    let temp = tempfile::tempdir().unwrap();
+    let (agent, script) = fixture(temp.path());
+    let runner = runner(temp.path(), agent, script, vec![], Arc::new(Ui::default())).await;
+    let tool = runner.get_tool_definition("subagent").unwrap();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
+    let theme = load_theme_from_path(&path.to_str().unwrap().into(), Some(ColorMode::Truecolor)).unwrap();
+    let task = format!("{}🚀Z", "x".repeat(59));
+    let args = pi_js_compat::js_json!({"agent":"scout","task":task});
+    let render_context = ToolRenderContext {
+        args: args.clone(),
+        tool_call_id: "fixture".into(),
+        invalidate: Arc::new(|| {}),
+        last_component: None,
+        call_component: None,
+        state: ToolRenderState::new(),
+        cwd: temp.path().to_str().unwrap().into(),
+        execution_started: false,
+        args_complete: true,
+        is_partial: false,
+        expanded: false,
+        show_images: false,
+        is_error: false,
+    };
+    let component = tool.render_call.unwrap()(&args, &theme, &render_context).unwrap();
+    let lines = component.borrow_mut().render(80);
+    let expected = JsString::from_utf16(
+        "  ".encode_utf16()
+            .chain(std::iter::repeat_n(b'x' as u16, 59))
+            .chain([0xd83d])
+            .chain("...".encode_utf16())
+            .chain(std::iter::repeat_n(b' ' as u16, 16)) // Unmatched units have zero display width.
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(strip_ansi(&lines[1]), expected);
+}
+
+#[tokio::test]
 async fn project_refusal_spawn_error_and_abort_use_private_children() {
     let temp = tempfile::tempdir().unwrap();
     let (agent, script) = fixture(temp.path());

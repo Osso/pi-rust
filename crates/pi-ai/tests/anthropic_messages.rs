@@ -172,7 +172,7 @@ async fn retains_initial_text_thinking_and_signature_from_block_start() {
         ),
         event("message_stop", json!({"type": "message_stop"})),
     ];
-    let (_events, result, _requests) = run_stream(
+    let (events, result, _requests) = run_stream(
         model("anthropic", "claude-haiku-4-5", None),
         context(json!([user(json!("Say hello."))]), None, None),
         api_key(),
@@ -181,6 +181,30 @@ async fn retains_initial_text_thinking_and_signature_from_block_start() {
     )
     .await;
 
+    let start_text = json!({"type":"text","text":"Initial text","index":0});
+    let delta_text = json!({"type":"text","text":"Initial text plus delta","index":0});
+    let end_text = json!({"type":"text","text":"Initial text plus delta"});
+    let start_thinking =
+        json!({"type":"thinking","thinking":"Initial thinking","thinkingSignature":"initial signature","index":1});
+    let delta_thinking = json!({"type":"thinking","thinking":"Initial thinking plus delta","thinkingSignature":"initial signature","index":1});
+    let end_thinking = json!({"type":"thinking","thinking":"Initial thinking plus delta","thinkingSignature":"initial signature plus delta"});
+    let snapshots = [
+        ("text_start", json!([start_text])),
+        ("text_delta", json!([delta_text])),
+        ("text_end", json!([end_text])),
+        ("thinking_start", json!([end_text, start_thinking])),
+        ("thinking_delta", json!([end_text, delta_thinking])),
+        ("thinking_end", json!([end_text, end_thinking])),
+    ];
+    let content_events: Vec<_> = events
+        .iter()
+        .filter(|event| event["contentIndex"].is_number())
+        .collect();
+    assert_eq!(content_events.len(), snapshots.len());
+    for (event, (kind, expected)) in content_events.into_iter().zip(snapshots) {
+        assert_eq!(event["type"], kind);
+        assert_eq!(event["partial"]["content"], expected);
+    }
     assert_eq!(
         result["content"],
         json!([
@@ -237,6 +261,91 @@ async fn repairs_malformed_sse_json_and_streamed_tool_json() {
         json!([{"type": "toolCall", "id": "toolu_test", "name": "edit",
                 "arguments": {"path": "A\\H", "text": "col1\tcol2"}}])
     );
+}
+
+#[tokio::test]
+async fn tool_scratch_is_retained_at_deltas_and_removed_at_stop_or_error() {
+    let prefix = vec![
+        event(
+            "message_start",
+            json!({"type":"message_start","message":{"id":"msg_scratch","usage":{"input_tokens":12,"output_tokens":5}}}),
+        ),
+        event(
+            "content_block_start",
+            json!({"type":"content_block_start","index":2,"content_block":{"type":"text","text":"before"}}),
+        ),
+        event("content_block_stop", json!({"type":"content_block_stop","index":2})),
+        event(
+            "content_block_start",
+            json!({"type":"content_block_start","index":3,"content_block":{"type":"thinking","thinking":"plan","signature":"sig"}}),
+        ),
+        event("content_block_stop", json!({"type":"content_block_stop","index":3})),
+        event(
+            "content_block_start",
+            json!({"type":"content_block_start","index":5,"content_block":{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}}),
+        ),
+        event(
+            "content_block_delta",
+            json!({"type":"content_block_delta","index":5,"delta":{"type":"input_json_delta","partial_json":"{\"n\":17"}}),
+        ),
+        event(
+            "content_block_delta",
+            json!({"type":"content_block_delta","index":5,"delta":{"type":"input_json_delta","partial_json":"}"}}),
+        ),
+    ];
+    let start = json!({"type":"toolCall","id":"toolu_1","name":"lookup","arguments":{},"index":5,"partialJson":""});
+    let first = json!({"type":"toolCall","id":"toolu_1","name":"lookup","arguments":{"n":17},"index":5,"partialJson":"{\"n\":17"});
+    let second = json!({"type":"toolCall","id":"toolu_1","name":"lookup","arguments":{"n":17},"index":5,"partialJson":"{\"n\":17}"});
+    let end = json!({"type":"toolCall","id":"toolu_1","name":"lookup","arguments":{"n":17}});
+    for fail in [false, true] {
+        let mut events = prefix.clone();
+        if fail {
+            events.push(event(
+                "error",
+                json!({"type":"error","error":{"type":"api_error","message":"fixture failed"}}),
+            ));
+        } else {
+            events.extend([
+                event("content_block_stop", json!({"type":"content_block_stop","index":5})),
+                event(
+                    "message_delta",
+                    json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}),
+                ),
+                event("message_stop", json!({"type":"message_stop"})),
+            ]);
+        }
+        let (events, result, _) = run_stream(
+            model("anthropic", "claude-haiku-4-5", None),
+            context(json!([user(json!("Look up a number."))]), None, None),
+            api_key(),
+            vec![sse_response(sse(&events))],
+            None,
+        )
+        .await;
+        let tools: Vec<_> = events
+            .iter()
+            .filter(|event| event["type"].as_str().unwrap().starts_with("toolcall_"))
+            .collect();
+        assert_eq!(tools.len(), if fail { 3 } else { 4 });
+        let text = json!({"type":"text","text":"before"});
+        let thinking = json!({"type":"thinking","thinking":"plan","thinkingSignature":"sig"});
+        for (event, block) in tools.iter().zip([&start, &first, &second, &end]) {
+            assert_eq!(event["contentIndex"], 2);
+            assert_eq!(event["partial"]["content"], json!([text, thinking, block]));
+        }
+        let final_content = json!([text, thinking, end]);
+        assert_eq!(result["content"], final_content);
+        assert_eq!(result["usage"]["input"], 12);
+        assert_eq!(result["usage"]["output"], 5);
+        if fail {
+            assert_eq!(result["stopReason"], "error");
+            assert!(result["errorMessage"].as_str().unwrap().contains("fixture failed"));
+            assert_eq!(events.last().unwrap()["error"]["content"], final_content);
+        } else {
+            assert_eq!(result["stopReason"], "toolUse");
+            assert_eq!(events.last().unwrap()["message"]["content"], final_content);
+        }
+    }
 }
 
 #[tokio::test]

@@ -1,6 +1,9 @@
 //! Behavioral tests for agents-core runtime, registration, and mailbox flows.
 
 #[cfg(unix)]
+#[path = "support/remote_child_grants.rs"]
+mod remote_child_grants;
+
 use pi_js_compat::js_json::JsString;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -2650,6 +2653,85 @@ async fn wait_tool_claims_coordination_but_bridge_wait_leaves_mail_for_session_d
     }
 }
 
+#[test]
+fn waiting_for_input_notice_remains_pending_without_waking_coordination() {
+    use pi_coding_agent::core::session_control_db::{
+        EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
+        RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, enqueue_runtime_mailbox_message,
+        has_pending_runtime_coordination_message, read_runtime_mailbox_message,
+    };
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child = seed_parked_child(&store, &test, "waiting-fixture", "child-session");
+    let notices = store.list_mailbox_messages().unwrap();
+    assert_eq!(notices.len(), 1);
+    let notice = &notices[0];
+    assert_eq!(notice.thread_id, Some("agent-waiting-for-input:waiting-fixture".into()));
+    assert_eq!(notice.body, Some("Idle child is waiting for input.".into()));
+    let recipient = RuntimeMailboxAddress {
+        session_id: test.session_id.clone(),
+        agent_id: None,
+    };
+    let notice_id = enqueue_runtime_mailbox_message(
+        &test.control_db_path,
+        &EnqueueRuntimeMailboxMessageInput {
+            recipient_host: None,
+            recipient: recipient.clone(),
+            sender: RuntimeMailboxAddress {
+                session_id: "child-session".into(),
+                agent_id: Some(child.id.clone()),
+            },
+            kind: RuntimeMailboxMessageKind::System,
+            store_ref: RuntimeMailboxStoreRef {
+                session_path: test.session_path.clone(),
+                message_id: notice.id.clone(),
+            },
+        },
+    )
+    .unwrap();
+    assert!(!has_pending_runtime_coordination_message(&test.control_db_path, &recipient).unwrap());
+    assert_eq!(
+        read_runtime_mailbox_message(&test.control_db_path, notice_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        RuntimeMailboxMessageStatus::Pending
+    );
+    assert_eq!(
+        store.list_mailbox_messages().unwrap()[0].status,
+        pi_coding_agent::core::multi_agent_store::MailboxMessageStatus::Pending
+    );
+    let message = store
+        .record_outbound_session_message(
+            &pi_coding_agent::core::multi_agent_store::RecordOutboundSessionMessageInput {
+                from_agent_id: child.id.clone(),
+                to_agent_id: "main".into(),
+                body: "A real coordination message".into(),
+                thread_id: None,
+                file_refs: None,
+            },
+        )
+        .unwrap();
+    enqueue_runtime_mailbox_message(
+        &test.control_db_path,
+        &EnqueueRuntimeMailboxMessageInput {
+            recipient_host: None,
+            recipient: recipient.clone(),
+            sender: RuntimeMailboxAddress {
+                session_id: "child-session".into(),
+                agent_id: Some(child.id),
+            },
+            kind: RuntimeMailboxMessageKind::Message,
+            store_ref: RuntimeMailboxStoreRef {
+                session_path: test.session_path.clone(),
+                message_id: message.id,
+            },
+        },
+    )
+    .unwrap();
+    assert!(has_pending_runtime_coordination_message(&test.control_db_path, &recipient).unwrap());
+}
+
 #[tokio::test]
 async fn bridge_wait_leaves_shared_channel_post_for_session_delivery() {
     use pi_coding_agent::core::session_control_db::{
@@ -2884,13 +2966,22 @@ async fn registration_exposes_the_source_tools_and_commands() {
         spawn.description,
         "Create a child agent record and optionally dispatch it through the multi-agent runtime on a pi server host."
     );
-    assert!(
-        spawn
-            .prompt_guidelines
-            .as_ref()
-            .unwrap()
-            .iter()
-            .any(|line| line.ends_with("Set host to run the child on another pi server machine."))
+    assert_eq!(
+        spawn.prompt_guidelines.unwrap(),
+        [
+            JsString::from(
+                "For read-only codebase research or exploration, prefer spawn_agent with agentType \"explore\"."
+            ),
+            JsString::from(
+                "Child agents can only request one read-only \"explore\" consultation at a time. Omit parentId; the tool waits for the consultation to finish and the result arrives through the mailbox."
+            ),
+            JsString::from(
+                "In main sessions, context defaults to \"inherit\"; choose \"fresh\" explicitly for isolated work, verification, or falsification. Reviewer profiles default to fresh context. Set host to run the child on another pi server machine."
+            ),
+            JsString::from(
+                "In main sessions, use agentType \"implement\" for scoped code changes, \"verifier\" for proof commands before completion, and \"reviewer\" for final code review or second opinions."
+            ),
+        ]
     );
     assert_eq!(
         Value::from(spawn.parameters.clone()),
@@ -2914,7 +3005,31 @@ async fn registration_exposes_the_source_tools_and_commands() {
             }
         })
     );
+    assert_attach_tool_registration(&extension);
     assert_wait_and_background_command_registration(&extension);
+}
+
+fn assert_attach_tool_registration(extension: &pi_coding_agent::core::extensions::Extension) {
+    let attach = extension
+        .read()
+        .tools
+        .get("attach_session_agent")
+        .unwrap()
+        .definition
+        .clone();
+    assert_eq!(
+        Value::from(attach.parameters),
+        json!({
+            "type":"object","properties":{
+                "agentType":{"type":"string"}, "displayName":{"type":"string"},
+                "name":{"type":"string","description":"Session name; provide exactly one of name, path, or sessionId."},
+                "parentId":{"type":"string"},
+                "path":{"type":"string","description":"Session transcript path; provide exactly one of name, path, or sessionId."},
+                "prompt":{"type":"string"},
+                "sessionId":{"type":"string","description":"Session ID or unique prefix; provide exactly one of name, path, or sessionId."}
+            }
+        })
+    );
 }
 
 fn assert_wait_and_background_command_registration(extension: &pi_coding_agent::core::extensions::Extension) {

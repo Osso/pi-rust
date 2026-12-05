@@ -76,3 +76,7 @@ pub mod shared_ui_thread;
 
 #[path = "ask_secret_process.rs"]
 pub mod ask_secret_process;
+#[path = "example_ssh.rs"]
+pub mod example_ssh;
+#[path = "extension_example_forms.rs"]
+pub mod extension_example_forms;

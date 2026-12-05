@@ -2,8 +2,8 @@
 
 use jiff::tz::TimeZone;
 use pi_js_compat::date::{
-    LocalDateFields, UtcDateTime, date_parse_with_time_zone, days_from_civil, local_date_fields_in, to_iso_string,
-    utc_date_time,
+    LocalDateFields, LocaleDateFormat, UtcDateTime, date_parse_with_time_zone, days_from_civil, local_date_fields_in,
+    to_iso_string, to_locale_string, to_locale_string_in, utc_date_time,
 };
 
 fn utc(value: &str) -> f64 {
@@ -122,6 +122,141 @@ fn uses_compatible_disambiguation_for_dst_transitions() {
         let parsed = chicago(input);
         assert_eq!(parsed.to_bits(), expected.to_bits(), "Date.parse({input:?})");
     }
+}
+
+#[test]
+fn legacy_numeric_dates_use_months_and_year_pivots() {
+    let cases = [
+        ("0", 946_684_800_000.0),
+        ("1", 978_307_200_000.0),
+        ("2", 980_985_600_000.0),
+        ("3", 983_404_800_000.0),
+        ("4", 986_083_200_000.0),
+        ("5", 988_675_200_000.0),
+        ("6", 991_353_600_000.0),
+        ("7", 993_945_600_000.0),
+        ("8", 996_624_000_000.0),
+        ("9", 999_302_400_000.0),
+        ("10", 1_001_894_400_000.0),
+        ("11", 1_004_572_800_000.0),
+        ("12", 1_007_164_800_000.0),
+        ("32", 1_956_528_000_000.0),
+        ("40", 2_208_988_800_000.0),
+        ("49", 2_493_072_000_000.0),
+        ("50", -631_152_000_000.0),
+        ("70", 0.0),
+        ("99", 915_148_800_000.0),
+        ("001", 978_307_200_000.0),
+        ("049", 2_493_072_000_000.0),
+        ("050", -631_152_000_000.0),
+        ("+1", 978_307_200_000.0),
+        ("-1", 978_307_200_000.0),
+        (" 0 ", 946_684_800_000.0),
+        ("0Z", 946_684_800_000.0),
+        ("00000000000000002020", 1_577_836_800_000.0),
+        ("0000", -62_167_219_200_000.0),
+        ("10000", 253_402_300_800_000.0),
+        ("-000001", -62_198_755_200_000.0),
+        ("+000001", -62_135_596_800_000.0),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(utc(input), expected, "{input}");
+    }
+    for value in 13..=31 {
+        assert!(utc(&value.to_string()).is_nan(), "{value}");
+    }
+    for invalid in ["013", "275761", "999999", "1x"] {
+        assert!(utc(invalid).is_nan(), "{invalid}");
+    }
+    assert_eq!(chicago("1"), 978_328_800_000.0);
+    assert_eq!(chicago("2020Z"), 1_577_836_800_000.0);
+    assert_eq!(chicago("2020"), 1_577_836_800_000.0);
+}
+
+#[test]
+fn legacy_month_dates_normalize_days_and_distinguish_second_grammars() {
+    for (input, expected) in [
+        ("January 1, 2020", 1_577_836_800_000.0),
+        ("1 Jan 2020", 1_577_836_800_000.0),
+        ("2020 Jan 1", 1_577_836_800_000.0),
+        ("jan 1 20", 1_577_836_800_000.0),
+        ("1/2/20", 1_577_923_200_000.0),
+        ("2/30/2020", 1_583_020_800_000.0),
+        ("4/31/2020", 1_588_291_200_000.0),
+        ("Fri, 01 Jan 1960 00:00:00 GMT", -315_619_200_000.0),
+        ("Friday, 01-Jan-60 00:00:00 GMT", -315_619_200_000.0),
+        ("Jan 1 1960 00:00:00 UTC", -315_619_200_000.0),
+        ("Jan 1 1960 00:00:00 +0200", -315_626_400_000.0),
+        ("Jan 1 1960 00:00:00 -0600", -315_597_600_000.0),
+        ("Jan 1 1960 00:00:59 GMT", -315_619_141_000.0),
+        ("Jan 1 1960 00:00:60 GMT", -315_619_200_000.0),
+        ("Jan 1 1960 00:00:61 GMT", -315_619_200_000.0),
+        ("Jan 1 1960 00:00:99 GMT", -315_619_200_000.0),
+    ] {
+        assert_eq!(utc(input), expected, "{input}");
+    }
+    for (input, expected) in [
+        ("Fri Jan  1 00:00:00 1960", -315_597_600_000.0),
+        ("Mar 8 2020 02:30:00", 1_583_656_200_000.0),
+        ("Nov 1 2020 01:30:00", 1_604_212_200_000.0),
+    ] {
+        assert_eq!(chicago(input), expected, "{input}");
+    }
+    for invalid in [
+        "13/1/2020",
+        "1/0/2020",
+        "Jan 0 2020",
+        "Jan 32 2020",
+        "Foo 1 2020",
+        "1/1/1960 00:00:60",
+    ] {
+        assert!(utc(invalid).is_nan(), "{invalid}");
+    }
+}
+
+#[test]
+fn locale_date_format_has_fixed_us_punctuation_and_clock() {
+    let zone = TimeZone::get("America/New_York").unwrap();
+    let cases = [
+        (1_577_941_200_999.75, "1/2/2020, 12:00:00 AM"),
+        (1_577_984_400_000.0, "1/2/2020, 12:00:00 PM"),
+        (1_607_889_845_123.0, "12/13/2020, 3:04:05 PM"),
+        (1_583_650_799_999.0, "3/8/2020, 1:59:59 AM"),
+        (1_583_650_800_000.0, "3/8/2020, 3:00:00 AM"),
+        (1_604_210_399_999.0, "11/1/2020, 1:59:59 AM"),
+        (1_604_210_400_000.0, "11/1/2020, 1:00:00 AM"),
+    ];
+    for (millis, expected) in cases {
+        assert_eq!(
+            to_locale_string_in(millis, LocaleDateFormat::DateTimeEnUs, &zone),
+            expected
+        );
+    }
+}
+
+#[test]
+fn locale_date_format_uses_process_zone_but_not_process_locale() {
+    const CHILD_MARKER: &str = "PI_TEST_LOCAL_DATE_CHILD";
+    if std::env::var_os(CHILD_MARKER).is_some() {
+        assert_eq!(
+            to_locale_string(1_577_941_200_000.0, LocaleDateFormat::DateTimeEnUs),
+            "1/2/2020, 12:00:00 AM"
+        );
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "date::locale_date_format_uses_process_zone_but_not_process_locale",
+        ])
+        .env(CHILD_MARKER, "1")
+        .env("TZ", "America/New_York")
+        .env("LC_ALL", "fr_FR.UTF-8")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("1 passed"), "{stdout}");
 }
 
 #[test]

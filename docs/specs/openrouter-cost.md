@@ -4,6 +4,11 @@ This feature applies OpenRouter-reported billing totals to streamed OpenAI-compa
 
 ## What it must do
 
+- [x] Use the reported OpenRouter cost for non-BYOK usage on an OpenRouter provider or URL.
+- [x] For BYOK usage, add a valid upstream inference total when supplied. If it is absent or null, add valid prompt and completion costs; if it is present but invalid, keep the catalog total.
+- [x] Preserve catalog-derived cost totals when the report is missing or has invalid negative costs.
+- [x] Change only `usage.cost.total`; keep input, output, cache, and token fields unchanged.
+- [x] Apply accounting only when the provider is `openrouter` or the base URL contains `openrouter.ai`.
 
 ## How it works
 
@@ -17,15 +22,7 @@ This feature applies OpenRouter-reported billing totals to streamed OpenAI-compa
 
 ## Tests asserting this spec
 
-
-## Known gaps (current cycle)
-
-- [ ] Use the reported OpenRouter cost for non-BYOK usage on an OpenRouter provider or URL — no automated test since the TS oracle removal.
-- [ ] For BYOK usage, add a valid upstream inference total when supplied. If it is absent or null, add valid prompt and completion costs; if it is present but invalid, keep the catalog total — no automated test since the TS oracle removal.
-- [ ] Preserve catalog-derived cost totals when the report is missing or has invalid negative costs — no automated test since the TS oracle removal.
-- [ ] Change only `usage.cost.total`; keep input, output, cache, and token fields unchanged — no automated test since the TS oracle removal.
-- [ ] Apply accounting only when the provider is `openrouter` or the base URL contains `openrouter.ai` — no automated test since the TS oracle removal.
-
+- `crates/pi-ai/tests/openai_completions.rs::openrouter_reported_cost_changes_only_total_for_eligible_models` — scripted OpenAI-compatible streams test provider/URL selection, non-BYOK and BYOK branches, null/missing/invalid costs, unchanged token and component-cost fields.
 
 ## Out of scope
 

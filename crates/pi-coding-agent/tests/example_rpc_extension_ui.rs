@@ -42,6 +42,23 @@ impl Terminal for TerminalFixture {
         std::mem::take(&mut self.events)
     }
 }
+#[test]
+fn rpc_output_log_clips_by_utf16_units_without_replacing_split_surrogates() {
+    use pi_tui::tui::Component;
+    let mut ui = client::RpcExtensionUi::new();
+    ui.receive(
+        &pi_js_compat::js_json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"\nA🚀Z"}}),
+    );
+    for (width, expected) in [
+        (2, vec![0x0041, 0xd83d]),
+        (3, vec![0x0041, 0xd83d, 0xde80]),
+        (4, vec![0x0041, 0xd83d, 0xde80, 0x005a]),
+    ] {
+        let line = JsString::from_utf16(expected);
+        assert!(ui.render(width).contains(&line), "width {width}");
+    }
+}
+
 #[tokio::test]
 async fn real_fixture_process_and_native_tui_exchange_rpc_and_clean_up() {
     let temp = tempfile::tempdir().unwrap();

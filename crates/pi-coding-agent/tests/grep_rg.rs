@@ -116,6 +116,16 @@ fn run_fake_rg() {
     assert!(args.contains("--no-require-git"), "{args}");
     assert!(args.contains("--json"), "{args}");
     assert!(args.contains("--hidden"), "{args}");
+    let result = grep_result(
+        &tool,
+        json!({"pattern":"match","path":searched.to_str().unwrap(),"context":1e20}),
+    );
+    assert_eq!(grep_text(&result), "searched.txt:1: match");
+    let args = std::fs::read_to_string(&args_path).unwrap();
+    assert!(args.contains("--context 9007199254740991"), "{args}");
+    grep_protocol_fixture(&bin, &temp);
+    grep_keeps_errors_on_limit_stop(&bin, &temp);
+    grep_abort_running_process(&bin, &temp);
 }
 
 fn run_missing_rg() {
@@ -195,6 +205,318 @@ fn grep_globs_distinguish_explicit_files_and_directories() {
         );
         assert!(result.details.is_none(), "path {path:?}, glob {glob:?}");
     }
+}
+
+fn grep_result(tool: &GrepTool, args: json::JsValue) -> pi_agent_core::agent::AgentToolResult {
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(tool.execute("grep-fixture".into(), args, None, Arc::new(|_| Ok(())), None))
+        .unwrap()
+}
+
+fn grep_text(result: &pi_agent_core::agent::AgentToolResult) -> JsString {
+    match &result.content[0] {
+        pi_ai::types::TextOrImageContent::Text(text) => text.text.clone(),
+        _ => panic!("expected text result"),
+    }
+}
+
+#[test]
+fn grep_fractional_limits_and_trailing_context() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("a.txt");
+    let tool = GrepTool::new(temp.path().to_str().unwrap());
+    std::fs::write(&file, "hit one\nhit two\nthree\n").unwrap();
+    let args = json!({"pattern":"hit","path":"a.txt","limit":1.9,"context":1.9});
+    let result = grep_result(&tool, args.clone());
+    assert_eq!(grep_text(&result), "a.txt:1: hit one\na.txt-2- hit two");
+    assert_eq!(result.details, None);
+    std::fs::write(&file, "hit one\nhit two\nthree\nhit four\n").unwrap();
+    let result = grep_result(&tool, args);
+    assert_eq!(
+        grep_text(&result),
+        "a.txt:1: hit one\na.txt-2- hit two\n\n[1 matches limit reached. Use limit=2 for more, or refine pattern]"
+    );
+    assert_eq!(result.details, Some(json!({"matchLimitReached":1})));
+    let result = grep_result(&tool, json!({"pattern":"hit","path":"a.txt","limit":0,"context":-3}));
+    assert_eq!(
+        grep_text(&result),
+        "a.txt:1: hit one\n\n[1 matches limit reached. Use limit=2 for more, or refine pattern]"
+    );
+    std::fs::write(&file, "hit\n".repeat(101)).unwrap();
+    let result = grep_result(&tool, json!({"pattern":"hit","path":"a.txt"}));
+    let expected = (1..=100)
+        .map(|n| format!("a.txt:{n}: hit"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        grep_text(&result),
+        format!("{expected}\n\n[100 matches limit reached. Use limit=200 for more, or refine pattern]")
+    );
+    for limit in [f64::INFINITY, f64::NAN] {
+        let mut args = json!({"pattern":"hit","path":"a.txt"});
+        args.as_object_mut()
+            .unwrap()
+            .insert("limit".into(), json::JsValue::Number(limit));
+        let result = grep_result(&tool, args);
+        assert_eq!(grep_text(&result), format!("{expected}\na.txt:101: hit"));
+        assert_eq!(result.details, None);
+    }
+}
+
+#[test]
+fn grep_preserves_literal_backslash_and_normalizes_crlf_and_bare_cr() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("a\\b.txt"), "first\r\nhit\rbare\r\nhit again\n").unwrap();
+    let tool = GrepTool::new(temp.path().to_str().unwrap());
+    let result = grep_result(&tool, json!({"pattern":"hit"}));
+    assert_eq!(grep_text(&result), "a\\b.txt:2: hitbare\na\\b.txt:3: hit again");
+}
+
+#[test]
+fn grep_caps_long_lines_and_total_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("a.txt");
+    let tool = GrepTool::new(temp.path().to_str().unwrap());
+    std::fs::write(&file, format!("{}\n", "x".repeat(501))).unwrap();
+    let args = json!({"pattern":"x","path":"a.txt","limit":200});
+    let result = grep_result(&tool, args.clone());
+    assert_eq!(
+        grep_text(&result),
+        format!(
+            "a.txt:1: {}... [truncated]\n\n[Some lines truncated to 500 chars. Use read tool to see full lines]",
+            "x".repeat(500)
+        )
+    );
+    assert_eq!(result.details, Some(json!({"linesTruncated":true})));
+    std::fs::write(&file, format!("{}\n", "x".repeat(501)).repeat(150)).unwrap();
+    let result = grep_result(&tool, args);
+    let text = grep_text(&result);
+    let details = result.details.unwrap();
+    assert_eq!(details["linesTruncated"], json!(true));
+    assert_eq!(details["truncation"]["truncatedBy"], json!("bytes"));
+    let expected = (1..=19)
+        .map(|n| format!("a.txt:{n}: {}... [truncated]", "x".repeat(500)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        text,
+        format!(
+            "{expected}\n\n[10.0KB limit reached. Some lines truncated to 500 chars. Use read tool to see full lines]"
+        )
+    );
+}
+
+fn grep_protocol_fixture(bin: &std::path::Path, temp: &tempfile::TempDir) {
+    use pi_ai::request::BoxFuture;
+    use pi_coding_agent::core::tools::grep::{GrepOperations, GrepToolOptions};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[derive(Default)]
+    struct Reads(AtomicUsize);
+    impl GrepOperations for Reads {
+        fn is_directory<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
+            Box::pin(async { Ok(true) })
+        }
+        fn read_file<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, std::io::Result<JsString>> {
+            Box::pin(async {
+                let read = self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(format!("first\nsecond\nthird-{read}\nfourth-{read}\n").into())
+            })
+        }
+    }
+    let path = temp.path().join("a.txt");
+    let path = path.to_str().unwrap();
+    let path_bytes = pi_js_compat::base64::buffer_to_base64(path.as_bytes());
+    let events = [
+        json!({"type":"context","data":{"path":{"text":path,"bytes":"d3Jvbmc="},"line_number":1,"lines":{"text":"first from rg\n","bytes":"d3Jvbmc="}}}),
+        json!({"type":"match","data":{"path":{"bytes":path_bytes},"line_number":2,"lines":{"bytes":"bmVlZGxlCg=="}}}),
+        json!({"type":"context","data":{"path":{"text":path},"line_number":3}}),
+        json!({"type":"match","data":{"path":{"text":path},"line_number":4,"lines":{}}}),
+    ];
+    let wire = events
+        .iter()
+        .map(json::stringify_lossless)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let error = format!("{}{}", "z".repeat(20), "🦀".repeat(80));
+    executable_script::write_executable_script(
+        &bin.join("rg"),
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\nprintf '%s\\n' '{wire}'\nprintf '%s\\n' '{error}' 'second error' >&2\nexit 2\n"
+        ),
+    );
+    let reads = Arc::new(Reads::default());
+    let tool = GrepTool::with_options(
+        temp.path().to_str().unwrap(),
+        GrepToolOptions {
+            operations: Some(reads.clone()),
+        },
+    );
+    let result = grep_result(&tool, json!({"pattern":"needle","context":1}));
+    assert_eq!(
+        grep_text(&result),
+        format!(
+            "a.txt-1- first from rg\na.txt:2: needle\na.txt-3- third-0\na.txt:4: fourth-0\n\n[Some paths could not be searched: ...{} (and 1 more)]",
+            "🦀".repeat(80)
+        )
+    );
+    assert_eq!(reads.0.load(Ordering::SeqCst), 1);
+}
+
+fn grep_keeps_errors_on_limit_stop(bin: &std::path::Path, temp: &tempfile::TempDir) {
+    let path = temp.path().join("limit.txt");
+    let events = [1, 2].map(|n| json!({"type":"match","data":{"path":{"text":path.to_str().unwrap()},"line_number":n,"lines":{"text":"hit\n"}}}));
+    let wire = events
+        .iter()
+        .map(json::stringify_lossless)
+        .collect::<Vec<_>>()
+        .join("\n");
+    executable_script::write_executable_script(
+        &bin.join("rg"),
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\nprintf '%s\\n' 'locked: Permission denied' >&2\nprintf '%s\\n' '{wire}'\nexec sleep 30\n"
+        ),
+    );
+    let tool = GrepTool::new(temp.path().to_str().unwrap());
+    let result = grep_result(&tool, json!({"pattern":"hit","limit":1}));
+    assert_eq!(
+        grep_text(&result),
+        "limit.txt:1: hit\n\n[1 matches limit reached. Use limit=2 for more, or refine pattern. Some paths could not be searched: locked: Permission denied]"
+    );
+}
+
+fn grep_abort_running_process(bin: &std::path::Path, temp: &tempfile::TempDir) {
+    use pi_js_compat::abort::AbortController;
+    use std::time::Duration;
+    let ready = temp.path().join("rg-ready");
+    executable_script::write_executable_script(
+        &bin.join("rg"),
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\ntouch '{}'\nexec sleep 30\n",
+            ready.display()
+        ),
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let controller = AbortController::new();
+        let task = tokio::spawn(GrepTool::new(temp.path().to_str().unwrap()).execute(
+            "abort".into(),
+            json!({"pattern":"x"}),
+            Some(controller.signal()),
+            Arc::new(|_| Ok(())),
+            None,
+        ));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !ready.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        controller.abort(None);
+        let error = tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.message, "Operation aborted");
+    });
+}
+
+#[test]
+fn grep_invalid_pattern_errors_and_renderer_shows_only_errors() {
+    use pi_ai::types::{TextContent, TextOrImageContent};
+    use pi_coding_agent::core::extensions::types::{ToolRenderContext, ToolRenderResultOptions, ToolRenderState};
+    use pi_coding_agent::core::tools::grep::render_result;
+    use pi_coding_agent::modes::interactive::theme::{ColorMode, ColorValue, REQUIRED_COLORS, Theme};
+    use pi_coding_agent::utils::ansi::strip_ansi;
+    let temp = tempfile::tempdir().unwrap();
+    let tool = GrepTool::new(temp.path().to_str().unwrap());
+    let error = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(tool.execute(
+            "invalid".into(),
+            json!({"pattern":"["}),
+            None,
+            Arc::new(|_| Ok(())),
+            None,
+        ))
+        .unwrap_err();
+    assert!(
+        error.message.contains("error: unclosed character class"),
+        "{:?}",
+        error.message
+    );
+    let colors = REQUIRED_COLORS
+        .iter()
+        .map(|key| (JsString::from(*key), ColorValue::Text("#abcdef".into())))
+        .collect::<Vec<_>>();
+    let theme = Arc::new(Theme::new(&colors, &colors, ColorMode::Truecolor, None, None).unwrap());
+    pi_coding_agent::modes::interactive::theme::set_theme_instance(theme.clone());
+    let mut context = ToolRenderContext {
+        args: json!({}),
+        tool_call_id: "render".into(),
+        invalidate: Arc::new(|| {}),
+        last_component: None,
+        call_component: None,
+        state: ToolRenderState::new(),
+        cwd: temp.path().to_str().unwrap().into(),
+        execution_started: true,
+        args_complete: true,
+        is_partial: false,
+        expanded: false,
+        show_images: false,
+        is_error: false,
+    };
+    let result = pi_agent_core::agent::AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(
+            (1..=16).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n"),
+        ))],
+        details: Some(json!({"matchLimitReached":2,"linesTruncated":true})),
+        is_error: None,
+        terminate: None,
+    };
+    let options = ToolRenderResultOptions {
+        expanded: false,
+        is_partial: false,
+    };
+    let component = render_result(&result, &options, &theme, &context).unwrap();
+    assert!(
+        component
+            .borrow_mut()
+            .render(100)
+            .iter()
+            .all(|line| strip_ansi(line).trim().is_empty())
+    );
+    context.is_error = true;
+    let component = render_result(&result, &options, &theme, &context).unwrap();
+    let lines = component
+        .borrow_mut()
+        .render(100)
+        .iter()
+        .map(|line| strip_ansi(line).trim_end())
+        .collect::<Vec<_>>();
+    assert!(lines.contains(&JsString::from("line 15")));
+    assert!(!lines.contains(&JsString::from("line 16")));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("... (1 more lines,") && line.contains("to expand")),
+        "{lines:?}"
+    );
+    assert!(lines.contains(&JsString::from("[Truncated: 2 matches limit, some lines truncated]")));
+    let options = ToolRenderResultOptions {
+        expanded: true,
+        is_partial: false,
+    };
+    let component = render_result(&result, &options, &theme, &context).unwrap();
+    let lines = component
+        .borrow_mut()
+        .render(100)
+        .iter()
+        .map(|line| strip_ansi(line).trim_end())
+        .collect::<Vec<_>>();
+    assert!(lines.contains(&JsString::from("line 16")));
 }
 
 // Shared support is compiled once per integration target.

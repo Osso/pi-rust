@@ -8,6 +8,13 @@ The grep tool searches files with ripgrep and returns formatted matches. This sp
 - [x] Ignore ambient ripgrep configuration with `--no-config`. Add `--no-require-git` only when no ancestor of the search path has a `.git` marker.
 - [x] Keep glob filtering compatible with `.gitignore`. For directory searches, apply directory-qualified inclusions and exclusions relative to the search root. A leading `./` anchors to that root. Pass simple filename patterns to ripgrep as type filters and simple exclusions as `--glob`. Preserve ripgrep event order.
 - [x] When `path` names a single file, match directory-qualified exclusions against the file path relative to the working directory. For example, `glob: "!src/*.ts"` excludes `path: "src/main.ts"`. Positive globs and name-only exclusions do not filter an explicit file out of the results. Display the basename for an explicit file that matches.
+- [x] Apply limits as the source does: `context` is zero unless positive, then floor it and cap it at `Number.MAX_SAFE_INTEGER`; `limit` is `Math.max(1, Math.floor(limit ?? 100))`. Preserve JavaScript number behavior.
+- [x] Use ripgrep's `match` and `context` events for output. Decode `text` fields before base64 `bytes` fields. Read a file only when ripgrep omits a line or supplies no text. Cache those reads per execution.
+- [x] Print each line once. A match inside the last allowed match's trailing context is context output. Report a match-limit notice only when a later match falls outside that context window and is cut off.
+- [x] Preserve ripgrep line numbers for CRLF and bare-CR content. Normalize line text as the source does, truncate long lines, and keep the result within the shared byte cap.
+- [x] If ripgrep exits with code 2 without a match-limit stop, keep matches and report unsearchable paths. When the search stops at the match limit and has matches, keep the unsearchable-path notices ripgrep wrote before it was stopped. Show only the final 160 UTF-16 units of a long first error line and count later lines.
+- [x] Preserve literal backslashes in POSIX filename components. Normalize path separators, not filename characters.
+- [x] Keep missing-tool, invalid-pattern process, abort, and renderer behavior at the source boundary. Render errors only; preserve the existing warning details and expansion hint.
 
 ## How it works
 
@@ -23,16 +30,11 @@ The grep tool searches files with ripgrep and returns formatted matches. This sp
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/grep_rg.rs`: file and directory glob results, ripgrep arguments, missing binary, and ambient configuration behavior.
-
-## Known gaps (current cycle)
-
-- [ ] Apply limits as the source does: `context` is zero unless positive, then floor it and cap it at `Number.MAX_SAFE_INTEGER`; `limit` is `Math.max(1, Math.floor(limit ?? 100))`. Preserve JavaScript number behavior — no automated test since the TS oracle removal.
-- [ ] Use ripgrep's `match` and `context` events for output. Decode `text` fields before base64 `bytes` fields. Read a file only when ripgrep omits a line or supplies no text. Cache those reads per execution — no automated test since the TS oracle removal.
-- [ ] Print each line once. A match inside the last allowed match's trailing context is context output. Report a match-limit notice only when a later match falls outside that context window and is cut off — no automated test since the TS oracle removal.
-- [ ] Preserve ripgrep line numbers for CRLF and bare-CR content. Normalize line text as the source does, truncate long lines, and keep the result within the shared byte cap — no automated test since the TS oracle removal.
-- [ ] If ripgrep exits with code 2 without a match-limit stop, keep matches and report unsearchable paths. When the search stops at the match limit and has matches, keep the unsearchable-path notices ripgrep wrote before it was stopped. Show only the final 160 UTF-16 units of a long first error line and count later lines — no automated test since the TS oracle removal.
-- [ ] Preserve literal backslashes in POSIX filename components. Normalize path separators, not filename characters — no automated test since the TS oracle removal.
-- [ ] Keep missing-tool, invalid-pattern process, abort, and renderer behavior at the source boundary. Render errors only; preserve the existing warning details and expansion hint — no automated test since the TS oracle removal.
+- `crates/pi-coding-agent/tests/grep_rg.rs::grep_fractional_limits_and_trailing_context` — fractional and nonfinite limits, default and minimum limits, context flooring, exact trailing-context output and notice.
+- `crates/pi-coding-agent/tests/grep_rg.rs::grep_uses_real_ripgrep_argv_and_reports_missing_binary` — context cap, scripted match/context decoding, text over bytes, per-execution cached reads, code-2 errors and errors before limit stop, missing binary, and running-child abort.
+- `crates/pi-coding-agent/tests/grep_rg.rs::grep_preserves_literal_backslash_and_normalizes_crlf_and_bare_cr` — literal POSIX backslash and ripgrep line numbers across CRLF and bare CR.
+- `crates/pi-coding-agent/tests/grep_rg.rs::grep_caps_long_lines_and_total_output` — 500-unit line and 10 KiB output cap, details and notices.
+- `crates/pi-coding-agent/tests/grep_rg.rs::grep_invalid_pattern_errors_and_renderer_shows_only_errors` — invalid-pattern process error, hidden success, warning details and collapsed/expanded error preview.
 
 ## Out of scope
 

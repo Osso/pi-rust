@@ -16,6 +16,8 @@ pub mod clipboard_temp_files;
 pub mod code_index_tools;
 #[path = "codex_hosted_tools.rs"]
 pub mod codex_hosted_tools;
+#[path = "custom_operation_errors.rs"]
+pub mod custom_operation_errors;
 #[path = "differential_bash_adopt.rs"]
 pub mod differential_bash_adopt;
 #[path = "differential_bash_executor_stream.rs"]

@@ -689,6 +689,92 @@ async fn cli_action_wrappers_map_errors_to_exit_codes() {
     );
 }
 
+mod list_model_output_tests {
+    use pi_ai::types::Model;
+    use pi_coding_agent::cli::list_models::{ListModelsIo, ListModelsRuntime, list_models};
+    use pi_js_compat::js_json::JsString;
+    use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
+    use serde_json::json;
+    use std::sync::Mutex;
+
+    struct Catalog(Result<Vec<Model>, NativeNodeError>);
+    impl ListModelsRuntime for Catalog {
+        fn get_available(&self) -> Result<Vec<Model>, NativeNodeError> {
+            self.0.clone()
+        }
+    }
+    #[derive(Default)]
+    struct Console(Mutex<Vec<(&'static str, JsString)>>);
+    impl ListModelsIo for Console {
+        fn stdout(&self, message: &JsString) {
+            self.0.lock().unwrap().push(("stdout", message.clone()));
+        }
+        fn stderr(&self, message: &JsString) {
+            self.0.lock().unwrap().push(("stderr", message.clone()));
+        }
+    }
+    fn model(id: &str, provider: &str, context: f64, out: f64, reasoning: bool, images: bool) -> Model {
+        serde_json::from_value(json!({"id":id,"name":id,"provider":provider,"api":"openai-responses","baseUrl":"https://example.test","reasoning":reasoning,"input":if images {vec!["text","image"]} else {vec!["text"]},"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":context,"maxTokens":out})).unwrap()
+    }
+    #[tokio::test]
+    async fn list_models_table_order_flags_padding_and_search() {
+        let catalog = Catalog(Ok(vec![
+            model("z", "beta", 999.0, 1000.0, false, false),
+            model("𐐀-gpt", "openai", 1_250_000.0, 8192.0, true, true),
+            model("a", "beta", 1000.0, 100.0, false, true),
+        ]));
+        let rows = [
+            "provider  model   context  max-out  thinking  images\n",
+            "beta      a       1K       100      no        yes   \n",
+            "beta      z       999      1K       no        no    \n",
+            "openai    𐐀-gpt  1.3M     8.2K     yes       yes   \n",
+        ];
+        for search in [None, Some(""), Some("   ")] {
+            let console = Console::default();
+            let pattern = search.map(JsString::from);
+            list_models(&catalog, pattern.as_ref(), &console).await.unwrap();
+            let expected = rows
+                .iter()
+                .map(|row| ("stdout", JsString::from(*row)))
+                .collect::<Vec<_>>();
+            assert_eq!(*console.0.lock().unwrap(), expected, "{search:?}");
+        }
+        let console = Console::default();
+        list_models(&catalog, Some(&"opengpt".into()), &console).await.unwrap();
+        assert_eq!(
+            *console.0.lock().unwrap(),
+            vec![("stdout", rows[0].into()), ("stdout", rows[3].into())]
+        );
+    }
+    #[tokio::test]
+    async fn list_models_empty_no_match_and_availability_error() {
+        let console = Console::default();
+        list_models(&Catalog(Ok(Vec::new())), None, &console).await.unwrap();
+        let docs = pi_coding_agent::config::get_docs_path().unwrap();
+        let expected = pi_js_compat::js_format!(
+            "No models available. Use /login to log into a provider via OAuth or API key. See:\n  {}/providers.md\n  {}/models.md\n",
+            docs,
+            docs
+        );
+        assert_eq!(*console.0.lock().unwrap(), vec![("stdout", expected)]);
+        let console = Console::default();
+        let catalog = Catalog(Ok(vec![model("gpt", "openai", 1000.0, 100.0, false, false)]));
+        let search = JsString::from_utf16(vec![0xd800]);
+        list_models(&catalog, Some(&search), &console).await.unwrap();
+        assert_eq!(
+            *console.0.lock().unwrap(),
+            vec![("stdout", JsString::from("No models matching \"") + search + "\"\n")]
+        );
+        let console = Console::default();
+        let message = JsString::from_utf16(vec![0xdfff]);
+        let error = NativeNodeError::from_constructor(NativeErrorClass::TypeError, message.clone());
+        let actual = list_models(&Catalog(Err(error)), None, &console).await.unwrap_err();
+        assert_eq!(actual.message, message);
+        assert_eq!(actual.constructor_class(), NativeErrorClass::TypeError);
+        assert!(console.0.lock().unwrap().is_empty());
+    }
+}
+
 #[test]
 fn list_models_parse_variants_are_preserved() {
     assert_eq!(parse_args(&args(&["--list-models"])).list_models, Some(ListModels::All));

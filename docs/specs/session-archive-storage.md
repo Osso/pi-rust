@@ -6,6 +6,11 @@ Session archive storage archives and restores session files without changing tra
 
 - [x] Compress and restore transcripts while preserving decompressed bytes.
 - [x] Roll back restore publication when metadata relocation fails.
+- [x] Preserve file modes.
+- [x] Roll back archive publication when metadata relocation fails; preserve a newer surviving plain transcript.
+- [x] When a surviving plain transcript has archived metadata only on its plain path, clear that archived flag before removing an archive. Preserve archived-path relocation and newer plain-transcript precedence.
+- [x] Preserve original filesystem, decoder and metadata Error constructors, messages and properties.
+- [x] Handle missing-file, already-archived, plain-file and existing-target short circuits without replacing input files.
 
 ## How it works
 
@@ -21,14 +26,11 @@ Session archive storage archives and restores session files without changing tra
 
 - `crates/pi-coding-agent/tests/idle_session_archive.rs` — archive lifecycle.
 - `crates/pi-coding-agent/tests/server_daemon.rs::daemon_unarchive_failure_preserves_archive_and_retry_publishes_update` — preserved compressed data and metadata after failed restore, then successful retry.
-
-## Known gaps (current cycle)
-
-- [ ] Preserve file modes — no automated test since the TS oracle removal.
-- [ ] Roll back archive publication when metadata relocation fails; preserve a newer surviving plain transcript — no automated test since the TS oracle removal.
-- [ ] When a surviving plain transcript has archived metadata only on its plain path, clear that archived flag before removing an archive. Preserve archived-path relocation and newer plain-transcript precedence — no automated test since the TS oracle removal.
-- [ ] Preserve original filesystem, decoder and metadata Error constructors, messages and properties — no automated test since the TS oracle removal.
-- [ ] Handle missing-file, already-archived, plain-file and existing-target short circuits without replacing input files — no automated test since the TS oracle removal.
+- `crates/pi-coding-agent/tests/idle_session_archive.rs::archive_and_restore_preserve_file_mode` — both publication directions preserve mode and bytes.
+- `crates/pi-coding-agent/tests/idle_session_archive.rs::archive_failure_rolls_back_publication` — blocked metadata directory preserves original error fields and restores original transcript.
+- `crates/pi-coding-agent/tests/idle_session_archive.rs::archive_restore_prefers_newer_plain_and_clears_metadata` — relocated and legacy archived flags, newer plain transcript and archive removal.
+- `crates/pi-coding-agent/tests/idle_session_archive.rs::archive_and_restore_preserve_filesystem_and_decoder_errors` — directory read and corrupt frame constructor, message, errno and code.
+- `crates/pi-coding-agent/tests/idle_session_archive.rs::archive_short_circuits_preserve_existing_files` — missing, already-archived, plain and existing-target boundaries preserve bytes.
 
 ## Out of scope
 

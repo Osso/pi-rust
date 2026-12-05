@@ -884,6 +884,86 @@ async fn fresh_child_gets_its_own_session_with_only_the_assignment() {
 }
 
 #[tokio::test]
+async fn child_factories_copy_held_grants_before_creating_sessions() {
+    use pi_coding_agent::cli::server_remote_grants::RemoteGrantStore;
+    const MARKER: &str = "PI_TEST_DESCENDANT_GRANTS_CHILD";
+    if std::env::var_os(MARKER).is_none() {
+        let isolation = tempfile::tempdir().unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_factories_copy_held_grants_before_creating_sessions"])
+            .env(MARKER, "1")
+            .env("PI_CODING_AGENT_DIR", isolation.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success(),
+            "{stdout} {}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        return;
+    }
+    let grant_dir = std::env::var_os("PI_CODING_AGENT_DIR").unwrap();
+    let grant_store = Arc::new(RemoteGrantStore::new(std::path::PathBuf::from(grant_dir)));
+    let env = test_env().await;
+    append_user(&env.session_manager, "Original context");
+    let parent_id = lock_session_manager(&env.session_manager)
+        .get_session_id()
+        .to_utf8()
+        .unwrap();
+    for (host, token) in [("peer-a", "fixture-token-a"), ("peer-b", "fixture-token-b")] {
+        grant_store
+            .store_held_remote_grant(&parent_id, &host.into(), &token.into())
+            .unwrap();
+    }
+    grant_store
+        .store_held_remote_grant("unrelated-session", &"peer-c".into(), &"unrelated-token".into())
+        .unwrap();
+    for context in [SpawnContext::Fresh, SpawnContext::Inherit] {
+        let captured = Arc::new(Captured::default());
+        let mut options = child_options(&env, Arc::clone(&captured), None, None);
+        let create_session = options.create_session.clone();
+        let grant_store = Arc::clone(&grant_store);
+        options.create_session = Arc::new(move |options| {
+            let session_id = options
+                .session_manager
+                .as_ref()
+                .unwrap()
+                .get_session_id()
+                .to_utf8()
+                .unwrap();
+            assert_eq!(
+                grant_store
+                    .read_held_remote_grant(&session_id, &"peer-a".into())
+                    .unwrap(),
+                Some("fixture-token-a".into())
+            );
+            assert_eq!(
+                grant_store
+                    .read_held_remote_grant(&session_id, &"peer-b".into())
+                    .unwrap(),
+                Some("fixture-token-b".into())
+            );
+            assert_eq!(
+                grant_store
+                    .read_held_remote_grant(&session_id, &"peer-c".into())
+                    .unwrap(),
+                None
+            );
+            create_session(options)
+        });
+        let factory = create_production_child_agent_session_factory(options);
+        let agent = child_agent(&env, "child_grants", "Grant fixture");
+        factory
+            .call(child_input(&env, agent, context, "Inspect fixture"))
+            .await
+            .unwrap();
+        assert_eq!(*captured.calls.lock().unwrap(), 1);
+    }
+}
+
+#[tokio::test]
 async fn inherited_child_forks_the_parent_prefix() {
     let env = test_env().await;
     append_user(&env.session_manager, "Inherited parent context marker");
