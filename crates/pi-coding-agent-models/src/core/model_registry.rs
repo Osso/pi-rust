@@ -81,7 +81,9 @@ pub struct ProviderModelInput {
     pub thinking_level_map: Option<ThinkingLevelMap>,
     pub input: Vec<Modality>,
     pub cost: ModelCost,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub context_window: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub max_tokens: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<IndexMap<String, JsString>>,

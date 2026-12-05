@@ -8,6 +8,7 @@
 - [x] Shared JSON compact/pretty writers and scalar coercion agree literally with same-bit Node String/JSON.stringify; JSON non-finite values emit `null`.
 - [x] Generic serde attributed f64/Option<f64> fields accept finite values near ±1e20 without integer range errors and preserve binary64 meaning, modulo JSON negative-zero normalization.
 - [x] Keep exact representable i64/u64 numeric storage or original f64, never substitute the shortest decimal integer for the stored binary value; non-finite serde values become null.
+- [x] Plain `serde_json` text of attributed fields matches Node `JSON.stringify` for finite fractions (`differential_number_bits::shared_formatter_and_json_consumers_match_node_same_bits`).
 - [x] `parse_int(&[u16], radix)` is the sole parseInt API: scan JS whitespace, optional sign, radix0/16 `0x` handling and longest digit prefix directly over native units. Surrogates terminate the prefix; never replace them. Callers share it rather than local parsers.
 - [x] `parse_float_utf16(&[u16])` consumes JS leading whitespace and the ASCII parseFloat prefix without Unicode replacement; lone surrogates terminate the prefix. Delegate to the existing `parse_float(&str)` grammar; preserve negative zero and all binary64 results against pinned Node.
 - [x] Retain other public helper APIs and parseNumber/parseInt/parseFloat/toFixed behavior; toFixed's existing non-finite/large-number formatter delegation uses the corrected primitive.
@@ -40,8 +41,8 @@
 
 ## Known gaps (current cycle)
 
-- [ ] Exhaustive binary64 differential proof is not supplied; bounded edge corpus plus deterministic bit samples exercise the published ECMAScript primitive.
-- [ ] Direct generic serde JSON spelling is not byte-exact JSON.stringify (exact integer digits and exponent thresholds may differ). Consumers needing byte parity must use the shared writer; no caller migration is claimed here.
+- [x] Exhaustive binary64 proof is not supplied by design (numeric-extreme proof depth, 2026-10-25); the bounded edge corpus plus 4,096 deterministic bit samples exercise the published ECMAScript primitive.
+- [x] Attributed serde fields (`number::serialize`) write finite fractions and integers outside i64/u64 as a raw `JSON.stringify` fragment, so plain `serde_json` output matches Node (`0.000003`, not ryu's `3e-6`). i64/u64-range integers keep exact stored digits (recorded numeric-extreme difference above 2^53). Every serialized struct `f64` field carries the attribute (map values use `serialize_map`), e.g. the claude-bridge `state.json` writes `"updatedAt":1733000000000`, not `1733000000000.0` (`claude_bridge_account_state_wire_round_trips_with_frozen_ts`). `serde_json::Value` numbers keep ryu spelling; lossless values use `JsValue`.
 
 ## Out of scope
 

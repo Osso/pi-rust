@@ -50,6 +50,7 @@ pub enum ResidentConsoleManagedBy {
 #[serde(rename_all = "camelCase")]
 pub struct ResidentConsoleIdentity {
     pub version: JsString,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub pid: f64,
     pub executable: JsString,
     #[serde(default, skip_serializing_if = "Option::is_none")]

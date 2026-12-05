@@ -11,15 +11,18 @@ pub const ACCOUNTS_EXHAUSTED: &str = "Claude account profiles exhausted. No elig
 pub struct AccountState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<String>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize_map")]
     pub rejected: IndexMap<String, f64>,
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub observations: IndexMap<String, Observation>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Observation {
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub at: f64,
     pub available: bool,
     #[serde(rename = "recoveredAt", skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub recovered_at: Option<f64>,
 }
 
@@ -89,6 +92,7 @@ struct ProcessState {
     #[serde(flatten)]
     state: AccountState,
     #[serde(rename = "updatedAt")]
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     updated_at: f64,
 }
 type FileVersion = (u64, std::time::SystemTime);
@@ -408,6 +412,17 @@ mod tests {
         let original =
             state(r#"{"current":"a","rejected":{"a":500},"observations":{"a":{"at":100,"available":false}}}"#);
         update_state(home.path(), |_| original.clone()).unwrap();
+        // Frozen writes `JSON.stringify(...)`: integral numbers have no `.0` suffix.
+        let written =
+            std::fs::read_to_string(state_dir(home.path()).join(format!("{}.json", std::process::id()))).unwrap();
+        let parsed = pi_js_compat::js_json::parse_lossless(written.trim_end()).unwrap();
+        assert_eq!(
+            format!("{}\n", pi_js_compat::js_json::stringify_lossless(&parsed)),
+            written
+        );
+        assert!(written.starts_with(
+            r#"{"current":"a","rejected":{"a":500},"observations":{"a":{"at":100,"available":false}},"updatedAt":"#
+        ));
         // Credential trace is an unused dependency in this state-only oracle.
         // Fail explicitly if the oracle ever reaches it instead of hiding a side effect.
         let script = r#"

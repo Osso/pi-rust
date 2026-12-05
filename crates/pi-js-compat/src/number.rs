@@ -54,11 +54,17 @@ fn integer_digits(value: f64) -> Option<i128> {
 }
 
 /// `serialize_with` helper for `f64` fields, preserving numeric meaning.
-/// Generic serde JSON output is not byte-exact `JSON.stringify`; use the shared
-/// `js_json` writer for JavaScript decimal spelling.
+/// Finite fractions and large integers are written as a raw JSON fragment with
+/// `JSON.stringify` spelling (`0.000003`, not ryu's `3e-6`); integers in the
+/// i64/u64 range keep their exact stored digits; non-finite values become null.
 pub fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
     match integer_digits(*value) {
         Some(digits) => serializer.serialize_i128(digits),
+        None if value.is_finite() => {
+            let raw = serde_json::value::RawValue::from_string(js_number_to_string(*value))
+                .map_err(serde::ser::Error::custom)?;
+            serde::Serialize::serialize(&raw, serializer)
+        }
         None => serializer.serialize_f64(*value),
     }
 }
@@ -69,6 +75,25 @@ pub fn serialize_option<S: Serializer>(value: &Option<f64>, serializer: S) -> Re
         Some(value) => serialize(value, serializer),
         None => serializer.serialize_none(),
     }
+}
+
+/// `serialize_with` helper for maps of `f64` values, e.g. `IndexMap<String, f64>`.
+pub fn serialize_map<S: Serializer, K: serde::Serialize>(
+    map: &indexmap::IndexMap<K, f64>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    struct JsNumber(f64);
+    impl serde::Serialize for JsNumber {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serialize(&self.0, serializer)
+        }
+    }
+    let mut entries = serializer.serialize_map(Some(map.len()))?;
+    for (key, value) in map {
+        entries.serialize_entry(key, &JsNumber(*value))?;
+    }
+    entries.end()
 }
 
 /// JavaScript `Number(string)`: `NaN` when the text is not a numeric literal.

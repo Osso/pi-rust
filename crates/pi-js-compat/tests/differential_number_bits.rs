@@ -71,6 +71,23 @@ fn shared_formatter_and_json_consumers_match_node_same_bits() {
             json,
             "serde writer bits={bits:016x}"
         );
+        // Attributed serde fields keep exact i64/u64 integer digits; all other values
+        // match JSON.stringify through plain serde_json.
+        if value.fract() != 0.0
+            || !value.is_finite()
+            || value.abs() >= 18_446_744_073_709_551_616.0
+            || value.abs() < 2_f64.powi(53)
+        {
+            let field = NumericFields {
+                scalar: value,
+                optional: Some(value),
+            };
+            assert_eq!(
+                serde_json::to_string(&field).unwrap(),
+                format!(r#"{{"scalar":{json},"optional":{json}}}"#),
+                "serde_json field bits={bits:016x}"
+            );
+        }
         if value.is_finite() {
             let parsed = js_json::parse_lossless(json).unwrap();
             assert_eq!(

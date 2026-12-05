@@ -2863,6 +2863,7 @@ pub struct CustomMessageValue {
         deserialize_with = "pi_js_compat::js_json::deserialize_present"
     )]
     pub details: Option<JsValue>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub timestamp: f64,
 }
 

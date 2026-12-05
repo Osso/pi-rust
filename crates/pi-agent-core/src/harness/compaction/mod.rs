@@ -148,7 +148,9 @@ pub struct CompactionDetails {
 #[serde(rename_all = "camelCase")]
 pub struct CompactionSettings {
     pub enabled: bool,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub reserve_tokens: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub keep_recent_messages: f64,
 }
 

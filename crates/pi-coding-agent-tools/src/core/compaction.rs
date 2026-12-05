@@ -131,9 +131,12 @@ impl std::error::Error for CompactionError {}
 #[serde(rename_all = "camelCase")]
 pub struct CompactionSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub threshold_tokens: Option<f64>,
     pub enabled: bool,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub reserve_tokens: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub keep_recent_messages: f64,
 }
 

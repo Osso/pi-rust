@@ -39,17 +39,23 @@ pub struct CompactionSummaryMessage {
     #[serde(skip, default = "compaction_summary_role")]
     pub role: CompactionSummaryRole,
     pub summary: JsString,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub tokens_before: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub tokens_after: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub kept_from_previous_context_tokens: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub compacted_result_tokens: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub duration_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_native: Option<ProviderNativeContext>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub timestamp: f64,
 }
 

@@ -55,10 +55,15 @@ pub struct Session {
     pub project: JsString,
     pub cwd: JsString,
     pub models: Dictionary<Dictionary<ModelUsage>>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub user_msgs: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub tool_results: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub compaction_count: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub compacted_tokens: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub model_changes: f64,
     pub thinking_level_count: Dictionary<f64>,
     pub skills: Dictionary<SkillUsage>,
@@ -70,8 +75,10 @@ pub struct ModelUsage {
     pub provider: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api: Option<JsString>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub calls: f64,
     pub usage: JsValue,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub asst_msgs: f64,
     pub tools: Dictionary<f64>,
     pub languages: Dictionary<LanguageUsage>,
@@ -79,13 +86,16 @@ pub struct ModelUsage {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct LanguageUsage {
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub lines: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub edits: f64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SkillUsage {
     pub usage: JsValue,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub calls: f64,
 }
 
@@ -185,13 +195,16 @@ pub fn session_value(session: &Session) -> Result<JsValue, JsString> {
 #[serde(rename_all = "camelCase")]
 pub struct DaySpend {
     pub date: JsString,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub cost: f64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HourSpend {
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub hour: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub cost: f64,
 }
 
@@ -199,7 +212,9 @@ pub struct HourSpend {
 #[serde(rename_all = "camelCase")]
 pub struct LangStat {
     pub language: JsString,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub lines: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub edits: f64,
 }
 
@@ -208,7 +223,9 @@ pub struct LangStat {
 pub struct ModelStat {
     pub provider: JsString,
     pub model: JsString,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub cost: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub calls: f64,
 }
 
@@ -216,7 +233,9 @@ pub struct ModelStat {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectStat {
     pub project: JsString,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub cost: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub sessions: f64,
 }
 
@@ -224,6 +243,7 @@ pub struct ProjectStat {
 #[serde(rename_all = "camelCase")]
 pub struct ToolStat {
     pub name: JsString,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub count: f64,
 }
 
@@ -231,7 +251,9 @@ pub struct ToolStat {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderStat {
     pub provider: JsString,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub cost: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub calls: f64,
 }
 
@@ -239,7 +261,9 @@ pub struct ProviderStat {
 #[serde(rename_all = "camelCase")]
 pub struct SkillStat {
     pub name: JsString,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub calls: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub sessions: f64,
     pub usage: JsValue,
 }
@@ -247,16 +271,27 @@ pub struct SkillStat {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatsSummary {
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub total_cost: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub session_count: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub total_messages: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub total_tokens: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub total_input_tokens: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub total_output_tokens: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub total_cache_read_tokens: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub total_cache_write_tokens: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub days_active: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub avg_cost_per_day: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub today_cost: f64,
     pub languages: Vec<LangStat>,
     pub models: Vec<ModelStat>,
@@ -264,8 +299,11 @@ pub struct StatsSummary {
     pub tools: Vec<ToolStat>,
     pub providers: Vec<ProviderStat>,
     pub skills: Vec<SkillStat>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub compaction_count: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub compacted_tokens: f64,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub model_changes: f64,
     pub thinking_level_count: Dictionary<f64>,
     pub daily_spend: Vec<DaySpend>,

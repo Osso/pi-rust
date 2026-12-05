@@ -367,17 +367,22 @@ pub struct SettingsManagerCreateOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactionSettings {
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub threshold_tokens: Option<f64>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub background_start_tokens: Option<f64>,
     pub idle: Option<bool>,
     pub enabled: Option<bool>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub reserve_tokens: Option<f64>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub keep_recent_messages: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchSummarySettings {
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub reserve_tokens: Option<f64>,
     pub skip_prompt: Option<bool>,
 }
@@ -385,8 +390,11 @@ pub struct BranchSummarySettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderRetrySettings {
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub timeout_ms: Option<f64>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub max_retries: Option<f64>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub max_retry_delay_ms: Option<f64>,
 }
 
@@ -394,8 +402,11 @@ pub struct ProviderRetrySettings {
 #[serde(rename_all = "camelCase")]
 pub struct RetrySettings {
     pub enabled: Option<bool>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub max_retries: Option<f64>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub base_delay_ms: Option<f64>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub max_backoff_ms: Option<f64>,
     pub provider: Option<ProviderRetrySettings>,
 }
@@ -404,6 +415,7 @@ pub struct RetrySettings {
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSettings {
     pub show_images: Option<bool>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
     pub image_width_cells: Option<f64>,
     pub clear_on_shrink: Option<bool>,
     pub show_terminal_progress: Option<bool>,
