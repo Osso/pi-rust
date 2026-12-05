@@ -67,8 +67,13 @@ fn controller(
     let registration_root = root.to_path_buf();
     let now = Arc::new(move || {
         let intent_path = registration_root.join("detached-jobs/session/bash_1/activation.json.pending");
-        if observe_activation_intent && intent_path.exists() {
-            activation_intent_observed.store(true, Ordering::SeqCst);
+        if observe_activation_intent && intent_path.exists() && !activation_intent_observed.swap(true, Ordering::SeqCst)
+        {
+            // Hold registration until the payload finishes, so the foreground result wins
+            // regardless of scheduling instead of racing the payload's short sleep.
+            wait_for_bash_completion_marker(
+                &registration_root.join("detached-jobs/session/bash_1/foreground-completed"),
+            );
         }
         "2026-10-24T00:00:00.000Z".to_owned()
     });

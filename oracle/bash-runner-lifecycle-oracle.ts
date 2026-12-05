@@ -62,8 +62,10 @@ void runOracle(async (module, request) => {
 			createAgentId: () => "unused",
 			now: () => {
 				const activationIntentPath = join(root, "detached-jobs/session/bash_1/activation.json.pending");
-				if (input.mode === "detach-intent-observed" && existsSync(activationIntentPath)) {
+				if (input.mode === "detach-intent-observed" && !activationIntentObserved && existsSync(activationIntentPath)) {
 					activationIntentObserved = true;
+					// Hold registration until the payload finishes, so the foreground result wins regardless of scheduling.
+					waitForBashCompletionMarker(join(root, "detached-jobs/session/bash_1/foreground-completed"));
 				}
 				return "2026-10-24T00:00:00.000Z";
 			},
