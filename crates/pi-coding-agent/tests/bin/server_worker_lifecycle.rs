@@ -956,6 +956,11 @@ async fn verify_client_release(
     )
     .await;
     assert_eq!(detached.get("success").and_then(JsValue::as_bool), Some(true));
+    // Frozen `handleDetachSession` replies `{ detached: true }`.
+    assert_eq!(
+        detached.get("data"),
+        Some(&JsValue::object([("detached", JsValue::Bool(true))]))
+    );
 
     let release_socket = UnixStream::connect(socket_path)
         .await
@@ -2267,6 +2272,55 @@ async fn verify_observer_rpc_policy(state: &ServerState, session_id: &JsString, 
             .and_then(JsValue::as_string),
         Some(&JsString::from("read_only"))
     );
+    for command_type in [
+        "get_messages",
+        "get_agents",
+        "get_commands",
+        "get_tree",
+        "get_entries",
+        "get_last_assistant_text",
+        "get_session_stats",
+    ] {
+        let read = send_session_rpc(
+            state,
+            &client,
+            &output,
+            session_id,
+            runtime_id,
+            command_type,
+            command_type,
+        )
+        .await;
+        assert_eq!(
+            read.get("success").and_then(JsValue::as_bool),
+            Some(true),
+            "{command_type}: {read:?}"
+        );
+    }
+    // Identity changes are refused before the read-only check, so observers see the same code.
+    for command_type in ["new_session", "switch_session", "fork", "clone"] {
+        let refused = send_session_rpc(
+            state,
+            &client,
+            &output,
+            session_id,
+            runtime_id,
+            command_type,
+            command_type,
+        )
+        .await;
+        assert_eq!(
+            refused.get("error"),
+            Some(&JsValue::object([
+                ("code", JsValue::String("identity_change_rejected".into())),
+                (
+                    "message",
+                    JsValue::String("Identity-changing RPC commands are disabled in v1".into())
+                ),
+            ])),
+            "{command_type}: {refused:?}"
+        );
+    }
     release_client(&client, &state.workers);
 }
 
