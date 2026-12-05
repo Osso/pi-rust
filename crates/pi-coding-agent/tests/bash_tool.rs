@@ -771,3 +771,129 @@ fn does_not_emit_updates_after_completion() {
     });
     assert_eq!(updates.load(std::sync::atomic::Ordering::SeqCst), completed);
 }
+
+#[test]
+fn bash_gap_local_streams_keep_independent_utf8_suffixes() {
+    let temp = tempfile::tempdir().unwrap();
+    let tool = BashTool::new(temp.path().to_str().unwrap());
+    let result = execute(&tool, json!({
+        "command": "printf '\\342'; sleep .15; printf 'middle' >&2; sleep .15; printf '\\202\\254'; sleep .15; printf '\\342' >&2"
+    })).unwrap();
+    assert_eq!(text(&result), "middle€�");
+}
+
+#[test]
+fn bash_gap_local_spawn_omits_undefined_environment_properties() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "bash_tool::local_spawn_environment_child",
+            "--nocapture",
+        ])
+        .env("BASH_REMOVE", "inherited")
+        .env_remove("BASH_KEEP")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+#[ignore = "isolated process environment fixture"]
+fn local_spawn_environment_child() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let cases = [
+        (None, "inherited:absent"),
+        (Some(IndexMap::new()), "absent:absent"),
+        (
+            Some(IndexMap::from([
+                ("BASH_REMOVE".into(), None),
+                ("BASH_KEEP".into(), Some("kept".into())),
+            ])),
+            "absent:kept",
+        ),
+        (
+            Some(IndexMap::from([("BASH_REMOVE".into(), Some("".into()))])),
+            ":absent",
+        ),
+    ];
+    for (env, expected) in cases {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let sink = bytes.clone();
+        let result = runtime
+            .block_on(create_local_bash_operations(None).exec(
+                &"printf '%s:%s' \"${BASH_REMOVE-absent}\" \"${BASH_KEEP-absent}\"".into(),
+                &temp.path().to_str().unwrap().into(),
+                BashExecOptions {
+                    on_data: Arc::new(move |data| {
+                        sink.lock().unwrap().extend_from_slice(data);
+                        Ok(())
+                    }),
+                    signal: None,
+                    timeout: None,
+                    env,
+                    detach: None,
+                },
+            ))
+            .unwrap();
+        assert_eq!(result.exit_code, Some(0.0));
+        assert_eq!(*bytes.lock().unwrap(), expected.as_bytes());
+    }
+}
+
+#[tokio::test]
+async fn bash_gap_detach_flushes_each_pending_utf8_suffix_before_disabling_callbacks() {
+    use pi_coding_agent::core::tools::bash::{BashAdopt, DetachedBashProcess};
+    let temp = tempfile::tempdir().unwrap();
+    let detach = pi_js_compat::abort::AbortController::new();
+    let abort = detach.clone();
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let sink = bytes.clone();
+    let adopted_exit = Arc::new(Mutex::new(None));
+    let exit = adopted_exit.clone();
+    let adopt: BashAdopt = Arc::new(move |process: DetachedBashProcess| {
+        *exit.lock().unwrap() = Some(process.exit);
+        Box::pin(async {
+            Ok(BashDetachedResult {
+                job_id: "test".into(),
+                message: "adopted".into(),
+                log_path: None,
+            })
+        })
+    });
+    let result = create_local_bash_operations(None)
+        .exec(
+            &"printf '\\342'; sleep .15; printf 'ready\\360' >&2; sleep .5; printf late".into(),
+            &temp.path().to_str().unwrap().into(),
+            BashExecOptions {
+                on_data: Arc::new(move |chunk| {
+                    sink.lock().unwrap().extend_from_slice(chunk);
+                    if chunk == b"ready" {
+                        abort.abort(None);
+                    }
+                    Ok(())
+                }),
+                signal: None,
+                timeout: Some(3.0),
+                env: None,
+                detach: Some(BashDetachOptions {
+                    artifacts: None,
+                    job_id: None,
+                    signal: detach.signal(),
+                    adopt: Some(adopt),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.detached.unwrap().job_id, "test");
+    let exit = adopted_exit.lock().unwrap().take().unwrap();
+    exit.wait().await.unwrap();
+    assert_eq!(*bytes.lock().unwrap(), b"ready\xe2\xf0");
+}

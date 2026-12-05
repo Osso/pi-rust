@@ -188,3 +188,162 @@ async fn keeps_output_below_the_truncation_threshold_untouched() {
     assert!(!result.truncated);
     assert_eq!(result.full_output_path, None);
 }
+
+#[test]
+fn bash_gap_executor_spill_faults_return_exact_tail_without_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let library = temp.path().join("bash-spill-fault.so");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/bash_spill_fault.c");
+    let compile = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC"])
+        .arg(source)
+        .args(["-o"])
+        .arg(&library)
+        .arg("-ldl")
+        .output()
+        .unwrap();
+    assert!(compile.status.success(), "{}", String::from_utf8_lossy(&compile.stderr));
+    for mode in ["open", "write", "close"] {
+        let spill_dir = temp.path().join(mode);
+        if mode != "open" {
+            fs::create_dir(&spill_dir).unwrap();
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "bash_executor::spill_failure_child",
+                "--nocapture",
+            ])
+            .env("TMPDIR", spill_dir)
+            .env("PI_TEST_BASH_SPILL_FAULT", mode)
+            .env("LD_PRELOAD", &library)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{mode}: stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "isolated spill failure"]
+async fn spill_failure_child() {
+    let input = format!("{}tail", "x".repeat(12_000));
+    let result = execute_bash_with_operations(
+        &"probe".into(),
+        &cwd(),
+        Arc::new(ChunkedOperations(vec![input])),
+        &BashExecutorOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert!(result.truncated);
+    assert_eq!(result.output, format!("{}tail", "x".repeat(10_236)));
+    assert_eq!(result.full_output_path, None);
+    assert_eq!(result.exit_code, Some(0.0));
+}
+
+struct RetainedSpillCallback {
+    callback: Arc<Mutex<Option<pi_coding_agent::core::tools::bash::BashDataCallback>>>,
+    controller: Option<pi_js_compat::abort::AbortController>,
+    reject: bool,
+}
+impl BashOperations for RetainedSpillCallback {
+    fn exec<'a>(
+        &'a self,
+        _: &'a JsString,
+        _: &'a JsString,
+        options: BashExecOptions,
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
+        Box::pin(async move {
+            let input = format!("{}tail", "x".repeat(12_000));
+            (options.on_data)(input.as_bytes()).map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;
+            *self.callback.lock().unwrap() = Some(options.on_data);
+            if let Some(controller) = &self.controller {
+                controller.abort(None);
+            }
+            if self.reject {
+                return Err(BashOperationError::new("ordinary failure"));
+            }
+            Ok(BashExecResult {
+                exit_code: Some(0.0),
+                detached: None,
+            })
+        })
+    }
+}
+
+#[test]
+fn bash_gap_executor_spill_descriptors_close_on_every_settlement() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "bash_executor::spill_settlement_child",
+            "--nocapture",
+        ])
+        .env("TMPDIR", temp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+#[ignore = "isolated spill descriptor lifecycle"]
+async fn spill_settlement_child() {
+    let temp = std::env::temp_dir();
+    for (cancel, reject) in [(false, false), (true, false), (false, true)] {
+        let controller = cancel.then(pi_js_compat::abort::AbortController::new);
+        let callback = Arc::new(Mutex::new(None));
+        let result = execute_bash_with_operations(
+            &"probe".into(),
+            &cwd(),
+            Arc::new(RetainedSpillCallback {
+                callback: callback.clone(),
+                controller: controller.clone(),
+                reject,
+            }),
+            &BashExecutorOptions {
+                on_chunk: None,
+                signal: controller.as_ref().map(pi_js_compat::abort::AbortController::signal),
+            },
+        )
+        .await;
+        let entries: Vec<_> = fs::read_dir(&temp)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("pi-bash-"))
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let path = &entries[0];
+        assert!(
+            fs::read_dir("/proc/self/fd")
+                .unwrap()
+                .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
+                .all(|target| target != *path)
+        );
+        let expected = format!("{}tail", "x".repeat(12_000));
+        assert_eq!(fs::read_to_string(path).unwrap(), expected);
+        callback.lock().unwrap().take().unwrap()(b"late").unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), expected);
+        if reject {
+            assert_eq!(result.unwrap_err().message, "ordinary failure");
+        } else {
+            let result = result.unwrap();
+            assert_eq!(result.cancelled, cancel);
+            assert_eq!(result.full_output_path.unwrap(), path.to_str().unwrap());
+            assert_eq!(result.output, format!("{}tail", "x".repeat(10_236)));
+        }
+        fs::remove_file(path).unwrap();
+    }
+}

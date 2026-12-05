@@ -79,3 +79,36 @@ async fn abort_from_final_flush_callback_is_reflected_in_result() {
     assert!(result.cancelled);
     assert_eq!(result.exit_code, None);
 }
+
+#[tokio::test]
+async fn bash_gap_executor_chunk_failure_preserves_utf16_and_stops_execution() {
+    let controller = AbortController::new();
+    let chunks = Arc::new(Mutex::new(Vec::new()));
+    let before_exit = Arc::new(Mutex::new(None));
+    let operations = Arc::new(Operations {
+        input: json!({"chunks":[[97],[98]]}),
+        calls: Mutex::new(Vec::new()),
+        controller,
+        streamed_chunks: chunks.clone(),
+        before_exit_chunks: before_exit.clone(),
+    });
+    let failure = JsString::from("chunk-") + JsString::from_utf16(vec![0xdfff]);
+    let error = failure.clone();
+    let capture = chunks.clone();
+    let result = execute_bash_with_operations(
+        &"probe".into(),
+        &"/cwd".into(),
+        operations,
+        &BashExecutorOptions {
+            signal: None,
+            on_chunk: Some(Arc::new(move |chunk| {
+                capture.lock().unwrap().push(chunk.clone());
+                Err(pi_js_compat::callback_error::CallbackError::new(error.clone()))
+            })),
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err().message, failure);
+    assert_eq!(*chunks.lock().unwrap(), vec![JsString::from("a")]);
+    assert!(before_exit.lock().unwrap().is_none());
+}

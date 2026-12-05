@@ -1247,3 +1247,203 @@ fn real_pi_binary_finalizes_a_detached_bash_job() {
         Some(&JsString::from("Process exited successfully."))
     );
 }
+
+#[test]
+fn bash_gap_manifest_preserves_fractional_and_integer_timeout_bytes() {
+    use pi_coding_agent::core::detached_bash_runner::read_detached_bash_launch_manifest;
+    let temp = tempfile::tempdir().unwrap();
+    let path = JsString::from(temp.path().join("manifest.json").to_str().unwrap());
+    let cases = [
+        (
+            1.0,
+            r#"{"activationPath":"activation","args":["-c","true"],"artifacts":{"directory":"job","outputPath":"job/output.log"},"command":"/bin/bash","controlDbPath":"control.sqlite","cwd":"/repo","env":{},"foregroundCompletionPath":"done.json","runnerAddress":{"agentId":"job","sessionId":"main"},"sessionPath":"session.jsonl","timeoutMs":1,"version":3,"checksum":"74c53262a52e8360fa95e1073c97e0df3870153f7b1adbaf54e2c96268be366f"}"#,
+        ),
+        (
+            1.25,
+            r#"{"activationPath":"activation","args":["-c","true"],"artifacts":{"directory":"job","outputPath":"job/output.log"},"command":"/bin/bash","controlDbPath":"control.sqlite","cwd":"/repo","env":{},"foregroundCompletionPath":"done.json","runnerAddress":{"agentId":"job","sessionId":"main"},"sessionPath":"session.jsonl","timeoutMs":1.25,"version":3,"checksum":"87ef6712dfb666ecc51e1a1121b45519aba8ea4ef776ab0e91a19af0c30a6146"}"#,
+        ),
+        (
+            -1.25,
+            r#"{"activationPath":"activation","args":["-c","true"],"artifacts":{"directory":"job","outputPath":"job/output.log"},"command":"/bin/bash","controlDbPath":"control.sqlite","cwd":"/repo","env":{},"foregroundCompletionPath":"done.json","runnerAddress":{"agentId":"job","sessionId":"main"},"sessionPath":"session.jsonl","timeoutMs":-1.25,"version":3,"checksum":"fa91ac6ab314e0ae18031f9477dcf656bc8d8582b18260c220c740d98e4f76e7"}"#,
+        ),
+    ];
+    for (timeout, expected) in cases {
+        let input = pi_js_compat::js_json::parse_lossless(expected).unwrap();
+        let data: DetachedBashLaunchManifestData = js_json::from_value(&input).unwrap();
+        assert_eq!(data.timeout_ms, Some(timeout));
+        write_detached_bash_launch_manifest(&path, &data).unwrap();
+        assert_eq!(
+            fs::read_to_string(path.to_utf8().unwrap()).unwrap(),
+            format!("{expected}\n")
+        );
+        assert_eq!(
+            read_detached_bash_launch_manifest(&path).unwrap().data.timeout_ms,
+            Some(timeout)
+        );
+    }
+}
+
+fn restored_tool(
+    fixture: &Fixture,
+    lifecycle: &str,
+    error: Option<&str>,
+    output: &Path,
+) -> pi_coding_agent::core::tools::bash::BashTool {
+    use pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent;
+    use pi_coding_agent::core::tools::bash::{BashBackgroundJobs, BashDetachOptions, BashTool, BashToolOptions};
+    use pi_js_compat::abort::AbortSignal;
+    use pi_js_compat::js_json as json;
+    let cwd = fixture.directory.path().to_str().unwrap();
+    let mut agent = json!({
+        "id":"restored", "parentId":"main", "displayName":"Bash command", "agentType":"bash",
+        "lifecycle":lifecycle, "revision":1, "createdAt":"2026-10-24T00:00:00.000Z", "updatedAt":"2026-10-24T00:00:00.000Z",
+        "cwd":cwd, "permission":{"policy":"inherit","narrowed":false},
+        "result":{"toolCallId":"restore","fileRefs":[{"label":"Bash output","path":output.to_str().unwrap()}]}
+    });
+    if let Some(error) = error {
+        agent["error"] = json!({"message":error});
+    }
+    bootstrap_multi_agent_agent(
+        fixture.control_db_path.clone(),
+        fixture.session_path.clone(),
+        &"restored".into(),
+        &agent,
+    )
+    .unwrap();
+    BashTool::with_options(
+        cwd,
+        BashToolOptions {
+            background_jobs: Some(Arc::new(BashBackgroundJobs {
+                get_lifecycle: None,
+                lifecycle: Some(Arc::new(fixture.controller.clone())),
+            })),
+            detach: Some(BashDetachOptions {
+                artifacts: None,
+                job_id: None,
+                signal: AbortSignal::default(),
+                adopt: None,
+            }),
+            ..Default::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn bash_gap_static_lifecycle_replays_terminal_output_and_errors() {
+    use pi_agent_core::agent::AgentTool;
+    use pi_ai::types::TextOrImageContent;
+    use pi_js_compat::js_json as json;
+    for (lifecycle, error, expected) in [
+        ("completed", None, None),
+        (
+            "failed",
+            Some("ordinary"),
+            Some("restored\n\nCommand exited with code 1"),
+        ),
+        ("aborted", None, Some("restored\n\nCommand aborted")),
+        (
+            "failed",
+            Some("runner timed out"),
+            Some("restored\n\nCommand timed out after undefined seconds"),
+        ),
+    ] {
+        let fixture = fixture("2026-10-24T00:00:00.000Z");
+        let output = fixture.directory.path().join("output.log");
+        fs::write(&output, "restored").unwrap();
+        let tool = restored_tool(&fixture, lifecycle, error, &output);
+        let actual = tool
+            .execute(
+                "restore".into(),
+                json!({"command":"printf must-not-launch"}),
+                None,
+                Arc::new(|_| Ok(())),
+                None,
+            )
+            .await;
+        if let Some(expected) = expected {
+            assert_eq!(actual.unwrap_err().message, expected);
+        } else {
+            let value = actual.unwrap();
+            let [TextOrImageContent::Text(content)] = value.content.as_slice() else {
+                panic!("expected one text result");
+            };
+            assert_eq!(content.text, "restored");
+        }
+    }
+    let fixture = fixture("2026-10-24T00:00:00.000Z");
+    let output = fixture.directory.path();
+    let tool = restored_tool(&fixture, "completed", None, output);
+    let error = tool
+        .execute(
+            "restore".into(),
+            json!({"command":"printf must-not-launch"}),
+            None,
+            Arc::new(|_| Ok(())),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.message, "EISDIR: illegal operation on a directory, read");
+}
+
+#[tokio::test]
+async fn bash_gap_initial_update_cannot_detach_unregistered_call() {
+    use pi_agent_core::agent::AgentTool;
+    use pi_ai::request::BoxFuture;
+    use pi_coding_agent::core::tools::bash::{
+        BashBackgroundJobs, BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashTool,
+        BashToolDetachRegistry, BashToolOptions,
+    };
+    struct RegistryOperations(Arc<BashToolDetachRegistry>);
+    impl BashOperations for RegistryOperations {
+        fn exec<'a>(
+            &'a self,
+            _: &'a JsString,
+            _: &'a JsString,
+            options: BashExecOptions,
+        ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
+            Box::pin(async move {
+                assert!(self.0.has_running());
+                assert!(!options.detach.unwrap().signal.aborted());
+                Ok(BashExecResult {
+                    exit_code: Some(0.0),
+                    detached: None,
+                })
+            })
+        }
+    }
+    let fixture = fixture("2026-10-24T00:00:00.000Z");
+    let registry = Arc::new(BashToolDetachRegistry::default());
+    let tool = BashTool::with_options(
+        fixture.directory.path().to_str().unwrap(),
+        BashToolOptions {
+            background_jobs: Some(Arc::new(BashBackgroundJobs {
+                get_lifecycle: None,
+                lifecycle: Some(Arc::new(fixture.controller.clone())),
+            })),
+            detach_registry: Some(registry.clone()),
+            operations: Some(Arc::new(RegistryOperations(registry.clone()))),
+            ..Default::default()
+        },
+    );
+    let initial_registry = registry.clone();
+    let updates = Arc::new(AtomicUsize::new(0));
+    let count = updates.clone();
+    tool.execute(
+        "initial".into(),
+        pi_js_compat::js_json!({"command":"probe"}),
+        None,
+        Arc::new(move |result| {
+            assert!(result.content.is_empty());
+            assert!(!initial_registry.has_running());
+            assert!(!initial_registry.detach_running().unwrap());
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(updates.load(Ordering::SeqCst), 1);
+    assert!(!registry.has_running());
+}

@@ -69,3 +69,37 @@ async fn spawn_hook_and_custom_exec_keep_command_cwd_and_env_units() {
     assert_eq!(calls[0].1, cwd);
     assert_eq!(calls[0].2.get(&key), Some(&Some(value)));
 }
+
+#[tokio::test]
+async fn bash_gap_undefined_environment_is_distinct_from_missing_and_empty() {
+    let operations = Arc::new(RecordingOperations::default());
+    let raw = JsString::from_utf16(vec![0xd800]);
+    let kept = raw.clone();
+    let tool = BashTool::with_options(
+        "/repo",
+        BashToolOptions {
+            operations: Some(operations.clone()),
+            spawn_hook: Some(Arc::new(move |mut context| {
+                context.env.insert("BASH_REMOVE".into(), None);
+                context.env.insert("BASH_KEEP".into(), Some(kept.clone()));
+                Ok(context)
+            })),
+            ..Default::default()
+        },
+    );
+    tool.execute(
+        "env".into(),
+        pi_js_compat::js_json!({"command":"probe"}),
+        None,
+        Arc::new(|_| Ok(())),
+        None,
+    )
+    .await
+    .unwrap();
+    let calls = operations.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let env = &calls[0].2;
+    assert_eq!(env.get(&JsString::from("BASH_REMOVE")), Some(&None));
+    assert_eq!(env.get(&JsString::from("BASH_KEEP")), Some(&Some(raw)));
+    assert_eq!(env.get(&JsString::from("BASH_UNDECLARED_GAP_TEST")), None);
+}

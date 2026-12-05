@@ -440,3 +440,139 @@ fn edit_settled_result_rebuilds_the_rendered_call_component() {
     assert!(settled.contains("+1 goodbye world"), "{settled:?}");
     assert!(!settled.contains("Successfully replaced"), "{settled:?}");
 }
+
+#[test]
+fn bash_gap_empty_full_output_path_keeps_footer_without_path_warning() {
+    let theme = theme();
+    let context = context(json!({}), "/repo", ToolRenderState::new());
+    let result = result(
+        "tail\n\n[Showing lines 2-3 of 3]",
+        Some(json!({
+            "fullOutputPath":"", "truncation": {
+                "content":"tail", "truncated":true, "truncatedBy":"lines", "totalLines":3,
+                "totalBytes":18, "outputLines":2, "outputBytes":4, "lastLinePartial":false,
+                "firstLineExceedsLimit":false, "maxLines":2, "maxBytes":100
+            }
+        })),
+        false,
+    );
+    let opts = ToolRenderResultOptions {
+        expanded: true,
+        is_partial: false,
+    };
+    let component = pi_coding_agent::core::tools::bash::render_result(&result, &opts, &theme, &context).unwrap();
+    let rendered = plain(&component.borrow_mut().render(80));
+    assert!(rendered.contains("[Showing lines 2-3 of 3]"), "{rendered:?}");
+    assert!(rendered.contains("[Truncated: showing 2 of 3 lines]"), "{rendered:?}");
+    assert!(!rendered.contains("Full output:"), "{rendered:?}");
+}
+
+#[test]
+fn bash_gap_call_component_reuse_and_type_error_recovery() {
+    let theme = theme();
+    let mut context = context(json!({}), "/repo", ToolRenderState::new());
+    let first = bash_render_call(&json!({"command":"echo first"}), &theme, &context).unwrap();
+    assert_eq!(plain(&first.borrow_mut().render(80)).trim(), "$ echo first");
+    context.last_component = Some(Rc::new(std::cell::RefCell::new(pi_tui::Container::new())));
+    let Err(error) = bash_render_call(&json!({"command":"wrong"}), &theme, &context) else {
+        panic!("expected native type error");
+    };
+    let native = std::error::Error::source(&error)
+        .unwrap()
+        .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
+        .unwrap();
+    assert_eq!(native.name, "TypeError");
+    assert_eq!(error.message, "text.setText is not a function");
+    context.last_component = Some(first.clone());
+    let second = bash_render_call(&json!({"command":"echo second"}), &theme, &context).unwrap();
+    assert!(Rc::ptr_eq(&first, &second));
+    assert_eq!(plain(&second.borrow_mut().render(80)).trim(), "$ echo second");
+}
+
+#[test]
+fn bash_gap_result_component_reuse_and_type_error_recovery() {
+    use pi_coding_agent::core::tools::bash::render_result;
+    let theme = theme();
+    let mut context = context(json!({}), "/repo", ToolRenderState::new());
+    let opts = ToolRenderResultOptions {
+        expanded: true,
+        is_partial: false,
+    };
+    let first = render_result(&result("first", None, false), &opts, &theme, &context).unwrap();
+    assert_eq!(plain(&first.borrow_mut().render(80)).trim(), "first");
+    context.last_component = Some(Rc::new(std::cell::RefCell::new(pi_tui::Text::new("wrong", 0, 0))));
+    let Err(error) = render_result(&result("wrong", None, false), &opts, &theme, &context) else {
+        panic!("expected native type error");
+    };
+    let native = std::error::Error::source(&error)
+        .unwrap()
+        .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
+        .unwrap();
+    assert_eq!(native.name, "TypeError");
+    assert_eq!(error.message, "component.clear is not a function");
+    context.last_component = Some(first.clone());
+    let second = render_result(&result("second", None, false), &opts, &theme, &context).unwrap();
+    assert!(Rc::ptr_eq(&first, &second));
+    assert_eq!(plain(&second.borrow_mut().render(80)).trim(), "second");
+}
+
+#[test]
+fn bash_gap_partial_render_interval_is_owner_bound_and_cancellable() {
+    use pi_coding_agent::core::tools::bash::render_result;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    let theme = theme();
+    let mut context = context(json!({}), "/repo", ToolRenderState::new());
+    context
+        .state
+        .update(|value| *value = json!({"startedAt":0,"endedAt":1250}));
+    let owner = render_owner::RenderOwner::new();
+    owner.bind(&context.state);
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let counter = ticks.clone();
+    let thread = std::thread::current().id();
+    context.invalidate = Arc::new(move || {
+        assert_eq!(std::thread::current().id(), thread);
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    let value = result("payload", None, false);
+    let render = |context: &ToolRenderContext, is_partial| {
+        render_result(
+            &value,
+            &ToolRenderResultOptions {
+                expanded: true,
+                is_partial,
+            },
+            &theme,
+            context,
+        )
+        .unwrap();
+    };
+    let interval = Duration::from_millis(1250);
+    render(&context, true);
+    render(&context, true);
+    owner.yield_for(interval);
+    assert_eq!(ticks.load(Ordering::SeqCst), 1);
+    render(&context, false);
+    owner.yield_for(interval);
+    assert_eq!(ticks.load(Ordering::SeqCst), 1);
+    render(&context, true);
+    owner.yield_for(interval);
+    assert_eq!(ticks.load(Ordering::SeqCst), 2);
+    context.is_error = true;
+    render(&context, true);
+    owner.yield_for(interval);
+    assert_eq!(ticks.load(Ordering::SeqCst), 2);
+    context.is_error = false;
+    render(&context, true);
+    std::thread::sleep(interval);
+    render(&context, false);
+    render(&context, true);
+    owner.yield_for(Duration::from_millis(300));
+    assert_eq!(
+        ticks.load(Ordering::SeqCst),
+        2,
+        "stale tick must not affect restarted interval"
+    );
+    render(&context, false);
+}

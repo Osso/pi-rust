@@ -31,6 +31,17 @@ The Bash tool executes shell commands and can detach running jobs. [Module map](
 - [x] Complete local process, timeout/abort/stdio/durable-output/adoption and runner-owned restore/detach behavior with exact error/callback boundaries and native UTF-16. A truncated blank-only result returns that line instead of the empty-output marker. For an overlong retained line followed by blanks, show its byte-limited suffix and blank tail; use the first retained line number and omit the line-size estimate when the retained last-line byte count does not describe the clipped line.
 - [x] Render elapsed durations with JavaScript `toFixed(1)`. Do not append Bash-local `Elapsed` or `Took` labels or mutate `endedAt`; the shared tool card renders one elapsed duration and completion clock, with the one-second partial-render invalidation interval.
 
+- [x] Present environment maps retain declared string-or-undefined values for hooks/custom operations. Local spawn and detached JSON omit undefined entries; absent env, empty env and undefined properties remain distinct before those boundaries.
+- [x] Preserve stdout/stderr identity for local stream decoding. A UTF-8 character may span writes on one pipe with ASCII on the other; each pipe keeps its own incomplete suffix and flushes it on detach or completion.
+- [x] A static background lifecycle needs no resolver callback. Restored terminal jobs stream an existing labeled output file or propagate its read error; timeout status spells absent timeout as `undefined`.
+- [x] Initial onUpdate runs before registering the detach handle; its synchronous registry observation cannot detach an unregistered call.
+- [x] Spawn-hook and executor onChunk failures reject at their synchronous boundaries with exact UTF-16 messages.
+- [x] Synchronous custom-operation onData → onUpdate failures reject execution with exact UTF-16 errors; actual stream/timer callback failures remain uncaught.
+- [x] After a temp-file spill open/write/close failure, preserve the in-memory truncated tail, return no full-output path, and do not report a process-level uncaught spill error. A failure after the result returns cannot change that result. Close temp files on success, cancellation and ordinary rejection.
+- [x] Treat empty full-output paths as absent for footer removal and warnings.
+- [x] Reuse call/result components across frames; incompatible prior components preserve native TypeError identity, including recovery on subsequent valid frames.
+- [x] Partial result rendering starts one per-state one-second invalidation interval on the existing owner executor; final/error results cancel it. Restarted intervals have distinct cancellation lifetimes, so queued stale ticks cannot invalidate. Generic UI elapsed text remains unchanged.
+- [x] Preserve finite fractional launch/manifest timeout milliseconds and existing manifest bytes/checksums.
 
 ## How it works
 
@@ -63,23 +74,31 @@ The Bash tool executes shell commands and can detach running jobs. [Module map](
 - `crates/pi-coding-agent/tests/detached_bash_runner.rs::waits_for_surviving_child_after_payload_leader_exits_on_sigterm`: a same-group child survives the shell leader's SIGTERM; the runner waits through grace escalation.
 - `crates/pi-coding-agent/tests/detached_bash_runner.rs::negative_manifest_timeout_expires_before_the_payload_can_complete`: native signed-deadline expiry.
 - `crates/pi-coding-agent/tests/differential_bash_adopt.rs::adoption_started_before_exit_keeps_running_after_the_foreground_exit_wins`: native exit/adoption race.
+- `crates/pi-coding-agent/tests/lossless_bash.rs::bash_gap_undefined_environment_is_distinct_from_missing_and_empty` — hooks/custom operations keep undefined and UTF-16 string values as distinct entries.
+- `crates/pi-coding-agent/tests/bash_tool.rs::bash_gap_local_spawn_omits_undefined_environment_properties` — absent, empty, undefined and empty-string environments produce different child outputs.
+- `crates/pi-coding-agent/tests/bin/bash_runner_lifecycle.rs::bash_gap_tool_launch_preserves_fractional_milliseconds_and_omits_undefined_env` — a real runner payload copies its launch manifest; the checksum-validated artifact contains 5000.25 ms and omits the undefined environment entry.
+- `crates/pi-coding-agent/tests/bash_tool.rs::bash_gap_local_streams_keep_independent_utf8_suffixes` — split UTF-8 on stdout survives intervening stderr text; trailing incomplete stderr flushes on completion.
+- `crates/pi-coding-agent/tests/bash_tool.rs::bash_gap_detach_flushes_each_pending_utf8_suffix_before_disabling_callbacks` — detachment flushes both pending byte suffixes and ignores subsequent output.
+- `crates/pi-coding-agent/tests/detached_bash_runner.rs::bash_gap_static_lifecycle_replays_terminal_output_and_errors` — completed, failed, aborted and timeout records replay labeled output; a directory read produces EISDIR.
+- `crates/pi-coding-agent/tests/detached_bash_runner.rs::bash_gap_initial_update_cannot_detach_unregistered_call` — initial update observes no running call; execution observes registration and a non-aborted detach signal.
+- `crates/pi-coding-agent/tests/differential_bash_hook_chunk_errors.rs::bash_gap_spawn_hook_failure_preserves_utf16_before_execution` — a lone surrogate in the hook error survives rejection before updates or execution.
+- `crates/pi-coding-agent/tests/differential_bash_executor_stream.rs::bash_gap_executor_chunk_failure_preserves_utf16_and_stops_execution` — a synchronous chunk callback failure retains its lone surrogate and stops additional chunks.
+- `crates/pi-coding-agent/tests/differential_bash_hook_chunk_errors.rs::bash_gap_synchronous_data_update_failure_rejects_with_exact_utf16` — custom onData failure rejects rather than advancing execution.
+- `crates/pi-coding-agent/tests/differential_bash_hook_chunk_errors.rs::bash_gap_async_stream_and_timer_callback_errors_remain_uncaught` — isolated stream and timer errors reach the process crash handler with exact UTF-16.
+- `crates/pi-coding-agent/tests/bash_executor.rs::bash_gap_executor_spill_faults_return_exact_tail_without_path` — missing-directory open failure and injected write/close errors preserve the exact tail and suppress the full-output path without process failure.
+- `crates/pi-coding-agent/tests/bash_executor.rs::bash_gap_executor_spill_descriptors_close_on_every_settlement` — real spill descriptors close on success, cancellation and rejection; a retained callback cannot alter the closed artifact or returned result.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::bash_gap_empty_full_output_path_keeps_footer_without_path_warning` — empty paths preserve footer text but omit the path warning.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::bash_gap_call_component_reuse_and_type_error_recovery` — call rendering retains identity, produces a native TypeError for incompatible input, and recovers on the next frame.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::bash_gap_result_component_reuse_and_type_error_recovery` — result rendering retains identity, produces a native TypeError for incompatible input, and recovers on the next frame.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::bash_gap_partial_render_interval_is_owner_bound_and_cancellable` — one interval on the renderer owner, cancellation on final/error, restart and stale-tick rejection.
+- `crates/pi-coding-agent/tests/detached_bash_runner.rs::bash_gap_manifest_preserves_fractional_and_integer_timeout_bytes` — exact persisted JSON bytes and literal checksums for 1, 1.25 and -1.25 milliseconds.
 Historical suites not linked in the current matrix are not promoted into acceptance evidence.
 
 ## Known gaps (current cycle)
 
 - [x] [Child envp ordering](../porting/traceability/child-process.md#accepted-runtime-gap-child-envp-order) is an accepted runtime gap (user decision 2026-10-24): native std Command sorts envp. No replacement spawn backend or change to pre-spawn validation order.
-- [ ] Present environment maps retain declared string-or-undefined values for hooks/custom operations. Local spawn and detached JSON omit undefined entries; absent env, empty env and undefined properties remain distinct before those boundaries — no automated test since the TS oracle removal.
-- [ ] Preserve stdout/stderr identity for local stream decoding. A UTF-8 character may span writes on one pipe with ASCII on the other; each pipe keeps its own incomplete suffix and flushes it on detach or completion — no automated test since the TS oracle removal.
-- [ ] A static background lifecycle needs no resolver callback. Restored terminal jobs stream an existing labeled output file or propagate its read error; timeout status spells absent timeout as `undefined`. Replay occurs before launch timeout validation — no automated test since the TS oracle removal.
-- [ ] Initial onUpdate runs before registering the detach handle; its synchronous registry observation cannot detach an unregistered call — no automated test since the TS oracle removal.
-- [ ] Spawn-hook and executor onChunk failures reject at their synchronous boundaries with exact UTF-16 messages — no automated test since the TS oracle removal.
-- [ ] Synchronous custom-operation onData → onUpdate failures reject execution with exact UTF-16 errors; actual stream/timer callback failures remain uncaught — no automated test since the TS oracle removal.
-- [ ] After a temp-file spill open/write/close failure, preserve the in-memory truncated tail, return no full-output path, and do not report a process-level uncaught spill error. A failure after the result returns cannot change that result. Close temp files on success, cancellation and ordinary rejection — no automated test since the TS oracle removal.
-- [ ] Treat empty full-output paths as absent for footer removal and warnings — no automated test since the TS oracle removal.
-- [ ] Reuse call/result components across frames; incompatible prior components preserve native TypeError identity, including recovery on subsequent valid frames — no automated test since the TS oracle removal.
-- [ ] Partial result rendering starts one per-state one-second invalidation interval on the existing owner executor; final/error results cancel it. Restarted intervals have distinct cancellation lifetimes, so queued stale ticks cannot invalidate. Generic UI elapsed text remains unchanged — no automated test since the TS oracle removal.
-- [ ] Preserve finite fractional launch/manifest timeout milliseconds and existing manifest bytes/checksums — no automated test since the TS oracle removal.
 - [x] Package-wide lint: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
+
 
 ## Out of scope
 
