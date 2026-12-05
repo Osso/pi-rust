@@ -171,6 +171,10 @@ pub enum RpcCommandBody {
         agent_id: JsString,
         message: JsString,
     },
+    DetachAgentTool {
+        agent_id: JsString,
+        tool_call_id: JsString,
+    },
     NavigateTree {
         entry_id: JsString,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -326,6 +330,10 @@ fn decode_session_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody,
             agent_id: command_field(value, "agentId")?,
             message: command_field(value, "message")?,
         },
+        "detach_agent_tool" => Body::DetachAgentTool {
+            agent_id: command_field(value, "agentId")?,
+            tool_call_id: command_field(value, "toolCallId")?,
+        },
         "navigate_tree" => Body::NavigateTree {
             entry_id: command_field(value, "entryId")?,
             summarize: optional_command_field(value, "summarize")?,
@@ -393,6 +401,7 @@ impl RpcCommandBody {
             Self::GetAgents => "get_agents",
             Self::GetAgentMessages { .. } => "get_agent_messages",
             Self::SteerAgent { .. } => "steer_agent",
+            Self::DetachAgentTool { .. } => "detach_agent_tool",
             Self::NavigateTree { .. } => "navigate_tree",
             Self::AbortBranchSummary => "abort_branch_summary",
         }

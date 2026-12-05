@@ -2,9 +2,13 @@ use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::{JsString, JsValue};
 use pi_js_compat::node_fs::exists_sync;
 
+use std::sync::Arc;
+
+use crate::bundled_extensions::agents_core::shared::ChildAgentSession;
 use crate::core::multi_agent_store::AgentSnapshot;
 use crate::core::session_manager::SessionManager;
 use crate::core::session_transcript::read_session_transcript_path;
+use crate::core::tool_detach_registry::ToolCallDetach;
 
 use super::RpcAgentControls;
 use super::input::{self, error_response, serialize};
@@ -27,6 +31,7 @@ pub(super) async fn dispatch_agent_command(
         "get_agents" => list_agents_response(command, controls)?,
         "get_agent_messages" => list_agent_messages_response(command, controls, session_dir)?,
         "steer_agent" => steer_agent(command, controls, session_id).await,
+        "detach_agent_tool" => detach_agent_tool(command, controls)?,
         _ => return Ok(None),
     };
     Ok(Some(response))
@@ -51,26 +56,53 @@ fn list_agent_messages_response(
     };
     let messages = read_agent_messages(&agent, session_dir)?;
     let mut data = pi_js_compat::js_json!({"messages":serialize(&messages)?});
-    if let Some(usage) = child_context_usage(controls, &agent_id) {
-        data.as_object_mut()
-            .expect("data is an object")
-            .insert("contextUsage".into(), serialize(&usage)?);
+    let fields = data.as_object_mut().expect("data is an object");
+    // Both come from the child's live runtime in this process; absent for finished, remote or unknown children.
+    if let Some(child) = live_child(controls, &agent_id) {
+        if let Some(usage) = child.context_usage() {
+            fields.insert("contextUsage".into(), serialize(&usage)?);
+        }
+        let detachable = child.detachable_tool_call_ids();
+        if !detachable.is_empty() {
+            fields.insert("detachableToolCallIds".into(), serialize(&detachable)?);
+        }
     }
     Ok(success_response(command, Some(data)))
 }
 
-/// Usage from the child's live runtime in this process; absent for finished, remote or unknown children.
-fn child_context_usage(
-    controls: &RpcAgentControls,
-    agent_id: &JsString,
-) -> Option<crate::core::agent_session::ContextUsage> {
-    let session = controls
+fn live_child(controls: &RpcAgentControls, agent_id: &JsString) -> Option<Arc<dyn ChildAgentSession>> {
+    controls
         .child_sessions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(agent_id)
-        .cloned()?;
-    session.context_usage()
+        .cloned()
+}
+
+/// Detach exactly one running tool call of a live child; never the parent's or another call.
+fn detach_agent_tool(command: &JsValue, controls: &RpcAgentControls) -> Result<JsValue, CallbackError> {
+    let agent_id: JsString = super::input::core_field(command, "agentId", "detach_agent_tool.agentId", "a string")?;
+    let tool_call_id: JsString =
+        super::input::core_field(command, "toolCallId", "detach_agent_tool.toolCallId", "a string")?;
+    if controls.store.get_agent(&agent_id).is_none() {
+        return Ok(error_response(command, JsString::from("Unknown agent: ") + &agent_id));
+    }
+    let Some(child) = live_child(controls, &agent_id) else {
+        return Ok(error_response(
+            command,
+            JsString::from("Agent has no live runtime in this session: ") + &agent_id,
+        ));
+    };
+    Ok(match child.detach_tool_call(&tool_call_id)? {
+        ToolCallDetach::Detached => success_response(command, None),
+        ToolCallDetach::NotActive => error_response(
+            command,
+            JsString::from("No active detachable tool call: ") + &tool_call_id,
+        ),
+        ToolCallDetach::Declined => {
+            error_response(command, JsString::from("Tool call did not detach: ") + &tool_call_id)
+        }
+    })
 }
 
 async fn steer_agent(command: &JsValue, controls: &RpcAgentControls, session_id: &JsString) -> JsValue {
@@ -127,6 +159,7 @@ mod tests {
 
     use super::*;
     use crate::core::multi_agent_store::{AgentLifecycle, AgentPermission, AgentTranscriptMetadata, MultiAgentStore};
+    use crate::core::tool_detach_registry::{ToolDetachHandle, ToolDetachRegistry};
     use crate::modes::interactive::interactive_mode::SteerMultiAgent;
 
     fn agent_snapshot(id: JsString) -> AgentSnapshot {
@@ -353,6 +386,166 @@ mod tests {
                 percent: 2.1,
             })
         }
+    }
+
+    /// A live child whose runtime owns a real detach registry.
+    struct DetachableChild(Arc<ToolDetachRegistry>);
+
+    impl crate::bundled_extensions::agents_core::shared::ChildAgentSession for DetachableChild {
+        fn messages(&self) -> Vec<Arc<pi_agent_core::agent::AgentMessage>> {
+            Vec::new()
+        }
+        fn prompt(&self, _text: JsString, _expand: bool) -> pi_ai::request::BoxFuture<'static, Result<(), JsString>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn transcript(&self) -> Option<AgentTranscriptMetadata> {
+            None
+        }
+        fn detachable_tool_call_ids(&self) -> Vec<JsString> {
+            self.0.running_tool_call_ids()
+        }
+        fn detach_tool_call(&self, tool_call_id: &JsString) -> Result<ToolCallDetach, CallbackError> {
+            self.0.detach_tool_call(tool_call_id)
+        }
+    }
+
+    /// A running tool call that counts detach requests and answers with `accepts`.
+    struct RunningCall {
+        id: Option<JsString>,
+        accepts: bool,
+        detaches: std::sync::atomic::AtomicUsize,
+    }
+
+    impl RunningCall {
+        fn new(id: Option<&str>, accepts: bool) -> Arc<Self> {
+            Arc::new(Self {
+                id: id.map(JsString::from),
+                accepts,
+                detaches: std::sync::atomic::AtomicUsize::new(0),
+            })
+        }
+        fn detach_count(&self) -> usize {
+            self.detaches.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl ToolDetachHandle for RunningCall {
+        fn detach(&self) -> Result<bool, CallbackError> {
+            self.detaches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(self.accepts)
+        }
+        fn tool_call_id(&self) -> Option<JsString> {
+            self.id.clone()
+        }
+    }
+
+    async fn send(controls: &RpcAgentControls, session_dir: &JsString, request: JsValue) -> JsValue {
+        let tag = if request.get("toolCallId").is_some() {
+            "detach_agent_tool"
+        } else {
+            "get_agent_messages"
+        };
+        dispatch_agent_command(Some(controls), &"main".into(), session_dir, &request, tag)
+            .await
+            .expect("agent command")
+            .expect("response")
+    }
+
+    fn controls_for(store: Arc<MultiAgentStore>) -> RpcAgentControls {
+        RpcAgentControls {
+            store,
+            child_sessions: super::super::ChildSessions::default(),
+            steer_multi_agent: None,
+            wake_wait_agents_after_steering: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_messages_advertise_only_the_live_child_s_running_detachable_calls() {
+        let root = tempfile::tempdir().expect("temporary root");
+        let (store, id, session_dir) = store_with_transcript_child(root.path());
+        let controls = controls_for(store);
+        let request = pi_js_compat::js_json!({"id":"m","type":"get_agent_messages","agentId":id.clone()});
+        let advertised = |response: &JsValue| response["data"].get("detachableToolCallIds").cloned();
+
+        assert_eq!(advertised(&send(&controls, &session_dir, request.clone()).await), None);
+
+        let registry = Arc::new(ToolDetachRegistry::new());
+        controls
+            .child_sessions
+            .lock()
+            .unwrap()
+            .insert(id, Arc::new(DetachableChild(Arc::clone(&registry))));
+        assert_eq!(advertised(&send(&controls, &session_dir, request.clone()).await), None);
+
+        let first = registry.register(RunningCall::new(Some("call-a"), true));
+        let _unbound = registry.register(RunningCall::new(None, true));
+        let _second = registry.register(RunningCall::new(Some("call-b"), true));
+        assert_eq!(
+            advertised(&send(&controls, &session_dir, request.clone()).await),
+            Some(pi_js_compat::js_json!(["call-a", "call-b"]))
+        );
+
+        drop(first);
+        assert_eq!(
+            advertised(&send(&controls, &session_dir, request).await),
+            Some(pi_js_compat::js_json!(["call-b"]))
+        );
+    }
+
+    #[tokio::test]
+    async fn detach_agent_tool_detaches_exactly_the_named_live_call() {
+        let root = tempfile::tempdir().expect("temporary root");
+        let (store, id, session_dir) = store_with_transcript_child(root.path());
+        let controls = controls_for(store);
+        let detach = |agent: &JsString, call: &str| pi_js_compat::js_json!({"id":"d","type":"detach_agent_tool","agentId":agent.clone(),"toolCallId":call});
+        let error = |response: JsValue| {
+            assert_eq!(response["success"], pi_js_compat::js_json!(false), "{response:?}");
+            response["error"].as_string().expect("error text").clone()
+        };
+
+        let unknown = send(&controls, &session_dir, detach(&"absent".into(), "call-a")).await;
+        assert_eq!(error(unknown), JsString::from("Unknown agent: absent"));
+        let not_live = send(&controls, &session_dir, detach(&id, "call-a")).await;
+        assert_eq!(
+            error(not_live),
+            JsString::from("Agent has no live runtime in this session: ") + &id
+        );
+
+        let registry = Arc::new(ToolDetachRegistry::new());
+        controls
+            .child_sessions
+            .lock()
+            .unwrap()
+            .insert(id.clone(), Arc::new(DetachableChild(Arc::clone(&registry))));
+        let (named, other, refusing) = (
+            RunningCall::new(Some("call-a"), true),
+            RunningCall::new(Some("call-b"), true),
+            RunningCall::new(Some("call-c"), false),
+        );
+        let named_subscription = registry.register(Arc::clone(&named) as Arc<dyn ToolDetachHandle>);
+        let _other = registry.register(Arc::clone(&other) as Arc<dyn ToolDetachHandle>);
+        let _refusing = registry.register(Arc::clone(&refusing) as Arc<dyn ToolDetachHandle>);
+
+        let unknown_call = send(&controls, &session_dir, detach(&id, "call-z")).await;
+        assert_eq!(
+            error(unknown_call),
+            JsString::from("No active detachable tool call: call-z")
+        );
+        let detached = send(&controls, &session_dir, detach(&id, "call-a")).await;
+        assert_eq!(
+            detached,
+            pi_js_compat::js_json!({"id":"d","type":"response","command":"detach_agent_tool","success":true})
+        );
+        assert_eq!((named.detach_count(), other.detach_count()), (1, 0));
+        let declined = send(&controls, &session_dir, detach(&id, "call-c")).await;
+        assert_eq!(error(declined), JsString::from("Tool call did not detach: call-c"));
+
+        // The call completed and unregistered: a late request must not reach any handle.
+        drop(named_subscription);
+        let late = send(&controls, &session_dir, detach(&id, "call-a")).await;
+        assert_eq!(error(late), JsString::from("No active detachable tool call: call-a"));
+        assert_eq!((named.detach_count(), other.detach_count()), (1, 0));
     }
 
     fn write_child_transcript(cwd: &JsString, session_dir: &JsString) -> JsString {

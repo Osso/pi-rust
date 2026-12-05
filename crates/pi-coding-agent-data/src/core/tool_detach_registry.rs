@@ -2,6 +2,7 @@
 
 use indexmap::IndexMap;
 use pi_js_compat::callback_error::CallbackError;
+use pi_js_compat::js_json::JsString;
 use std::collections::HashMap;
 use std::sync::mpsc::{RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -11,6 +12,20 @@ pub const DEFAULT_AUTO_DETACH_AFTER_MS: u64 = 600_000;
 
 pub trait ToolDetachHandle: Send + Sync {
     fn detach(&self) -> Result<bool, CallbackError>;
+    /// The model tool call this handle detaches; `None` for handles not bound to one.
+    fn tool_call_id(&self) -> Option<JsString> {
+        None
+    }
+}
+
+/// Outcome of detaching one tool call by id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolCallDetach {
+    /// No registered handle belongs to that tool call.
+    NotActive,
+    /// The handle refused: already detaching, or its activation failed.
+    Declined,
+    Detached,
 }
 
 type Handles = IndexMap<usize, Arc<dyn ToolDetachHandle>>;
@@ -77,6 +92,31 @@ impl ToolDetachRegistry {
             handle.detach()?;
         }
         Ok(())
+    }
+
+    /// Tool call ids of the registered handles, oldest registration first.
+    pub fn running_tool_call_ids(&self) -> Vec<JsString> {
+        self.handles()
+            .values()
+            .filter_map(|handle| handle.tool_call_id())
+            .collect()
+    }
+
+    /// Detach exactly the handle registered for `tool_call_id`.
+    pub fn detach_tool_call(&self, tool_call_id: &JsString) -> Result<ToolCallDetach, CallbackError> {
+        let handle = self
+            .handles()
+            .values()
+            .find(|handle| handle.tool_call_id().as_ref() == Some(tool_call_id))
+            .cloned();
+        let Some(handle) = handle else {
+            return Ok(ToolCallDetach::NotActive);
+        };
+        Ok(if handle.detach()? {
+            ToolCallDetach::Detached
+        } else {
+            ToolCallDetach::Declined
+        })
     }
 
     pub fn has_running(&self) -> bool {

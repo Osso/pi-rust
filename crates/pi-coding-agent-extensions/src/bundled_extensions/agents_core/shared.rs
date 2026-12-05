@@ -226,6 +226,17 @@ pub trait ChildAgentSession: Send + Sync {
     fn context_usage(&self) -> Option<ContextUsage> {
         None
     }
+    /// Tool calls of this session's own runtime that can detach now, oldest first.
+    fn detachable_tool_call_ids(&self) -> Vec<JsString> {
+        Vec::new()
+    }
+    /// Detach exactly `tool_call_id` in this session's own runtime.
+    fn detach_tool_call(
+        &self,
+        _tool_call_id: &JsString,
+    ) -> Result<crate::core::tool_detach_registry::ToolCallDetach, pi_ai::request::CallbackError> {
+        Ok(crate::core::tool_detach_registry::ToolCallDetach::NotActive)
+    }
 }
 
 type ChildFactoryFn = dyn Fn(

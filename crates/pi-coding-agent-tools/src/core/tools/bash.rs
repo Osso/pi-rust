@@ -1177,6 +1177,7 @@ async fn execute_bash(
     let detach_subscription = detach_controller.as_ref().and_then(|signal| {
         options.detach_registry.as_ref().map(|registry| {
             registry.register(Arc::new(BashDetachHandle {
+                tool_call_id: JsString::from(&tool_call_id),
                 signal: signal.clone(),
                 use_detached_runner,
                 runner_activated: runner_activated.clone(),
@@ -1322,6 +1323,7 @@ fn format_bash_execution_result(
 }
 
 struct BashDetachHandle {
+    tool_call_id: JsString,
     signal: pi_js_compat::abort::AbortController,
     use_detached_runner: bool,
     runner_activated: Arc<AtomicBool>,
@@ -1335,6 +1337,10 @@ impl ToolDetachHandle for BashDetachHandle {
         }
         self.signal.abort(None);
         Ok(!self.use_detached_runner || self.runner_activated.load(Ordering::SeqCst))
+    }
+
+    fn tool_call_id(&self) -> Option<JsString> {
+        Some(self.tool_call_id.clone())
     }
 }
 

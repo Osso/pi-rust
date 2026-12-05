@@ -266,6 +266,17 @@ impl ChildAgentSession for AgentSessionChildSession {
     fn context_usage(&self) -> Option<crate::core::agent_session::ContextUsage> {
         self.session.get_context_usage()
     }
+
+    fn detachable_tool_call_ids(&self) -> Vec<JsString> {
+        self.session.detachable_tool_call_ids()
+    }
+
+    fn detach_tool_call(
+        &self,
+        tool_call_id: &JsString,
+    ) -> Result<crate::core::tool_detach_registry::ToolCallDetach, pi_ai::request::CallbackError> {
+        self.session.detach_tool_call(tool_call_id)
+    }
 }
 
 /// Live viewed-session target backed by a child [`AgentSession`].
@@ -955,6 +966,17 @@ impl ChildAgentSession for TranscriptChildSession {
 
     fn context_usage(&self) -> Option<crate::core::agent_session::ContextUsage> {
         self.inner.context_usage()
+    }
+
+    fn detachable_tool_call_ids(&self) -> Vec<JsString> {
+        self.inner.detachable_tool_call_ids()
+    }
+
+    fn detach_tool_call(
+        &self,
+        tool_call_id: &JsString,
+    ) -> Result<crate::core::tool_detach_registry::ToolCallDetach, pi_ai::request::CallbackError> {
+        self.inner.detach_tool_call(tool_call_id)
     }
 }
 

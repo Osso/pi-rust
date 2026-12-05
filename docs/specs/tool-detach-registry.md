@@ -10,6 +10,7 @@
 - [x] Accept binary64 delay values through the existing `normalize_timeout_delay` authority; preserve the 600000 default.
 - [x] Compare native timer callback failure with the actual frozen uncaught process boundary, retaining original throws and exit 1.
 - [x] Retain unref/process-exit behavior independently from registry lifetime: active default timers do not keep either real child process alive.
+- [x] Handles bound to a model tool call (bash, pyrun_eval) report its id. `running_tool_call_ids` lists them in registration order; `detach_tool_call(id)` detaches only the handle with that id and reports `NotActive` (no such handle, including after completion unregistered it), `Declined` (the handle returned false) or `Detached`. RPC `detach_agent_tool` uses this; see [rpc-mode](rpc-mode.md).
 
 ## How it works
 

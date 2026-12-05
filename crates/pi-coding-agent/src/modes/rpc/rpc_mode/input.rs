@@ -284,7 +284,7 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
         "list_sessions" => super::sessions::dispatch_list_sessions(state, &session, command)
             .await
             .map(Some),
-        tag @ ("get_agents" | "get_agent_messages" | "steer_agent") => {
+        tag @ ("get_agents" | "get_agent_messages" | "steer_agent" | "detach_agent_tool") => {
             dispatch_rpc_agent_command(state, &session, command, tag).await
         }
         tag => dispatch_session_command(state, &session, command, tag).await.map(Some),

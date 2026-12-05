@@ -945,13 +945,13 @@ async fn respond_to_foreground_bridge_request(
     append_artifact_record(&runner.bridge_response_path, &body).map_err(|error| HandlerError::new(error.to_string()))
 }
 
-struct DetachFn {
-    detach: Box<dyn Fn() -> Result<bool, pi_js_compat::callback_error::CallbackError> + Send + Sync>,
-}
-
-impl ToolDetachHandle for DetachFn {
+impl ToolDetachHandle for DetachState {
     fn detach(&self) -> Result<bool, pi_js_compat::callback_error::CallbackError> {
-        (self.detach)()
+        detach_state_fn(self)
+    }
+
+    fn tool_call_id(&self) -> Option<JsString> {
+        self.tool_call_id.clone()
     }
 }
 
@@ -1097,11 +1097,9 @@ fn register_detachable_pyrun_runner(
         ownership: Mutex::new(None),
         activated: AtomicBool::new(false),
     });
-    let detach_for_handle = Arc::clone(&detach_state);
-    let detach_handle: Arc<dyn ToolDetachHandle> = Arc::new(DetachFn {
-        detach: Box::new(move || detach_state_fn(&detach_for_handle)),
-    });
-    let subscription = input.detach_registry.register(detach_handle);
+    let subscription = input
+        .detach_registry
+        .register(Arc::clone(&detach_state) as Arc<dyn ToolDetachHandle>);
     (detach_state, subscription)
 }
 

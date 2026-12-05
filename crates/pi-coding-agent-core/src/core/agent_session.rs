@@ -7698,6 +7698,25 @@ impl AgentSession {
         self.detach_running_tool()
     }
 
+    /// Tool call ids that can detach now, oldest first.
+    pub fn detachable_tool_call_ids(&self) -> Vec<JsString> {
+        self.inner
+            .tool_detach_registry
+            .as_ref()
+            .map(|registry| registry.running_tool_call_ids())
+            .unwrap_or_default()
+    }
+
+    pub fn detach_tool_call(
+        &self,
+        tool_call_id: &JsString,
+    ) -> Result<crate::core::tool_detach_registry::ToolCallDetach, CallbackError> {
+        self.inner.tool_detach_registry.as_ref().map_or(
+            Ok(crate::core::tool_detach_registry::ToolCallDetach::NotActive),
+            |registry| registry.detach_tool_call(tool_call_id),
+        )
+    }
+
     pub fn has_detachable_tool(&self) -> bool {
         self.inner
             .tool_detach_registry
