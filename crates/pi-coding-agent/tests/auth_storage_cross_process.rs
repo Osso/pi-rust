@@ -5,7 +5,7 @@ use pi_js_compat::js_json::JsString;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -47,32 +47,45 @@ fn source_root() -> PathBuf {
     PathBuf::from(lock["worktree"].as_str().unwrap())
 }
 
-fn spawn_peer(root: &Path, mode: &str, file: &Path, extra: Option<&str>) -> Child {
-    let mut command = Command::new(root.join("node_modules/.bin/tsx"));
-    command
-        .arg("--tsconfig")
-        .arg(root.join("tsconfig.json"))
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../oracle/lockfile-cross-process.ts"))
-        .arg("unused")
-        .arg(root)
-        .arg(mode)
-        .arg(file);
-    if let Some(value) = extra {
-        command.arg(value);
-    }
-    command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("tsx must start the lock peer")
+/// A TypeScript lock peer. One buffered reader lives as long as the peer, so a line that arrives
+/// together with the previous one is kept rather than dropped with a per-call buffer.
+struct Peer {
+    child: Child,
+    stdout: BufReader<ChildStdout>,
 }
 
-fn read_line(child: &mut Child) -> String {
-    let mut line = String::new();
-    BufReader::new(child.stdout.as_mut().expect("peer stdout"))
-        .read_line(&mut line)
-        .expect("peer must print a line");
-    line.trim().to_owned()
+impl Peer {
+    fn spawn(root: &Path, mode: &str, file: &Path, extra: Option<&str>) -> Self {
+        let mut command = Command::new(root.join("node_modules/.bin/tsx"));
+        command
+            .arg("--tsconfig")
+            .arg(root.join("tsconfig.json"))
+            .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../oracle/lockfile-cross-process.ts"))
+            .arg("unused")
+            .arg(root)
+            .arg(mode)
+            .arg(file);
+        if let Some(value) = extra {
+            command.arg(value);
+        }
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("tsx must start the lock peer");
+        let stdout = BufReader::new(child.stdout.take().expect("peer stdout"));
+        Self { child, stdout }
+    }
+
+    fn read_line(&mut self) -> String {
+        let mut line = String::new();
+        self.stdout.read_line(&mut line).expect("peer must print a line");
+        line.trim().to_owned()
+    }
+
+    fn wait(mut self) -> std::process::ExitStatus {
+        self.child.wait().unwrap()
+    }
 }
 
 #[test]
@@ -166,13 +179,13 @@ fn rust_waits_for_a_typescript_holder_and_typescript_reports_rust_holders() {
     );
     let warm: Value = source.request(&json!({"id":0,"op":"read","authPath":auth_path,"provider":"anthropic"}));
     assert_eq!(warm["ok"], true);
-    let mut holder = spawn_peer(
+    let mut holder = Peer::spawn(
         &root,
         "hold-until-file",
         &auth_path,
         Some(source_release.to_str().unwrap()),
     );
-    assert_eq!(read_line(&mut holder), "LOCKED");
+    assert_eq!(holder.read_line(), "LOCKED");
     let request = json!({"id":1,"op":"async-lock-read","authPath":auth_path,"provider":"anthropic","readyPath":ready});
     let (sender, receiver) = std::sync::mpsc::channel();
     let source_thread = std::thread::spawn(move || {
@@ -195,17 +208,17 @@ fn rust_waits_for_a_typescript_holder_and_typescript_reports_rust_holders() {
     let expected = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(expected["ok"], true, "{expected}");
     source_thread.join().unwrap();
-    assert_eq!(read_line(&mut holder), "RELEASED");
-    assert!(holder.wait().unwrap().success());
+    assert_eq!(holder.read_line(), "RELEASED");
+    assert!(holder.wait().success());
 
     let native_release = dir.join("native-release");
-    let mut holder = spawn_peer(
+    let mut holder = Peer::spawn(
         &root,
         "hold-until-file",
         &auth_path,
         Some(native_release.to_str().unwrap()),
     );
-    assert_eq!(read_line(&mut holder), "LOCKED");
+    assert_eq!(holder.read_line(), "LOCKED");
     let backend = FileAuthStorageBackend::new(&JsString::from(auth_path.to_str().unwrap())).unwrap();
     let observed = Arc::new(std::sync::Mutex::new(None));
     let captured = Arc::clone(&observed);
@@ -235,8 +248,8 @@ fn rust_waits_for_a_typescript_holder_and_typescript_reports_rust_holders() {
     assert_eq!(read, Some(api_key("held")));
     assert_eq!(serde_json::to_value(read).unwrap(), expected["output"]["credential"]);
     assert!(waited >= Duration::from_millis(300), "Rust did not wait: {waited:?}");
-    assert_eq!(read_line(&mut holder), "RELEASED");
-    assert!(holder.wait().unwrap().success());
+    assert_eq!(holder.read_line(), "RELEASED");
+    assert!(holder.wait().success());
 
     // Rust holds the lock; TypeScript observes ELOCKED.
     let holder = runtime()
@@ -248,8 +261,8 @@ fn rust_waits_for_a_typescript_holder_and_typescript_reports_rust_holders() {
             },
         ))
         .expect("Rust holder");
-    let mut blocked = spawn_peer(&root, "try", &auth_path, None);
-    assert_eq!(read_line(&mut blocked), "ELOCKED ELOCKED");
+    let mut blocked = Peer::spawn(&root, "try", &auth_path, None);
+    assert_eq!(blocked.read_line(), "ELOCKED ELOCKED");
     let _ = blocked.wait();
     holder.release().unwrap();
 }
@@ -265,13 +278,13 @@ fn auth_file_symlink_aliases_share_typescript_and_rust_locks() {
     fs::write(&auth_path, r#"{"anthropic":{"type":"api_key","key":"held"}}"#).unwrap();
     std::os::unix::fs::symlink(&auth_path, &alias_path).unwrap();
 
-    let mut source_holder = spawn_peer(
+    let mut source_holder = Peer::spawn(
         &root,
         "hold-until-file",
         &auth_path,
         Some(source_release.to_str().unwrap()),
     );
-    assert_eq!(read_line(&mut source_holder), "LOCKED");
+    assert_eq!(source_holder.read_line(), "LOCKED");
     let backend = FileAuthStorageBackend::new(&JsString::from(alias_path.to_str().unwrap())).unwrap();
     let operation = backend.with_lock_async(Box::new(|_| Box::pin(async { Ok(None) })));
     tokio::pin!(operation);
@@ -292,8 +305,8 @@ fn auth_file_symlink_aliases_share_typescript_and_rust_locks() {
             }
         }
     });
-    assert_eq!(read_line(&mut source_holder), "RELEASED");
-    assert!(source_holder.wait().unwrap().success());
+    assert_eq!(source_holder.read_line(), "RELEASED");
+    assert!(source_holder.wait().success());
     assert!(
         !acquired_while_source_held,
         "Rust must wait for a TypeScript lock held through the target path"
@@ -312,8 +325,8 @@ fn auth_file_symlink_aliases_share_typescript_and_rust_locks() {
     locked_receiver
         .recv_timeout(Duration::from_secs(5))
         .expect("Rust must acquire the alias lock");
-    let mut blocked_typescript = spawn_peer(&root, "try", &auth_path, None);
-    let typescript_result = read_line(&mut blocked_typescript);
+    let mut blocked_typescript = Peer::spawn(&root, "try", &auth_path, None);
+    let typescript_result = blocked_typescript.read_line();
     release_sender.send(()).unwrap();
     rust_holder.join().unwrap().unwrap();
     let _ = blocked_typescript.wait();
@@ -336,13 +349,13 @@ fn held_lock_sync_reads_match_frozen_best_effort_snapshots() {
     let request = json!({"id":0,"op":"read","authPath":auth_path,"provider":"anthropic"});
     let initial: Value = source.request(&request);
     assert_eq!(initial["output"]["credential"], json!({"type":"api_key","key":"held"}));
-    let mut holder = spawn_peer(
+    let mut holder = Peer::spawn(
         &source_root(),
         "hold-until-file",
         &auth_path,
         Some(release.to_str().unwrap()),
     );
-    assert_eq!(read_line(&mut holder), "LOCKED");
+    assert_eq!(holder.read_line(), "LOCKED");
     let expected: Value = source.request(&request);
     assert_eq!(expected["ok"], true, "{expected}");
     assert_eq!(
@@ -354,8 +367,8 @@ fn held_lock_sync_reads_match_frozen_best_effort_snapshots() {
     let actual = storage.get("anthropic");
     assert_eq!(serde_json::to_value(actual).unwrap(), expected["output"]["credential"]);
     fs::write(&release, b"").unwrap();
-    assert_eq!(read_line(&mut holder), "RELEASED");
-    assert!(holder.wait().unwrap().success());
+    assert_eq!(holder.read_line(), "RELEASED");
+    assert!(holder.wait().success());
     let expected: Value = source.request(&request);
     storage.reload();
     let actual = storage.get("anthropic");
