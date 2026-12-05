@@ -325,6 +325,31 @@ impl CompletionCase {
     }
 }
 
+/// The stored request status and response plus the reply mailbox, in the oracle's shape.
+fn stored_completion_outcome(control_db_path: &JsString, request_id: i64) -> JsValue {
+    let completed = read_supervisor_request(control_db_path, request_id)
+        .unwrap()
+        .expect("request must remain in the database");
+    let mailbox = list_runtime_mailbox_messages(control_db_path).unwrap();
+    let mailbox = mailbox
+        .iter()
+        .map(|message| {
+            JsValue::object([
+                ("kind", js_json::to_value(&message.kind).unwrap()),
+                ("body", JsValue::String(message.body.clone())),
+                ("recipient", js_json::to_value(&message.recipient).unwrap()),
+                ("sender", js_json::to_value(&message.sender).unwrap()),
+                ("storeRef", js_json::to_value(&message.store_ref).unwrap()),
+            ])
+        })
+        .collect();
+    JsValue::object([
+        ("status", js_json::to_value(&completed.status).unwrap()),
+        ("response", completed.response.unwrap_or(JsValue::Null)),
+        ("mailbox", JsValue::Array(mailbox)),
+    ])
+}
+
 async fn compare_completion_case(source: &mut oracle::TsOracle, case: CompletionCase) {
     let CompletionCase {
         kind,
@@ -396,27 +421,7 @@ async fn compare_completion_case(source: &mut oracle::TsOracle, case: Completion
         .await
         .unwrap();
 
-    let completed = read_supervisor_request(&control_db_path, request_id)
-        .unwrap()
-        .expect("request must remain in the database");
-    let mailbox = list_runtime_mailbox_messages(&control_db_path).unwrap();
-    let mailbox = mailbox
-        .iter()
-        .map(|message| {
-            JsValue::object([
-                ("kind", js_json::to_value(&message.kind).unwrap()),
-                ("body", JsValue::String(message.body.clone())),
-                ("recipient", js_json::to_value(&message.recipient).unwrap()),
-                ("sender", js_json::to_value(&message.sender).unwrap()),
-                ("storeRef", js_json::to_value(&message.store_ref).unwrap()),
-            ])
-        })
-        .collect();
-    let actual = JsValue::object([
-        ("status", js_json::to_value(&completed.status).unwrap()),
-        ("response", completed.response.unwrap_or(JsValue::Null)),
-        ("mailbox", JsValue::Array(mailbox)),
-    ]);
+    let actual = stored_completion_outcome(&control_db_path, request_id);
     assert_eq!(actual, expected["output"]);
     if cancel_before_evaluation {
         assert_eq!(actual["status"], pi_js_compat::js_json!("cancelled"));
