@@ -329,6 +329,158 @@ fn valid_signatures_survive_for_the_same_provider_and_model_only() {
     assert_eq!(calls[1]["thoughtSignature"], "skip_thought_signature_validator");
 }
 
+fn history_signature_parts(model: &Model, provider: &str, api: &str, model_id: &str, signature: Option<&str>) -> Value {
+    let blocks = vec![
+        text_block("visible", signature),
+        thinking_block("analysis", signature),
+        tool_call("call_1", "lookup", signature),
+    ];
+    let context = context(vec![
+        user_text("hello"),
+        Message::Assistant(Box::new(assistant(blocks, provider, api, model_id))),
+    ]);
+    let converted = contents(model, &context);
+    converted[1]["parts"].clone()
+}
+
+#[test]
+fn gap_replay_signature_grammar_preserves_only_lexically_valid_strings() {
+    let valid = [
+        "-_8A",
+        "Az09+/ab",
+        "+/_-",
+        "-_8=",
+        "_w==",
+        "+/==",
+        "skip_thought_signature_validatoR",
+    ];
+    let invalid = [
+        "",
+        "-",
+        "-_",
+        "-_8",
+        "_-=",
+        "A===",
+        "====",
+        "A=BC",
+        "AA==AAAA",
+        "A.8A",
+        " A_A",
+        "ABC\n",
+        "éABC",
+        "skip_thought_signature_validator",
+    ];
+    let target = model("google-vertex", "google-vertex", "gemini-3-pro", false);
+    for signature in valid {
+        let parts = history_signature_parts(&target, &target.provider, &target.api, &target.id, Some(signature));
+        assert_eq!(
+            parts,
+            json!([
+                {"text":"visible","thoughtSignature":signature},
+                {"thought":true,"text":"analysis","thoughtSignature":signature},
+                {"functionCall":{"name":"lookup","args":{"command":"ls"},"id":"call_1"},"thoughtSignature":signature}
+            ]),
+            "{signature:?}"
+        );
+    }
+    for signature in invalid {
+        let parts = history_signature_parts(&target, &target.provider, &target.api, &target.id, Some(signature));
+        assert_eq!(
+            parts,
+            json!([
+                {"text":"visible"}, {"thought":true,"text":"analysis"},
+                {"functionCall":{"name":"lookup","args":{"command":"ls"},"id":"call_1"}}
+            ]),
+            "{signature:?}"
+        );
+    }
+}
+
+#[test]
+fn gap_replay_signature_requires_matching_provider_api_and_model() {
+    let target = model("google-vertex", "google-vertex", "gemini-3-pro", false);
+    for (provider, api, id) in [
+        ("other-provider", target.api.as_str(), target.id.as_str()),
+        (target.provider.as_str(), "google-generative-ai", target.id.as_str()),
+        (target.provider.as_str(), target.api.as_str(), "other-model"),
+    ] {
+        let parts = history_signature_parts(&target, provider, api, id, Some("-_8A"));
+        assert_eq!(
+            parts,
+            json!([
+                {"text":"visible"},
+                {"functionCall":{"name":"lookup","args":{"command":"ls"},"id":"call_1"}}
+            ]),
+            "{provider}/{api}/{id}"
+        );
+    }
+}
+
+#[test]
+fn gap_whitespace_replay_requires_signature_and_unsigned_call_sentinel_depends_on_model() {
+    let cases = [
+        ("google-generative-ai", "gemini-2.0-flash", false, None),
+        (
+            "google-generative-ai",
+            "gemini-2.0-flash",
+            true,
+            Some("skip_thought_signature_validator"),
+        ),
+        (
+            "google-generative-ai",
+            "GEMINI-2.5-FLASH",
+            false,
+            Some("skip_thought_signature_validator"),
+        ),
+        (
+            "google-generative-ai",
+            "GEMINI-3-PRO",
+            false,
+            Some("skip_thought_signature_validator"),
+        ),
+        ("google-vertex", "gemini-3-pro", true, None),
+    ];
+    for (api, id, reasoning, sentinel) in cases {
+        let provider = if api == "google-vertex" {
+            "google-vertex"
+        } else {
+            "google"
+        };
+        let mut target = model(api, provider, id, false);
+        target.reasoning = reasoning;
+        let blocks = vec![
+            text_block(" \t", Some("+/_-")),
+            thinking_block(" \n", Some("+/_-")),
+            text_block(" \t", Some("bad")),
+            thinking_block(" \n", Some("bad")),
+            tool_call("call_1", "lookup", None),
+            tool_call("call_2", "lookup", Some("bad")),
+        ];
+        let context = context(vec![
+            user_text("hello"),
+            Message::Assistant(Box::new(assistant(blocks, provider, api, id))),
+        ]);
+        let converted = contents(&target, &context);
+        let parts = converted[1]["parts"].as_array().unwrap();
+        assert_eq!(
+            &parts[..2],
+            [
+                json!({"text":" \t","thoughtSignature":"+/_-"}),
+                json!({"thought":true,"text":" \n","thoughtSignature":"+/_-"})
+            ]
+        );
+        assert_eq!(parts.len(), 4, "{api}/{id}");
+        for call in &parts[2..] {
+            assert_eq!(call["functionCall"]["name"], "lookup");
+            assert_eq!(
+                call.get("thoughtSignature"),
+                sentinel.map(Value::from).as_ref(),
+                "{api}/{id}"
+            );
+        }
+    }
+}
+
 #[test]
 fn non_gemini3_models_omit_tool_call_ids() {
     let model = model("google-generative-ai", "google", "gemini-2.5-flash", false);
