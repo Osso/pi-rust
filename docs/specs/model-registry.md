@@ -13,10 +13,10 @@ Built-in registry entries follow the [retained catalog](chat-catalogs.md). The [
 - [x] A built-in provider may use an `apiKey`-only `models.json` entry; its built-in models remain available and use that key for request auth.
 - [x] Read top-level `pools` as an ordered map of named member references and expose the configured synthetic pool models in the registry. Keep an unfiltered catalog for disabled-model ID checks; filter disabled providers/models before pool construction and append synthetic pools to the visible model list.
 - [x] Accept `openRouterRouting` in OpenAI completions and Responses compat records. Merge provider-level and model-level routing settings at the top level. When both values for a routing field are non-null objects and not arrays, merge their fields one level deep; arrays and scalars replace. Send the merged routing value in the OpenAI-completions request's `provider` field.
-- [ ] `create(AuthStorage, optional models path)` and `in_memory(AuthStorage)` synchronously load models; `refresh()` reloads auth/config and reapplies registered providers synchronously.
-- [ ] Custom model validation, default fields, replacement order, provider/model overrides, headers and compat merges match frozen behavior; human strings and unknown model fields remain lossless.
-- [ ] Request auth uses AuthStorage before provider config; provider/model/static header precedence, authHeader errors, status labels and display names match frozen behavior.
-- [ ] SDK/session/RPC/UI/CLI consumers use the registry and AuthStorage directly. OAuth provider discovery and API-key login options match the frozen interactive helpers. Startup uses only a fresh OpenRouter cache, merged with bundled models winning collisions.
+- [x] `create(AuthStorage, optional models path)` and `in_memory(AuthStorage)` synchronously load models; `refresh()` reloads auth/config and reapplies registered providers synchronously.
+- [x] Custom model validation, default fields, replacement order, provider/model overrides, headers and compat merges match frozen behavior; human strings and unknown model fields remain lossless.
+- [x] Request auth uses AuthStorage before provider config; provider/model/static header precedence, authHeader errors, status labels and display names match frozen behavior.
+- [x] SDK/session/RPC/UI/CLI consumers use the registry and AuthStorage directly. OAuth provider discovery and API-key login options match the frozen interactive helpers. Startup uses only a fresh OpenRouter cache, merged with bundled models winning collisions.
 
 ## Extension model registration inputs
 
@@ -52,7 +52,7 @@ Registered raw/simple callbacks preserve synchronous throws according to the sha
 
 ## Known gaps (current cycle)
 
-Registry configuration, registration, auth, cache, disabled-model, and pool integration are tracked in the [symbol/branch map](../porting/traceability/model-registry.md) and [pool spec](model-pools.md). The final integrated acceptance gate remains parent-owned. RPC has its own serialization proof/approval boundary; this module does not add a second wire representation.
+Registry configuration, registration, auth, cache, disabled-model, and pool integration are tracked in the [symbol/branch map](../porting/traceability/model-registry.md) and [pool spec](model-pools.md). The four constructor, configuration, request-auth and consumer rows closed on 2026-12-04 on the whole-module map plus the listed tests (54/54 `model_registry*` tests pass on rustc 1.100.1 with pinned Node v26.11.1). RPC has its own serialization proof/approval boundary; this module does not add a second wire representation.
 
 ## Out of scope
 
