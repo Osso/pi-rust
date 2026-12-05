@@ -109,8 +109,8 @@ def inside(proof, binary):
     (proof / "agent/auth.json").write_text("{}")
     work = proof / "work"
     work.mkdir()
-    (proof / "deps").mkdir()
-    test_binary = proof / "deps/pi"
+    (proof / "build/pi/0/out").mkdir(parents=True)
+    test_binary = proof / "build/pi/0/out/pi"
     test_binary.symlink_to(binary)
     command = [str(ROOT / "scripts/cargo-runner.sh"), str(test_binary)]
     assert_gone(interactive(command, environment, work, proof / "interactive.raw"))

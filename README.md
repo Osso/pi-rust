@@ -73,7 +73,9 @@ installed `rg` and `fd` on the host PATH, and permitted unprivileged
 network/mount namespaces. Missing/unsupported isolation fails closed; no unsandboxed
 fallback. `.cargo/config.toml` routes compiled test binaries through
 `scripts/cargo-runner.sh` and `scripts/test-sandbox.py`, including the Cargo phases
-of `run-tests.sh`. Ordinary `cargo run` is deliberately unchanged.
+of `run-tests.sh`. Ordinary `cargo run` is deliberately unchanged: only uplifted
+binaries in a profile directory or its `examples/` run directly. Every other
+binary is sandboxed, so a Cargo build-dir layout change cannot bypass isolation.
 
 Real-runner Pyrun differential coverage requires installed `pyrun-jsonl`;
 fd-backed autocomplete coverage requires `fd`. Missing tools, failed probes, and
