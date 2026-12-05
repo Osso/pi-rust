@@ -4,9 +4,9 @@ Supervisor mail routes local and remote Supervisor requests, replies, question a
 
 ## What it must do
 
-- [ ] Persist each request's reply route and cancel only the request matching its sender session and route request ID, when its status is pending, claimed, or escalated; do not cancel completed questions.
+- [x] Persist each request's reply route and cancel only the request matching its sender session and route request ID, when its status is pending, claimed, or escalated; do not cancel completed questions.
 - [x] Queue remote requests, cancellations, replies, and inspection requests under the `supervisor-mail` store path with the pinned message IDs, envelope JSON, and host routing.
-- [ ] Include `localAnswers` in cancellation input and the remote envelope, and store those answers with `answeredBy: "local"`.
+- [x] Include `localAnswers` in cancellation input and the remote envelope, and store those answers with `answeredBy: "local"`.
 - [x] Ingest relayed requests and cancellations into the local Supervisor queue, attach the relay peer as the reply host, and wake the Supervisor only for queue changes.
 - [x] Deliver a reply to its active waiter; turn a relay not-running notice into an error reply without cancelling the queued request.
 - [x] Keep an unclaimed question answer available to the inbox; drop a late escalation only when the same question was answered locally.
@@ -39,7 +39,7 @@ Supervisor mail routes local and remote Supervisor requests, replies, question a
 
 ## Known gaps (current cycle)
 
-- [ ] Add `answer`, `answers`, and `escalate` to the Rust structured response tool; its separate source row remains open.
+None. The structured response tool accepts `answer`, `answers` and `escalate` ([Supervisor response tool](supervisor-response-tool.md); `differential_supervisor_response.rs`, `differential_supervisor_service.rs` escalate cases). Route-scoped cancellation, completed-question refusal and `localAnswers` stored as `answeredBy: "local"` are compared with frozen storage in both directions by `supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways`.
 
 ## Out of scope
 
