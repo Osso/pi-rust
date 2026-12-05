@@ -14,6 +14,7 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 - [x] Transfer proxy ownership to a live Pi process that resumes the session.
 - [x] Expire each idle Python after the configured idle interval; after owner exit, expire idle Python processes and remove the proxy socket and log when no connection or Python remains.
 - [x] Start the proxy outside the owner's process tree so Pi restarts do not leave an unreaped child.
+- [x] When the owner runs in a systemd user service, start the proxy in its own user scope so a service restart keeps named contexts and running evaluations (Rust-only fix, approved 2026-12-05).
 - [x] Reject a second evaluation of a busy named session immediately with the supported wait, cancel or alternate-session guidance.
 - [x] Cancel Python when the requesting socket disconnects, and do not connect for an already-aborted request.
 

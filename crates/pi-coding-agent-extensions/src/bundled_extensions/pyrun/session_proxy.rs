@@ -266,7 +266,18 @@ fn spawn_pyrun_session_proxy(
     log_path: &Path,
     log: std::fs::File,
 ) -> Result<Child, JsString> {
+    use crate::core::detached_runner_scope::{RunnerInvocation, read_own_cgroup, runner_invocation_outside_service};
     let session_directory = node_dirname(&target.session_path);
+    // Rust-only (approved 2026-12-05): like the detached runners, a proxy started by a systemd
+    // user service runs in its own scope, so a service restart keeps named Python contexts and
+    // the evaluations detached runners are still streaming. Frozen leaves it in the service cgroup.
+    let invocation = runner_invocation_outside_service(
+        RunnerInvocation {
+            executable: pi_js_compat::node_fs::decode_node_path(executable.as_os_str()),
+            args: vec![PYRUN_SESSION_PROXY_MODE.into()],
+        },
+        &read_own_cgroup(),
+    );
     pi_js_compat::node_child_process::set_node_detached(
         Command::new("/bin/sh")
             .args([
@@ -277,8 +288,8 @@ fn spawn_pyrun_session_proxy(
                     .to_str()
                     .ok_or_else(|| JsString::from("Pyrun log path is not UTF-8"))?,
             ])
-            .arg(executable)
-            .arg(PYRUN_SESSION_PROXY_MODE)
+            .arg(js_json::encode_node_utf8(&invocation.executable))
+            .args(invocation.args.iter().map(js_json::encode_node_utf8))
             .current_dir(js_json::encode_node_utf8(&session_directory))
             .env_clear()
             .envs(pi_js_compat::process_env::vars())

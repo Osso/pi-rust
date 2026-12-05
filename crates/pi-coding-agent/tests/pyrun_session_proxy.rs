@@ -74,16 +74,19 @@ fn process_parent(pid: u32) -> u32 {
 }
 
 fn target(directory: &TempDir, runner: &str) -> PyrunSessionProxyTarget {
+    target_at(directory.path(), runner)
+}
+
+fn target_at(directory: &Path, runner: &str) -> PyrunSessionProxyTarget {
     PyrunSessionProxyTarget {
         runner_options: PyrunRunnerOptions {
             command: Some(runner.into()),
             args: Some(Vec::new()),
-            cwd: Some(directory.path().to_str().expect("utf-8 test path").into()),
+            cwd: Some(directory.to_str().expect("utf-8 test path").into()),
             detached: Some(false),
             ..Default::default()
         },
         session_path: directory
-            .path()
             .join("session.jsonl")
             .to_str()
             .expect("utf-8 test path")
@@ -387,4 +390,79 @@ async fn pre_aborted_named_session_does_not_connect() {
         .await
         .unwrap_err();
     assert_eq!(error, "Pyrun evaluation aborted");
+}
+
+const SERVICE_PROOF_RUNNER: &str = r#"
+import json, sys, time
+context = {}
+for line in sys.stdin:
+    request = json.loads(line)
+    if request["code"] == "set":
+        context["value"] = 41
+    else:
+        time.sleep(2)
+    print(json.dumps({"type":"completed","executed":request["code"],"value":context.get("value", 0) + (request["code"] != "set")}), flush=True)
+"#;
+
+/// Child for `named_context_and_running_evaluation_survive_owner_service_stop`: runs as the
+/// systemd user service that owns the proxy, sets a named context, publishes the socket and waits.
+#[tokio::test]
+#[ignore = "started by named_context_and_running_evaluation_survive_owner_service_stop"]
+async fn owner_service_child() {
+    let directory = Path::new(&std::env::var("PI_PYRUN_SERVICE_PROOF_DIR").unwrap()).to_owned();
+    let runner = directory.join("fake-pyrun").to_str().unwrap().to_owned();
+    // A short idle limit lets the proxy exit soon after the proof's last evaluation.
+    let socket = ensure_proxy(target_at(&directory, &runner), Some(5_000)).await;
+    let client = PyrunSessionClient::new(socket.clone(), owner(), directory.to_str().unwrap().into());
+    assert_eq!(
+        evaluate(&client, "set", Some("proof")).await.unwrap().value,
+        Some(json!(41))
+    );
+    std::fs::write(directory.join("socket.tmp"), socket.to_str().unwrap()).unwrap();
+    std::fs::rename(directory.join("socket.tmp"), directory.join("socket")).unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+}
+
+/// Live proof on the real systemd user manager (the test sandbox has no user bus): run the
+/// suite_extensions binary outside the sandbox with `--ignored --exact` and this test's path.
+/// Stopping the owning service kills its cgroup; the proxy must survive in its own scope, keep
+/// the named context, and finish an evaluation that was running during the stop.
+#[tokio::test]
+#[ignore = "needs the real systemd user manager"]
+async fn named_context_and_running_evaluation_survive_owner_service_stop() {
+    let directory = tempfile::tempdir().unwrap();
+    write_runner(directory.path(), SERVICE_PROOF_RUNNER);
+    let unit = format!("pi-pyrun-proxy-proof-{}", std::process::id());
+    let status = Command::new("systemd-run")
+        .args(["--user", "--quiet", "--collect", "-p", "KillMode=control-group"])
+        .arg(format!("--unit={unit}"))
+        .arg(format!(
+            "--setenv=PI_PYRUN_SERVICE_PROOF_DIR={}",
+            directory.path().display()
+        ))
+        .arg(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "pyrun_session_proxy::owner_service_child"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let published = directory.path().join("socket");
+    wait_for(|| published.exists(), "the service to start the proxy").await;
+    let socket = std::path::PathBuf::from(std::fs::read_to_string(&published).unwrap());
+    let client = PyrunSessionClient::new(socket, owner(), directory.path().to_str().unwrap().into());
+    let running = tokio::spawn(async move { evaluate(&client, "add one", Some("proof")).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let stopped = Command::new("systemctl")
+        .args(["--user", "stop", &unit])
+        .status()
+        .unwrap();
+    assert!(stopped.success());
+    let result = running
+        .await
+        .unwrap()
+        .expect("the running evaluation survives the service stop");
+    assert_eq!(
+        result.value,
+        Some(json!(42)),
+        "the named context survives the service stop"
+    );
 }

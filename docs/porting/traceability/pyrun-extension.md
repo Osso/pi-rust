@@ -208,6 +208,7 @@ connection remains.
 | owner transfer survives the original owner's exit | `a_new_owner_takes_over_a_named_session_before_the_old_owner_is_reaped` |
 | pre-abort does not connect; concurrent ensures share startup | `pre_aborted_named_session_does_not_connect`; `concurrent_ensures_share_one_proxy_start` |
 | socket basename matches frozen SHA-256 key construction | bidirectional `runnerWire` oracle and real proxy startup |
+| approved Rust-only fix 2026-12-05: an owner in a systemd user service starts the proxy through `runner_invocation_outside_service` (`systemd-run --user --scope`, as the detached runners do); frozen `session-proxy.ts:116` leaves it in the service cgroup, so each `pi-server` restart (`KillMode=control-group`) killed every proxy and failed running named evaluations with `Pyrun session proxy closed the connection` (3 production jobs, 2026-12-04/05) | live user-manager proof `named_context_and_running_evaluation_survive_owner_service_stop` (ignored in the sandbox, which has no user bus; run the `suite_extensions` binary with `--ignored --exact`): a transient service sets a named context, the service is stopped during a running evaluation, the evaluation returns the kept context. Without the fix it fails at the stop. |
 
 The proxy is dispatched before the CLI Tokio runtime is built because it creates
 its own runtime. Library callers use the asynchronous entry point. The transport
