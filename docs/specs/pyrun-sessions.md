@@ -33,6 +33,7 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 - [x] Write version-4 launch manifests with an optional `sessionSocketPath` and validate their checksum, version and required field shapes.
 - [x] Match a restored tool call while ignoring only its volatile `params.pi` snapshot.
 - [x] Dispatch foreground Pi bridge requests without blocking detached-job observation, and stop response polling when the evaluation has settled.
+- [x] Once a detach succeeds, return the detached result even if the job settles before the evaluation observes the detach; the outcome arrives as the detached tool-call completion. (Bug fix: a job that completed in that window was returned as an error whose message was its completion summary.)
 - Consume a previously queued bridge request without dispatching it or sending a response if the recorded job is terminal (`Completed`, `Aborted`, or `Failed`) and its owner and runner identity match. Reject requests for other nonrunning jobs, missing records or mismatched identities as errors. This is an approved behavior difference from pinned TypeScript, which throws for the matching terminal-job case. The wire format is unchanged.
 
 ## How it works
@@ -56,7 +57,7 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 
 - `crates/pi-coding-agent/tests/pyrun_session_proxy.rs` — shared proxy, per-name/cwd contexts, process-tree ownership, startup, owner transfer, idle restart, busy rejection, cancellation and bridge relay.
 - `crates/pi-coding-agent/tests/pyrun_extension.rs` — FIFO, cwd, JSON semantics, bridge replies and abort behavior.
-- `crates/pi-coding-agent/tests/bin/pyrun_detached_lifecycle.rs` — real named and unnamed detached launches, cwd, context reuse and Pi bridge relay through production dispatch.
+- `crates/pi-coding-agent/tests/bin/pyrun_detached_lifecycle.rs` — real named and unnamed detached launches, cwd, context reuse and Pi bridge relay through production dispatch; `FreshRun::DetachedCompletesBeforeObserved` settles the job inside the detach callback.
 - `crates/pi-coding-agent/tests/detached_pyrun.rs` — manifest validation and invocation.
 - `crates/pi-coding-agent/tests/detached_pyrun_evaluation.rs` — restore, replay, bridge and observation behavior.
 - `crates/pi-coding-agent/tests/detached_pyrun_runner_process.rs` — process-boundary settlement and bridge behavior.

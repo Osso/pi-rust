@@ -59,14 +59,24 @@ fn main() {
         std::process::exit(outcome.exit_code.unwrap_or(0));
     }
     runtime.block_on(async {
-        run_fresh_evaluation(false).await;
-        run_fresh_evaluation(true).await;
+        run_fresh_evaluation(FreshRun::Foreground).await;
+        run_fresh_evaluation(FreshRun::Detached).await;
+        run_fresh_evaluation(FreshRun::DetachedCompletesBeforeObserved).await;
         run_named_evaluations().await;
     });
     println!("PASS: fresh and named Pyrun evaluations complete through the real runner");
 }
 
-async fn run_fresh_evaluation(detach: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FreshRun {
+    Foreground,
+    Detached,
+    /// The detached job finalizes before the evaluation loop observes the detach.
+    DetachedCompletesBeforeObserved,
+}
+
+async fn run_fresh_evaluation(run: FreshRun) {
+    let detach = run != FreshRun::Foreground;
     let directory = tempfile::tempdir().unwrap();
     let cwd = directory.path().to_str().unwrap();
     let control_path: JsString = directory.path().join("control.sqlite").to_str().unwrap().into();
@@ -85,6 +95,8 @@ async fn run_fresh_evaluation(detach: bool) {
     assert!(!artifacts.exists(), "the test must launch, not replay or resume");
     let detach_registry = registry.clone();
     let release_output = release.clone();
+    let callback_control_path = control_path.clone();
+    let callback_session_path = session_path.clone();
     let result = run_durable_detachable_pyrun_evaluation(DurablePyrunEvaluationInput {
         agent_id: Some("pyrun_1".into()),
         ctx,
@@ -94,6 +106,9 @@ async fn run_fresh_evaluation(detach: bool) {
             if detach {
                 assert!(detach_registry.detach_running().unwrap());
                 std::fs::write(&release_output, "ready").unwrap();
+                if run == FreshRun::DetachedCompletesBeforeObserved {
+                    block_until_job_completed(&callback_control_path, &callback_session_path);
+                }
             }
             Ok(())
         })),
@@ -120,7 +135,12 @@ async fn run_fresh_evaluation(detach: bool) {
     assert!(!registry.has_running());
     let details = result.details.unwrap();
     if detach {
-        assert_eq!(details["type"], json!("detached"));
+        assert_eq!(
+            details["type"],
+            json!("detached"),
+            "{}",
+            json::stringify_lossless(&details)
+        );
         assert_eq!(details["backgroundJobId"], json!("pyrun_1"));
         wait_for_completed_job(&control_path, &session_path).await;
     } else {
@@ -280,6 +300,17 @@ fn assert_session_manifest(job_directory: &std::path::Path, session_id: Option<&
         expects_socket,
         "session {session_id:?}: the launch manifest must omit the proxy socket for unnamed calls"
     );
+}
+
+fn block_until_job_completed(control: &JsString, session: &JsString) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while read_multi_agent_agent(control, session, "pyrun_1")
+        .unwrap()
+        .is_none_or(|agent| agent.lifecycle != AgentLifecycle::Completed)
+    {
+        assert!(Instant::now() < deadline, "detached runner did not finalize");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 async fn wait_for_completed_job(control: &JsString, session: &JsString) {

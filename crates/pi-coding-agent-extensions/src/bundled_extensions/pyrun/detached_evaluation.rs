@@ -967,7 +967,6 @@ async fn observe_detachable_pyrun_evaluation(
     };
     let mut output_cursor = JsonLineCursor::new();
     let mut result: Option<CanonicalPyrunEvalResult> = None;
-    let mut terminal_agent: Option<AgentNode> = None;
     let report_progress = create_pyrun_progress_reporter(input.on_update.clone());
     let mut progress =
         super::detached_progress::ArtifactProgressAccumulator::new(report_progress.callback(), ARTIFACT_POLL_MS);
@@ -1015,20 +1014,9 @@ async fn observe_detachable_pyrun_evaluation(
             if ownership.is_none() && !artifact_read.has_unread_bytes {
                 check_foreground_runner_liveness(&runner.process_identity, &mut next_liveness)?;
             }
-            if let Some(ownership) = &ownership
-                && let Some(agent) = controller
-                    .observe(&ownership.agent.id)
-                    .map_err(|error| HandlerError::new(error.message()))?
-            {
-                terminal_agent = Some(agent);
-            }
-            if terminal_agent
-                .as_ref()
-                .is_some_and(|agent| !crate::core::multi_agent_store::is_active_lifecycle(agent.lifecycle))
-            {
-                break;
-            }
-            if ownership.is_some() && detach_state.is_activated() {
+            // A successful detach owns the job even if it already settled: its terminal
+            // state reaches the session as a detached tool-call completion.
+            if ownership.is_some() {
                 ensure_pyrun_output_file(&runner.artifacts.output_path)?;
                 return Ok(detached_result(
                     &input.params,
@@ -1044,13 +1032,6 @@ async fn observe_detachable_pyrun_evaluation(
             }
             wait_for_pyrun_activity(input.signal.as_ref(), &detach_state, &wakeup, &mut cancel_applied).await?;
         }
-        format_settled_pyrun_evaluation(
-            &input.params,
-            result,
-            terminal_agent,
-            &report_progress,
-            has_truncated_progress,
-        )
     }
     .await;
     progress.close();
@@ -1151,27 +1132,6 @@ async fn wait_for_pyrun_activity(
         _ => sleep.await,
     }
     Ok(())
-}
-
-fn format_settled_pyrun_evaluation(
-    params: &PyrunEvalParams,
-    result: Option<CanonicalPyrunEvalResult>,
-    terminal_agent: Option<AgentNode>,
-    report_progress: &PyrunProgressReporter,
-    has_truncated_progress: bool,
-) -> Result<AgentToolResult, HandlerError> {
-    if let Some(result) = result {
-        return Ok(format_durable_pyrun_result(
-            params,
-            result,
-            report_progress,
-            has_truncated_progress,
-        ));
-    }
-    let Some(agent) = terminal_agent else {
-        return Err(HandlerError::new("Detached Pyrun job terminal state is unavailable"));
-    };
-    Ok(format_terminal_agent_error(params, &agent))
 }
 
 /// `runDurableDetachablePyrunEvaluation`.
