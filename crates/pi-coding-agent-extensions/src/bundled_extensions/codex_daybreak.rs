@@ -10,7 +10,7 @@ use crate::core::extensions::types::{
     BeforeProviderRequestEvent, ExtensionApi, ExtensionContext, HandlerError, NotifyType,
 };
 use crate::core::footer_data_provider::ExtensionStatus;
-use crate::core::session_history::read_session_history_reverse;
+use crate::core::session_history::read_session_custom_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
 
 const DAYBREAK_ENTRY: &str = "codex-daybreak";
@@ -54,7 +54,8 @@ fn update_status(ctx: &ExtensionContext, enabled: bool, model: Option<&Model>) -
 
 fn read_persisted_program(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
     let manager = ctx.session_manager()?;
-    let history = read_session_history_reverse(manager.get_branch(None), manager.get_session_file());
+    let history =
+        read_session_custom_history_reverse(manager.get_branch(None), manager.get_session_file(), DAYBREAK_ENTRY);
     for entry in history {
         let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
         let known = entry.known();

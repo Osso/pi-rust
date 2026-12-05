@@ -11,7 +11,7 @@ use crate::core::extensions::types::{
     AgentSettledEvent, BoxFuture, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, NotifyType,
     SendUserMessageOptions, SessionStartEvent, UserMessageContent, UserMessageDelivery,
 };
-use crate::core::session_history::read_session_history_reverse;
+use crate::core::session_history::read_session_custom_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
 use crate::core::tools::node_fs::node_fs_error;
 use crate::utils::paths::node_resolve;
@@ -151,7 +151,11 @@ fn unchecked_item_pattern() -> &'static JsRegex {
 
 fn read_persisted_active_plan(ctx: &ExtensionContext) -> Result<Option<ActivePlan>, HandlerError> {
     let session_manager = ctx.session_manager()?;
-    let history = read_session_history_reverse(session_manager.get_branch(None), session_manager.get_session_file());
+    let history = read_session_custom_history_reverse(
+        session_manager.get_branch(None),
+        session_manager.get_session_file(),
+        ACTIVE_PLAN_ENTRY_TYPE,
+    );
     for entry in history {
         let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
         let known = entry.known();

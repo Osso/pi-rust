@@ -996,7 +996,7 @@ impl SessionEntry {
         }
     }
 
-    fn object(&self) -> Cow<'_, JsObject> {
+    pub(crate) fn object(&self) -> Cow<'_, JsObject> {
         match self {
             Self::Unknown(object) => Cow::Borrowed(&object.0),
             Self::Known(_) => {

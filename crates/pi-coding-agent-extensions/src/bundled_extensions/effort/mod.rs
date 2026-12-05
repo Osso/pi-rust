@@ -12,7 +12,7 @@ use crate::core::extensions::types::{
     BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, ExtensionApi, ExtensionCommandContext,
     ExtensionContext, HandlerError, NotifyType, SessionTreeEvent, ThinkingLevelSelectEvent,
 };
-use crate::core::session_history::read_session_history_reverse;
+use crate::core::session_history::read_session_custom_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
 use crate::modes::interactive::theme::ThemeColor;
 
@@ -128,7 +128,11 @@ fn clear_editor(ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
 
 fn restore_delegation_mode(state: &DelegationState, ctx: &ExtensionContext) -> Result<(), HandlerError> {
     let session_manager = ctx.session_manager()?;
-    let history = read_session_history_reverse(session_manager.get_branch(None), session_manager.get_session_file());
+    let history = read_session_custom_history_reverse(
+        session_manager.get_branch(None),
+        session_manager.get_session_file(),
+        DELEGATION_MODE_ENTRY,
+    );
     for entry in history {
         let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
         let known = entry.known();
