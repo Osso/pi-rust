@@ -17557,7 +17557,10 @@ mod ui_tests {
         mode.ui.process_events();
     }
 
-    fn settings_file(agent_dir: &Path) -> serde_json::Value {
+    /// Reads `settings.json` after persisting queued writes. Releasing the settings guard drains
+    /// writes on a background thread, so a plain read races that thread.
+    fn settings_file(mode: &InteractiveMode, agent_dir: &Path) -> serde_json::Value {
+        mode.session().settings_manager().flush();
         let path = agent_dir.join("settings.json");
         let content = std::fs::read_to_string(&path).expect("settings.json must be written");
         serde_json::from_str(&content).expect("settings.json must be valid JSON")
@@ -17594,7 +17597,7 @@ mod ui_tests {
                 .await;
                 assert!(output.contains("HTTP idle timeout: disabled"));
 
-                let value = settings_file(agent_dir.path());
+                let value = settings_file(&mode, agent_dir.path());
                 assert_eq!(value.get("httpIdleTimeoutMs"), Some(&serde_json::json!(0)));
             })
             .await;
@@ -17633,7 +17636,7 @@ mod ui_tests {
                     .iter()
                     .any(|write| write.contains("\x1b[38;2;90;128;128m→ light"));
                 assert!(
-                    settings_file(agent_dir.path()).get("theme").is_none(),
+                    settings_file(&mode, agent_dir.path()).get("theme").is_none(),
                     "preview must not save"
                 );
 
@@ -17660,7 +17663,7 @@ mod ui_tests {
                     .expect("interactive result");
                 assert!(returned_to_list, "confirmation must return to the settings list");
                 assert!(applied_dark, "settings list must render the dark accent");
-                assert_eq!(settings_file(agent_dir.path())["theme"], "dark");
+                assert_eq!(settings_file(&mode, agent_dir.path())["theme"], "dark");
             })
             .await;
     }
@@ -17804,7 +17807,7 @@ mod ui_tests {
                 .await;
                 assert!(output.contains("Saved sandbox profile full-access to global scope."));
 
-                let value = settings_file(agent_dir.path());
+                let value = settings_file(&mode, agent_dir.path());
                 assert_eq!(value.get("sandboxProfile"), Some(&serde_json::json!("full-access")));
             })
             .await;
@@ -17897,7 +17900,7 @@ mod ui_tests {
                     output.contains("Saved approval preset to global settings. Restart pi for this to take effect.")
                 );
 
-                let value = settings_file(agent_dir.path());
+                let value = settings_file(&mode, agent_dir.path());
                 assert_eq!(
                     value.get("approvalPreset"),
                     Some(&serde_json::json!("llm-approved-deny"))
@@ -19212,7 +19215,7 @@ mod ui_tests {
                 })
                 .await;
                 assert!(output.contains("Model selection saved to settings"));
-                let value = settings_file(agent_dir.path());
+                let value = settings_file(&mode, agent_dir.path());
                 assert_eq!(value.get("enabledModels"), Some(&serde_json::json!(["faux/faux-1"])));
 
                 terminal.borrow_mut().send_input("\u{1b}");
@@ -19291,7 +19294,7 @@ mod ui_tests {
                 .await;
                 assert!(output.contains("Model selection saved to settings"));
                 assert_eq!(
-                    settings_file(agent_dir.path()).get("enabledModels"),
+                    settings_file(&mode, agent_dir.path()).get("enabledModels"),
                     Some(&serde_json::json!(["faux/faux-1:high"])),
                 );
 
