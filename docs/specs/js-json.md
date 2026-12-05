@@ -54,7 +54,7 @@ The audit has six uncertain groups (despite the brief's count of five): scanning
 
 ## Known gaps (current cycle)
 
-- [ ] Independently verify integrated model-data consumption (`f2ec514`), including the original-UTF-16 timestamp adapter at `3e6cb09`. Integration is complete; validator parity and Batch A acceptance remain pending.
+- [x] Model-data consumption (`f2ec514`, timestamp adapter `3e6cb09`) no longer needs verification: frozen `4f9e6f8a4` removed `model-data.ts`/`check-model-data.ts`, and the native module, validator and tests were deleted ([model-data tools — retired](model-data-tools.md)). V8 date parsing from that integration stays covered by `pi-js-compat::differential_date_parse`.
 
 ## Out of scope
 
