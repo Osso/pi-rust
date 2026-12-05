@@ -14,7 +14,8 @@ use pi_coding_agent::bundled_extensions::claude_bash_hook::{ClaudeBashHookOption
 use pi_coding_agent::core::agent_session::get_assistant_message_text;
 use pi_coding_agent::core::extensions::types::{
     AgentEndEvent, ExtensionApi, ExtensionContext, HandlerError, LoadExtensionsResult, MessageEndEvent,
-    MessageEndEventResult, ToolName, ToolResultEvent, ToolResultEventResult, TurnEndEvent,
+    MessageEndEventResult, ModelRequestEndEvent, ModelRequestStartEvent, ToolName, ToolResultEvent,
+    ToolResultEventResult, TurnEndEvent,
 };
 use pi_coding_agent::core::runtime_message_markers::RuntimeMessageMarker;
 
@@ -223,6 +224,69 @@ async fn message_end_override_reaches_finalized_assistant_message() {
             ("agent_end", OVERRIDDEN_COST),
             ("final live state", OVERRIDDEN_COST),
             ("session transcript", OVERRIDDEN_COST),
+        ],
+    );
+    fixture.session.dispose();
+}
+
+fn record_event<E: Send + 'static>(
+    events: &Arc<Mutex<Vec<&'static str>>>,
+    name: &'static str,
+) -> impl Fn(E, ExtensionContext) -> BoxFuture<'static, Result<Option<()>, HandlerError>> + Send + Sync + 'static {
+    let events = Arc::clone(events);
+    move |_event, _ctx| {
+        events.lock().unwrap().push(name);
+        Box::pin(async { Ok(None) })
+    }
+}
+
+// agents-core times the foreground wait_agent slice from these events.
+#[tokio::test]
+async fn every_model_request_reaches_extensions_before_agent_end() {
+    let cwd = tempfile::tempdir().expect("test cwd");
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&events);
+    let fixture = bound_session(
+        cwd.path(),
+        json!({}),
+        &["write".to_owned()],
+        ExtensionBindings::default(),
+        move |api| {
+            api.on_model_request_start(record_event::<ModelRequestStartEvent>(&recorded, "model_request_start"))
+                .expect("register model_request_start");
+            api.on_model_request_end(record_event::<ModelRequestEndEvent>(&recorded, "model_request_end"))
+                .expect("register model_request_end");
+            api.on_agent_end(record_event::<AgentEndEvent>(&recorded, "agent_end"))
+                .expect("register agent_end");
+        },
+    )
+    .await;
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            vec![write_call("first", "a.txt")],
+            FauxAssistantMessageOptions {
+                stop_reason: Some(StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("Write a file", Default::default())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            "model_request_start",
+            "model_request_end",
+            "model_request_start",
+            "model_request_end",
+            "agent_end",
         ],
     );
     fixture.session.dispose();

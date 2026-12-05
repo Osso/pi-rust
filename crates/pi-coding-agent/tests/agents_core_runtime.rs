@@ -4950,32 +4950,8 @@ async fn wait_slice_uses_latest_model_request_and_does_not_cancel_active_agents(
     let test = test_dir();
     let store = store_with_persistence(&test);
     seed_child(&store, &test, "child", "child-session");
-    let handles = create_multi_agent_runtime_handles();
-    let options = MultiAgentExtensionOptions {
-        store: Some(store.clone()),
-        runtime_handles: Some(handles.clone()),
-        ..Default::default()
-    };
-    let extension = load_extension_from_factory(
-        Arc::new(move |pi| {
-            let result = multi_agent_extension(pi, &options);
-            Box::pin(async move { result })
-        }),
-        &JsString::from(&(test.cwd)),
-        Arc::new(pi_coding_agent::core::event_bus::EventBusController::new()),
-        create_extension_runtime(),
-        &JsString::from("<wait-slice>"),
-    )
-    .await
-    .unwrap();
-    let session = Arc::new(Mutex::new(
-        SessionManager::open(&JsString::from(&test.session_path), None, None).unwrap(),
-    ));
-    let (runner, ctx) = test_context_with_extensions(&test, session, None, None, false, vec![extension], None).await;
-    let mut event: pi_coding_agent::core::extensions::types::ExtensionEvent =
-        pi_js_compat::js_json::from_value(&json!({"type":"model_request_start"}))
-            .expect("model_request_start extension event");
-    runner.emit(&mut event).await;
+    let (handles, runner, ctx) = wait_slice_fixture(&test, &store, None).await;
+    emit_event(&runner, json!({"type":"model_request_start"})).await;
     *handles
         .latest_model_request_started_at
         .lock()
@@ -5001,9 +4977,7 @@ async fn wait_slice_uses_latest_model_request_and_does_not_cancel_active_agents(
         store.get_agent(&JsString::from("child")).unwrap().lifecycle,
         AgentLifecycle::Running
     );
-    let mut end: pi_coding_agent::core::extensions::types::ExtensionEvent =
-        pi_js_compat::js_json::from_value(&json!({"type":"agent_end","messages":[]})).unwrap();
-    runner.emit(&mut end).await;
+    emit_event(&runner, json!({"type":"agent_end","messages":[]})).await;
     let controller_signal = pi_js_compat::abort::AbortController::new();
     let signal = controller_signal.signal();
     let waiting = tokio::spawn({
@@ -5018,6 +4992,118 @@ async fn wait_slice_uses_latest_model_request_and_does_not_cancel_active_agents(
     assert!(!waiting.is_finished(), "idle wait has no foreground slice deadline");
     controller_signal.abort(None);
     waiting.await.unwrap();
+}
+
+async fn wait_slice_fixture(
+    test: &TestDir,
+    store: &Arc<MultiAgentStore>,
+    agent_id: Option<String>,
+) -> (
+    pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles,
+    ExtensionRunner,
+    ExtensionContext,
+) {
+    let handles = create_multi_agent_runtime_handles();
+    let options = MultiAgentExtensionOptions {
+        store: Some(store.clone()),
+        runtime_handles: Some(handles.clone()),
+        ..Default::default()
+    };
+    let extension = load_extension_from_factory(
+        Arc::new(move |pi| {
+            let result = multi_agent_extension(pi, &options);
+            Box::pin(async move { result })
+        }),
+        &JsString::from(&(test.cwd)),
+        Arc::new(pi_coding_agent::core::event_bus::EventBusController::new()),
+        create_extension_runtime(),
+        &JsString::from("<wait-slice>"),
+    )
+    .await
+    .unwrap();
+    let session = Arc::new(Mutex::new(
+        SessionManager::open(&JsString::from(&test.session_path), None, None).unwrap(),
+    ));
+    let (runner, ctx) = test_context_with_extensions(test, session, None, agent_id, false, vec![extension], None).await;
+    (handles, runner, ctx)
+}
+
+async fn emit_event(runner: &ExtensionRunner, event: pi_js_compat::js_json::JsValue) {
+    let mut event: pi_coding_agent::core::extensions::types::ExtensionEvent =
+        pi_js_compat::js_json::from_value(&event).expect("extension event");
+    runner.emit(&mut event).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn wait_slice_prefers_a_terminal_child_over_an_expired_deadline() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child = seed_child(&store, &test, "child", "child-session");
+    let (handles, runner, ctx) = wait_slice_fixture(&test, &store, None).await;
+    emit_event(&runner, json!({"type":"model_request_start"})).await;
+    // The foreground slice is already over when the child finishes.
+    *handles
+        .latest_model_request_started_at
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap() -= 26 * 60_000;
+    finalize_test_child_without_projecting_terminal_outbox(&test, &store, &child, "completed");
+
+    let waited = wait_agents(&store, &handles, None, Some(&ctx)).await.unwrap();
+    let details = waited.details.expect("terminal details");
+    assert_eq!(details["agent"]["id"], json!("child"), "{details:?}");
+    assert_eq!(details["agent"]["lifecycle"], json!("completed"));
+    assert!(details.get("timedOut").is_none(), "{details:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn wait_slice_resets_on_session_start() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let (handles, runner, ctx) = wait_slice_fixture(&test, &store, None).await;
+    emit_event(&runner, json!({"type":"model_request_start"})).await;
+    assert!(handles.latest_model_request_started_at.lock().unwrap().is_some());
+    emit_event(&runner, json!({"type":"session_start","reason":"startup"})).await;
+    assert!(
+        handles.latest_model_request_started_at.lock().unwrap().is_none(),
+        "a new session forgets the previous session's model request"
+    );
+
+    let signal = pi_js_compat::abort::AbortController::new();
+    let waiting = tokio::spawn({
+        let store = store.clone();
+        let handles = handles.clone();
+        let ctx = ctx.clone();
+        let signal = signal.signal();
+        async move { wait_agents(&store, &handles, Some(signal), Some(&ctx)).await.unwrap() }
+    });
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(30 * 60)).await;
+    assert!(!waiting.is_finished(), "no foreground deadline after session_start");
+    signal.abort(None);
+    waiting.await.unwrap();
+}
+
+#[tokio::test]
+async fn wait_slice_ignores_child_runtime_lifecycle_events() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (handles, runner, _ctx) = wait_slice_fixture(&test, &store, Some("child".into())).await;
+    emit_event(&runner, json!({"type":"model_request_start"})).await;
+    assert!(
+        handles.latest_model_request_started_at.lock().unwrap().is_none(),
+        "a child runtime's model request does not start the parent's slice"
+    );
+    *handles.latest_model_request_started_at.lock().unwrap() = Some(1);
+    emit_event(&runner, json!({"type":"session_start","reason":"startup"})).await;
+    emit_event(&runner, json!({"type":"agent_end","messages":[]})).await;
+    assert_eq!(
+        *handles.latest_model_request_started_at.lock().unwrap(),
+        Some(1),
+        "child session_start and agent_end leave the parent's slice alone"
+    );
 }
 
 // Each phase opens the previous implementation's files. No DB seeding or JSON

@@ -5,11 +5,11 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 ## What it must do
 
 - [x] Track supervisor model_request_start and clear the timestamp on agent_end.
-- [ ] Independently exercise session_start reset and ignored child-runtime model requests.
+- [x] Reset the timestamp on supervisor session_start; ignore child-runtime model_request_start, session_start and agent_end.
 - [x] Finish the wait after 25 minutes from the latest model request start, not after 25 minutes from the tool call.
 - [x] Return timedOut true and explicit no-cancellation text; keep active agents running.
 - [x] Leave idle waits unbounded by the foreground deadline after agent_end.
-- [ ] Prefer terminal/coordination input over a simultaneous deadline wake.
+- [x] Prefer terminal/coordination input over a simultaneous deadline wake (terminal tested; coordination shares the same pre-timeout check in `wait_runtime.rs`).
 
 ## How it works
 
@@ -17,21 +17,19 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 
 ## Implementation inventory
 
-- `bundled_extensions/agents_core/runtime.rs` — shared latest request timestamp.
-- `bundled_extensions/agents_core/registration.rs` — supervisor model/session/agent hooks.
-- `bundled_extensions/agents_core/wait_runtime.rs` — captured deadline, timer and poll checks.
-- `core/extensions/types.rs`, `runner.rs` — model request start/end event API and dispatch.
-- `core/agent_session.rs` — forwards real model request events to extension runner.
-
-Paths relative to `crates/pi-coding-agent/src/`.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/runtime.rs` — shared latest request timestamp.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/registration.rs` — supervisor model/session/agent hooks.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/wait_runtime.rs` — captured deadline, timer and poll checks.
+- `crates/pi-coding-agent-tools/src/core/extensions/types.rs`, `runner.rs` — model request start/end event API and dispatch.
+- `crates/pi-coding-agent-core/src/core/agent_session.rs` — forwards real model request events to extension runner.
 
 ## Tests asserting this spec
 
 - `tests/agents_core_runtime.rs::wait_slice_uses_latest_model_request_and_does_not_cancel_active_agents` — real SQLite active child, extension event dispatch, paused Tokio deadline, agent_end reset.
-
-## Known gaps (current cycle)
-
-- [ ] Deadline/terminal coordination tie and real AgentSession model-event forwarding need separate integration assertions.
+- `tests/agents_core_runtime.rs::wait_slice_prefers_a_terminal_child_over_an_expired_deadline` — child finalized after the slice expired returns the terminal child, not `timedOut`.
+- `tests/agents_core_runtime.rs::wait_slice_resets_on_session_start` — session_start clears the timestamp; the next wait has no deadline.
+- `tests/agents_core_runtime.rs::wait_slice_ignores_child_runtime_lifecycle_events` — child-runtime model_request_start, session_start and agent_end leave the timestamp alone.
+- `tests/agent_session_extension_events.rs::every_model_request_reaches_extensions_before_agent_end` — real AgentSession with faux provider forwards both model requests of a tool turn, then agent_end.
 
 ## Out of scope
 
