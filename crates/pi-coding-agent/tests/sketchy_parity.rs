@@ -439,3 +439,34 @@ async fn native_scenarios() {
     assert_browser_calls(&fixture, &output, &expected, url);
     fixture.shutdown().await;
 }
+
+async fn wait_for_signal(path: &Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while !path.exists() {
+        assert!(std::time::Instant::now() < deadline, "no signal {}", path.display());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// Live browser proof driver, run by hand outside the cargo runner (which has no host
+/// network): `bwrap` with the `sandbox` mounts but a shared network, then the real
+/// `browser-cli` opens the viewer. Publishes the fixture scene and writes `url`; after
+/// `edit` exists it applies the fixture edit and writes `edited`; after `stop`, shuts down.
+#[tokio::test]
+#[ignore = "manual live viewer proof; see docs/porting/traceability/native-sketchy.md"]
+async fn live_viewer_child() {
+    assert_eq!(std::env::var("SKETCHY_TEST_MOUNT").as_deref(), Ok("1"));
+    let output = PathBuf::from(std::env::var(CHILD_ARTIFACTS).unwrap());
+    let cases: Value =
+        serde_json::from_slice(&fs::read(repo().join("oracle/fixtures/sketchy-cases.json")).unwrap()).unwrap();
+    let fixture = Fixture::discover(&output).await;
+    let sketch = fixture.invoke("sketch", json!({"scene": cases["scene"]})).await;
+    let url = sketch["details"]["url"].as_str().unwrap_or_else(|| panic!("{sketch}"));
+    fs::write(output.join("url"), url).unwrap();
+    wait_for_signal(&output.join("edit")).await;
+    let edit = fixture.invoke("edit_sketch", json!({"changes": cases["edit"]})).await;
+    assert_eq!(edit["details"]["url"], url, "{edit}");
+    fs::write(output.join("edited"), "").unwrap();
+    wait_for_signal(&output.join("stop")).await;
+    fixture.shutdown().await;
+}
