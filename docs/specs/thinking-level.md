@@ -10,7 +10,6 @@ This specification covers the committed agent-harness `ThinkingLevel` union from
 - [x] Re-export `ThinkingLevel` from `pi_agent_core::harness` without a crate-root direct export.
 - [x] Cover all variants and literals, equality, copying, generic `Clone`, Debug output, harness-root import, and explicit `Max`/`Ultra` distinction in focused behavioral tests.
 - [x] Register the focused test in `run-tests.sh` beside the other mode-enum tests.
-- [x] Compare one source-shaped plain-value differential group (`13166`) containing all eight literals in source order; Rust normalizes `ThinkingLevel::as_str` and the oracle echoes final typed literals.
 - [x] Prove the exact agent-package public-index union with all eight valid assignments and rejected empty/`extreme` literals.
 
 ## How it works
@@ -22,16 +21,12 @@ This specification covers the committed agent-harness `ThinkingLevel` union from
 - `crates/pi-agent-core/src/harness/types.rs` — closed enum and literal mapping.
 - `crates/pi-agent-core/src/harness/mod.rs` — harness-root re-export.
 - `crates/pi-agent-core/tests/thinking_level.rs` — focused behavioral and trait proof.
-- `run-tests.sh` — focused, differential, and oracle registrations.
 - `crates/pi-agent-core/tests/differential_truncate/thinking_level.rs` — request `13166` differential proof.
-- `oracle/truncate-oracle.ts` — minimal typed-literal echo operation.
-- `oracle/public-index-typecheck.mjs` — strict pinned agent-package type proof.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/thinking_level.rs`
 - `crates/pi-agent-core/tests/differential_truncate/thinking_level.rs`
-- `oracle/public-index-typecheck.mjs`
 
 ## Proof status
 
@@ -46,12 +41,10 @@ This specification covers the committed agent-harness `ThinkingLevel` union from
 
 - [x] Run `cargo test --workspace --all-targets`: 264 passed, 0 failed, and 2 ignored at code/proof HEAD `716f1dd`.
 - [x] Run workspace all-target check and all-target/all-feature Clippy with `-D warnings`: both exit 0.
-- [x] Run oracle/typeproof, formatting, both Node syntax checks, and diff checks with self-describing artifacts: all exit 0.
 - [x] Complete Rust/TypeScript/JavaScript readability, documentation, dependency, and clean-pin audits.
 
 ## Verification closure
 
-- [x] Inherited verification at clean HEAD `b9b9bda`: focused 4 passed/0 failed, differential 1 passed/0 failed, oracle/fmt/diff exit 0; saved workspace 264 passed/0 failed/2 ignored plus workspace check and all-feature Clippy with `-D warnings` pass. Agent/protocol separation, readability, scope, and docs are verified. `OVERALL: PASS`.
 
 ## Out of scope
 

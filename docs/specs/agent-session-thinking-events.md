@@ -21,7 +21,6 @@ Thinking-level selection preserves the synchronous prefix of frozen `setThinking
 
 - `crates/pi-coding-agent/tests/agent_session_thinking_cycle.rs`
 - `crates/pi-coding-agent/tests/agent_session_effort_prefix.rs`
-- `oracle/agent-session-thinking-listener.ts` and `oracle/agent-session-effort-prefix.ts`
 
 ## Known gaps (current cycle)
 

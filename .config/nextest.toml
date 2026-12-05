@@ -1,4 +1,3 @@
-# A test that panics while a spawn_blocking TS oracle read is pending hangs in
-# runtime drop (gate 2026-12-01: 8.5 h). Bound every test so the gate finishes.
+# Bound every test so the gate finishes.
 [profile.default]
 slow-timeout = { period = "120s", terminate-after = 10 }

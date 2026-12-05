@@ -19,9 +19,6 @@ SDK demonstrations follow the frozen `4f9e6f8a4` programs in `packages/coding-ag
 ## Implementation inventory
 
 - `crates/pi-coding-agent/examples/sdk/`: opt-in native programs.
-- `oracle/sdk-examples-oracle.ts`: complete frozen programs, controlled SDK/provider I/O.
-- `oracle/sdk-runtime-state-oracle.ts`: actual registry/storage on disposable files.
-- `oracle/sdk-resources-state-oracle.ts`: actual resource-loader/session state.
 
 ## Tests asserting this spec
 
@@ -32,7 +29,6 @@ SDK demonstrations follow the frozen `4f9e6f8a4` programs in `packages/coding-ag
 
 ## Known gaps (current cycle)
 
-- [x] Current-pin SDK state/oracle migration, resource examples and console formatting: all thirteen `example_sdk_*` targets compare with the pinned programs (the oracle refuses a non-pinned source head) and pass in the full suite (`a6ed076b1`); console colors at `e8dea93f1`.
 - [x] Final lane acceptance closes on the current workspace clippy, source inventory and full-suite evidence; inherited historical gaps stay recorded in the [traceability](../porting/traceability/sdk-examples.md).
 
 ## Out of scope

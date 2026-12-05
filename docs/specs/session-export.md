@@ -27,7 +27,6 @@ Frozen `packages/coding-agent/src/core/session-export.ts` at `258073c32` exports
 - `crates/pi-coding-agent/tests/session_export.rs` — reopened compaction, default path, cycle rejection and bidirectional frozen output.
 - `crates/pi-coding-agent/tests/agent_session.rs` — JavaScript value bytes and exact filesystem errors.
 - `crates/pi-coding-agent/tests/differential_agent_session.rs` — current-pin multi-turn export comparison.
-- `oracle/session-storage-oracle.ts` — frozen export and readback operations.
 
 ## Known gaps (current cycle)
 

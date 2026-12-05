@@ -9,7 +9,7 @@ This feature reads a provider-requested retry delay from headers or error text. 
 - [x] For an SDK error, use a valid retry header first, then parse its message text.
 - [x] Export the helper functions and the 60,000 ms default cap through the AI compatibility entrypoint.
 - [x] Keep the parsed delay on failed OpenAI Responses `AssistantMessage.retryAfterMs` values, from response headers or a provider-stated error message.
-- [x] Add the same field to OpenAI Completions and Codex failures where the frozen source does so (Codex also prefers its failure-response delay first).
+- [x] Add the delay field to OpenAI Completions and Codex failures. Codex prefers its failure-response delay.
 
 ## How it works
 

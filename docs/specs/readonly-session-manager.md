@@ -21,7 +21,6 @@ Common-pin `core/readonly-session-manager.ts` returns a live session view with i
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/readonly_session_manager.rs`
-- `oracle/readonly-session-manager-oracle.mts` imports the unchanged frozen wrapper and real SessionManager.
 
 ## Known gaps (current cycle)
 

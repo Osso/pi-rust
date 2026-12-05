@@ -6,7 +6,6 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 
 ## Test infrastructure
 
-- `rustix = 1.1.5` (`process`; development dependency of `pi-ai`, `pi-js-compat`, and `pi-tui`) — `process::kill_process_group` tears down the tsx oracle process group in `tests/support/oracle.rs`; oracle children are spawned with `process_group(0)` so a dead test process cannot leave Node/esbuild descendants behind. Crates that already depend on `rustix` at runtime reuse the same pinned release.
 
 ## Runtime
 
@@ -20,7 +19,6 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 
 ### `pi-js-compat`
 
-- `nix = 0.30.1` (`term`; development dependency of `pi-js-compat`, exact) — `pty::openpty` gives the Node `console.log` color-decision differential a real terminal stdout.
 - `nix = 0.30.1` (`user`, exact) — safe effective-UID passwd lookup for POSIX Node `os.homedir()` when HOME is absent. HOME present (including empty) uses the shared Node OS-byte decoder. NSS failure errno discrepancy is an approved gap; no fallback directory is invented. Storage enables the same existing `user` feature for the real-UID passwd lookup of [federation](specs/server-federation.md).
 
 - `tokio = 1.53.3` (exact; `sync`, `time`, `rt`, `fs`; development adds `macros`, `rt-multi-thread`) — shared Node realpath IO, reason-bearing abort notifications and owner-released timeout tasks; reuses the workspace's existing version. [Contract](specs/abort-signals.md).
@@ -38,8 +36,8 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `serde_json = 1.0.151` (`preserve_order`, `raw_value`) — raw fragments implement lossless UTF-16 serde for shared `JsString`/`JsValue`; `js_number_value` builds numeric-semantic `Value`s (exact i64/u64 integers where representable, f64 otherwise, `null` for non-finite) for extension tool details; `js_json` reproduces V8 `JSON.parse` messages/`JSON.stringify` key order and needs `preserve_order` so object key order survives parsing in a standalone build.
 - `jiff = 0.2.38` (`std`, `tz-system`, `tzdb-zoneinfo`) — resolves local offsets and IANA `TZ` names for zone-less `Date.parse` and approved en-US local-date formatting, including DST gaps/folds. Zoneinfo lookup is required in production; without it a named `TZ` may resolve to UTC.
 - `icu_collator = 2.3.1` (`compiled_data`) and `icu_locale_core = 2.3.0` — existing UTF-8 `String.prototype.localeCompare` / `Intl.Collator` ordering with the host locale, shared by `pi-coding-agent`, `pi-agent-core`, and `pi-tui`.
-- `rust_icu_ucol = 5.8.0` and `rust_icu_ustring = 5.8.0` (exact) — safe ICU4C UTF-16 collation for raw catalog IDs, retaining unpaired surrogate code units. ICU4X's UTF-16 API replaces these units and fails direct Node pair-order differentials. The existing UTF-8 backend is unchanged; there is no backend fallback. Build prerequisites: system ICU4C development headers/libraries, pkg-config, Clang/libclang for bindgen; runtime requires matching ICU4C shared libraries. Development host: ICU4C 78.3. No host package/service changes accompany this slice.
-- `regress = 0.12.0` (`utf16`, exact) — ECMAScript regex parser and native UCS-2/non-`u` or UTF-16/`u` execution for the raw minimatch AST and shared validation adapter. Replaces scalar `fancy-regex` in this crate; reuses the existing pi-ai pin. No surrogate encoding or scalar conversion occurs in the matcher. Vendored exact 0.12.0 via the workspace patch at `crates/pi-js-compat/vendor/regress`; `UPSTREAM.json` records crates.io archive SHA-256 `32eef8b209c3c1c15dbad02c1f30f9539f00dc7253e0cbcdaae442a50a09d7c1`, upstream VCS identity, and all retained-file checksums. MIT/Apache licenses retained. Only `src/unicode.rs` and `src/parse.rs` differ: legacy Canonicalize's non-ASCII-to-ASCII guard, its unfold path, and legacy class expansion; Unicode folding delegates unchanged. Purpose: frozen Node distinguishes long-s/Kelvin/dotless-i in non-`u` mode, unlike upstream 0.12.0. Retire vendor/patch when an exact upstream release passes the same literal/class/range/backreference `i`/`iu` oracle corpus. No surrogate encoding/rejection or alternate matching path.
+- `rust_icu_ucol = 5.8.0` and `rust_icu_ustring = 5.8.0` (exact) — safe ICU4C UTF-16 collation for raw catalog IDs, retaining unpaired surrogate code units. ICU4X's UTF-16 API replaces these units and does not preserve raw UTF-16 ordering. The existing UTF-8 backend is unchanged; there is no backend fallback. Build prerequisites: system ICU4C development headers/libraries, pkg-config, Clang/libclang for bindgen; runtime requires matching ICU4C shared libraries. Development host: ICU4C 78.3. No host package/service changes accompany this slice.
+- `regress = 0.12.0` (`utf16`, exact) — ECMAScript regex parser and native UCS-2/non-`u` or UTF-16/`u` execution for the raw minimatch AST and shared validation adapter. Replaces scalar `fancy-regex` in this crate; reuses the existing pi-ai pin. No surrogate encoding or scalar conversion occurs in the matcher. Vendored exact 0.12.0 via the workspace patch at `crates/pi-js-compat/vendor/regress`; `UPSTREAM.json` records crates.io archive SHA-256 `32eef8b209c3c1c15dbad02c1f30f9539f00dc7253e0cbcdaae442a50a09d7c1`, upstream VCS identity, and all retained-file checksums. MIT/Apache licenses retained. Only `src/unicode.rs` and `src/parse.rs` differ: legacy Canonicalize's non-ASCII-to-ASCII guard, its unfold path, and legacy class expansion; Unicode folding delegates unchanged. Purpose: frozen Node distinguishes long-s/Kelvin/dotless-i in non-`u` mode, unlike upstream 0.12.0. Retire vendor/patch when an exact upstream release passes the literal/class/range/backreference `i`/`iu` regression tests. No surrogate encoding/rejection or alternate matching path.
 
 ### `pi-coding-agent`
 
@@ -127,10 +125,10 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - Skill loader ignore matching reuses native `pi-js-compat::node_ignore::Ignore` (npm ignore 7.0.5), preserving UTF16 paths and thrown errors. The former direct `ignore = 0.4.23` dependency is removed from pi-agent-core; coding package-manager use remains separate.
 - `indexmap = 2.14.2` (`serde`) — `IndexSet` for `AgentState.pending_tool_calls` and `FileOperations`, whose TypeScript `Set` iteration order is insertion order.
 - `serde_yaml_ng = 0.10.0` (exact) — parses skill and prompt-template YAML frontmatter in `harness::frontmatter`.
-- `tempfile = 3.27.0` (dev, exact) — creates isolated fixture trees for the node-env, tool, shell-capture, loader, and differential tests, and isolated JSONL session roots.
+- `tempfile = 3.27.0` (dev, exact) — creates isolated fixture trees for the node-env, tool, shell-capture, loader, and regression tests, and isolated JSONL session roots.
 - Session storage/search adds no runtime dependency: `serde`/`serde_json` (`preserve_order`) carry the durable JSONL records and search projections, `tokio` (`sync`) supplies the state/write mutexes, `tokio-util` supplies search cancellation, and `pi-ai` supplies `BoxFuture`; agent-core owns UUIDv7. JSONL file naming formats ISO timestamps with std only.
 
-The harness events, messages, reducer, and orchestration-type slices add no runtime or development dependency beyond the shared `pi-ai`/`tokio-util`/`serde` contracts. The `ToolExecutionMode`, `ThinkingLevel`, and `AgentToolExecutionContext` slices add no runtime or development dependency; `ThinkingLevel` does not depend on the distinct protocol schema. Existing public-index typeproofs use the pinned TypeScript toolchain. The harness tools/env slice adds `rustix` for process-group kill and `icu_normalizer` for NFC/NFD/NFKC/NFKD, both exact-pinned; `tempfile` is test-only. Typed filesystem/execution, compaction and branch-summary errors, `QueueMode`, `ToolExecutionMode`, and `ThinkingLevel` enum/literal mappings, `CompactionSettings`/`should_compact`, module-local `SUMMARIZATION_SYSTEM_PROMPT` (not exported from the harness root or package index), module-local `CutPointResult`/`ContextUsageEstimate` (not exported from the harness root or package index), `Skill`/`PromptTemplate`/`PromptTemplateDiagnostic`/`AgentHarnessResources` values, prompt-template argument helpers, Skill system-prompt/invocation formatting, summary marker constants and value-only `BashExecutionMessage`/`BranchSummaryMessage` records, compaction file-operation formatting, image MIME/Base64 helpers, edit line-ending/BOM helpers, `FileKind`/`FileInfo` metadata values, output truncation, binary-output sanitization, and the jsdiff line-diff/unified-patch port use only the Rust standard library beyond these dependencies.
+The harness events, messages, reducer, and orchestration-type slices add no runtime or development dependency beyond the shared `pi-ai`/`tokio-util`/`serde` contracts. The `ToolExecutionMode`, `ThinkingLevel`, and `AgentToolExecutionContext` slices add no runtime or development dependency; `ThinkingLevel` does not depend on the distinct protocol schema. The harness tools/env slice adds `rustix` for process-group kill and `icu_normalizer` for NFC/NFD/NFKC/NFKD, both exact-pinned; `tempfile` is test-only. Typed filesystem/execution, compaction and branch-summary errors, `QueueMode`, `ToolExecutionMode`, and `ThinkingLevel` enum/literal mappings, `CompactionSettings`/`should_compact`, module-local `SUMMARIZATION_SYSTEM_PROMPT` (not exported from the harness root or package index), module-local `CutPointResult`/`ContextUsageEstimate` (not exported from the harness root or package index), `Skill`/`PromptTemplate`/`PromptTemplateDiagnostic`/`AgentHarnessResources` values, prompt-template argument helpers, Skill system-prompt/invocation formatting, summary marker constants and value-only `BashExecutionMessage`/`BranchSummaryMessage` records, compaction file-operation formatting, image MIME/Base64 helpers, edit line-ending/BOM helpers, `FileKind`/`FileInfo` metadata values, output truncation, binary-output sanitization, and the jsdiff line-diff/unified-patch port use only the Rust standard library beyond these dependencies.
 
 ### `pi-tui`
 
@@ -138,12 +136,12 @@ The harness events, messages, reducer, and orchestration-type slices add no runt
 - `regex = 1.13.1` (exact) — compiles the Unicode-property and whitespace patterns ported verbatim from `latex` (`\p{L}`, `\p{N}`, script spacing, environment row splitting), plus the editor paste-marker and autocomplete trigger/debounce patterns.
 - `fancy-regex = 0.16.2` (exact) — executes the marked 18.0.5 grammar ported into `components::markdown::lexer`, which needs lookaround and backreferences that `regex` rejects.
 - `serde = 1.0.229` (exact, `derive`) — serializes marked tokens and cursor positions.
-- `serde_json = 1.0.151` (exact) — emits the frozen TUI debug-dump JSON fields and terminal output; also drives differential-oracle transport in tests.
+- `serde_json = 1.0.151` (exact) — emits the frozen TUI debug-dump JSON fields and terminal output.
 - `icu_segmenter = 2.3.0` (exact, default `compiled_data`/`auto`) — dictionary/LSTM word segmentation behind `word_navigation`, chosen as the pure-Rust mapping of `Intl.Segmenter` (decision 2026-10-18; dictionary-word deviations documented in the traceability doc).
 - `tokio = 1.53.3` (`process`, `rt`, `sync`, `io-util`, `macros`, `signal`; dev adds `rt-multi-thread`, `time`) — spawns `fd` asynchronously, drives autocomplete cancellation/select branches and editor futures/timers, and delivers Unix SIGWINCH events so unchanged terminal dimensions can still request a redraw.
 - `tempfile = 3.27.0` (development) — creates isolated directory trees and symlinks for autocomplete tests.
 - `pi-js-compat` (path, `=0.0.0`) — shared ECMAScript string whitespace, `Number`, `Buffer` Base64, and `localeCompare`; `terminal_image` no longer carries a crate-local Base64 implementation.
-- `rustix = 1.1.5` (exact, `termios`/`event` features; `process` as a development feature) — safe termios raw-mode/window-size syscalls and cancellable stdin polling for `ProcessTerminal`, plus `process::kill_process_group` for the shared tsx oracle teardown; `unsafe_code = "forbid"` rules out `libc`/`nix` wrappers that need unsafe call sites.
+- `rustix = 1.1.5` (exact, `termios`/`event` features) — safe termios raw-mode/window-size syscalls and cancellable stdin polling for `ProcessTerminal`; `unsafe_code = "forbid"` rules out `libc`/`nix` wrappers that need unsafe call sites.
 - `src/unicode_tables.rs` is generated data, not a dependency: Unicode 17.0 emoji sequences, character-property ranges, and `get-east-asian-width` 1.6.0 width ranges (see `docs/porting/traceability/utils.md`).
 - The editor adds no dependency: it reuses `unicode-segmentation`, `regex`, `tokio`, and `tokio-util`.
 
@@ -151,10 +149,13 @@ The harness events, messages, reducer, and orchestration-type slices add no runt
 
 - `indexmap = 2.14.2` (`serde`) — `AgentHarnessStreamOptions` headers and the per-request header/metadata patches preserve TypeScript object key order when merged into provider requests.
 
+## Runtime executables
+
+- Node.js — the Claude bridge launches script entry points with `node`; the Sketchy extension runs its JavaScript bridge with `node`.
+
 ## Development
 
-- `serde = 1.0.229` — derives typed JSON-lines request and response structures for differential tests.
-- `serde_json = 1.0.151` — differential-oracle transport (including `pi-tui`) and typed protocol/RPC/truncation/harness-error/metadata/resource/auth/config-value messages. Public-index type proofs use the pinned TypeScript toolchain without adding a Rust dependency.
+- `serde_json = 1.0.151` — typed protocol/RPC/truncation/harness-error/metadata/resource/auth/config-value messages.
 
 
 Session-name v15 slice adds no dependencies. `pi-js-compat` supplies JS whitespace/trim and UTF-16 slicing with Node SQLite UTF-8 replacement semantics for generated session titles.

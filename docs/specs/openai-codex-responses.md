@@ -1,6 +1,6 @@
 # OpenAI Codex Responses
 
-Port `packages/ai/src/api/openai-codex-responses.ts` at the [source lock](../porting/source-lock.json), including the retained approved account-cache delta. [Transport/branch mapping and proof](../porting/traceability/openai-codex-responses.md); [diagnostic mapping and proof](../porting/traceability/openai-codex-diagnostics.md).
+[Transport/branch mapping and proof](../porting/traceability/openai-codex-responses.md).
 
 ## What it must do
 
@@ -22,7 +22,7 @@ Port `packages/ai/src/api/openai-codex-responses.ts` at the [source lock](../por
 - [x] Preserve a final HTTP response's retry delay in `AssistantMessage.retryAfterMs`, including zero, and parse the final displayed error text as the source does.
 - [x] Price usage with the final request body's service tier.
 - [x] Parse SSE CR, CRLF and LF delimiters, and emit a trailing frame at EOF.
-- [x] Map supported WebSocket event objects to assistant events and results. Wrong-typed and exotic frame shapes are recorded gaps, not parity requirements.
+- [x] Map supported WebSocket event objects to assistant events and results. Wrong-typed and exotic frame shapes are excluded.
 - [x] Fail a WebSocket attempt after a 10-second unanswered ping and record the frozen liveness details.
 - [x] Use a 45-minute connection maximum age.
 - [x] Emit one metadata-only error event for each failed SSE/WebSocket attempt, with the actual transport, 1-based attempt, elapsed time and available response metadata. Do not emit an event for pre-request failures or successful attempts.
@@ -52,8 +52,6 @@ Direct `streamSimple` setup throws are native Result errors. Only the lazy adapt
 - `crates/pi-ai/src/api/openai_codex_responses.rs`: request, event, retry, SSE/WebSocket, cache and provider-diagnostic contracts.
 - `crates/pi-ai/src/api/openai_codex_diagnostics.rs`: per-attempt diagnostic creation and bounded metadata extraction.
 - `crates/pi-ai/src/api/openai_responses_shared.rs`: shared conversion/event consumer; separately tracked, no unrelated changes authorized.
-- `oracle/openai-codex-responses-oracle.ts`: common-pin/approved-delta module with injected fake HTTP and loopback WebSocket fixtures.
-- `oracle/openai-codex-diagnostics-oracle.ts`: direct e731bb033 source with offline HTTP/WebSocket failure, retry, and request-construction fixtures.
 
 ## Tests asserting this spec
 

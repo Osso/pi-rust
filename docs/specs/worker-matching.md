@@ -2,7 +2,7 @@
 
 ## Goal
 
-Port worker matching over arbitrary JavaScript UTF-16 units: literal lowercase/includes, legacy RegExp, and the frozen worker glob function. Scope includes the shared minimatch AST/brace/class engine and factoring validation's existing regex adapter; excludes other providers, TUI, and filesystem behavior. Complete when targeted frozen-source differentials and matcher regression tests pass in the mandatory sandbox, formatted commits exist, and limits are recorded. No broad acceptance gates in this bounded slice.
+Port worker matching over arbitrary JavaScript UTF-16 units: literal lowercase/includes, legacy RegExp, and the frozen worker glob function. Scope includes the shared minimatch AST/brace/class engine and factoring validation's existing regex adapter; excludes other providers, TUI, and filesystem behavior. Complete when matcher regression tests pass in the mandatory sandbox, formatted commits exist, and limits are recorded. No broad acceptance gates in this bounded slice.
 
 ## Requirements
 

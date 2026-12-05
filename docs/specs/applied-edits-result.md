@@ -7,7 +7,6 @@ This specification covers the direct-module interface `packages/agent/src/harnes
 - [x] Expose `AppliedEditsResult` from `pi_agent_core::harness::tools::edit_diff`.
 - [x] Preserve exactly two public mutable required fields, in source order: `base_content: String` and `new_content: String`.
 - [x] Derive `Debug` only; add no constructors, defaults, cloning, equality, serialization, validation, or conversion behavior.
-- [x] Compare four independent source-shaped ordinary records through exactly one differential request, `13183`, operation `applied_edits_result`.
 - [x] Prove the real direct-module declaration, exact required mutable string fields, invalid missing/wrong/excess cases, and omission from the real `harness/tools` and package indexes.
 
 ## Implementation inventory
@@ -15,15 +14,12 @@ This specification covers the direct-module interface `packages/agent/src/harnes
 - `crates/pi-agent-core/src/harness/tools/edit_diff.rs` — direct-module record.
 - `crates/pi-agent-core/tests/applied_edits_result.rs` — focused field, string, mutation, and `Debug` proof.
 - `crates/pi-agent-core/tests/differential_truncate/applied_edits_result.rs` — request `13183` source-shaped comparison.
-- `oracle/truncate-oracle.ts` — source-shaped record oracle operation.
-- `oracle/edit-record-typecheck.mjs` — direct-module compiler/export proof for both edit records.
 
 ## Bounded proof status
 
 - [x] Focused RED/GREEN and production commit `39bb794`.
 - [x] Differential RED at `39bb794` and GREEN/typeproof at `27ac88c`.
 - [x] Four independent raw source-shaped cases compare through request `13183`; the erased interface has no runtime identity claim.
-- [x] Final executable integration at `b27569b`: workspace `296 passed, 0 failed, 2 ignored`; focused/differential, workspace check, all-target/all-feature Clippy with `-D warnings`, aggregate oracle, shared direct-module typeproof, Node syntax, formatting/diff, and changed-file readability pass.
 - [x] Inherited independent verification at docs-only closure HEAD `76d759f` returns `OVERALL: PASS`; broad evidence remains valid from `b27569b`.
 
 ## Boundary and exclusions

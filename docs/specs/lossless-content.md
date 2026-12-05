@@ -20,7 +20,7 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
 - [x] Human `Tool.description` preserves unmatched UTF-16 units through all nine chat API request bodies, whole-Tool serialization and token estimators; it is not opaque scalar metadata.
 - [x] Anthropic SSE retains text/thinking and native UTF-16 JSON fragments through ordered block/delta/stop handling.
 - [x] User classification (2026-10-21): “Approve scalar metadata gap” for opaque provider IDs/names, type/stop tags and signatures. Unpaired units must cause explicit errors, never replacement; arbitrary argument keys named `id`/`name`/`type` and human text/errors are not covered.
-- [x] Input values, UTF-16 cursor positions, inside-pair edits and rendered lines must match frozen source (`pi-tui::suite_core raw_input::native_input_edits_paste_kill_yank_undo_and_submit_match_frozen_source`, 108 scenarios). User chose “Widen Input to UTF-16” (2026-10-21), not a representation gap.
+- [x] Preserve raw input values and UTF-16 cursor positions, including edits inside surrogate pairs and their rendered lines.
 - [x] Core execution/hook parameters use those same authorities; coding-agent tool wrappers remain pending.
 - [x] Agent result text/details survive agent loop, JSONL append/reload and TS reread in both directions (`pi-agent-core` `lossless_agent`; `lossless_session::session_jsonl_retains_message_summary_and_custom_units_on_reload`; `lossless_session_manager_io::ts_file_load_lookup_tree_context_fork_and_write_remain_lossless` for TS-written and Rust-appended toolResult records).
 - [x] Question relay, ask-questions, mailbox and session-name tools preserve arbitrary UTF-16 (`question_relay::relay_requests_validation_and_cancellation_match_frozen_whole_module`, `ask_questions_tool::panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state`, `lossless_coordination_format`, `lossless_runtime_mailbox`, `lossless_session::in_memory_session_name_keeps_units_after_source_normalization`).
@@ -49,7 +49,6 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
 - `crates/pi-agent-core/tests/lossless_agent.rs`.
 - `crates/pi-coding-agent/tests/lossless_session.rs`, `lossless_tools.rs` and `lossless_session_manager_io.rs`.
 - `crates/pi-coding-agent/tests/lossless_incoming_content.rs` — native DTO/producer/claim and real SQLite/frozen source boundary.
-- `oracle/lossless-content-oracle.ts` — frozen sanitizer plus Node JSON/string-unit inspection.
 
 ## Known gaps (current cycle)
 

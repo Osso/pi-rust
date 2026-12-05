@@ -54,8 +54,6 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 - `ui_tests::resume_open_elsewhere_error_is_returned_before_current_session_teardown`, the focused interactive `resume_` tests, and `suite_session_1::repin_storage_control_eligibility` — typed open-elsewhere refusal before teardown; both focused filters pass 4/4 (2026-11-26).
 - `crates/pi-coding-agent/tests/support/runtime_restart.rs` — isolated physical-cwd deletion and relocation behavior, persisted restart results against the pin and approved delta.
 - `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` and `oracle/reopen-session-cwd-oracle.mts` — native persisted replacements, the historical failures, and bidirectional metadata proof against the pin and the approved delta.
-- `oracle/agent-session-runtime-gate-oracle.mts` — actual frozen prepare/new/activate gate differential.
-- `oracle/agent-session-runtime-rebind-oracle.mts` — held rebind and worker/owner FIFO characterization.
 - `ui_tests::reload_body_matches_frozen_loading_settings_status_and_raw_failure` and `oracle/interactive-reload-body-oracle.mts` — bounded interactive runtime reload body success/raw-failure proof; pending branches remain explicit in traceability.
 
 ## Known gaps (current cycle)

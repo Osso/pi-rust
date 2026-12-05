@@ -20,13 +20,10 @@ This document covers the completed summary framing constants and value-only mess
 
 - [x] Map TypeScript's inferred string-literal constants to Rust compile-time `&str` constants without a wrapper type.
 - [x] Cover exact values, lengths, framing, module/root imports, and const usability in four focused tests in `crates/pi-agent-core/tests/summary_markers.rs`.
-- [x] Compare request `13096` directly with the pinned TypeScript package-index runtime exports and strict exact literal-type proof.
 - [x] Add the value-only `BashExecutionMessage` with closed `BashExecutionRole::BashExecution`, public mutable fields, `Debug` only, and module/root exports.
 - [x] Cover role, field mutation, optional states, string boundaries, and binary64 bit preservation in five focused tests.
-- [x] Compare direct differential requests `13097..=13104` and the strict public-index interface proof.
 - [x] Add the value-only `BranchSummaryMessage` with closed `BranchSummaryRole::BranchSummary`, public mutable fields, `Debug` only, and module/root exports.
 - [x] Cover role, field mutation, string boundaries, and timestamp binary64 bit preservation in four focused tests.
-- [x] Compare direct differential requests `13105..=13112` and the strict public-index interface proof.
 
 ## How it works
 
@@ -42,8 +39,6 @@ This document covers the completed summary framing constants and value-only mess
 - `crates/pi-agent-core/tests/differential_truncate/summary_markers.rs` — pinned marker request `13096`.
 - `crates/pi-agent-core/tests/differential_truncate/bash_execution_message.rs` — eight Bash-execution plain-record groups (`13097..=13104`).
 - `crates/pi-agent-core/tests/differential_truncate/branch_summary_message.rs` — eight branch-summary plain-record groups (`13105..=13112`).
-- `oracle/truncate-oracle.ts` — persistent marker and value-record operations.
-- `oracle/public-index-typecheck.mjs` — exact marker literal plus Bash-execution and BranchSummaryMessage interface proofs.
 - `run-tests.sh` — focused test registration.
 
 ## Tests asserting this spec
@@ -55,7 +50,6 @@ This document covers the completed summary framing constants and value-only mess
 - `crates/pi-agent-core/tests/differential_truncate/summary_markers.rs`
 - `crates/pi-agent-core/tests/differential_truncate/bash_execution_message.rs`
 - `crates/pi-agent-core/tests/differential_truncate/branch_summary_message.rs`
-- `oracle/public-index-typecheck.mjs`
 
 ## Proof status
 

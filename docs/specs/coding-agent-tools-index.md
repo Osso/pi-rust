@@ -26,7 +26,6 @@
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tools/src/core/tools/mod.rs` — registry names, reload helper, options, dispatch, groups, and executable filtering.
-- `oracle/coding-agent-tools-index-oracle.ts` — current-pin factory oracle used by the Rust integration test.
 
 ## Tests asserting this spec
 

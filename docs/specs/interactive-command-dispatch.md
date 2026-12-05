@@ -26,7 +26,6 @@ Interactive input follows pinned `interactive-mode.ts` at `258073c32`. [Traceabi
 - `interactive_mode::ui_tests::builtin_command_separators_normalize_before_dispatch_and_keep_history_raw`: real `/name` dispatch from a newline-separated submission, raw history preservation, and unchanged unknown-command input.
 - `suite_core_5::slash_commands::builtin_separator_normalization_matches_frozen_whitespace_and_name_rules`: newline, tab, FEFF, multiline arguments, and unchanged non-built-in/path text.
 - `interactive_mode::ui_tests::unsupported_builtin_arguments_and_old_aliases_are_literal_prompts`: real native mode submission versus actual frozen editor-submit handler; same input callback boundary.
-- `oracle/interactive-command-dispatch-oracle.mts`: fresh readonly source receiver per request.
 - `interactive_mode::ui_tests::original_literal_command_sequence_matches_frozen_prompt_validation` and `oracle/interactive-command-sequence-oracle.mts`: exact original sequence through source/native prompt validation.
 
 ## Known gaps (current cycle)

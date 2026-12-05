@@ -54,7 +54,7 @@ Tests: `crates/pi-tui/tests/differential_autocomplete.rs`, `editor_history.rs`, 
 
 - [x] Inside a Markdown block quote, list markers keep their independent color and the first line of each item's text restores the quote color. Wrapped continuation text retains the quote color. See `markdown::keeps_marker_and_text_colors_distinct_in_quoted_lists` and the [Markdown traceability](../porting/traceability/markdown.md#re-pin-7c6278248-quoted-list-colors-accfe2884).
 
-Remaining Q2 component/deletion work is tracked in the [Q2 proof](../porting/q2-tui-components-proof.md). Cell/image dimensions remain u32 (approved numeric-domain gap); typed invalid-JS inputs remain excluded. No claim of complete component parity until the module proofs finish.
+Remaining Q2 component/deletion work is tracked in the [Q2 proof](../porting/q2-tui-components-proof.md). Cell/image dimensions remain u32 (approved numeric-domain gap); typed invalid-JS inputs remain excluded.
 
 Markdown exports only frozen options (ordered-list markers/backslash escapes); LaTeX and source transforms are absent. Streaming render caches top-level tokens by next token type, width and serialized fingerprint. Same text/padding/theme retains caches; invalidate/theme replacement clears token caches. Default style prefixes are lazy and cached, with theme replacement invalidation.
 

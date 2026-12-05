@@ -34,7 +34,6 @@ This spec covers file-operation tracking and summary text helpers in `packages/c
 
 ## Known gaps (current cycle)
 
-- [x] Current-pin differentials and focused behavior tests pass. Source inventory and touched-crate all-target Clippy pass; the latter compiles the updated handoff example. See the [traceability map](../porting/traceability/coding-agent-compaction-utils.md).
 - [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 
 ## Out of scope

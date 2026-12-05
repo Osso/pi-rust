@@ -21,7 +21,6 @@ Opt-in Rust-native equivalent of pinned `packages/coding-agent/examples/extensio
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/example_custom_header.rs`: real API/registry/factory/context composition; exact differential output and UI-call sequences for four modes, two themes, five widths, and post-invalidation rendering.
-- `oracle/example-custom-header-oracle.ts`: imports the actual pinned module with controlled public VERSION export and UI/theme fixtures; shared oracle process watchdog.
 
 ## Known gaps (current cycle)
 

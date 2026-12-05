@@ -18,7 +18,6 @@ The module has three data exports and no input functions. Rust arrays and an imm
 
 - `crates/pi-coding-agent-data/src/core/tool_capabilities.rs`: the two arrays and ordered standalone set.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/session_factories.rs`: child profile tools, control tools and additional child-only exclusions.
-- `oracle/coding-agent-core-leaves-oracle.ts`: actual pinned module export/order/membership snapshot.
 - `crates/pi-coding-agent/tests/differential_core_leaves.rs`: whole-module comparison.
 
 ## Tests asserting this spec

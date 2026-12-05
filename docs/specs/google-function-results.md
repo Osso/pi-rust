@@ -24,7 +24,6 @@ The shared Google API converter turns tool results into GenerateContent `functio
 - `crates/pi-ai/tests/differential_google_shared.rs::google_tool_result_text_presence_uses_frozen_trim_semantics` — actual-source comparisons for the same request values.
 - `crates/pi-ai/tests/differential_google_shared.rs::gemini_three_tool_calls_and_results_keep_ids_like_frozen` — actual-source ID preservation across Studio and Vertex, including Gemini 3.6.
 - `crates/pi-ai/tests/differential_google_shared.rs::all_google_shared_helper_exports_match_frozen` — checks the helper result for Gemini 3 model IDs.
-- `oracle/google-shared-oracle.ts` — imports and calls the frozen Google shared module.
 
 ## Known gaps (current cycle)
 

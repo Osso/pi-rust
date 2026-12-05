@@ -26,28 +26,24 @@ This specification covers the typed Rust boundary for parsing a complete skill b
 - `crates/pi-coding-agent/tests/skill_block.rs` — focused behavioral coverage.
 - `crates/pi-coding-agent/tests/differential_skill_block.rs` — persistent pinned differential runner.
 - `crates/pi-coding-agent/tests/differential_skill_block/fixtures.rs` — 10 contiguous semantic fixture requests (`13138..=13147`).
-- `oracle/skill-block-oracle.ts` — runtime adapter importing the pinned coding-agent public index.
-- `oracle/skill-block-typecheck.mjs` — strict direct-module shape, mutability, and callable-result proof.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/skill_block.rs`
 - `crates/pi-coding-agent/tests/differential_skill_block.rs`
-- `oracle/skill-block-typecheck.mjs`
 
 ## Differential/oracle proof
 
 - [x] Compare 10 persistent requests (`13138..=13147`) covering valid records, mismatch cases, exact LF anchoring, first-quote boundaries, the earliest closing delimiter whose trailing grammar completes the anchored match, suffix grammar, JavaScript trim characters, U+001C preservation, Unicode, NUL, and full-input anchoring.
-- [x] Keep runtime oracle normalization limited to JSON representation (`undefined` user message becomes `null`); parsing remains the pinned `parseSkillBlock` call.
+
 - [x] Prove exact required mutable `ParsedSkillBlock` fields and `parseSkillBlock` return type with a direct-module TypeScript fixture; runtime differential import proves the package public export.
 - [x] Regression-test regex-candidate backtracking when an earlier closing delimiter leaves an invalid remainder; request `13141` remains within the original fixture range.
-- [x] Focused final GREEN: `/tmp/pi-rust-parse-skill-block-backtracking-focused-green.out`, exit 0; 8 passed and 0 failed. Differential final GREEN: `/tmp/pi-rust-parse-skill-block-backtracking-differential-green.out`, exit 0; 1 passed and 0 failed. Oracle/typeproof: `/tmp/pi-rust-parse-skill-block-oracle.out`, exit 0.
+
 
 ## Final integration proof
 
 - [x] Run `cargo test --workspace --all-targets`: 250 passed, 0 failed, and 2 ignored at code HEAD `7423d25`.
 - [x] Run workspace all-target check and all-target/all-feature Clippy with `-D warnings`: both exit 0.
-- [x] Run oracle/typeproof, formatting, Node syntax, and diff checks: all exit 0.
 - [x] Complete Rust/TypeScript/JavaScript readability, documentation, dependency, and clean-pin audits.
 
 ## Known gaps

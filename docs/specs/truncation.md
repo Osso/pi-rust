@@ -47,7 +47,6 @@ Agent-core truncation ports `packages/agent/src/harness/utils/truncate.ts` from 
 - `crates/pi-agent-core/src/harness/utils/truncate.rs` — constants, public result types, formatting, and truncation algorithms.
 - `crates/pi-agent-core/src/harness/utils/mod.rs` — public utility exports.
 - `crates/pi-agent-core/tests/truncate.rs` — focused shared-domain behavior and approved Unicode policy.
-- `oracle/truncate-oracle.ts` — persistent adapter over normal and Buffer-disabled pinned TypeScript execution.
 - `crates/pi-agent-core/tests/differential_truncate/` — targeted full-metadata, fallback, discrepancy, and deterministic-corpus proof.
 
 ## Tests asserting this spec

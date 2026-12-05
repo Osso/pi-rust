@@ -38,7 +38,6 @@ Evidence: [traceability](../porting/traceability/core-ui-input.md).
 - `crates/pi-coding-agent/tests/example_space_invaders.rs`
 - `crates/pi-coding-agent/tests/example_interactive_shell.rs`
 - `crates/pi-coding-agent/tests/support/extension_examples_l_games.rs`
-- `oracle/example-interactive-shell-oracle.ts`
 
 ## Known gaps (current cycle)
 

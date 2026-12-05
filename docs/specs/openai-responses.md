@@ -46,7 +46,6 @@ The direct Azure OpenAI adapter is not part of this contract. See the [direct-pr
 - `crates/pi-ai/src/types/compat.rs` — Responses compat record.
 - `crates/pi-ai/src/types.rs` — assistant retry delay field and serialization.
 - `crates/pi-ai/src/api/simple_options.rs` — reasoning-level names.
-- `oracle/openai-responses-oracle.ts` — deterministic payload-mutation fixture for frozen differentials.
 
 ## Tests asserting this spec
 

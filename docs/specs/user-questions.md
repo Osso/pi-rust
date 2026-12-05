@@ -40,7 +40,6 @@ User questions let a person send durable questions to a running main Pi session 
 
 - `crates/pi-coding-agent/tests/repin_control_user_questions.rs` — reciprocal schema, CRUD, ordering, null fields, and retention tests.
 - `crates/pi-coding-agent/tests/answer_user_question.rs` — local and remote behavior, validation, revision wire output, and renderers; included by `suite_tools`.
-- `oracle/answer-user-question-oracle.mts` — frozen remote-mailbox wire output.
 - `crates/pi-coding-agent/tests/differential_tools_index.rs`, `differential_core_leaves.rs`, `core_constants.rs`, and `agents_core_session_factories.rs` — frozen tool registration and capability proofs.
 - `crates/pi-coding-agent/tests/question_center.rs` — source/native listing, reads, answers, revisions, follow-ups, and mailbox state.
 - `crates/pi-coding-agent/src/cli/questions_control.rs` and `questions_list.rs` — CLI behavior and table rendering tests.

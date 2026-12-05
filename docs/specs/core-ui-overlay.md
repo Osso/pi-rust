@@ -35,7 +35,6 @@ Native factories cross the extension/UI request boundary; their returned compone
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs` (`ui_tests::extension_ui_*`).
 - `crates/pi-coding-agent/tests/example_question.rs`.
 - `crates/pi-coding-agent/tests/example_questionnaire.rs`.
-- `oracle/example-forms-oracle.ts` executes the pinned examples and real TS Editor/TUI.
 
 ## Known gaps (current cycle)
 

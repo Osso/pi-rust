@@ -25,7 +25,6 @@ Search-only history follows frozen `core/session-history.ts` at the [common pin]
 
 - `crates/pi-coding-agent/tests/repin_storage_history.rs` (module in `suite_session_1`).
 - `crates/pi-coding-agent/tests/repin_session_storage.rs` — compacted, large Unicode, memory and early-drop cases.
-- `oracle/session-storage-oracle.ts` — actual frozen source producer and history reader.
 
 ## Known gaps (current cycle)
 

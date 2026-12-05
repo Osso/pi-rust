@@ -32,7 +32,6 @@ Agent-session compaction exposes the frozen saved-entry event and controller lif
 - `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: manual preflight cancellation and first-matching-summary selection after reopening a session.
 - `crates/pi-coding-agent/tests/agent_session_manual_tool_compaction.rs`
 - `crates/pi-coding-agent/tests/agent_session_manual_compaction_queue.rs::manual_compaction_preserves_a_queued_follow_up_for_the_resumed_turn`
-- `oracle/agent-session-compaction-events.ts`: real frozen hooks with a settlement gate.
 
 ## Out of scope
 

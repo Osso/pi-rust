@@ -22,7 +22,6 @@ Apply the [direct-provider removal decision](retired-direct-providers.md) before
 - `model_catalog_generator/{models_dev,metadata,catalog,values}.rs`: provider transforms, metadata, source catalog workflow and consumed JSON operations.
 - `model_catalog_generator/artifacts.rs`: source-ordered filesystem writes, grouped JSON, include glue.
 - `crates/pi-ai/src/bin/generate-models.rs`: explicit maintenance entrypoint; no ordinary runtime refresh.
-- `oracle/generator-repin-oracle.mts`: AST exposure of the pinned generator functions, injected fetch, filesystem event capture and ordered intermediate catalog capture before emission.
 
 ## Proof scope
 

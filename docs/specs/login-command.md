@@ -23,7 +23,6 @@ Port pinned `e731bb033` `cli/login-command.ts` through the public AuthStorage/OA
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/login_command.rs` and `tests/support/login_command_oracle.rs`; the native tests assert both browser URLs and help output streams.
-- `oracle/login-command-oracle.ts`: unchanged source command/storage/registry with private fixtures.
 
 ## Known gaps (current cycle)
 

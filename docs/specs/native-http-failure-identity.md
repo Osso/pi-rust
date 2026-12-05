@@ -19,7 +19,6 @@ Shared `CallbackError` in `crates/pi-ai/src/request.rs` carries native fetch fai
 
 - `crates/pi-ai/src/request.rs`: shared error representation and legacy constructor/display.
 - `crates/pi-ai/src/http.rs`: native send/body failure mapping and native cause diagnostics.
-- `oracle/native-http-failure-oracle.ts`: bounded real Node fetch observation, with full own error properties, causes, and stderr retained.
 
 ## Tests asserting this spec
 

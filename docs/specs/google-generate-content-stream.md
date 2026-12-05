@@ -69,7 +69,6 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 - `crates/pi-ai/tests/differential_google_api/payload_http_options.rs::payload_replacement_null_contents_google_{generative_ai,vertex}` — pinned SDK and loopback comparison for nulls at the content and part levels and inside `functionCall` and `inlineData`.
 - `crates/pi-ai/tests/differential_google_api/payload_http_options.rs::payload_replacement_matches_null_and_string_config` — pinned SDK and loopback wire comparison for null, empty, and non-ASCII system instructions, null tool settings, and numeric zero on both adapters.
 - `crates/pi-ai/tests/differential_google_api.rs::payload_replacement_civic_answers_matches_frozen` — compares both adapters with the pinned SDK for `false` and `null`, including zero Vertex requests, the exact error, and the AI Studio request field.
-- `oracle/google-api-oracle.ts` — dispatches to the frozen provider modules.
 
 ## Known gaps (current cycle)
 

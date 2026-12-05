@@ -20,7 +20,6 @@ Opt-in Rust-native counterpart of pinned `coding-agent/examples/extensions/custo
 - `crates/pi-coding-agent/examples/extensions/custom_provider_anthropic.rs`: embeddable registration and native Provider/OAuth implementation.
 - `crates/pi-coding-agent/examples/extensions/custom_provider_anthropic/{request,stream}.rs`: example-specific conversion, headers and SDK event handling.
 - `crates/pi-ai/src/api/{anthropic_sdk,anthropic_messages}.rs`: existing SDK request/HTTP and SSE decoder primitives, exposed without behavior changes.
-- `oracle/example-custom-anthropic-oracle.ts`: unchanged pinned source bodies evaluated with controlled SDK/fetch/callbacks/random/clock; explicit wire mode loads only the installed Anthropic SDK against isolated loopback fixtures. No public Pi SDK or bundled hooks imported.
 
 ## Tests asserting this spec
 

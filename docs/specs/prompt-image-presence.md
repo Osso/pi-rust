@@ -23,7 +23,6 @@ Agent-session prompt images follow frozen `agent-session.ts`: omission and an ex
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agent_session_prompt_images.rs`
-- `oracle/agent-session-input-images.ts`: actual frozen extension handlers.
 - `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: real RPC image-presence differential.
 - `crates/pi-coding-agent/tests/support/interactive_audit_native.rs`: compaction-queue delivery to the input hook.
 - `crates/pi-coding-agent/tests/differential_print_mode.rs::print_json_sends_initial_images_with_the_initial_message`: frozen and native print-json emit the same user message with the initial image.

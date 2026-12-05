@@ -20,26 +20,20 @@ This specification covers the committed `ToolExecutionMode` value from `packages
 - `crates/pi-agent-core/src/harness/mod.rs` — harness-root re-export.
 - `crates/pi-agent-core/tests/tool_execution_mode.rs` — focused behavioral/API and generic `Clone` proof.
 - `crates/pi-agent-core/tests/differential_truncate/tool_execution_mode.rs` — request `13165` plain-value differential proof.
-- `oracle/truncate-oracle.ts` — final-literal runtime oracle.
-- `oracle/public-index-typecheck.mjs` — strict package-index union proof.
-- `run-tests.sh` — focused, differential, and oracle registrations.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/tool_execution_mode.rs`
 - `crates/pi-agent-core/tests/differential_truncate/tool_execution_mode.rs`
-- `oracle/public-index-typecheck.mjs`
 
 ## Final integration proof
 
 - [x] Run `cargo test --workspace --all-targets`: 260 passed, 0 failed, and 2 ignored at code/proof HEAD `30d0165`.
 - [x] Run workspace all-target check and all-target/all-feature Clippy with `-D warnings`: both exit 0.
-- [x] Run oracle/typeproof, formatting, Node syntax, and diff checks: all exit 0.
 - [x] Complete Rust/TypeScript/JavaScript readability, documentation, dependency, and clean-pin audits.
 
 ## Verification closure
 
-- [x] Inherited verification at clean HEAD `e1aa5c0`: reproduced pre-production RED exits 101 with only the two missing imports; focused GREEN 3 passed/0 failed, differential 1 passed/0 failed, fmt/diff exit 0; saved workspace 260 passed/0 failed/2 ignored plus workspace check, all-feature Clippy with `-D warnings`, oracle, and Node syntax pass. `OVERALL: PASS`.
 
 ## Proof status
 

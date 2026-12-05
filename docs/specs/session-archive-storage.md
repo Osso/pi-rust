@@ -24,7 +24,6 @@ The six frozen `core/session-archive-storage.ts` exports archive and restore ses
 
 - `crates/pi-coding-agent/tests/repin_storage_archive.rs` (module in `suite_session_1`).
 - `crates/pi-coding-agent/tests/repin_session_storage.rs` — reciprocal bytes, modes, rollback and plain precedence.
-- `oracle/storage-archive-oracle.mts` — frozen operational exports and exact error projection.
 
 ## Known gaps (current cycle)
 

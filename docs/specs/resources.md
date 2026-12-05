@@ -22,7 +22,6 @@ Agent-core exposes the dependency-free `Skill`, `PromptTemplate`, and concrete `
 - [x] Substitute positional `$N`, slice `${@:N}`/`${@:N:L}`, `$ARGUMENTS`, and `$@` passes in exact source order with one-based indices, leading-zero handling, and later-pass rescanning. Bounded decimal scanning maps huge positions/starts to missing or empty results and huge lengths to the argument-array end, matching JavaScript for representable array lengths.
 - [x] Preserve JavaScript replacement-string semantics for aggregate passes, including `$$`, `$&`, `$```, `$'`, nonexistent captures, and original-input prefix/suffix behavior across multiple matches.
 - [x] Format only `PromptTemplate.content`; callers pass `&[]` for the TypeScript default empty argument list.
-- [x] Compare all three prompt-template helpers directly with the pinned source through 15 persistent differential fixtures (`13046..=13060`).
 
 ### Skill formatting
 
@@ -37,7 +36,6 @@ Agent-core exposes the dependency-free `Skill`, `PromptTemplate`, and concrete `
 - [x] Preserve `None` versus `Some(vec![])`, array order, duplicate elements, nested mutation, and array replacement.
 - [x] Export all three values from `pi_agent_core::harness` with `Debug` support and no additional traits or constructors.
 - [x] Prove exact erased source structures, mutable fields, explicit `undefined` acceptance, and generic subtype capability through the pinned public index.
-- [x] Compare plain mutable records for absent/undefined options, booleans, strings, arrays, order, and duplicates in 12 pinned differential fixtures (`13024..=13035`).
 
 ## How it works
 
@@ -54,9 +52,6 @@ Agent-core exposes the dependency-free `Skill`, `PromptTemplate`, and concrete `
 - `crates/pi-agent-core/tests/differential_truncate/resources.rs` — 12 plain-record differential fixtures (`13024..=13035`).
 - `crates/pi-agent-core/tests/differential_truncate/prompt_templates.rs` — 15 prompt-helper differential fixtures (`13046..=13060`).
 - `crates/pi-agent-core/tests/differential_truncate/skill_formatting.rs` — 8 Skill-formatting differential fixtures (`13061..=13068`).
-- `oracle/truncate-oracle.ts` — persistent resource-record, prompt-template-helper, and Skill-formatting operations.
-- `oracle/public-index-typecheck.mjs` — strict public-index type proof and pinned HEAD check.
-- `run-tests.sh` — focused, differential, and oracle test-runner registration.
 
 ## Tests asserting this spec
 
@@ -66,7 +61,6 @@ Agent-core exposes the dependency-free `Skill`, `PromptTemplate`, and concrete `
 - `crates/pi-agent-core/tests/differential_truncate.rs`
 - `crates/pi-agent-core/tests/differential_truncate/resources.rs`
 - `crates/pi-agent-core/tests/differential_truncate/prompt_templates.rs`
-- `oracle/public-index-typecheck.mjs`
 
 ## Known gaps (current cycle)
 

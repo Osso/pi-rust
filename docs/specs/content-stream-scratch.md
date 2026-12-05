@@ -33,7 +33,6 @@ Preserve valid runtime output properties from pinned Anthropic Messages, shared 
 - `crates/pi-ai/tests/types.rs`: complete valid-event serde round trips and absent-field defaults.
 - `crates/pi-ai/tests/anthropic_messages.rs`: existing 27 adapter behavioral tests.
 - `crates/pi-ai/tests/differential_anthropic_messages.rs`: 44 controlled-fetch/SSE source scenarios; three new open-block errors.
-- `oracle/anthropic-messages-oracle.ts`, `crates/pi-ai/tests/support/anthropic.rs`: timestamp normalization only for event content; no scratch filtering.
 - `crates/pi-ai/tests/differential_openai_responses{,_shared}.rs`: unmasked full events; five open-tool success/failure/arguments.done scenarios.
 - Codex `differential_open_tool_error_cleans_scratch_after_delta_snapshots`: full open-tool failure events and results.
 - `crates/pi-ai/tests/differential_openai_completions.rs`:35 existing scenarios and four numeric-index/open-error/EOF/source-absent custom cases; no scratch filtering.

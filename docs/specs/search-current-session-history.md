@@ -37,7 +37,6 @@
 - `crates/pi-coding-agent/tests/differential_session_tools.rs` — current-pin search and numeric differentials.
 - `crates/pi-coding-agent/tests/support/tool_context.rs` — test context with a parent persistence target.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — child-tool registration and browser read tests.
-- `oracle/agents-core-repin-oracle.ts` — current-pin child-session fixture supplies the pinned `subscribe` API and locates browser `read` by tool name.
 
 ## Tests asserting this spec
 

@@ -49,7 +49,6 @@ The audit has six uncertain groups (despite the brief's count of five): scanning
 - `crates/pi-ai/tests/types.rs::cached_nonfinite_optional_number_remains_present_like_the_frozen_module` — actual frozen valid cache with autoCompactionThreshold:1e400 retains Infinity until output serialization.
 - `crates/pi-js-compat/tests/js_json_lossless.rs` — string identity/order/hash, conversion boundaries, legacy collision regression; includes the existing six focused serde tests.
 - `crates/pi-js-compat/tests/differential_js_json_lossless.rs` — real Node output/key-unit comparison without normalization; includes the existing scalar/error mutation corpus.
-- `oracle/js-json-lossless-oracle.ts` — Node built-ins with verbatim stringification/error output and `Object.keys` units.
 - `crates/pi-js-compat/tests/image_generator_coercion.rs` and `oracle/image-generator-coercion-oracle.ts` — real Node truthiness/String conversion, including raw overflow and own-method shadowing.
 
 ## Known gaps (current cycle)

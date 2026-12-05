@@ -23,7 +23,6 @@ Port `packages/coding-agent/src/cli/sessions-command.ts` from pinned `e731bb033`
 
 - `crates/pi-coding-agent/tests/sessions_command.rs`: native persistence/report fixtures and actual-source differentials.
 - `crates/pi-coding-agent/src/cli/sessions_command_metadata_tests.rs`: indexed cwd preservation during metadata refresh.
-- `oracle/sessions-command-oracle.ts`: unchanged frozen command with injected effects.
 
 ## Known gaps (current cycle)
 

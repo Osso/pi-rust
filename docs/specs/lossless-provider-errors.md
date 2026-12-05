@@ -26,7 +26,6 @@ Human provider error text retains exact JavaScript UTF16 units through the froze
 - `crates/pi-ai/tests/lossless_provider_errors.rs`
 - `crates/pi-ai/tests/lossless_ingress.rs`
 - `crates/pi-ai/tests/{error_body,provider_retry,retry,overflow,diagnostics}.rs`
-- `oracle/lossless-provider-errors-oracle.ts`
 
 ## Known gaps (current cycle)
 

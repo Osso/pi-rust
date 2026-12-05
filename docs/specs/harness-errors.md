@@ -18,7 +18,6 @@ Agent-core exposes the typed filesystem, process-execution, compaction, and bran
 - [x] Preserve source constructor ordering and exact initialized names.
 - [x] Reflect current public message and cause fields through `Display` and `Error::source()`.
 - [x] Preserve empty, Unicode, supplementary, and NUL-containing Rust strings.
-- [x] Compare all 24 normalized harness-error values directly with the pinned TypeScript classes through `harness_error`: filesystem/execution requests `13000..=13013` and compaction/branch-summary requests `13036..=13045`; persistent metadata/resource requests `13014..=13035` remain separate operations in `oracle/truncate-oracle.ts`.
 
 ### Compaction and branch-summary errors
 
@@ -38,7 +37,6 @@ Agent-core exposes the typed filesystem, process-execution, compaction, and bran
 - `crates/pi-agent-core/src/harness/mod.rs` — public harness exports.
 - `crates/pi-agent-core/tests/harness_errors.rs` — focused filesystem/execution constructor, field, code, cause, chain, and trait proof.
 - `crates/pi-agent-core/tests/compaction_errors.rs` — focused compaction/branch-summary constructor, field, code, cause, chain, mutation, and trait proof.
-- `oracle/truncate-oracle.ts` — existing pinned utility oracle and closed recursive `harness_error` adapter for all four typed error classes.
 - `crates/pi-agent-core/tests/differential_truncate/errors.rs` — 24 direct harness-error fixtures: filesystem/execution (`13000..=13013`) and compaction/branch-summary (`13036..=13045`); metadata/resource requests occupy `13014..=13035` in the persistent sequence.
 
 ## Tests asserting this spec

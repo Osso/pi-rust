@@ -35,7 +35,6 @@ remain preserved. No literal source stdout byte-parity claim.
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/example_sdk_minimal.rs`: pinned program factory/observer oracle and real native SDK fixtures.
-- `oracle/sdk-minimal-oracle.ts`: entire unchanged pinned program body with controlled SDK import seam.
 
 ## Known gaps (current cycle)
 

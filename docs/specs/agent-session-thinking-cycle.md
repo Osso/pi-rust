@@ -17,7 +17,6 @@ Coding-agent thinking cycling follows frozen `agent-session.ts:4256–4268`. See
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agent_session_thinking_cycle.rs`
-- `oracle/agent-session-scenarios.ts`: actual frozen operation.
 
 ## Known gaps (current cycle)
 

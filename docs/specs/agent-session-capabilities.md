@@ -1,6 +1,6 @@
 # AgentSession capabilities
 
-Port the frozen `packages/coding-agent/src/core/agent-session-capabilities.ts` contract at the [locked source pin](../porting/source-lock.json). The [traceability map](../porting/traceability/agent-session-capabilities.md) records its native owners and proof.
+[traceability map](../porting/traceability/agent-session-capabilities.md).
 
 ## What it must do
 

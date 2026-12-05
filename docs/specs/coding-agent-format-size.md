@@ -11,9 +11,7 @@ This specification covers `formatSize` from the pinned coding-agent source `pack
 - [x] Implement the coding-agent function as a wrapper over the identical proven `pi_agent_core::harness::utils::format_size` helper.
 - [x] Cover 16 hard-coded focused byte-count cases across branch thresholds and rounding boundaries.
 - [x] Cover all three Rust export paths with focused tests.
-- [x] Compare request `13185` against the real pinned TypeScript function with 16 independent hard-coded cases; differential GREEN is 1/0.
 - [x] Complete real direct-module/tools-index/package-index proof: exact `(number) => string` signature, three valid assignments, and three wrong-string diagnostics; targeted Clippy, typecheck, formatting, diff, and readability pass.
-- [x] Complete executable/docs verification at `a8a376e`: workspace `304 passed, 0 failed, 2 ignored` across 68 result lines; workspace check, all-target/all-feature Clippy with `-D warnings`, aggregate oracle/typeproof/Node, fmt/diff, Rust/TS readability, exact wrapper/export/scope/dependency/docs/lock/clean-pin audit pass. Evidence: `/tmp/pi-rust-coding-format-size-final-*.out` and final audit.
 
 ## How it works
 
@@ -27,14 +25,11 @@ This specification covers `formatSize` from the pinned coding-agent source `pack
 - `crates/pi-coding-agent/src/lib.rs` — crate-root export.
 - `crates/pi-coding-agent/tests/format_size.rs` — 16 focused cases and three export-path tests.
 - `crates/pi-coding-agent/tests/differential_format_size/` — request `13185` source comparison.
-- `oracle/coding-agent-format-size-oracle.ts` — real direct-module runtime adapter.
-- `oracle/coding-agent-format-size-typecheck.mjs` — defining/tools/package export proof.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/format_size.rs`
 - `crates/pi-coding-agent/tests/differential_format_size.rs`
-- `oracle/coding-agent-format-size-typecheck.mjs`
 - `crates/pi-agent-core/tests/truncate.rs`
 - `crates/pi-agent-core/tests/differential_truncate/format_size.rs`
 

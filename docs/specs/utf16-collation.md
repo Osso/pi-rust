@@ -20,7 +20,6 @@ Shared `pi_js_compat::collator::locale_compare_utf16` reproduces host-locale Nod
 ## Tests asserting this spec
 
 - `crates/pi-js-compat/tests/image_generator_collation.rs` — 16 × 16 exact pair-order comparisons against Node.
-- `oracle/image-generator-coercion-oracle.ts` — direct engine localeCompare signs.
 
 ## Known gaps (current cycle)
 

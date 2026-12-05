@@ -34,7 +34,6 @@
 ## Tests asserting this spec
 
 - `crates/pi-js-compat/tests/differential_number_bits.rs` — 4,346 same-bit samples; literal formatter/JSON/coercion output; numeric serde bits and no-error proof.
-- `oracle/js-compat-oracle.ts` — Node DataView reconstruction from big-endian hex and built-in String/JSON.stringify; ASCII-LF framing.
 - `crates/pi-js-compat/tests/{number,differential_number}.rs` — existing parsing/formatting/toFixed regression corpus.
 
 - `crates/pi-js-compat/tests/differential_number_locale.rs` and `oracle/number-locale-oracle.mjs` —1043 same-bit default en-US outputs; interactive old integer-only helper RED on negative zero.

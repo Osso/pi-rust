@@ -20,7 +20,6 @@ embedding is approved; no automatic loading or default product behavior changes.
 ## Implementation inventory
 
 - `crates/pi-coding-agent/examples/extensions/commands.rs`: explicitly embedded registration function and native handler.
-- `oracle/example-commands-oracle.ts`: actual pinned module with controlled API/UI fixture, ASCII-LF JSON framing.
 
 ## Tests asserting this spec
 

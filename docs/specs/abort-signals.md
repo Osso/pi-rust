@@ -41,7 +41,6 @@ One shared native signal carrier matches Node AbortController/AbortSignal and th
 ## Tests asserting this spec
 
 - `crates/pi-js-compat/tests/abort_signal.rs` — direct Node/frozen-consumer differential and native threaded wakeup/lifetime tests.
-- `oracle/abort-signal-oracle.ts` — Node builtins plus direct frozen combineAbortSignals import.
 - `crates/pi-ai/tests/differential_abort_combine.rs` and `oracle/abort-combine-oracle.ts` — exported helper's state/reason/identity, explicit cleanup and dropped-wrapper lifetimes.
 
 ## Known gaps (current cycle)

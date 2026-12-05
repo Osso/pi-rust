@@ -1,6 +1,6 @@
 # Ls tool
 
-Match `coding-agent/src/core/tools/ls.ts` across source pins `258073c32..e731bb033`. [Traceability](../porting/traceability/ls.md).
+[Traceability](../porting/traceability/ls.md).
 
 ## Numeric limits
 - [x] Declare `minimum: 1` in the limit schema. At execution, apply JavaScript `Math.max(1, Math.floor(limit ?? 500))` semantics to both filesystem and RTK paths.

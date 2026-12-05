@@ -26,8 +26,6 @@ The `usize` mapping is the approved typed non-negative truncation-limit boundary
 - `crates/pi-coding-agent/src/lib.rs` — mixed crate-root export boundary.
 - `crates/pi-coding-agent/tests/truncation_constants.rs` — focused behavioral compile/value proof.
 - `crates/pi-coding-agent/tests/differential_truncation_constants/` — request `13186` source comparison.
-- `oracle/coding-agent-truncation-constants-oracle.ts` — real direct-module runtime adapter.
-- `oracle/coding-agent-truncation-constants-typecheck.mjs` — real declaration, export, diagnostic, and runtime proof.
 
 ## Traceability
 

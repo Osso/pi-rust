@@ -21,7 +21,6 @@ This spec covers frozen `packages/coding-agent/src/core/agent-session-detached-t
 - `crates/pi-coding-agent-tools/src/core/detached_job_runner.rs` — runs detached-job lifecycle operations.
 - `crates/pi-coding-agent/tests/agent_session_headless_lifecycle.rs` — headless delay configuration and validation tests.
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_delivery.rs` — controller availability, completion persistence, and de-duplication tests.
-- `oracle/agent-session-detached-tools-oracle.ts` — reads and writes the frozen completion-entry JSONL fixture.
 
 ## Tests asserting this spec
 

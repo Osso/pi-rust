@@ -6,7 +6,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 
 ### Process and wire format
 - [x] Encode one JSON object per line and decode fragmented JSONL object frames.
-- [x] Match the pinned TypeScript encoder and decoder in both directions for a representative frame.
+- [x] Encode and decode representative IPC frames in both directions.
 - [x] Ignore blank lines, accept CRLF, and report malformed or non-object frames.
 - [x] Reject an incoming frame above 64 MiB with the frozen error text.
 - [x] Resolve `$XDG_RUNTIME_DIR/pi/server.sock` and host identity from the configured environment.

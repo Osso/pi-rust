@@ -24,7 +24,6 @@ Agent-core exposes two pure internal helpers ported from `packages/agent/src/har
 
 ### Differential proof
 
-- [x] Compare MIME detection and Base64 output directly with the pinned TypeScript helpers through exactly 12 persistent differential fixtures (`13069..=13080`).
 
 ## How it works
 
@@ -37,8 +36,6 @@ Agent-core exposes two pure internal helpers ported from `packages/agent/src/har
 - `crates/pi-agent-core/src/harness/mod.rs` — public harness module registration.
 - `crates/pi-agent-core/tests/image.rs` — focused MIME and Base64 behavior proof.
 - `crates/pi-agent-core/tests/differential_truncate/image.rs` — 12 direct pinned differential fixture groups (`13069..=13080`).
-- `oracle/truncate-oracle.ts` — persistent `image_helpers` operation and direct image-module import.
-- `run-tests.sh` — focused and oracle test registration.
 
 ## Tests asserting this spec
 

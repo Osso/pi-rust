@@ -33,7 +33,6 @@ The goal mission feature keeps a user-owned continuous objective active across c
 - `crates/pi-coding-agent/tests/goal_extension.rs`
 - `crates/pi-coding-agent/tests/goal_rendering.rs`
 - `crates/pi-coding-agent/tests/goal_scheduling.rs`
-- `oracle/goal-mission-oracle.ts` (compared through `mission_history_custom_entries_match_frozen_source`)
 
 ## Proof limits (current cycle)
 

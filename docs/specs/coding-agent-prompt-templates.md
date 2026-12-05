@@ -26,7 +26,6 @@ This feature parses command arguments, substitutes them into prompt templates, a
 - `crates/pi-coding-agent/tests/prompt_templates.rs` — native parser and substitution tests.
 - `crates/pi-coding-agent/tests/resource_loader.rs` — invalid-frontmatter diagnostic, sibling-loading, and warning-before-collision tests.
 - `crates/pi-coding-agent/tests/differential_prompt_templates/mod.rs` — pinned-source parser, substitution, expansion, and load comparisons.
-- `oracle/coding-agent-prompt-templates-oracle.ts` — pinned-source adapter.
 
 ## Tests asserting this spec
 

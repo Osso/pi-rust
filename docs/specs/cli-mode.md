@@ -9,8 +9,6 @@ This specification covers the direct-module `Mode` union from `packages/coding-a
 - [x] Return exact literals `"text"`, `"json"`, and `"rpc"` from `as_str`.
 - [x] Expose the direct `cli::args` module without a `cli` or crate-root `Mode` re-export.
 - [x] Cover variants, literals, equality, copying, traits, and distinctness in the focused test.
-- [x] Compare source-shaped literals through exactly one differential request `13176`, containing `text`, `json`, and `rpc` in source order.
-- [x] Prove the exact direct-module TypeScript union with a standalone typeproof; no package-index import or export claim.
 
 ## How it works
 
@@ -22,9 +20,6 @@ This specification covers the direct-module `Mode` union from `packages/coding-a
 - `crates/pi-coding-agent/src/cli/mod.rs` — public direct `args` module.
 - `crates/pi-coding-agent/tests/cli_mode.rs` — focused behavioral/API proof.
 - `crates/pi-coding-agent/tests/differential_cli_mode.rs` and `.../differential_cli_mode/mod.rs` — one-request direct-module differential proof.
-- `oracle/cli-mode-oracle.ts` — direct-module JSONL oracle.
-- `oracle/cli-mode-typecheck.mjs` — source-lock-verified strict direct-module union proof.
-- `run-tests.sh` — focused, differential, and oracle registrations.
 
 ## Bounded differential/typeproof proof
 
@@ -35,9 +30,7 @@ This specification covers the direct-module `Mode` union from `packages/coding-a
 - [x] Targeted direct oracle source typecheck, standalone direct-module typeproof, aggregate `./run-tests.sh oracle`, Node syntax, denied-warning Clippy, formatting, diff, and changed Rust/TypeScript/JavaScript readability artifacts pass.
 - [x] The standalone proof uses the pinned source's own `utils/highlight-js-lib-index.d.ts` declaration for the transitive module graph; it adds no declaration copy, suppression, dependency, or package-index claim.
 - [x] Because the TypeScript alias is erased at runtime, the oracle proves direct-module loadability and compares only source-shaped typed literals; the standalone typeproof proves the exact union.
-- [x] Final integration at code/proof HEAD `95fbc1f`: workspace `273 passed, 0 failed, 2 ignored`; workspace check, all-target/all-feature Clippy with `-D warnings`, aggregate oracle/typeproof, Node syntax, formatting, slice-range diff, changed-file readability, documentation, dependency/lock, and clean-pin gates pass.
 - [x] The Rust worktree is clean at `95fbc1f`; the source worktree is clean at `532f7d12cd19235081bd4d6e425bde185652d86f`.
-- [x] Inherited independent verification at Rust HEAD `ef07d41` passes focused 1/0, differential request `13176` 1/0, aggregate oracle/typeproof, formatting, slice-range diff, saved final artifacts, scope, documentation, dependencies, and clean pins (`OVERALL: PASS`).
 
 No dependency change or deployment applies to this slice.
 

@@ -21,7 +21,6 @@ The bundled extension submits checklist items from `PLAN.md` or a selected Markd
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/bundled_extensions_run_plan.rs`
-- `oracle/bundled-extensions-oracle.ts`
 
 ## Known gaps (current cycle)
 

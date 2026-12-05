@@ -16,7 +16,6 @@ Opt-in native counterpart of pinned `coding-agent/examples/extensions/provider-p
 ## Implementation inventory
 
 - `crates/pi-coding-agent/examples/extensions/provider_payload.rs`: explicit registration and synchronous append handlers.
-- `oracle/example-provider-payload-oracle.ts`: pinned example through real TS factory and runner, private temporary filesystem.
 
 ## Tests asserting this spec
 

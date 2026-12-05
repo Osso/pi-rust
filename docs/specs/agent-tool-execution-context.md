@@ -10,7 +10,6 @@ This specification covers `packages/agent/src/types.ts:387-393` and its package 
 - [x] Preserve unrestricted source `number` values through Rust `f64`, including the focused binary64 bit patterns.
 - [x] Preserve absent and present optional `agentId` states and representable strings, including Unicode, NUL, and newline content.
 - [x] Cover the module path, harness-root path, mutation, optional states, binary64 values, and strings in the focused test; GREEN is 5 passed and 0 failed.
-- [x] Compare source-shaped records through exactly eight persistent differential request groups `13168..=13175`.
 - [x] Prove the exact public-index interface shape, mutability, optionality, and `number` identity.
 
 ## Implementation inventory
@@ -19,9 +18,6 @@ This specification covers `packages/agent/src/types.ts:387-393` and its package 
 - `crates/pi-agent-core/src/harness/mod.rs` — harness-root re-export.
 - `crates/pi-agent-core/tests/agent_tool_execution_context.rs` — focused behavioral proof.
 - `crates/pi-agent-core/tests/differential_truncate/agent_tool_execution_context.rs` — eight source-shaped differential groups.
-- `oracle/truncate-oracle.ts` — minimal plain-record oracle operation.
-- `oracle/public-index-typecheck.mjs` — strict public-index interface proof.
-- `run-tests.sh` — existing differential/oracle commands cover the new fixture and proof; no runner change is required.
 
 ## Focused proof
 
@@ -44,6 +40,5 @@ The record preserves lifecycle metadata shape only. It does not implement timest
 - [x] Final oracle/typeproof, both Node syntax checks, formatting, and slice-range diff checks exit 0.
 - [x] Changed Rust/TypeScript/JavaScript readability, documentation, dependency/lock, and clean-pin audits pass.
 - [x] The Rust worktree is clean at `4e524da`; the source worktree is clean at `532f7d12cd19235081bd4d6e425bde185652d86f`.
-- [x] Inherited independent verification at Rust HEAD `b84c1c5` passes focused 5/0, differential 1/0 for requests `13168..=13175`, oracle/typeproof, formatting, slice-range diff, saved final artifacts, scope, documentation, dependencies, and clean pins (`OVERALL: PASS`).
 
 No dependency change or deployment applies to this slice.

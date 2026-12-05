@@ -7,7 +7,6 @@ This specification covers the direct-module edit records in `packages/agent/src/
 - [x] Expose `Edit` from `pi_agent_core::harness::tools::edit_diff`.
 - [x] Preserve exactly two public mutable required fields, in source order: `old_text: String` and `new_text: String`.
 - [x] Derive `Debug` only; add no constructors, defaults, cloning, equality, serialization, validation, or conversion behavior.
-- [x] Compare four independent source-shaped ordinary records through exactly one differential request, `13181`, operation `edit_record`.
 - [x] Prove the real direct-module declaration, exact required mutable string fields, invalid missing/wrong/excess cases, and omission from the real `harness/tools` and package indexes.
 
 ## Implementation inventory
@@ -15,8 +14,6 @@ This specification covers the direct-module edit records in `packages/agent/src/
 - `crates/pi-agent-core/src/harness/tools/edit_diff.rs` — direct-module record.
 - `crates/pi-agent-core/tests/edit_record.rs` — focused field, string, mutation, and `Debug` proof.
 - `crates/pi-agent-core/tests/differential_truncate/edit_record.rs` — request `13181` source-shaped comparison.
-- `oracle/truncate-oracle.ts` — source-shaped record oracle operation.
-- `oracle/edit-record-typecheck.mjs` — direct-module compiler/export proof.
 
 ## Bounded proof status
 
@@ -24,7 +21,6 @@ This specification covers the direct-module edit records in `packages/agent/src/
 - [x] Differential RED at `7085ae5` and GREEN/typeproof commit `4b5fa7b` for request `13181`.
 - [x] Four independent raw source-shaped `Edit` cases compare through request `13181`; the erased interface has no runtime identity claim.
 - [x] `AppliedEditsResult` production/proof commit `39bb794`/`27ac88c` adds request `13183`; four independent raw records and the existing direct-module typeproof pass.
-- [x] Combined executable integration at `b27569b` passes workspace `296/0/2`, static, oracle/typeproof, Node, formatting/diff, readability, dependency/lock, and clean-pin gates.
 - [x] Inherited verification for the AppliedEditsResult documentation closure passes at `76d759f` (`OVERALL: PASS`).
 
 ## Boundary and exclusions
