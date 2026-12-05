@@ -26,7 +26,7 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 - [x] `pi --help` describes `grep`, `find`, and `ls` as read-only and on by default. Its exclusion example uses `--exclude-tools ask_questions`.
 - [x] `pi extensions` escapes tabs in the selected display label (the full path for duplicates) as `\t` before measuring columns. Except on Windows, double each run of backslashes immediately before `t` or a tab first. Preserve other backslashes and the loaded path.
 - [x] Dispatch `pi server` before question and control commands.
-- [ ] Pass the first-party multi-agent store and steering callback to RPC mode when orchestration is available; use the runtime's current session ID when callbacks run.
+- [x] Pass the first-party multi-agent store and steering callback to RPC mode when orchestration is available; use the runtime's current session ID when callbacks run (`main.rs` `RpcAgentControls`; `server_daemon::repin5_rpc_steering_wakes_real_wait_agent`, `get_agents` daemon cases).
 
 ## How it works
 
