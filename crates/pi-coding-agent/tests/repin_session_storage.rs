@@ -509,7 +509,6 @@ fn spool_callback_and_corruption_failures_cleanup_private_files() {
 }
 
 #[test]
-#[ignore = "wall-clock proof of the 90-second default; the storage unit test covers the bounded FIFO case"]
 fn storage_thread_90second_timeout_cleans_spool() {
     use pi_coding_agent::core::session_transcript_spool::with_seekable_session_transcript;
     let tmp = tempfile::tempdir().unwrap();

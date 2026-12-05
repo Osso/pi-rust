@@ -42,10 +42,4 @@ Bug hunt 2026-11-29: a timed-out spool cancels its worker (frozen `finally` → 
 
 `timed_out_spool_stops_reading_the_archive` checks the 90-second default and runs the archive path with a 200 ms timeout. It uses a real FIFO and checks the exact timeout error, that the read callback did not run, that only the FIFO remains, and that the writer receives `BrokenPipe`.
 
-The original wall-clock proof remains available on demand. It calls the public API, checks the 90–100 second bounds and cleanup with a FIFO blocked at open, and releases the blocked open afterward:
-
-```sh
-cargo test -p pi-coding-agent --test repin_session_storage storage_thread_90second_timeout_cleans_spool -- --ignored --exact
-```
-
-The December 4 release run recorded 90.704 s for the wall-clock test. The routine suite no longer waits 90 seconds for it.
+`storage_thread_90second_timeout_cleans_spool` runs in the routine suite (user decision 2026-12-04, after it was briefly `#[ignore]`d in fee454b5c). It is the only proof that the public API passes the 90-second timeout: it checks the 90–100 second bounds and cleanup with a FIFO blocked at open, then releases the blocked open. The timeout is a `std::thread` `recv_timeout`, so a paused tokio clock cannot shorten it. It costs about 91 s on one of the suite's test threads.
