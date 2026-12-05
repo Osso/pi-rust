@@ -918,6 +918,22 @@ async fn native_gap_worker_exit_cancels_pending_question() {
     assert_eq!(cancelled["question"]["state"], "cancelled");
     let after = daemon_data(daemon_request(&mut inbox, json!({"id":"after","type":"list_questions"})).await);
     assert_eq!(after["questions"], json!([]));
+    assert_session_command_errors(
+        &mut inbox,
+        [
+            (
+                json!({"type":"answer_question","questionId":question,"answers":{"Still there?":1}}),
+                "invalid_answer",
+                "Every answer must be text".to_owned(),
+            ),
+            (
+                json!({"type":"answer_question","questionId":question,"answers":{"Still there?":"Yes"}}),
+                "not_found",
+                "Question not found".to_owned(),
+            ),
+        ],
+    )
+    .await;
     fixture.stop(&mut server).await;
 }
 
@@ -936,6 +952,15 @@ async fn answer_question_dialog(
             .await;
         let answered = daemon_data(daemon_request(client, json!({"id":"answer-direct","type":"answer_question","questionId":question_id,"answers":{"Answered here?":"Yes"}})).await);
         assert_eq!(answered["delivery"], "accepted");
+        assert_session_command_errors(
+            client,
+            [(
+                json!({"type":"answer_question","questionId":question_id,"answers":{"Answered here?":"No"}}),
+                "already_resolved",
+                "Question was answered with different values".to_owned(),
+            )],
+        )
+        .await;
     } else {
         daemon_rpc(
             client,
@@ -1301,6 +1326,85 @@ async fn assert_session_command_errors<const N: usize>(
             json!({"type":"response","id":"test","command":command,"success":false,"error":{"code":code,"message":message}})
         );
     }
+}
+
+#[tokio::test]
+async fn native_gap_protocol_routing_and_delete_failure_errors() {
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.seed_ended_session("locked");
+    let (mut server, mut client) = fixture.start().await;
+    let sessions = path.parent().unwrap().to_owned();
+    std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let delete = daemon_request(
+        &mut client,
+        json!({"id":"test","type":"delete_session","sessionId":"locked"}),
+    )
+    .await;
+    let archive = daemon_request(
+        &mut client,
+        json!({"id":"test","type":"archive_session","sessionId":"locked"}),
+    )
+    .await;
+    std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(delete["error"]["code"], "delete_failed", "{delete}");
+    // The suffix names the trash fallback, which depends on the host's `trash` command.
+    let unlink_error = format!("EACCES: permission denied, unlink '{}'", path.display());
+    assert!(
+        delete["error"]["message"].as_str().unwrap().starts_with(&unlink_error),
+        "{delete}"
+    );
+    assert!(path.exists(), "a failed delete keeps the transcript");
+    assert_eq!(
+        archive["error"],
+        json!({"code":"archive_failed","message":"Permission denied (os error 13)"})
+    );
+    assert_session_command_errors(
+        &mut client,
+        [
+            (
+                json!({"type":"hello","version":2}),
+                "unsupported_version",
+                "Supported protocol version is 1".to_owned(),
+            ),
+            (
+                json!({"type":"reboot"}),
+                "unknown_command",
+                "Unknown server command: reboot".to_owned(),
+            ),
+            (
+                json!({"type":"list_sessions","hostId":"elsewhere"}),
+                "not_hub",
+                "Only the hub forwards frames to other machines".to_owned(),
+            ),
+            (
+                json!({"type":"list_directory","path":path}),
+                "not_a_directory",
+                format!("Not a directory: {}", path.display()),
+            ),
+        ],
+    )
+    .await;
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn hub_reports_an_unknown_machine_as_offline() {
+    let hub = RelayServerFixture::new();
+    let mut hub_server = hub.start("offline-hub", "offline-hub", None).await;
+    let mut dashboard = tokio::io::BufReader::new(UnixStream::connect(hub.socket()).await.unwrap());
+    assert_session_command_errors(
+        &mut dashboard,
+        [(
+            serde_json::json!({"type":"list_sessions","hostId":"never-linked"}),
+            "machine_offline",
+            "Machine never-linked is offline".to_owned(),
+        )],
+    )
+    .await;
+    drop(dashboard);
+    stop_server(&mut hub_server, &hub.socket()).await;
 }
 
 #[tokio::test]
