@@ -1025,8 +1025,8 @@ fn seed_active_agent(machine: &Machine, session_path: &Path, id: &str, name: &st
         "revision":1,"createdAt":now,"updatedAt":now,"cwd":path_text(&machine.path("work")),
         "permission":{"policy":"on-request","narrowed":true},"model":{"providerId":"headless-faux","modelId":"headless-faux-1"}});
     pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent(
-        &pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&machine.path("state"))),
-        &path_text(session_path),
+        pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&machine.path("state"))),
+        path_text(session_path),
         &id.into(),
         &(&agent).into(),
     )
