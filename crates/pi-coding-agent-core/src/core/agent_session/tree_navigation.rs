@@ -1,0 +1,307 @@
+use super::*;
+
+impl AgentSession {
+    /// Navigates to a different node in the session tree.
+    pub async fn navigate_tree(
+        &self,
+        target_id: &JsString,
+        options: NavigateTreeOptions,
+    ) -> Result<NavigateTreeResult, AgentSessionError> {
+        if self.is_compacting() {
+            return Err(error(
+                "Wait for the current compaction or tree navigation to finish before navigating the session tree.",
+            ));
+        }
+        let turn_start_guard = self.inner.turn_start_lock.lock().await;
+        if self.is_streaming() {
+            return Err(error(
+                "Wait for the current response to finish before navigating the session tree.",
+            ));
+        }
+        let Some((mut preparation, target_entry)) = self.prepare_tree_navigation(target_id, options)? else {
+            return Ok(NavigateTreeResult {
+                editor_text: None,
+                cancelled: false,
+                aborted: None,
+                summary_entry: None,
+            });
+        };
+
+        let controller_abort = AbortController::new();
+        let abort = controller_abort.signal();
+        *lock(&self.inner.branch_summary_abort_controller) = Some(controller_abort.clone());
+        let runner = self.extension_runner();
+        let extension_summary = match self.apply_tree_preparation(&runner, &mut preparation, &abort).await {
+            Ok(summary) => summary,
+            Err(aborted) => return Ok(self.cancel_tree_navigation(aborted)),
+        };
+
+        let mut summary_text: Option<JsString> = None;
+        let mut summary_details = None;
+        let mut from_extension = false;
+        if preparation.user_wants_summary && !preparation.entries_to_summarize.is_empty() && extension_summary.is_none()
+        {
+            let result = self.generate_tree_summary(&preparation, &abort).await?;
+            if result.aborted == Some(true) {
+                return Ok(self.cancel_tree_navigation(Some(true)));
+            }
+            if let Some(summary_error) = result.error {
+                *lock(&self.inner.branch_summary_abort_controller) = None;
+                return Err(error(summary_error));
+            }
+            summary_text = result.summary;
+            summary_details = Some(pi_js_compat::js_json!({
+                "readFiles": result.read_files.unwrap_or_default(),
+                "modifiedFiles": result.modified_files.unwrap_or_default(),
+            }));
+        } else if let Some(summary) = extension_summary {
+            summary_text = Some(summary.summary);
+            summary_details = summary.details;
+            from_extension = true;
+        }
+
+        let (editor_text, summary_entry, had_summary) = self.apply_tree_navigation(
+            &target_entry,
+            target_id,
+            summary_text,
+            summary_details,
+            from_extension,
+            preparation.label,
+        )?;
+        // The new leaf is installed: session_tree handlers may prompt or navigate again.
+        *lock(&self.inner.branch_summary_abort_controller) = None;
+        drop(turn_start_guard);
+        self.emit_session_tree_event(
+            &runner,
+            preparation.old_leaf_id,
+            summary_entry.as_ref(),
+            had_summary,
+            from_extension,
+        )
+        .await;
+        Ok(NavigateTreeResult {
+            editor_text,
+            cancelled: false,
+            aborted: None,
+            summary_entry,
+        })
+    }
+
+    pub(super) fn prepare_tree_navigation(
+        &self,
+        target_id: &JsString,
+        options: NavigateTreeOptions,
+    ) -> Result<Option<(crate::core::extensions::types::TreePreparation, SessionEntry)>, AgentSessionError> {
+        let user_wants_summary = options.summarize.unwrap_or(false);
+        let (old_leaf_id, target_entry, collected) = {
+            let manager = lock(&self.inner.session_manager);
+            let old_leaf_id = manager.get_leaf_id().cloned();
+            if old_leaf_id.as_ref() == Some(target_id) {
+                return Ok(None);
+            }
+            let target_entry = manager
+                .get_entry(target_id)
+                .cloned()
+                .ok_or_else(|| error(pi_js_compat::js_format!("Entry {} not found", target_id)))?;
+            let collected = crate::core::compaction::branch_summarization::collect_entries_for_branch_summary(
+                &manager,
+                old_leaf_id.as_ref(),
+                target_id,
+            );
+            (old_leaf_id, target_entry, collected)
+        };
+        let preparation = crate::core::extensions::types::TreePreparation {
+            target_id: target_id.to_owned(),
+            old_leaf_id,
+            common_ancestor_id: collected.common_ancestor_id,
+            entries_to_summarize: collected.entries,
+            user_wants_summary,
+            custom_instructions: options.custom_instructions,
+            replace_instructions: options.replace_instructions,
+            label: options.label,
+        };
+        Ok(Some((preparation, target_entry)))
+    }
+
+    pub(super) fn cancel_tree_navigation(&self, aborted: Option<bool>) -> NavigateTreeResult {
+        *lock(&self.inner.branch_summary_abort_controller) = None;
+        NavigateTreeResult {
+            editor_text: None,
+            cancelled: true,
+            aborted,
+            summary_entry: None,
+        }
+    }
+
+    pub(super) async fn emit_session_tree_event(
+        &self,
+        runner: &ExtensionRunner,
+        old_leaf_id: Option<JsString>,
+        summary_entry: Option<&SessionEntry>,
+        had_summary: bool,
+        from_extension: bool,
+    ) {
+        let mut event = crate::core::extensions::types::ExtensionEvent::SessionTree(
+            crate::core::extensions::types::SessionTreeEvent {
+                new_leaf_id: lock(&self.inner.session_manager).get_leaf_id().cloned(),
+                old_leaf_id,
+                summary_entry: summary_entry.cloned().and_then(|entry| match entry.known().as_deref() {
+                    Some(crate::core::session_manager::KnownSessionEntry::BranchSummary(summary)) => {
+                        Some(summary.clone())
+                    }
+                    _ => None,
+                }),
+                from_extension: had_summary.then_some(from_extension),
+            },
+        );
+        runner.emit(&mut event).await;
+    }
+
+    pub(super) async fn apply_tree_preparation(
+        &self,
+        runner: &ExtensionRunner,
+        preparation: &mut crate::core::extensions::types::TreePreparation,
+        abort: &AbortSignal,
+    ) -> Result<Option<crate::core::extensions::types::SessionTreeSummary>, Option<bool>> {
+        let mut extension_summary = None;
+        if runner.has_handlers("session_before_tree") {
+            let mut event = crate::core::extensions::types::ExtensionEvent::SessionBeforeTree(
+                crate::core::extensions::types::SessionBeforeTreeEvent {
+                    preparation: preparation.clone(),
+                    signal: Some(abort.clone()),
+                },
+            );
+            let emitted = runner.emit(&mut event).await;
+            let result = match emitted {
+                crate::core::extensions::runner::EmitResult::SessionBeforeTree(result) => Some(result),
+                _ => None,
+            };
+            if result.as_ref().is_some_and(|result| result.cancel == Some(true)) {
+                return Err(None);
+            }
+            // A cancel during a side-effect-only hook (no result) still aborts navigation.
+            if abort.aborted() {
+                return Err(Some(true));
+            }
+            if let Some(result) = result {
+                if let Some(summary) = result.summary
+                    && preparation.user_wants_summary
+                {
+                    extension_summary = Some(summary);
+                }
+                if let Some(instructions) = result.custom_instructions {
+                    preparation.custom_instructions = Some(instructions);
+                }
+                if let Some(replace) = result.replace_instructions {
+                    preparation.replace_instructions = Some(replace);
+                }
+                if let Some(next_label) = result.label {
+                    preparation.label = Some(next_label);
+                }
+            }
+        }
+        Ok(extension_summary)
+    }
+
+    pub(super) async fn generate_tree_summary(
+        &self,
+        preparation: &crate::core::extensions::types::TreePreparation,
+        abort: &AbortSignal,
+    ) -> Result<crate::core::compaction::branch_summarization::BranchSummaryResult, AgentSessionError> {
+        let model = self.inner.agent.model();
+        let auth = self.get_required_request_auth(&model).await.inspect_err(|_| {
+            *lock(&self.inner.branch_summary_abort_controller) = None;
+        })?;
+        let reserve_tokens = lock(&self.inner.settings_manager)
+            .get_branch_summary_settings()
+            .reserve_tokens;
+        let stream_fn = self.inner.agent.stream_fn();
+        crate::core::compaction::branch_summarization::generate_branch_summary(
+            &preparation.entries_to_summarize,
+            &crate::core::compaction::branch_summarization::GenerateBranchSummaryOptions {
+                model: &auth.model,
+                api_key: auth.api_key.clone(),
+                headers: auth.headers.clone(),
+                env: auth.env.clone(),
+                session_id: Some(self.session_id()),
+                signal: Some(abort.clone()),
+                custom_instructions: preparation.custom_instructions.as_ref(),
+                replace_instructions: preparation.replace_instructions.unwrap_or(false),
+                reserve_tokens: Some(reserve_tokens),
+                stream_fn: Some(&stream_fn),
+            },
+        )
+        .await
+        .map_err(|failure| {
+            *lock(&self.inner.branch_summary_abort_controller) = None;
+            error(failure.message().clone())
+        })
+    }
+
+    pub(super) fn apply_tree_navigation(
+        &self,
+        target_entry: &SessionEntry,
+        target_id: &JsString,
+        summary_text: Option<JsString>,
+        summary_details: Option<JsValue>,
+        from_extension: bool,
+        label: Option<JsString>,
+    ) -> Result<(Option<JsString>, Option<SessionEntry>, bool), AgentSessionError> {
+        let (new_leaf_id, editor_text) = match target_entry.known().as_deref() {
+            Some(crate::core::session_manager::KnownSessionEntry::Message(message))
+                if message.message.role() == "user" =>
+            {
+                let text = match message.message.as_ref() {
+                    AgentMessage::User(user) => user_message_text(&user.content),
+                    _ => JsString::default(),
+                };
+                (message.parent_id.clone(), Some(text))
+            }
+            Some(crate::core::session_manager::KnownSessionEntry::CustomMessage(message)) => {
+                let text = match &message.content {
+                    CustomMessageContent::Text(text) => text.clone(),
+                    CustomMessageContent::Blocks(blocks) => JsString::join(
+                        blocks.iter().filter_map(|block| match block {
+                            TextOrImageContent::Text(text) => Some(&text.text),
+                            TextOrImageContent::Image(_) => None,
+                        }),
+                        "",
+                    ),
+                };
+                (message.parent_id.clone(), Some(text))
+            }
+            _ => (Some(target_id.to_owned()), None),
+        };
+
+        let summary_text = summary_text.filter(|text| !text.is_empty());
+        let label = label.filter(|label| !label.is_empty());
+        let mut summary_entry = None;
+        let had_summary = summary_text.is_some();
+        {
+            let mut manager = lock(&self.inner.session_manager);
+            if let Some(text) = summary_text {
+                let summary_id =
+                    manager.branch_with_summary(new_leaf_id.as_ref(), &text, summary_details, Some(from_extension))?;
+                summary_entry = manager.get_entry(&summary_id).cloned();
+                if let Some(label) = &label {
+                    manager.append_label_change(&summary_id, Some(label))?;
+                }
+            } else {
+                if let Some(new_leaf_id) = &new_leaf_id {
+                    manager.branch(new_leaf_id)?;
+                } else {
+                    manager.reset_leaf();
+                }
+                if let Some(label) = &label {
+                    manager.append_label_change(target_id, Some(label))?;
+                }
+            }
+        }
+        let (session_context, identities) = lock(&self.inner.session_manager).build_session_context_with_identities();
+        self.inner
+            .agent
+            .set_messages_with_identities(session_context.messages, identities)?;
+        self.schedule_idle_compaction();
+        Ok((editor_text, summary_entry, had_summary))
+    }
+}

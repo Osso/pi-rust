@@ -1,0 +1,172 @@
+use super::*;
+
+impl AgentSession {
+    pub(super) fn remove_started_message_from_queue(&self, event: &AgentEvent) {
+        let AgentEvent::MessageStart { message } = event else {
+            return;
+        };
+        match message {
+            AgentMessage::Custom(object) => {
+                let is_shared_channel =
+                    object.get("customType").and_then(JsValue::as_string) == Some(&JsString::from("shared_channel"));
+                let Some(content) = object.get("content").and_then(JsValue::as_string) else {
+                    return;
+                };
+                if !is_shared_channel {
+                    return;
+                }
+                let mut follow_ups = lock(&self.inner.follow_up_messages);
+                if let Some(index) = follow_ups.iter().position(|message| &message.text == content) {
+                    follow_ups.remove(index);
+                    drop(follow_ups);
+                    self.emit_queue_update();
+                }
+            }
+            AgentMessage::User(user) => {
+                let is_internal = is_duplicate_turn_guard_message(message);
+                if !is_internal {
+                    self.reset_duplicate_turn_guard();
+                }
+                self.inner.overflow_recovery_attempted.store(false, Ordering::SeqCst);
+                self.inner.length_recovery_attempted.store(false, Ordering::SeqCst);
+                let text = user_message_text(&user.content);
+                let mut steering = lock(&self.inner.steering_messages);
+                if let Some(index) = steering.iter().position(|message| message.text == text) {
+                    steering.remove(index);
+                    drop(steering);
+                    self.emit_queue_update();
+                    return;
+                }
+                drop(steering);
+                let mut follow_ups = lock(&self.inner.follow_up_messages);
+                if let Some(index) = follow_ups.iter().position(|message| message.text == text) {
+                    follow_ups.remove(index);
+                    drop(follow_ups);
+                    self.emit_queue_update();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn track_completed_assistant_message(&self, message: &AssistantMessage) {
+        let identity = self
+            .inner
+            .agent
+            .current_message_end_identity()
+            .expect("Agent message_end identity scope");
+        *lock(&self.inner.last_assistant_message) = Some((message.clone(), identity));
+        self.write_last_assistant_control_message(message);
+        self.persist_current_session_model();
+        let mut message = message.clone();
+        self.track_duplicate_assistant_turn(&mut message);
+        let context_window = self.inner.agent.model().context_window;
+        let is_context_overflow = pi_ai::utils::overflow::is_context_overflow(&message, Some(context_window));
+        if message.stop_reason != StopReason::Error && !is_context_overflow {
+            self.inner.overflow_recovery_attempted.store(false, Ordering::SeqCst);
+        }
+        if message.stop_reason != StopReason::Length {
+            self.inner.length_recovery_attempted.store(false, Ordering::SeqCst);
+        }
+        if message.stop_reason == StopReason::Error {
+            return;
+        }
+        let attempt = self.inner.retry_attempt.load(Ordering::SeqCst);
+        if attempt == 0 {
+            return;
+        }
+        self.emit(AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
+            event_type: "auto_retry_end",
+            success: true,
+            attempt,
+            final_error: None,
+        }));
+        self.inner.retry_attempt.store(0, Ordering::SeqCst);
+    }
+
+    pub(super) fn persist_current_session_model(&self) {
+        if !self.has_model() {
+            return;
+        }
+        let model = self.model();
+        let result = lock(&self.inner.session_manager)
+            .set_session_model(&JsString::from(model.provider), &JsString::from(model.id));
+        if let Err(error) = result {
+            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
+        }
+    }
+
+    pub(super) fn write_last_assistant_control_message(&self, message: &AssistantMessage) {
+        let content = get_assistant_message_text(message).trim().to_owned();
+        if content.is_empty() {
+            return;
+        }
+        let Some(control_db_path) = &self.inner.control_db_path else {
+            return;
+        };
+        let _ = crate::core::session_control_db::write_last_message(
+            control_db_path,
+            "assistant",
+            encode_node_utf8(&content),
+        );
+    }
+
+    pub(super) fn persist_completed_message(
+        &self,
+        message: &AgentMessage,
+        mailbox_delivery: Option<&crate::core::runtime_mailbox_acceptance::RuntimeMailboxToolDelivery>,
+    ) {
+        let is_internal = is_duplicate_turn_guard_message(message);
+        let mut manager = lock(&self.inner.session_manager);
+        let result = match message {
+            AgentMessage::Custom(object) => append_custom_agent_message(&mut manager, object),
+            AgentMessage::User(_) | AgentMessage::Assistant(_) | AgentMessage::ToolResult(_) => {
+                if is_internal {
+                    Ok(None)
+                } else if let Some(delivery) = mailbox_delivery {
+                    let accepted = lock(&self.inner.runtime_mailbox.acceptance).accept_messages(
+                        &mut manager,
+                        &delivery.control_db_path,
+                        &delivery.messages,
+                        Some(message),
+                    );
+                    let released = crate::core::runtime_mailbox_acceptance::release_unaccepted_runtime_mailbox_messages(
+                        &manager,
+                        &delivery.control_db_path,
+                        &delivery.messages,
+                    );
+                    released
+                        .and(accepted)
+                        .map(|()| None)
+                        .map_err(|error| crate::core::session_manager::SessionManagerError::new(error.message()))
+                } else if lock(&self.inner.runtime_mailbox.acceptance).consume_persisted_message(message) {
+                    Ok(None)
+                } else {
+                    manager.append_message(message.clone()).map(Some)
+                }
+            }
+        };
+        let result = result.and_then(|id| {
+            if let Some(id) = id.as_ref()
+                && manager
+                    .get_entry(id)
+                    .is_some_and(|entry| entry.entry_type() == "message")
+            {
+                let identity = self
+                    .inner
+                    .agent
+                    .current_message_end_identity()
+                    .map_err(|error| crate::core::session_manager::SessionManagerError::new(error.message()))?;
+                manager.bind_message_identity(id, identity)?;
+            }
+            Ok(id)
+        });
+        drop(manager);
+        if let Err(error) = result {
+            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
+        }
+        if let AgentMessage::Assistant(assistant) = message {
+            self.track_completed_assistant_message(assistant);
+        }
+    }
+}
