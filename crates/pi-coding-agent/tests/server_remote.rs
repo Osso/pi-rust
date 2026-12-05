@@ -1040,6 +1040,28 @@ fn seed_active_agent(machine: &Machine, session_path: &Path, id: &str, name: &st
     .expect("seed agent record");
 }
 
+/// Returns the stdout reader so the process never writes into a closed pipe.
+async fn wait_for_rpc_answer(process: &mut Child) -> tokio::io::Lines<BufReader<tokio::process::ChildStdout>> {
+    let mut stdin = process.stdin.take().expect("rpc stdin");
+    stdin
+        .write_all(b"{\"id\":\"ready\",\"type\":\"get_state\"}\n")
+        .await
+        .unwrap();
+    let mut lines = BufReader::new(process.stdout.take().expect("rpc stdout")).lines();
+    tokio::time::timeout(TIMEOUT, async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if serde_json::from_str::<Value>(&line).is_ok_and(|frame| frame["id"] == "ready") {
+                return;
+            }
+        }
+        panic!("rpc process closed stdout before answering");
+    })
+    .await
+    .expect("rpc process answers get_state");
+    process.stdin = Some(stdin);
+    lines
+}
+
 async fn refused_move(client: &mut Client, id: &str) -> Value {
     let refused = client
         .request("move_session", json!({"sessionId":id,"toHostId":"spoke-id"}))
@@ -1095,11 +1117,15 @@ async fn sub_agents_background_jobs_and_external_writers_block_a_move() {
             .args(["--mode", "rpc", "--session"])
             .arg(&transcript)
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()
             .expect("external pi writer");
+        // Startup registers the mailbox listener twice (session start, then extension binding);
+        // a directory read racing the second write sees a future heartbeat and reports the
+        // session ended. An RPC answer means both registrations are done.
+        let _external_stdout = wait_for_rpc_answer(&mut external).await;
         tokio::time::timeout(TIMEOUT, async {
             loop {
                 let sessions = client.checked("list_sessions", json!({})).await;
@@ -1580,11 +1606,15 @@ async fn wait_for_tool_owner_exit(client: &mut Client, machine: &Machine, sessio
                 )
                 .await;
             if response["success"] == false {
+                // A stopping worker whose stdin already closed answers like frozen server-worker.ts.
+                let stopping = response["error"]["code"] == "server_error"
+                    && response["error"]["message"] == "RPC worker stdin is closed";
                 assert!(
-                    matches!(
-                        response["error"]["code"].as_str(),
-                        Some("not_running" | "not_attachable")
-                    ),
+                    stopping
+                        || matches!(
+                            response["error"]["code"].as_str(),
+                            Some("not_running" | "not_attachable")
+                        ),
                     "{response}"
                 );
                 if !machine.live_sessions().contains(&json!(session.id)) {
