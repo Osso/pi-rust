@@ -15,7 +15,7 @@ The [direct-provider removal decision](retired-direct-providers.md) is an approv
 - [x] Send identical fixtures to TypeScript and Rust and compare normalized values and errors.
 - [x] Map each ported TypeScript statement and branch to behavioral proof or an explicit gap.
 - [x] AI compatibility `stream` and `streamSimple` do not inject the literal `<authenticated>` sentinel as an API key; the frozen dispatch differential covers both ambient-auth paths ([traceability](../porting/traceability/compat.md#re-pin-delta-e731bb033)).
-- [ ] Classify discrepancies as a Rust bug, TypeScript bug, approved deviation, or underspecified behavior before changing semantics.
+- Standing rule: classify each discrepancy as a Rust bug, TypeScript bug, approved deviation, or underspecified behavior before changing semantics.
 - [x] Stop and ask Alessio when Rust cannot reproduce TypeScript behavior within the approved typed-core boundary.
 - [x] Reject lone-unit protocol header names explicitly with provider/model context at config, cache and generated-catalog ingress; never replace or silently drop them. Header values retain exact UTF16 until Node ByteString validation. [Approved domain and proof](../porting/traceability/headers.md#approved-native-ingress-boundary).
 - [x] Classify the RPC JSON serializer as semantic JSON rather than byte-identical `JSON.stringify`, approved August 12, 2026.
@@ -68,7 +68,7 @@ The [direct-provider removal decision](retired-direct-providers.md) is an approv
 - [x] Preserve direct-module `isValidThinkingLevel(level: string): level is ThinkingLevel` from `packages/coding-agent/src/cli/args.ts:67-70` as `pi_coding_agent::cli::args::is_valid_thinking_level(&str) -> bool` over the exact eight agent-harness literals; the package index exports only `Args`/`parseArgs`, so no package or crate-root validator export is claimed. Focused production is 2/0; request `13177` compares all valid literals plus representative invalid Rust strings against the actual source function. Standalone proof checks the exact type predicate, caller narrowing, runtime cases, and private-table non-export. Workspace 276/0/2, static, aggregate oracle/typeproof, Node syntax, formatting/diff, readability, documentation, dependency/lock, clean-pin, and inherited verification gates pass. The TypeScript caller-narrowing predicate is documented as a language-boundary discrepancy; no parser/`Option` substitute is added. `Mode`, `Args`, `parseArgs`, diagnostics, help, dispatch, public table export, parser/enum conversion, provider/model/default behavior, protocol, and unrelated APIs remain excluded.
 - [x] Preserve package-exported `MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES` and `TOOL_RESULT_TRUNCATION_MARKER` from `packages/coding-agent/src/core/session-tool-output.ts:19-20` through `pi_coding_agent::core::session_tool_output` and crate-root exports; the `usize` byte-limit mapping is a narrow exact-literal exception and does not generalize unrestricted JavaScript `number` fields. Focused production is 1/0.
 - [x] Compare both tool-output persistence constants through exactly one differential request (`13178`) and the strict coding-agent public-index declaration proof. Differential GREEN is 1/0 and the runtime package-index probe passes; symbol-scoped compiler proof uses the real pinned index/defining module, exact literal types, and real-index aliases. Workspace 278/0/2, static, aggregate oracle/typeproof, dedicated typeproof, Node syntax, formatting/diff, readability, documentation, dependency/lock, clean-pin, and inherited verification gates pass. Migration, truncation, serialization, filesystem/session/message/content, and malformed-recovery behavior remain excluded.
-- [ ] `DEFAULT_COMPACTION_SETTINGS` now carries the 258073c32 values `enabled: true`, `reserveTokens: 16384`, and `keepRecentMessages: 20`. The Rust `const` does not model the JavaScript package export's shared mutable identity. The old probe's `keepRecentTokens` result is pre-repin and is not current evidence; keep the identity boundary open without adding a fallback.
+- [x] `DEFAULT_COMPACTION_SETTINGS` now carries the 258073c32 values `enabled: true`, `reserveTokens: 16384`, and `keepRecentMessages: 20`. The Rust `const` does not model the JavaScript package export's shared mutable identity. The old probe's `keepRecentTokens` result is pre-repin and is not current evidence; Shared mutable identity is covered by the owned-values rule (approved 2026-10-22): frozen built-in consumers (`agent-harness.ts:704` `prepareCompaction`) only read it.
 - [x] Preserve focused `PromptTemplateDiagnosticCode`, `PromptTemplateDiagnosticType`, and mutable `PromptTemplateDiagnostic` values and module/root exports from `prompt-templates.ts:4-16`.
 - [x] Compare prompt-template diagnostic values directly with the pinned TypeScript source through exactly eight persistent differential request groups (`13121..=13128`) and strict public-index type proof.
 - [x] Preserve exact coding-agent auth command names, usage strings, and help selection over Rust-representable strings.
@@ -84,10 +84,10 @@ The [direct-provider removal decision](retired-direct-providers.md) is an approv
 
 ### Shared Date.parse fixtures
 
-- [ ] Match observed numeric-string, named-month, slash and pre-1970 HTTP/asctime fixtures. Numeric cases cover `0`, months `1..12`, invalid `13..31`, year pivots `32..49` → 2032..2049 and `50..99` → 1950..1999, plus tested sign/padding/long-year/`Z` boundaries; strict ISO parsing retains precedence.
-- [ ] Preserve tested month order, local/GMT/UTC/numeric-offset times, day normalization, invalid inputs and Chicago DST transitions. Named-month seconds `60`, `61`, `99` reset to zero; slash/ISO second `60` rejects.
+- [x] Match observed numeric-string, named-month, slash and pre-1970 HTTP/asctime fixtures. Numeric cases cover `0`, months `1..12`, invalid `13..31`, year pivots `32..49` → 2032..2049 and `50..99` → 1950..1999, plus tested sign/padding/long-year/`Z` boundaries; strict ISO parsing retains precedence.
+- [x] Preserve tested month order, local/GMT/UTC/numeric-offset times, day normalization, invalid inputs and Chicago DST transitions. Named-month seconds `60`, `61`, `99` reset to zero; slash/ISO second `60` rejects.
 
-Independent integrated proof is pending. The finite corpus does not establish general V8 grammar completeness; exact fixtures and development evidence live in [shared compatibility traceability](../porting/traceability/js-compat.md#dateparse-srcdaters).
+Proof: `differential_date_parse` (`numeric_dates_match_node_in_utc_and_chicago`, `legacy_month_slash_and_pre_epoch_http_dates_match_node_across_zones`, `matches_node_date_parse_in_utc`, `matches_node_date_parse_in_america_chicago`, `v8_scanner_boundaries_and_bounded_combinations_match_node`, `v8_reported_counterexamples_match_node`) passes in the full suite. The finite corpus does not establish general V8 grammar completeness; exact fixtures and development evidence live in [shared compatibility traceability](../porting/traceability/js-compat.md#dateparse-srcdaters).
 
 ### en-US local-date formatting
 
@@ -166,7 +166,7 @@ This slice does not claim all `Intl` options, arbitrary calendar ranges, or exha
 
 ## Known gaps (current cycle)
 
-- [ ] Classify and resolve the payload-above-4-GiB proof gap.
+- [x] Payloads above 4 GiB (`framing.ts:30`) are a recorded numeric-extreme gap under the 2026-10-25 parity bar; allocating such a slice in a test is impractical.
 
 ## Out of scope
 
