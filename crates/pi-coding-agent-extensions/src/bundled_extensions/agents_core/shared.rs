@@ -66,11 +66,22 @@ impl WaitAgentsWakeUp {
 
 pub type WaitWakeListener = Arc<dyn Fn(&WaitAgentsWakeUp) + Send + Sync>;
 
-/// `Set<(wakeUp) => void>` for wait wake listeners.
+/// Wait wake listeners, plus the steering wake that arrived while no wait was listening.
+///
+/// Steering is announced once, when it is queued, but it is delivered only at the next model
+/// request. A `wait_agent` that starts in between (for example, steering queued while the
+/// assistant message that calls `wait_agent` streams) must still wake, so the wake is kept until
+/// a listener takes it or [`Self::clear_undelivered_steering`] runs at the next model request.
 #[derive(Clone, Default)]
 pub struct WaitWakeListeners {
-    inner: Arc<std::sync::Mutex<Vec<(u64, WaitWakeListener)>>>,
-    next_id: Arc<std::sync::Mutex<u64>>,
+    inner: Arc<std::sync::Mutex<WaitWakeState>>,
+}
+
+#[derive(Default)]
+struct WaitWakeState {
+    next_id: u64,
+    listeners: Vec<(u64, WaitWakeListener)>,
+    undelivered_steering: Option<WaitAgentsWakeUp>,
 }
 
 pub struct WaitWakeUnsubscribe {
@@ -84,17 +95,24 @@ impl Drop for WaitWakeUnsubscribe {
             .inner
             .lock()
             .expect("wait wake listeners")
+            .listeners
             .retain(|(id, _)| *id != self.id);
     }
 }
 
 impl WaitWakeListeners {
+    /// Registers `listener` and hands it any steering wake that arrived before it.
     pub fn add(&self, listener: WaitWakeListener) -> WaitWakeUnsubscribe {
-        let mut next_id = self.next_id.lock().expect("wait wake next id");
-        let id = *next_id;
-        *next_id += 1;
-        drop(next_id);
-        self.inner.lock().expect("wait wake listeners").push((id, listener));
+        let (id, undelivered) = {
+            let mut state = self.inner.lock().expect("wait wake listeners");
+            let id = state.next_id;
+            state.next_id += 1;
+            state.listeners.push((id, Arc::clone(&listener)));
+            (id, state.undelivered_steering.take())
+        };
+        if let Some(wake_up) = undelivered {
+            listener(&wake_up);
+        }
         WaitWakeUnsubscribe {
             listeners: self.clone(),
             id,
@@ -102,16 +120,28 @@ impl WaitWakeListeners {
     }
 
     pub fn emit(&self, wake_up: &WaitAgentsWakeUp) {
-        let listeners: Vec<WaitWakeListener> = self
-            .inner
-            .lock()
-            .expect("wait wake listeners")
-            .iter()
-            .map(|(_, listener)| Arc::clone(listener))
-            .collect();
+        let listeners: Vec<WaitWakeListener> = {
+            let mut state = self.inner.lock().expect("wait wake listeners");
+            if state.listeners.is_empty() {
+                if wake_up.kind == WaitAgentsWakeKind::Steering {
+                    state.undelivered_steering = Some(wake_up.clone());
+                }
+                return;
+            }
+            state
+                .listeners
+                .iter()
+                .map(|(_, listener)| Arc::clone(listener))
+                .collect()
+        };
         for listener in listeners {
             listener(wake_up);
         }
+    }
+
+    /// The next model request delivers queued steering, so an unclaimed wake is stale after it.
+    pub fn clear_undelivered_steering(&self) {
+        self.inner.lock().expect("wait wake listeners").undelivered_steering = None;
     }
 }
 

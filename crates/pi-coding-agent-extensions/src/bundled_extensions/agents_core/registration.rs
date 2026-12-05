@@ -561,10 +561,13 @@ fn register_wait_slice_hooks(
     registration: &AgentsCoreRegistrationContext,
 ) -> Result<(), HandlerError> {
     let started = registration.runtime_handles.latest_model_request_started_at.clone();
+    let wake_listeners = registration.runtime_handles.wait_wake_listeners.clone();
     pi.on_model_request_start(move |_event, ctx| {
         let started = started.clone();
+        let wake_listeners = wake_listeners.clone();
         Box::pin(async move {
             if !is_child_agent_runtime(&ctx)? {
+                wake_listeners.clear_undelivered_steering();
                 *started.lock().expect("model request start") = Some(
                     std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)

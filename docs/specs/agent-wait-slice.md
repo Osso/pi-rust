@@ -9,6 +9,7 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 - [x] Finish the wait after 25 minutes from the latest model request start, not after 25 minutes from the tool call.
 - [x] Return timedOut true and explicit no-cancellation text; keep active agents running.
 - [x] Leave idle waits unbounded by the foreground deadline after agent_end.
+- [x] Steering queued before `wait_agent` starts listening (for example while the assistant message that calls it streams) still wakes the wait, until the next supervisor model request delivers it; coordination wakes are not kept.
 - [x] Prefer terminal/coordination input over a simultaneous deadline wake (terminal tested; coordination shares the same pre-timeout check in `wait_runtime.rs`).
 
 ## How it works
@@ -29,6 +30,7 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 - `tests/agents_core_runtime.rs::wait_slice_prefers_a_terminal_child_over_an_expired_deadline` — child finalized after the slice expired returns the terminal child, not `timedOut`.
 - `tests/agents_core_runtime.rs::wait_slice_resets_on_session_start` — session_start clears the timestamp; the next wait has no deadline.
 - `tests/agents_core_runtime.rs::wait_slice_ignores_child_runtime_lifecycle_events` — child-runtime model_request_start, session_start and agent_end leave the timestamp alone.
+- `wait_runtime.rs::early_steering_tests` — steering announced before the wait registers wakes it; steering cleared by the next model request, and coordination, do not wake a later wait.
 - `tests/agent_session_extension_events.rs::every_model_request_reaches_extensions_before_agent_end` — real AgentSession with faux provider forwards both model requests of a tool turn, then agent_end.
 
 ## Out of scope
