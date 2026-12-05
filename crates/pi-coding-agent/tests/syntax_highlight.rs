@@ -185,6 +185,243 @@ fn all_189_named_grammars_preserve_multiconstruct_source() {
     }
 }
 
+// Distinct markers stand in for theme colors so the complete formatter output is inspectable.
+fn assert_themed_language(canonical: &str, aliases: &[&str], source: &str, expected: &str) {
+    let theme = theme(&[
+        ("keyword", "kw"),
+        ("string", "str"),
+        ("number", "num"),
+        ("comment", "com"),
+        ("literal", "lit"),
+        ("attr", "attr"),
+        ("name", "name"),
+        ("attribute", "property"),
+        ("selector-tag", "selector"),
+        ("section", "section"),
+        ("strong", "strong"),
+        ("code", "code"),
+        ("meta", "meta"),
+        ("addition", "add"),
+        ("deletion", "del"),
+    ]);
+    let render = |language: &str| {
+        highlight(
+            &source.into(),
+            &HighlightOptions {
+                language: Some(language.into()),
+                ignore_illegals: Some(true),
+                theme: theme.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let canonical_output = render(canonical);
+    assert_eq!(canonical_output, expected, "theme for {canonical}");
+    for alias in aliases {
+        assert_eq!(render(alias), canonical_output, "{alias} must match {canonical}");
+    }
+}
+
+#[test]
+fn typescript_themed_output_and_aliases() {
+    assert_themed_language(
+        "typescript",
+        &["ts", "tsx"],
+        "type Label = 'sample'; const count = 42; // remark",
+        "[kw:type] Label = [str:'sample']; [kw:const] count = [num:42]; [com:// remark]",
+    );
+    assert_themed_language(
+        "typescript",
+        &["ts", "tsx"],
+        "const element = <p>sample</p>;",
+        "[kw:const] element = <[name:p]>sample</[name:p]>;",
+    );
+}
+
+#[test]
+fn go_themed_output_and_aliases() {
+    assert_themed_language(
+        "go",
+        &["golang"],
+        "const text = \"sample\"; const count = 42; // remark",
+        "[kw:const] text = [str:\"sample\"]; [kw:const] count = [num:42]; [com:// remark]",
+    );
+}
+
+#[test]
+fn c_themed_output_and_aliases() {
+    assert_themed_language(
+        "c",
+        &["h"],
+        "const char *text = \"sample\"; int count = 42; // remark",
+        "[kw:const] [kw:char] *text = [str:\"sample\"]; [kw:int] count = [num:42]; [com:// remark]",
+    );
+}
+
+#[test]
+fn cpp_themed_output_and_aliases() {
+    assert_themed_language(
+        "cpp",
+        &["cc", "c++", "h++", "hpp", "hh", "hxx", "cxx"],
+        "auto text = \"sample\"; auto count = 42; // remark",
+        "[kw:auto] text = [str:\"sample\"]; [kw:auto] count = [num:42]; [com:// remark]",
+    );
+}
+
+#[test]
+fn java_themed_output_and_aliases() {
+    assert_themed_language(
+        "java",
+        &["jsp"],
+        "String text = \"sample\"; int count = 42; // remark",
+        "String text = [str:\"sample\"]; [kw:int] count = [num:42]; [com:// remark]",
+    );
+}
+
+#[test]
+fn json_themed_string_value_and_comment() {
+    assert_themed_language(
+        "json",
+        &[],
+        "{\"name\": \"sample\", \"count\": 42, \"ready\": false} // remark",
+        "{[attr:\"name\"]: [str:\"sample\"], [attr:\"count\"]: [num:42], [attr:\"ready\"]: [lit:false]} [com:// remark]",
+    );
+}
+
+#[test]
+fn yaml_themed_output_and_aliases() {
+    assert_themed_language(
+        "yaml",
+        &["yml"],
+        "name: \"sample\"\ncount: 42\nready: true\n# remark",
+        "[attr:name:] [str:\"sample\"]\n[attr:count:] [num:42]\n[attr:ready:] [lit:true]\n[com:# remark]",
+    );
+}
+
+#[test]
+fn ini_and_toml_themed_output() {
+    assert_themed_language(
+        "ini",
+        &["toml"],
+        "[settings]\nname = \"sample\"\ncount = 42\nready = true\n# remark",
+        "[section:[settings]]\n[attr:name] = [str:\"sample\"]\n[attr:count] = [num:42]\n[attr:ready] = [lit:true]\n[com:# remark]",
+    );
+}
+
+#[test]
+fn bash_themed_output_and_aliases() {
+    // The Bash grammar colors numbers within arithmetic expansion, not ordinary arguments.
+    assert_themed_language(
+        "bash",
+        &["sh", "zsh"],
+        "if true; then echo \"sample\" $((42)); fi # remark",
+        "[kw:if] [lit:true]; [kw:then] echo [str:\"sample\"] $(([num:42])); [kw:fi] [com:# remark]",
+    );
+}
+
+#[test]
+fn sql_themed_output() {
+    assert_themed_language(
+        "sql",
+        &[],
+        "SELECT 'sample', 42; -- remark",
+        "[kw:SELECT] [str:'sample'], [num:42]; [com:-- remark]",
+    );
+}
+
+#[test]
+fn xml_themed_output_and_aliases() {
+    assert_themed_language(
+        "xml",
+        &[
+            "html", "xhtml", "rss", "atom", "xjb", "xsd", "xsl", "plist", "wsf", "svg",
+        ],
+        "<p id=\"sample\">42</p><!-- remark -->",
+        "<[name:p] [attr:id]=[str:\"sample\"]>42</[name:p]>[com:<!-- remark -->]",
+    );
+}
+
+#[test]
+fn css_themed_output() {
+    assert_themed_language(
+        "css",
+        &[],
+        "p { width: 42px; content: \"sample\"; } /* remark */",
+        "[selector:p] { [property:width]: [num:42px]; [property:content]: [str:\"sample\"]; } [com:/* remark */]",
+    );
+}
+
+#[test]
+fn markdown_themed_output_and_aliases() {
+    assert_themed_language(
+        "markdown",
+        &["md", "mkdown", "mkd"],
+        "# Heading\n\n**strong** and `code`",
+        "[section:# Heading]\n\n[strong:**strong**] and [code:`code`]",
+    );
+}
+
+#[test]
+fn diff_themed_output_and_aliases() {
+    assert_themed_language(
+        "diff",
+        &["patch"],
+        "--- a/file\n+++ b/file\n@@ -1,1 +1,1 @@\n-old\n+new",
+        "[com:--- a/file]\n[com:+++ b/file]\n[meta:@@ -1,1 +1,1 @@]\n[del:-old]\n[add:+new]",
+    );
+}
+
+#[test]
+fn ruby_themed_output_and_aliases() {
+    assert_themed_language(
+        "ruby",
+        &["rb", "gemspec", "podspec", "thor", "irb"],
+        "return 'sample', 42 # remark",
+        "[kw:return] [str:'sample'], [num:42] [com:# remark]",
+    );
+}
+
+#[test]
+fn php_themed_output_and_aliases() {
+    assert_themed_language(
+        "php",
+        &["php3", "php4", "php5", "php6", "php7", "php8"],
+        "echo 'sample', 42; // remark",
+        "[kw:echo] [str:'sample'], [num:42]; [com:// remark]",
+    );
+}
+
+#[test]
+fn rust_themed_output_and_aliases() {
+    assert_themed_language(
+        "rust",
+        &["rs"],
+        "let text = \"sample\"; let count = 42; // remark",
+        "[kw:let] text = [str:\"sample\"]; [kw:let] count = [num:42]; [com:// remark]",
+    );
+}
+
+#[test]
+fn python_themed_output_and_aliases() {
+    assert_themed_language(
+        "python",
+        &["py", "gyp", "ipython"],
+        "return 'sample', 42 # remark",
+        "[kw:return] [str:'sample'], [num:42] [com:# remark]",
+    );
+}
+
+#[test]
+fn javascript_themed_output_and_aliases() {
+    assert_themed_language(
+        "javascript",
+        &["js", "jsx", "mjs", "cjs"],
+        "let text = \"sample\"; let count = 42; // remark",
+        "[kw:let] text = [str:\"sample\"]; [kw:let] count = [num:42]; [com:// remark]",
+    );
+}
+
 #[test]
 fn named_aliases_apply_literal_themed_tokens() {
     let cases = [

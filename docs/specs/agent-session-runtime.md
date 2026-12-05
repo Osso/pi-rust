@@ -21,6 +21,7 @@ Manage session lifecycle and replacement. [Runtime traceability](../porting/trac
 - [x] On reload, keep current active tools and restore only default names absent from the prior registry; `initialActiveToolNames` `undefined` differs from a supplied empty list.
 - [x] If another live runtime owns the target session, fail before teardown with `SessionOpenElsewhereError`; interactive resume rethrows it for error display instead of treating it as a missing-CWD or fatal runtime error.
 - [x] Reject runtime reload while a response streams or compaction runs. Keep the operation active and return the frozen error for the matching state.
+- [x] Interactive runtime reload body success and raw failure rendering.
 - [x] Restart resolves trailing pending calls before its notice: first matching detached job wins, restart_self succeeds, other unfinished calls receive an interruption error. Resume handoff clears CLI provider/model/thinking overrides; empty session handoffs and empty notices are rejected/skipped like frozen. [Source/proof](../porting/traceability/self-restart.md).
 - [x] Restored-session continuation returns true for a trailing `self_restart` notice with `details.interruptedRun === true`, even when the previous input is custom. False or absent markers use the normal message rules. [Traceability](../porting/traceability/agent-session-continuation.md).
 - [x] A length-stopped assistant response is terminal, even when it contains tool calls; those calls did not run.
@@ -57,9 +58,10 @@ Manage session lifecycle and replacement. [Runtime traceability](../porting/trac
 - `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — native persisted restart/fork cwd and control DB.
 - `crates/pi-coding-agent/tests/agent_session_runtime.rs::absolute_relocation_repairs_deleted_process_directory_before_invalidation`: isolated process with removed physical cwd, invalidate callback observes repaired cwd and relocated session records cwd_changed.
 
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::gap_interactive_reload_body_renders_success_and_preserves_raw_failure`: verifies the loading display, editor restoration, settings application and status on success, and exact raw UTF-16 error rendering without applying settings on failure.
+
 ## Known gaps (current cycle)
 
-- [ ] Interactive runtime reload body success and raw failure rendering — no automated test since the TS oracle removal.
 - [x] Explicit UI-thread hook dispatch and removal of partial `adopt_session`; worker activation and interleaved worker/owner rebind ordering proven.
 - [x] UI-specific reset/restart rendering and resource binding branches are closed in the interactive-mode row: [whole-module closure](../porting/traceability/interactive-mode.md#whole-module-closure-2026-10-25).
 

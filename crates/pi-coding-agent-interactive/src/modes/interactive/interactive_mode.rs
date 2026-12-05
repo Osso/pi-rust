@@ -15014,6 +15014,139 @@ mod ui_tests {
         receiver
     }
 
+    mod reload_fixture {
+        use crate::core::extensions::types::LoadExtensionsResult;
+        use crate::core::resource_loader::*;
+        use pi_ai::request::BoxFuture;
+        use pi_js_compat::js_json::JsString;
+        use std::sync::Arc;
+        use tokio::sync::Notify;
+
+        pub(super) struct HeldReloadLoader {
+            pub entered: Notify,
+            pub release: Notify,
+            error: Option<JsString>,
+            inner: StaticResourceLoader,
+        }
+
+        impl HeldReloadLoader {
+            pub(super) fn new(error: Option<JsString>) -> Arc<Self> {
+                Arc::new(Self {
+                    entered: Notify::new(),
+                    release: Notify::new(),
+                    error,
+                    inner: StaticResourceLoader::default(),
+                })
+            }
+        }
+
+        impl ResourceLoader for HeldReloadLoader {
+            fn get_extensions(&self) -> LoadExtensionsResult {
+                self.inner.get_extensions()
+            }
+            fn get_skills(&self) -> LoadedSkills {
+                self.inner.get_skills()
+            }
+            fn get_prompts(&self) -> LoadedPrompts {
+                self.inner.get_prompts()
+            }
+            fn get_themes(&self) -> LoadedThemes {
+                self.inner.get_themes()
+            }
+            fn get_agents_files(&self) -> LoadedAgentsFiles {
+                self.inner.get_agents_files()
+            }
+            fn get_rules_files(&self) -> LoadedRulesFiles {
+                self.inner.get_rules_files()
+            }
+            fn get_rules_content(&self) -> Option<JsString> {
+                self.inner.get_rules_content()
+            }
+            fn get_system_prompt(&self) -> Option<JsString> {
+                self.inner.get_system_prompt()
+            }
+            fn get_append_system_prompt(&self) -> Vec<JsString> {
+                self.inner.get_append_system_prompt()
+            }
+            fn extend_resources(&self, paths: ResourceExtensionPaths) -> Result<(), JsString> {
+                self.inner.extend_resources(paths)
+            }
+            fn reload(&self) -> BoxFuture<'_, Result<(), JsString>> {
+                Box::pin(async {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                    self.error.clone().map_or(Ok(()), Err)
+                })
+            }
+            fn reload_with_options(&self, _: Option<ResolveProjectTrust>) -> BoxFuture<'_, Result<(), JsString>> {
+                self.reload()
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn gap_interactive_reload_body_renders_success_and_preserves_raw_failure() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let raw_failure = JsString::from_utf16(vec![102, 97, 105, 108, 32, 0xd800]);
+                for error in [None, Some(raw_failure)] {
+                    let loader = reload_fixture::HeldReloadLoader::new(error.clone());
+                    let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader.clone(), None).await;
+                    mode.bind_extensions().await.unwrap();
+                    mode.default_editor.borrow_mut().set_padding_x(1);
+                    mode.default_editor.borrow_mut().set_autocomplete_max_visible(5);
+                    mode.ui.set_show_hardware_cursor(false);
+                    mode.ui.set_clear_on_shrink(false);
+                    mode.editor().borrow_mut().set_text(&"unfinished draft".into()).unwrap();
+                    mode.settings_mut(|settings| {
+                        settings.set_editor_padding_x(7.0);
+                        settings.set_autocomplete_max_visible(9.0);
+                        settings.set_show_hardware_cursor(true);
+                        settings.set_clear_on_shrink(true);
+                    });
+                    let reload = tokio::task::spawn_local({
+                        let mode = mode.clone();
+                        async move { mode.handle_reload_command().await }
+                    });
+                    tokio::time::timeout(Duration::from_secs(5), loader.entered.notified())
+                        .await
+                        .unwrap();
+                    let loading = JsString::join(mode.editor_container.borrow_mut().render(80), "\n");
+                    let loading = pi_tui::utils::strip_terminal_sequences(&loading);
+                    assert!(loading.contains("Reloading keybindings, extensions, skills, prompts, themes..."));
+                    assert!(!loading.contains("unfinished draft"));
+                    loader.release.notify_one();
+                    tokio::time::timeout(Duration::from_secs(5), reload)
+                        .await
+                        .unwrap()
+                        .unwrap();
+
+                    let chat = chat_text(&mode);
+                    let success = "Reloaded keybindings, extensions, skills, prompts, themes";
+                    let (padding, visible, enabled) = if let Some(error) = error {
+                        let expected = JsString::from("Error: Reload failed: ") + &error;
+                        assert!(chat.split('\n').any(|line| line.trim() == expected), "{chat:?}");
+                        assert!(!chat.contains(success), "{chat:?}");
+                        (1, 5, false)
+                    } else {
+                        assert!(chat.split('\n').any(|line| line.trim() == success), "{chat:?}");
+                        assert!(!chat.contains("Reload failed:"), "{chat:?}");
+                        (3, 9, true)
+                    };
+                    assert_eq!(mode.default_editor.borrow().get_padding_x(), padding);
+                    assert_eq!(mode.default_editor.borrow().get_autocomplete_max_visible(), visible);
+                    assert_eq!(mode.ui.get_show_hardware_cursor(), enabled);
+                    assert_eq!(mode.ui.get_clear_on_shrink(), enabled);
+                    let editor = JsString::join(mode.editor_container.borrow_mut().render(80), "\n");
+                    let editor = pi_tui::utils::strip_terminal_sequences(&editor);
+                    assert!(editor.contains("unfinished draft"), "{editor:?}");
+                    assert!(!editor.contains("Reloading keybindings"), "{editor:?}");
+                    mode.stop().unwrap();
+                }
+            })
+            .await;
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn reload_restores_output_padding_from_settings() {
         tokio::task::LocalSet::new()
@@ -17769,6 +17902,87 @@ mod ui_tests {
                     value.get("approvalPreset"),
                     Some(&serde_json::json!("llm-approved-deny"))
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn gap_interactive_resume_uses_caught_cwd_issue_after_transcript_changes() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, temp) = build_mode().await;
+                let file = temp.path().join("resume.jsonl");
+                let original_cwd = temp.path().join("original-missing");
+                let changed_cwd = temp.path().join("changed-missing");
+                let header = |cwd: &Path| {
+                    format!(
+                        "{}\n",
+                        serde_json::json!({
+                            "type": "session", "version": 3, "id": "resume-id",
+                            "timestamp": "2025-01-01T00:00:00.000Z", "cwd": cwd
+                        })
+                    )
+                };
+                std::fs::write(&file, header(&original_cwd)).unwrap();
+                let changed_header = header(&changed_cwd);
+                mode.runtime.set_host_transition_executor(Some(Arc::new({
+                    let file = file.clone();
+                    move |transition| {
+                        let file = file.clone();
+                        let changed_header = changed_header.clone();
+                        tokio::task::spawn_local(async move {
+                            // Publish the real switch error, then rewrite before its awaiting UI task can run.
+                            transition.await;
+                            std::fs::write(file, changed_header).unwrap();
+                        });
+                        Ok(())
+                    }
+                })));
+                let prior_session = mode.session().session_id();
+                let prior_cwd = mode.cwd();
+                let resume = tokio::task::spawn_local({
+                    let mode = mode.clone();
+                    let path = js_path(&file);
+                    async move { mode.handle_resume_session(&path, None).await.unwrap() }
+                });
+                let (title, message, respond) = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let request = mode.ui_requests.borrow_mut().as_mut().unwrap().try_recv();
+                        match request {
+                            Ok(UiRequest::Confirm {
+                                title,
+                                message,
+                                respond,
+                                ..
+                            }) => break (title, message, respond),
+                            Ok(_) => panic!("unexpected resume UI request"),
+                            Err(std::sync::mpsc::TryRecvError::Empty) => tokio::task::yield_now().await,
+                            Err(error) => panic!("resume UI closed: {error}"),
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), header(&changed_cwd));
+                assert_eq!(title, "Session cwd not found");
+                let expected = js_format!(
+                    "cwd from session file does not exist\n{}\n\ncontinue in current cwd\n{}",
+                    js_path(&original_cwd),
+                    prior_cwd
+                );
+                assert_eq!(message, expected);
+                respond.send(false).unwrap();
+                let result = tokio::time::timeout(Duration::from_secs(5), resume)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(result.cancelled);
+                assert_eq!(mode.session().session_id(), prior_session);
+                assert_eq!(mode.cwd(), prior_cwd);
+                let chat = chat_text(&mode);
+                assert!(chat.contains("Resume cancelled"), "{chat:?}");
+                assert!(!chat.contains("Resumed session"), "{chat:?}");
+                mode.stop().unwrap();
             })
             .await;
     }
