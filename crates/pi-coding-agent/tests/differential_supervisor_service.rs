@@ -225,6 +225,11 @@ fn nonadvisory_response_carriers_preserve_values() {
             json!({"kind":"complete","reason":"done"}),
         ),
         (
+            GoalCompletionReview,
+            json!({"content":[{"type":"text","text":""},{"type":"text","text":"{\"kind\":\"complete\",\"reason\":\"done\"}"}]}),
+            json!({"kind":"complete","reason":"done"}),
+        ),
+        (
             GoalIdleReview,
             json!({"kind":"continue","reason":"recovered","instructions":"Continue the goal."}),
             json!({"kind":"continue","reason":"recovered","instructions":"Continue the goal."}),
@@ -284,6 +289,15 @@ fn question_answers_require_exact_coverage_nonblank_answer_and_reason() {
     assert_eq!(parsed_question(&payload, &raw), Some(expected));
     let one_question = json!({"questions":[{"question":"Which runner?"}]});
     assert_eq!(parsed_question(&one_question, &raw), None, "extra answer");
+    let repeated = json!({"questions":[{"question":"Which runner?"},{"question":"Which runner?"}]});
+    let hidden = json!({"kind":"answer","answers":{"Which runner?":{"answer":"vitest","reason":"repo"},"Unexpected?":{"answer":"x","reason":"y"}}});
+    assert_eq!(parsed_question(&repeated, &hidden), None, "a repeated question cannot hide an extra answer");
+    let single = json!({"kind":"answer","answers":{"Which runner?":{"answer":"vitest","reason":"repo"}}});
+    assert_eq!(
+        parsed_question(&repeated, &single),
+        Some(json!({"kind":"answer","answers":{"Which runner?":{"answer":"vitest","reason":"repo"}},"answeredBy":"supervisor"})),
+        "a repeated question is answered once"
+    );
     for raw in [
         json!({"kind":"answer","answers":{"Which runner?":{"answer":"vitest","reason":"repo"}}}),
         json!({"kind":"answer","answers":{"Which runner?":{"answer":"vitest","reason":"repo"},"Which format? ":{"answer":"JSONL","reason":"fixtures"}}}),

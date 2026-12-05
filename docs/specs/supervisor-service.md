@@ -6,6 +6,8 @@ This contract covers request policy, prompt construction, response parsing, and 
 
 ### Response parsing
 - [x] Parse advisory responses from direct JSON objects, JSON strings and text blocks. Preserve raw UTF-16 answer values.
+- [x] Parse other response kinds, including JSON strings and the first non-empty text block. Preserve response fields and arbitrary question keys.
+- [x] Accept question answers only when they cover every retained distinct question once, with a nonblank answer and reason. A repeated question is answered once and cannot make room for an unrequested answer. Accept escalation and error only with a nonblank reason.
 
 ### Request policy and prompt
 - [x] Expose the standing policy for injection into the configured Supervisor session's system prompt, including the active-child-agent evidence rule: claims about waiting agents must match `payload.activeAgents`.
@@ -35,8 +37,8 @@ This contract covers request policy, prompt construction, response parsing, and 
 - `crates/pi-coding-agent/tests/differential_supervisor_service.rs::instruction_review_accepts_only_exact_uppercase_tokens` — valid and invalid classification inputs.
 - `crates/pi-coding-agent/tests/differential_supervisor_service.rs::instruction_review_feedback_preserves_reason_order_and_text` — exact reasons and feedback.
 - `crates/pi-coding-agent/tests/differential_supervisor_service.rs::stateless_review_context_preserves_raw_instruction_and_timestamp` — system prompt, tool-free single message, and unpaired UTF-16 units.
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::nonadvisory_response_carriers_preserve_values` — JSON strings, ordinary text blocks, response fields, and invalid responses (partial coverage of the remaining parsing gap).
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::question_answers_require_exact_coverage_nonblank_answer_and_reason` — distinct question keys, missing and extra answers, blank answers and reasons (partial coverage of the remaining question validation gap).
+- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::nonadvisory_response_carriers_preserve_values` — JSON strings, ordinary text blocks, response fields, and invalid responses, and an empty first text block before the JSON block.
+- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::question_answers_require_exact_coverage_nonblank_answer_and_reason` — distinct question keys, missing and extra answers, blank answers and reasons, and repeated questions.
 - `crates/pi-coding-agent/tests/differential_supervisor_service.rs::question_answer_retains_arbitrary_utf16_question_key_and_attributes_model_answer` — lossless question keys and supervisor attribution.
 - `crates/pi-coding-agent/tests/supervisor_service_runtime.rs::evaluator_error_propagates_without_completing_claim` — evaluator error and unchanged claim.
 - `crates/pi-coding-agent/tests/supervisor_service_runtime.rs::cancellation_precedes_deadline_and_pending_approval` — cancellation ordering and cleanup.
@@ -44,8 +46,7 @@ This contract covers request policy, prompt construction, response parsing, and 
 - `crates/pi-coding-agent/tests/supervisor_service_runtime.rs::approval_preempts_settled_evaluation_and_awaits_cleanup_before_requeue` — preemption and cleanup before requeue.
 
 ## Known gaps (current cycle)
-- [ ] Parse other response kinds, including JSON strings and the first non-empty text block. Preserve response fields and arbitrary question keys — no automated test since the TS oracle removal.
-- [ ] Accept question answers only when they cover every retained exact question once, with a nonblank answer and reason. Accept escalation and error only with a nonblank reason — no automated test since the TS oracle removal.
+None.
 
 ## Out of scope
 - Serving requests from the interactive Supervisor session; see the Supervisor-session spec.

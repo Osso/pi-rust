@@ -274,7 +274,7 @@ fn nonempty_question_reason(response: &JsObject) -> Option<JsString> {
 
 fn parse_question_answers(response: &JsObject, payload: &JsObject) -> Option<SupervisorResponse> {
     let received_answers = response.get("answers")?.as_object()?;
-    let questions = read_question_texts(payload);
+    let questions: indexmap::IndexSet<JsString> = read_question_texts(payload).into_iter().collect();
     if questions.is_empty() || received_answers.len() != questions.len() {
         return None;
     }
@@ -308,23 +308,21 @@ fn read_question_texts(payload: &JsObject) -> Vec<JsString> {
 fn parse_response_object(raw_response: &JsValue) -> Option<JsObject> {
     match raw_response {
         JsValue::String(text) => parse_json_object(text),
-        JsValue::Object(response) => match extract_text_content(response) {
-            Some(text) if !text.is_empty() => parse_json_object(&text),
-            Some(_) | None => Some(response.clone()),
+        JsValue::Object(response) => match first_nonempty_text_content(response) {
+            Some(text) => parse_json_object(&text),
+            None => Some(response.clone()),
         },
         _ => None,
     }
 }
 
-fn extract_text_content(response: &JsObject) -> Option<JsString> {
+fn first_nonempty_text_content(response: &JsObject) -> Option<JsString> {
     let content = response.get("content")?.as_array()?;
-    let text_part = content.iter().find(|item| {
-        item.get("type")
-            .and_then(JsValue::as_string)
-            .is_some_and(|kind| kind == "text")
-            && item.get("text").and_then(JsValue::as_string).is_some()
-    })?;
-    text_part.get("text")?.as_string().cloned()
+    content.iter().find_map(|item| {
+        let is_text = item.get("type").and_then(JsValue::as_string)? == "text";
+        let text = item.get("text").and_then(JsValue::as_string)?;
+        (is_text && !text.is_empty()).then(|| text.clone())
+    })
 }
 
 fn parse_json_object(json_text: &JsString) -> Option<JsObject> {
