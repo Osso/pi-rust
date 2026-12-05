@@ -22,6 +22,19 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - [x] On Linux, SIGHUP during a held turn restarts with the notice `Pi restarted on SIGHUP. Continue the session.`, records `interruptedRun: true`, and continues the same prompt after startup.
 - [x] In interactive `--no-session` mode, continue to handle SIGHUP after each in-memory restart. Each restart shows a notice without changing the process ID.
 - [x] A startup self-restart opens the existing session and preserves its stored name, even when the restart argv contains `--name`.
+- [x] Replace the supplied old PID with the current PID before restart callbacks.
+- [x] Propagate original native/raw execve rejections; a returned execve raises the exact error.
+- [x] Explicitly absent execve calls spawnSelfRestart with only `waitForExit:false`, forwards its exit code to exit, preserves either callback rejection, and raises the exact error if exit returns.
+- [x] Exit/return callbacks retain the full JS number domain, including fractions, negative zero, non-finite and out-of-i32 values. Default process exit validates integer/safe-integer bounds with Node-exact errors and applies V8 Int32Value semantics.
+- [x] Preserve arbitrary UTF-16 argument/environment values and native/raw callback rejections until the actual OS boundary.
+- [x] Preserve JavaScript environment key ordering, including overwritten keys and numeric keys.
+- [x] Real default exec/spawn validate NUL arguments/environment with exact native TypeError fields; oversized argv preserves each backend's exact errno/code/message/syscall/path/string.
+- [x] Real exec clears stdio FD_CLOEXEC before the syscall, restores saved flags on failure, and reports fcntl failures after restoring earlier streams.
+- [x] Spawn with the startup executable path, current working directory and inherited stdio; optional unref runs only for no-wait; waited null exits become zero. Preserve spawn/unref/awaited child errors.
+- [x] No-wait default child launch errors remain uncaught after the zero return; preserve native code/errno/syscall/path/spawnargs and exit 1.
+- [x] Unobserved native Error events retain their constructor/properties; raw JSON events become Node's ERR_UNHANDLED_ERROR with original context.
+- [x] Actual successful default spawn runs without injected process hooks, creates another kernel PID and preserves env/cwd/session; deleted environment entries stay deleted.
+- [x] The pinned Linux SIGHUP held-turn process regression passes with a private local provider and systemctl stub.
 
 ## How it works
 
@@ -43,21 +56,21 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - `crates/pi-coding-agent/src/main.rs`: restart lifecycle event mapping test.
 - `crates/pi-coding-agent-storage/src/core/self_restart.rs` (`process_tests`): real spawn backend failures.
 
-## Known gaps (current cycle)
-
-- [ ] Replace the supplied old PID with the current PID before restart callbacks — no automated test since the TS oracle removal.
-- [ ] Propagate original native/raw execve rejections; a returned execve raises the exact error — no automated test since the TS oracle removal.
-- [ ] Explicitly absent execve calls spawnSelfRestart with only `waitForExit:false`, forwards its exit code to exit, preserves either callback rejection, and raises the exact error if exit returns — no automated test since the TS oracle removal.
-- [ ] Exit/return callbacks retain the full JS number domain, including fractions, negative zero, non-finite and out-of-i32 values. Default process exit validates integer/safe-integer bounds with Node-exact errors and applies V8 Int32Value semantics — no automated test since the TS oracle removal.
-- [ ] Preserve arbitrary UTF-16 argument/environment values and native/raw callback rejections until the actual OS boundary — no automated test since the TS oracle removal.
-- [ ] Preserve JavaScript environment key ordering, including overwritten keys and numeric keys — no automated test since the TS oracle removal.
-- [ ] Real default exec/spawn validate NUL arguments/environment with exact native TypeError fields; oversized argv preserves each backend's exact errno/code/message/syscall/path/string — no automated test since the TS oracle removal.
-- [ ] Real exec clears stdio FD_CLOEXEC before the syscall, restores saved flags on failure, and reports fcntl failures after restoring earlier streams — no automated test since the TS oracle removal.
-- [ ] Spawn with the startup executable path, current working directory and inherited stdio; optional unref runs only for no-wait; waited null exits become zero. Preserve spawn/unref/awaited child errors — no automated test since the TS oracle removal.
-- [ ] No-wait default child launch errors remain uncaught after the zero return; preserve native code/errno/syscall/path/spawnargs and exit 1 — no automated test since the TS oracle removal.
-- [ ] Unobserved native Error events retain their constructor/properties; raw JSON events become Node's ERR_UNHANDLED_ERROR with original context — no automated test since the TS oracle removal.
-- [ ] Actual successful default spawn runs without injected process hooks, creates another kernel PID and preserves env/cwd/session; deleted environment entries stay deleted — no automated test since the TS oracle removal.
-- [x] The pinned Linux SIGHUP held-turn process regression passes with a private local provider and systemctl stub.
+- `crates/pi-coding-agent/tests/self_restart/process.rs::restart_exec_replaces_pid_and_handles_return_and_rejections`: current PID replaces supplied PID; native and raw rejections and the unexpected-return error survive exec.
+- `crates/pi-coding-agent/tests/self_restart/process.rs::restart_spawn_only_forwards_no_wait_and_preserves_the_exit_code`: spawn receives the rewritten PID and only the no-wait option; exit receives exact number bits and a returning exit produces the specified error.
+- `crates/pi-coding-agent/tests/self_restart/process.rs::restart_spawn_and_exit_callbacks_preserve_rejections`: native and raw rejections survive either callback without an additional exit call after spawn rejection.
+- `crates/pi-coding-agent/tests/self_restart/process.rs::restart_exec_and_spawn_preserve_utf16_before_os_projection`: UTF-16 code units, NULs and callback rejections pass through both callbacks unchanged.
+- `crates/pi-coding-agent/tests/self_restart/process.rs::restart_environment_keeps_overwrite_positions_and_orders_numeric_keys`: ordered environment entries preserve overwrite positions, numeric key order and launch-owned values.
+- `crates/pi-coding-agent/tests/self_restart/process.rs::spawn_child_waits_for_exit_and_preserves_number_bits`: waited null exits yield zero, exact floating-point return bits survive and spawn receives executable/cwd/stdio.
+- `crates/pi-coding-agent/tests/self_restart/process.rs::spawn_child_no_wait_calls_optional_unref_and_returns_zero`: unref is optional and called only for immediate return.
+- `crates/pi-coding-agent/tests/self_restart/process.rs::spawn_child_preserves_spawn_unref_and_wait_errors`: exact native and raw errors survive all three child callbacks.
+- `crates/pi-coding-agent/tests/self_restart/os_boundary.rs::default_exit_checks_integer_bounds_and_converts_to_int32`: private process exit codes and exact RangeError reports cover valid and invalid numbers.
+- `crates/pi-coding-agent/tests/self_restart/os_boundary.rs::real_restart_backends_report_nul_arguments_and_environment`: real exec and spawn reject NULs with exact TypeError fields and strings.
+- `crates/pi-coding-agent/tests/self_restart/os_boundary.rs::real_restart_backends_report_distinct_oversized_argv_errors`: oversized argv produces the distinct Linux execve and spawn errors.
+- `crates/pi-coding-agent/tests/self_restart/stdio.rs::real_exec_inherits_cloexec_stdio_and_restores_flags_on_errors`: private processes prove physical stdio inheritance, full flag restore and partial restore after fcntl failure.
+- `crates/pi-coding-agent/tests/self_restart/os_boundary.rs::default_no_wait_spawn_failure_exits_uncaught_after_zero_return`: a real spawn into a non-searchable cwd returns zero and then exits 1 with the exact EACCES fields.
+- `crates/pi-coding-agent/tests/self_restart/os_boundary.rs::unobserved_native_and_raw_child_errors_exit_uncaught`: unobserved native errors retain their constructor and data; raw values become ERR_UNHANDLED_ERROR with context.
+- `crates/pi-coding-agent/tests/self_restart/os_boundary.rs::default_spawn_retains_cwd_session_environment_but_uses_new_pid`: actual default spawn preserves cwd, session data, stdio and retained environment in a new PID without restoring deleted variables.
 
 
 ## Out of scope

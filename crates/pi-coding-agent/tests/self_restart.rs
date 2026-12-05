@@ -1,6 +1,8 @@
 //! `core/self-restart.ts` behavioral tests.
 #[path = "support/env_probe.rs"]
 mod env_probe;
+#[path = "self_restart/process.rs"]
+mod process;
 
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use std::collections::BTreeMap;
