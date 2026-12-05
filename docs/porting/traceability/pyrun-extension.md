@@ -98,6 +98,7 @@ Proof: `/tmp/pi-rust-repin2/ext-b/pyrun-detached-evaluation-tests.log`.
 | watcher activity, one-second fallback, three-second liveness; progress lifecycle | real foreground resume/detach/abort tests plus accumulator differential |
 | initial launch, script/manifest writes, compiled current-executable dispatch, foreground completion | harness-free `pyrun_detached_lifecycle`, beginning with no artifact directory |
 | fresh detach, real ownership/activation, one terminal result, finalization and runner exit | same harness-free executable; checks completed revision 2 and registry cleanup |
+| concurrent detach (auto-detach timer plus explicit detach) registers once | `detach_state_fn` holds the ownership slot across check and register; `js_value_tests::concurrent_detach_calls_register_the_job_once` fails without it with `Could not own detached pyrun job: agent_exists` (`0d604779d`) |
 | foreground bridge claim/reply and detached lifetime | real runner bridge/process tests; activated detachment stops handling tool-call abort |
 | named proxy selection, manifest cwd/socket and fresh unnamed launch | `pyrun_detached_lifecycle` runs real named/unnamed detached evaluations through production dispatch |
 | restored-call identity ignores only volatile `params.pi` | native restore tests preserve collision rejection for every other parameter |
