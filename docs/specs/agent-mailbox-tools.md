@@ -38,7 +38,7 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_detach.rs::when_waiting_steer_does_not_detach_tools_during_streaming`
 - `crates/pi-coding-agent/tests/session_message_route.rs::local_remote_and_child_only_listener_routes_match_frozen_on_same_database` — frozen and native route helpers on one DB: unknown/known local session, literal current hostname, child-only listeners, added main listener, zero listeners.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs::main_route_rejects_attached_child_session_and_keeps_direct_child_delivery` — tool-level child-only rejection for `main` and `supervisor`; nothing is queued.
-- `crates/pi-coding-agent/tests/agents_core_runtime.rs::request_handler_send_callback_matches_frozen` — local session-message callback count matches frozen.
+- `crates/pi-coding-agent/tests/agents_core_runtime.rs::request_handler_send_does_not_invoke_tool_only_session_callback` — `pi.messages.send` skips the tool-only session-message callback, as frozen does.
 - Pinned source test `packages/coding-agent/test/mailbox-child-to-main-parent.test.ts`
 
 ## Known gaps (current cycle)
