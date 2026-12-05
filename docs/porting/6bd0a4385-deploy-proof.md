@@ -24,3 +24,10 @@ User decision: every session is attached through `pi server`; there is no `remot
 - `remote-agent` was uninstalled for both users: binary link, `~/.local/share/remote-agent`, `~/.local/state/remote-agent` and `remote-agent@.service` removed; user managers reloaded.
 
 Open: aso runs an older release; until it is updated, aso queues not-running notices for federated senders, which agent-server drops and logs.
+
+## Follow-up: single-writer guard `1bbb60665` and runner fix `5fe156f6e`
+
+- `1bbb60665`: `pi --session` refuses a session that another live Pi process holds. Live check (VERIFIED): `pi --session f8484104-… -p hi` exited 1 with `Error: Session f8484104-… is already open in pi process 1799492. Attach to it through pi server instead.` (1799492 was that session's daemon worker.)
+- Incident: `1bbb60665` was installed (SHA `e88889ad…`) without a daemon restart. Running workers then resolved `current_exe()` to `<path> (deleted)`, so every foreground Pyrun and detached Bash/Pyrun runner failed with "runner exited without producing a result" (reported by 623b7b8c, 01a11b35 and b9cc7a05).
+- `5fe156f6e` fixes the root cause: runners and the Pyrun proxy launch the executable path captured at startup. Proof: `self_restart_exec_env::detached_runner_uses_startup_path_after_binary_replacement`, which fails without the fix.
+- Installed for both users (SHA-256 `b78391bf261373649fe4c20eaceca119e7376ae6edccba86eca464e88eac258f`); both `pi-server` daemons restarted. osso 14/14 sessions restored in 8.2 s (`deploy-5fe156f6e.log`); allison 3/3. Fresh Pyrun, named Pyrun and Bash succeeded afterwards; the affected owners were notified.
