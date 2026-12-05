@@ -31,7 +31,7 @@ The frozen `core/session-tool-output.ts` contract limits persisted tool results 
 
 ## Known gaps (current cycle)
 
-- [ ] Approved2026-10-25: non-string Buffer-like array/array-like/object identities at the minimal fallback are rejected explicitly; frozen may preserve the original value. No single native String conversion exists.
+- [x] Recorded gap, approved 2026-10-25: non-string Buffer-like array/array-like/object identities at the minimal fallback are rejected explicitly; frozen may preserve the original value. No single native String conversion exists.
 
 ## Out of scope
 

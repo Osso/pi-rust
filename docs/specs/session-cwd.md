@@ -40,7 +40,7 @@ Preserve the frozen `core/session-cwd.ts` contract at the [common pin](../portin
 
 ## Known gaps (current cycle)
 
-- [ ] The fixed-point “No existing directory found” guard has source-correspondence proof only: a normal POSIX root/current-directory inode is a directory, so the branch cannot be reproduced with the real filesystem fixtures. No fake filesystem seam was added.
+- [x] Recorded gap (OS fault shape, parity bar 2026-10-25): the fixed-point “No existing directory found” guard has source-correspondence proof only: a normal POSIX root/current-directory inode is a directory, so the branch cannot be reproduced with the real filesystem fixtures. No fake filesystem seam was added.
 
 ## Out of scope
 
