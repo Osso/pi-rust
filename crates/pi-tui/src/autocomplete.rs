@@ -369,10 +369,8 @@ impl CombinedAutocompleteProvider {
         let current_line = lines.get(cursor_line).cloned().unwrap_or_default();
         let text_before_cursor = current_line.slice(0, clamp_boundary(&current_line, cursor_col));
         let trimmed = text_before_cursor.trim_start();
-        if trimmed.starts_with("/") && !trimmed.contains(" ") {
-            return false;
-        }
-        true
+        let typing_slash_command = trimmed.starts_with("/") && !trimmed.contains(" ");
+        !typing_slash_command
     }
 
     fn get_file_suggestions(&self, prefix: &JsString) -> Vec<AutocompleteItem> {

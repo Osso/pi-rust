@@ -61,8 +61,6 @@ image = { version = "=0.24.9", default-features = false, features = [
 ] }
 # Filesystem access checks, process signals, and Node stderr descriptor classification (SO_TYPE/getsockname).
 rustix = { version = "=1.1.5", features = ["fs", "net", "process"] }
-# npm semver validation/range matching for package sources.
-semver = "=1.0.28"
 # `.gitignore`/`.ignore`/`.fdignore` matching for package resource discovery.
 # `createHash("sha256")` for temporary install directory names.
 sha2 = "=0.10.9"

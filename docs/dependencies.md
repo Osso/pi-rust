@@ -107,7 +107,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `futures-util = 0.3.34` (`sink`) — `SinkExt`/`StreamExt` over the split WebSocket stream.
 - `zstd = 0.14.3` — compresses Codex SSE request bodies at the source's level 3.
 - `getrandom = 0.4.3` — fills native `crypto.randomUUID()` v4 and retry-jitter bytes from the OS. UUIDv7 belongs to agent-core, not AI.
-- `httpdate = 1.0.3` — parses HTTP-date `Retry-After` headers.
+- `httpdate = 1.0.3` (pi-ai dev-dependency) — formats HTTP-date `Retry-After` headers in retry tests.
 - `url = 2.5.8` — parses target and proxy URLs for `utils::node_http_proxy` with WHATWG-compatible host/port/protocol semantics; also normalizes AI Gateway request paths (`cloudflare-gateway-binding`).
 - `sha2 = 0.10.9` — computes the PKCE S256 code challenge.
 - The Anthropic Messages adapter adds no dependency: its private `@anthropic-ai/sdk` 0.91.1 request path (URL, headers, JSON body, status errors) is built with the existing `serde_json`, `tokio`, and `tokio-util` contracts.
