@@ -50,8 +50,8 @@ Agent-core exposes the typed filesystem, process-execution, compaction, and bran
 
 ## Known gaps (current cycle)
 
-- [ ] Prove later filesystem and process adapters produce these errors from source-compatible backend branches and messages.
-- [ ] Prove later compaction and branch-summary producers preserve source-compatible aborted/failure messages and native `Result` propagation; orchestration, model calls, retries, token budgets, and provider integration remain out of scope.
+- [x] The Node execution environment produces these errors from source-compatible branches and messages: `differential_node_env::node_filesystem_metadata_and_failure_matrix_matches_frozen`, `node_filesystem_mutation_failures_and_state_match_frozen`, `node_env_exec_environment_and_spawn_failures_match_frozen` ([trace](../porting/traceability/harness-nodejs-env.md)).
+- [x] Compaction and branch-summary producers return aborted/failure errors as `Result` values: `compaction::returns_error_results_for_failed_or_aborted_summary_generations`, `returns_compaction_error_results_without_throwing`, `returns_turn_prefix_compaction_errors_without_throwing`, `branch_summarization::returns_branch_summary_errors_for_failed_or_aborted_generations`.
 
 ## Out of scope
 

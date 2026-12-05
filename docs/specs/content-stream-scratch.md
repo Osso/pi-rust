@@ -40,8 +40,8 @@ Preserve valid runtime output properties from pinned Anthropic Messages, shared 
 
 ## Known gaps (current cycle)
 
-- [ ] Provider behavior beyond the recorded matrices remains unproved. Source-absent customInput behavior is removed only where explicitly traced.
-- [ ] Full native custom Anthropic example lifecycle is independently owned by its example slice; shared serde preservation does not establish producer parity.
+- Scope note: proof is the recorded provider matrices above; source-absent customInput behavior is removed only where explicitly traced.
+- [x] The native custom Anthropic example lifecycle is proven by its own slice ([spec](example-custom-anthropic.md), `tests/example_custom_anthropic.rs`).
 
 ## Out of scope
 
