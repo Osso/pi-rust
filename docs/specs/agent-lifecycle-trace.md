@@ -8,7 +8,7 @@ Frozen `extensions/agent-viewer/src/runtime.ts` and `core/agent-lifecycle-trace.
 - [x] Read root/descendant snapshots, ownership, parent start/complete records, successful child end_turn records and terminal outbox without mutation.
 - [x] Return exact frozen trace JSON and human-readable text, including timestamp origin and same-timestamp kind ordering. Historical ownership numbers retain JavaScript overflow: `1e400` formats as `Infinity` while serializing as null.
 - [x] Exclude unrelated agents and failed end_turn results.
-- [ ] Exercise every malformed/missing transcript and ownership branch against frozen.
+- [x] Exercise realistic missing/mismatched transcript and ownership branches against frozen: absent ownership, numeric-extreme ownership, a child transcript from another session and a deleted child transcript. Malformed JSON and array ownership map to unbound (native test). Adversarial transcript shapes and cycles are the approved input gap.
 
 ## How it works
 
@@ -21,11 +21,11 @@ Frozen `extensions/agent-viewer/src/runtime.ts` and `core/agent-lifecycle-trace.
 
 ## Tests asserting this spec
 
-- `tests/differential_agent_lifecycle_trace.rs` — exact four viewer requests against frozen, same isolated DB/files.
+- `tests/differential_agent_lifecycle_trace.rs` — four viewer requests, five ownership variants, then a mismatched and a deleted child transcript, all against frozen over the same isolated DB/files.
 
 ## Known gaps (current cycle)
 
-- [ ] Additional malformed/cycle/absent data branch proof, listed in traceability.
+None. Adversarial shapes follow the approved input gap ([traceability](../porting/traceability/agent-lifecycle-trace.md)).
 
 ## Out of scope
 

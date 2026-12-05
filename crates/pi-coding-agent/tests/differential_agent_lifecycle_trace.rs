@@ -80,17 +80,42 @@ async fn persisted_viewer_trace_matches_frozen_descendants_transcripts_ownership
             conn.execute("DELETE FROM multi_agent_runtime_owners WHERE agent_id = 'a'", [])
                 .unwrap();
         }
-        let params = json!({"agentId":"a","trace":true,"storeSessionId":"store-session"});
-        let expected = oracle.request(&json!({"agents":agents,"db":db,"params":params}));
-        let result = (tool.execute)("view".into(), json!(params), None, None, Some(context.clone()))
-            .await
-            .unwrap();
-        assert_eq!(
-            json!({"content":result.content,"details":result.details,"isError":result.is_error}),
-            expected,
-            "ownership {ownership:?}"
-        );
+        assert_stored_trace_matches(
+            &mut oracle,
+            &tool,
+            &context,
+            &agents,
+            &db,
+            &format!("ownership {ownership:?}"),
+        )
+        .await;
     }
+    // A child transcript from another session, then a deleted one, contribute no end_turn events.
+    let child_text = std::fs::read_to_string(&child).unwrap();
+    std::fs::write(&child, child_text.replacen("\"child-session\"", "\"other-session\"", 1)).unwrap();
+    assert_stored_trace_matches(&mut oracle, &tool, &context, &agents, &db, "mismatched child header").await;
+    std::fs::remove_file(&child).unwrap();
+    assert_stored_trace_matches(&mut oracle, &tool, &context, &agents, &db, "deleted child transcript").await;
+}
+
+async fn assert_stored_trace_matches(
+    oracle: &mut oracle::TsOracle,
+    tool: &pi_coding_agent::core::extensions::types::ToolDefinition,
+    context: &pi_coding_agent::core::extensions::types::ExtensionContext,
+    agents: &[js_json::JsValue],
+    db: &str,
+    label: &str,
+) {
+    let params = json!({"agentId":"a","trace":true,"storeSessionId":"store-session"});
+    let expected = oracle.request(&json!({"agents":agents,"db":db,"params":params}));
+    let result = (tool.execute)("view".into(), json!(params), None, None, Some(context.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        json!({"content":result.content,"details":result.details,"isError":result.is_error}),
+        expected,
+        "{label}"
+    );
 }
 
 fn write_viewer_trace_transcripts(parent: &std::path::Path, child: &std::path::Path, root: &str, db: &str, time: &str) {
