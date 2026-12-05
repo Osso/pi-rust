@@ -9,7 +9,7 @@ This feature reads a provider-requested retry delay from headers or error text. 
 - [x] For an SDK error, use a valid retry header first, then parse its message text.
 - [x] Export the helper functions and the 60,000 ms default cap through the AI compatibility entrypoint.
 - [x] Keep the parsed delay on failed OpenAI Responses `AssistantMessage.retryAfterMs` values, from response headers or a provider-stated error message.
-- [ ] Add the same field to OpenAI Completions and Codex failures where the frozen source does so.
+- [x] Add the same field to OpenAI Completions and Codex failures where the frozen source does so (Codex also prefers its failure-response delay first).
 
 ## How it works
 
@@ -29,10 +29,11 @@ This feature reads a provider-requested retry delay from headers or error text. 
 - `crates/pi-ai/tests/compat.rs` — retry-after exports and built-in override behavior.
 - `crates/pi-ai/tests/differential_openai_responses.rs` — frozen header and streamed-error text propagation.
 - `crates/pi-ai/tests/types.rs` — assistant-message retry-delay round-trip and omission.
+- `crates/pi-ai/tests/openai_completions.rs`, `crates/pi-ai/tests/openai_codex_responses.rs`, `crates/pi-ai/tests/differential_openai_codex_responses.rs` — Completions and Codex failure delays.
 
 ## Known gaps (current cycle)
 
-- [ ] OpenAI Completions and Codex failures must store the parsed delay on `AssistantMessage.retryAfterMs` where the frozen source does. Their API rows remain in progress. [OpenAI Responses is verified](openai-responses.md).
+None. OpenAI Completions and Codex store the parsed delay as frozen does: [OpenAI Responses](openai-responses.md), `openai_completions::http_error_retry_after_header_reaches_the_error_message` / `…takes_the_delay_from_the_error_text`, `openai_codex_responses.rs` header/text cases and `differential_openai_codex_responses.rs` retry-delay comparison.
 
 ## Out of scope
 

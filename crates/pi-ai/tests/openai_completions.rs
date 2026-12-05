@@ -388,6 +388,19 @@ async fn http_error_retry_after_header_reaches_the_error_message() {
 }
 
 #[tokio::test]
+async fn http_error_without_retry_header_takes_the_delay_from_the_error_text() {
+    let response = ScriptedResponse::json(
+        429,
+        r#"{"error":{"message":"Rate limit reached. Please try again in 2.5s."}}"#,
+    );
+    let result = stream_scripted_response(response)
+        .result()
+        .await
+        .expect("stream result");
+    assert_eq!(result.retry_after_ms, Some(2500.0));
+}
+
+#[tokio::test]
 async fn sdk_http_error_message_matches_frozen() {
     let response =
         ScriptedResponse::sse(&["data: {\"error\":{\"message\":\"\",\"code\":\"rate_limit_exceeded\"}}\n\n"]);
