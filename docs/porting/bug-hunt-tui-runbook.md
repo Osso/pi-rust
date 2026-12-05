@@ -14,6 +14,21 @@ This is the historical Bug Hunt pilot. For the subsequent `osso` Rust daemon and
 
 The PIDs are evidence from this receipt, not permanent identifiers. Check current ownership and the current runtime instance before each management operation.
 
+## Sandboxed real-use rounds — 2026-12-05
+
+These rounds ran on deployed `04d14d172`, using `proxy/gpt-6-luna`, a disposable HOME and a private `XDG_RUNTIME_DIR`. No product bugs were found. Do not repeat a round unless a change touches its surface.
+
+| Round | Scenarios | Result |
+|---|---|---|
+| RPC basics | read, edit, bash, explore subagent, `compact`, stats | Pass. `compact` on a small session gives the frozen "Nothing to compact". |
+| RPC control | abort during bash (child killed), steer, follow-up, resume in a new process, second writer refused | Pass. The transcript has no forks. |
+| Daemon | disposable `pi server`: start, attach, prompt, detach, reattach, stop, resume | Pass. The daemon exits cleanly. |
+| Load | `seq 1 3000000`, 25 MB read, grep and find over 3000 files | Pass. Output is truncated, RSS about 86 MB. |
+| TUI | prompt, Escape abort, widths 30/50/200, `/compact`, `/tree`, `/resume`, `/session`, Ctrl+D | Pass. No line is wider than the pane. |
+| Stateful | `manage_goal`, `loop` start/stop, `spawn_agent`/`steer_agent`/`agent_viewer`/`close_agent` | Pass. With no reachable Supervisor, goal set fails after the frozen 3-minute restart grace. |
+
+The claude-bridge provider is not covered, because the sandbox has no Claude credentials. Allison's production bridge was checked live on `031025152`.
+
 ## Operator guidance
 
 Use the normal server attachment workflow for the same UUID. See the installed `~/.local/share/pi/docs/server.md` and [server contract](../specs/server.md). Detach without stopping the worker. Before sending work, confirm the UUID, server ownership, Rust worker runtime, and normal extension startup.
