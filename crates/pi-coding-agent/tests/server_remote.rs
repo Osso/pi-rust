@@ -157,7 +157,12 @@ impl Machine {
     }
 
     fn command(&self) -> Command {
-        let argv = self.engine.argv();
+        self.command_with_prefix(&[])
+    }
+
+    fn command_with_prefix(&self, prefix: &[&str]) -> Command {
+        let mut argv: Vec<std::ffi::OsString> = prefix.iter().map(Into::into).collect();
+        argv.extend(self.engine.argv().into_iter().map(Into::into));
         let mut search = vec![self.path("bin")];
         search.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         let mut command = Command::new(&argv[0]);
@@ -183,7 +188,9 @@ impl Machine {
 
     async fn start_daemon(&self) -> (Daemon, Client) {
         let stderr = self.path("daemon.stderr");
-        let mut command = self.command();
+        // The daemon has no stdin to close and its own process group, so a cancelled test
+        // (killed without running drops) would leave it running; tie it to the test thread.
+        let mut command = self.command_with_prefix(&["setpriv", "--pdeathsig", "TERM", "--"]);
         command.process_group(0);
         let mut process = command
             .arg("server")
