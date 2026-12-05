@@ -48,11 +48,16 @@ impl ReverseEntries {
             directory,
         })
     }
-    fn next_entry(&mut self) -> Result<Option<SessionEntry>, SessionManagerError> {
+    /// Next parsed entry, newest first. With `id`, lines that cannot hold that id are skipped unparsed.
+    fn next_entry(&mut self, id: Option<&JsString>) -> Result<Option<SessionEntry>, SessionManagerError> {
+        let needle = id.and_then(plain_json_string);
         loop {
             if let Some(index) = self.pending.iter().rposition(|b| *b == b'\n') {
                 let line = self.pending.split_off(index + 1);
                 self.pending.pop();
+                if needle.as_deref().is_some_and(|needle| !may_contain(&line, needle)) {
+                    continue;
+                }
                 if let Some(entry) = parse_entry(&line) {
                     return Ok(Some(entry));
                 }
@@ -79,6 +84,18 @@ impl ReverseEntries {
         }
     }
 }
+/// The quoted JSON form of `id` when it needs no escaping, as session writers emit ids.
+fn plain_json_string(id: &JsString) -> Option<String> {
+    let id = String::from_utf16(id.units()).ok()?;
+    let plain = id.chars().all(|c| c >= ' ' && c != '"' && c != '\\');
+    plain.then(|| format!("\"{id}\""))
+}
+
+/// False only when `line` is valid UTF-8 without `needle`; full parsing decides everything else.
+fn may_contain(line: &[u8], needle: &str) -> bool {
+    std::str::from_utf8(line).map_or(true, |line| line.contains(needle))
+}
+
 fn open_history_file(path: &JsString) -> Result<File, SessionManagerError> {
     File::open(encode_node_utf8(path)).map_err(|cause| {
         let record = pi_js_compat::node_fs::node_fs_error_record(&cause, "open", path);
@@ -140,7 +157,7 @@ impl SessionHistoryReverse {
             self.transcript = Some(ReverseEntries::open(self.path.as_ref().expect("checked path"))?);
         }
         let transcript = self.transcript.as_mut().expect("opened transcript");
-        while let Some(entry) = transcript.next_entry()? {
+        while let Some(entry) = transcript.next_entry(self.parent.as_ref())? {
             if entry.id() != self.parent.as_ref() {
                 continue;
             }
@@ -174,7 +191,7 @@ impl Iterator for SessionFileHistoryReverse {
             }
         }
         let transcript = self.transcript.as_mut().expect("opened transcript");
-        while let Some(entry) = transcript.next_entry().transpose() {
+        while let Some(entry) = transcript.next_entry(self.expected_id.as_ref()).transpose() {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(cause) => {

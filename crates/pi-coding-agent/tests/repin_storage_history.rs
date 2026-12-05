@@ -164,3 +164,40 @@ fn empty_parent_does_not_open_removed_transcript() {
     assert_eq!(serde_json::to_value(actual).unwrap(), expected);
     assert_eq!(expected.as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn file_history_finds_escaped_ids_and_non_utf8_ancestors_past_decoy_mentions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history.jsonl");
+    let entry = |id: &str, parent: Option<&str>, content: &str| {
+        json!({"type":"message","id":id,"parentId":parent,"timestamp":"2025-01-01T00:00:00.000Z",
+            "message":{"role":"user","content":content,"timestamp":1}})
+        .to_string()
+    };
+    let mut bytes = Vec::new();
+    for line in [
+        json!({"type":"session","version":3,"id":"s","timestamp":"2025-01-01T00:00:00.000Z","cwd":"/"}).to_string(),
+        entry("root\"q", None, "root"),
+    ] {
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+    }
+    // The middle ancestor carries a raw invalid UTF-8 byte inside its content.
+    bytes.extend_from_slice(
+        entry("mid", Some("root\"q"), "bad-BYTE")
+            .replace("BYTE", "\u{1}")
+            .as_bytes(),
+    );
+    let invalid = bytes.iter().rposition(|byte| *byte == 1).unwrap();
+    bytes[invalid] = 0xff;
+    bytes.push(b'\n');
+    for line in [entry("decoy", None, "\"mid\""), entry("leaf", Some("mid"), "leaf")] {
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+    }
+    std::fs::write(&path, bytes).unwrap();
+    let ids = read_session_file_history_reverse(JsString::from(path.to_str().unwrap()))
+        .map(|entry| entry.unwrap().id().unwrap().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["leaf", "mid", "root\"q"].map(JsString::from));
+}
