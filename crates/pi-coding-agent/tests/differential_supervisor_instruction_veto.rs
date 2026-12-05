@@ -295,13 +295,45 @@ fn feedback_and_non_review_cases(generic: &str, rejected: &str, reviewable: &imp
     ]
 }
 
-async fn compare_completion_case(
-    source: &mut oracle::TsOracle,
+struct CompletionCase {
+    kind: SupervisorRequestKind,
+    payload: JsValue,
     response: JsValue,
     evaluation_error: Option<&'static str>,
     cancel_before_evaluation: bool,
     include_reply_route: bool,
-) {
+}
+
+impl CompletionCase {
+    fn goal_idle(response: JsValue) -> Self {
+        Self {
+            kind: SupervisorRequestKind::GoalIdleReview,
+            payload: pi_js_compat::js_json!({}),
+            response,
+            evaluation_error: None,
+            cancel_before_evaluation: false,
+            include_reply_route: true,
+        }
+    }
+
+    fn question(response: JsValue) -> Self {
+        Self {
+            kind: SupervisorRequestKind::Question,
+            payload: pi_js_compat::js_json!({"questions": [{"question": "Which runner?"}]}),
+            ..Self::goal_idle(response)
+        }
+    }
+}
+
+async fn compare_completion_case(source: &mut oracle::TsOracle, case: CompletionCase) {
+    let CompletionCase {
+        kind,
+        payload,
+        response,
+        evaluation_error,
+        cancel_before_evaluation,
+        include_reply_route,
+    } = case;
     let deadline =
         pi_coding_agent::utils::iso_time::format_iso_millis(pi_js_compat::date::js_now_millis() as i64 + 3_600_000);
     let expected_kind = if evaluation_error.is_some() {
@@ -312,6 +344,8 @@ async fn compare_completion_case(
     let expected = source.request(&pi_js_compat::js_json!({
         "id": 1,
         "operation": "evaluateAndComplete",
+        "requestKind": js_json::to_value(&kind).unwrap(),
+        "payload": payload.clone(),
         "response": response.clone(),
         "evaluateError": evaluation_error,
         "cancelBeforeEvaluation": cancel_before_evaluation,
@@ -331,8 +365,8 @@ async fn compare_completion_case(
     let input = PostSupervisorRequestInput {
         sender_session_id: "asking-session".into(),
         project_id: "pi".into(),
-        kind: SupervisorRequestKind::GoalIdleReview,
-        payload: JsObject::new(),
+        kind,
+        payload: payload.as_object().expect("request payload").clone(),
         reply_to: include_reply_route.then(|| js_json::to_value(&route).unwrap()),
         deadline_at: deadline,
     };
@@ -388,8 +422,14 @@ async fn compare_completion_case(
         assert_eq!(actual["status"], pi_js_compat::js_json!("cancelled"));
         assert!(actual["mailbox"].as_array().unwrap().is_empty());
     } else {
-        assert_eq!(actual["status"], pi_js_compat::js_json!("completed"));
+        let is_answer = expected_kind == pi_js_compat::js_json!("answer");
+        let escalated = kind == SupervisorRequestKind::Question && !is_answer;
+        let expected_status = if escalated { "escalated" } else { "completed" };
+        assert_eq!(actual["status"], pi_js_compat::js_json!(expected_status));
         assert_eq!(actual["response"]["kind"], expected_kind);
+        if is_answer {
+            assert_eq!(actual["response"]["answeredBy"], pi_js_compat::js_json!("supervisor"));
+        }
         if let Some(error) = evaluation_error {
             assert_eq!(actual["response"]["reason"], pi_js_compat::js_json!(error));
         }
@@ -411,15 +451,38 @@ async fn request_evaluation_completes_and_routes_replies_like_current_typescript
         "instructions": "The evidence shows one gap.",
         "reason": "missing proof",
     });
-    compare_completion_case(&mut source, response.clone(), None, false, true).await;
+    compare_completion_case(&mut source, CompletionCase::goal_idle(response.clone())).await;
     compare_completion_case(
         &mut source,
-        JsValue::Null,
-        Some("fixture evaluation failed"),
-        false,
-        true,
+        CompletionCase {
+            evaluation_error: Some("fixture evaluation failed"),
+            ..CompletionCase::goal_idle(JsValue::Null)
+        },
     )
     .await;
-    compare_completion_case(&mut source, response.clone(), None, false, false).await;
-    compare_completion_case(&mut source, response, None, true, true).await;
+    compare_completion_case(
+        &mut source,
+        CompletionCase {
+            include_reply_route: false,
+            ..CompletionCase::goal_idle(response.clone())
+        },
+    )
+    .await;
+    compare_completion_case(
+        &mut source,
+        CompletionCase {
+            cancel_before_evaluation: true,
+            ..CompletionCase::goal_idle(response)
+        },
+    )
+    .await;
+    // A model answer is completed and marked answeredBy supervisor; an escalation stays open
+    // as `escalated` and still replies to the asking runtime.
+    let answer = pi_js_compat::js_json!({
+        "kind": "answer",
+        "answers": {"Which runner?": {"answer": "vitest", "reason": "The repo uses it."}},
+    });
+    compare_completion_case(&mut source, CompletionCase::question(answer)).await;
+    let escalate = pi_js_compat::js_json!({"kind": "escalate", "reason": "Only the user knows."});
+    compare_completion_case(&mut source, CompletionCase::question(escalate)).await;
 }

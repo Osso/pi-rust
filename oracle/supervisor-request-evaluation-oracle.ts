@@ -188,8 +188,8 @@ async function evaluateAndCompleteRequest(api: Record<string, unknown>, request:
         const id = db.postSupervisorRequest(database, {
             senderSessionId: "asking-session",
             projectId: "pi",
-            kind: "goal_idle_review",
-            payload: {},
+            kind: (request.requestKind as string | undefined) ?? "goal_idle_review",
+            payload: (request.payload as Record<string, unknown> | undefined) ?? {},
             deadlineAt: request.deadline as string,
             replyTo,
         });
