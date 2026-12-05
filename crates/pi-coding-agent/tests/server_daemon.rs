@@ -1682,6 +1682,38 @@ async fn wait_for_session_status(
 }
 
 #[tokio::test]
+async fn running_worker_storage_failure_reports_rename_failed() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("rename-worker");
+    let (mut server, mut client) = fixture.start().await;
+    let start =
+        json!({"id":"start","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":"rename-worker"});
+    daemon_data(daemon_request(&mut client, start).await);
+    let rename = |name: &str| json!({"id":"rename","type":"rename_session","sessionId":"rename-worker","name":name});
+
+    // The worker writes the name to the control database; make that write fail.
+    let db = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(&fixture.db())).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER block_rename BEFORE UPDATE OF name ON session_metadata
+         BEGIN SELECT RAISE(ABORT, 'rename blocked by fixture'); END;",
+    )
+    .unwrap();
+    let reply = daemon_request(&mut client, rename("Blocked")).await;
+    assert_eq!(reply["success"], false, "{reply}");
+    assert_eq!(reply["error"]["code"], "rename_failed", "{reply}");
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.contains("rename blocked by fixture"), "{reply}");
+
+    // The same worker renames once storage accepts the write again.
+    db.execute_batch("DROP TRIGGER block_rename;").unwrap();
+    let renamed = daemon_data(daemon_request(&mut client, rename("Accepted")).await);
+    assert_eq!(renamed, json!({"sessionId":"rename-worker","name":"Accepted"}));
+    drop((db, client));
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn abrupt_controller_disconnect_releases_control_and_killed_worker_resumes() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();
