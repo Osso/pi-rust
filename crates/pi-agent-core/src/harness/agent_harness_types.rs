@@ -122,7 +122,11 @@ fn project_error_value(error: &(dyn std::error::Error + 'static)) -> JsValue {
         return error.value();
     }
     if let Some(error) = error.downcast_ref::<pi_js_compat::js_json::JsonParseError>() {
-        return NativeNodeError::new("SyntaxError", error.message().clone()).value();
+        return NativeNodeError::from_constructor(
+            pi_js_compat::node_error::NativeErrorClass::SyntaxError,
+            error.message().clone(),
+        )
+        .value();
     }
     if let Some(error) = error.downcast_ref::<super::types::NodeRejection>() {
         return error.error.value();
@@ -139,9 +143,12 @@ fn project_error_value(error: &(dyn std::error::Error + 'static)) -> JsValue {
             .iter()
             .map(|error| project_error_value(error.as_ref()))
             .collect();
-        return NativeNodeError::new("AggregateError", error.message.clone())
-            .with_property("errors", JsValue::Array(errors))
-            .value();
+        return NativeNodeError::from_constructor(
+            pi_js_compat::node_error::NativeErrorClass::AggregateError,
+            error.message.clone(),
+        )
+        .with_property("errors", JsValue::Array(errors))
+        .value();
     }
     if let Some(error) = error.downcast_ref::<AgentError>() {
         return match error.source() {

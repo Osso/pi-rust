@@ -3,7 +3,7 @@ use pi_js_compat::js_json::JS_NULL;
 use pi_js_compat::{
     abort::AbortReason,
     js_json::{JsString, JsValue, is_truthy, object_entries_lossless},
-    node_error::NativeNodeError,
+    node_error::{NativeErrorClass, NativeNodeError},
 };
 use serde_json::json;
 
@@ -17,10 +17,10 @@ pub use artifacts::{CatalogFileSystem, NativeCatalogFileSystem};
 pub use metadata::apply_model_metadata;
 pub type GeneratorError = pi_js_compat::callback_error::CallbackError;
 fn type_error(message: &str) -> GeneratorError {
-    NativeNodeError::new("TypeError", message).into()
+    class_error(NativeErrorClass::TypeError, message)
 }
-fn named_error(name: &str, message: impl Into<JsString>) -> GeneratorError {
-    NativeNodeError::new(name, message).into()
+fn class_error(class: NativeErrorClass, message: impl Into<JsString>) -> GeneratorError {
+    NativeNodeError::from_constructor(class, message).into()
 }
 
 /// Console arguments keep Error branding independently from JSON lookalikes.
@@ -194,7 +194,7 @@ impl<'a> Generator<'a> {
     fn fetch_json(&mut self, url: &str, _label: &str) -> Result<JsValue, GeneratorError> {
         let response = (self.fetch)(url)?;
         pi_js_compat::js_json::parse_lossless(&response.body)
-            .map_err(|error| named_error("SyntaxError", error.to_string()))
+            .map_err(|error| class_error(NativeErrorClass::SyntaxError, error.to_string()))
     }
     fn fetch_models(&mut self, gateway: bool) -> Result<JsValue, GeneratorError> {
         let label = if gateway { "Vercel AI Gateway" } else { "OpenRouter" };

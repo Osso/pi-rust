@@ -129,6 +129,15 @@ fn assert_archive_claim(compromised: &Arc<Mutex<Option<LockError>>>) -> Result<(
     Err(compromised_claim_error(error.message, error.file))
 }
 
+/// `Date.prototype.toISOString` on an invalid date throws this RangeError.
+fn invalid_time_value() -> CallbackError {
+    NativeNodeError::from_constructor(
+        pi_js_compat::node_error::NativeErrorClass::RangeError,
+        "Invalid time value",
+    )
+    .into()
+}
+
 fn compromised_claim_error(message: impl Into<JsString>, file: Option<std::path::PathBuf>) -> CallbackError {
     let mut native =
         NativeNodeError::new("Error", message).with_property("code", JsValue::String("ECOMPROMISED".into()));
@@ -459,10 +468,8 @@ fn index_transcript(db: &JsString, path: &JsString, assert_claim: &ClaimCheck) -
     if is_resident_session(&info) {
         return Ok(false);
     }
-    let created = pi_js_compat::date::to_iso_string_value(info.created)
-        .map_err(|_| CallbackError::from(NativeNodeError::new("RangeError", "Invalid time value")))?;
-    let modified = pi_js_compat::date::to_iso_string_value(info.modified)
-        .map_err(|_| CallbackError::from(NativeNodeError::new("RangeError", "Invalid time value")))?;
+    let created = pi_js_compat::date::to_iso_string_value(info.created).map_err(|_| invalid_time_value())?;
+    let modified = pi_js_compat::date::to_iso_string_value(info.modified).map_err(|_| invalid_time_value())?;
     let metadata = WritableSessionMetadata {
         session_path: path.clone(),
         id: info.id,

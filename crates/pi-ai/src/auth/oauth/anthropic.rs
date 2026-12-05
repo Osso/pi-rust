@@ -180,7 +180,10 @@ async fn post_json(
 fn stringify_error_value(value: &pi_js_compat::js_json::JsValue) -> Result<JsString, CallbackError> {
     pi_js_compat::js_json::to_js_string(value).map_err(|message| {
         CallbackError::from_rejection(pi_js_compat::abort::AbortReason::Error(
-            pi_js_compat::node_error::NativeNodeError::new("TypeError", message),
+            pi_js_compat::node_error::NativeNodeError::from_constructor(
+                pi_js_compat::node_error::NativeErrorClass::TypeError,
+                message,
+            ),
         ))
     })
 }

@@ -22,4 +22,4 @@ Handler carrier proof: `core::extensions::types::tests::handler_error_round_trip
 
 ## Remaining work
 
-- [ ] Migrate native built-in error producers and instanceof-sensitive consumers to explicit constructors; this carrier change alone does not prove those consumers.
+- [x] Migrate native built-in error producers and instanceof-sensitive consumers to explicit constructors. Frozen subclass checks at the pin: the OpenRouter catalog retry decision uses `is_instance_of` on the `TypeError` constructor that `pi-ai::http` creates for `fetch failed`/`terminated` (`differential_catalog_retry_causes`). The models.json `SyntaxError` split and the attach-session header `SyntaxError` skip branch on the JSON parse failure itself. `validation.ts`'s TypeBox `Compile` fallback has no native counterpart, and `debug-repl.ts` is an approved gap. Production producers of JSON `SyntaxError`, V8 `TypeError`, `toISOString` `RangeError` and harness `AggregateError` use `from_constructor`; `new("TypeError", …)` remains only in test fixtures.

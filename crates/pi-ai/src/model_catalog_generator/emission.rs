@@ -3,8 +3,8 @@ use super::*;
 use pi_js_compat::js_json::{encode_node_utf8, stringify_lossless, to_js_string};
 
 fn emission_error(model: &JsValue, field: &str, reason: &str) -> GeneratorError {
-    named_error(
-        "Error",
+    class_error(
+        NativeErrorClass::Error,
         pi_js_compat::js_format!(
             "Cannot emit provider {} model {} field {}: {}",
             field_value(model, "provider"),

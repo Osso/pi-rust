@@ -209,8 +209,13 @@ pub fn normalize_manual_rejection(error: CallbackError) -> CallbackError {
 
 /// `Response.json()` retains UTF-16 and throws the shared V8-compatible SyntaxError.
 pub fn parse_response_json(body: &str) -> Result<pi_js_compat::js_json::JsValue, CallbackError> {
-    pi_js_compat::js_json::parse_lossless(body)
-        .map_err(|error| pi_js_compat::node_error::NativeNodeError::new("SyntaxError", error.into_message()).into())
+    pi_js_compat::js_json::parse_lossless(body).map_err(|error| {
+        pi_js_compat::node_error::NativeNodeError::from_constructor(
+            pi_js_compat::node_error::NativeErrorClass::SyntaxError,
+            error.into_message(),
+        )
+        .into()
+    })
 }
 
 pub fn json_request(url: &str, body: impl Into<pi_js_compat::js_json::JsValue>, accept: bool) -> HttpRequest {

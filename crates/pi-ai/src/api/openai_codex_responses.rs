@@ -1501,7 +1501,11 @@ fn format_codex_request_id(message: JsString, request_id: Option<&JsString>) -> 
 }
 
 fn codex_conversion_error(message: &'static str) -> CallbackError {
-    pi_js_compat::node_error::NativeNodeError::new("TypeError", message).into()
+    pi_js_compat::node_error::NativeNodeError::from_constructor(
+        pi_js_compat::node_error::NativeErrorClass::TypeError,
+        message,
+    )
+    .into()
 }
 
 fn apply_http_error_fields(parsed: &JsValue, status: u16, info: &mut ParsedErrorResponse) -> Result<(), CallbackError> {
