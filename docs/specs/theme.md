@@ -7,6 +7,16 @@ Frozen `modes/interactive/theme/theme.ts` defines theme loading, styling, global
 - [x] Custom discovery sorts raw filenames, ignores empty/invalid theme names and preserves built-in/custom/registered precedence.
 - [x] Registered empty sourcePath fails like absent sourcePath; export key order uses JS indexed-property enumeration.
 - [x] All style/adaptor callbacks preserve UTF-16 and live theme swaps; settings cursor retains its factory-time theme. Markdown strikethrough does not require initialized theme.
+- [x] Watch the custom directory, accepting only the watched filename, and debounce reload by 100 ms.
+- [x] Reload valid edits on the UI event loop and notify immediately, without requiring a subsequent theme getter.
+- [x] Keep the last valid theme after invalid/missing files; observe atomic replacements and later recreation.
+- [x] Cache a reload under the watched setting name even when the file's internal name differs.
+- [x] Stopping or switching a watcher cancels its pending timer; sibling edits never reload it.
+- [x] Direct constructor numeric indices preserve f64 and JS formatting.
+- [x] Registration clears first and retains successful earlier inserts on a later name error; duplicates preserve insertion slots.
+- [x] setTheme catches callback errors, activates dark, and returns the original UTF-16 message.
+- [x] Highlighter formatter throws return raw lines in highlightCode and styled lines in the Markdown adapter.
+- [x] OSC and direct RGB numbers retain fractions/nonfinite values; detector luminance and diagnostic text use JavaScript semantics.
 
 ## How it works
 
@@ -23,19 +33,17 @@ Frozen `modes/interactive/theme/theme.ts` defines theme loading, styling, global
 - `crates/pi-coding-agent/tests/theme_controller.rs` — explicit and preview themes, terminal color scheme, UI listener lifetime.
 - `crates/pi-coding-agent/tests/raw_theme_native.rs` and `crates/pi-coding-agent/tests/raw_theme_error.rs` — raw name, path, variable references and error text.
 - `crates/pi-js-compat/tests/math_round.rs` — exact JS gray rounding.
+- `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::real_custom_watcher_debounces_and_retains_last_valid_theme` — real filesystem edits coalesce, notify before an external getter, ignore sibling edits, cache under the setting name, retain valid state, and observe replacement and recreation.
+- `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::stop_or_switch_cancels_pending_watcher_reload` — pending reloads do not notify after stop or switching to dark.
+- `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::direct_numeric_indices_preserve_number_format` — literal foreground and background ANSI bytes for binary64 indices.
+- `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::registration_preserves_earlier_inserts_and_duplicate_slots` — incremental registration and stable order for locale-equal names.
+- `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::set_theme_callback_error_returns_raw_message_and_activates_dark` — callback throws a raw UTF-16 message and dark becomes active.
+- `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::failed_highlighter_returns_raw_lines_or_markdown_styled_lines` — sparse-palette formatter failure yields raw or styled lines.
+- `crates/pi-coding-agent/tests/theme.rs::theme_detection_cases::osc_and_direct_rgb_keep_nonfinite_and_fractional_numbers` — OSC channel overflow and direct RGB numbers retain detector output and diagnostic text.
 
 ## Known gaps (current cycle)
 
-- [ ] Watch the custom directory, accepting only the watched filename (or no filename), and debounce reload by 100 ms — no automated test since the TS oracle removal.
-- [ ] Reload valid edits on the UI event loop and notify immediately, without requiring a subsequent theme getter — no automated test since the TS oracle removal.
-- [ ] Keep the last valid theme after invalid/missing files; observe atomic replacements and later recreation — no automated test since the TS oracle removal.
-- [ ] Cache a reload under the watched setting name even when the file's internal name differs — no automated test since the TS oracle removal.
-- [ ] Stopping or switching a watcher cancels its pending timer; sibling edits never reload it — no automated test since the TS oracle removal.
-- [ ] Direct constructor numeric indices preserve f64 and JS formatting; signed/partial parseInt hex channels retain source values — no automated test since the TS oracle removal.
-- [ ] Registration clears first and retains successful earlier inserts on a later name error; duplicates preserve insertion slots — no automated test since the TS oracle removal.
-- [ ] setTheme catches callback errors, activates dark, and returns the original UTF-16 message — no automated test since the TS oracle removal.
-- [ ] Highlighter formatter throws return raw lines in highlightCode and styled lines in the Markdown adapter — no automated test since the TS oracle removal.
-- [ ] OSC and direct RGB numbers retain fractions/nonfinite values; detector luminance and diagnostic text use JavaScript semantics — no automated test since the TS oracle removal.
+- [ ] Accept a watch event with no filename — no automated test since the TS oracle removal.
 
 ## Out of scope
 

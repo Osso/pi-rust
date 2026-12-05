@@ -2316,3 +2316,27 @@ pub fn create_bash_tool(cwd: impl Into<JsString>, options: BashToolOptions) -> A
 #[cfg(all(test, unix))]
 #[path = "bash_process_tests.rs"]
 mod process_tests;
+
+#[cfg(test)]
+mod detach_handle_tests {
+    use super::*;
+
+    #[test]
+    fn bash_detach_aborts_once_and_reports_runner_activation() {
+        for (use_detached_runner, activated, expected) in
+            [(false, false, true), (true, false, false), (true, true, true)]
+        {
+            let signal = pi_js_compat::abort::AbortController::new();
+            let handle = BashDetachHandle {
+                tool_call_id: "bash-call".into(),
+                signal: signal.clone(),
+                use_detached_runner,
+                runner_activated: Arc::new(AtomicBool::new(activated)),
+            };
+            assert!(!signal.signal().aborted());
+            assert_eq!(handle.detach().unwrap(), expected);
+            assert!(signal.signal().aborted());
+            assert!(!handle.detach().unwrap());
+        }
+    }
+}

@@ -2075,3 +2075,48 @@ async fn dispose_settles_queued_settings_writes_before_returning() {
     let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
     assert_eq!(stored["theme"], "light");
 }
+
+#[tokio::test]
+async fn detach_callback_rejection_reaches_session_and_blocks_either_restart_branch() {
+    use pi_coding_agent::core::tool_detach_registry::ToolDetachHandle;
+    use pi_js_compat::{abort::AbortReason, callback_error::CallbackError};
+    struct RejectDetach(CallbackError);
+    impl ToolDetachHandle for RejectDetach {
+        fn detach(&self) -> Result<bool, CallbackError> {
+            Err(self.0.clone())
+        }
+    }
+    let harness = build_harness(false, false).await;
+    let session = harness.runtime.session();
+    let context = session.extension_runner().create_context();
+    let registry = context.tool_detach_registry().unwrap().unwrap();
+    let reason = CallbackError::from_rejection(AbortReason::Value(
+        pi_js_compat::js_json!({"failed": "detach", "retry": false}),
+    ));
+    let _subscription = registry.register(Arc::new(RejectDetach(reason.clone())));
+    assert_eq!(session.detach_running_tool().unwrap_err(), reason);
+    assert_eq!(session.detach_bash_tool().unwrap_err(), reason);
+    assert_eq!(session.detach_all_running_tools().unwrap_err(), reason);
+
+    let invalidated = Arc::new(AtomicBool::new(false));
+    let capture = invalidated.clone();
+    harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
+        capture.store(true, Ordering::SeqCst);
+        Ok(())
+    })));
+    let restarted = Arc::new(AtomicBool::new(false));
+    let capture = restarted.clone();
+    harness.runtime.set_process_restarter(Arc::new(move |_| {
+        capture.store(true, Ordering::SeqCst);
+        Box::pin(async { Err(CallbackError::new("unexpected restarter")) })
+    }));
+    assert!(session.session_manager().is_persisted());
+    let initial_file = session.session_file();
+    for process in [true, false] {
+        assert_eq!(harness.runtime.restart(None, process).await.unwrap_err(), reason);
+        assert!(!invalidated.load(Ordering::SeqCst));
+        assert!(!restarted.load(Ordering::SeqCst));
+        assert_eq!(harness.runtime.session().session_file(), initial_file);
+        assert!(context.cwd().is_ok());
+    }
+}

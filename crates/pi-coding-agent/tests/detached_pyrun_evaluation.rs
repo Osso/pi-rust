@@ -896,3 +896,49 @@ async fn repin_observed_runner_error_wakes_and_keeps_the_original_diagnostic() {
     );
     assert_private_completion_marker(&artifact.directory, "failed\n");
 }
+
+#[tokio::test]
+async fn detach_registration_conflict_escapes_before_activation_write() {
+    let fixture = fixture("detach-conflict").await;
+    let artifact = write_artifact(&fixture, "pyrun_1", Some("conflict-call"), "original code", "");
+    let mut runner = spawn_live_runner(&artifact, "import time\ntime.sleep(30)\n");
+    let identity = read_process_identity(runner.id()).expect("runner identity");
+    set_runner_process_identity(&artifact, identity.clone());
+    let registry = Arc::new(ToolDetachRegistry::new());
+    let mut input = evaluation_input(&fixture, "pyrun_1", "original code", Some("conflict-call"));
+    input.detach_registry = registry.clone();
+    let evaluation = tokio::spawn(run_durable_detachable_pyrun_evaluation(input));
+    wait_for(|| registry.has_running(), "foreground observation").await;
+    let ownership = fixture
+        .controller
+        .register(&RegisterDetachedJobInput {
+            agent_type: DetachedJobAgentType::Pyrun,
+            cwd: fixture.root.as_str().into(),
+            display_name: "conflicting child".into(),
+            job_id: "pyrun_1".into(),
+            process_identity: identity.clone(),
+            worker_handle_id: runner.id().to_string().into(),
+            tool_call_id: Some("conflict-call".into()),
+            detached: Some(true),
+            file_refs: None,
+        })
+        .unwrap();
+    let result = registry.detach_running();
+    let activation_written = artifact.directory.join("activation.json").exists();
+    let runner_alive = runner.try_wait().unwrap().is_none();
+    let preserved = read_multi_agent_agent(&fixture.control_db_path, &fixture.session_path, "pyrun_1")
+        .unwrap()
+        .unwrap();
+    runner.kill().unwrap();
+    runner.wait().unwrap();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), evaluation)
+        .await
+        .unwrap();
+    assert_eq!(
+        result.unwrap_err().message,
+        "Could not own detached pyrun job: agent_exists"
+    );
+    assert!(!activation_written);
+    assert!(runner_alive);
+    assert_eq!(preserved.display_name, ownership.agent.display_name);
+}
