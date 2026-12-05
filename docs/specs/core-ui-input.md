@@ -42,7 +42,7 @@ Evidence: [traceability](../porting/traceability/core-ui-input.md).
 
 ## Known gaps (current cycle)
 
-- [ ] Three baseline interactive-mode tests hang; complete changed-file verification remains blocked. Exact cases and baseline probes: [proof limits](../porting/traceability/core-ui-input.md#redgreen-mutation-and-compatibility-proof).
+- [x] The three formerly hanging interactive-mode tests (`command_restart_always_restarts_the_process_and_propagates_errors`, `entry_appended_renders_registered_custom_entries`, `render_session_entries_renders_persisted_custom_entries`) pass in about 1 s each (2026-12-04). [Historical proof limits](../porting/traceability/core-ui-input.md#redgreen-mutation-and-compatibility-proof).
 
 ## Out of scope
 

@@ -108,6 +108,7 @@ parity. Ordinary oracle scenarios are unnormalized.
   by this slice: `command_restart_always_restarts_the_process_and_propagates_errors`,
   `entry_appended_renders_registered_custom_entries`,
   `render_session_entries_renders_persisted_custom_entries`.
+  VERIFIED 2026-12-04: all three now pass (about 1 s each) on master; the blocker is gone.
 - Formatting checked before every commit. No check, Clippy, workspace suite,
   delegation, or unsandboxed oracle/binary execution. Existing synchronous
   custom-factory completion returns without calling component.dispose in the
