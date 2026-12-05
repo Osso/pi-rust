@@ -1,5 +1,7 @@
 use crate::shared_oracle as oracle;
 
+use pi_agent_core::agent::AgentMessage;
+
 use pi_coding_agent::core::session_manager::{ForkEntrySelection, SessionManager, load_entries_from_file};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 
@@ -24,6 +26,7 @@ fn fixture() -> String {
         r#"{"type":"label","id":"label\ud800","parentId":"custom\udfff","timestamp":"2026-10-21T00:00:02.000Z","targetId":"root\ud800","label":"bookmark\udfff","extra":null}"#,
         r#"{"type":"session_info","id":"name\udfff","parentId":"label\ud800","timestamp":"2026-10-21T00:00:03.000Z","name":"name\ud800"}"#,
         r#"{"type":"extension\ud800","id":"unknown\udfff","parentId":"name\udfff","timestamp":"2026-10-21T00:00:04.000Z","body":{"\udfff":"\ud800"},"details":null}"#,
+        r#"{"type":"message","id":"result\ud800","parentId":"root\ud800","timestamp":"2026-10-21T00:00:05.000Z","message":{"role":"toolResult","toolCallId":"call","toolName":"probe","content":[{"type":"text","text":"out\ud800"}],"details":{"\udfff":["\ud800",null]},"isError":false,"timestamp":5}}"#,
     ].join("\n") + "\n"
 }
 
@@ -112,6 +115,11 @@ fn ts_file_load_lookup_tree_context_fork_and_write_remain_lossless() {
             Some(JsValue::String(JsString::from_utf16(vec![0xdfff]))),
         )
         .unwrap();
+    let tool_result: AgentMessage = serde_json::from_str(
+        r#"{"role":"toolResult","toolCallId":"rust","toolName":"probe","content":[{"type":"text","text":"\udfff"}],"details":{"\ud800":{"nested":"\udfff"}},"isError":true,"timestamp":6}"#,
+    )
+    .unwrap();
+    manager.append_message(tool_result).unwrap();
     let written = request(&mut source, "read", &path, None);
     assert_serialized_entries(&manager, &written);
 }
