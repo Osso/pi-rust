@@ -52,7 +52,7 @@ This specification covers the typed Rust boundary for parsing a complete skill b
 
 ## Known gaps
 
-- [ ] Consumer integration and broader coding-agent harness behavior remain future slices.
+- [x] Consumers are wired like frozen: export-terminal (`export_terminal::terminal_export_cli_matches_frozen_saved_history_without_writes` includes a skill block), interactive skill-invocation rendering (`tool_output_shortcut_toggles_mounted_skill_and_summary_messages`, `interactive_components::skill_invocation_message_*`) and prompt classification (`interactive_mode.rs` `parse_skill_block` checks).
 
 ## Out of scope
 

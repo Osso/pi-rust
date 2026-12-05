@@ -25,7 +25,7 @@ This module resolves the configured Supervisor session and checks whether its lo
 - `crates/pi-coding-agent/tests/supervisor_ensure_running.rs`
 
 ## Known gaps (current cycle)
-- [ ] Exact error text and properties for unreadable settings and control-database I/O failures. The source classifies these runtime/file-state failures explicitly; the focused tests cover missing configuration, stopped/live local process, and configured/missing remote hub.
+- [x] Settings load failures (unreadable or malformed files) do not throw in either implementation: `SettingsManager` records them and the empty settings yield the missing-session error (`malformed_settings_fall_back_to_the_missing_session_error`). The only consumer (`client.ts:54`) reads `error.message`; control-database failures carry the shared control-DB error message. OS fault shapes beyond that are the standing runtime gap.
 
 ## Out of scope
 - Detached startup coordination, process launch, readiness polling, and replacement. The pinned availability module does not perform those operations.
