@@ -81,7 +81,7 @@
     "history": {
       "result": {
         "ok": false,
-        "error": "ready\n\nCommand timed out after 0.05 seconds"
+        "error": "ready\n\nCommand timed out after 0.5 seconds"
       },
       "synchronous": [],
       "updates": [

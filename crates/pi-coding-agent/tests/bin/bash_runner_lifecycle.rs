@@ -68,8 +68,10 @@ fn controller(
         let intent_path = registration_root.join("detached-jobs/session/bash_1/activation.json.pending");
         if observe_activation_intent && intent_path.exists() && !activation_intent_observed.swap(true, Ordering::SeqCst)
         {
-            // Hold registration until the payload finishes, so the foreground result wins
-            // regardless of scheduling instead of racing the payload's short sleep.
+            // Release the gated payload only once registration is under way, then hold
+            // registration until it finishes, so the foreground result wins regardless
+            // of scheduling.
+            std::fs::write(registration_root.join("release"), "release").unwrap();
             wait_for_bash_completion_marker(
                 &registration_root.join("detached-jobs/session/bash_1/foreground-completed"),
             );
@@ -101,46 +103,53 @@ fn lifecycle_cases() -> Vec<JsValue> {
         json!({"mode":"plain","command":"printf foreground"}),
         json!({"mode":"environment-undefined","command":"printf '%s:%s' \"${BASH_REMOVE-absent}\" \"${BASH_KEEP-absent}\""}),
         json!({"mode":"nonzero","command":"printf failure; exit 7"}),
-        json!({"mode":"timeout","command":"printf ready; sleep 2","timeout":0.05}),
+        // The timeout must outlast bash startup under load so ready is observed first.
+        json!({"mode":"timeout","command":"printf ready; sleep 5","timeout":0.5}),
         json!({"mode":"abort","command":"printf ready; sleep 2"}),
-        json!({"mode":"abort-term-resistant","command":r#"trap '' TERM; printf ready; sleep .15; printf survived > "$BASH_TEST_ROOT/abort-survived""#}),
+        json!({"mode":"abort-term-resistant","command":r#"trap '' TERM; printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done; printf survived > "$BASH_TEST_ROOT/abort-survived""#}),
         completion_case(
             "completion-fraction",
             r#"{"exitCode":1.25,"timedOut":false,"signal":null}"#,
+            true,
         ),
         completion_case(
             "completion-empty-reason",
             r#"{"exitCode":0,"cancelReason":"","timedOut":false,"signal":null}"#,
+            true,
         ),
         completion_case(
             "completion-string",
             r#"{"exitCode":"status-\ud800","timedOut":false,"signal":null}"#,
+            false,
         ),
         completion_case(
             "completion-bool",
             r#"{"exitCode":false,"timedOut":false,"signal":null}"#,
+            false,
         ),
         json!({"mode":"completion-directory","command":r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed"; sleep .2"#}),
         json!({"mode":"completion-invalid-utf8","command":r#"printf '\377' > "$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed"; sleep .2"#}),
         json!({"mode":"output-directory","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done"#,"timeout":10}),
         json!({"mode":"runner-error","command":r#"printf '\357\273\277runner error\357\273\277' > "$BASH_TEST_ROOT/detached-jobs/session/bash_1/launch.json.runner-error"; kill -KILL "$PPID"; sleep .1"#}),
         json!({"mode":"runner-error-directory","command":r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/launch.json.runner-error"; kill -KILL "$PPID"; sleep .1"#}),
-        json!({"mode":"detach-activation-error","command":r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/activation.json.tmp"; printf ready; sleep .2"#}),
-        completion_case("completion-missing-code", r#"{"timedOut":false,"signal":null}"#),
+        json!({"mode":"detach-activation-error","command":r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/activation.json.tmp"; printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done"#,"timeout":10}),
+        completion_case("completion-missing-code", r#"{"timedOut":false,"signal":null}"#, false),
         completion_case(
             "completion-null-code",
             r#"{"exitCode":null,"timedOut":false,"signal":null}"#,
+            true,
         ),
         completion_case(
             "completion-truthy-timeout",
             r#"{"exitCode":0,"timedOut":"yes","signal":null}"#,
+            false,
         ),
         json!({"mode":"detach-completed","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done"#,"timeout":10}),
         json!({"mode":"signal-exit","command":"kill -TERM $$"}),
         json!({"mode":"detach-from-update","command":r#"printf 'start-of-output\n'; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.02; done; printf 'end-of-output\n'"#,"timeout":10}),
-        json!({"mode":"detach-intent-observed","command":"printf ready; sleep .2; printf 'released payload output'","timeout":1}),
+        json!({"mode":"detach-intent-observed","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done; printf 'released payload output'"#,"timeout":10}),
         json!({"mode":"detach","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done; printf tail"#,"timeout":10}),
-        json!({"mode":"detach-abort","command":"printf ready; sleep .35; printf tail"}),
+        json!({"mode":"detach-abort","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done; printf tail"#,"timeout":10}),
     ]
 }
 
@@ -188,8 +197,17 @@ async fn check_completion_published_during_runner_exit(root: &Path) {
     assert_eq!(actual["hasRunningAfter"], json!(false));
 }
 
-fn completion_case(mode: &str, body: &str) -> JsValue {
-    json!({"mode":mode,"command":format!("printf '%s' '{body}' > \"$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed\"; sleep .2")})
+const RELEASE_WAIT: &str = r#"while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done"#;
+
+/// An accepted receipt is gated on release, so the runner cannot replace it with its own
+/// receipt before the tool reads it. A rejected receipt needs the payload to exit.
+fn completion_case(mode: &str, body: &str, receipt_accepted: bool) -> JsValue {
+    let receipt = r#""$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed""#;
+    if receipt_accepted {
+        json!({"mode":mode,"command":format!("printf '%s' '{body}' > {receipt}; {RELEASE_WAIT}"),"timeout":10})
+    } else {
+        json!({"mode":mode,"command":format!("printf '%s' '{body}' > {receipt}; sleep .2")})
+    }
 }
 async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
     let activation_intent_observed = Arc::new(AtomicBool::new(false));
@@ -241,6 +259,9 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
         Ok(value) => json!({"ok":true,"value":js_json::to_value(&value).unwrap()}),
         Err(error) => json!({"ok":false,"error":error.message}),
     };
+    if input["mode"].as_string().unwrap().starts_with("completion-") {
+        std::fs::write(root.join("release"), "release").unwrap();
+    }
     if input["mode"] == json!("output-directory") {
         std::fs::write(root.join("release"), "release").unwrap();
         wait_for_bash_completion_marker(&root.join("detached-jobs/session/bash_1/foreground-completed"));
@@ -260,6 +281,9 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
         }
     }
     if input["mode"].as_string().unwrap() == "abort-term-resistant" {
+        // The payload ignores TERM and writes its marker only after release; a payload
+        // that outlived the aborted result would write it within this window.
+        std::fs::write(root.join("release"), "release").unwrap();
         tokio::time::sleep(Duration::from_millis(250)).await;
         actual["payloadSurvived"] = json!(root.join("abort-survived").exists());
     }
@@ -334,6 +358,7 @@ fn bash_lifecycle_update_callback(
             let registry = callback_registry.clone();
             let capture = captures.clone();
             let activation = activation.clone();
+            let release = release_path.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 let detached = registry.detach_running().expect("fixture detach callback");
@@ -341,6 +366,7 @@ fn bash_lifecycle_update_callback(
                     .lock()
                     .unwrap()
                     .push(json!({"detached":detached,"activationExists":activation.exists()}));
+                std::fs::write(release, "release").unwrap();
             });
         }
         if mode == "detach"
@@ -357,7 +383,7 @@ fn bash_lifecycle_update_callback(
             if mode == "detach-abort" {
                 callback_abort.abort(None);
             }
-            if mode == "detach" || mode == "detach-completed" {
+            if mode == "detach" || mode == "detach-completed" || mode == "detach-abort" {
                 std::fs::write(&release_path, "release").unwrap();
             }
         }
