@@ -39,7 +39,7 @@ Match frozen `interactive-mode.ts` startup/header registration and reload expans
 
 ## Known gaps (current cycle)
 
-- [ ] Whole interactive-mode audit remains open; these header branch proofs do not imply whole-mode parity.
+- [x] The whole interactive-mode audit is closed: [whole-module closure](../porting/traceability/interactive-mode.md#whole-module-closure-2026-10-25) at `4bb715393`, all 7938 frozen source lines.
 
 ## Out of scope
 

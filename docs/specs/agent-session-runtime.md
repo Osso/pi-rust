@@ -62,7 +62,7 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 
 - [x] Whole locked718-line module accepted at the user-observable bar; current whole-module audit combines actual-source, process/persistence and native API proofs.
 - [x] Explicit UI-thread hook dispatch and removal of partial `adopt_session`; worker activation and interleaved worker/owner rebind ordering proven.
-- [ ] UI-specific reset/restart rendering and remaining resource binding branches stay in the separate interactive-mode row; they do not block the runtime module.
+- [x] UI-specific reset/restart rendering and resource binding branches are closed in the interactive-mode row: [whole-module closure](../porting/traceability/interactive-mode.md#whole-module-closure-2026-10-25).
 
 ## Out of scope
 

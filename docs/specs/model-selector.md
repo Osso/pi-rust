@@ -34,7 +34,7 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 - [x] Viewed-child model candidates, exact selection and selector callbacks use the live target; main post-binds the first-party resolver.
 - [x] Successful child mutation refreshes both footer consumers using persisted > published > transcript model/thinking precedence; metadata read failures remain explicit.
 - [x] Candidate target errors escape before registry catch with native identity/properties; selector selection re-resolves the target after mounting.
-- [ ] `app.model.select` key-action wiring remains in the whole-mode key-handler audit.
+- [x] `app.model.select` key-action wiring: `ui_tests::rank5_model_select_shortcut_matches_frozen_key_dispatch_and_selection` compares Ctrl+L dispatch, selector frames and selection with frozen.
 
 ## Out of scope
 
