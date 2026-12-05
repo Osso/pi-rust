@@ -10,6 +10,7 @@ use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_hub::{HubClient, ServerHub};
 use crate::cli::server_hub_requests::HubRequest;
+use crate::core::remote_host::ToolOwner;
 
 pub type ClientSend = Arc<dyn Fn(JsValue) + Send + Sync>;
 pub type SharedClient = Arc<Mutex<Client>>;
@@ -205,6 +206,8 @@ pub struct Worker {
     pub stderr: JsString,
     /// Remote tool worker, excluded from ordinary session listings and restart ownership.
     pub tool_session: bool,
+    /// Originating process, when the tool caller reports its identity.
+    pub tool_owner: Option<ToolOwner>,
     /// In-memory digest of the issued grant used to admit this remote tool worker, if required.
     pub remote_tool_grant_hash: Option<String>,
     /// A spawn failure not yet reported. Node's stdin still accepts the first write, so the

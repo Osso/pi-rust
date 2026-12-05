@@ -71,6 +71,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
         tool_session: false,
+        tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,
     };
@@ -261,6 +262,7 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
         tool_session: false,
+        tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,
     }

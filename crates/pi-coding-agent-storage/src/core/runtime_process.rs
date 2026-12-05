@@ -109,11 +109,21 @@ pub fn is_runtime_executable_replaced(pid: u32) -> Result<bool, ProcessIdentityE
 }
 
 pub fn is_process_identity_alive(identity: &ProcessIdentity) -> bool {
+    read_process_identity_liveness(identity).unwrap_or(false)
+}
+
+/// A failed stat read is not proof of termination unless the process is absent.
+pub fn read_process_identity_liveness(identity: &ProcessIdentity) -> Option<bool> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let pid = i32::try_from(identity.pid).ok().and_then(Pid::from_raw)?;
     match read_process_stat(identity.pid) {
         Ok(stat) => {
-            stat.identity.start_time_ticks == identity.start_time_ticks && stat.state != "Z" && stat.state != "X"
+            Some(stat.identity.start_time_ticks == identity.start_time_ticks && stat.state != "Z" && stat.state != "X")
         }
-        Err(_) => false,
+        Err(_) if matches!(test_kill_process(pid), Err(Errno::SRCH)) => Some(false),
+        Err(_) => None,
     }
 }
 

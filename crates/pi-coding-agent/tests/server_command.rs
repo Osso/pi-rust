@@ -480,6 +480,7 @@ fn line_capture_worker(
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
         tool_session: false,
+        tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,
     }));
@@ -629,6 +630,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
         tool_session: false,
+        tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,
     }));
@@ -2487,6 +2489,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         answered_direct_questions: answered_direct_question_state(setup),
         stderr: JsString::default(),
         tool_session: false,
+        tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,
     }

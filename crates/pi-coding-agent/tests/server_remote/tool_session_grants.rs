@@ -270,8 +270,28 @@ async fn remote_tool_grant_frames_match_in_both_directions() {
     let native_requests: Vec<String> =
         serde_json::from_value(request_source(&mut source, json!({"op":"close"}))).unwrap();
     assert_transcripts(&native_requests);
+    let identity = pi_coding_agent::core::runtime_process::read_process_identity(std::process::id()).unwrap();
+    let expected_owner = json!({"hostId":server_host_id(),"process":identity});
+    let native_without_owner: Vec<String> = native_requests
+        .iter()
+        .map(|transcript| {
+            transcript
+                .lines()
+                .map(|line| {
+                    let mut frame: Value = serde_json::from_str(line).unwrap();
+                    if frame["type"] != "start_session" {
+                        assert!(frame.get("toolOwner").is_none());
+                        return format!("{line}\n");
+                    }
+                    let owner = frame.as_object_mut().unwrap().shift_remove("toolOwner").unwrap();
+                    assert_eq!(owner, expected_owner);
+                    format!("{frame}\n")
+                })
+                .collect()
+        })
+        .collect();
     assert_eq!(
-        native_requests, source_requests,
-        "exact request JSONL from both senders"
+        native_without_owner, source_requests,
+        "exact request JSONL except the approved toolOwner field"
     );
 }

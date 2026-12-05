@@ -1348,6 +1348,132 @@ async fn remote_execution_refusal_pair(hub_engine: Engine, spoke_engine: Engine)
     hub.stop().await;
 }
 
+async fn start_owned_tool(client: &mut Client, machine: &Machine, owner_host: &str, pid: u32) -> Session {
+    let identity = pi_coding_agent::core::runtime_process::read_process_identity(pid).unwrap();
+    let data = client
+        .checked(
+            "start_session",
+            json!({
+                "hostId":machine.host,"cwd":machine.path("work"),"toolSession":true,
+                "toolOwner":{"hostId":owner_host,"process":identity}
+            }),
+        )
+        .await;
+    let session = &data["session"];
+    Session {
+        id: session["sessionId"].as_str().unwrap().to_owned(),
+        runtime: session["runtimeInstanceId"].as_str().unwrap().to_owned(),
+        path: session["sessionPath"].as_str().unwrap().to_owned(),
+    }
+}
+
+fn short_lived_owner() -> Child {
+    Command::new("sleep").arg("60").kill_on_drop(true).spawn().unwrap()
+}
+
+async fn wait_for_tool_owner_exit(client: &mut Client, machine: &Machine, session: &Session) {
+    // Relayed owners are probed through a hub connection with a 5 s bound; allow loaded hosts several probes.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let response = client
+                .request(
+                    "attach_session",
+                    json!({"hostId":machine.host,"sessionId":session.id,"mode":"observe"}),
+                )
+                .await;
+            if response["success"] == false {
+                assert!(
+                    matches!(
+                        response["error"]["code"].as_str(),
+                        Some("not_running" | "not_attachable")
+                    ),
+                    "{response}"
+                );
+                if !machine.live_sessions().contains(&json!(session.id)) {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("dead owner tool worker must stop");
+}
+
+#[tokio::test]
+async fn tool_owner_death_reaps_local_and_relayed_workers_only() {
+    let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hub_machine = Machine::new(Engine::Native, "hub-id", provider.local_addr().unwrap(), None);
+    let spoke_machine = Machine::new(
+        Engine::Native,
+        "spoke-id",
+        provider.local_addr().unwrap(),
+        Some(&hub_machine),
+    );
+    let (hub, mut client) = hub_machine.start_daemon().await;
+    let (spoke, mut spoke_client) = spoke_machine.start_daemon().await;
+    wait_online(&mut client, "spoke-id").await;
+    let mut owner = short_lived_owner();
+    let pid = owner.id().unwrap();
+    let local = start_owned_tool(&mut client, &hub_machine, hub_machine.host, pid).await;
+    let relayed = start_owned_tool(&mut client, &spoke_machine, hub_machine.host, pid).await;
+    let reverse = start_owned_tool(&mut client, &hub_machine, spoke_machine.host, pid).await;
+    let neighbor = start_owned_tool(&mut client, &spoke_machine, hub_machine.host, std::process::id()).await;
+    let ordinary = Session::start(&mut spoke_client, json!(spoke_machine.path("work")), false).await;
+    owner.kill().await.unwrap();
+    wait_for_tool_owner_exit(&mut client, &hub_machine, &local).await;
+    wait_for_tool_owner_exit(&mut client, &spoke_machine, &relayed).await;
+    wait_for_tool_owner_exit(&mut client, &hub_machine, &reverse).await;
+    Session::attach(&mut spoke_client, neighbor.id, neighbor.path).await;
+    ordinary.rpc_data(&mut spoke_client, json!({"type":"get_state"})).await;
+    spoke.stop().await;
+    hub.stop().await;
+}
+
+#[tokio::test]
+async fn tool_owner_alive_survives_control_socket_reconnect() {
+    let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hub_machine = Machine::new(Engine::Native, "hub-id", provider.local_addr().unwrap(), None);
+    let spoke_machine = Machine::new(
+        Engine::Native,
+        "spoke-id",
+        provider.local_addr().unwrap(),
+        Some(&hub_machine),
+    );
+    let (hub, mut client) = hub_machine.start_daemon().await;
+    let (spoke, _spoke_client) = spoke_machine.start_daemon().await;
+    wait_online(&mut client, "spoke-id").await;
+    let owner = short_lived_owner();
+    let pid = owner.id().unwrap();
+    let local = start_owned_tool(&mut client, &hub_machine, hub_machine.host, pid).await;
+    let relayed = start_owned_tool(&mut client, &spoke_machine, hub_machine.host, pid).await;
+    for (host, worker) in [(hub_machine.host, &local), (spoke_machine.host, &relayed)] {
+        let attached = client
+            .checked(
+                "attach_session",
+                json!({"hostId":host,"sessionId":worker.id,"mode":"control"}),
+            )
+            .await;
+        assert_eq!(attached["runtimeInstanceId"], worker.runtime);
+    }
+    drop(client);
+    // Allow the daemon's 500 ms liveness poll to run while the owner is still alive.
+    tokio::time::sleep(Duration::from_millis(1250)).await;
+    let mut client = Client::new(UnixStream::connect(hub_machine.socket_path()).await.unwrap());
+    for (host, worker) in [(hub_machine.host, local), (spoke_machine.host, relayed)] {
+        let attached = client
+            .checked(
+                "attach_session",
+                json!({"hostId":host,"sessionId":worker.id,"mode":"control"}),
+            )
+            .await;
+        assert_eq!(attached["runtimeInstanceId"], worker.runtime);
+    }
+    drop(owner);
+    spoke.stop().await;
+    hub.stop().await;
+}
+
 #[tokio::test]
 async fn tool_session_is_excluded_from_owned_session_restart() {
     for engine in [Engine::Native, Engine::Frozen] {

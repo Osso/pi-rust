@@ -728,6 +728,7 @@ fn build_worker_state(
         answered_direct_questions: IndexMap::<JsString, AnsweredDirectQuestion>::new(),
         stderr,
         tool_session: false,
+        tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,
     }))
@@ -841,11 +842,13 @@ pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<()
         let worker = worker.lock().expect("worker state lock");
         (worker.session_id.clone(), worker.child.clone())
     };
-    state
-        .workers
-        .lock()
-        .expect("server worker map lock")
-        .shift_remove(&session_id);
+    {
+        let mut workers = state.workers.lock().expect("server worker map lock");
+        if workers.get(&session_id).is_none_or(|owned| !Arc::ptr_eq(owned, worker)) {
+            return Ok(());
+        }
+        workers.shift_remove(&session_id);
+    }
     forget_owned_session(&owned_sessions_path()?, &session_id)?;
     worker.lock().expect("worker state lock").stdin.take();
     if let Some(process) = process {

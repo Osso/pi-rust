@@ -14,6 +14,7 @@ pub use pi_coding_agent_base::server_wire::server_host_id;
 use pi_coding_agent_base::server_wire::{
     DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, default_hub_command, socket_path,
 };
+use pi_coding_agent_storage::core::runtime_process::{ProcessIdentity, read_process_identity};
 use pi_coding_agent_storage::core::server_remote_grants::RemoteGrantStore;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
@@ -114,6 +115,12 @@ pub struct HubConnection {
 impl HubConnection {
     pub async fn open(ctx: &ExtensionContext) -> Result<Self, JsString> {
         let settings = load_hub_settings(ctx)?;
+        Self::open_configured(settings.host, settings.command).await
+    }
+
+    /// Opens the ordinary hub control connection using the daemon's configured route.
+    pub async fn open_configured(host: JsString, command: Option<Vec<JsString>>) -> Result<Self, JsString> {
+        let settings = HubSettings { host, command };
         let connection = if settings.host == server_host_id() {
             Self::connect_local().await?
         } else {
@@ -361,6 +368,14 @@ pub fn remote_host_target(host: Option<&JsValue>, caller: &str) -> Result<Option
     Ok(target.filter(|target| target != &server_host_id()))
 }
 
+/// Optional ownership metadata forwarded unchanged through a v1 hub.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolOwner {
+    pub host_id: JsString,
+    pub process: ProcessIdentity,
+}
+
 #[derive(Clone)]
 struct RemoteToolSession {
     session_id: JsString,
@@ -382,6 +397,15 @@ async fn start_remote_tool_session(
     cwd: &JsString,
 ) -> Result<RemoteToolSession, JsString> {
     let mut fields = pi_js_compat::js_json!({"hostId":host,"cwd":cwd,"toolSession":true});
+    if cfg!(target_os = "linux") {
+        let process = read_process_identity(std::process::id()).map_err(|error| error.message)?;
+        let owner = ToolOwner {
+            host_id: server_host_id(),
+            process,
+        };
+        fields["toolOwner"] =
+            pi_js_compat::js_json::to_value(&owner).map_err(|error| JsString::from(error.to_string()))?;
+    }
     if let Some(grant) = read_tool_session_grant(ctx, host)? {
         fields["grant"] = JsValue::String(grant);
     }

@@ -29,6 +29,8 @@ use crate::cli::server_worker::{
     MappedLaunch, control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_summaries,
     session_summary_for_id, start_worker, write_worker_line,
 };
+use crate::core::remote_host::ToolOwner;
+use crate::core::runtime_process::read_process_identity_liveness;
 use crate::core::session_control_db::ControlDbError;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
 use pi_coding_agent_base::server_wire::server_host_id;
@@ -163,6 +165,11 @@ fn handle_hello(context: &mut CommandContext<'_>) -> Result<(), JsString> {
     let is_hub = context.state.hub.lock().expect("server hub lock").is_some();
     data.insert("features".into(), feature_list(is_hub));
     data.insert("questionStoreHost".into(), JsValue::String(question_host));
+    if let Some(owner) = read_tool_owner(context.frame).filter(|owner| owner.host_id == server_host_id())
+        && let Some(alive) = read_process_identity_liveness(&owner.process)
+    {
+        data.insert("toolOwnerAlive".into(), JsValue::Bool(alive));
+    }
     context.respond(JsValue::Object(data));
     Ok(())
 }
@@ -405,6 +412,11 @@ fn read_start_grant_hash(context: &CommandContext<'_>, tool_session: bool) -> Re
         .ok_or(())
 }
 
+fn read_tool_owner(frame: &JsObject) -> Option<ToolOwner> {
+    let owner: ToolOwner = pi_js_compat::js_json::from_value(frame.get("toolOwner")?).ok()?;
+    (owner.process.pid != 0 && owner.process.start_time_ticks != 0 && !owner.host_id.is_empty()).then_some(owner)
+}
+
 async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
     let tool_session = context.frame.get("toolSession") == Some(&JsValue::Bool(true));
     let Ok(grant_hash) = read_start_grant_hash(context, tool_session) else {
@@ -437,6 +449,9 @@ async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), Js
     }
     let session_id =
         register_started_worker(context.state, Arc::clone(&worker), request.resume_session_id.as_ref()).await?;
+    if tool_session {
+        worker.lock().expect("worker state lock").tool_owner = read_tool_owner(context.frame);
+    }
     let session = find_session_summary(context.state, &session_id)?;
     let mut data = JsObject::new();
     if let Some(session) = session {
