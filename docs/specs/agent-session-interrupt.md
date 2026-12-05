@@ -4,6 +4,7 @@ An interrupt aborts the current run and submits the queued user input with the e
 
 ## What it must do
 
+- [x] Submit the interrupt through the RPC process path.
 - [x] Capture steering and follow-up messages before abort; preserve queued user text and image order, and exclude converted assistant or tool-result messages.
 - [x] Join nonblank queued text followed by the explicit message with `\n\n`, then trim the result.
 - [x] Submit image-only queued input even when text is empty. If no text or images remain, abort without a replacement prompt.
@@ -21,12 +22,9 @@ An interrupt aborts the current run and submits the queued user input with the e
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_interrupt_preserves_queued_images`: RPC interrupt response and queued image delivery.
 - `crates/pi-coding-agent/tests/agent_session_interrupt.rs`: direct session queue, image-only, empty-input and failed-preflight cases.
 
-
-## Known gaps (current cycle)
-
-- [ ] Submit the interrupt through the RPC process path — no automated test since the TS oracle removal.
 
 ## Out of scope
 

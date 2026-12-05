@@ -42,7 +42,6 @@ RPC JSONL framing ports `packages/coding-agent/src/modes/rpc/jsonl.ts` from the 
 - `crates/pi-js-compat/src/node_string_decoder.rs` — Node UTF-8 chunk decoding shared with shell pipe callbacks.
 - `crates/pi-coding-agent/src/modes/rpc/mod.rs` — public RPC-mode exports.
 - `crates/pi-coding-agent/tests/rpc_jsonl.rs` — focused serialization and decoder behavior.
-- `crates/pi-coding-agent/tests/differential_rpc_jsonl/` — shared-output comparison and approved-discrepancy proof.
 
 ## Tests asserting this spec
 

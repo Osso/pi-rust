@@ -4,6 +4,7 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 
 ## What it must do
 
+- [x] Forward the public event unchanged in the RPC JSONL stream.
 - [x] Emit one extension `agent_settled` event after retries, compaction retries, and queued continuations finish. Its payload has no `aborted` field. Start dispatch before the public session event and do not wait for extension handlers to finish.
 - [x] Emit one public session event with the exact shape `{"type":"agent_settled","aborted":boolean}` after dispatch cleanup. Set `aborted` when the dispatch was cancelled, or when there is no final error and the last assistant message has stop reason `aborted`.
 - [x] Emit no settled event when a prompt is rejected before model dispatch. Do not emit one event for each retry or queued continuation.
@@ -22,16 +23,12 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_emits_agent_settled_after_agent_end`: exact public event after `agent_end`.
 - `crates/pi-coding-agent/tests/agent_session.rs::thinking_timeout_delivers_agent_end_correction_exactly_once_before_recovery`: queued correction, one public event, extension/public ordering, non-blocking handler completion, and idle extension context.
 - `crates/pi-coding-agent/tests/agent_session.rs::agent_settled_marks_provider_aborted_message`: aborted payload.
 - `crates/pi-coding-agent/tests/agent_session.rs::agent_settled_reports_final_error_after_dispatch_cleanup`: accepted post-run failure, retained aborted assistant message, one public event with `aborted: false`, cleanup state, and returned error.
 - `crates/pi-coding-agent/tests/agent_session.rs::prompt_rejects_unknown_slash_command`: no event for pre-dispatch rejection.
 - `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: exact empty extension-event wire shape.
-- `crates/pi-coding-agent/tests/server_remote/turn_activity.rs::turn_activity_delta_goal_continuation_keeps_one_busy_interval`: a live server worker runs a mission's automatic continuation, with `agent_end` followed by another `agent_start`, not `agent_settled`. The final settle and unchanged busy interval are observable in [server summaries](server.md).
-
-## Known gaps (current cycle)
-
-- [ ] Forward the public event unchanged in the RPC JSONL stream — no automated test since the TS oracle removal.
 
 ## Out of scope
 

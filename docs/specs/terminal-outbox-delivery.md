@@ -25,7 +25,6 @@ The terminal-outbox-delivery module claims persisted terminal projections, publi
 
 - `crates/pi-coding-agent/tests/session_control_db.rs::terminal_outbox_replay_is_idempotent`
 - `crates/pi-coding-agent/tests/terminal_outbox_delivery.rs`
-- `crates/pi-coding-agent/tests/agent_session.rs::registered_commands_precede_terminal_outbox_drain_and_normal_prompt_coordinates_afterward`
 
 ## Known gaps (current cycle)
 

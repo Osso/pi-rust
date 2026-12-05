@@ -4,6 +4,7 @@ The question tools support local user questions and child-parent question relay.
 
 ## What it must do
 
+- [x] Emit queued result details in this order: `blocking`, `queued`, `requestId`, `questions`, `answers`, `cancelled`, then `metadata` when present.
 - [x] Reject omitted/nonboolean blocking before UI availability and question validation; options are optional for free text.
 - [x] Register child-aware ask_questions and answer_question in tool order.
 - [x] Relay child requests to the direct parent with child-scoped request IDs; nonblocking returns queued, blocking cancellation retains the sent request.
@@ -40,6 +41,7 @@ Paths above are relative to `crates/pi-coding-agent/`.
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_queued_questions_preserve_request_and_result_bytes`: queued result key order and original question and metadata order.
 - `crates/pi-coding-agent/tests/question_relay.rs`
 - `crates/pi-coding-agent/tests/ask_questions_tool.rs`
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::supervisor_answer_closes_visible_and_covered_questions_before_render`
@@ -56,7 +58,6 @@ Paths above are relative to `crates/pi-coding-agent/`.
 - [ ] Preserve the specified registration metadata for child-aware question tools — no automated test since the TS oracle removal.
 - [ ] Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property — no automated test since the TS oracle removal.
 - [ ] Render answers on the call row as results arrive. A retained result component is returned unchanged, including its existing text; incompatible retained call components fail with a TypeError — no automated test since the TS oracle removal.
-- [ ] Emit queued result details in this order: `blocking`, `queued`, `requestId`, `questions`, `answers`, `cancelled`, then `metadata` when present — no automated test since the TS oracle removal.
 - [ ] Preserve malformed/unchecked answer payload cast behavior — no automated test since the TS oracle removal.
 - [x] Late-reply 500ms poll and inactive/unavailable/parent-transport failure fixtures pass.
 

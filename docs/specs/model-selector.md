@@ -23,7 +23,7 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_model_selector.rs` — actual-source/real-registry scenarios, including exact provider/id ranking.
+- `crates/pi-coding-agent/tests/differential_model_selector.rs` — native registry scenarios, including exact provider/id ranking.
 - `interactive_mode::ui_tests::viewed_child_cycle_routes_live_targets_and_preserves_frozen_errors` — six actual frozen resolver/cycle and native-mode scenarios.
 - `interactive_mode::ui_tests::model_command_uses_exact_references_and_the_frozen_model_selector` — 11 actual-source controller/widget and native-mode scenarios.
 

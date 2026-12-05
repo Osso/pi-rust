@@ -67,14 +67,18 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - `crates/pi-coding-agent-data/src/core/output_guard.rs`: shared takeover/output/backpressure authority.
 
 ## Tests asserting this spec
+- `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_unknown_command_retains_raw_type_and_error_text`: unknown command errors retain raw text.
+- `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_mode_command_matrix`: command responses and events match the expected native wire frames.
+- `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_switch_session_restores_the_original_session_and_rebinds_events`: switching restores the session and event routing.
+- `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_startup_eof_cancels_pending_dialogs_and_shuts_down`: EOF cancels the startup dialog and ends the process.
+- `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_interrupt_preserves_queued_images`: interrupt preserves queued images.
 - `crates/pi-coding-agent/tests/main_process.rs`: `rpc_replies_to_final_state_query_at_stdin_eof` requires the final state response and exit 0 with and without a trailing newline.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: `rpc_agent_controls_accept_server_steering_and_a_shared_store`, `rpc_agent_store_updates_emit_the_current_snapshot`, `agent_commands_list_transcripts_and_route_steering`, `dialog_after_stdin_eof_returns_default_without_emitting_request`, and dialog behavior tests.
 - `crates/pi-coding-agent/tests/agent_session.rs`: `wait_for_idle_spans_retry_backoff_and_queued_continuation` covers the shared session-level wait used by the RPC command context.
 
 ## Known gaps (current cycle)
 - Approved deep-core/image/return-field representability gaps and runtime timer-warning gap are listed per field in [traceability](../porting/traceability/rpc-mode.md); no silent coercion or drop.
-- Rust signal registration remains Unix-only; Windows signal parity is not proven.
-- Whole-module behavior proof: the 29 actual-source/native process cases and 9 owned unit/surface/ordered-process cases are the prior checkpoint. Row 23's EOF-dialog and session-idle deltas have focused tests; the full mode suite and workspace-level gates remain deferred to integration.
+- Rust signal registration remains Unix-only; Windows signal handling is untested.
 
 ## Out of scope
 - The 2026-10-24 RPC ingress ruling supersedes a blanket typed-command parsing exclusion: apply a simple first-core JS conversion where defined; otherwise reject deep wrong-typed core inputs explicitly and list every affected field as an approved gap in traceability. RPC-local operations remain exact for all JSON values.

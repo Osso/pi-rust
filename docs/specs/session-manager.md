@@ -41,6 +41,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/print_mode_wire.rs::persisted_branch_resumes_in_real_rpc_without_inference`: reopening a seeded transcript restores its session, leaf, history and goal state without inference.
 - `crates/pi-coding-agent/tests/repin_session_manager.rs::stop_persisting_keeps_the_session_path_and_memory_but_stops_transcript_writes`.
 - `crates/pi-coding-agent/tests/repin_session_storage.rs` — cold-root backfill skips indexed transcript bodies.
 - `crates/pi-coding-agent/tests/export_terminal.rs` — global prefix export from tied sessions in the default root.
@@ -56,7 +57,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 Windows junction behavior remains unverified on this Linux host.
 
 - [ ] Constructor and listing truthiness cases — no automated test since the TS oracle removal.
-- [ ] Existing TypeScript-created sessions remain readable, and new and appended records preserve the existing on-disk format, including exact write bytes except for independent IDs, timestamps and the approved assistant key order — no automated test since the TS oracle removal.
+- [ ] Existing TypeScript-created sessions remain readable, and new and appended records preserve the existing on-disk format, including exact write bytes except for independent IDs, timestamps and the approved assistant key order — native RPC reopening covers seeded persisted branches, but existing TS-written transcripts and exact append bytes remain untested.
 
 ## Out of scope
 

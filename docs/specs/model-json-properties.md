@@ -34,15 +34,16 @@ Known thinking-level values retain exact UTF16 strings or explicit null. Missing
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_model_commands_return_registry_models_unchanged`: all three responses retain the configured model and its ordered compat fields.
 - `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs`: raw names and unknown fields, invalid identifiers and null known fields.
 - `crates/pi-coding-agent/tests/model_registry_lossless_config.rs`: invalid raw identifiers and registry configuration.
 - `crates/pi-coding-agent/tests/model_registry.rs`: request configuration and merged routing.
 
 ## Known gaps (current cycle)
 
-- [ ] Preserve complete model JSON in RPC get_available_models/set_model/get_state: RPC serializes the registry model unchanged — no automated test since the TS oracle removal.
+- [ ] Preserve complete model JSON in RPC get_available_models/set_model/get_state: RPC serializes the registry model unchanged — the native RPC test covers a models.json registry model with ordered unknown compat fields. A cache-backed model with unknown top-level properties remains untested.
 
-- [x] Complete compat property carriers and registry/RPC integration proof. Catalog-cache unknown top-level fields are proven at the `Model` carrier (`differential_model_catalog_cache.rs`); RPC uses the same serializer (source inspection, not a cache-backed RPC run).
+- [x] Complete compat property carriers and registry/RPC integration proof. Catalog-cache unknown top-level fields are proven at the `Model` carrier (`differential_model_catalog_cache.rs`); The native RPC test covers models.json, not a cache-backed RPC run.
 - [x] Full constructor/test-fixture migration and all-target checkpoint for compat/thinking-map carriers; broader model/RPC closure remains above.
 
 ## Out of scope

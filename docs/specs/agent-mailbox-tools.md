@@ -33,7 +33,6 @@ These model tools send messages to local or remote agents and their parent sessi
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_detach.rs::pending_steer_detaches_running_tools_without_delivering_before_a_checkpoint`
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_detach.rs::when_waiting_steer_does_not_detach_tools_during_streaming`
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs::main_route_rejects_attached_child_session_and_keeps_direct_child_delivery` — tool-level child-only rejection for `main` and `supervisor`; nothing is queued.
-- `crates/pi-coding-agent/tests/agents_core_runtime.rs::request_handler_send_does_not_invoke_tool_only_session_callback` — `pi.messages.send` skips the tool-only session-message callback.
 
 ## Known gaps (current cycle)
 

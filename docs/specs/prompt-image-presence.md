@@ -8,6 +8,7 @@ Agent-session prompt images follow frozen `agent-session.ts`: omission and an ex
 - [x] Preserve absence, explicit empty images and an input transform to empty images through `before_agent_start`; preserve populated image content in user messages.
 - [x] Omit images in the input hook for text-only steering and follow-up messages delivered from the interactive compaction queue.
 - [x] Preserve optional images at initial print/interactive prompt callers.
+- [x] Preserve optional images through real RPC stdin/stdout `prompt`, `steer`, and `follow_up` commands and registered input extensions.
 
 ## How it works
 
@@ -23,12 +24,13 @@ Agent-session prompt images follow frozen `agent-session.ts`: omission and an ex
 
 - `crates/pi-coding-agent/tests/agent_session_prompt_images.rs`
 - `crates/pi-coding-agent/tests/support/interactive_audit_native.rs`: compaction-queue delivery to the input hook.
-- `crates/pi-coding-agent/tests/differential_print_mode.rs::print_json_sends_initial_images_with_the_initial_message`: frozen and native print-json emit the same user message with the initial image.
+- `crates/pi-coding-agent/tests/print_mode_wire.rs::print_json_sends_initial_images_with_the_initial_message`: the JSON stream includes the user message with the initial image.
+- `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_input_images_preserve_absent_empty_and_populated_extension_input`: the input extension receives absent, empty and populated images for all three RPC commands.
 - `crates/pi-coding-agent/tests/support/interactive_startup.rs::startup_cli_prompts_open_separate_turns`: interactive startup sends the initial image with the first prompt and none with the later CLI prompt.
 
 ## Known gaps (current cycle)
 
-- [ ] Preserve optional images through real RPC stdin/stdout `prompt`, `steer`, and `follow_up` commands and registered input extensions — no automated test since the TS oracle removal.
+None for the requirements above.
 
 
 ## Out of scope

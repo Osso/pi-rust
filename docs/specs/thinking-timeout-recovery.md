@@ -24,16 +24,17 @@ AgentSession provides a thinking watchdog and per-dispatch recovery. [Traceabili
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::thinking_timeout_recovery_retries_and_persists`: native RPC recovery event order, one user message, and exact aborted-record round trip.
 - `crates/pi-coding-agent/tests/agent_session.rs`: thinking timeout lifecycle, tool suspension, observer exemption, main/child subject, per-request deadline reset, and cancellation.
 
 ## Known gaps (current cycle)
 
-- [ ] Preserve RPC event/message order and semantic JSON, immutable push snapshots, equal input+cacheRead totals and exact other usage fields — no automated test since the TS oracle removal.
+- [ ] Preserve RPC event/message order and semantic JSON, immutable push snapshots, equal input+cacheRead totals and exact other usage fields — the native RPC recovery test checks event/message order and JSON values for one retry with immutable partials. Input-plus-cacheRead equivalence across implementations remains untested.
 
 
 - [x] Restriction validation cancellation and finalization preserve tool state and reset for a new human retry (`restriction_timeout_and_abort_restore_tools_and_reset_for_a_new_human_retry`; `restriction_discards_independently_delayed_advice_after_state_change_or_cancellation`).
 - [ ] Validation spends the dispatch allowance without retry events — no automated test since the TS oracle removal.
-- [ ] Preserve existing TS-written aborted records byte-for-byte when reading and writing raw data — no automated test since the TS oracle removal.
+- [ ] Preserve existing TS-written aborted records byte-for-byte when reading and writing raw data — the native RPC recovery test checks an exact round trip of a Rust-written aborted record only.
 
 ## Out of scope
 

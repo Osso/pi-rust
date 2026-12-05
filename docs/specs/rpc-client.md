@@ -31,14 +31,17 @@ The client follows frozen `packages/coding-agent/src/modes/rpc/rpc-client.ts` an
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_rpc_client.rs`: actual frozen client and native client against identical private stdio fixtures. Current-pin cases cover `agent_settled`, `agent_updated`, `working_status`, malformed line filtering, listener snapshots, failed void commands and all extension UI response payloads.
+- `crates/pi-coding-agent/tests/differential_rpc_client.rs::rpc_client_honors_the_runtime_executable_and_argument_order`: the private runtime receives the configured executable arguments and environment.
+- `crates/pi-coding-agent/tests/print_mode_wire.rs::every_typed_getter_decodes_native_server_responses_without_loss`: typed getters decode native server responses without loss.
+- `crates/pi-coding-agent/tests/print_mode_wire.rs::rpc_client_decodes_detachment_from_native_server`: the client decodes the detach response.
+- `crates/pi-coding-agent/tests/print_mode_wire.rs::rpc_client_export_path_retains_unpaired_units`: export response paths preserve unpaired UTF-16 units.
 - `crates/pi-coding-agent/tests/rpc_client.rs`: native process/lifecycle and command behavior.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_client.rs`: inline source-backed process tests, including `signal_only_startup_rejects_and_caches_send_error`.
 - `crates/pi-coding-agent/tests/rpc_types.rs`: declared DTO wire contracts.
 
 ## Known gaps (current cycle)
 
-- Approved typed return boundary: external values that cannot inhabit a declared getter type reject explicitly, including foreign-server extras no frozen server emits. Successful decoding preserves the parsed value on reserialization. Actual frozen-server getter responses are proved separately; per-getter rejected fields are enumerated in traceability.
+- Approved typed return boundary: external values that cannot inhabit a declared getter type reject explicitly, including foreign-server extras no frozen server emits. Successful decoding preserves the parsed value on reserialization. Native-server getter responses are covered by the process test above; foreign-server rejected fields are listed in traceability.
 - Other accepted native runtime/language boundaries are listed once in [client traceability](../porting/traceability/rpc-client.md#discrepancies-and-approved-runtimelanguage-boundaries).
 
 ## Out of scope
