@@ -340,18 +340,19 @@ pub(super) async fn rpc_command_until_exit(worker: &SharedWorker, command: JsObj
 }
 
 async fn send_rpc_command(worker: &SharedWorker, mut command: JsObject, until_exit: bool) -> Result<JsValue, JsString> {
+    let kind = command
+        .get("type")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .unwrap_or_default();
     let (id, receiver, unbounded) = {
         let mut worker = worker.lock().expect("worker state lock");
         if std::mem::take(&mut worker.spawn_error) {
-            return Ok(worker_exit_response(&worker.stderr));
+            return Ok(worker_exit_response(&worker.stderr, &kind));
         }
         worker.request_number = worker.request_number.wrapping_add(1);
         let id = pi_js_compat::js_format!("server-{}", worker.request_number);
-        let unbounded = until_exit
-            || command
-                .get("type")
-                .and_then(JsValue::as_string)
-                .is_some_and(|kind| matches!(kind.to_utf8_lossy().as_str(), "prompt" | "steer" | "follow_up"));
+        let unbounded = until_exit || matches!(kind.to_utf8_lossy().as_str(), "prompt" | "steer" | "follow_up");
         command.insert("id".into(), JsValue::String(id.clone()));
         let (sender, receiver) = tokio::sync::oneshot::channel();
         worker.pending.insert(id.clone(), sender);
@@ -361,9 +362,11 @@ async fn send_rpc_command(worker: &SharedWorker, mut command: JsObject, until_ex
     let outgoing = JsValue::Object(command);
     let wait_for_response = async {
         write_worker_line(worker, outgoing).await?;
-        receiver
-            .await
-            .map_err(|_| JsString::from("RPC worker exited without a response"))
+        // The exit watcher drops every pending sender when the worker exits.
+        Ok(match receiver.await {
+            Ok(response) => response,
+            Err(_) => worker_exit_response(&worker.lock().expect("worker state lock").stderr, &kind),
+        })
     };
     let result = if unbounded {
         wait_for_response.await
@@ -831,21 +834,24 @@ fn spawn_exit_watcher(
         let mut worker = worker.lock().expect("worker state lock");
         worker.stdin = None;
         worker.pending_dialogs.clear();
-        let response = worker_exit_response(&worker.stderr);
-        for (_, pending) in std::mem::take(&mut worker.pending) {
-            let _ = pending.send(response.clone());
-        }
+        worker.pending.clear();
         let _ = exited.send(status);
     });
 }
 
-/// The response every pending command gets when its worker exits.
-fn worker_exit_response(stderr: &JsString) -> JsValue {
+/// The response a pending command gets when its worker exits: the worker's stderr, or a
+/// plain notice when the worker exited silently.
+fn worker_exit_response(stderr: &JsString, command: &JsString) -> JsValue {
+    let error = if stderr.is_empty() {
+        JsString::from("RPC worker exited")
+    } else {
+        stderr.clone()
+    };
     JsValue::object([
         ("type", JsValue::String("response".into())),
-        ("command", JsValue::String("get_state".into())),
+        ("command", JsValue::String(command.clone())),
         ("success", JsValue::Bool(false)),
-        ("error", JsValue::String(stderr.clone())),
+        ("error", JsValue::String(error)),
     ])
 }
 
@@ -1004,6 +1010,29 @@ mod tests {
         );
         let child = worker.lock().unwrap().child.clone().unwrap();
         assert!(child.kill().await);
+    }
+
+    #[tokio::test]
+    async fn a_silently_exiting_worker_fails_the_pending_command_with_its_own_name() {
+        let cwd = std::env::current_dir().expect("test current directory");
+        let mut command = Command::new("sh");
+        command.args(["-c", "read -r line; exit 0"]).current_dir(&cwd);
+        let worker = spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None, None)
+            .await
+            .expect("worker starts");
+        let response = rpc_command(&worker, rpc_frame("get_commands"))
+            .await
+            .expect("exit response");
+        assert_eq!(
+            response,
+            JsValue::object([
+                ("type", JsValue::String("response".into())),
+                ("command", JsValue::String("get_commands".into())),
+                ("success", JsValue::Bool(false)),
+                ("error", JsValue::String("RPC worker exited".into())),
+            ])
+        );
+        assert!(worker.lock().expect("worker state lock").pending.is_empty());
     }
 
     #[tokio::test(start_paused = true)]

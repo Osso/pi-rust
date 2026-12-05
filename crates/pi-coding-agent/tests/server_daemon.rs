@@ -1621,16 +1621,19 @@ async fn abrupt_controller_disconnect_releases_control_and_killed_worker_resumes
     rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
     let ended = wait_for_session_status(&mut third, "edge-session", "ended").await;
     assert!(ended.get("turn").is_none(), "ended summary omits turn: {ended}");
-    // Until the daemon reaps the worker, a write reaches its closed stdin; afterwards the attachment is gone.
+    // Until the daemon reaps the worker, a request either finds its stdin closed or is pending when the
+    // exit is observed; afterwards the attachment is gone.
     let stale_rpc = json!({"id":"stale-rpc","type":"session_rpc","sessionId":"edge-session",
         "runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"get_state"}});
+    let exited = json!({"type":"response","command":"get_state","success":false,"error":"RPC worker exited"});
     let released = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let reply = daemon_request(&mut second, stale_rpc.clone()).await;
-            if reply["error"]["code"] != "server_error" {
+            if reply["error"]["code"] == "server_error" {
+                assert_eq!(reply["error"]["message"], "RPC worker stdin is closed", "{reply}");
+            } else if reply["success"] != true || reply["data"]["response"] != exited {
                 return reply;
             }
-            assert_eq!(reply["error"]["message"], "RPC worker stdin is closed", "{reply}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
