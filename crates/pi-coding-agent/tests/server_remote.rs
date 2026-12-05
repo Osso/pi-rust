@@ -1430,6 +1430,109 @@ async fn tool_owner_death_reaps_local_and_relayed_workers_only() {
     hub.stop().await;
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn tool_owner_stop_finishes_before_daemon_shutdown() {
+    use pi_coding_agent::core::runtime_process::{read_process_identity, read_process_identity_liveness};
+    use pi_coding_agent::core::session_control_db::{RuntimeMailboxAddress, read_runtime_mailbox_listener};
+    use rustix::process::{Pid, Signal, kill_process};
+
+    let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let machine = Machine::new(Engine::Native, "hub-id", provider.local_addr().unwrap(), None);
+    let (daemon, mut client) = machine.start_daemon().await;
+    let mut owner = short_lived_owner();
+    let worker = start_owned_tool(&mut client, &machine, machine.host, owner.id().unwrap()).await;
+    let address = RuntimeMailboxAddress {
+        session_id: worker.id.clone().into(),
+        agent_id: None,
+    };
+    let listener = read_runtime_mailbox_listener(path_text(&machine.path("state/control.sqlite")), &address)
+        .unwrap()
+        .expect("tool worker mailbox listener");
+    let identity = read_process_identity(listener.pid).unwrap();
+    let pid = Pid::from_raw(i32::try_from(listener.pid).unwrap()).unwrap();
+    // Prevent stdin EOF from completing the worker stop until shutdown is underway.
+    kill_process(pid, Signal::STOP).unwrap();
+    owner.kill().await.unwrap();
+    let removed = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let sessions = client.checked("list_sessions", json!({})).await;
+            if sessions["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|session| session["sessionId"] == worker.id && session["owner"] == "external")
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    if removed.is_err() {
+        kill_process(pid, Signal::CONT).unwrap();
+        panic!("owner stop did not remove the still-live worker from daemon ownership");
+    }
+    let stop = daemon.stop();
+    tokio::pin!(stop);
+    let exited_early = tokio::time::timeout(Duration::from_secs(2), &mut stop).await.is_ok();
+    let alive_at_early_exit = exited_early && read_process_identity_liveness(&identity) == Some(true);
+    kill_process(pid, Signal::CONT).unwrap();
+    if !exited_early {
+        stop.await;
+    }
+    assert!(
+        !alive_at_early_exit,
+        "daemon exited while its owner-stop worker was still alive"
+    );
+    assert_eq!(read_process_identity_liveness(&identity), Some(false));
+}
+
+#[tokio::test]
+async fn tool_owner_probe_timeout_does_not_discard_other_deaths() {
+    let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hub_machine = Machine::new(Engine::Native, "hub-id", provider.local_addr().unwrap(), None);
+    let spoke_machine = Machine::new(
+        Engine::Native,
+        "spoke-id",
+        provider.local_addr().unwrap(),
+        Some(&hub_machine),
+    );
+    let (hub, mut client) = hub_machine.start_daemon().await;
+    let (spoke, _spoke_client) = spoke_machine.start_daemon().await;
+    wait_online(&mut client, spoke_machine.host).await;
+    let mut stalled_peer = BufReader::new(UnixStream::connect(hub_machine.socket_path()).await.unwrap());
+    let hello = json!({"type":"link_hello","version":1,"hostId":"stalled-id","serverInstanceId":"stalled"});
+    stalled_peer
+        .get_mut()
+        .write_all(format!("{hello}\n").as_bytes())
+        .await
+        .unwrap();
+    wait_online(&mut client, "stalled-id").await;
+    let stalled = start_owned_tool(&mut client, &hub_machine, "stalled-id", std::process::id()).await;
+    let mut owner = short_lived_owner();
+    let dead = start_owned_tool(&mut client, &hub_machine, spoke_machine.host, owner.id().unwrap()).await;
+    owner.kill().await.unwrap();
+    // Observe a routed probe, then keep the link open without answering any requests.
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let mut line = String::new();
+            assert_ne!(stalled_peer.read_line(&mut line).await.unwrap(), 0);
+            let frame: Value = serde_json::from_str(&line).unwrap();
+            if frame["type"] == "hello" && frame["toolOwner"]["hostId"] == "stalled-id" {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("stalled owner probe reached its peer");
+    wait_for_tool_owner_exit(&mut client, &hub_machine, &dead).await;
+    Session::attach(&mut client, stalled.id, stalled.path).await;
+    drop(stalled_peer);
+    spoke.stop().await;
+    hub.stop().await;
+}
+
 #[tokio::test]
 async fn tool_owner_alive_survives_control_socket_reconnect() {
     let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();

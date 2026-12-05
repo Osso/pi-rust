@@ -268,13 +268,14 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
     let state = initialize_server_state(&settings, &host_id, &clients, default_worker_executable)?;
     let listener = bind_server_listener(&path, find_bind_worker).await?;
-    let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
+    let (shutdown_sender, shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
     let owner_task = tokio::spawn(tool_owner_timer(
         Arc::clone(&state),
         host_id.clone(),
         settings.hub.clone(),
         settings.hub_command.clone(),
+        shutdown_receiver,
     ));
     let load_task = tokio::spawn(load_timer(Arc::clone(&state)));
     let restore_task = tokio::spawn(reopen_server_sessions(Arc::clone(&state)));
@@ -286,7 +287,6 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
         let _ = task.await;
     }
     update_task.abort();
-    owner_task.abort();
     let _ = owner_task.await;
     load_task.abort();
     restore_task.abort();
@@ -1162,17 +1162,24 @@ async fn tool_owner_timer(
     host_id: JsString,
     hub_host: Option<JsString>,
     hub_command: Option<Vec<JsString>>,
+    mut shutdown: watch::Receiver<bool>,
 ) {
     let mut interval = tokio::time::interval(UPDATE_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut connection = None;
+    let mut stops = JoinSet::new();
     loop {
-        interval.tick().await;
+        tokio::select! {
+            biased;
+            _ = wait_for_shutdown(&mut shutdown) => break,
+            Some(_) = stops.join_next() => continue,
+            _ = interval.tick() => {}
+        }
         let owners = snapshot_tool_owners(&state);
         let (local, remote): (Vec<_>, Vec<_>) = owners.into_iter().partition(|(_, owner)| owner.host_id == host_id);
         for (worker, owner) in local {
             if read_process_identity_liveness(&owner.process) == Some(false) {
-                spawn_tool_owner_stop(&state, worker);
+                spawn_tool_owner_stop(&mut stops, &state, worker);
             }
         }
         if remote.is_empty() {
@@ -1182,18 +1189,20 @@ async fn tool_owner_timer(
         let Some(hub_host) = hub_host.as_ref().filter(|host| !host.is_empty()) else {
             continue;
         };
-        if let Some(hub) = open_owner_probe_connection(&mut connection, hub_host, &hub_command).await {
-            if let Ok(dead_workers) =
-                tokio::time::timeout(OWNER_PROBE_TIMEOUT, probe_remote_tool_owners(hub, remote)).await
-            {
-                for worker in dead_workers {
-                    spawn_tool_owner_stop(&state, worker);
-                }
-            } else {
-                close_owner_probe_connection(&mut connection);
-            }
+        let Some(hub) = open_owner_probe_connection(&mut connection, hub_host, &hub_command).await else {
+            continue;
+        };
+        let (dead_workers, timed_out) = probe_remote_tool_owners(hub, remote).await;
+        if timed_out {
+            close_owner_probe_connection(&mut connection);
+        }
+        for worker in dead_workers {
+            spawn_tool_owner_stop(&mut stops, &state, worker);
         }
     }
+    close_owner_probe_connection(&mut connection);
+    // end_worker removes its worker from the map before waiting for its process to exit.
+    while stops.join_next().await.is_some() {}
 }
 
 fn snapshot_tool_owners(state: &ServerState) -> Vec<(SharedWorker, ToolOwner)> {
@@ -1207,9 +1216,9 @@ fn snapshot_tool_owners(state: &ServerState) -> Vec<(SharedWorker, ToolOwner)> {
         .collect()
 }
 
-fn spawn_tool_owner_stop(state: &Arc<ServerState>, worker: SharedWorker) {
+fn spawn_tool_owner_stop(stops: &mut JoinSet<()>, state: &Arc<ServerState>, worker: SharedWorker) {
     let state = Arc::clone(state);
-    tokio::spawn(async move {
+    stops.spawn(async move {
         if let Err(error) = end_worker(&worker, &state).await {
             eprintln!("pi server: stopping orphaned tool worker: {}", encode_node_utf8(&error));
         }
@@ -1240,14 +1249,21 @@ async fn open_owner_probe_connection<'a>(
     connection.as_ref()
 }
 
-async fn probe_remote_tool_owners(hub: &HubConnection, owners: Vec<(SharedWorker, ToolOwner)>) -> Vec<SharedWorker> {
-    let replies = futures_util::future::join_all(owners.into_iter().map(|(worker, owner)| async move {
-        let fields = pi_js_compat::js_json!({"version":PROTOCOL_VERSION,"hostId":owner.host_id,"toolOwner":owner});
-        let reply = hub.request("hello", fields).await.ok()?;
-        (reply.get("toolOwnerAlive") == Some(&JsValue::Bool(false))).then_some(worker)
-    }))
-    .await;
-    replies.into_iter().flatten().collect()
+async fn probe_remote_tool_owners(
+    hub: &HubConnection,
+    owners: Vec<(SharedWorker, ToolOwner)>,
+) -> (Vec<SharedWorker>, bool) {
+    let probes = owners.into_iter().map(|(worker, owner)| {
+        tokio::time::timeout(OWNER_PROBE_TIMEOUT, async move {
+            let fields = pi_js_compat::js_json!({"version":PROTOCOL_VERSION,"hostId":owner.host_id,"toolOwner":owner});
+            let reply = hub.request("hello", fields).await.ok()?;
+            (reply.get("toolOwnerAlive") == Some(&JsValue::Bool(false))).then_some(worker)
+        })
+    });
+    let replies = futures_util::future::join_all(probes).await;
+    let timed_out = replies.iter().any(Result::is_err);
+    let dead_workers = replies.into_iter().flatten().flatten().collect();
+    (dead_workers, timed_out)
 }
 
 #[cfg(unix)]
