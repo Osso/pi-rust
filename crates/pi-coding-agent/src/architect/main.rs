@@ -92,11 +92,15 @@ impl ArchitectConsolePromptQueue {
 
     /// Wait for a prompt, the abort signal, or the observer interval.
     pub async fn wait(&self, signal: &AbortSignal, timeout_ms: u64) {
+        // Register before checking, so a prompt enqueued in between still wakes this wait.
+        let notified = self.waiters.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
         if signal.aborted() || !self.is_empty() {
             return;
         }
         tokio::select! {
-            () = self.waiters.notified() => {}
+            () = notified => {}
             _ = signal.wait() => {}
             () = tokio::time::sleep(Duration::from_millis(timeout_ms)) => {}
         }
