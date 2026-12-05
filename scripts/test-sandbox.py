@@ -18,6 +18,9 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
+# Set for every guarded process. A guard that sees it is nested and shares its
+# parent's private TMPDIR; the outermost guard never exposes the host TMPDIR.
+NESTED_MARKER = "PI_TEST_GUARD_NESTED"
 HELPER = "/home/osso/.cargo/bin/claude-memory"
 
 
@@ -211,6 +214,7 @@ def launch(command):
             "test isolation requires bubblewrap; no unsandboxed fallback"
         )
     parent_tmp = Path(os.environ.get("TMPDIR", "/tmp")).absolute()
+    nested = NESTED_MARKER in os.environ
     selected = os.environ.get("PI_TEST_SANDBOX_DIR")
     state = (
         Path(selected).absolute()
@@ -225,7 +229,8 @@ def launch(command):
     environment = private_environment(state, test_tools, node_directory)
     if selected:
         environment["PI_TEST_SANDBOX_DIR"] = str(state)
-    if parent_tmp != Path("/tmp"):
+    environment[NESTED_MARKER] = "1"
+    if nested:
         environment["TMPDIR"] = str(parent_tmp)
     helper = state / "claude-memory-stub"
     helper.write_text(
@@ -286,8 +291,8 @@ def launch(command):
     for source in dict.fromkeys([*reference_inputs(), *pyrun_inputs(), *test_tools, *node_inputs]):
         bind(arguments, source)
     # Parent-created literal fixture files and sockets must survive nested guards.
-    # Never expose the host's entire /tmp; the initial guard supplies private TMPDIR.
-    if parent_tmp != Path("/tmp"):
+    # Never expose the host's TMPDIR; the initial guard supplies private TMPDIR.
+    if nested:
         bind(arguments, parent_tmp, writable=True)
     bind(arguments, state, writable=True)
     arguments.extend(

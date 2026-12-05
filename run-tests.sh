@@ -8,6 +8,11 @@ read_source_worktree() {
 	node -e 'const fs = require("node:fs"); const lock = JSON.parse(fs.readFileSync("docs/porting/source-lock.json", "utf8")); process.stdout.write(lock.worktree);'
 }
 
+# scripts/test-sandbox.py keeps each test's state and logs in $TMPDIR/pi-test-*; keep one day.
+prune_test_state() {
+	fd --no-ignore --hidden --type d --max-depth 1 --changed-before 1d '^pi-test-' "${TMPDIR:-/tmp}" --exec-batch rm -rf
+}
+
 typecheck_oracle() {
 	node oracle/typecheck-reference.mjs check
 	node --test oracle/typecheck-report.test.mjs oracle/typecheck-reference.test.mjs oracle/session-name-reference.test.mjs oracle/rpc-oracle-lifecycle.test.mjs oracle/interactive-startup-oracle.test.mjs oracle/final-output.test.mjs
@@ -61,6 +66,7 @@ case "${1:-all}" in
 		;;
 	all)
 		shift
+		prune_test_state
 		node oracle/session-name-reference.mjs
 		typecheck_oracle
 		exec cargo nextest run --workspace --all-targets "$@"

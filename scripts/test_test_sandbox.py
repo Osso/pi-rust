@@ -150,6 +150,29 @@ class SandboxTests(unittest.TestCase):
         self.run_guard(command)
         self.run_guard(["/usr/bin/python3", str(GUARD), "--", *command])
 
+    def test_outer_guard_keeps_test_temp_files_out_of_a_non_tmp_host_tmpdir(self):
+        probe = (
+            "import json,os,tempfile; "
+            "tempfile.NamedTemporaryFile(prefix='leak-', delete=False).close(); "
+            "print(json.dumps({'tmp': tempfile.gettempdir(), 'state': os.environ['HOME']}))"
+        )
+        nested_probe = "import tempfile; print(tempfile.gettempdir())"
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as host_tmp:
+            env = {key: value for key, value in os.environ.items() if key != SANDBOX.NESTED_MARKER}
+            env["TMPDIR"] = host_tmp
+            seen = json.loads(self.run_guard(["/usr/bin/python3", "-c", probe], env=env).splitlines()[-1])
+            state = Path(seen["state"]).parent
+            self.assertEqual(Path(seen["tmp"]), state / "tmp")
+            self.assertEqual(state.parent, Path(host_tmp))
+            self.assertEqual([entry.name for entry in Path(host_tmp).iterdir()], [state.name])
+            # A nested guard shares the outer guard's private TMPDIR, never the host one.
+            outer = self.run_guard(
+                ["/usr/bin/python3", str(GUARD), "--", "/usr/bin/python3", "-c", nested_probe], env=env
+            ).splitlines()[-1]
+            self.assertTrue(Path(outer).is_relative_to(Path(host_tmp)), outer)
+            self.assertNotEqual(Path(outer), Path(host_tmp))
+            self.assertEqual(Path(outer).name, "tmp")
+
     def test_installed_pyrun_launcher_starts_inside_guard(self):
         executable = shutil.which("pyrun-jsonl")
         self.assertIsNotNone(executable, "pyrun-jsonl is required for real-runner proof")
