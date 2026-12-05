@@ -30,7 +30,7 @@ The sole `pi_js_compat::date::to_locale_string` authority formats the frozen con
 ## Known gaps (current cycle)
 
 - [x] Final gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
-- [x] No oracle or test imports the absent `model-runtime-test-utils.ts` any more; the four date-display example targets (`example_{message_renderer,entry_renderer,input_transform,input_transform_streaming,overlay_qa_tests}`) pass 17/17 (2026-12-04).
+- [x] No oracle or test imports the absent `model-runtime-test-utils.ts` any more; the date-display example targets (`example_{message_renderer,entry_renderer,input_transform,input_transform_streaming,overlay_qa_tests}`) pass 17/17 (2026-12-04).
 
 ## Out of scope
 
