@@ -30,7 +30,7 @@ Human provider error text retains exact JavaScript UTF16 units through the froze
 
 ## Known gaps (current cycle)
 
-- [ ] Reconcile remaining base native-content fixture drift at the full-port integration gate; see [classification](../porting/traceability/lossless-provider-errors.md#pre-existing-port-discrepancy).
+- [x] Reconcile remaining base native-content fixture drift at the full-port integration gate: every `crates/pi-ai/tests/*.rs` file is compiled into a registered suite target, and the full workspace suite at `3fff8f9fe` passed them; see [classification](../porting/traceability/lossless-provider-errors.md#pre-existing-port-discrepancy).
 
 ## Out of scope
 

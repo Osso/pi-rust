@@ -40,7 +40,7 @@ SDK native inner error and nested human `metadata.raw` are asserted directly and
 
 Readability: manual changed-line Rust and oracle audit; `rust-code-analysis-cli` unavailable on PATH. No warning suppressions or new dependency. Existing large provider state machines were not redesigned. No check/clippy/type/coverage/broad acceptance gate was run.
 
-Existing direct provider/inline fixture targets are not completion evidence: they contain unrelated base `ec129b36` content-API fixture drift (native JsValue versus scalar values, native citation/content strings). Native error fixture consumers observed in those targets were adapted; remaining integration belongs to the full port gate. Focused runtime proofs are separate and passing.
+Existing direct provider/inline fixture targets are not completion evidence: they contain unrelated base `ec129b36` content-API fixture drift (native JsValue versus scalar values, native citation/content strings). Native error fixture consumers observed in those targets were adapted; remaining integration belongs to the full port gate. Focused runtime proofs are separate and passing. Resolved (2026-12-04): all pi-ai test files compile into registered suite targets and pass in the full workspace suite at `3fff8f9fe`.
 
 Final focused error target: 11 PASS at `05711a09`, no warnings. Existing ingress target: 6 PASS at `d352d3b2`; subsequent edits do not change its content paths. Focused utility evidence is recorded in the external handoff ledger.
 
