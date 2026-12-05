@@ -31,6 +31,8 @@ use crate::cli::server_command::{
     Subscription,
 };
 use crate::cli::server_command_handlers::{dispatch_command, release_client, restore_owned_sessions};
+#[cfg(unix)]
+use crate::cli::server_federation::launch_configured_federation;
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_hub_requests::{LinkRequestHandler, LinkRequester, create_local_hub_request};
 use crate::cli::server_launch::remove_stale_socket;
@@ -39,6 +41,7 @@ use crate::cli::server_question_utils::{WorkerQuestionView, question_updates};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
 use crate::cli::server_spoke_link::start_spoke_link;
 use crate::cli::server_worker::{end_worker, session_summaries};
+use crate::core::federation::{FederationSettings, parse_federation_settings};
 use crate::core::host_relay_store::RelayRole;
 use crate::core::remote_host::{HubConnection, ToolOwner};
 use crate::core::runtime_process::read_process_identity_liveness;
@@ -53,8 +56,10 @@ mod socket_tests;
 
 const SERVER_DIR_MODE: u32 = 0o700;
 const SOCKET_BIND_WORKER_MODE: &str = "--internal-server-socket-bind";
+const FEDERATION_BIND_WORKER_MODE: &str = "--internal-server-federation-socket-bind";
 const SOCKET_BIND_WORKER_PATH: &str = "PI_INTERNAL_SERVER_SOCKET_BIND_PATH";
 const SOCKET_CREATION_MASK: Mode = Mode::from_raw_mode(0o177);
+const FEDERATION_SOCKET_CREATION_MASK: Mode = Mode::from_raw_mode(0o117);
 // Keep mio's UnixListener::bind backlog.
 const SOCKET_LISTEN_BACKLOG: i32 = if cfg!(any(
     target_os = "linux",
@@ -92,6 +97,7 @@ struct ServerSettings {
     hub: Option<JsString>,
     hub_command: Option<Vec<JsString>>,
     allow_remote_execution: bool,
+    federation: Option<FederationSettings>,
 }
 
 /// Handles the `server` command before normal CLI startup.
@@ -267,7 +273,7 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let host_id = server_host_id();
     let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
     let state = initialize_server_state(&settings, &host_id, &clients, default_worker_executable)?;
-    let listener = bind_server_listener(&path, find_bind_worker).await?;
+    let (listener, bind_worker) = bind_server_listener(&path, find_bind_worker).await?;
     let (shutdown_sender, shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
     let owner_task = tokio::spawn(tool_owner_timer(
@@ -280,8 +286,14 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let load_task = tokio::spawn(load_timer(Arc::clone(&state)));
     let restore_task = tokio::spawn(reopen_server_sessions(Arc::clone(&state)));
     let spoke_link = launch_configured_spoke(&settings, &host_id, &state, &clients)?;
+    let federation =
+        launch_configured_federation(settings.federation, host_id, &bind_worker, shutdown_sender.subscribe()).await;
 
-    let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender).await;
+    let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender.clone()).await;
+    let _ = shutdown_sender.send(true);
+    if let Some(task) = federation {
+        let _ = task.await;
+    }
     if let Some((stop, task)) = spoke_link {
         let _ = stop.send(true);
         let _ = task.await;
@@ -349,13 +361,23 @@ fn initialize_server_state(
 async fn bind_server_listener(
     path: &Path,
     find_bind_worker: impl FnOnce() -> io::Result<PathBuf>,
-) -> Result<UnixListener, JsString> {
+) -> Result<(UnixListener, PathBuf), JsString> {
     prepare_socket_directory(path)?;
     remove_stale_socket(path).await?;
     let executable =
         find_bind_worker().map_err(|error| JsString::from(format!("find socket bind worker executable: {error}")))?;
-    let mut worker = Command::new(executable);
+    let mut worker = Command::new(&executable);
     worker.arg(SOCKET_BIND_WORKER_MODE);
+    let listener = bind_private_server_socket(path, worker)?;
+    Ok((listener, executable))
+}
+
+#[cfg(unix)]
+pub(super) async fn bind_federation_listener(path: &Path, executable: &Path) -> Result<UnixListener, JsString> {
+    // The shared-group directory must already exist; never create or chmod it.
+    remove_stale_socket(path).await?;
+    let mut worker = Command::new(executable);
+    worker.arg(FEDERATION_BIND_WORKER_MODE);
     bind_private_server_socket(path, worker)
 }
 
@@ -396,20 +418,25 @@ fn run_socket_bind_worker(mut worker: Command, path: &Path, socket: OwnedFd) -> 
 #[cfg(unix)]
 #[doc(hidden)]
 pub fn run_internal_server_socket_bind_worker() -> Option<i32> {
-    if std::env::args_os().nth(1)? != SOCKET_BIND_WORKER_MODE {
+    let command = std::env::args_os().nth(1)?;
+    let mask = if command == SOCKET_BIND_WORKER_MODE {
+        SOCKET_CREATION_MASK
+    } else if command == FEDERATION_BIND_WORKER_MODE {
+        FEDERATION_SOCKET_CREATION_MASK
+    } else {
         return None;
-    }
+    };
     let path = std::env::var_os(SOCKET_BIND_WORKER_PATH)?;
-    Some(bind_inherited_server_socket(Path::new(&path)))
+    Some(bind_inherited_server_socket(Path::new(&path), mask))
 }
 
 #[cfg(unix)]
-fn bind_inherited_server_socket(path: &Path) -> i32 {
+fn bind_inherited_server_socket(path: &Path, creation_mask: Mode) -> i32 {
     let result = SocketAddrUnix::new(path).and_then(|address| {
         // Only this child changes its mask. Bind and listen on the daemon's
         // socket without making readiness wait for the child to exit.
         let socket = io::stdin();
-        umask(SOCKET_CREATION_MASK);
+        umask(creation_mask);
         bind(&socket, &address)?;
         listen(socket, SOCKET_LISTEN_BACKLOG)
     });
@@ -480,11 +507,13 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
         .and_then(|server| server.get("allowRemoteExecution"))
         .is_some_and(|value| value == &JsValue::Bool(false));
     let hub_command = load_server_hub_command(server)?;
+    let federation = parse_federation_settings(settings.get("server").unwrap_or(&JsValue::Null))?;
     Ok(ServerSettings {
         worker_executables,
         hub,
         hub_command,
         allow_remote_execution,
+        federation,
     })
 }
 

@@ -2646,6 +2646,93 @@ async fn steering_requests_reject_unknown_agents() {
 }
 
 #[tokio::test]
+async fn federation_tool_rejects_unlisted_and_malformed_addresses_without_queueing() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    for host in ["unlisted-federation-user@remote", "@remote", "user@@remote", "user@"] {
+        let result = send_agent_message(
+            &store,
+            &SendAgentMessageParams {
+                message: "private message".into(),
+                to_agent_id: "main".into(),
+                to_session_id: Some("remote-session".into()),
+                to_host: Some(host.into()),
+                ..Default::default()
+            },
+            Some(&ctx),
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.is_error, Some(true), "{host}: {:?}", text(&result));
+        assert!(store.list_mailbox_messages().unwrap().is_empty());
+        assert!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
+    use pi_coding_agent::core::federation::{federated_identity, local_federation_user};
+    use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
+    use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let user = local_federation_user();
+    let peer = if user == "allison" { "osso" } else { "allison" };
+    let peer = federated_identity(&peer.into(), &"remote".into());
+    let settings = json!({"server":{"federation":{"allow":[peer.clone()]}}});
+    let settings: Value = json::from_value(&settings).unwrap();
+    let settings = SettingsManager::in_memory(
+        settings.as_object().unwrap().clone(),
+        SettingsManagerCreateOptions::default(),
+    );
+    let session_manager = Arc::new(Mutex::new(
+        SessionManager::in_memory(Some(&JsString::from(&test.cwd)), None).unwrap(),
+    ));
+    let auth = pi_coding_agent::core::auth_storage::AuthStorage::in_memory(json::JsObject::new());
+    let registry = Arc::new(pi_coding_agent::core::model_registry::ModelRegistry::in_memory(auth).unwrap());
+    let mut runner = ExtensionRunner::new(
+        Vec::new(),
+        create_extension_runtime(),
+        &test.cwd,
+        session_manager,
+        registry,
+        Some(Arc::new(Mutex::new(settings))),
+    );
+    runner
+        .bind_core(
+            actions(),
+            context_actions(test.control_db_path.clone(), None, false, None),
+            None,
+        )
+        .unwrap();
+    let ctx = runner.create_context();
+    let path = JsString::from(&test.control_db_path);
+    for (target, expected) in [
+        (peer.clone(), peer),
+        (federated_identity(&user, &"own-remote".into()), "own-remote".into()),
+    ] {
+        let result = send_agent_message(
+            &store,
+            &SendAgentMessageParams {
+                message: "approved message".into(),
+                to_agent_id: "main".into(),
+                to_session_id: Some("remote-session".into()),
+                to_host: Some(target),
+                ..Default::default()
+            },
+            Some(&ctx),
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.is_error, None);
+        let mailbox = next_relay_mailbox(&path, &expected, None).unwrap().unwrap();
+        assert_eq!(mailbox.data.get("recipientHost"), Some(&Value::String(expected)));
+    }
+}
+
+#[tokio::test]
 async fn mailbox_delivers_to_child_session_and_records_outbound_message() {
     let test = test_dir();
     let store = store_with_persistence(&test);

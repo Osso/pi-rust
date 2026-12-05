@@ -3,11 +3,12 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::federation::parse_federated_address;
 use super::session_control_db::{self as control, ControlDbError, RuntimeMailboxAddress};
 use super::session_inspection::{describe_session, lookup_session_names};
 use super::supervisor_mail::{is_session_inspection_request, queue_session_inspection_answer};
 
-const USER_QUESTION_ANSWER_PREFIX: &str = "user_question_answer:";
+pub(super) const USER_QUESTION_ANSWER_PREFIX: &str = "user_question_answer:";
 const I64_UPPER_BOUND_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -122,17 +123,22 @@ fn read_next_relay_row(
     peer: &JsString,
     spoke_host: Option<&JsString>,
 ) -> Result<Option<StoredRelayRow>, ControlDbError> {
+    let federation = parse_federated_address(peer).map_err(ControlDbError::new)?.is_some();
     Ok(db
         .query_row(
-            "SELECT session_path, message_id, data FROM multi_agent_mailbox_messages
+            "WITH routed AS (
+   SELECT rowid, session_path, message_id, data, json_extract(data, '$.recipientHost') AS destination
+   FROM multi_agent_mailbox_messages
    WHERE json_valid(data) AND json_extract(data, '$.status') = 'pending'
-   AND (CASE WHEN ? IS NULL THEN json_extract(data, '$.recipientHost') = ?
-        ELSE json_extract(data, '$.recipientHost') IS NOT NULL AND json_extract(data, '$.recipientHost') != ? END)
+   ) SELECT session_path, message_id, data FROM routed
+   WHERE CASE WHEN ?1 THEN destination = ?2
+        WHEN ?3 IS NULL THEN substr(destination, instr(destination, '@') + 1) = ?2
+        ELSE substr(destination, instr(destination, '@') + 1) != ?3 END
    AND json_type(data, '$.createdAt') = 'text'
-   AND CAST(ROUND((julianday(json_extract(data, '$.createdAt')) - 2440587.5) * 86400000) AS INTEGER) > ?
+   AND CAST(ROUND((julianday(json_extract(data, '$.createdAt')) - 2440587.5) * 86400000) AS INTEGER) > ?4
    ORDER BY json_extract(data, '$.relaySeq') IS NULL, json_extract(data, '$.relaySeq'), rowid LIMIT 1",
             params![
-                spoke_host,
+                federation,
                 peer,
                 spoke_host,
                 pi_js_compat::date::js_now_millis() as i64 - control::MAILBOX_MESSAGE_RETENTION_MS

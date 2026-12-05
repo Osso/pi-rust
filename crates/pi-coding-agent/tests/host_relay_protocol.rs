@@ -3,7 +3,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::shared_oracle as oracle;
-use pi_coding_agent::core::host_relay::{HostRelayOptions, RelayFrame, start_host_relay};
+use pi_coding_agent::core::federation::{
+    FederatedAddress, FederationSettings, parse_federated_address, parse_federation_settings,
+};
+use pi_coding_agent::core::host_relay::{
+    FederationRelayOptions, HostRelay, HostRelayOptions, RelayFrame, start_federation_relay, start_host_relay,
+};
 use pi_coding_agent::core::host_relay_store::*;
 use pi_coding_agent::core::session_control_db::*;
 use pi_js_compat::js_json::{JsString, JsValue, parse_lossless, stringify_lossless};
@@ -140,6 +145,253 @@ async fn wait_until(mut condition: impl FnMut() -> bool) {
 
 fn db(temp: &tempfile::TempDir, name: &str) -> JsString {
     temp.path().join(name).to_str().unwrap().into()
+}
+
+#[test]
+fn federation_address_and_settings_validation() {
+    assert_eq!(parse_federated_address(&"host".into()), Ok(None));
+    assert_eq!(
+        parse_federated_address(&"allison@host".into()),
+        Ok(Some(FederatedAddress {
+            user: "allison".into(),
+            host: "host".into()
+        }))
+    );
+    for invalid in ["@host", "user@", "user@@host", "@"] {
+        assert!(parse_federated_address(&invalid.into()).is_err(), "{invalid}");
+    }
+    let parse = |value: Value| parse_federation_settings(&JsValue::from(value));
+    assert_eq!(parse(json!({})), Ok(None));
+    assert_eq!(parse(json!(null)), Ok(None));
+    assert!(parse(json!(false)).is_err());
+    assert_eq!(
+        parse(json!({"federation":{"allow":["allison@host"]}})),
+        Ok(Some(FederationSettings {
+            allow: vec!["allison@host".into()],
+            dir: "/run/pi-federation".into()
+        }))
+    );
+    assert_eq!(
+        parse(json!({"federation":{"allow":[],"dir":"/custom"}}))
+            .unwrap()
+            .unwrap()
+            .dir,
+        "/custom"
+    );
+    for invalid in [
+        json!(null),
+        json!([]),
+        json!({}),
+        json!({"allow":"allison@host"}),
+        json!({"allow":["host"]}),
+        json!({"allow":["@host"]}),
+        json!({"allow":[1]}),
+        json!({"allow":[],"dir":false}),
+    ] {
+        assert!(parse(json!({"federation":invalid})).is_err(), "{invalid}");
+    }
+}
+
+struct FederationCapture {
+    relay: HostRelay,
+    frames: Arc<Mutex<Vec<RelayFrame>>>,
+    errors: Arc<Mutex<Vec<JsString>>>,
+}
+
+fn federation_capture(path: &JsString, local: &str, peer: &str, outbound: bool) -> FederationCapture {
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&frames);
+    let reports = Arc::clone(&errors);
+    let relay = start_federation_relay(FederationRelayOptions {
+        control_db_path: path.clone(),
+        local_identity: local.into(),
+        local_host: "host".into(),
+        peer_identity: peer.into(),
+        outbound,
+        send: Arc::new(move |frame| sink.lock().unwrap().push(frame)),
+        on_error: Some(Arc::new(move |error| reports.lock().unwrap().push(error))),
+        poll_ms: None,
+        error_pause_ms: None,
+    });
+    FederationCapture { relay, frames, errors }
+}
+
+#[tokio::test]
+async fn federation_outbound_selects_only_peer_and_acknowledges_mail() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = db(&temp, "outbound.sqlite");
+    queue(&path, "other@host", "other", "other peer");
+    queue(&path, "allison@host", "federated", "to allison");
+    queue(&path, "allison@remote", "cross-host", "remote peer");
+    queue(&path, "plain", "plain", "normal relay");
+    let capture = federation_capture(&path, "osso@host", "allison@host", true);
+    let frame = capture.frames.lock().unwrap()[0].clone();
+    let RelayFrame::Mailbox(message) = frame else {
+        panic!("expected mail")
+    };
+    assert_eq!(message.message_id, "federated");
+    assert_eq!(capture.frames.lock().unwrap().len(), 1);
+    let ack = RelayFrame::Ack {
+        kind: "mailbox".into(),
+        id: message.seq,
+    };
+    capture.relay.receive(&ack.to_value());
+    assert_eq!(pending(&path).len(), 3);
+    assert!(capture.errors.lock().unwrap().is_empty());
+    let spoke = next_relay_mailbox(&path, &"hub".into(), Some(&"host".into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(spoke.message_id, "cross-host");
+    let hub = next_relay_mailbox(&path, &"remote".into(), None).unwrap().unwrap();
+    assert_eq!(hub.message_id, "cross-host");
+    ack_relay_mailbox(&path, &hub).unwrap();
+    let plain = next_relay_mailbox(&path, &"plain".into(), None).unwrap().unwrap();
+    assert_eq!(plain.message_id, "plain");
+    ack_relay_mailbox(&path, &plain).unwrap();
+    assert!(
+        next_relay_mailbox(&path, &"hub".into(), Some(&"host".into()))
+            .unwrap()
+            .is_none()
+    );
+    assert!(next_relay_mailbox(&path, &"other".into(), None).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn federation_inbound_rewrites_sender_deduplicates_and_formats_header() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = db(&temp, "inbound.sqlite");
+    queue(&path, "osso@host", "outgoing", "must not send on inbound link");
+    let capture = federation_capture(&path, "allison@host", "osso@host", false);
+    assert!(capture.frames.lock().unwrap().is_empty());
+    let mut incoming = mailbox("federated", "allison@host", 1);
+    incoming["data"]["senderHost"] = json!("pretend@origin");
+    let frame = JsValue::from(incoming);
+    capture.relay.receive(&frame);
+    capture.relay.receive(&frame);
+    let messages = pending(&path);
+    let received = messages.iter().find(|message| message.sender_host.is_some()).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(received.sender_host, Some("osso@origin".into()));
+    let prompt =
+        pi_coding_agent::core::runtime_coordination_format::format_runtime_mailbox_prompt(received, "r").unwrap();
+    assert!(prompt.to_utf8_lossy().contains("- host: osso@origin"));
+    assert_eq!(
+        *capture.frames.lock().unwrap(),
+        vec![
+            RelayFrame::Ack {
+                kind: "mailbox".into(),
+                id: 1
+            };
+            2
+        ]
+    );
+    mark_runtime_mailbox_message_delivered(&path, received.id).unwrap();
+    capture.relay.receive(&frame);
+    assert_eq!(pending(&path).len(), 1);
+    assert!(capture.errors.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn federation_rejects_disallowed_frame_and_stops_receive() {
+    let mut user_origin = mailbox("message", "allison@host", 1);
+    user_origin["data"]["fromUser"] = json!(true);
+    let mut steer = mailbox("steering", "allison@host", 1);
+    steer["data"]["kind"] = json!("steer");
+    let mut invalid_sender_host = mailbox("message", "allison@host", 1);
+    invalid_sender_host["data"]["senderHost"] = json!(123);
+    for invalid in [
+        mailbox("supervisor_inspect:1", "allison@host", 1),
+        mailbox("supervisor_inspect_names:2", "allison@host", 1),
+        mailbox("user_question_answer:1", "allison@host", 1),
+        mailbox("wrong-recipient", "not-allison@host", 1),
+        mailbox("wrong-host", "allison@other", 1),
+        user_origin,
+        steer,
+        invalid_sender_host,
+        json!({"type":"channel","originHost":"host","originId":1,"senderSessionId":"s","senderAgentId":null,"body":"channel","createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}),
+        json!({"type":"ack","kind":"mailbox","id":1}),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = db(&temp, "reject.sqlite");
+        let capture = federation_capture(&path, "allison@host", "osso@host", false);
+        capture.relay.receive(&JsValue::from(invalid));
+        capture
+            .relay
+            .receive(&JsValue::from(mailbox("valid", "allison@host", 2)));
+        assert!(pending(&path).is_empty());
+        assert!(capture.frames.lock().unwrap().is_empty());
+        assert_eq!(capture.errors.lock().unwrap().len(), 1);
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let capture = federation_capture(&db(&temp, "reject-out.sqlite"), "allison@host", "osso@host", true);
+    capture
+        .relay
+        .receive(&JsValue::from(mailbox("valid", "allison@host", 1)));
+    assert_eq!(capture.errors.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn federation_not_running_notice_routes_back_as_system_mail() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = db(&temp, "offline.sqlite");
+    let capture = federation_capture(&path, "allison@host", "osso@host", false);
+    let mut message = mailbox("offline", "allison@host", 1);
+    message["data"]["kind"] = json!("message");
+    capture.relay.receive(&JsValue::from(message));
+    let messages = pending(&path);
+    assert_eq!(messages.len(), 2);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.sender_host == Some("osso@host".into()))
+    );
+    let notice = next_relay_mailbox(&path, &"osso@host".into(), None).unwrap().unwrap();
+    assert_eq!(notice.message_id, "offline-not-running");
+    assert_eq!(notice.data.get("kind"), Some(&JsValue::String("system".into())));
+    assert_eq!(
+        notice.data.get("recipientHost"),
+        Some(&JsValue::String("osso@host".into()))
+    );
+    let origin = db(&temp, "origin.sqlite");
+    let return_link = federation_capture(&origin, "osso@host", "allison@host", false);
+    return_link.relay.receive(&RelayFrame::Mailbox(notice).to_value());
+    assert_eq!(pending(&origin)[0].sender_host, Some("allison@host".into()));
+    assert_eq!(pending(&origin).len(), 1);
+}
+
+#[tokio::test]
+async fn federation_cross_host_route_enters_local_federation_queue() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = db(&temp, "source.sqlite");
+    let hub = db(&temp, "hub.sqlite");
+    let dest = db(&temp, "dest.sqlite");
+    let receiver = db(&temp, "receiver.sqlite");
+    let _source_hub = relay_pair::pair_relays(&source, &"source".into(), &hub, &"hub".into(), false);
+    let _dest_hub = relay_pair::pair_relays(&dest, &"host".into(), &hub, &"hub".into(), false);
+    queue(&source, "allison@host", "cross-host", "message across two links");
+    wait_until(|| pending(&dest).len() == 1 && pending(&source).is_empty() && pending(&hub).is_empty()).await;
+    let outbound = federation_capture(&dest, "osso@host", "allison@host", true);
+    let inbound = federation_capture(&receiver, "allison@host", "osso@host", false);
+    let frame = outbound.frames.lock().unwrap()[0].to_value();
+    assert_eq!(
+        frame.get("data").unwrap().get("recipientHost"),
+        Some(&JsValue::String("allison@host".into()))
+    );
+    inbound.relay.receive(&frame);
+    let ack = inbound.frames.lock().unwrap()[0].to_value();
+    outbound.relay.receive(&ack);
+    assert!(pending(&dest).is_empty());
+    let received = &pending(&receiver)[0];
+    assert_eq!(received.sender_host, Some("osso@source".into()));
+    let payload = read_runtime_mailbox_message_for_delivery(&receiver, received.id)
+        .unwrap()
+        .unwrap()
+        .payload_data
+        .unwrap();
+    assert!(parse_lossless(&payload).unwrap().get("recipientHost").is_none());
+    assert!(outbound.errors.lock().unwrap().is_empty());
+    assert!(inbound.errors.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

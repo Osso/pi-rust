@@ -18,6 +18,8 @@ pub mod resident_console_command;
 pub mod server_command;
 pub mod server_command_handlers;
 pub mod server_daemon;
+#[cfg(unix)]
+mod server_federation;
 pub mod server_hub;
 pub mod server_hub_requests;
 pub mod server_launch;

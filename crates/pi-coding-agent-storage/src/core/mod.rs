@@ -3,6 +3,7 @@ pub mod agent_lifecycle_trace;
 pub mod detached_job_cleanup;
 pub mod detached_job_retention;
 pub mod empty_session_cleanup;
+pub mod federation;
 pub mod host_relay;
 pub mod host_relay_store;
 pub mod lifecycle_coordinator;

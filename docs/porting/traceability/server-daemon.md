@@ -19,6 +19,10 @@ Source: `packages/coding-agent/src/cli/server-daemon.ts` at pin `0da55c1d3`.
 
 **Approved platform gap:** the port uses Unix-domain sockets; Windows server socket behavior is not implemented or tested. `sqlite.ts` remains outside this lane. No dependency was added.
 
+## Rust-only federation socket
+
+`load_server_settings` reads merged federation settings; `run_server` launches the isolated federation listener and joins its tasks on shutdown. The existing bind worker also accepts a federation mode, with child umask `0117` instead of `0177`. The normal server socket and dispatcher are unchanged. See [server federation traceability](server-federation.md) for the separate wire and process proofs.
+
 ## Test files
 
 - `crates/pi-coding-agent/tests/server_daemon.rs` — daemon startup, connector, link validation, usage errors and frozen helper comparisons.

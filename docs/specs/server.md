@@ -18,6 +18,10 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
 - [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors; close the connector when either the socket closes or the client closes stdin or stdout.
 
+### Federation socket
+
+- [x] Optionally bind a separate `0660` socket for mailbox-only cross-user federation in a provisioned shared-group directory. Authenticate with kernel peer credentials and an explicit allowlist; never dispatch normal server commands on that socket. See [Server federation](server-federation.md).
+
 ### Protocol and sessions
 - [x] Require protocol version 1 in `hello`; return the frozen host, home, instance, feature, and question-store fields.
 - [ ] Complete frozen success/error branch proof for session listing, start, stop, delete, rename, archive, attach, detach, and RPC commands.

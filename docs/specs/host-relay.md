@@ -12,7 +12,7 @@ Host relay moves runtime-mailbox and shared-channel records between Pi hosts ove
 
 ### Mailbox store
 
-- [x] Outbound canonical mailbox rows remain pending during outages. Per-peer sequence assignment is persistent and atomic. Retry selects the smallest assigned sequence until a matching ACK or creation-age expiry. On a spoke, select every non-local remote destination; on a hub, select only the destination peer. ACK deletes only the matching serialized payload, store key and sequence.
+- [x] Outbound canonical mailbox rows remain pending during outages. Per-peer sequence assignment is persistent and atomic. Retry selects the smallest assigned sequence until a matching ACK or creation-age expiry. On a spoke, select every non-local remote destination; on a hub, select only the destination peer. Qualified federation destinations are matched on their host part for hub/spoke selection, and on the full address for federation selection. ACK deletes only the matching serialized payload, store key and sequence.
 - [x] Inbound mail preserves an existing `senderHost`, otherwise uses the direct peer. Local import strips route and sequence; hub forwarding retains the destination, clears the incoming sequence and names the origin host in the store key. Commit the forwarded/local row and inbound high-water mark atomically. Replays and deleted messages do not resurrect. Expired mail advances the cursor without enqueue or notification.
 - [x] Inspection requests advance the cursor before replying and never enter or wake the inspected session's runtime mailbox. Fresh requests receive the bounded description; expired requests receive no reply.
 - [x] `supervisor_inspect_names:` requests resolve only the requested session names and return a names-only inspection reply from `pi-session-name-lookup`. The reply uses system mail and the `supervisor_inspect_names_reply:` message-ID prefix.
@@ -36,6 +36,7 @@ Host relay moves runtime-mailbox and shared-channel records between Pi hosts ove
 - [Store traceability](../porting/traceability/host-relay-store.md)
 - [Server relay traceability](../porting/traceability/server-relay.md)
 - [Server link contract](server.md)
+- [Cross-user mailbox federation](server-federation.md)
 
 ## Implementation inventory
 

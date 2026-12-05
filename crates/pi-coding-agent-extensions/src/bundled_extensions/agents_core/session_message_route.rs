@@ -1,8 +1,45 @@
 //! Frozen `agents-core/src/session-message-route.ts`.
 use super::mailbox_runtime::SendAgentMessageParams;
-use crate::core::extensions::types::HandlerError;
+use crate::core::extensions::types::{ExtensionContext, HandlerError};
+use crate::core::federation::{local_federation_user, parse_federated_address, parse_federation_settings};
 use crate::core::session_control_db::{is_known_local_session, read_live_runtime_mailbox_session_agent_ids};
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, JsValue};
+
+pub(super) fn normalize_federation_route(
+    host: Option<&JsString>,
+    context: Option<&ExtensionContext>,
+) -> Result<Option<JsString>, JsString> {
+    let Some(host) = host else { return Ok(None) };
+    let Some(address) = parse_federated_address(host)? else {
+        return Ok(Some(host.clone()));
+    };
+    if address.user == local_federation_user() {
+        return Ok(Some(address.host));
+    }
+    let federation = parse_federation_settings(&read_server_settings(context)?)?;
+    if federation.is_some_and(|settings| settings.allow.contains(host)) {
+        Ok(Some(host.clone()))
+    } else {
+        Err(JsString::from("Federated address ") + host + " is not in server.federation.allow.")
+    }
+}
+
+fn read_server_settings(context: Option<&ExtensionContext>) -> Result<JsValue, JsString> {
+    let settings = context
+        .map(ExtensionContext::settings_manager)
+        .transpose()
+        .map_err(|error| error.message)?
+        .flatten();
+    let Some(settings) = settings else {
+        return Ok(JsValue::Null);
+    };
+    let merged = settings
+        .lock()
+        .map_err(|_| JsString::from("Could not read server settings"))?
+        .get_merged_settings();
+    Ok(merged.get("server").cloned().unwrap_or(JsValue::Null))
+}
+
 pub fn is_remote_session_message(params: &SendAgentMessageParams) -> bool {
     params
         .to_host

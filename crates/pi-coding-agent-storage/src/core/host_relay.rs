@@ -8,6 +8,7 @@ use pi_js_compat::js_json::{JsString, JsValue, stringify_lossless};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 
+use super::federation::{FederatedAddress, federated_identity, parse_federated_address, relay_destination_host};
 use super::host_relay_store::*;
 use super::session_control_db::ControlDbError;
 
@@ -26,6 +27,35 @@ pub struct HostRelayOptions {
     pub poll_ms: Option<u64>,
     pub error_pause_ms: Option<u64>,
     pub on_error: Option<RelayReportError>,
+}
+
+pub struct FederationRelayOptions {
+    pub control_db_path: JsString,
+    pub local_identity: JsString,
+    pub local_host: JsString,
+    pub peer_identity: JsString,
+    pub outbound: bool,
+    pub send: RelaySend,
+    pub poll_ms: Option<u64>,
+    pub error_pause_ms: Option<u64>,
+    /// Any rejected frame stops the relay and calls this hook. Close the link on error.
+    pub on_error: Option<RelayReportError>,
+}
+
+enum RelayRoute {
+    Host(RelayRole),
+    Federation { local_identity: JsString, outbound: bool },
+}
+
+struct RelayOptions {
+    control_db_path: JsString,
+    host: JsString,
+    peer: JsString,
+    route: RelayRoute,
+    send: RelaySend,
+    poll_ms: Option<u64>,
+    error_pause_ms: Option<u64>,
+    on_error: Option<RelayReportError>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,7 +142,7 @@ fn parse_mailbox(frame: &JsValue) -> Result<RelayFrame, ControlDbError> {
 }
 
 struct RelayState {
-    options: HostRelayOptions,
+    options: RelayOptions,
     mailbox: Option<RelayMailbox>,
     channel: Option<RelayChannel>,
     paused_until: f64,
@@ -151,9 +181,23 @@ impl RelayState {
 
     fn scan(&mut self) -> Result<(), ControlDbError> {
         let options = &self.options;
-        let spoke_host = (options.role == RelayRole::Spoke).then_some(&options.host);
-        self.mailbox = next_relay_mailbox(&options.control_db_path, &options.peer, spoke_host)?;
-        self.channel = next_relay_channel(&options.control_db_path, &options.peer, &options.host, options.role)?;
+        match options.route {
+            RelayRoute::Host(role) => {
+                let spoke_host = (role == RelayRole::Spoke).then_some(&options.host);
+                self.mailbox = next_relay_mailbox(&options.control_db_path, &options.peer, spoke_host)?;
+                self.channel = next_relay_channel(&options.control_db_path, &options.peer, &options.host, role)?;
+            }
+            RelayRoute::Federation {
+                ref local_identity,
+                outbound,
+            } => {
+                federation_peer(local_identity, options)?;
+                if !outbound {
+                    return Ok(());
+                }
+                self.mailbox = next_relay_mailbox(&options.control_db_path, &options.peer, None)?;
+            }
+        }
         if let Some(mailbox) = &self.mailbox {
             (options.send)(RelayFrame::Mailbox(mailbox.clone()));
         }
@@ -169,19 +213,29 @@ impl RelayState {
         }
         let frame = match parse_frame(value) {
             Ok(frame) => frame,
-            Err(error) => return self.report_failure("frame parse", error),
+            Err(error) => return self.report_frame_failure("frame parse", error),
         };
         let step = frame.step();
         if let Err(error) = self.receive_frame(frame) {
-            self.report_failure(step, error);
+            self.report_frame_failure(step, error);
         }
+    }
+
+    fn report_frame_failure(&mut self, step: &str, error: ControlDbError) {
+        if matches!(self.options.route, RelayRoute::Federation { .. }) {
+            self.stopped = true;
+        }
+        self.report_failure(step, error);
     }
 
     fn receive_frame(&mut self, frame: RelayFrame) -> Result<(), ControlDbError> {
         let options = &self.options;
+        let RelayRoute::Host(role) = options.route else {
+            return self.receive_federation_frame(frame);
+        };
         match frame {
             RelayFrame::Mailbox(message) => {
-                check_mailbox_route(&message, options)?;
+                check_mailbox_route(&message, options, role)?;
                 import_relay_mailbox(&options.control_db_path, &options.peer, &message, &options.host)?;
                 (options.send)(RelayFrame::Ack {
                     kind: "mailbox".into(),
@@ -189,7 +243,7 @@ impl RelayState {
                 });
             }
             RelayFrame::Channel(message) => {
-                check_channel_route(&message, options)?;
+                check_channel_route(&message, options, role)?;
                 import_relay_channel(&options.control_db_path, &message)?;
                 (options.send)(RelayFrame::Ack {
                     kind: "channel".into(),
@@ -199,6 +253,33 @@ impl RelayState {
             RelayFrame::Ack { kind, id } => self.acknowledge(&kind, id)?,
         }
         Ok(())
+    }
+
+    fn receive_federation_frame(&mut self, frame: RelayFrame) -> Result<(), ControlDbError> {
+        let options = &self.options;
+        match (&options.route, frame) {
+            (RelayRoute::Federation { outbound: true, .. }, RelayFrame::Ack { kind, id }) if kind == "mailbox" => {
+                self.acknowledge(&kind, id)
+            }
+            (
+                RelayRoute::Federation {
+                    outbound: false,
+                    local_identity,
+                },
+                RelayFrame::Mailbox(message),
+            ) => {
+                let message = rewrite_federation_mailbox(message, local_identity, options)?;
+                import_relay_mailbox(&options.control_db_path, &options.peer, &message, &options.host)?;
+                (options.send)(RelayFrame::Ack {
+                    kind: "mailbox".into(),
+                    id: message.seq,
+                });
+                Ok(())
+            }
+            _ => Err(ControlDbError::new(
+                "Federation accepts only mailbox frames on inbound links and mailbox ACKs on outbound links",
+            )),
+        }
     }
 
     fn acknowledge(&mut self, kind: &str, id: i64) -> Result<(), ControlDbError> {
@@ -220,21 +301,106 @@ impl RelayState {
     }
 }
 
-fn check_mailbox_route(message: &RelayMailbox, options: &HostRelayOptions) -> Result<(), ControlDbError> {
+fn check_mailbox_route(message: &RelayMailbox, options: &RelayOptions, role: RelayRole) -> Result<(), ControlDbError> {
     let target = message.data.get("recipientHost").and_then(JsValue::as_string);
-    let routed = match options.role {
-        RelayRole::Hub => target.is_some_and(|target| target != &options.peer),
-        RelayRole::Spoke => target == Some(&options.host),
+    let target_host = target
+        .map(relay_destination_host)
+        .transpose()
+        .map_err(ControlDbError::new)?;
+    let routed = match role {
+        RelayRole::Hub => target_host.is_some_and(|host| host != options.peer),
+        RelayRole::Spoke => target_host.as_ref() == Some(&options.host),
     };
-    let sequence_matches = message.data.get("relaySeq").and_then(JsValue::as_f64) == Some(message.seq as f64);
+    let sequence_matches = mailbox_sequence_matches(message);
     if !routed || !sequence_matches {
         return Err(ControlDbError::new("Relay mailbox route/sequence mismatch"));
     }
     Ok(())
 }
 
-fn check_channel_route(message: &RelayChannelFrame, options: &HostRelayOptions) -> Result<(), ControlDbError> {
-    let valid = match options.role {
+fn mailbox_sequence_matches(message: &RelayMailbox) -> bool {
+    message.data.get("relaySeq").and_then(JsValue::as_f64) == Some(message.seq as f64)
+}
+
+fn rewrite_federation_mailbox(
+    mut message: RelayMailbox,
+    local_identity: &JsString,
+    options: &RelayOptions,
+) -> Result<RelayMailbox, ControlDbError> {
+    let peer = federation_peer(local_identity, options)?;
+    let target = message.data.get("recipientHost").and_then(JsValue::as_string);
+    if target != Some(local_identity) || !mailbox_sequence_matches(&message) {
+        return Err(ControlDbError::new("Federation mailbox route/sequence mismatch"));
+    }
+    validate_federation_message(&message)?;
+    let origin_host = federation_origin_host(&message, &options.host)?;
+    let data = message
+        .data
+        .as_object_mut()
+        .ok_or_else(|| ControlDbError::new("Invalid federation mailbox data"))?;
+    data.insert(
+        "senderHost".into(),
+        JsValue::String(federated_identity(&peer.user, &origin_host)),
+    );
+    data.insert("recipientHost".into(), JsValue::String(options.host.clone()));
+    // Unlike a same-user link, the peer can use the same session path as another user.
+    message.session_path = js_format!("federation:{}:{}", options.peer, message.session_path);
+    Ok(message)
+}
+
+fn federation_origin_host(message: &RelayMailbox, local_host: &JsString) -> Result<JsString, ControlDbError> {
+    let origin = match message.data.get("senderHost") {
+        None | Some(JsValue::Null) => return Ok(local_host.clone()),
+        Some(JsValue::String(origin)) => origin,
+        _ => return Err(ControlDbError::new("Invalid federation mailbox senderHost")),
+    };
+    let host = relay_destination_host(origin).map_err(ControlDbError::new)?;
+    if host.is_empty() {
+        return Err(ControlDbError::new("Federation mailbox origin host must be nonempty"));
+    }
+    Ok(host)
+}
+
+fn federation_peer(local_identity: &JsString, options: &RelayOptions) -> Result<FederatedAddress, ControlDbError> {
+    let peer = parse_federated_address(&options.peer)
+        .map_err(ControlDbError::new)?
+        .ok_or_else(|| ControlDbError::new("Invalid federation peer identity"))?;
+    let local = parse_federated_address(local_identity).map_err(ControlDbError::new)?;
+    if local.is_none_or(|local| local.host != options.host) || peer.host != options.host {
+        return Err(ControlDbError::new("Federation peer/local host mismatch"));
+    }
+    Ok(peer)
+}
+
+fn validate_federation_message(message: &RelayMailbox) -> Result<(), ControlDbError> {
+    let reserved_id = [
+        "supervisor_inspect",
+        "supervisor_request:",
+        "supervisor_response:",
+        "supervisor_cancel:",
+        USER_QUESTION_ANSWER_PREFIX,
+    ]
+    .iter()
+    .any(|prefix| message.message_id.starts_with(*prefix));
+    let control_kind = message
+        .data
+        .get("kind")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == "steer" || kind == "parent_request");
+    if reserved_id || control_kind || message.data.get("fromUser") == Some(&JsValue::Bool(true)) {
+        return Err(ControlDbError::new(
+            "Federation does not accept control or user-originated mail",
+        ));
+    }
+    Ok(())
+}
+
+fn check_channel_route(
+    message: &RelayChannelFrame,
+    options: &RelayOptions,
+    role: RelayRole,
+) -> Result<(), ControlDbError> {
+    let valid = match role {
         RelayRole::Hub => message.origin_host == options.peer,
         RelayRole::Spoke => message.origin_host != options.host,
     };
@@ -268,6 +434,37 @@ impl Drop for HostRelay {
 
 /// Scan immediately and resend one mail and one channel entry per poll until acknowledged.
 pub fn start_host_relay(options: HostRelayOptions) -> HostRelay {
+    start_relay(RelayOptions {
+        control_db_path: options.control_db_path,
+        host: options.host,
+        peer: options.peer,
+        route: RelayRoute::Host(options.role),
+        send: options.send,
+        poll_ms: options.poll_ms,
+        error_pause_ms: options.error_pause_ms,
+        on_error: options.on_error,
+    })
+}
+
+/// The dialing side sends only mail; the accepting side imports and acknowledges it.
+/// Protocol errors stop the relay and invoke `on_error`; the daemon must close the link.
+pub fn start_federation_relay(options: FederationRelayOptions) -> HostRelay {
+    start_relay(RelayOptions {
+        control_db_path: options.control_db_path,
+        host: options.local_host,
+        peer: options.peer_identity,
+        route: RelayRoute::Federation {
+            local_identity: options.local_identity,
+            outbound: options.outbound,
+        },
+        send: options.send,
+        poll_ms: options.poll_ms,
+        error_pause_ms: options.error_pause_ms,
+        on_error: options.on_error,
+    })
+}
+
+fn start_relay(options: RelayOptions) -> HostRelay {
     let interval = Duration::from_millis(options.poll_ms.unwrap_or(DEFAULT_POLL_MS).max(1));
     let mut state = RelayState {
         options,

@@ -1,0 +1,66 @@
+# Server federation
+
+Federation lets two Unix users' `pi server` daemons exchange runtime-mailbox **messages only**. Example: osso's session sends `send_agent_message` with `toHost:"allison@agent-server"`. This is a Rust-only feature (user decision 2026-12-04); the frozen TypeScript pin has no federation. It extends the [host relay](host-relay.md) and the [server link](server.md).
+
+## Decisions (user, 2026-12-04)
+
+- Trust boundary: mailbox messages only. No channel posts, inspection, question answers, tool sessions, attach or control cross a user boundary.
+- Consent: both sides allowlist each other. The sender allowlists the recipient address; the receiver allowlists the sender address.
+- Same-host transport: a second Unix socket per daemon in a shared-group directory. Group `pi-federation` holds both users; the directory is `root:pi-federation` mode `3770` (setgid so sockets inherit the group; sticky so members cannot remove each other's sockets), and each socket is mode `0660`. Peer identity still comes from `SO_PEERCRED`.
+- Addressing: `toHost:"<user>@<host>"`. A plain `toHost:"<host>"` keeps the current meaning: the sender's own user on that host.
+
+## What it must do
+
+### Identity and addresses
+
+- [x] A daemon's federated identity is `<user>@<hostId>`. `<user>` is the passwd name of the daemon's UID; `<hostId>` is `server_host_id()`.
+- [x] An address with no `@` means the sender's own user. `<user>@<host>`, where `<user>` is the local user, also means the local user's own host `<host>`. That message never crosses a user boundary.
+- [x] A user part or host part that is empty, or an address with more than one `@`, is rejected by `send_agent_message` with an explicit error.
+
+### Settings
+
+- [x] `server.federation.allow` is an array of `<user>@<host>` strings in the server settings. A missing setting means federation is off: no federation socket and no cross-user sends.
+- [x] `send_agent_message` to another user's address that is not in `server.federation.allow` fails at once with an explicit error. Nothing is queued.
+
+### Routing (at a daemon of user ME on host LOCAL, recipient `U@H`)
+
+- [x] `U == ME`: route as host `H` in ME's own hub network (current relay behavior).
+- [x] `U != ME` and `H == LOCAL`: deliver over the federation socket of user `U` on this host.
+- [x] `U != ME` and `H != LOCAL`: forward in ME's own hub network to host `H`; ME's daemon on `H` then federates locally. Hub mailbox selection matches on the host part of `recipientHost`.
+- [x] If no route exists (ME has no daemon on `H`, or `U` has no federation socket on `H`), mail stays pending until delivery or the 24 h mailbox expiry, like other relay mail.
+
+### Federation socket
+
+- [x] With federation on, the daemon also listens on `<federation dir>/<user>.sock`. Default dir `/run/pi-federation`; the setting `server.federation.dir` overrides it (used by tests). Do not create or change the directory. If absent, log once and keep the normal server running. Remove the socket on shutdown.
+- [x] On accept, the daemon reads the peer UID with `SO_PEERCRED`. A peer with a different UID has the identity `<passwd name>@<this hostId>`. Only a peer with the same UID (already fully trusted) may declare its user name in its hello, so tests can run two identities under one UID. The dialer also verifies the destination UID's passwd name if the UID differs.
+- [x] The daemon closes the connection before it processes any relay frame if the peer identity is not in its `server.federation.allow`. Require a version-1 `federation_hello` within 5 seconds, with the local host ID and an identity different from the daemon's; reply with `federation_hello_ack` and the daemon's user name.
+- [x] Only `mailbox` relay frames and their `ack` frames are accepted. A `channel` frame, an inspection request, a `user_question_answer:` message, any server command and any hub request closes the link with an error.
+- [x] Inbound mail sets `senderHost` to `<peer user>@<origin host>`. The origin host is the incoming `senderHost` host part, or LOCAL when it is missing. The sender cannot choose the user part.
+- [x] Inbound mail whose `recipientHost` is not this daemon's identity, or whose host part is not LOCAL, is rejected. It is never forwarded.
+- [x] The dialing side sends; the accepting side receives and acknowledges. Outbound sequences, ACK, retry, expiry and replay protection are the host relay's, keyed by the peer identity. Keep one dialer per allowed same-host peer, reconnect on closure with a bounded retry delay, and stop and await all links on daemon shutdown.
+- [x] A not-running notice for federated mail goes back to the sender as system mail through the same route.
+
+### Replies
+
+- [x] The recipient sees the sender as `<user>@<host>` in the incoming message header. A reply with that `toHost` follows the routing rules above.
+
+## Out of scope
+
+- Federation through another user's hub (cross-user SSH links).
+- Channel posts, Supervisor inspection, questions and tool sessions across users.
+- Discovery of remote users' sessions; senders need the session ID.
+
+## Privileged host setup
+
+- Create group `pi-federation` and add `osso` and `allison`.
+- Create `/run/pi-federation` as `root:pi-federation` mode `3770` through `/etc/tmpfiles.d/pi-federation.conf`.
+- Restart both users' systemd user managers (`user@1000`, `user@1001`) once so the daemons get the new supplementary group. This stops their running pi sessions; schedule it with the user.
+- Add `server.federation.allow` to both users' `~/.config/pi/agent/settings.json` and restart both `pi-server` services.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/host_relay_protocol.rs`: address/settings validation, exact mailbox selection and ACK, sender identity and prompt header, frame rejection, replay, hub/spoke routing, and system notices.
+- `crates/pi-coding-agent/tests/agents_core_runtime.rs`: allowlist rejection, malformed addresses, allowed queueing, and same-user normalization. See [storage/tool traceability](../porting/traceability/federation.md).
+- `crates/pi-coding-agent/tests/server_federation.rs`: real same-UID daemons exchange mail and ACK it, reject a peer that is not allowlisted, and reject a channel frame or normal server command after a valid hello. Tests also check socket mode, setgid directory group inheritance, shutdown cleanup, invalid hello host/version/self, idle handshake timeout, and missing directory or absent settings without disrupting the normal server.
+- `crates/pi-coding-agent/src/cli/server_daemon/socket_tests.rs`: socket mode at creation, listen readiness, and unchanged daemon umask during successful and failed binds for both socket types.
+- A real different-UID integration test requires another Unix user and is a [traceability gap](../porting/traceability/server-federation.md).

@@ -109,7 +109,7 @@ pub fn send_agent_message_schema() -> serde_json::Value {
         ),
         (
             "toHost",
-            "Target hostname for a session on another host; requires toSessionId. Omit for local delivery.",
+            "Target hostname or user@host federated address for a session on another host or user; requires toSessionId. Omit for local delivery.",
         ),
         (
             "toSessionId",
@@ -141,27 +141,26 @@ pub fn send_agent_message(
     ctx: Option<&ExtensionContext>,
     on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<AgentToolResult, HandlerError> {
-    use super::session_message_route::{is_remote_session_message, session_message_route_error};
+    use super::session_message_route::{
+        is_remote_session_message, normalize_federation_route, session_message_route_error,
+    };
+    let sender = current_message_sender_id(ctx)?;
+    let to_host = match normalize_federation_route(params.to_host.as_ref(), ctx) {
+        Ok(to_host) => to_host,
+        Err(reason) => return route_error_result(store, params, ctx, sender, reason),
+    };
     // Frozen routing uses truthiness at every toSessionId branch.
     let params = SendAgentMessageParams {
+        to_host,
         to_session_id: params.to_session_id.clone().filter(|id| !id.is_empty()),
         ..params.clone()
     };
     let params = &params;
-    let sender = current_message_sender_id(ctx)?;
     let db = ctx.map(ExtensionContext::control_db_path).transpose()?.flatten();
     if sender.is_some()
         && let Some(reason) = session_message_route_error(db.as_ref(), params)?
     {
-        let mut result = tool_result(
-            JsString::from("Could not send agent message to ")
-                + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
-                + ": "
-                + reason,
-            json!({"agent":current_message_sender_agent(store, ctx)?,"message":empty_direct_message(&sender.clone().unwrap_or_else(|| "unknown_subagent".into()),&params.to_agent_id,&params.message)}),
-        );
-        result.is_error = Some(true);
-        return Ok(result);
+        return route_error_result(store, params, ctx, sender, reason);
     }
     if is_remote_session_message(params)
         || (params.to_session_id.is_some() && is_main_runtime_target(&params.to_agent_id))
@@ -177,6 +176,25 @@ pub fn send_agent_message(
         return Ok(closed_child_error);
     }
     send_agent_message_from_current_sender(store, params, ctx, on_session_message_sent)
+}
+
+fn route_error_result(
+    store: &MultiAgentStore,
+    params: &SendAgentMessageParams,
+    ctx: Option<&ExtensionContext>,
+    sender: Option<JsString>,
+    reason: JsString,
+) -> Result<AgentToolResult, HandlerError> {
+    let sender = sender.unwrap_or_else(|| "unknown_subagent".into());
+    let mut result = tool_result(
+        JsString::from("Could not send agent message to ")
+            + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
+            + ": "
+            + reason,
+        json!({"agent": current_message_sender_agent(store, ctx)?, "message": empty_direct_message(&sender, &params.to_agent_id, &params.message)}),
+    );
+    result.is_error = Some(true);
+    Ok(result)
 }
 
 fn closed_direct_child_message_result(

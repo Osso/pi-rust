@@ -27,7 +27,7 @@ sha2 = "=0.10.9"
 zstd = "=0.14.3"
 rusqlite = { version = "=0.37.0", features = ["bundled"] }
 tempfile = "=3.27.0"
-nix = { version = "=0.30.1", features = ["process"] }
+nix = { version = "=0.30.1", features = ["process", "user"] }
 pi-coding-agent-base = { version = "=0.0.0", path = "../pi-coding-agent-base" }
 
 pi-coding-agent-data = { version = "=0.0.0", path = "../pi-coding-agent-data" }
