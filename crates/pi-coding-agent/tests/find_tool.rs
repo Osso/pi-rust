@@ -645,7 +645,8 @@ if [ "$1" = --version ]; then
     printf probed > "$root/version"
     exit 0
 fi
-trap 'printf received > "$root/sigterm"; exit 0' TERM
+# Rename so the polling test never reads the created-but-unwritten marker.
+trap 'printf received > "$root/sigterm.tmp"; /bin/mv "$root/sigterm.tmp" "$root/sigterm"; exit 0' TERM
 printf '%s' "$$" > "$root/pid"
 if [ -f "$root/closed" ]; then exec 1>&- 2>&-; fi
 printf ready > "$root/ready"

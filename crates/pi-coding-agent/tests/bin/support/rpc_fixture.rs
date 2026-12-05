@@ -457,7 +457,13 @@ fn register_rpc_questions_probe(
                         ("answers", JsValue::Object(result.answers)),
                         ("cancelled", JsValue::Bool(result.cancelled)),
                     ]);
-                    std::fs::write(root.join("questions-report.json"), stringify_lossless(&report)).unwrap();
+                    // Rename so the polling test never reads a created-but-unwritten report.
+                    std::fs::write(root.join("questions-report.pending"), stringify_lossless(&report)).unwrap();
+                    std::fs::rename(
+                        root.join("questions-report.pending"),
+                        root.join("questions-report.json"),
+                    )
+                    .unwrap();
                     Ok(())
                 })
             }),
