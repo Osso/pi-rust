@@ -1542,19 +1542,30 @@ impl ForegroundBashObservation {
         cwd: &JsString,
         options: &RunnerOwnedOptions,
     ) {
-        if self.aborted.load(Ordering::SeqCst) || self.activation_result().is_some() {
-            return;
-        }
-        match activate_detached_bash_runner(self, runner, cwd, options) {
-            Ok(Some((_ownership, result))) => {
-                *self.activation.lock().expect("bash activation lock") = Some(Ok(result));
-                (options.on_activated)();
+        // The detach listener runs on the aborting thread while the observer loop also polls
+        // the signal; holding the slot makes activation run once, like frozen's synchronous
+        // `activateOnDetach` guard.
+        let activated = {
+            let mut activation = self.activation.lock().expect("bash activation lock");
+            if self.aborted.load(Ordering::SeqCst) || activation.is_some() {
+                return;
             }
-            Ok(None) => {}
-            Err(error) => {
-                *self.activation.lock().expect("bash activation lock") = Some(Err(error));
-                self.request_cancellation(runner);
+            match activate_detached_bash_runner(self, runner, cwd, options) {
+                Ok(Some((_ownership, result))) => {
+                    *activation = Some(Ok(result));
+                    true
+                }
+                Ok(None) => return,
+                Err(error) => {
+                    *activation = Some(Err(error));
+                    false
+                }
             }
+        };
+        if activated {
+            (options.on_activated)();
+        } else {
+            self.request_cancellation(runner);
         }
     }
 }

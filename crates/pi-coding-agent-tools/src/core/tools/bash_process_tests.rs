@@ -104,3 +104,137 @@ async fn failed_preaborted_detach_activation_returns_before_reading_completion()
         br#"{"timedOut":false,"exitCode":0,"signal":null}"#
     );
 }
+
+/// The detach listener (aborting thread) and the observer loop can both see a detached
+/// signal; only one may write the activation intent and register the job, and a loser must
+/// never cancel the runner the winner activated.
+#[test]
+fn concurrent_detach_activations_register_one_job_and_never_cancel() {
+    use super::{BashDetachOptions, ForegroundBashObservation, RunnerOwnedOptions};
+    use crate::core::runtime_process::read_process_identity;
+    use pi_js_compat::abort::AbortController;
+    use pi_js_compat::js_json::JsString;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    let mut child = Command::new("/usr/bin/sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let child_identity = read_process_identity(child.id()).unwrap();
+    for attempt in 0..20 {
+        let root = tempfile::tempdir().unwrap();
+        let cwd = JsString::from(root.path().to_str().unwrap());
+        let runner_directory = root.path().join("runner");
+        std::fs::create_dir(&runner_directory).unwrap();
+        let lifecycle = bash_job_lifecycle(&cwd);
+        let detach = AbortController::new();
+        detach.abort(None);
+        let runner = launched_runner(&runner_directory, &child_identity, child.id());
+        let activations = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&activations);
+        let options = RunnerOwnedOptions {
+            detach: BashDetachOptions {
+                artifacts: None,
+                job_id: None,
+                signal: detach.signal(),
+                adopt: None,
+            },
+            env: Default::default(),
+            lifecycle,
+            on_activated: Arc::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }),
+            on_data: Arc::new(|_| Ok(())),
+            shell_path: None,
+            signal: None,
+            timeout: None,
+            tool_call_id: "probe".into(),
+        };
+        let observation = Arc::new(ForegroundBashObservation::default());
+        let barrier = Arc::new(Barrier::new(2));
+        let threads: Vec<_> = (0..2)
+            .map(|_| {
+                let (observation, barrier) = (Arc::clone(&observation), Arc::clone(&barrier));
+                let (runner, cwd, options) = (runner.clone(), cwd.clone(), options.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    observation.activate_on_detach(&runner, &cwd, &options);
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let activation = observation.activation_result().expect("one activation settles");
+        let detached = activation
+            .unwrap_or_else(|error| panic!("attempt {attempt}: {}", error.message.to_utf8_lossy()))
+            .detached
+            .expect("detached result");
+        assert_eq!(detached.job_id, "job");
+        assert_eq!(activations.load(Ordering::SeqCst), 1, "attempt {attempt}");
+        assert!(
+            !runner_directory.join("foreground-cancelled").exists(),
+            "attempt {attempt}: the activated runner was cancelled"
+        );
+        assert!(runner_directory.join("activation.json").exists());
+        assert!(!runner_directory.join("activation.json.pending").exists());
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+fn bash_job_lifecycle(
+    cwd: &pi_js_compat::js_json::JsString,
+) -> std::sync::Arc<crate::core::detached_job_runner::DetachedJobLifecycleController> {
+    use crate::core::detached_job_runner::{DetachedJobLifecycleController, DetachedJobLifecycleControllerOptions};
+    use crate::core::lifecycle_coordinator::{LifecycleCoordinator, LifecycleCoordinatorOptions};
+    use crate::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
+    use crate::core::runtime_process::read_process_identity;
+    use std::sync::Arc;
+
+    let control_db_path = cwd.clone() + "/control.sqlite";
+    let session_path = cwd.clone() + "/session.jsonl";
+    let coordinator = Arc::new(LifecycleCoordinator::new(LifecycleCoordinatorOptions {
+        control_db_path: control_db_path.clone(),
+        session_path: session_path.clone(),
+        create_agent_id: Arc::new(|| Ok("bash-job".into())),
+        now: Arc::new(|| "2026-10-24T00:00:00.000Z".into()),
+        process_identity: read_process_identity(std::process::id()).unwrap(),
+    }));
+    Arc::new(DetachedJobLifecycleController::new(
+        DetachedJobLifecycleControllerOptions {
+            artifact_root: cwd.clone() + "/artifacts",
+            control_db_path,
+            session_path,
+            coordinator,
+            store: Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default())),
+            owner_session_id: "main".into(),
+            owner_agent_id: None,
+            write_bash_launch_manifest: None,
+        },
+    ))
+}
+
+fn launched_runner(
+    directory: &std::path::Path,
+    identity: &crate::core::runtime_process::ProcessIdentity,
+    pid: u32,
+) -> crate::core::detached_job_runner::LaunchedDetachedBashJob {
+    use crate::core::detached_job_runner::{DetachedJobArtifacts, LaunchedDetachedBashJob};
+    use pi_js_compat::js_json::JsString;
+    let path = |name: &str| JsString::from(directory.join(name).to_str().unwrap());
+    LaunchedDetachedBashJob {
+        activation_path: path("activation.json"),
+        artifacts: DetachedJobArtifacts {
+            directory: JsString::from(directory.to_str().unwrap()),
+            output_path: path("output.log"),
+        },
+        foreground_completion_path: path("completion.json"),
+        job_id: "job".into(),
+        manifest_path: path("launch.json"),
+        process_identity: identity.clone(),
+        runner_pid: pid,
+    }
+}
