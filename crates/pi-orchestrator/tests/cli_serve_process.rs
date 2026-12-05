@@ -79,12 +79,15 @@ async fn cli_serve_signals_match_frozen() {
         let mut expected_logs = None;
         for frozen in [true, false] {
             let mut command = if frozen {
-                let mut command = tokio::process::Command::new(source.join("node_modules/.bin/tsx"));
+                // No tsx wrapper process: it relays a signal with 30 ms IPC windows and, when the
+                // child is slow to acknowledge under load, SIGKILLs it and exits 128+signal.
+                let mut command = tokio::process::Command::new("node");
                 command
-                    .arg("--tsconfig")
-                    .arg(source.join("tsconfig.json"))
+                    .arg("--import")
+                    .arg(source.join("node_modules/tsx/dist/loader.mjs"))
                     .arg(source.join("packages/orchestrator/src/cli.ts"))
-                    .arg("serve");
+                    .arg("serve")
+                    .env("TSX_TSCONFIG_PATH", source.join("tsconfig.json"));
                 command
             } else {
                 let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
