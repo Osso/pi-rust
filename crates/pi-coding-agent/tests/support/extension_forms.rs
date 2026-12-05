@@ -141,7 +141,7 @@ pub(crate) async fn run_form(
     let extension = load_form_extension(name, register).await;
     let tool = extension.read().tools.get(name).unwrap().definition.clone();
     let ui = Arc::new(Ui {
-        theme,
+        theme: theme.clone(),
         request: request.clone(),
         renders: Mutex::new(Vec::new()),
         render_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -161,7 +161,35 @@ pub(crate) async fn run_form(
     )
     .await
     .unwrap();
-    pi_js_compat::js_json!({"result":result,"renders":*ui.renders.lock().unwrap()})
+    let render_context = ToolRenderContext {
+        args: JsValue::from(request["params"].clone()),
+        tool_call_id: "fixture".into(),
+        invalidate: Arc::new(|| {}),
+        last_component: None,
+        call_component: None,
+        state: ToolRenderState::new(),
+        cwd: "/fixture".into(),
+        execution_started: true,
+        args_complete: true,
+        is_partial: false,
+        expanded: false,
+        show_images: false,
+        is_error: false,
+    };
+    let call = tool.render_call.as_ref().unwrap()(&render_context.args, &theme, &render_context).unwrap();
+    let result_component = tool.render_result.as_ref().unwrap()(
+        &result,
+        &ToolRenderResultOptions {
+            expanded: false,
+            is_partial: false,
+        },
+        &theme,
+        &render_context,
+    )
+    .unwrap();
+    let render_call = call.borrow_mut().render(100);
+    let render_result = result_component.borrow_mut().render(100);
+    pi_js_compat::js_json!({"result":result,"renders":*ui.renders.lock().unwrap(),"renderCall":render_call,"renderResult":render_result})
 }
 
 async fn load_form_extension(name: &str, register: fn(&ExtensionApi) -> Result<(), HandlerError>) -> Extension {

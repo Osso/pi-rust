@@ -17,6 +17,7 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
 - [x] Handoff and summary examples preserve existing raw message/compaction text and arbitrary tool-argument values while building conversation prompts ([handoff](../porting/traceability/example-handoff.md), [summary](../porting/traceability/example-summarize.md)).
 - [x] Tool-call arguments and complete/partial JSON argument parsing use lossless object/value authorities.
 - [x] Core `AgentTool` and coding extension/context definitions retain native UTF-16 label/description through provider context and definition conversion.
+- [x] Human `Tool.description` preserves unmatched UTF-16 units in the six retained chat API request bodies, whole-Tool serialization and token estimators; it is not opaque scalar metadata.
 - [x] Anthropic SSE retains text/thinking and native UTF-16 JSON fragments through ordered block/delta/stop handling.
 - [x] User classification (2026-10-21): “Approve scalar metadata gap” for opaque provider IDs/names, type/stop tags and signatures. Unpaired units must cause explicit errors, never replacement; arbitrary argument keys named `id`/`name`/`type` and human text/errors are not covered.
 - [x] Preserve raw input values and UTF-16 cursor positions, including edits inside surrogate pairs and their rendered lines.
@@ -41,12 +42,13 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
 
 - `crates/pi-js-compat/tests/js_json_serde.rs`.
 - `crates/pi-ai/tests/lossless_content.rs`.
+- `crates/pi-ai/tests/lossless_content.rs::retained_chat_request_bodies_preserve_tool_description_but_omit_metadata` — checks exact description units in captured bodies for all six retained APIs.
+- `crates/pi-ai/tests/faux_provider.rs::tool_metadata_and_lossless_description_reach_whole_tool_consumers` — checks lossless Tool serialization and literal estimator usage.
 - `crates/pi-agent-core/tests/lossless_agent.rs`.
 - `crates/pi-coding-agent/tests/lossless_session.rs`, `lossless_tools.rs` and `lossless_session_manager_io.rs`.
 
 ## Known gaps (current cycle)
 
-- [ ] Human `Tool.description` preserves unmatched UTF-16 units through all nine chat API request bodies, whole-Tool serialization and token estimators; it is not opaque scalar metadata — no automated test since the TS oracle removal.
 - [ ] Incoming control-message producer and claimed/delivered content use native UTF-16. SQLite TEXT encoding alone applies Node replacement; completion/failure transitions must not mutate the caller's text — no automated test since the TS oracle removal.
 
 - [x] Downstream compilation, persisted JSONL proof and session-name runtime integration: the workspace compiles warning-free under clippy, and all `lossless_session`/`lossless_tools` tests pass in the full suite (`a6ed076b1`).

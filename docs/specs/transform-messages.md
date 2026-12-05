@@ -4,7 +4,12 @@ The shared transform adapts conversation messages before provider request conver
 
 ## What it must do
 
-See Known gaps.### Errored tool-result images
+### Errored tool-result images
+
+- [x] Move images from errored tool results into trailing context after the grouped tool results.
+- [x] Add a caption that identifies the errored tool call, and preserve moved image order.
+- [x] Replace moved images in the original error result with the established text placeholder.
+- [x] Leave successful tool results and errored results without images unchanged.
 
 
 ## How it works
@@ -15,15 +20,7 @@ See Known gaps.### Errored tool-result images
 - `crates/pi-ai/src/api/transform_messages.rs` — shared message transformations and errored-tool image relocation.
 
 ## Tests asserting this spec
-None.
-
-## Known gaps (current cycle)
-
-- [ ] Move images from errored tool results into trailing context after the grouped tool results — no automated test since the TS oracle removal.
-- [ ] Add a caption that identifies the errored tool call, and preserve moved image order — no automated test since the TS oracle removal.
-- [ ] Replace moved images in the original error result with the established text placeholder — no automated test since the TS oracle removal.
-- [ ] Leave successful tool results and errored results without images unchanged — no automated test since the TS oracle removal.
-None for errored-tool image relocation.
+- `crates/pi-ai/tests/anthropic_messages.rs::errored_tool_images_follow_grouped_results_in_order` — checks grouped results, placeholder, caption, image order, and unaffected results on the request wire.
 
 ## Out of scope
 - Other message transformations. They remain covered by their existing contract and traceability.

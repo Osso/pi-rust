@@ -12,6 +12,7 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 - [x] Catch actual registry getAvailable failures from the Vertex ADC home lookup and show their original message without clearing unrelated configuration.
 - [x] `/model` auto-selects only an exact model reference; other text opens this actual selector with the captured search input, not a generic list.
 - [x] Host Enter selection and Escape cancellation retain the frozen model/status/editor behavior.
+- [x] Candidate target errors escape before registry catch with native identity/properties; selector selection re-resolves the target after mounting.
 
 ## How it works
 
@@ -26,10 +27,10 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 - `crates/pi-coding-agent/tests/differential_model_selector.rs` — native registry scenarios, including exact provider/id ranking.
 - `interactive_mode::ui_tests::viewed_child_cycle_routes_live_targets_and_preserves_frozen_errors` — six actual frozen resolver/cycle and native-mode scenarios.
 - `interactive_mode::ui_tests::model_command_uses_exact_references_and_the_frozen_model_selector` — 11 actual-source controller/widget and native-mode scenarios.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::gap_interactive_model_candidate_target_errors_preserve_identity` — candidate target TypeError, message, code and source reach command caller.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::gap_interactive_model_selector_resolves_current_target_on_enter` — selector mounted on child but Enter updates main after target changes.
 
-## Known gaps (current cycle)
-
-- [ ] Candidate target errors escape before registry catch with native identity/properties; selector selection re-resolves the target after mounting — no automated test since the TS oracle removal.
+## Historical integration evidence
 
 - [x] Viewed-child cycling resolves a live interactive target; absent/core-only targets fail explicitly without mutating main.
 - [x] Viewed-child model candidates, exact selection and selector callbacks use the live target; main post-binds the first-party resolver.

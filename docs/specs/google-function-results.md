@@ -4,6 +4,7 @@ The shared Google API converter turns tool results into GenerateContent `functio
 
 ## What it must do
 
+- [x] Join tool-result text blocks with newlines, then use JavaScript `trim()` only to decide whether text is present. When the raw joined text is nonblank, remove unmatched UTF-16 surrogates from it and preserve its whitespace. Do not test for blank text again after removing surrogates.
 - [x] Treat whitespace-only text as absent. Use an empty response string when there are no images; use `(see attached image)` when images are present.
 - [x] Keep image parts in the source-selected location: inside `functionResponse.parts` for supported Gemini models, or in a separate user turn otherwise.
 - [x] Include call and response IDs for Claude, GPT-OSS, and Gemini 3-or-later model IDs recognized by the model-ID helper.
@@ -23,9 +24,7 @@ The shared Google API converter turns tool results into GenerateContent `functio
 
 - `crates/pi-ai/tests/google_shared.rs` — image placement and required model call IDs.
 
-## Known gaps (current cycle)
-
-- [ ] Join tool-result text blocks with newlines, then use JavaScript `trim()` only to decide whether text is present. When the raw joined text is nonblank, remove unmatched UTF-16 surrogates from it and preserve its whitespace. Do not test for blank text again after removing surrogates — no automated test since the TS oracle removal.
+- `crates/pi-ai/tests/google_shared.rs::tool_result_joins_text_and_does_not_recheck_blankness_after_surrogate_removal` — checks joined whitespace and sanitization without a second blankness check.
 
 ## Out of scope
 

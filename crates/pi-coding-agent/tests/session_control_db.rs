@@ -900,6 +900,36 @@ fn gap_control_store_empty_recipient_host_is_idempotent_but_other_host_is_reject
 }
 
 #[test]
+fn gap_control_store_retained_connection_timer_sweeps_expired_messages() {
+    use std::time::{Duration, Instant};
+    let (_dir, db) = temp_db();
+    let _retained = dbops::retain_control_db_connection(&db).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("INSERT INTO multi_agent_mailbox_messages VALUES ('/fixture/s','old','{\"createdAt\":\"2000-01-01T00:00:00.000Z\"}','2000-01-01T00:00:00.000Z'); INSERT INTO multi_agent_mailbox_messages VALUES ('/fixture/s','fresh','{\"createdAt\":\"9999-01-01T00:00:00.000Z\"}','2000-01-01T00:00:00.000Z'); INSERT INTO shared_channel_messages(sender_session_id,body,created_at) VALUES ('sender','old','2000-01-01T00:00:00.000Z'),('sender','fresh','9999-01-01T00:00:00.000Z');").unwrap();
+    let ids = |query: &str| {
+        conn.prepare(query)
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let mailbox = || ids("SELECT message_id FROM multi_agent_mailbox_messages ORDER BY rowid");
+    let channel = || ids("SELECT body FROM shared_channel_messages ORDER BY id");
+    assert_eq!(mailbox(), ["old", "fresh"]);
+    assert_eq!(channel(), ["old", "fresh"]);
+    let deadline = Instant::now() + Duration::from_secs(70);
+    while Instant::now() < deadline {
+        if mailbox() == ["fresh"] && channel() == ["fresh"] {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert_eq!(mailbox(), ["fresh"]);
+    assert_eq!(channel(), ["fresh"]);
+}
+
+#[test]
 fn gap_control_store_birth_survives_mailbox_updates_and_unknown_status_projects_failed() {
     let (_dir, db) = temp_db();
     let sender = RuntimeMailboxAddress {
@@ -1029,6 +1059,23 @@ fn gap_control_store_legacy_delivery_rows_migrate_to_pending_or_absent() {
     let rows = list_runtime_mailbox_messages(&db).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].store_ref.message_id, "legacy-claimed");
+    register_listener(&db, &recipient);
+    let claimed = claim_runtime_mailbox_messages(&db, &recipient, 1).unwrap();
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].body, "claim");
+    mark_runtime_mailbox_message_delivered(&db, claimed[0].id).unwrap();
+    assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let record = claim_multi_agent_terminal_outbox(&db, &"legacy-worker".into(), &now, &Default::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.terminal_revision, 2);
+    assert!(deliver_multi_agent_terminal_outbox(&db, &record).unwrap());
+    assert!(
+        claim_multi_agent_terminal_outbox(&db, &"other-worker".into(), &now, &Default::default())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -1068,6 +1115,37 @@ fn gap_control_store_callback_error_value_and_transaction_boundary_are_preserved
         })
         .unwrap();
         assert_eq!(rows, if transaction { vec![] } else { vec![7] });
+    }
+}
+
+#[test]
+fn gap_agent_mailbox_pending_probe_does_not_claim_rows() {
+    let (_dir, db) = temp_db();
+    let sender = RuntimeMailboxAddress {
+        session_id: "sender".into(),
+        agent_id: None,
+    };
+    let recipient = RuntimeMailboxAddress {
+        session_id: "recipient".into(),
+        agent_id: None,
+    };
+    let first = stored_message(&db, "/fixture/session.jsonl", "first", &recipient, &sender, "skip");
+    let second = stored_message(&db, "/fixture/session.jsonl", "second", &recipient, &sender, "accept");
+    let calls = std::cell::RefCell::new(Vec::new());
+    assert!(
+        dbops::has_pending_runtime_mailbox_message(&db, &recipient, |message| {
+            calls.borrow_mut().push(message.id);
+            Ok(message.body == "accept")
+        })
+        .unwrap()
+    );
+    assert_eq!(calls.into_inner(), [first, second]);
+    assert!(!dbops::has_pending_runtime_mailbox_message(&db, &recipient, |_| Ok(false)).unwrap());
+    assert!(!dbops::has_pending_runtime_mailbox_message(&db, &sender, |_| Ok(true)).unwrap());
+    for id in [first, second] {
+        let message = read_runtime_mailbox_message(&db, id).unwrap().unwrap();
+        assert_eq!(message.status, RuntimeMailboxMessageStatus::Pending);
+        assert_eq!(message.claimed_at, None);
     }
 }
 
@@ -1402,6 +1480,57 @@ fn register_gap_supervisor(db: &str, path: &str) -> dbops::SupervisorRuntimeOwne
         agent_id: None,
         process_identity: serde_json::from_str(dbops::get_runtime_process_instance_id().unwrap()).unwrap(),
     }
+}
+
+#[test]
+fn gap_control_store_dead_detached_recovery_honors_suppression() {
+    let (_dir, db) = temp_db();
+    let path = "/fixture/root.jsonl";
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let supervisor = register_gap_supervisor(&db, path);
+    let mut old = supervisor.process_identity.clone();
+    old.incarnation = Some("superseded".into());
+    let mut child = agent_node("child", Some("main"), AgentLifecycle::Running);
+    child.detached = Some(true);
+    child
+        .extra
+        .insert("suppressTerminalNotification".into(), pi_js_compat::js_json!(true));
+    create_multi_agent_child_with_runtime_ownership(
+        &db,
+        &CreateMultiAgentChildWithRuntimeOwnershipInput {
+            session_path: path.into(),
+            agent_id: "child".into(),
+            process_identity: old.clone(),
+            owner: owner("supervisor"),
+            now_iso: now.clone(),
+            agent: child,
+        },
+    )
+    .unwrap();
+    let result = dbops::recover_dead_multi_agent_runtime(
+        &db,
+        &dbops::RecoverDeadMultiAgentRuntimeInput {
+            expected_owner: dbops::MultiAgentRuntimeOwnershipIdentity {
+                session_path: path.into(),
+                agent_id: "child".into(),
+                process_identity: old,
+                owner: owner("supervisor"),
+            },
+            now_iso: now,
+            supervisor,
+        },
+    )
+    .unwrap();
+    let dbops::RecoverDeadMultiAgentRuntimeResult::Ok {
+        agent,
+        terminal_revision,
+    } = result
+    else {
+        panic!("expected recovery")
+    };
+    assert_eq!(terminal_revision, 2);
+    assert_eq!(agent["lifecycle"], pi_js_compat::js_json!("failed"));
+    assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
 }
 
 #[test]
@@ -2425,6 +2554,67 @@ fn multi_agent_counters_allocate_monotonic_sequences() {
 }
 
 #[test]
+fn gap_control_store_empty_parent_distinguishes_attachment_and_child_creation() {
+    use pi_coding_agent::core::multi_agent_store::AgentOrigin;
+    let (_dir, db) = temp_db();
+    let path = "/fixture/root.jsonl";
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let result = dbops::create_failed_multi_agent_child(
+        &db,
+        &dbops::CreateFailedMultiAgentChildInput {
+            session_path: path.into(),
+            now_iso: now.clone(),
+            agent: agent_node("failed", Some(""), AgentLifecycle::Failed),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        result,
+        dbops::CreateFailedMultiAgentChildResult::Err {
+            error: dbops::CreateChildError::ParentNotFound
+        }
+    );
+    let result = create_multi_agent_child_with_runtime_ownership(
+        &db,
+        &CreateMultiAgentChildWithRuntimeOwnershipInput {
+            session_path: path.into(),
+            agent_id: "running".into(),
+            process_identity: identity(std::process::id(), 1),
+            owner: owner("supervisor"),
+            now_iso: now.clone(),
+            agent: agent_node("running", Some(""), AgentLifecycle::Running),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        result,
+        dbops::CreateMultiAgentChildWithRuntimeOwnershipResult::Err {
+            error: dbops::CreateChildError::ParentNotFound
+        }
+    );
+    assert!(
+        !std::path::Path::new(&db).exists(),
+        "empty parent must fail before database creation"
+    );
+    let mut attached = agent_node("attached", Some(""), AgentLifecycle::WaitingForInput);
+    attached.origin = Some(AgentOrigin::Attached);
+    let result = dbops::create_multi_agent_attachment(
+        &db,
+        &dbops::CreateMultiAgentAttachmentInput {
+            session_path: path.into(),
+            agent_id: "attached".into(),
+            now_iso: now,
+            agent: attached,
+        },
+    )
+    .unwrap();
+    assert!(matches!(result, dbops::CreateMultiAgentAttachmentResult::Ok { .. }));
+    let agent = read_multi_agent_agent(&db, path, "attached").unwrap().unwrap();
+    assert_eq!(agent.parent_id, Some("".into()));
+    assert_eq!(agent.lifecycle, AgentLifecycle::WaitingForInput);
+}
+
+#[test]
 fn child_creation_requires_active_parent_and_running_revision_one() {
     let (_dir, db) = temp_db();
     let process_identity = identity(std::process::id(), 1);
@@ -2645,19 +2835,17 @@ fn steering_mutations_require_registered_authority() {
     assert_eq!(message.id, "message_1");
     assert_eq!(message.body.clone(), Some("steer".into()));
 
-    let delivery = commit_multi_agent_steering_delivery(
-        &db,
-        &pi_coding_agent::core::session_control_db::CommitMultiAgentSteeringDeliveryInput {
-            session_path: session_path.into(),
-            agent_id: "child".into(),
-            process_identity,
-            owner: owner("supervisor"),
-            requested_lifecycle: "running".into(),
-            updated_at: "2026-06-21T00:00:02.000Z".into(),
-            message_id: "message_1".into(),
-        },
-    )
-    .expect("deliver");
+    let input = pi_coding_agent::core::session_control_db::CommitMultiAgentSteeringDeliveryInput {
+        session_path: session_path.into(),
+        agent_id: "child".into(),
+        process_identity: process_identity.clone(),
+        owner: owner("supervisor"),
+        requested_lifecycle: "running".into(),
+        updated_at: "2026-06-21T00:00:02.000Z".into(),
+        message_id: "message_1".into(),
+    };
+    assert_steering_cas_rollback(&db, &input);
+    let delivery = commit_multi_agent_steering_delivery(&db, &input).expect("deliver");
     assert!(matches!(
         delivery,
         pi_coding_agent::core::session_control_db::CommitMultiAgentSteeringDeliveryResult::Ok { .. }
@@ -2668,8 +2856,69 @@ fn steering_mutations_require_registered_authority() {
         &JsString::from("message_1"),
     )
     .expect("status");
-    // Frozen session-control-db.ts steering delivery deletes the row.
+    // Direct steering delivery deletes the row.
     assert_eq!(message, None);
+    assert_runtime_steering_claim(&db, session_path, process_identity, recipient);
+}
+
+fn assert_steering_cas_rollback(db: &str, input: &dbops::CommitMultiAgentSteeringDeliveryInput) {
+    let connection = rusqlite::Connection::open(db).unwrap();
+    let snapshot = || {
+        ["multi_agent_agents", "multi_agent_mailbox_messages"].map(|table| {
+            connection
+                .query_row(&format!("SELECT data FROM {table}"), [], |row| row.get::<_, String>(0))
+                .unwrap()
+        })
+    };
+    let before = snapshot();
+    connection.execute_batch("CREATE TRIGGER fixture_steer_race AFTER UPDATE ON multi_agent_agents BEGIN UPDATE multi_agent_mailbox_messages SET data = json_set(data, '$.body', 'raced') WHERE message_id = 'message_1'; END").unwrap();
+    let error = commit_multi_agent_steering_delivery(db, input).unwrap_err();
+    assert_eq!(
+        error.message(),
+        "Steering message changed during delivery /sessions/main.jsonl#message_1"
+    );
+    assert_eq!(snapshot(), before);
+    connection.execute_batch("DROP TRIGGER fixture_steer_race").unwrap();
+}
+
+fn assert_runtime_steering_claim(
+    db: &str,
+    path: &str,
+    process_identity: ProcessIdentity,
+    recipient: RuntimeMailboxAddress,
+) {
+    commit_multi_agent_steering_mutation(
+        db,
+        &CommitMultiAgentSteeringMutationInput {
+            session_path: path.into(),
+            agent_id: "child".into(),
+            process_identity,
+            owner: owner("supervisor"),
+            requested_lifecycle: "steering_pending".into(),
+            updated_at: pi_coding_agent::utils::iso_time::now_iso_string(),
+            body: "new steer".into(),
+            file_refs: None,
+            from_agent_id: "supervisor".into(),
+            from_user: None,
+            recipient: recipient.clone(),
+            target_checkpoint: None,
+            thread_id: None,
+        },
+    )
+    .unwrap();
+    let claimed = dbops::take_runtime_mailbox_messages_for_delivery(db, &recipient, |_| Ok(true), 1).unwrap();
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].store_ref.message_id, "message_2");
+    assert_eq!(claimed[0].status, RuntimeMailboxMessageStatus::Claimed);
+    assert_eq!(claimed[0].body, "new steer");
+    assert_eq!(
+        read_runtime_mailbox_message(db, claimed[0].id).unwrap().unwrap().status,
+        RuntimeMailboxMessageStatus::Claimed
+    );
+    assert_eq!(
+        read_multi_agent_agent(db, path, "child").unwrap().unwrap().lifecycle,
+        AgentLifecycle::Running
+    );
 }
 
 #[test]
@@ -2723,6 +2972,131 @@ fn detach_mark_is_idempotent_and_fenced_by_ownership() {
         mismatch,
         pi_coding_agent::core::session_control_db::CommitMultiAgentDetachMarkResult::Err { .. }
     ));
+}
+
+#[test]
+fn gap_control_store_detached_finalization_suppression_and_replay() {
+    for suppressed in [false, true] {
+        let (_dir, db) = temp_db();
+        let path = "/fixture/job.jsonl";
+        let now = pi_coding_agent::utils::iso_time::now_iso_string();
+        let process_identity = identity(std::process::id(), 1);
+        let mut child = agent_node("job", Some("main"), AgentLifecycle::Running);
+        child.detached = Some(true);
+        child.extra.insert(
+            "suppressTerminalNotification".into(),
+            pi_js_compat::js_json!(suppressed),
+        );
+        create_multi_agent_child_with_runtime_ownership(
+            &db,
+            &CreateMultiAgentChildWithRuntimeOwnershipInput {
+                session_path: path.into(),
+                agent_id: "job".into(),
+                process_identity: process_identity.clone(),
+                owner: owner("supervisor"),
+                now_iso: now.clone(),
+                agent: child,
+            },
+        )
+        .unwrap();
+        let terminal = FinalizeDetachedJobInput {
+            session_path: path.into(),
+            terminal: DetachedJobTerminalInput {
+                job_id: "job".into(),
+                owner: owner("supervisor"),
+                process_identity,
+                output_label: "Bash output".into(),
+                terminal_at: now.clone().into(),
+                tool_call_id: None,
+                duration_ms: Some(25),
+                outcome: DetachedJobOutcome::Completed {
+                    exit_code: Some(0),
+                    summary: Some("finished".into()),
+                },
+                output: DetachedJobTerminalOutput {
+                    label: "Bash output".into(),
+                    path: "/fixture/result.log".into(),
+                    size: 2,
+                    sha256: "checksum".into(),
+                },
+            },
+        };
+        let first = finalize_detached_job(&db, &terminal).unwrap();
+        assert!(matches!(
+            first,
+            FinalizeDetachedJobResult::Ok {
+                terminal_revision: 2,
+                ..
+            }
+        ));
+        assert_eq!(
+            list_runtime_mailbox_messages(&db).unwrap().len(),
+            usize::from(!suppressed)
+        );
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "DELETE FROM multi_agent_terminal_outbox WHERE session_path = ? AND agent_id = 'job'",
+            [path],
+        )
+        .unwrap();
+        assert_eq!(finalize_detached_job(&db, &terminal).unwrap(), first);
+        assert_eq!(
+            list_runtime_mailbox_messages(&db).unwrap().len(),
+            usize::from(!suppressed)
+        );
+    }
+}
+
+#[test]
+fn gap_control_store_same_lifecycle_cancel_adds_suppression_without_command() {
+    let (_dir, db) = temp_db();
+    let path = "/fixture/job.jsonl";
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let identity = identity(std::process::id(), 1);
+    let mut child = agent_node("job", Some("main"), AgentLifecycle::Running);
+    child.detached = Some(true);
+    create_multi_agent_child_with_runtime_ownership(
+        &db,
+        &CreateMultiAgentChildWithRuntimeOwnershipInput {
+            session_path: path.into(),
+            agent_id: "job".into(),
+            process_identity: identity.clone(),
+            owner: owner("supervisor"),
+            now_iso: now.clone(),
+            agent: child,
+        },
+    )
+    .unwrap();
+    let mut input = CommitMultiAgentLifecycleMutationInput {
+        session_path: path.into(),
+        agent_id: "job".into(),
+        process_identity: identity,
+        owner: owner("supervisor"),
+        requested_lifecycle: "cancelling".into(),
+        updated_at: now,
+        detached_cancellation: None,
+    };
+    assert!(matches!(
+        commit_multi_agent_lifecycle_mutation(&db, &input).unwrap(),
+        dbops::CommitMultiAgentLifecycleMutationResult::Ok { .. }
+    ));
+    input.detached_cancellation = Some(dbops::DetachedCancellation {
+        output_label: "Bash output".into(),
+        reason: None,
+        suppress_terminal_notification: Some(true),
+    });
+    assert!(matches!(
+        commit_multi_agent_lifecycle_mutation(&db, &input).unwrap(),
+        dbops::CommitMultiAgentLifecycleMutationResult::Ok { .. }
+    ));
+    let agent = read_multi_agent_agent(&db, path, "job").unwrap().unwrap();
+    assert_eq!(agent.lifecycle, AgentLifecycle::Cancelling);
+    assert_eq!(agent.revision, 3);
+    assert_eq!(
+        agent.extra.get("suppressTerminalNotification"),
+        Some(&pi_js_compat::js_json!(true))
+    );
+    assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
 }
 
 #[test]
@@ -2842,6 +3216,93 @@ fn bootstrap_refuses_to_mutate_owned_rows() {
         .expect("persisted state");
     assert_eq!(state.agents.len(), 2);
     assert_eq!(state.counters.next_agent_number, 1);
+}
+
+#[test]
+fn gap_control_store_legacy_base_channel_and_supervisor_state_remains_writable() {
+    let (_dir, db) = temp_db();
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("CREATE TABLE incoming_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, claimed_at TEXT, completed_at TEXT, error TEXT); CREATE TABLE prompt_history (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, created_at TEXT NOT NULL); CREATE TABLE last_message (id INTEGER PRIMARY KEY CHECK(id=1), role TEXT NOT NULL, content TEXT NOT NULL, updated_at TEXT NOT NULL); CREATE TABLE shared_channel_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sender_session_id TEXT NOT NULL, sender_agent_id TEXT, body TEXT NOT NULL, created_at TEXT NOT NULL); CREATE TABLE supervisor_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, sender_session_id TEXT NOT NULL, project_id TEXT NOT NULL, kind TEXT NOT NULL, payload_json TEXT NOT NULL, deadline_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, claimed_at TEXT, claim_token TEXT, completed_at TEXT, response_json TEXT); PRAGMA user_version=14;").unwrap();
+    conn.execute(
+        "INSERT INTO incoming_messages(id,content,status,created_at) VALUES(11,'legacy incoming','pending',?)",
+        [&now],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO prompt_history(id,content,created_at) VALUES(12,'legacy prompt',?)",
+        [&now],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO last_message VALUES(1,'assistant','legacy reply',?)",
+        [&now],
+    )
+    .unwrap();
+    conn.execute("INSERT INTO shared_channel_messages(id,sender_session_id,body,created_at) VALUES(13,'legacy-sender','legacy channel',?)", [&now]).unwrap();
+    conn.execute("INSERT INTO supervisor_requests(id,sender_session_id,project_id,kind,payload_json,deadline_at,status,created_at) VALUES(14,'legacy-sender','project','supervisor_advisory','{\"question\":\"legacy question\"}','9999-12-31T23:59:59.999Z','pending',?)", [&now]).unwrap();
+    conn.execute_batch("CREATE TABLE multi_agent_agents (session_path TEXT NOT NULL, agent_id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(session_path,agent_id));").unwrap();
+    let legacy_agent = agent_node("legacy", Some("main"), AgentLifecycle::Running);
+    conn.execute(
+        "INSERT INTO multi_agent_agents VALUES('/fixture/legacy','legacy',?,?)",
+        rusqlite::params![
+            js_json::stringify_lossless(&js_json::to_value(&legacy_agent).unwrap()),
+            now
+        ],
+    )
+    .unwrap();
+    drop(conn);
+    assert_eq!(
+        read_multi_agent_agent(&db, "/fixture/legacy", "legacy")
+            .unwrap()
+            .unwrap()
+            .display_name,
+        "Scout"
+    );
+    dbops::update_multi_agent_agent_display_name(&db, "/fixture/legacy", &"legacy".into(), &"Renamed".into()).unwrap();
+    assert_eq!(
+        read_multi_agent_agent(&db, "/fixture/legacy", "legacy")
+            .unwrap()
+            .unwrap()
+            .display_name,
+        "Renamed"
+    );
+    let incoming = claim_latest_incoming_message(&db, &"session".into()).unwrap().unwrap();
+    assert_eq!(incoming.id, 11);
+    assert_eq!(incoming.content, "legacy incoming");
+    complete_incoming_message(&db, 11).unwrap();
+    assert_eq!(read_incoming_message_status(&db, 11).unwrap(), Some("completed".into()));
+    assert_eq!(read_prompt_history(&db, 10).unwrap(), ["legacy prompt"]);
+    record_prompt_history_entry(&db, "new prompt").unwrap();
+    assert_eq!(read_prompt_history(&db, 10).unwrap(), ["new prompt", "legacy prompt"]);
+    assert_eq!(read_last_message(&db).unwrap().unwrap().content, "legacy reply");
+    write_last_message(&db, "assistant", "new reply").unwrap();
+    assert_eq!(read_last_message(&db).unwrap().unwrap().content, "new reply");
+    let messages = list_shared_channel_messages_after(&db, 0, 20, i64::MAX).unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].id, 13);
+    assert_eq!(messages[0].body, "legacy channel");
+    let channel_id = post_shared_channel_message(
+        &db,
+        &PostSharedChannelMessageInput {
+            sender: RuntimeMailboxAddress {
+                session_id: "session".into(),
+                agent_id: None,
+            },
+            body: "new channel".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(channel_id, 14);
+    let request = claim_next_supervisor_request(&db, &"claim".into()).unwrap().unwrap();
+    assert_eq!(request.id, 14);
+    assert!(request.reply_to.is_none());
+    let response = pi_js_compat::js_json!({"kind":"advisory","text":"new guidance"});
+    complete_supervisor_request(&db, 14, &"claim".into(), &response).unwrap();
+    assert_eq!(
+        read_supervisor_request(&db, 14).unwrap().unwrap().response,
+        Some(response)
+    );
 }
 
 #[test]

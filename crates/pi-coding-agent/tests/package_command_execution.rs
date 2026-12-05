@@ -1147,3 +1147,48 @@ fn package_config_effects_struct_exposes_the_host_values() {
     assert_eq!(effects.install_context().package_dir, context.package_dir);
     assert_eq!(effects.install_context().exec_path, context.exec_path);
 }
+
+#[tokio::test]
+async fn gap_interactive_config_ignores_flags_with_last_trust_override_winning() {
+    let root = temp_dir("config-ignored-flags");
+    let project = root.join("project");
+    fs::create_dir_all(project.join(".pi/extensions")).unwrap();
+    let extension = project.join(".pi/extensions/local.ts");
+    fs::write(&extension, "export default () => {};").unwrap();
+    let effects = FakeEffects::new(&project, &agent_dir("config-ignored-flags"), bun_install_context(&root));
+    for flags in [
+        [
+            "config",
+            "--help",
+            "--unknown",
+            "positional",
+            "--local",
+            "--approve",
+            "--no-approve",
+        ],
+        [
+            "config",
+            "--help",
+            "--unknown",
+            "positional",
+            "--local",
+            "--no-approve",
+            "--approve",
+        ],
+    ] {
+        let outcome = execute_config_command(&args(&flags), &effects).await.unwrap().unwrap();
+        assert_eq!(outcome.exit_code, Some(0));
+        assert!(outcome.stderr.is_empty(), "{:?}", outcome.stderr);
+    }
+    let requests = effects.config_requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].extensions.is_empty());
+    assert_eq!(
+        requests[1]
+            .extensions
+            .iter()
+            .map(|resource| resource.path.clone())
+            .collect::<Vec<_>>(),
+        vec![JsString::from(extension.display().to_string())]
+    );
+}

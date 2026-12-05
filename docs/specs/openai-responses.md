@@ -6,6 +6,7 @@ The direct Azure OpenAI adapter is not part of this contract. See the [direct-pr
 
 ## What it must do
 
+- [x] Subtract cached and cache-write tokens from input tokens, and report each in its own usage field.
 - [x] Set `max_output_tokens` to at least 16 when `maxTokens` is truthy.
 - [x] Forward a configured `compat.openRouterRouting` value as the Responses request's `provider` field.
 - [x] Truncate replayed tool-call IDs to64 UTF-16 units with a hash suffix so distinct IDs remain distinct and paired with their results.
@@ -53,9 +54,7 @@ The direct Azure OpenAI adapter is not part of this contract. See the [direct-pr
 - `crates/pi-ai/tests/openai_responses_shared.rs` — native output-state assertions for malformed arguments, failed images, incomplete responses, and unfinished calls.
 - `crates/pi-ai/tests/types.rs` — `AssistantMessage.retryAfterMs` round-trip and omission.
 
-## Known gaps (current cycle)
-
-- [ ] Subtract cached and cache-write tokens from input tokens, and report each in its own usage field — no automated test since the TS oracle removal.
+- `crates/pi-ai/tests/openai_responses_shared.rs::completed_usage_excludes_cache_read_and_write_from_input` — checks literal input, output, cache-read, cache-write and total usage from a completed response.
 
 - OpenAI Completions and Codex retry-delay fields are tracked separately in [retry-after parsing](retry-after.md).
 

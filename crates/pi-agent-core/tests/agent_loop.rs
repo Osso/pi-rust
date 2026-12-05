@@ -60,6 +60,46 @@ fn agent_message(message: pi_ai::types::UserMessage) -> AgentMessage {
 }
 
 #[tokio::test]
+async fn agent_populates_provider_context_with_sequential_tool_metadata() {
+    let mut tool = TestTool::no_args("lookup", || panic!("tool should not execute"));
+    tool.label = "Look up a file".into();
+    tool.description = "Search the file index".into();
+    tool.parameters = serde_json::json!({"type":"object","properties":{"name":{"type":"string"}}});
+    tool.execution_mode = Some(ToolExecutionMode::Sequential);
+    tool.prepare_arguments = Some(Arc::new(Ok));
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let observed = captured.clone();
+    let stream_fn: pi_agent_core::agent::StreamFn = Arc::new(move |_, request_context, _| {
+        observed
+            .lock()
+            .unwrap()
+            .push(serde_json::to_string(&request_context.tools).unwrap());
+        Box::pin(async {
+            let (sender, stream) = create_assistant_message_event_stream();
+            sender.push(AssistantMessageEvent::Done {
+                reason: pi_ai::types::DoneReason::Stop,
+                message: text_assistant("done"),
+            });
+            Ok(stream)
+        })
+    });
+    let stream = agent_loop(
+        vec![agent_message(user("find a file"))],
+        context(Vec::new(), vec![Arc::new(tool)]),
+        config(),
+        None,
+        Some(stream_fn),
+    );
+    collect_events(stream).await.1.unwrap();
+    assert_eq!(
+        *captured.lock().unwrap(),
+        [
+            r#"[{"name":"lookup","label":"Look up a file","description":"Search the file index","parameters":{"type":"object","properties":{"name":{"type":"string"}}},"executionMode":"sequential"}]"#
+        ]
+    );
+}
+
+#[tokio::test]
 async fn does_not_resume_tools_from_failed_restored_assistants() {
     for reason in [StopReason::Error, StopReason::Aborted] {
         let mut restored = tool_use(vec![AssistantContent::ToolCall(tool_call(

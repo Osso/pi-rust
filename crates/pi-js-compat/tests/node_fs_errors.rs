@@ -195,3 +195,56 @@ fn two_path_rename_and_copyfile_messages_match_node() {
     }
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn mkdtemp_creates_distinct_private_directories_with_exact_prefix() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = mkdtemp(&std::env::temp_dir().join("pi-mkdtemp-").to_str().unwrap().into()).unwrap();
+    let fixture = Fixture(PathBuf::from(root.to_utf8().unwrap()));
+    let prefix = fixture.0.join("é-prefix-");
+    let prefix = prefix.to_str().unwrap();
+    let first = mkdtemp(&prefix.into()).unwrap();
+    let second = mkdtemp(&prefix.into()).unwrap();
+    assert_ne!(first, second);
+    for result in [first, second] {
+        let path = result.to_utf8().unwrap();
+        let suffix = path.strip_prefix(prefix).unwrap();
+        assert_eq!(suffix.len(), 6);
+        assert!(suffix.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+        let metadata = fs::metadata(path).unwrap();
+        assert!(metadata.is_dir());
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
+    }
+}
+
+#[test]
+fn mkdtemp_rejects_nul_prefix_as_coded_type_error() {
+    let error = mkdtemp(&"a\0b".into()).unwrap_err();
+    assert_eq!(
+        error.constructor_class(),
+        pi_js_compat::node_error::NativeErrorClass::TypeError
+    );
+    assert_eq!(error.name, "TypeError");
+    assert_eq!(
+        error.message,
+        r"The argument 'prefix' must be a string, Uint8Array, or URL without null bytes. Received 'a\x00b'"
+    );
+    assert_eq!(error.value().to_serde().unwrap()["code"], "ERR_INVALID_ARG_VALUE");
+}
+
+#[test]
+fn mkdtemp_reports_unexpanded_template_on_missing_parent() {
+    let root = mkdtemp(&std::env::temp_dir().join("pi-mkdtemp-").to_str().unwrap().into()).unwrap();
+    let fixture = Fixture(PathBuf::from(root.to_utf8().unwrap()));
+    let prefix = fixture.0.join("missing/prefix-");
+    let prefix = prefix.to_str().unwrap();
+    let error = mkdtemp(&prefix.into()).unwrap_err();
+    let template = format!("{prefix}XXXXXX");
+    assert_eq!(
+        error.value().to_serde().unwrap(),
+        json!({
+            "name": "Error", "code": "ENOENT", "errno": -2, "syscall": "mkdtemp",
+            "path": template, "message": format!("ENOENT: no such file or directory, mkdtemp '{template}'"),
+        })
+    );
+}

@@ -13,6 +13,9 @@ These model tools send messages to local or remote agents and their parent sessi
 - [x] While a session streams without a delivery checkpoint, a pending steer whose target checkpoint is not `when_waiting` detaches running tools without delivering the steer. A `when_waiting` steer does not trigger detachment; the pending row remains until a valid checkpoint.
 - [x] Reject main/supervisor routing to known local sessions with only child listeners.
 
+- [x] Expose the exact body/toHost schemas, descriptions and guidelines
+- [x] Check for caller-eligible pending runtime messages without claiming them
+
 ## How it works
 
 - [Routing traceability](../porting/traceability/session-message-route.md)
@@ -33,11 +36,12 @@ These model tools send messages to local or remote agents and their parent sessi
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_detach.rs::pending_steer_detaches_running_tools_without_delivering_before_a_checkpoint`
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_detach.rs::when_waiting_steer_does_not_detach_tools_during_streaming`
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs::main_route_rejects_attached_child_session_and_keeps_direct_child_delivery` — tool-level child-only rejection for `main` and `supervisor`; nothing is queued.
+- `crates/pi-coding-agent/tests/agents_core_runtime.rs::mailbox_registration_includes_question_relay_tools`: exact registered descriptions, guidelines, body and target schemas.
+- `crates/pi-coding-agent/tests/session_control_db.rs::gap_agent_mailbox_pending_probe_does_not_claim_rows`: eligible and ineligible messages, caller scope, unchanged pending statuses and claim fields.
 
 ## Known gaps (current cycle)
 
-- [ ] Expose the exact body/toHost schemas, descriptions and guidelines — no automated test since the TS oracle removal.
-- [ ] Check for caller-eligible pending runtime messages without claiming them — no automated test since the TS oracle removal.
+None.
 
 ## Out of scope
 

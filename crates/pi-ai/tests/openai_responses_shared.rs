@@ -229,6 +229,29 @@ fn stream_error(
 }
 
 #[test]
+fn completed_usage_excludes_cache_read_and_write_from_input() {
+    let model = model("openai", "openai-responses", "gpt-5.5");
+    let mut output = AssistantMessage::empty("openai-responses", "openai", "gpt-5.5", 1234.0);
+    run_stream_events(
+        vec![json!({
+            "type": "response.completed",
+            "response": {"id": "resp_cache_write", "status": "completed", "usage": {
+                "input_tokens": 12000, "output_tokens": 20, "total_tokens": 12020,
+                "input_tokens_details": {"cached_tokens": 4000, "cache_write_tokens": 7000}
+            }}
+        })],
+        &mut output,
+        &model,
+    )
+    .expect("completed response");
+    assert_eq!(output.usage.input, 1000.0);
+    assert_eq!(output.usage.output, 20.0);
+    assert_eq!(output.usage.cache_read, 4000.0);
+    assert_eq!(output.usage.cache_write, 7000.0);
+    assert_eq!(output.usage.total_tokens, 12020.0);
+}
+
+#[test]
 fn stream_without_terminal_event_fails() {
     let model = model("openai", "openai-responses", "gpt-5.5");
     let mut output = AssistantMessage::empty("openai-responses", "openai", "gpt-5.5", 1234.0);

@@ -20,6 +20,10 @@ Evidence: [traceability](../porting/traceability/core-ui-input.md).
 - [x] Run shell commands with inherited stdin/stdout/stderr and clear the screen before execution; preserve null statuses for signal/spawn failure.
 - [x] Project lone-surrogate input to U+FFFD at existing String boundaries under [compatibility](compatibility.md#out-of-scope).
 
+### Space Invaders
+
+- [x] Preserve Space Invaders held movement/fire, release, timer, collision, scoring, level, pause/save, restart, rendering and disposal behavior.
+
 ## How it works
 
 - [Source mapping, behavioral matrix and proof limits](../porting/traceability/core-ui-input.md)
@@ -35,10 +39,11 @@ Evidence: [traceability](../porting/traceability/core-ui-input.md).
 
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests`
 - `crates/pi-coding-agent/tests/example_interactive_shell.rs`
+- `crates/pi-coding-agent/tests/extension_example_space_invaders.rs::gap_interactive_space_invaders_held_movement_fire_release_and_save` — real TUI release filtering, timed position and bullet state, pause frame and saved state.
+- `crates/pi-coding-agent/tests/extension_example_space_invaders.rs::gap_interactive_space_invaders_collision_score_restart_and_dispose` — victory, scoring, high score, level restart and no timer requests after disposal.
+- `crates/pi-coding-agent/tests/extension_example_space_invaders.rs::gap_interactive_space_invaders_requires_interactive_mode` — default registration and noninteractive error notification.
 
-## Known gaps (current cycle)
-
-- [ ] Preserve Space Invaders held movement/fire, release, timer, collision, scoring, level, pause/save, restart, rendering and disposal behavior: no automated test since the TS oracle removal.
+## Historical integration evidence
 
 - [x] The three formerly hanging interactive-mode tests (`command_restart_always_restarts_the_process_and_propagates_errors`, `entry_appended_renders_registered_custom_entries`, `render_session_entries_renders_persisted_custom_entries`) pass in about 1 s each (2026-12-04). [Historical proof limits](../porting/traceability/core-ui-input.md#redgreen-mutation-and-compatibility-proof).
 

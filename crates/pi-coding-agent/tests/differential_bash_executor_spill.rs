@@ -199,3 +199,46 @@ fn bash_executor_spill_child() {
     );
     println!("BASH_SPILL:{}", js_json::stringify_lossless(&record));
 }
+
+#[tokio::test]
+async fn executor_spill_uses_mutable_tmpdir_priority() {
+    const CHILD: &str = "PI_EXECUTOR_TMPDIR_CHILD";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = PathBuf::from(root);
+        let after = root.join("after");
+        let payload = vec![b'x'; 60_000];
+        let operations = Arc::new(Operations {
+            chunks: vec![payload.clone()],
+            error: None,
+            saved: Arc::new(Mutex::new(None)),
+        });
+        pi_js_compat::process_env::set("TMPDIR", "");
+        pi_js_compat::process_env::set("TMP", after.to_str().unwrap());
+        let result = execute_bash_with_operations(
+            &"spill".into(),
+            &"/cwd".into(),
+            operations,
+            &BashExecutorOptions::default(),
+        )
+        .await
+        .unwrap();
+        let path = PathBuf::from(encode_node_utf8(&result.full_output_path.unwrap()));
+        assert_eq!(path.parent(), Some(after.as_path()));
+        assert_eq!(std::fs::read(path).unwrap(), payload);
+        assert!(result.truncated);
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let before = root.path().join("before");
+    std::fs::create_dir(&before).unwrap();
+    std::fs::create_dir(root.path().join("after")).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "executor_spill_uses_mutable_tmpdir_priority"])
+        .env(CHILD, root.path())
+        .env("TMPDIR", before)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("1 passed"), "{stdout}");
+}

@@ -148,3 +148,47 @@ fn formats_numbers_like_ecma_262_number_to_string() {
         assert_eq!(js_number_to_string(*value), *expected, "{value}");
     }
 }
+
+#[test]
+fn default_locale_formats_grouping_and_numeric_edges() {
+    use pi_js_compat::number::to_locale_string;
+    for (value, expected) in [
+        (0.0, "0"),
+        (-0.0, "-0"),
+        (f64::NAN, "NaN"),
+        (f64::INFINITY, "∞"),
+        (f64::NEG_INFINITY, "-∞"),
+        (f64::from_bits(1), "0"),
+        (-f64::from_bits(1), "-0"),
+        (f64::MIN_POSITIVE, "0"),
+        (1234567.0, "1,234,567"),
+        (-12345.25, "-12,345.25"),
+        (1e21, "1,000,000,000,000,000,000,000"),
+        (1_000_000_000_000_000_128.0, "1,000,000,000,000,000,100"),
+    ] {
+        assert_eq!(to_locale_string(value), expected, "{value:?}");
+    }
+    let maximum = format!("179,769,313,486,231,570{}", ",000".repeat(97));
+    assert_eq!(to_locale_string(f64::MAX), maximum);
+}
+
+#[test]
+fn default_locale_rounds_shortest_decimal_half_away_from_zero() {
+    use pi_js_compat::number::to_locale_string;
+    for (midpoint, below, at) in [
+        (0.0005_f64, "0", "0.001"),
+        (0.9995, "0.999", "1"),
+        (1.0005, "1", "1.001"),
+        (1.2345, "1.234", "1.235"),
+        (12.9995, "12.999", "13"),
+        (999.9995, "999.999", "1,000"),
+    ] {
+        let previous = f64::from_bits(midpoint.to_bits() - 1);
+        let next = f64::from_bits(midpoint.to_bits() + 1);
+        assert_eq!(to_locale_string(previous), below, "{previous}");
+        assert_eq!(to_locale_string(midpoint), at, "{midpoint}");
+        assert_eq!(to_locale_string(next), at, "{next}");
+        assert_eq!(to_locale_string(-midpoint), format!("-{at}"));
+        assert_eq!(to_locale_string(-previous), format!("-{below}"));
+    }
+}

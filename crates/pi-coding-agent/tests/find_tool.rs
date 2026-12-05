@@ -822,3 +822,38 @@ fn find_fd_combined_caps_emit_refinement_then_byte_warning() {
     assert_eq!(details["truncation"]["truncated"], json!(true));
     assert_eq!(details["truncation"]["outputLines"], json!(409));
 }
+
+#[cfg(unix)]
+#[test]
+fn find_fd_preserves_stdout_on_failure_and_trims_stderr_with_js_whitespace() {
+    let script = r#"#!/bin/sh
+if [ "$1" = --version ]; then exit 0; fi
+/bin/cat "$PI_FIND_FIXTURE_ROOT/stdout"
+/bin/cat "$PI_FIND_FIXTURE_ROOT/stderr" >&2
+exit 7
+"#;
+    let Some(root) = isolated_find_fixture(
+        "find_fd_preserves_stdout_on_failure_and_trims_stderr_with_js_whitespace",
+        Some(script),
+    ) else {
+        return;
+    };
+    let mut stderr = "\u{feff}\u{a0}\t\u{85}failure ".as_bytes().to_vec();
+    stderr.extend_from_slice(&[0xff]);
+    stderr.extend_from_slice("\u{85}\r\n\u{a0}".as_bytes());
+    std::fs::write(root.join("stderr"), stderr).unwrap();
+    std::fs::write(root.join("stdout"), b"").unwrap();
+    let tool = FindTool::new(root.to_str().unwrap());
+    assert_eq!(
+        execute(&tool, json!({"pattern":"*"})).unwrap_err(),
+        "\u{85}failure �\u{85}"
+    );
+    std::fs::write(root.join("stdout"), format!("{}/valid\r", root.display())).unwrap();
+    assert_eq!(text(&execute(&tool, json!({"pattern":"*"})).unwrap()), "valid");
+    std::fs::write(root.join("stdout"), b"").unwrap();
+    std::fs::write(root.join("stderr"), "\u{feff}\u{a0}\r\n").unwrap();
+    assert_eq!(
+        execute(&tool, json!({"pattern":"*"})).unwrap_err(),
+        "fd exited with code 7"
+    );
+}

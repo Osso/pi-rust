@@ -2910,6 +2910,40 @@ async fn mailbox_registration_includes_question_relay_tools() {
             "answer_question"
         ]
     );
+    let extension = extension.read();
+    let parent = &extension.tools.get("contact_parent").unwrap().definition;
+    let send = &extension.tools.get("send_agent_message").unwrap().definition;
+    let common_guideline = JsString::from(
+        "For send_agent_message and contact_parent, put the complete outgoing message in the required body argument. It is sent verbatim; assistant narration and reasoning are never read. No assistant text is required, and multiple calls in one turn can send distinct bodies.",
+    );
+    assert_eq!(
+        parent.description,
+        "Send the required body verbatim as a child-agent mailbox request to its direct parent. Supply the complete message in body; assistant narration and reasoning are never read."
+    );
+    assert_eq!(
+        parent.prompt_guidelines.as_deref(),
+        Some(std::slice::from_ref(&common_guideline))
+    );
+    assert_eq!(
+        send.description,
+        "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. Unknown local sessions are rejected. Supply the complete message in body; assistant narration and reasoning are never read."
+    );
+    assert_eq!(send.prompt_guidelines.as_deref().unwrap(), [common_guideline, "For a cross-host reply, use the sender's hostname as toHost plus its session ID as toSessionId. Never infer host ownership from a session ID.".into()]);
+    let parent_schema = serde_json::json!({
+        "type":"object", "required":["body"], "additionalProperties":false,
+        "properties": {
+            "body":{"type":"string","minLength":1,"pattern":"\\S","description":"Required nonblank message body, sent verbatim. Independent of assistant text or reasoning."},
+            "fileRefs":{"type":"array","items":{"type":"object","required":["path"],"properties":{"path":{"type":"string"},"label":{"type":"string"}}},"description":"Optional file references to attach."},
+            "threadId":{"type":"string","description":"Optional thread identifier for conversation correlation."}
+        }
+    });
+    assert_eq!(parent.parameters, parent_schema);
+    let mut send_schema = parent_schema;
+    send_schema["required"] = serde_json::json!(["body", "toAgentId"]);
+    send_schema["properties"]["toAgentId"] = serde_json::json!({"type":"string","description":"Target agent ID, or 'main' when sending to another session's main thread."});
+    send_schema["properties"]["toHost"] = serde_json::json!({"type":"string","description":"Target hostname or user@host federated address for a session on another host or user; requires toSessionId. Omit for local delivery."});
+    send_schema["properties"]["toSessionId"] = serde_json::json!({"type":"string","description":"Optional target session ID for direct cross-session mailbox delivery."});
+    assert_eq!(send.parameters, send_schema);
 }
 
 #[tokio::test]

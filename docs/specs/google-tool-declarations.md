@@ -4,6 +4,9 @@ The shared Google converter maps internal tool definitions to Gemini `functionDe
 
 ## What it must do
 
+- [x] Convert string and numeric `const` values in `parametersJsonSchema` to one-value `enum` arrays, including nested object and array schemas.
+- [x] Preserve boolean `const` values, existing `enum` values, property names such as `const`, and the caller's original schema.
+
 ## How it works
 
 - [Google shared API traceability](../porting/traceability/google-shared.md)
@@ -16,10 +19,7 @@ The shared Google converter maps internal tool definitions to Gemini `functionDe
 
 - `crates/pi-ai/tests/google_shared.rs::json_schema_parameters_keep_their_meta_keys` — independently checks the native caller's `Tool.parameters` integrity for a schema with metadata keys.
 
-## Known gaps (current cycle)
-
-- [ ] Convert string and numeric `const` values in `parametersJsonSchema` to one-value `enum` arrays, including nested object and array schemas — no automated test since the TS oracle removal.
-- [ ] Preserve boolean `const` values, existing `enum` values, property names such as `const`, and the caller's original schema — no automated test since the TS oracle removal.
+- `crates/pi-ai/tests/google_shared.rs::json_schema_const_conversion_preserves_other_keywords_and_original` — checks nested constant conversion, unaffected schema entries and the unchanged caller schema.
 
 ## Out of scope
 

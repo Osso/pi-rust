@@ -195,6 +195,42 @@ mod tests {
     const NO_DEADLINE_ISO: &str = "9999-12-31T23:59:59.999Z";
 
     #[test]
+    fn gap_mailbox_retention_literal_clock_and_birth_cases() {
+        assert_eq!(MAILBOX_MESSAGE_RETENTION_MS, 86_400_000);
+        for (birth, now, expired) in [
+            ("1970-01-01T00:00:00.000Z", 86_399_999.5, false),
+            ("1970-01-01T00:00:00.000Z", 86_400_000.0, true),
+            ("1969-12-31T23:59:59.999Z", 86_399_999.0, true),
+            ("1970-01-02T00:00:00.000Z", 0.0, false),
+            ("1970-01-01T01:00:00+01:00", 86_400_000.0, true),
+            ("1970-01-01T00:00:00.000Z", f64::NAN, false),
+            ("1970-01-01T00:00:00.000Z", f64::INFINITY, true),
+            ("1970-01-01T00:00:00.000Z", f64::NEG_INFINITY, false),
+            ("+275760-09-13T00:00:00.000Z", 0.0, false),
+            ("+275760-09-13T00:00:00.001Z", f64::NAN, true),
+            ("not-a-date", f64::NEG_INFINITY, true),
+            ("", 0.0, true),
+        ] {
+            assert_eq!(
+                is_mailbox_message_expired(Some(&birth.into()), now),
+                expired,
+                "{birth} at {now}"
+            );
+        }
+        for birth in [
+            JsValue::Null,
+            JsValue::Bool(false),
+            JsValue::Number(0.0),
+            JsValue::Array(vec![]),
+            JsValue::Object(JsObject::new()),
+            JsValue::String(JsString::from_utf16(vec![0xd800])),
+        ] {
+            assert!(is_mailbox_message_expired(birth.as_string(), f64::NAN));
+        }
+        assert!(is_mailbox_message_expired(None, f64::NEG_INFINITY));
+    }
+
+    #[test]
     fn gap_control_store_mailbox_cleanup_uses_exact_birth_boundary() {
         let db = Connection::open_in_memory().unwrap();
         super::super::schema::initialize_schema(&db, None).unwrap();

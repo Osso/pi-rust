@@ -4,6 +4,7 @@
 
 ## What it must do
 
+- [x] Treat parsed HTTP errors as API errors, not network failures. Retry network errors by source error class rather than quota-message text.
 - [x] Stream SSE and WebSocket text/reasoning/tool output, usage, errors and stop reasons; preserve immutable per-event partial snapshots under the approved owned-event contract.
 - [x] Retain session/account-scoped WebSocket continuation, retry/discard paths, cleanup, request IDs, and source no-SSE-fallback behavior. Prove real idle/age/concurrent-busy lifetimes.
 - [x] Retry a missing cached continuation once on a new WebSocket with full context. Do not emit the failed attempt as an error or duplicate the start event.
@@ -61,9 +62,8 @@ Direct `streamSimple` setup throws are native Result errors. Only the lazy adapt
 - `crates/pi-ai/tests/openai_codex_responses.rs::websocket_retries_missing_cached_continuation_with_full_context_once`
 - `crates/pi-ai/tests/types.rs` (public event-type witness).
 
-## Known gaps (current cycle)
-
-- [ ] Treat parsed HTTP errors as API errors, not network failures. Retry network errors by source error class rather than quota-message text — no automated test since the TS oracle removal.
+- `crates/pi-ai/tests/openai_codex_responses.rs::parsed_http_errors_do_not_retry_as_network_errors` — checks request counts and final errors for HTTP 400 and 403.
+- `crates/pi-ai/tests/openai_codex_responses.rs::network_rejection_with_quota_message_retries_and_recovers` — checks retry notification and successful result after a quota-shaped network rejection.
 
 
 ## Out of scope

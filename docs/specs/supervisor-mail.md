@@ -11,6 +11,9 @@ Supervisor mail routes local and remote Supervisor requests, replies, question a
 - [x] Keep an unclaimed question answer available to the inbox; drop a late escalation only when the same question was answered locally.
 - [x] Answer inspection mail on the host that owns the session without waking that session.
 
+- [x] Cancel only the request matching its sender session and route request ID, when its status is pending, claimed, or escalated; do not cancel completed questions
+- [x] Include `localAnswers` in cancellation input and the remote envelope, and store those answers with `answeredBy: "local"`
+
 ## How it works
 
 - Persisted request and mailbox details: [session-control DB traceability](../porting/traceability/session-control-db.md).
@@ -33,11 +36,12 @@ Supervisor mail routes local and remote Supervisor requests, replies, question a
 - `crates/pi-coding-agent/tests/supervisor_mail.rs`
 - `crates/pi-coding-agent/tests/supervisor_inspect_session.rs`
 - `crates/pi-coding-agent/tests/host_relay_store.rs`
+- `crates/pi-coding-agent/tests/supervisor_mail.rs::gap_supervisor_mail_cancellation_is_route_and_status_scoped`: matching sender and request ID, pending/claimed/escalated cancellation, completed refusal.
+- `crates/pi-coding-agent/tests/supervisor_mail.rs::gap_supervisor_mail_remote_cancel_preserves_local_answers`: remote envelope contains `localAnswers`; recipient stores normalized answers with `answeredBy: "local"`.
 
 ## Known gaps (current cycle)
 
-- [ ] Cancel only the request matching its sender session and route request ID, when its status is pending, claimed, or escalated; do not cancel completed questions — no automated test since the TS oracle removal.
-- [ ] Include `localAnswers` in cancellation input and the remote envelope, and store those answers with `answeredBy: "local"` — no automated test since the TS oracle removal.
+None.
 
 ## Out of scope
 

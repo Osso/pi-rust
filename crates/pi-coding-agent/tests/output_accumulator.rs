@@ -275,3 +275,53 @@ fn finish_is_idempotent_and_flushes_pending_bytes() {
 
     assert_eq!(output.snapshot(SnapshotOptions::default()).unwrap().content, "\u{FFFD}");
 }
+
+#[test]
+fn accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close() {
+    const CHILD: &str = "PI_ACCUMULATOR_TMPDIR_CHILD";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = std::path::PathBuf::from(root);
+        let after = root.join("after");
+        let mut output = accumulator(OutputAccumulatorOptions {
+            max_bytes: 1.0,
+            ..Default::default()
+        });
+        pi_js_compat::process_env::set("TMPDIR", "");
+        pi_js_compat::process_env::set("TMP", after.to_str().unwrap());
+        output.append(b"payload").unwrap();
+        output.finish().unwrap();
+        let path = output
+            .snapshot(SnapshotOptions::default())
+            .unwrap()
+            .full_output_path
+            .unwrap();
+        let file = std::path::PathBuf::from(path.to_utf8().unwrap());
+        assert_eq!(file.parent(), Some(after.as_path()));
+        output.close_temp_file().unwrap();
+        pi_js_compat::process_env::set("TMPDIR", root.join("before").to_str().unwrap());
+        let snapshot = output
+            .snapshot(SnapshotOptions {
+                persist_if_truncated: true,
+            })
+            .unwrap();
+        assert_eq!(snapshot.full_output_path, Some(path));
+        assert_eq!(fs::read(file).unwrap(), b"payload");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let before = root.path().join("before");
+    fs::create_dir(&before).unwrap();
+    fs::create_dir(root.path().join("after")).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "output_accumulator::accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close",
+        ])
+        .env(CHILD, root.path())
+        .env("TMPDIR", before)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("1 passed"), "{stdout}");
+}

@@ -90,3 +90,23 @@ fn generic_serde_preserves_finite_numeric_meaning_without_range_errors() {
     .unwrap();
     assert!(absent["optional"].is_null());
 }
+
+#[test]
+fn attributed_serde_fractions_write_literal_json_decimals() {
+    for (value, expected) in [
+        (0.000003, r#"{"scalar":0.000003,"optional":0.000003}"#),
+        (0.0000003, r#"{"scalar":3e-7,"optional":3e-7}"#),
+        (-0.125, r#"{"scalar":-0.125,"optional":-0.125}"#),
+        (
+            0.30000000000000004,
+            r#"{"scalar":0.30000000000000004,"optional":0.30000000000000004}"#,
+        ),
+        (1e21, r#"{"scalar":1e+21,"optional":1e+21}"#),
+    ] {
+        let fields = NumericFields {
+            scalar: value,
+            optional: Some(value),
+        };
+        assert_eq!(serde_json::to_string(&fields).unwrap(), expected);
+    }
+}

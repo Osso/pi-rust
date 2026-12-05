@@ -17,6 +17,7 @@
 - [x] Provide JSON-value Boolean and fallible String coercions without losing UTF-16 units; objects shadowing `toString` throw rather than silently stringify.
 - [x] Provide ToNumber over JsValue: primitive numeric identity (including signed zero/nonfinite), null/boolean conversion, shared StringNumericLiteral parsing after lossless ordinary object/array conversion, and explicit conversion errors. No UTF16 replacement at string conversion.
 - [x] Keep legacy serde parse behavior, including replacement before duplicate-key collision handling. Explicit later lossy conversion need not produce the same collisions as legacy parsing.
+- [x] Preserve existing null/bool/number/array/object support and V8 diagnostic text/UTF-16 positions.
 
 ## JS-visible serde boundaries
 
@@ -41,6 +42,9 @@ The audit has six uncertain groups (despite the brief's count of five): scanning
 
 ## Tests asserting this spec
 
+- `crates/pi-js-compat/tests/js_json_lossless.rs::lossless_json_reports_utf16_positions_and_offending_units` — asserts diagnostic UTF-16 identity including split pairs and multiline positions.
+- `crates/pi-js-compat/tests/js_json_lossless.rs::legacy_parse_replaces_before_collisions_and_preserves_original_slot` — asserts nested arrays/objects and primitive values including null and booleans.
+
 - `crates/pi-js-compat/tests/checked_scalar_projection.rs` — checked adapter rejects NaN/±Infinity at root/array/nested-object depth.
 - `crates/pi-ai/tests/native_number_decode.rs` — actual message/content unions retain native numbers and UTF-16.
 - `crates/pi-js-compat/tests/js_value_deserializer.rs` — direct float/optional/integer/native-key/value/enum/sequence/map-key decoding.
@@ -49,8 +53,6 @@ The audit has six uncertain groups (despite the brief's count of five): scanning
 - `crates/pi-js-compat/tests/image_generator_coercion.rs` — truthiness and String conversion.
 
 ## Known gaps (current cycle)
-
-- [ ] Preserve existing null/bool/number/array/object support and V8 diagnostic text/UTF-16 positions — no automated test since the TS oracle removal.
 
 - [x] Model-data consumption (`f2ec514`, timestamp adapter `3e6cb09`) no longer needs verification: frozen `4f9e6f8a4` removed `model-data.ts`/`check-model-data.ts`, and the native module, validator and tests were deleted ([model-data tools — retired](model-data-tools.md)).
 

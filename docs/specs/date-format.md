@@ -4,7 +4,10 @@ The sole `pi_js_compat::date::to_locale_string` authority formats the frozen con
 
 ## What it must do
 
-See Known gaps for the requirements that no longer have automated tests.
+- [x] Apply TimeClip at Date construction, including fractional milliseconds, invalid numbers and the inclusive ±8.64e15ms bounds.
+- [x] Retain the original Gregorian year over the full JavaScript Date range; local calendar fields must not stop at Jiff's calendar bounds.
+- [x] Format DateTimeEnUs, TimeEnUs and TimeEnGb from the same local-calendar authority; Invalid Date is a string, not an unavailable-calendar error.
+- [x] Resolve historical second offsets, future DST and local day/year crossings; equivalent-year mapping changes only the offset lookup.
 
 ## How it works
 
@@ -19,16 +22,16 @@ See Known gaps for the requirements that no longer have automated tests.
 
 ## Tests asserting this spec
 
+- `crates/pi-js-compat/tests/date.rs::date_construction_clips_fractional_milliseconds_and_inclusive_bounds` — asserts truncation, invalid values and inclusive endpoints.
+- `crates/pi-js-compat/tests/date.rs::locale_date_formats_cover_wide_years_and_invalid_dates` — checks all three layouts across the Date range and invalid inputs.
+- `crates/pi-js-compat/tests/date.rs::local_date_fields_preserve_gregorian_year_and_offset_at_range_edges` — asserts original years, second offsets, summer/winter offsets and local day/year crossings.
+
 - `crates/pi-js-compat/tests/date.rs`: local date fields, DST transitions and UTC field conversion.
 
 - Existing date parser and native calendar tests remain the regression gate.
 
 ## Known gaps (current cycle)
 
-- [ ] Apply TimeClip at Date construction, including fractional milliseconds, invalid numbers and the inclusive ±8.64e15ms bounds: no automated test since the TS oracle removal.
-- [ ] Retain the original Gregorian year over the full JavaScript Date range; local calendar fields must not stop at Jiff's calendar bounds: no automated test since the TS oracle removal.
-- [ ] Format DateTimeEnUs, TimeEnUs and TimeEnGb from the same local-calendar authority; Invalid Date is a string, not an unavailable-calendar error: no automated test since the TS oracle removal.
-- [ ] Resolve historical second offsets, future DST and local day/year crossings; equivalent-year mapping changes only the offset lookup: no automated test since the TS oracle removal.
 - [ ] Route tool completion and example date displays through this authority, without a separate local formatter or early integer clamp: no automated test since the TS oracle removal.
 
 - [x] Final gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.

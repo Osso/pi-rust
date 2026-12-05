@@ -840,6 +840,65 @@ async fn zstd_compresses_sse_request_bodies() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn parsed_http_errors_do_not_retry_as_network_errors() {
+    for status in [400, 403] {
+        let fetch = RecordingFetch::new(vec![
+            ScriptedResponse::json(status, r#"{"error":{"message":"Monthly usage limit reached"}}"#),
+            sse_response(&text_sse("completed", None)),
+        ]);
+        let mut opts = options(fetch.clone(), Transport::Sse);
+        opts.stream.request.max_retries = Some(1.0);
+        let (_, result) = collect(stream(model(), context(), opts)).await;
+        assert_eq!(fetch.requests().len(), 1);
+        assert_eq!(result.stop_reason, StopReason::Error);
+        assert_eq!(result.error_message.unwrap(), "Monthly usage limit reached");
+    }
+}
+
+struct QuotaTextNetworkFailure {
+    failed: std::sync::atomic::AtomicBool,
+    success: Arc<RecordingFetch>,
+}
+
+impl Fetch for QuotaTextNetworkFailure {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        signal: Option<pi_js_compat::abort::AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        if !self.failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Box::pin(async { Err(CallbackError::new("Monthly usage limit reached")) });
+        }
+        self.success.fetch(request, signal)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn network_rejection_with_quota_message_retries_and_recovers() {
+    let success = RecordingFetch::new(vec![sse_response(&text_sse("completed", None))]);
+    let fetch = Arc::new(QuotaTextNetworkFailure {
+        failed: false.into(),
+        success: success.clone(),
+    });
+    let retries = Arc::new(Mutex::new(Vec::new()));
+    let captured = retries.clone();
+    let mut opts = options(fetch, Transport::Sse);
+    opts.stream.request.max_retries = Some(1.0);
+    opts.stream.on_retry = Some(Arc::new(move |event, _| {
+        captured.lock().unwrap().push(event.reason);
+        Ok(())
+    }));
+    let (_, result) = collect(stream(model(), context(), opts)).await;
+    assert_eq!(result.stop_reason, StopReason::Stop);
+    assert_eq!(text_of(&result).unwrap(), "Hello");
+    assert_eq!(success.requests().len(), 1);
+    assert_eq!(
+        *retries.lock().unwrap(),
+        [pi_js_compat::js_json::JsString::from("Monthly usage limit reached")]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn uses_exponential_backoff_across_retries() {
     let mut script = Vec::new();
     for _ in 0..3 {

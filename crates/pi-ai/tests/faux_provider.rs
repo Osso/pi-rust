@@ -369,6 +369,54 @@ async fn faux_provider_supports_async_factories_and_reports_factory_errors() {
 }
 
 #[tokio::test]
+async fn tool_metadata_and_lossless_description_reach_whole_tool_consumers() {
+    use pi_ai::api::openai_responses_shared::convert_responses_tools;
+    use pi_ai::utils::estimate::estimate_context_tokens;
+    use pi_js_compat::js_json::{JsString, parse_lossless};
+    let mut tool = Tool::new(
+        "read",
+        JsString::from_utf16(vec![104, 117, 109, 97, 110, 0xd800, 116, 101, 120, 116, 0xdfff]),
+        json!({"type":"object"}),
+    );
+    let faux = faux_provider(RegisterFauxProviderOptions::default());
+    for (label, execution_mode, wire, estimate, input) in [
+        (
+            None,
+            None,
+            r#"[{"name":"read","description":"human\ud800text\udfff","parameters":{"type":"object"}}]"#,
+            25.0,
+            23.0,
+        ),
+        (
+            Some(JsString::from_utf16(vec![82, 101, 97, 100, 0xd800])),
+            Some("sequential".into()),
+            r#"[{"name":"read","label":"Read\ud800","description":"human\ud800text\udfff","parameters":{"type":"object"},"executionMode":"sequential"}]"#,
+            39.0,
+            36.0,
+        ),
+    ] {
+        tool.label = label;
+        tool.execution_mode = execution_mode;
+        let context = Context {
+            system_prompt: None,
+            messages: vec![],
+            tools: Some(vec![tool.clone()]),
+        };
+        assert_eq!(serde_json::to_string(&context.tools).unwrap(), wire);
+        assert_eq!(serde_json::from_str::<Vec<Tool>>(wire).unwrap(), [tool.clone()]);
+        assert_eq!(estimate_context_tokens(&context).tokens, estimate);
+        faux.set_responses(vec![FauxResponseStep::message(faux_assistant_message(
+            "done",
+            Default::default(),
+        ))]);
+        let response = models_helper_complete(&faux, context).await;
+        assert_eq!(response.usage.input, input);
+        let mapped = convert_responses_tools(&[tool.clone()], None);
+        assert_eq!(mapped[0], parse_lossless(r#"{"type":"function","name":"read","description":"human\ud800text\udfff","parameters":{"type":"object"},"strict":false}"#).unwrap());
+    }
+}
+
+#[tokio::test]
 async fn faux_provider_estimates_prompt_and_output_tokens_from_serialized_context() {
     let faux = faux_provider(RegisterFauxProviderOptions::default());
     faux.set_responses(vec![FauxResponseStep::message(faux_assistant_message(

@@ -11,8 +11,13 @@
 - [x] `parse_int(&[u16], radix)` is the sole parseInt API: scan JS whitespace, optional sign, radix0/16 `0x` handling and longest digit prefix directly over native units. Surrogates terminate the prefix; never replace them. Callers share it rather than local parsers.
 - [x] `parse_float_utf16(&[u16])` consumes JS leading whitespace and the ASCII parseFloat prefix without Unicode replacement; lone surrogates terminate the prefix. Delegate to the existing `parse_float(&str)` grammar; preserve negative zero and all binary64 results against pinned Node.
 - [x] Retain other public helper APIs and parseNumber/parseInt/parseFloat/toFixed behavior; toFixed's existing non-finite/large-number formatter delegation uses the corrected primitive.
+- [x] Plain `serde_json` text of attributed fields matches Node `JSON.stringify` for finite fractions.
 
 ## Default locale number formatting
+
+- [x] `number::to_locale_string(f64) -> JsString` is the single default en-US authority: comma grouping, zero to three fractional digits, decimal half-expand rounding, signed zero/rounded negative zero, NaN and ±∞. No arbitrary Intl options or host-locale selection are added.
+- [x] Expand the shared shortest decimal before fractional rounding; do not substitute binary toFixed rounding or truncate fractions.
+- [x] Test default en-US formatting at numeric edges, rounding boundaries, nonfinite values and representative binary64 values.
 
 ## How it works
 
@@ -27,16 +32,16 @@
 
 ## Tests asserting this spec
 
+- `crates/pi-js-compat/tests/differential_number_bits.rs::attributed_serde_fractions_write_literal_json_decimals` — asserts plain serde JSON text for fractional values and a large exponent.
+- `crates/pi-js-compat/tests/number.rs::default_locale_formats_grouping_and_numeric_edges` — asserts signed zeros, grouping, finite extremes, NaN and infinities.
+- `crates/pi-js-compat/tests/number.rs::default_locale_rounds_shortest_decimal_half_away_from_zero` — checks decimal midpoints and adjacent binary64 values in both signs.
+
 - `crates/pi-js-compat/tests/number.rs` — parsing and formatting.
 - `crates/pi-js-compat/tests/differential_number_bits.rs` — finite numeric serde meaning and range handling.
 
 ## Known gaps (current cycle)
 
-- [ ] Plain `serde_json` text of attributed fields matches Node `JSON.stringify` for finite fractions — no automated test since the TS oracle removal.
-- [ ] `number::to_locale_string(f64) -> JsString` is the single default en-US authority: comma grouping, zero to three fractional digits, decimal half-expand rounding, signed zero/rounded negative zero, NaN and ±∞. No arbitrary Intl options or host-locale selection are added — no automated test since the TS oracle removal.
-- [ ] Expand the shared shortest decimal before fractional rounding; do not substitute binary toFixed rounding or truncate fractions — no automated test since the TS oracle removal.
 - [ ] Interactive token display and custom-compaction notifications consume the shared helper; local grouping/rounding copies are deleted. Date locale formatting is a different API and stays unchanged — no automated test since the TS oracle removal.
-- [ ] Test default en-US formatting at numeric edges, rounding boundaries, nonfinite values and representative binary64 values — no automated test since the TS oracle removal.
 
 - Exhaustive coverage of all binary64 values is out of scope.
 - [x] Attributed serde fields (`number::serialize`) write finite fractions and integers outside i64/u64 as a raw `JSON.stringify` fragment, so plain `serde_json` output matches Node (`0.000003`, not ryu's `3e-6`). i64/u64-range integers keep exact stored digits (recorded numeric-extreme difference above 2^53). Every serialized struct `f64` field carries the attribute (map values use `serialize_map`), e.g. the claude-bridge `state.json` writes `"updatedAt":1733000000000`, not `1733000000000.0`. `serde_json::Value` numbers keep ryu spelling; lossless values use `JsValue`.

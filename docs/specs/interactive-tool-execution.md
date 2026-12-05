@@ -8,6 +8,11 @@ Support `coding-agent/src/modes/interactive/components/tool-execution.ts`. [Trac
 
 - [x] Match generic/default/self shells, call/result fallback behavior, renderer state/context and last-component reuse. After a renderer throws, do not pass its visible fallback as the next `lastComponent`.
 - [x] Omit elapsed labels before results unless showLiveElapsed is enabled; final results retain completion time even without a start timestamp. Keep a timed-out `wait_agent` row and its result visible because no agent report follows.
+- [x] Keep call rows visible and run result renderers while output is hidden; unhide the latest result.
+- [x] Completion clocks cover the full JavaScript Date range through the [sole shared date authority](date-format.md).
+- [x] Remove the old per-component interval/poll/deadline behavior; explicit updates drive the component.
+- [x] Preserve fractional/nonfinite image width options through Image rendering; [numeric Image proof](image-numeric-options.md).
+- [x] Convert Kitty images asynchronously, followed by the later display update and requestRender. Pending conversions retain removed rows; preserve the index-keyed replacement race and duplicate work.
 
 ## How it works
 
@@ -25,14 +30,13 @@ Support `coding-agent/src/modes/interactive/components/tool-execution.ts`. [Trac
 - `crates/pi-coding-agent/tests/interactive_components_c.rs`: focused elapsed/result regressions.
 
 - `crates/pi-coding-agent/tests/raw_error_consumer_components.rs` — raw result and argument JSON.
+- `crates/pi-coding-agent/tests/tool_execution_renderer_errors.rs::gap_interactive_hidden_results_keep_renderer_state_current` — hidden calls remain visible, renderer executes and latest output reappears.
+- `crates/pi-coding-agent/tests/tool_execution_renderer_errors.rs::gap_interactive_tool_completion_clock_full_date_range` — UTC clock labels at both Date limits and invalid date beyond the range.
+- `crates/pi-coding-agent/tests/tool_execution_renderer_errors.rs::gap_interactive_tool_rows_request_no_periodic_render` — paused clock advance requests no renders; explicit completion requests one.
+- `crates/pi-coding-agent/tests/tool_execution_renderer_errors.rs::gap_interactive_image_width_options_reach_kitty_protocol` — fractional, infinite and NaN widths produce concrete Kitty sizing parameters.
+- `crates/pi-coding-agent/tests/tool_execution_renderer_errors.rs::gap_interactive_kitty_async_replacement_duplicate_and_removed_row` — duplicate conversions, replaced and removed rows, render order and invalid GIF.
 
-## Known gaps (current cycle)
-
-- [ ] Keep call rows visible and run result renderers while output is hidden; unhide the latest result — no automated test since the TS oracle removal.
-- [ ] Completion clocks cover the full JavaScript Date range through the [sole shared date authority](date-format.md) — no automated test since the TS oracle removal.
-- [ ] Remove the old per-component interval/poll/deadline behavior; explicit updates drive the component — no automated test since the TS oracle removal.
-- [ ] Preserve fractional/nonfinite image width options through Image rendering; [numeric Image proof](image-numeric-options.md) — no automated test since the TS oracle removal.
-- [ ] Convert Kitty images asynchronously, followed by the later display update and requestRender. Pending conversions retain removed rows; preserve the index-keyed replacement race and duplicate work — no automated test since the TS oracle removal.
+## Historical integration evidence
 
 - [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 

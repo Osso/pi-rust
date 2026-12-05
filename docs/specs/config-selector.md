@@ -9,6 +9,8 @@ Match frozen `4f9e6f8a4` `coding-agent/src/modes/interactive/components/config-s
 - [x] Write relative +/- resource patterns to each resource's metadata scope; package filters preserve unrelated resource arrays.
 - [x] Preserve unmatched UTF-16 units in native paths, search, display and persisted patterns.
 - [x] CLI resolves resources once using command settings; legacy local flag does not select a separate view or impose a trust gate.
+- [x] Exact frames, paging, and toggle-render callbacks.
+- [x] `config` ignores help, unknown, positional and local-scope flags; it opens the selector and exits 0 after close. Trust override flags remain last-wins.
 
 
 ## How it works
@@ -27,11 +29,10 @@ Match frozen `4f9e6f8a4` `coding-agent/src/modes/interactive/components/config-s
 - `crates/pi-coding-agent/tests/config_selector.rs`: exact native patterns and raw UTF-16.
 - `crates/pi-coding-agent/tests/config_selector_cli.rs`: terminal lifecycle probes.
 - `crates/pi-coding-agent/tests/package_command_execution.rs`: command resource-resolution/trust boundary.
+- `crates/pi-coding-agent/tests/config_selector.rs::gap_interactive_config_paging_and_toggle_render_callbacks` — exact resource-list frames across pages and one render request per persisted toggle.
+- `crates/pi-coding-agent/tests/package_command_execution.rs::gap_interactive_config_ignores_flags_with_last_trust_override_winning` — ignored help, unknown, positional and local flags; both trust override orders return exit 0.
 
-## Known gaps (current cycle)
-
-- [ ] Exact frames, paging, and toggle-render callbacks: no automated test since the TS oracle removal.
-- [ ] `config` ignores help, unknown, positional and local-scope flags; it opens the selector and exits 0 after close. Trust override flags remain last-wins: no automated test since the TS oracle removal.
+## Historical integration evidence
 
 - [x] Native4, CLI4 (+1 ignored probe), package execution31 and package CLI8 pass at `13e744ba` (see traceability).
 

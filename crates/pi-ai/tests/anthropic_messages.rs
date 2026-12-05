@@ -520,6 +520,65 @@ async fn normalizes_tool_call_ids_in_request_messages() {
 }
 
 #[tokio::test]
+async fn errored_tool_images_follow_grouped_results_in_order() {
+    let result = |id: &str, error: bool, content: Value| {
+        json!({
+            "role": "toolResult", "toolCallId": id, "toolName": "read", "content": content,
+            "isError": error, "timestamp": 2
+        })
+    };
+    let img = |data: &str| json!({"type":"image","data":data,"mimeType":"image/png"});
+    let wire_img = |data: &str| json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}});
+    let txt = |text: &str| json!({"type":"text","text":text});
+    let (_events, _result, requests) = run_stream(
+        model("anthropic", "claude-haiku-4-5", None),
+        context(
+            json!([
+                user(json!("read files")),
+                result("call_a", true, json!([txt("failed"), img("AAAA"), img("BBBB")])),
+                result("call_b", false, json!([txt("ok"), img("CCCC")])),
+                result("call_c", true, json!([txt("no image")]))
+            ]),
+            None,
+            None,
+        ),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        vec![sse_response(sse(&minimal_events(None)))],
+        None,
+    )
+    .await;
+    let body: Value = serde_json::from_str(requests[0]["body"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        body["messages"][1],
+        json!({"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"call_a","is_error":true,"content":"failed\n(image attached after the tool results)"},
+            {"type":"tool_result","tool_use_id":"call_b","is_error":false,"content":[txt("ok"),wire_img("CCCC")]},
+            {"type":"tool_result","tool_use_id":"call_c","is_error":true,"content":"no image"},
+            txt("Images from the error result of tool call call_a (read):"), wire_img("AAAA"), wire_img("BBBB")
+        ]})
+    );
+}
+
+#[tokio::test]
+async fn root_tool_schema_keyword_reaches_anthropic_request() {
+    let schema = json!({"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"id":{"type":"string"}}});
+    let (_events, _result, requests) = run_stream(
+        model("anthropic", "claude-haiku-4-5", None),
+        context(
+            json!([user(json!("read"))]),
+            None,
+            Some(json!([{"name":"read","description":"Read a file","parameters":schema}])),
+        ),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        vec![sse_response(sse(&minimal_events(None)))],
+        None,
+    )
+    .await;
+    let body: Value = serde_json::from_str(requests[0]["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body["tools"][0]["input_schema"]["$schema"], schema["$schema"]);
+}
+
+#[tokio::test]
 async fn consecutive_tool_results_share_one_user_message() {
     let tool_result = |id: &str, timestamp: i32| {
         json!({
@@ -841,6 +900,47 @@ async fn oauth_tokens_use_claude_code_shaping_and_map_tool_names() {
         .expect("tool call");
     assert_eq!(tool_call["name"], json!("todowrite"));
     assert!(events.iter().any(|event| event["type"] == json!("toolcall_end")));
+}
+
+#[tokio::test]
+async fn empty_sse_data_dispatches_and_clears_raw_error_context() {
+    for prefix in ["event:\n\n", "event:\ndata:\n\nevent:\n\n"] {
+        let body = format!("{prefix}event: message_start\ndata:\n\n");
+        let (_, result, _) = run_stream(
+            model("anthropic", "claude-haiku-4-5", None),
+            context(json!([user(json!("hi"))]), None, None),
+            api_key(),
+            vec![sse_response(body)],
+            None,
+        )
+        .await;
+        assert_eq!(result["stopReason"], "error");
+        assert_eq!(
+            result["errorMessage"],
+            r"Could not parse Anthropic SSE event message_start: Unexpected end of JSON input; data=; raw=event:\nevent: message_start\ndata:"
+        );
+    }
+}
+
+#[tokio::test]
+async fn http_error_body_strips_only_initial_bom() {
+    let json_error = "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"A\u{feff}B\"}}";
+    for (status, body, expected) in [
+        (400, format!("\u{feff}{json_error}"), format!("400 {json_error}")),
+        (500, "\u{feff}A\u{feff}B".into(), "500 A\u{feff}B".into()),
+    ] {
+        let (_, result, requests) = run_stream(
+            model("anthropic", "claude-haiku-4-5", None),
+            context(json!([user(json!("hi"))]), None, None),
+            json!({"apiKey":"test-key","maxRetries":0}),
+            vec![status_response(status, &[], &body)],
+            None,
+        )
+        .await;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(result["stopReason"], "error");
+        assert_eq!(result["errorMessage"], expected);
+    }
 }
 
 #[tokio::test]

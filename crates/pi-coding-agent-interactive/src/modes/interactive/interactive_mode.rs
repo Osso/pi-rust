@@ -15350,6 +15350,105 @@ mod ui_tests {
             .await;
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn gap_interactive_model_candidate_target_errors_preserve_identity() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                *mode.child_view.borrow_mut() = Some(ChildAgentView {
+                    transcript_path: None,
+                    agent_id: "child".into(),
+                    live_session: None,
+                    live_event_subscription: None,
+                    session_manager: None,
+                    watcher: None,
+                    watch_path: None,
+                    reload_deadline: None,
+                    watch_retry_deadline: None,
+                    reload_retries: 0,
+                });
+                let mut failure = CallbackError::new("candidate target unavailable");
+                failure.name = "TypeError".into();
+                failure.code = Some("ETARGET".to_owned());
+                let source = failure.clone();
+                bind_interactive_mode_session_mutation_target_resolver(
+                    &mode,
+                    Arc::new(move || Err(source.clone().into())),
+                );
+                let error = mode.get_model_candidates().unwrap_err();
+                assert_eq!(error.message, "candidate target unavailable");
+                assert_eq!(error.name, "TypeError");
+                assert_eq!(error.code.as_deref(), Some("ETARGET"));
+                assert!(error.original.is_some());
+                let command_error = mode.handle_model_command(Some("faux-2".into())).await.unwrap_err();
+                assert_eq!(command_error.message, failure.message);
+                assert_eq!(command_error.code, failure.code);
+                mode.child_view.borrow_mut().take();
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn gap_interactive_model_selector_resolves_current_target_on_enter() {
+        use crate::bundled_extensions::agents_core::session_factories::AgentSessionMutationTarget;
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let (child_mode, _child_terminal, _child_faux, _child_temp) = build_mode_with_persisted_session().await;
+                let child_session = child_mode.session();
+                let original_child_model = child_session.model().id;
+                let child_target = Arc::new(AgentSessionMutationTarget::new(child_session.clone()));
+                bind_interactive_mode_session_mutation_target_resolver(
+                    &mode,
+                    Arc::new(move || Ok(Some(ResolvedMutationTarget::Interactive(child_target.clone())))),
+                );
+                *mode.child_view.borrow_mut() = Some(ChildAgentView {
+                    transcript_path: None,
+                    agent_id: "child".into(),
+                    live_session: None,
+                    live_event_subscription: None,
+                    session_manager: Some(child_session.session_manager_handle()),
+                    watcher: None,
+                    watch_path: None,
+                    reload_deadline: None,
+                    watch_retry_deadline: None,
+                    reload_retries: 0,
+                });
+                mode.show_model_selector(Some(&"faux-2".into())).unwrap();
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        let frame = pi_tui::utils::strip_terminal_sequences(JsString::join(
+                            mode.editor_container.borrow_mut().render(100),
+                            "\n",
+                        ));
+                        if frame.contains("→ faux-2 [faux]") {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("child selector shows selected model");
+                mode.child_view.borrow_mut().take();
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while mode.session().model().id != "faux-2" {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("selection mutates current main session");
+                assert_eq!(child_session.model().id, original_child_model);
+                assert_eq!(mode.session().model().id, "faux-2");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
     async fn wait_for_terminal_text(terminal: &RefCell<CaptureTerminal>, text: &str) -> bool {
         tokio::time::timeout(Duration::from_secs(3), async {
             while !terminal.borrow().output().contains(text) {

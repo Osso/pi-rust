@@ -4,7 +4,13 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 
 ## What it must do
 
+### Request conversion
+- [x] Preserve a root JSON Schema `$schema` key in tool input schemas.
+- [x] Move images out of errored tool results and place their caption and image blocks after the grouped tool results.
+
 ### Streaming and errors
+- [x] At a blank line, an empty SSE event name with no `data:` lines does not dispatch. Keep the raw lines so they can appear in a later event’s parse error. A `data:` line with an empty value counts as one line: dispatch the SSE frame and clear its raw context.
+- [x] Remove one leading UTF-8 byte order mark from a completed HTTP error body before parsing JSON or reporting plain text. Preserve byte order marks inside the error message.
 - [x] Report an event reader error once. Later reads return `Ok(None)`, even if the reader buffered another event before the error.
 - [x] Keep message-start usage when a `message_delta` event omits usage.
 - [x] If reading an HTTP error body fails, discard partial bytes and use the read failure as error text. Preserve raw string rejections and serialize object rejections as JSON before applying Anthropic's status error formatting.
@@ -25,11 +31,12 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 - `crates/pi-ai/tests/anthropic_messages.rs`
 - `crates/pi-ai/src/api/openai_sdk.rs` — tests for Anthropic error-body read rejection and raw string/object formatting.
 
+- `crates/pi-ai/tests/anthropic_messages.rs::root_tool_schema_keyword_reaches_anthropic_request` — checks the root `$schema` value on the wire.
+- `crates/pi-ai/tests/anthropic_messages.rs::errored_tool_images_follow_grouped_results_in_order` — checks the relocation and grouped wire content.
+- `crates/pi-ai/tests/anthropic_messages.rs::empty_sse_data_dispatches_and_clears_raw_error_context` — checks raw diagnostic context after both empty-frame variants.
+- `crates/pi-ai/tests/anthropic_messages.rs::http_error_body_strips_only_initial_bom` — checks both JSON and plain text error messages.
+
 ## Known gaps (current cycle)
-- [ ] Preserve a root JSON Schema `$schema` key in tool input schemas — no automated test since the TS oracle removal.
-- [ ] Move images out of errored tool results and place their caption and image blocks after the grouped tool results — no automated test since the TS oracle removal.
-- [ ] At a blank line, an empty SSE event name with no `data:` lines does not dispatch. Keep the raw lines so they can appear in a later event’s parse error. A `data:` line with an empty value counts as one line: dispatch the SSE frame and clear its raw context — no automated test since the TS oracle removal.
-- [ ] Remove one leading UTF-8 byte order mark from a completed HTTP error body before parsing JSON or reporting plain text. Preserve byte order marks inside the error message — no automated test since the TS oracle removal.
 - SDK injection and runtime-specific cancellation/body boundaries remain recorded in [traceability](../porting/traceability/anthropic-messages.md).
 
 ## Out of scope

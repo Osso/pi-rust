@@ -11,6 +11,10 @@ Manage the TUI/app keybinding catalog, configuration migration and file loading.
 - [x] Keep an absent file error-free with defaults; retain exact Node read/parse and non-object error messages; show `keybindings.json error: …; using default keybindings` on interactive startup and reload, then clear it after a successful reload.
 - [x] Reload current file contents, including deletion and repeated keys, through the same registry. Without a configured file path, reload keeps existing bindings.
 - [x] Do not rewrite the configuration file while loading or migrating it in memory.
+- [x] Expose the complete ordered TUI/app catalog with exact default keys and visible descriptions; do not add an `app.message.copy` action. Tree fold/unfold ordering is platform-independent.
+- [x] Include the five question-list actions with their specified keys and descriptions: toggle all (`tab`), refresh (`ctrl+r`), new (`ctrl+n`), list up (`k`), and list down (`j`).
+- [x] Preserve an explicitly configured namespaced value, retain unknown extra values and order keys like JavaScript objects.
+- [x] Preserve conflict ordering, key matching and raw UTF-16 file/config values.
 
 ## How it works
 
@@ -28,13 +32,8 @@ Manage the TUI/app keybinding catalog, configuration migration and file loading.
 - `crates/pi-coding-agent/tests/config_selector_cli.rs` — agent-directory overrides are installed by the config selector before input handling.
 - `crates/pi-coding-agent/tests/suite_core_3.rs` and `tests/keybindings.rs` — actual file loading, exact absent/read/parse/non-object errors, defaults and recovery.
 - `crates/pi-coding-agent/tests/support/interactive_audit_native.rs` — startup/reload warnings and recovery.
-
-## Known gaps (current cycle)
-
-- [ ] Expose the complete ordered TUI/app catalog with exact default keys and visible descriptions; do not add an `app.message.copy` action. Tree fold/unfold ordering is platform-independent — no automated test since the TS oracle removal.
-- [ ] Include the five question-list actions with their specified keys and descriptions: toggle all (`tab`), refresh (`ctrl+r`), new (`ctrl+n`), list up (`k`), and list down (`j`) — no automated test since the TS oracle removal.
-- [ ] Preserve an explicitly configured namespaced value, retain unknown extra values and order keys like JavaScript objects — no automated test since the TS oracle removal.
-- [ ] Preserve conflict ordering, key matching and raw UTF-16 file/config values — no automated test since the TS oracle removal.
+- `crates/pi-coding-agent/tests/keybindings.rs::gap_interactive_complete_keybinding_catalog` — literal 93-entry ordered catalog includes exact question actions, defaults, descriptions and excludes message copy.
+- `crates/pi-coding-agent/tests/keybindings.rs::gap_interactive_keybinding_migration_order_and_conflicts` — explicit namespaced overrides, sorted extras, numeric property order, raw surrogate, terminal key matching and ordered conflicts.
 
 ## Out of scope
 

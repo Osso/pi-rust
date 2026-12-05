@@ -6,6 +6,8 @@ One byte-to-line authority for agent-core file reads and coding-agent fd output.
 
 - [x] Preserve the existing agent-core LineBuffer algorithm: CR/LF/CRLF delimiters, lossy UTF-8 only at complete-line/EOF boundaries, no invented final empty line, binary64 line-limit comparison after a completed line.
 - [x] Explicit input chunks split within a UTF-8 scalar or CRLF retain the same public byte/line behavior; online consumers can take completed lines without discarding partial bytes or CRLF state.
+- [x] File reads still stop/close at the requested line limit before FIFO writer EOF and abort a pending FIFO read promptly.
+- [x] FD output uses the same parser, including bare CR and malformed UTF-8; stdout/stderr content and exact JS trimming remain visible through the tool's existing result/error boundaries.
 
 ## How it works
 
@@ -21,14 +23,17 @@ One byte-to-line authority for agent-core file reads and coding-agent fd output.
 
 ## Tests asserting this spec
 
+- `crates/pi-agent-core/tests/harness_env.rs::line_reader_closes_fifo_at_limit_before_writer_eof` — asserts complete lines and closed reader while the writer stays open.
+- `crates/pi-agent-core/tests/harness_env.rs::line_reader_aborts_pending_fifo_read_before_writer_eof` — asserts Abort error before writer EOF after partial data was read.
+- `crates/pi-coding-agent/tests/find_tool.rs::find_fd_decodes_line_endings_and_invalid_bytes_without_trimming_names` — asserts actual fd stdout behavior.
+- `crates/pi-coding-agent/tests/find_tool.rs::find_fd_preserves_stdout_on_failure_and_trims_stderr_with_js_whitespace` — asserts failure results, malformed bytes and exact JS whitespace trimming.
+
 - `crates/pi-coding-agent/tests/find_tool.rs`: native find results, limits, and missing paths.
 - `crates/pi-js-compat/tests/node_readline.rs`: direct chunk-splitting/malformed-byte contract. Added at `230fb91f1`: mixed delimiters and empty lines, CRLF split by an empty chunk, a limit reached after completing a split line and then a CR-terminated line (including drain and subsequent LF), and zero-limit comparison only after a completed line. Fixture coverage recorded by source inspection; no new run result or timing claimed.
 
 ## Known gaps (current cycle)
 
-- [ ] File reads still stop/close at the requested line limit before FIFO writer EOF and abort a pending FIFO read promptly — no automated test since the TS oracle removal.
-- [ ] FD output uses the same parser, including bare CR and malformed UTF-8; stdout/stderr content and exact JS trimming remain visible through the tool's existing result/error boundaries — no automated test since the TS oracle removal.
-
+None.
 
 ## Out of scope
 

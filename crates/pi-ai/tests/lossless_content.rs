@@ -191,6 +191,86 @@ fn empty_context() -> pi_ai::types::Context {
     }
 }
 
+fn tool_description_stream(
+    model: pi_ai::types::Model,
+    context: pi_ai::types::Context,
+    options: pi_ai::request::StreamOptions,
+) -> pi_ai::utils::event_stream::AssistantMessageEventStream {
+    use pi_ai::api::*;
+    match model.api.as_str() {
+        "anthropic-messages" => anthropic_messages::stream(model, context, options),
+        "openai-completions" => openai_completions::stream(model, context, options),
+        "openai-responses" => openai_responses::stream(model, context, options),
+        "openai-codex-responses" => openai_codex_responses::stream(
+            model,
+            context,
+            openai_codex_responses::OpenAICodexResponsesOptions::from_stream_options(options).unwrap(),
+        ),
+        "google-generative-ai" => google_generative_ai::stream(model, context, options),
+        "google-vertex" => google_vertex::stream(model, context, options),
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test]
+async fn retained_chat_request_bodies_preserve_tool_description_but_omit_metadata() {
+    use pi_js_compat::js_json::JsValue;
+    let fixture = r#"{"messages":[{"role":"user","content":"hi","timestamp":0}],"tools":[{"name":"lookup","label":"Lookup","description":"human\ud800text\udfff","parameters":{"type":"object","properties":{}},"executionMode":"sequential"}]}"#;
+    let expected = [104, 117, 109, 97, 110, 0xd800, 116, 101, 120, 116, 0xdfff];
+    let context: pi_ai::types::Context = serde_json::from_str(fixture).unwrap();
+    for (api, provider) in [
+        ("anthropic-messages", "anthropic"),
+        ("openai-completions", "openai"),
+        ("openai-responses", "openai"),
+        ("openai-codex-responses", "openai-codex"),
+        ("google-generative-ai", "google"),
+        ("google-vertex", "google-vertex"),
+    ] {
+        let fetch = std::sync::Arc::new(CaptureRequest::default());
+        let mut options = pi_ai::request::StreamOptions::default();
+        options.request.api_key = Some(if api == "openai-codex-responses" {
+            let payload =
+                pi_js_compat::base64::btoa(br#"{"https://api.openai.com/auth":{"chatgpt_account_id":"acc_test"}}"#);
+            format!(
+                "header.{}.signature",
+                payload.trim_end_matches('=').replace('+', "-").replace('/', "_")
+            )
+            .into()
+        } else {
+            "key".into()
+        });
+        options.request.fetch = Some(fetch.clone());
+        options.request.max_retries = Some(0.0);
+        options.transport = Some(pi_ai::types::Transport::Sse);
+        let result = tool_description_stream(prompt_cache_probe(api, provider), context.clone(), options)
+            .result()
+            .await
+            .unwrap();
+        let requests = fetch.0.lock().unwrap();
+        assert_eq!(requests.len(), 1, "{api}: {:?}", result.error_message);
+        let request = &requests[0];
+        let bytes = request.body.as_ref().unwrap();
+        let decoded = if request
+            .headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("content-encoding") && value == "zstd")
+        {
+            zstd::stream::decode_all(bytes.as_slice()).unwrap()
+        } else {
+            bytes.clone()
+        };
+        let body = parse_lossless(std::str::from_utf8(&decoded).unwrap()).unwrap();
+        let tool: &JsValue = match api {
+            "openai-completions" => &body["tools"][0]["function"],
+            "google-generative-ai" | "google-vertex" => &body["tools"][0]["functionDeclarations"][0],
+            _ => &body["tools"][0],
+        };
+        assert_eq!(tool["description"].as_string().unwrap().units(), expected, "{api}");
+        assert!(tool.get("label").is_none(), "{api}");
+        assert!(tool.get("executionMode").is_none(), "{api}");
+    }
+}
+
 // Frozen openai-responses.ts:200-204 also sends the session ID as a header, whose
 // ByteString conversion rejects the unmatched unit before fetch.
 #[tokio::test]

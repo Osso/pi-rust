@@ -56,3 +56,37 @@ async fn relative_env_paths_decode_raw_process_cwd_like_node() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[tokio::test]
+async fn harness_temporary_paths_read_environment_at_use_time() {
+    const CHILD: &str = "PI_HARNESS_TMPDIR_CHILD";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let environment = env("/cwd");
+        let root = std::path::PathBuf::from(root);
+        let after = root.join("after");
+        pi_js_compat::process_env::set("TMPDIR", "");
+        pi_js_compat::process_env::set("TMP", after.to_str().unwrap());
+        let directory = environment.create_temp_dir(&"probe-".into()).await.unwrap();
+        let directory = std::path::PathBuf::from(directory.to_utf8().unwrap());
+        assert_eq!(directory.parent(), Some(after.as_path()));
+        assert!(directory.is_dir());
+        let file = environment.create_temp_file(Default::default()).await.unwrap();
+        let file = std::path::PathBuf::from(file.to_utf8().unwrap());
+        assert_eq!(file.parent().unwrap().parent(), Some(after.as_path()));
+        assert_eq!(std::fs::read(file).unwrap(), b"");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let before = root.path().join("before");
+    let after = root.path().join("after");
+    std::fs::create_dir(&before).unwrap();
+    std::fs::create_dir(&after).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "harness_temporary_paths_read_environment_at_use_time"])
+        .env(CHILD, root.path())
+        .env("TMPDIR", before)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}

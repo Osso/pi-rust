@@ -80,3 +80,6 @@ pub mod ask_secret_process;
 pub mod example_ssh;
 #[path = "extension_example_forms.rs"]
 pub mod extension_example_forms;
+
+#[path = "extension_example_space_invaders.rs"]
+pub mod extension_example_space_invaders;

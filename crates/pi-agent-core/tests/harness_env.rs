@@ -661,3 +661,101 @@ async fn abort_does_not_run_callbacks_after_settlement() {
     .unwrap();
     assert!(called.load(Ordering::SeqCst));
 }
+
+#[cfg(target_os = "linux")]
+fn create_line_fifo(root: &Path) -> std::path::PathBuf {
+    let path = root.join("lines.fifo");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    path
+}
+
+#[cfg(target_os = "linux")]
+async fn open_fifo_writer(path: &Path) -> std::fs::File {
+    use rustix::fs::{Mode, OFlags, open};
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match open(path, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()) {
+            Ok(fd) => return fd.into(),
+            Err(rustix::io::Errno::NXIO) => (),
+            Err(error) => panic!("open FIFO writer: {error}"),
+        }
+        assert!(tokio::time::Instant::now() < deadline, "reader did not open FIFO");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn line_reader_closes_fifo_at_limit_before_writer_eof() {
+    use std::io::Write;
+    use std::time::Duration;
+    let root = temp_dir();
+    let path = create_line_fifo(root.path());
+    let env = env_at(root.path());
+    let reader = tokio::spawn(async move {
+        env.read_text_lines(
+            &"lines.fifo".into(),
+            ReadTextLinesOptions {
+                max_lines: Some(2.0),
+                abort: None,
+            },
+        )
+        .await
+    });
+    let mut writer = open_fifo_writer(&path).await;
+    writer.write_all(b"first\r\nsecond\rthird").unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), reader).await;
+    if result.is_err() {
+        drop(writer);
+        panic!("line limit did not settle before writer EOF");
+    }
+    assert_eq!(result.unwrap().unwrap().unwrap(), ["first", "second"]);
+    assert_eq!(
+        writer.write(b"late").unwrap_err().kind(),
+        std::io::ErrorKind::BrokenPipe
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn line_reader_aborts_pending_fifo_read_before_writer_eof() {
+    use std::io::Write;
+    use std::time::Duration;
+    let root = temp_dir();
+    let path = create_line_fifo(root.path());
+    let env = env_at(root.path());
+    let controller = pi_js_compat::abort::AbortController::new();
+    let signal = controller.signal();
+    let reader = tokio::spawn(async move {
+        env.read_text_lines(
+            &"lines.fifo".into(),
+            ReadTextLinesOptions {
+                max_lines: None,
+                abort: Some(signal),
+            },
+        )
+        .await
+    });
+    let mut writer = open_fifo_writer(&path).await;
+    writer.write_all(b"partial").unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while rustix::io::ioctl_fionread(&writer).unwrap() != 0 {
+        assert!(tokio::time::Instant::now() < deadline, "reader did not consume prefix");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    controller.abort(None);
+    let result = tokio::time::timeout(Duration::from_secs(5), reader).await;
+    drop(writer);
+    let error = result
+        .expect("abort did not settle before writer EOF")
+        .unwrap()
+        .map_err(operation::returned_error)
+        .unwrap_err();
+    assert_eq!(error.code, FileErrorCode::Aborted);
+}

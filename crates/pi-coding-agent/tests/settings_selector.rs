@@ -40,6 +40,7 @@ fn install_theme() -> Arc<Theme> {
 
 #[derive(Default)]
 struct Recorder {
+    numeric: RefCell<Vec<(&'static str, f64)>>,
     themes: RefCell<Vec<JsString>>,
     previews: RefCell<Vec<JsString>>,
     warnings: RefCell<Vec<Settings>>,
@@ -56,18 +57,22 @@ fn callbacks(recorder: Rc<Recorder>) -> Rc<SettingsCallbacks> {
     let preview_recorder = recorder.clone();
     let warnings_recorder = recorder.clone();
     let thinking_recorder = recorder.clone();
-    let mermaid_recorder = recorder;
+    let mermaid_recorder = recorder.clone();
+    let numeric = |name| {
+        let recorder = recorder.clone();
+        Rc::new(move |value| recorder.numeric.borrow_mut().push((name, value))) as Rc<dyn Fn(f64)>
+    };
     Rc::new(SettingsCallbacks {
         on_auto_compact_change: Rc::new(|_| {}),
         on_show_images_change: Rc::new(|_| {}),
-        on_image_width_cells_change: Rc::new(|_| {}),
+        on_image_width_cells_change: numeric("image_width_cells"),
         on_auto_resize_images_change: Rc::new(|_| {}),
         on_block_images_change: Rc::new(|_| {}),
         on_enable_skill_commands_change: Rc::new(|_| {}),
         on_steering_mode_change: Rc::new(|_| {}),
         on_follow_up_mode_change: Rc::new(|_| {}),
         on_transport_change: Rc::new(|_| {}),
-        on_http_idle_timeout_ms_change: Rc::new(|_| {}),
+        on_http_idle_timeout_ms_change: numeric("http_idle_timeout_ms"),
         on_thinking_level_change: Rc::new(move |level| thinking_recorder.thinking.borrow_mut().push(level)),
         on_theme_change: Rc::new(move |theme| theme_recorder.themes.borrow_mut().push(theme.clone())),
         on_theme_preview: Some(Rc::new(move |theme| {
@@ -82,9 +87,9 @@ fn callbacks(recorder: Rc<Recorder>) -> Rc<SettingsCallbacks> {
         on_double_escape_action_change: Rc::new(|_| {}),
         on_tree_filter_mode_change: Rc::new(|_| {}),
         on_show_hardware_cursor_change: Rc::new(|_| {}),
-        on_editor_padding_x_change: Rc::new(|_| {}),
+        on_editor_padding_x_change: numeric("editor_padding_x"),
         on_output_pad_change: Rc::new(|_| {}),
-        on_autocomplete_max_visible_change: Rc::new(|_| {}),
+        on_autocomplete_max_visible_change: numeric("autocomplete_max_visible"),
         on_quiet_startup_change: Rc::new(|_| {}),
         on_default_project_trust_change: Rc::new(|_| {}),
         on_clear_on_shrink_change: Rc::new(|_| {}),
@@ -317,4 +322,146 @@ fn thinking_submenu_selects_a_level() {
     component.handle_input(&JsString::from("\u{1b}[B"));
     component.handle_input(&JsString::from("\r"));
     assert_eq!(*recorder.thinking.borrow(), vec![ThinkingLevel::High]);
+}
+
+#[test]
+fn gap_interactive_settings_numeric_displays_and_callbacks() {
+    pi_tui::set_capabilities(pi_tui::TerminalCapabilities {
+        images: Some(pi_tui::ImageProtocol::Kitty),
+        true_color: true,
+        hyperlinks: true,
+    });
+    for (label, display, field, choice) in [
+        ("Image width", "1.5", "image_width_cells", 60.0),
+        ("Editor padding", "Infinity", "editor_padding_x", 0.0),
+        ("Autocomplete max items", "NaN", "autocomplete_max_visible", 3.0),
+        ("HTTP idle timeout", "1.5 sec", "http_idle_timeout_ms", 30_000.0),
+    ] {
+        let mut cfg = config();
+        cfg.image_width_cells = 1.5;
+        cfg.editor_padding_x = f64::INFINITY;
+        cfg.autocomplete_max_visible = f64::NAN;
+        cfg.http_idle_timeout_ms = 1500.0;
+        let recorder = Rc::new(Recorder::default());
+        let mut component = selector(cfg, recorder.clone());
+        type_label(&mut component, label);
+        let frame = plain(&mut component);
+        assert!(frame.contains(display), "{label}: {frame:?}");
+        component.handle_input(&"\r".into());
+        assert_eq!(*recorder.numeric.borrow(), vec![(field, choice)]);
+    }
+}
+
+#[test]
+fn gap_interactive_warnings_reopen_after_callback_failure() {
+    let mut cfg = config();
+    cfg.warnings = pi_js_compat::js_json::from_value(
+        &pi_js_compat::js_json::parse_lossless(
+            r#"{"9":"nine","anthropicExtraUsage":false,"unknown":{"text":"\ud800","n":[1,2]}}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let warnings = cfg.warnings.clone();
+    let recorder = Rc::new(Recorder::default());
+    let mut cb = callbacks(recorder.clone());
+    let observed = recorder.clone();
+    Rc::get_mut(&mut cb).unwrap().on_warnings_change = Rc::new(move |value| {
+        let first = observed.warnings.borrow().is_empty();
+        observed.warnings.borrow_mut().push(value);
+        assert!(!first, "deliberate callback failure");
+    });
+    install_theme();
+    set_keybindings(KeybindingsManager::new(
+        pi_coding_agent::core::keybindings::keybindings(),
+        Vec::new(),
+    ));
+    let mut component = SettingsSelectorComponent::new(cfg, cb);
+    type_label(&mut component, "Warnings");
+    component.handle_input(&"\r".into());
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| component.handle_input(&"\r".into())));
+    assert!(failure.is_err());
+    component.handle_input(&"\u{1b}".into());
+    component.handle_input(&"\r".into());
+    assert!(plain(&mut component).contains("true"));
+    component.handle_input(&"\r".into());
+    let mut expected = warnings.clone();
+    expected.insert("anthropicExtraUsage".into(), pi_js_compat::js_json::JsValue::Bool(true));
+    assert_eq!(*recorder.warnings.borrow(), vec![expected, warnings]);
+}
+
+#[test]
+fn gap_interactive_settings_live_list_updates_rendered_value() {
+    let mut component = selector(config(), Rc::new(Recorder::default()));
+    component.get_settings_list_mut().update_value("autocompact", "false");
+    type_label(&mut component, "Auto-compact");
+    let frame = plain(&mut component);
+    assert!(frame.contains("Auto-compact"));
+    assert!(frame.contains("false"), "{frame:?}");
+    assert!(!frame.contains("true"), "{frame:?}");
+    component.clear();
+    assert!(component.render(120).is_empty());
+    let list_frame = component.get_settings_list_mut().render(120);
+    assert!(
+        list_frame
+            .iter()
+            .map(strip_terminal_sequences)
+            .any(|line| line.contains("false"))
+    );
+}
+
+#[test]
+fn gap_interactive_theme_preview_invalidate_and_rollback() {
+    let recorder = Rc::new(Recorder::default());
+    let original = install_theme();
+    set_keybindings(KeybindingsManager::new(
+        pi_coding_agent::core::keybindings::keybindings(),
+        Vec::new(),
+    ));
+    let colors: Vec<_> = REQUIRED_COLORS
+        .iter()
+        .map(|name| ((*name).into(), ColorValue::Text("#ffeedd".into())))
+        .collect();
+    let preview = Arc::new(Theme::new(&colors, &colors, ColorMode::Truecolor, None, None).unwrap());
+    let observed = recorder.clone();
+    let mut cb = callbacks(recorder.clone());
+    Rc::get_mut(&mut cb).unwrap().on_theme_preview = Some(Rc::new(move |setting| {
+        observed.previews.borrow_mut().push(setting.clone());
+        set_theme_instance(if setting == "light" {
+            preview.clone()
+        } else {
+            original.clone()
+        });
+    }));
+    let mut component = SettingsSelectorComponent::new(config(), cb);
+    type_label(&mut component, "Theme");
+    component.handle_input(&"\r".into());
+    let description = |component: &mut SettingsSelectorComponent| {
+        component
+            .render(120)
+            .into_iter()
+            .find(|line| strip_terminal_sequences(line).contains("Select a theme, or choose Automatic"))
+            .unwrap()
+    };
+    let initial_description = description(&mut component);
+    component.handle_input(&"\u{1b}[B".into());
+    assert_eq!(*recorder.previews.borrow(), vec![JsString::from("light")]);
+    assert_eq!(
+        description(&mut component),
+        initial_description,
+        "mounted description keeps its original colors"
+    );
+    let before = component.render(120);
+    component.invalidate();
+    assert_eq!(component.render(120), before);
+    component.handle_input(&"\u{1b}".into());
+    assert_eq!(
+        *recorder.previews.borrow(),
+        vec![JsString::from("light"), JsString::from("dark")]
+    );
+    assert!(recorder.themes.borrow().is_empty());
+    component.handle_input(&"\r".into());
+    component.handle_input(&"\u{1b}[B".into());
+    component.handle_input(&"\r".into());
+    assert_eq!(*recorder.themes.borrow(), vec![JsString::from("light")]);
 }

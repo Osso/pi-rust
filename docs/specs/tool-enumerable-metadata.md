@@ -5,6 +5,10 @@ AgentTool values structurally extend AI Tool. Their enumerable label and optiona
 ## What it must do
 
 - [x] Retain optional native UTF-16 labels and execution modes when whole contexts are serialized.
+- [x] Serialize present fields in order: name, label, description, parameters, executionMode; omit absent metadata and function-valued hooks.
+- [x] Include labels, execution modes and unpaired label units in Faux input usage and estimateContextTokens.
+- [x] Keep metadata out of provider adapters that explicitly map tool fields.
+- [x] Populate the provider's `context.tools` with name, label, description, parameters and executionMode, including sequential tool mode.
 
 ## How it works
 
@@ -19,12 +23,9 @@ AgentTool values structurally extend AI Tool. Their enumerable label and optiona
 
 - `crates/pi-agent-core/tests/proxy.rs::proxy_stream_preserves_utf16_deltas_arguments_and_request_context`: request context retains unpaired UTF-16 label units and execution mode.
 
-## Known gaps (current cycle)
-
-- [ ] Serialize present fields in order: name, label, description, parameters, executionMode; omit absent metadata and function-valued hooks — no automated test since the TS oracle removal.
-- [ ] Include labels, execution modes and unpaired label units in Faux input usage and estimateContextTokens — no automated test since the TS oracle removal.
-- [ ] Keep metadata out of provider adapters that explicitly map tool fields — no automated test since the TS oracle removal.
-- [ ] Populate the provider's `context.tools` with name, label, description, parameters and executionMode, including sequential tool mode — no automated test since the TS oracle removal.
+- `crates/pi-ai/tests/faux_provider.rs::tool_metadata_and_lossless_description_reach_whole_tool_consumers` — checks exact serialized keys and order, absent fields and literal token counts.
+- `crates/pi-ai/tests/lossless_content.rs::retained_chat_request_bodies_preserve_tool_description_but_omit_metadata` — checks absence of metadata in each of the six retained API request bodies.
+- `crates/pi-agent-core/tests/agent_loop.rs::agent_populates_provider_context_with_sequential_tool_metadata` — checks exact provider-context tool serialization with sequential mode and a configured hook.
 
 ## Out of scope
 

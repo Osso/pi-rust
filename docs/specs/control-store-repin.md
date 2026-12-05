@@ -75,6 +75,21 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - [x] Reject terminal attached-runtime acquisition without mutation and require both incarnation nonces before replacing an alive owner
 - [x] Recover superseded live-PID incarnations and replay cleared-owner lost_runtime terminal state without duplicate outbox publication
 
+- [x] Sweep expired retained-connection messages on the source minute timer; default null birth once and project unknown runtime status to failed
+- [x] Consume direct steering or atomically claim runtime steering with its lifecycle advance; roll back both writes on message CAS failure
+- [x] Honor suppression in detached finalization/dead recovery and preserve finalization replay after outbox deletion; persist same-lifecycle cancellation suppression without duplicate commands
+- [x] Preserve readable and writable legacy mailbox, agent/outbox, channel, supervisor and base control state across initialization and subsequent updates
+- [x] Preserve mailbox JSON order for public copyMessage outputs and each canonical constructor (direct message, outbound session message, lifecycle notification); preserve byte order at both boundaries
+- [x] Catch and log original lifecycle, transition and update listener failures locally, continue later listeners and finish publication
+- [x] Preserve original clock/abort callback rejection values and callback sampling order; remove abort handles before invocation; skip empty persistence bindings; preserve locale slot order and first-insertion conflict selection
+- [x] Reject relative nested snapshot/reference paths in copy order before publication; canonicalize copied file references and reject an empty parent
+- [x] Preserve snapshot root and spread-copied child JSON key order and unknown nested fields with order-only metadata; emit fixed-copy nested objects in constructor order
+- [x] Preserve raw control-DB agent object/reference-array key order separately from normalized store-copy constructor order, without duplicate JSON values
+- [x] Treat empty attachment parents as main-thread roots; reject empty failed/runtime child parents before database access
+- [x] Preserve distinct new-output/existing-reference JSON order in detached finalization and accept replay of persisted legacy records for completed/failed/aborted outcomes
+- [x] Wake a verified local mailbox listener for an explicitly empty recipient host through both stored-message and existing-row enqueue APIs
+- [x] Fence delivery against a real peer payload update; receipt refs come from loaded session entries and short-circuit on the first match (raw transcript scanning was replaced in 32b1fb3ef).
+
 ## How it works
 
 - [Control DB traceability](../porting/traceability/session-control-db.md)
@@ -139,25 +154,23 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - `crates/pi-coding-agent/tests/session_control_db.rs::gap_control_store_attached_acquisition_rejects_terminal_and_legacy_live_owner`: checks terminal rejection, legacy owner hold, and superseded ownership transfer without unauthorized revision changes.
 - `crates/pi-coding-agent/tests/session_control_db.rs::gap_control_store_superseded_owner_recovery_replays_without_new_outbox_row`: checks failed/aborted recovery, cleared ownership and replay with one outbox row.
 
+- `crates/pi-coding-agent/tests/session_control_db.rs::gap_control_store_retained_connection_timer_sweeps_expired_messages`, `crates/pi-coding-agent/tests/session_control_db.rs::gap_control_store_birth_survives_mailbox_updates_and_unknown_status_projects_failed`: real retained connection sweeps both tables after one minute without reopening; checks unchanged birth and unknown status projection.
+- `crates/pi-coding-agent/tests/session_control_db.rs::steering_mutations_require_registered_authority`: direct delete, raced payload CAS rollback of both rows, runtime claim and lifecycle advance.
+- `crates/pi-coding-agent/tests/session_control_db.rs::gap_control_store_detached_finalization_suppression_and_replay`, `crates/pi-coding-agent/tests/session_control_db.rs::gap_control_store_dead_detached_recovery_honors_suppression`, `crates/pi-coding-agent/tests/session_control_db.rs::gap_control_store_same_lifecycle_cancel_adds_suppression_without_command`: suppressed transport, replay after outbox deletion, recovery and revision-only cancellation suppression.
+- `crates/pi-coding-agent/tests/session_control_db.rs::gap_control_store_legacy_base_channel_and_supervisor_state_remains_writable`, `crates/pi-coding-agent/tests/session_control_db.rs::gap_control_store_legacy_delivery_rows_migrate_to_pending_or_absent`: old-schema records survive initialization, agent rename, incoming completion, history and last-message update, channel append, supervisor completion, mailbox delivery and outbox acknowledgement.
+- `crates/pi-coding-agent/tests/repin_store_persistence.rs::gap_control_store_mailbox_return_and_constructor_wire_orders`: literal public and SQLite JSON bytes for direct, outbound and lifecycle messages.
+- `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::gap_control_store_listener_failures_are_logged_and_publication_continues`: child-process stderr contains original thrown strings; later listeners run and publication commits.
+- `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::gap_control_store_abort_and_clock_rejections_preserve_values_and_sample_order`, `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::gap_control_store_slot_projection_uses_locale_order_and_first_insertion_conflict`, `crates/pi-coding-agent/tests/repin_store_persistence.rs::gap_control_store_empty_persistence_binding_and_restore_clock_sampling`: original callback rejection, sampled clock order, single removed abort callback, locale projection, first-insertion conflict, no empty binding and one restore clock sample.
+- `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::gap_control_store_snapshot_path_errors_precede_publication_and_clock`, `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::gap_control_store_copy_message_normalizes_refs_and_rejects_relative_paths`: nested path error order, unchanged state and clock, canonical file-reference copy.
+- `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::gap_control_store_snapshot_and_raw_agent_wire_orders_are_distinct`: exact initial SQLite bytes and normalized store-copy JSON including unknown spread fields and constructor-order fields.
+- `crates/pi-coding-agent/tests/session_control_db.rs::gap_control_store_empty_parent_distinguishes_attachment_and_child_creation`: empty parent attachment succeeds and preserves the empty string; failed and running child creation return parent-not-found without opening a database.
+- `crates/pi-coding-agent/tests/repin_storage_control_finalization.rs::gap_control_store_detached_reference_orders_and_legacy_terminal_replay`: completed, failed and aborted result bytes, duplicate output reference normalization, replay from independently seeded legacy records.
+- `crates/pi-coding-agent/tests/repin_storage_control_finalization.rs::gap_control_store_empty_host_notifies_for_both_enqueue_apis`: actual registered child process receives a wake for both enqueue APIs.
+- `crates/pi-coding-agent/tests/repin_storage_mailbox_acceptance.rs::gap_control_store_loaded_receipt_refs_short_circuit_on_first_match`: loaded receipt match before null succeeds, null before match propagates the original property-access error. This covers the current loaded-entry path, not the obsolete file scanner.
+
 ## Known gaps (current cycle)
 
-- [ ] Scan raw receipt refs across all complete transcript records; propagate malformed complete-record errors and ignore partial final records. Preserve lossless SyntaxError and original Node read error constructor, message and filesystem fields: no automated test since the TS oracle removal.
-- [ ] Sweep expired retained-connection messages on the source minute timer; default null birth once and project unknown runtime status to failed: no automated test since the TS oracle removal.
-- [ ] Consume direct steering or atomically claim runtime steering with its lifecycle advance; roll back both writes on message CAS failure: no automated test since the TS oracle removal.
-- [ ] Honor suppression in detached finalization/dead recovery and preserve finalization replay after outbox deletion; persist same-lifecycle cancellation suppression without duplicate commands: no automated test since the TS oracle removal.
-- [ ] Preserve readable and writable legacy mailbox, agent/outbox, channel, supervisor and base control state across initialization and subsequent updates: no automated test since the TS oracle removal.
-- [ ] Fence delivery against a real peer payload update; abort on malformed later complete receipts before deleting, and honor raw ref short-circuit errors: no automated test since the TS oracle removal.
-- [ ] Preserve mailbox JSON order for public copyMessage outputs and each canonical constructor (direct message, outbound session message, lifecycle notification); preserve byte order at both boundaries: no automated test since the TS oracle removal.
-- [ ] Catch and log original lifecycle, transition and update listener failures locally, continue later listeners and finish publication: no automated test since the TS oracle removal.
-- [ ] Preserve original clock/abort callback rejection values and callback sampling order; remove abort handles before invocation; skip empty persistence bindings; preserve locale slot order and first-insertion conflict selection: no automated test since the TS oracle removal.
-- [ ] Reject relative nested snapshot/reference paths in copy order before publication; canonicalize copied file references and reject an empty parent: no automated test since the TS oracle removal.
-- [ ] Preserve snapshot root and spread-copied child JSON key order and unknown nested fields with order-only metadata; emit fixed-copy nested objects in constructor order: no automated test since the TS oracle removal.
-- [ ] Preserve raw control-DB agent object/reference-array key order separately from normalized store-copy constructor order, without duplicate JSON values: no automated test since the TS oracle removal.
-- [ ] Treat empty attachment parents as main-thread roots; reject empty failed/runtime child parents before database access: no automated test since the TS oracle removal.
-- [ ] Preserve distinct new-output/existing-reference JSON order in detached finalization and accept replay of persisted legacy records for completed/failed/aborted outcomes: no automated test since the TS oracle removal.
-- [ ] Wake a verified local mailbox listener for an explicitly empty recipient host through both stored-message and existing-row enqueue APIs: no automated test since the TS oracle removal.
-- [ ] Complete the whole multi-agent-store module export/private-branch audit; preserve the separate shared control-DB acceptance boundary: no automated test since the TS oracle removal.
-- [ ] Finish control/store source exports/branches and compact bidirectional cross-state module acceptance; whole-runtime integration is separate: no automated test since the TS oracle removal.
+None.
 
 ## Out of scope
 

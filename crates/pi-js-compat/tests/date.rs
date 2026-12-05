@@ -326,3 +326,103 @@ fn splits_epoch_millis_into_utc_fields() {
         }
     );
 }
+
+#[test]
+fn date_construction_clips_fractional_milliseconds_and_inclusive_bounds() {
+    use pi_js_compat::date::time_clip_millis;
+    for (input, expected) in [
+        (-0.5, Some(0)),
+        (0.5, Some(0)),
+        (-1000.9, Some(-1000)),
+        (1000.9, Some(1000)),
+        (-0.0, Some(0)),
+        (-8_640_000_000_000_000.0, Some(-8_640_000_000_000_000)),
+        (8_640_000_000_000_000.0, Some(8_640_000_000_000_000)),
+        (-8_640_000_000_000_001.0, None),
+        (8_640_000_000_000_001.0, None),
+        (f64::NAN, None),
+        (f64::INFINITY, None),
+        (f64::NEG_INFINITY, None),
+    ] {
+        assert_eq!(time_clip_millis(input), expected, "{input:?}");
+    }
+}
+
+#[test]
+fn locale_date_formats_cover_wide_years_and_invalid_dates() {
+    use LocaleDateFormat::{DateTimeEnUs, TimeEnGb, TimeEnUs};
+    let zone = TimeZone::UTC;
+    for (millis, full, us, gb) in [
+        (
+            -8_640_000_000_000_000.0,
+            "4/20/271822, 12:00:00 AM",
+            "12:00:00 AM",
+            "00:00:00",
+        ),
+        (
+            8_640_000_000_000_000.0,
+            "9/13/275760, 12:00:00 AM",
+            "12:00:00 AM",
+            "00:00:00",
+        ),
+        (-62_167_219_200_000.0, "1/1/1, 12:00:00 AM", "12:00:00 AM", "00:00:00"),
+        (
+            253_402_300_800_000.0,
+            "1/1/10000, 12:00:00 AM",
+            "12:00:00 AM",
+            "00:00:00",
+        ),
+        (-0.5, "1/1/1970, 12:00:00 AM", "12:00:00 AM", "00:00:00"),
+        (-1000.9, "12/31/1969, 11:59:59 PM", "11:59:59 PM", "23:59:59"),
+    ] {
+        for (format, expected) in [(DateTimeEnUs, full), (TimeEnUs, us), (TimeEnGb, gb)] {
+            assert_eq!(
+                to_locale_string_in(millis, format, &zone),
+                expected,
+                "{millis} {format:?}"
+            );
+        }
+    }
+    for invalid in [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        -8_640_000_000_000_001.0,
+        8_640_000_000_000_001.0,
+    ] {
+        for format in [DateTimeEnUs, TimeEnUs, TimeEnGb] {
+            assert_eq!(
+                to_locale_string_in(invalid, format, &zone),
+                "Invalid Date",
+                "{invalid} {format:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn local_date_fields_preserve_gregorian_year_and_offset_at_range_edges() {
+    let zone = TimeZone::get("America/Chicago").unwrap();
+    for (millis, year, month, day, hours, minutes, text) in [
+        (-8_640_000_000_000_000, -271821, 3, 19, 18, 9, "4/19/271822, 6:09:24 PM"),
+        (8_640_000_000_000_000, 275760, 8, 12, 19, 0, "9/12/275760, 7:00:00 PM"),
+        (253_402_300_800_000, 9999, 11, 31, 18, 0, "12/31/9999, 6:00:00 PM"),
+        (-62_167_219_200_000, -1, 11, 31, 18, 9, "12/31/2, 6:09:24 PM"),
+    ] {
+        assert_eq!(
+            local_date_fields_in(millis, &zone),
+            Some(LocalDateFields {
+                year,
+                month,
+                day,
+                hours,
+                minutes
+            }),
+            "{millis}"
+        );
+        assert_eq!(
+            to_locale_string_in(millis as f64, LocaleDateFormat::DateTimeEnUs, &zone),
+            text
+        );
+    }
+}

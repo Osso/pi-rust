@@ -9,6 +9,39 @@ use pi_js_compat::js_json::JsValue;
 use serde_json::json;
 
 #[test]
+fn gap_control_store_loaded_receipt_refs_short_circuit_on_first_match() {
+    use pi_coding_agent::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted;
+    use pi_coding_agent::core::session_control_db::RuntimeMailboxStoreRef;
+    let reference = RuntimeMailboxStoreRef {
+        session_path: "/fixture/sender.jsonl".into(),
+        message_id: "accepted".into(),
+    };
+    for matching_first in [true, false] {
+        let mut session = SessionManager::in_memory(None, None).unwrap();
+        let references = if matching_first {
+            json!([reference, null])
+        } else {
+            json!([null, reference])
+        };
+        session
+            .append_custom_entry(
+                &"runtime_mailbox_acceptance".into(),
+                Some(JsValue::from(json!({"mailboxStoreRefs":references}))),
+            )
+            .unwrap();
+        let result = is_mailbox_store_ref_accepted(&session.get_entries(), &reference);
+        if matching_first {
+            assert!(result.unwrap());
+        } else {
+            assert_eq!(
+                result.unwrap_err().message(),
+                "Cannot read properties of null (reading 'sessionPath')"
+            );
+        }
+    }
+}
+
+#[test]
 fn release_keeps_claims_accepted_by_loaded_in_memory_entries() {
     use pi_coding_agent::core::session_control_db::{
         EnqueueRuntimeMailboxMessageInput, RuntimeMailboxMessageKind, RuntimeMailboxMessageStatus,

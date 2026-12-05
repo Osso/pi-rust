@@ -22,6 +22,144 @@ fn route_key_text(route: &SupervisorReplyRoute) -> String {
         .expect("test route keys are valid UTF-8")
 }
 
+fn post_question(path: &JsString, route: &SupervisorReplyRoute) -> i64 {
+    use pi_coding_agent::core::session_control_db::{
+        PostSupervisorRequestInput, SupervisorRequestKind, post_supervisor_request,
+    };
+    post_supervisor_request(
+        path,
+        &PostSupervisorRequestInput {
+            sender_session_id: route.session_id.clone(),
+            project_id: "project".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: js_json::parse_lossless(r#"{"questions":[{"question":"Which format?"}]}"#)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone(),
+            deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
+            reply_to: Some(js_json::to_value(route).unwrap()),
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn gap_supervisor_mail_cancellation_is_route_and_status_scoped() {
+    use pi_coding_agent::core::session_control_db::{
+        SupervisorRequestStatus as Status, cancel_supervisor_request_by_route, claim_next_supervisor_request,
+        complete_supervisor_request, read_supervisor_request,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let db = JsString::from(database(&directory, "routes.sqlite"));
+    let mut route = SupervisorReplyRoute {
+        session_id: "asker".into(),
+        agent_id: None,
+        request_id: "question".into(),
+        host: None,
+    };
+    let completed_id = post_question(&db, &route);
+    let answer = js_json::parse_lossless(
+        r#"{"kind":"answer","answers":{"Which format?":{"answer":"JSONL","reason":"specified"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        claim_next_supervisor_request(&db, &"done-claim".into())
+            .unwrap()
+            .unwrap()
+            .id,
+        completed_id
+    );
+    complete_supervisor_request(&db, completed_id, &"done-claim".into(), &answer).unwrap();
+    assert!(!cancel_supervisor_request_by_route(&db, &route, &"late".into(), None).unwrap());
+    let completed = read_supervisor_request(&db, completed_id).unwrap().unwrap();
+    assert_eq!(completed.status, Status::Completed);
+    assert_eq!(completed.response, Some(answer));
+
+    for (request, status) in [
+        ("pending", Status::Pending),
+        ("claimed", Status::Claimed),
+        ("escalated", Status::Escalated),
+    ] {
+        route.request_id = request.into();
+        let id = post_question(&db, &route);
+        if status != Status::Pending {
+            assert_eq!(
+                claim_next_supervisor_request(&db, &"claim".into()).unwrap().unwrap().id,
+                id
+            );
+        }
+        if status == Status::Escalated {
+            let escalate = js_json::parse_lossless(r#"{"kind":"escalate","reason":"user decision"}"#).unwrap();
+            complete_supervisor_request(&db, id, &"claim".into(), &escalate).unwrap();
+        }
+        let mut wrong = route.clone();
+        wrong.session_id = "other".into();
+        assert!(!cancel_supervisor_request_by_route(&db, &wrong, &"wrong sender".into(), None).unwrap());
+        wrong.session_id = route.session_id.clone();
+        wrong.request_id = "other".into();
+        assert!(!cancel_supervisor_request_by_route(&db, &wrong, &"wrong route".into(), None).unwrap());
+        assert_eq!(read_supervisor_request(&db, id).unwrap().unwrap().status, status);
+        assert!(cancel_supervisor_request_by_route(&db, &route, &"withdrawn".into(), None).unwrap());
+        let cancelled = read_supervisor_request(&db, id).unwrap().unwrap();
+        assert_eq!(cancelled.status, Status::Cancelled);
+        assert_eq!(cancelled.claim_token, None);
+        assert_eq!(
+            cancelled.response,
+            Some(js_json::parse_lossless(r#"{"kind":"error","reason":"withdrawn"}"#).unwrap())
+        );
+    }
+}
+
+#[test]
+fn gap_supervisor_mail_remote_cancel_preserves_local_answers() {
+    use pi_coding_agent::core::session_control_db::{SupervisorRequestStatus, read_supervisor_request};
+    use pi_coding_agent::supervisor::mail::{
+        SupervisorAddress, cancel_submitted_supervisor_request, ingest_supervisor_request_mail,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sender_db = JsString::from(database(&directory, "sender.sqlite"));
+    let receiver_db = JsString::from(database(&directory, "receiver.sqlite"));
+    let route = SupervisorReplyRoute {
+        session_id: "asker".into(),
+        agent_id: None,
+        request_id: "route-7".into(),
+        host: None,
+    };
+    let id = post_question(&receiver_db, &route);
+    let answers = JsObject::from([("Which format?".into(), JsValue::String("JSONL".into()))]);
+    let supervisor = SupervisorAddress {
+        session_id: "supervisor".into(),
+        host: Some("peer-host".into()),
+    };
+    cancel_submitted_supervisor_request(
+        &sender_db,
+        &supervisor,
+        &route,
+        &"already answered".into(),
+        Some(&answers),
+    )
+    .unwrap();
+    let rows = list_runtime_mailbox_messages(&sender_db).unwrap();
+    assert_eq!(rows.len(), 1);
+    let mail = &rows[0];
+    assert_eq!(mail.store_ref.session_path, "supervisor-mail");
+    assert_eq!(mail.recipient.session_id, "supervisor");
+    assert_eq!(js_json::parse_lossless(&mail.body).unwrap(), js_json::parse_lossless(r#"{"type":"supervisor_cancel","replyTo":{"sessionId":"asker","agentId":null,"requestId":"route-7"},"reason":"already answered","localAnswers":{"Which format?":"JSONL"}}"#).unwrap());
+    assert!(ingest_supervisor_request_mail(&receiver_db, mail).unwrap());
+    let result = read_supervisor_request(&receiver_db, id).unwrap().unwrap();
+    assert_eq!(result.status, SupervisorRequestStatus::Cancelled);
+    assert_eq!(
+        result.response,
+        Some(
+            js_json::parse_lossless(
+                r#"{"kind":"answer","answers":{"Which format?":{"answer":"JSONL","reason":""}},"answeredBy":"local"}"#
+            )
+            .unwrap()
+        )
+    );
+}
+
 #[tokio::test]
 async fn remote_session_name_lookup_filters_and_cleans_temporary_route() {
     let _watcher_guard = crate::supervisor_mail::REPLY_WATCHER_TEST_LOCK.lock().await;

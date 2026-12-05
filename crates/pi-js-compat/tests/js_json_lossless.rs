@@ -119,3 +119,35 @@ fn serde_conversion_and_constructed_lone_units_use_shared_writer() {
         r#""\ud800a\udc00""#
     );
 }
+
+#[test]
+fn lossless_json_reports_utf16_positions_and_offending_units() {
+    for (input, expected) in [
+        (
+            JsString::from_utf16(vec![0xd800]),
+            JsString::from("Unexpected token '")
+                + JsString::from_utf16(vec![0xd800])
+                + "', \""
+                + JsString::from_utf16(vec![0xd800])
+                + "\" is not valid JSON",
+        ),
+        (
+            JsString::from("😀"),
+            JsString::from("Unexpected token '") + JsString::from_utf16(vec![0xd83d]) + "', \"😀\" is not valid JSON",
+        ),
+        (
+            JsString::from("x12345678😀abcdefghijklmnop"),
+            JsString::from("Unexpected token 'x', \"x12345678")
+                + JsString::from_utf16(vec![0xd83d])
+                + "\"... is not valid JSON",
+        ),
+        (
+            JsString::from("{\r\n\"😀\": 1,\r\n\"x\" 2}"),
+            JsString::from("Expected ':' after property name in JSON at position 17 (line 3 column 5)"),
+        ),
+    ] {
+        let error = parse_lossless(&input).unwrap_err();
+        assert_eq!(error.message(), &expected, "{input:?}");
+        assert_eq!(error.into_message(), expected);
+    }
+}

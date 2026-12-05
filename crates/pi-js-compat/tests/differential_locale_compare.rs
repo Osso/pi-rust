@@ -78,3 +78,49 @@ fn host_locale_compare_uses_the_resolved_environment_locale() {
         );
     }
 }
+
+#[test]
+fn utf16_collation_distinguishes_raw_surrogates_in_en_us() {
+    use pi_js_compat::collator::locale_compare_utf16;
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    const CHILD: &str = "PI_UTF16_COLLATION_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "differential_locale_compare::utf16_collation_distinguishes_raw_surrogates_in_en_us",
+            ])
+            .env(CHILD, "1")
+            .env("LC_ALL", "en_US.UTF-8")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        return;
+    }
+    for (left, right, expected) in [
+        (&[0xd800][..], &[0xd801][..], Less),
+        (&[0xd800], &[0xdc00], Less),
+        (&[0xdc00], &[0xfffd], Less),
+        (&[0xd800], &[0xfffd], Less),
+        (&[0x78, 0xd800, 0x61], &[0x78, 0xfffd, 0x61], Less),
+        (&[0xd800, 0xe1], &[0xe1, 0xd800], Greater),
+        (&[0xd800, 0xdc00], &[0xd800, 0xd800], Less),
+        (&[0xd800, 0xdc00], &[0xd800, 0xdc00], Equal),
+    ] {
+        assert_eq!(locale_compare_utf16(left, right), expected, "{left:x?} vs {right:x?}");
+        assert_eq!(locale_compare_utf16(right, left), expected.reverse());
+    }
+    for (left, right, expected) in [
+        ("a", "A", Less),
+        ("10", "2", Less),
+        ("😀", "😁", Less),
+        ("é", "e\u{301}", Equal),
+    ] {
+        let left_units: Vec<_> = left.encode_utf16().collect();
+        let right_units: Vec<_> = right.encode_utf16().collect();
+        assert_eq!(locale_compare_utf16(&left_units, &right_units), expected);
+        assert_eq!(locale_compare(left, right), expected);
+    }
+}

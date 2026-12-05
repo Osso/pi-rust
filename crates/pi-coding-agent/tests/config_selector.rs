@@ -257,3 +257,95 @@ fn tab_does_not_change_resource_scope_or_header() {
     );
     assert_eq!(manager.borrow().get_project_settings().get("extensions"), None);
 }
+
+#[test]
+fn gap_interactive_config_paging_and_toggle_render_callbacks() {
+    init_theme(None, false).unwrap();
+    let manager = manager(Settings::new());
+    let requests = Rc::new(Cell::new(0));
+    let observed = requests.clone();
+    let resolved = ResolvedPaths {
+        extensions: (1..=7)
+            .map(|i| ResolvedResource {
+                path: format!("/tmp/pi-config-native/agent/extensions/{i}.ts").into(),
+                enabled: true,
+                metadata: PathMetadata {
+                    source: "settings".into(),
+                    scope: SourceScope::User,
+                    origin: MetadataOrigin::TopLevel,
+                    base_dir: None,
+                },
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let mut component = ConfigSelectorComponent::new(ConfigSelectorOptions {
+        resolved_paths: resolved,
+        settings_manager: manager.clone(),
+        cwd: "/tmp/pi-config-native/project".into(),
+        agent_dir: "/tmp/pi-config-native/agent".into(),
+        on_close: Rc::new(|| {}),
+        on_exit: Rc::new(|| {}),
+        request_render: Rc::new(move || observed.set(observed.get() + 1)),
+        get_terminal_rows: Rc::new(|| 15),
+    })
+    .unwrap();
+    let frame = |component: &mut ConfigSelectorComponent| {
+        component
+            .get_resource_list_mut()
+            .render(80)
+            .iter()
+            .skip(2)
+            .map(strip_terminal_sequences)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        frame(&mut component),
+        vec![
+            "  User settings",
+            "    Extensions",
+            ">     [x] 1.ts",
+            "      [x] 2.ts",
+            "  (1/7)"
+        ]
+    );
+    component.handle_input(&"\u{1b}[6~".into());
+    assert_eq!(
+        frame(&mut component),
+        vec![
+            "      [x] 3.ts",
+            "      [x] 4.ts",
+            ">     [x] 5.ts",
+            "      [x] 6.ts",
+            "  (5/7)"
+        ]
+    );
+    assert_eq!(requests.get(), 0);
+    component.handle_input(&" ".into());
+    assert_eq!(
+        frame(&mut component),
+        vec![
+            "      [x] 3.ts",
+            "      [x] 4.ts",
+            ">     [ ] 5.ts",
+            "      [x] 6.ts",
+            "  (5/7)"
+        ]
+    );
+    assert_eq!(requests.get(), 1);
+    assert_eq!(
+        manager.borrow().get_global_settings().get("extensions"),
+        Some(&js_json!(["-extensions/5.ts"]))
+    );
+    component.handle_input(&"\u{1b}[5~".into());
+    assert_eq!(
+        frame(&mut component),
+        vec![
+            "  User settings",
+            "    Extensions",
+            ">     [x] 1.ts",
+            "      [x] 2.ts",
+            "  (1/7)"
+        ]
+    );
+}

@@ -4,6 +4,9 @@
 
 ## What it must do
 
+- [x] Append six random ASCII alphanumeric characters to the exact prefix and create exclusively with POSIX mode0700.
+- [x] Reject NUL prefixes with Node's exact TypeError/ERR_INVALID_ARG_VALUE.
+- [x] Return filesystem errors as NativeNodeError with exact message/code/errno, syscall `mkdtemp`, and the unexpanded `prefix + XXXXXX` error path.
 
 ## How it works
 
@@ -17,14 +20,15 @@
 
 ## Tests asserting this spec
 
+- `crates/pi-js-compat/tests/node_fs_errors.rs::mkdtemp_creates_distinct_private_directories_with_exact_prefix` — checks exact prefix, distinct directories, six alphanumeric characters and private mode.
+- `crates/pi-js-compat/tests/node_fs_errors.rs::mkdtemp_rejects_nul_prefix_as_coded_type_error` — checks constructor, class, code and exact message.
+- `crates/pi-js-compat/tests/node_fs_errors.rs::mkdtemp_reports_unexpanded_template_on_missing_parent` — checks exact error fields, errno, syscall and unexpanded path.
+
 - `crates/pi-js-compat/tests/node_fs_errors.rs::exists_sync_checks_node_encoded_paths_and_follows_symlinks`: creates a private test directory and verifies that the directory is usable.
 
 ## Known gaps (current cycle)
 
-- [ ] Append six random ASCII alphanumeric characters to the exact prefix and create exclusively with POSIX mode0700 — no automated test since the TS oracle removal.
-- [ ] Reject NUL prefixes with Node's exact TypeError/ERR_INVALID_ARG_VALUE — no automated test since the TS oracle removal.
-- [ ] Return filesystem errors as NativeNodeError with exact message/code/errno, syscall `mkdtemp`, and the unexpanded `prefix + XXXXXX` error path — no automated test since the TS oracle removal.
-
+None.
 
 ## Out of scope
 
