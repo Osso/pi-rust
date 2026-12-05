@@ -119,6 +119,13 @@ void runOracle(async (module, request) => {
 							unlinkSync(outputPath);
 							mkdirSync(outputPath);
 						}
+						if (input.mode === "detach-completed") {
+							// Publish the synthetic receipt after ready, before detachment.
+							writeFileSync(
+								join(root, "detached-jobs/session/bash_1/foreground-completed"),
+								'{"exitCode":0,"timedOut":false,"signal":null}',
+							);
+						}
 						if (input.mode === "detach-from-update") {
 							writeFileSync(join(root, "release"), "release");
 							waitForBashCompletionMarker(join(root, "detached-jobs/session/bash_1/foreground-completed"));
@@ -150,7 +157,8 @@ void runOracle(async (module, request) => {
 								),
 							});
 							if (input.mode === "detach-abort") controller.abort();
-							if (input.mode === "detach") writeFileSync(join(root, "release"), "release");
+							if (input.mode === "detach" || input.mode === "detach-completed")
+								writeFileSync(join(root, "release"), "release");
 						}
 					},
 				),

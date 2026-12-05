@@ -134,7 +134,7 @@ async fn run_cases() {
             "completion-truthy-timeout",
             r#"{"exitCode":0,"timedOut":"yes","signal":null}"#,
         ),
-        json!({"mode":"detach-completed","command":r#"printf '%s' '{"exitCode":0,"timedOut":false,"signal":null}' > "$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed"; printf ready; sleep .2"#}),
+        json!({"mode":"detach-completed","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done"#,"timeout":10}),
         json!({"mode":"signal-exit","command":"kill -TERM $$"}),
         json!({"mode":"detach-from-update","command":r#"printf 'start-of-output\n'; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.02; done; printf 'end-of-output\n'"#,"timeout":10}),
         json!({"mode":"detach-intent-observed","command":"printf ready; sleep .2; printf 'released payload output'","timeout":1}),
@@ -161,6 +161,11 @@ async fn run_cases() {
         expected["output"][cases.len() - 2]["synchronous"][0],
         json!({"detached":true,"activationExists":true}),
         "source detachment must activate synchronously"
+    );
+    assert_eq!(
+        expected["output"][19],
+        json!({"result":{"ok":true,"value":{"content":[{"type":"text","text":"ready"}]}},"synchronous":[{"detached":false,"activationExists":false}],"updates":[{"text":"","activationExists":false},{"text":"ready","activationExists":false}],"hasRunningAfter":false}),
+        "a completed foreground runner must reject detachment from the ready update"
     );
     let mut failures = Vec::new();
     for (index, input) in cases.iter().enumerate() {
@@ -326,6 +331,11 @@ fn bash_lifecycle_update_callback(
             std::fs::remove_file(&output_path).unwrap();
             std::fs::create_dir(&output_path).unwrap();
         }
+        if mode == "detach-completed" {
+            // Publish the synthetic receipt only after ready has been observed,
+            // but before attempting to detach the still-running payload.
+            std::fs::write(&completion_path, r#"{"exitCode":0,"timedOut":false,"signal":null}"#).unwrap();
+        }
         if mode == "detach-from-update" {
             std::fs::write(&release_path, "release").unwrap();
             wait_for_bash_completion_marker(&completion_path);
@@ -360,7 +370,7 @@ fn bash_lifecycle_update_callback(
             if mode == "detach-abort" {
                 callback_abort.abort(None);
             }
-            if mode == "detach" {
+            if mode == "detach" || mode == "detach-completed" {
                 std::fs::write(&release_path, "release").unwrap();
             }
         }
