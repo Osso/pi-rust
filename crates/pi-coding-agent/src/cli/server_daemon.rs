@@ -1206,25 +1206,12 @@ async fn tool_owner_timer(
         }
         let owners = snapshot_tool_owners(&state);
         let (local, remote): (Vec<_>, Vec<_>) = owners.into_iter().partition(|(_, owner)| owner.host_id == host_id);
-        for (worker, owner) in local {
-            if read_process_identity_liveness(&owner.process) == Some(false) {
-                spawn_tool_owner_stop(&mut stops, &state, worker);
-            }
-        }
-        if remote.is_empty() {
-            close_owner_probe_connection(&mut connection);
-            continue;
-        }
-        let Some(hub_host) = hub_host.as_ref().filter(|host| !host.is_empty()) else {
-            continue;
-        };
-        let Some(hub) = open_owner_probe_connection(&mut connection, hub_host, &hub_command).await else {
-            continue;
-        };
-        let (dead_workers, timed_out) = probe_remote_tool_owners(hub, remote).await;
-        if timed_out {
-            close_owner_probe_connection(&mut connection);
-        }
+        let mut dead_workers: Vec<_> = local
+            .into_iter()
+            .filter(|(_, owner)| read_process_identity_liveness(&owner.process) == Some(false))
+            .map(|(worker, _)| worker)
+            .collect();
+        dead_workers.extend(find_dead_remote_owners(&mut connection, hub_host.as_ref(), &hub_command, remote).await);
         for worker in dead_workers {
             spawn_tool_owner_stop(&mut stops, &state, worker);
         }
@@ -1232,6 +1219,30 @@ async fn tool_owner_timer(
     close_owner_probe_connection(&mut connection);
     // end_worker removes its worker from the map before waiting for its process to exit.
     while stops.join_next().await.is_some() {}
+}
+
+/// Probes relayed owners through the hub; an unreachable hub or host reports no deaths.
+async fn find_dead_remote_owners(
+    connection: &mut Option<HubConnection>,
+    hub_host: Option<&JsString>,
+    hub_command: &Option<Vec<JsString>>,
+    remote: Vec<(SharedWorker, ToolOwner)>,
+) -> Vec<SharedWorker> {
+    if remote.is_empty() {
+        close_owner_probe_connection(connection);
+        return Vec::new();
+    }
+    let Some(hub_host) = hub_host.filter(|host| !host.is_empty()) else {
+        return Vec::new();
+    };
+    let Some(hub) = open_owner_probe_connection(connection, hub_host, hub_command).await else {
+        return Vec::new();
+    };
+    let (dead_workers, timed_out) = probe_remote_tool_owners(hub, remote).await;
+    if timed_out {
+        close_owner_probe_connection(connection);
+    }
+    dead_workers
 }
 
 fn snapshot_tool_owners(state: &ServerState) -> Vec<(SharedWorker, ToolOwner)> {
