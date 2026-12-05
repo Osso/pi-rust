@@ -146,24 +146,34 @@ fn read_next_relay_row(
     Ok(db
         .query_row(
             "WITH routed AS (
-   SELECT rowid, session_path, message_id, data, json_extract(data, '$.recipientHost') AS destination
+   SELECT rowid, session_path, message_id, data,
+     json_extract(data, '$.recipientHost') AS destination,
+     json_extract(data, '$.relaySeq') AS relay_seq,
+     json_extract(data, '$.relayLink') AS relay_link
    FROM multi_agent_mailbox_messages
    WHERE json_valid(data) AND json_extract(data, '$.status') = 'pending'
-   ) SELECT session_path, message_id, data FROM routed
-   WHERE CASE WHEN ?1 THEN substr(destination, 1, instr(destination, '@')) = substr(?2, 1, instr(?2, '@'))
-            AND (json_extract(data, '$.relaySeq') IS NULL OR json_extract(data, '$.relayLink') = 'federation')
-        ELSE json_extract(data, '$.relayLink') IS NULL AND CASE
-            WHEN ?3 IS NULL THEN substr(destination, instr(destination, '@') + 1) = ?2
-            ELSE substr(destination, instr(destination, '@') + 1) != ?3 END END
+   ), addressed AS (
+   SELECT *,
+     -- 'user@' for federated addresses, '' for plain hosts.
+     substr(destination, 1, instr(destination, '@')) AS destination_user,
+     substr(destination, instr(destination, '@') + 1) AS destination_host
+   FROM routed
+   ) SELECT session_path, message_id, data FROM addressed
+   WHERE CASE
+        WHEN :federation THEN destination_user = substr(:peer, 1, instr(:peer, '@'))
+            AND (relay_seq IS NULL OR relay_link = 'federation')
+        WHEN relay_link IS NOT NULL THEN 0
+        WHEN :spoke_host IS NULL THEN destination_host = :peer
+        ELSE destination_host != :spoke_host END
    AND json_type(data, '$.createdAt') = 'text'
-   AND CAST(ROUND((julianday(json_extract(data, '$.createdAt')) - 2440587.5) * 86400000) AS INTEGER) > ?4
-   ORDER BY json_extract(data, '$.relaySeq') IS NULL, json_extract(data, '$.relaySeq'), rowid LIMIT 1",
-            params![
-                federation,
-                peer,
-                spoke_host,
-                pi_js_compat::date::js_now_millis() as i64 - control::MAILBOX_MESSAGE_RETENTION_MS
-            ],
+   AND CAST(ROUND((julianday(json_extract(data, '$.createdAt')) - 2440587.5) * 86400000) AS INTEGER) > :oldest_ms
+   ORDER BY relay_seq IS NULL, relay_seq, rowid LIMIT 1",
+            rusqlite::named_params! {
+                ":federation": federation,
+                ":peer": peer,
+                ":spoke_host": spoke_host,
+                ":oldest_ms": pi_js_compat::date::js_now_millis() as i64 - control::MAILBOX_MESSAGE_RETENTION_MS,
+            },
             |row| {
                 Ok(StoredRelayRow {
                     session_path: row.get(0)?,
