@@ -26,12 +26,12 @@ AgentSession ports the frozen `core/agent-session.ts` thinking watchdog and per-
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agent_session.rs`: thinking timeout lifecycle, tool suspension, observer exemption, main/child subject, per-request deadline reset, and cancellation.
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs::thinking_timeout_recovery_matches_frozen_rpc`: actual source process, full event/message equality; currently RED on faux cache ordering.
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs::thinking_timeout_recovery_matches_frozen_rpc`: actual source process, full event/message equality.
 
 ## Known gaps (current cycle)
 
 
-- [ ] Restriction validation cancellation/finalization belongs to the later restriction execution integration.
+- [x] Restriction validation cancellation/finalization is integrated: validation spends the dispatch allowance without retry events (`restriction_execution_matches_frozen_session_scenarios`, 24 frozen scenarios; `restriction_timeout_and_abort_restore_tools_and_reset_for_a_new_human_retry`; `restriction_discards_independently_delayed_advice_after_state_change_or_cancellation`).
 
 ## Out of scope
 
