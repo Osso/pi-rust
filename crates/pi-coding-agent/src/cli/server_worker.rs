@@ -61,7 +61,7 @@ fn index_resumable_sessions(metadata: Vec<SessionMetadata>) -> IndexMap<JsString
 /// Summarizes resumable main sessions and sessions that run now, in directory order.
 pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<Vec<JsObject>, ControlDbError> {
     let owned = collect_owned_workers(workers);
-    let hidden = hidden_tool_sessions(workers);
+    let hidden = hidden_sessions(workers);
     let control_db_path = control_db_path()?;
     let resumable = resumable_sessions(&control_db_path)?;
     let listed = list_visible_session_entries(&control_db_path, &owned, &resumable, &hidden)?;
@@ -79,7 +79,7 @@ fn list_visible_session_entries(
     control_db_path: &JsString,
     owned: &IndexMap<JsString, OwnedWorker>,
     resumable: &IndexMap<JsString, SessionMetadata>,
-    hidden: &IndexSet<JsString>,
+    hidden: &HiddenSessions,
 ) -> Result<Vec<SessionDirectoryEntry>, ControlDbError> {
     Ok(list_sessions(
         control_db_path,
@@ -89,7 +89,7 @@ fn list_visible_session_entries(
         },
     )?
     .into_iter()
-    .filter(|entry| !hidden.contains(&entry.session_id) && should_summarize(entry, owned, resumable))
+    .filter(|entry| !hidden.hides(entry) && should_summarize(entry, owned, resumable))
     .collect())
 }
 
@@ -107,7 +107,7 @@ pub fn list_visible_session_ids_among(
         return Ok(HashSet::new());
     }
     let owned = collect_owned_workers(workers);
-    let hidden = hidden_tool_sessions(workers);
+    let hidden = hidden_sessions(workers);
     let resumable = resumable_sessions(control_db_path)?;
     Ok(
         list_visible_session_entries(control_db_path, &owned, &resumable, &hidden)?
@@ -172,14 +172,37 @@ fn summarize_entries(
         .collect())
 }
 
-fn hidden_tool_sessions(workers: &IndexMap<JsString, SharedWorker>) -> IndexSet<JsString> {
-    workers
-        .values()
-        .filter_map(|worker| {
-            let worker = worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            worker.tool_session.then(|| worker.session_id.clone())
-        })
-        .collect()
+/// Directory entries that `list_sessions` must not show.
+#[derive(Default)]
+struct HiddenSessions {
+    /// Remote tool workers.
+    tool_session_ids: IndexSet<JsString>,
+    /// Workers still starting: their session ID is unknown until `get_state` answers,
+    /// so their directory entry is matched by process ID instead of shown as external.
+    starting_pids: HashSet<u32>,
+}
+
+impl HiddenSessions {
+    fn hides(&self, entry: &SessionDirectoryEntry) -> bool {
+        self.tool_session_ids.contains(&entry.session_id)
+            || entry.pid.is_some_and(|pid| self.starting_pids.contains(&pid))
+    }
+}
+
+fn hidden_sessions(workers: &IndexMap<JsString, SharedWorker>) -> HiddenSessions {
+    let mut hidden = HiddenSessions::default();
+    for worker in workers.values() {
+        let worker = worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if worker.tool_session {
+            hidden.tool_session_ids.insert(worker.session_id.clone());
+        }
+        if worker.session_id.is_empty()
+            && let Some(pid) = worker.pid
+        {
+            hidden.starting_pids.insert(pid);
+        }
+    }
+    hidden
 }
 
 fn collect_owned_workers(workers: &IndexMap<JsString, SharedWorker>) -> IndexMap<JsString, OwnedWorker> {
@@ -636,6 +659,7 @@ async fn spawn_worker_command(
         stdin,
         JsString::default(),
     );
+    worker.lock().expect("worker state lock").pid = child.id();
 
     supervise_worker_process(child, stdout, stderr, termination, exited, &worker);
     Ok(worker)
@@ -731,6 +755,7 @@ fn build_worker_state(
         tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,
+        pid: None,
     }))
 }
 

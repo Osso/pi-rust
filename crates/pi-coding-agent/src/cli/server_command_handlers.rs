@@ -458,6 +458,8 @@ async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), Js
         data.insert("session".into(), JsValue::Object(session));
     }
     context.respond(JsValue::Object(data));
+    // Listings hid the session while it started; subscribers see it as server-owned now.
+    context.publish_updates();
     Ok(())
 }
 

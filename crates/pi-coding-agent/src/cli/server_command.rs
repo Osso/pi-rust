@@ -188,6 +188,8 @@ pub struct SessionTurn {
 
 pub struct Worker {
     pub child: Option<Arc<WorkerProcess>>,
+    /// OS process id of the spawned worker; `None` when spawning failed.
+    pub pid: Option<u32>,
     pub stdin: Option<Arc<AsyncMutex<ChildStdin>>>,
     pub session_id: JsString,
     pub session_path: Option<JsString>,

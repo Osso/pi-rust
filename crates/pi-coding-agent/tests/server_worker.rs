@@ -111,6 +111,7 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,
+        pid: None,
     }
 }
 
@@ -148,6 +149,53 @@ fn exact_summary_leaves_unrelated_dead_listener_for_directory_reconciliation() {
     assert!(read_runtime_mailbox_listener(&db, &unrelated).unwrap().is_some());
     session_summaries(&workers).unwrap();
     assert!(read_runtime_mailbox_listener(&db, &unrelated).unwrap().is_none());
+}
+
+#[test]
+fn a_starting_worker_session_is_hidden_until_its_session_id_is_known() {
+    use pi_coding_agent::core::session_control_db::{RuntimeMailboxAddress, register_runtime_mailbox_listener};
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let dir = state.path().display().to_string();
+    let _environment = EnvironmentGuard::new(&[
+        (pi_coding_agent::config::env_state_dir(), dir.clone()),
+        (pi_coding_agent::config::env_agent_dir(), dir.clone()),
+    ]);
+    let db = get_control_db_path(&dir);
+    let session_path = JsString::from("/sessions/fresh.jsonl");
+    write_metadata(&db, "fresh", "/sessions/fresh.jsonl", "", 0, "2026-01-01T00:00:00.000Z");
+    let address = RuntimeMailboxAddress {
+        session_id: "fresh".into(),
+        agent_id: None,
+    };
+    let pid = std::process::id();
+    register_runtime_mailbox_listener(&db, &address, pid, Some(&session_path), Default::default()).unwrap();
+    let fresh = |workers: &IndexMap<JsString, _>| {
+        session_summaries(workers)
+            .unwrap()
+            .into_iter()
+            .find(|summary| summary["sessionId"] == JsValue::String("fresh".into()))
+    };
+
+    let external = fresh(&IndexMap::new()).expect("a running session outside the server is listed");
+    assert_eq!(external["owner"], JsValue::String("external".into()));
+    assert_eq!(external["attachment"], JsValue::String("terminal".into()));
+
+    let mut starting = empty_worker("", "runtime-starting");
+    starting.pid = Some(pid);
+    let starting = Arc::new(Mutex::new(starting));
+    let workers = IndexMap::from([(JsString::from("starting:runtime-starting"), Arc::clone(&starting))]);
+    assert!(
+        fresh(&workers).is_none(),
+        "a worker still starting must not be listed as external"
+    );
+
+    starting.lock().unwrap().session_id = "fresh".into();
+    let workers = IndexMap::from([(JsString::from("fresh"), starting)]);
+    let owned = fresh(&workers).expect("the installed worker's session is listed");
+    assert_eq!(owned["owner"], JsValue::String("server".into()));
+    assert_eq!(owned["attachment"], JsValue::String("rpc".into()));
+    assert_eq!(owned["runtimeInstanceId"], JsValue::String("runtime-starting".into()));
 }
 
 #[test]

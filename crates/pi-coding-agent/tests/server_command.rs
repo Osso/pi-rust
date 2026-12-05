@@ -183,17 +183,10 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,
+        pid: None,
     }));
     let workers = Arc::new(Mutex::new(IndexMap::from([("s1".into(), Arc::clone(&worker))])));
-    let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
-    let response_sink = Arc::clone(&responses);
-    let client = Arc::new(Mutex::new(Client {
-        send: Arc::new(move |frame| response_sink.lock().expect("response lock").push(frame)),
-        attachments: Mutex::new(IndexMap::new()),
-        subscriptions: Mutex::new(IndexSet::new()),
-        hub_client: None,
-        via_hub_link: false,
-    }));
+    let (client, responses) = response_recording_client();
     let state = ServerState {
         workers,
         server_instance_id: "server-instance".into(),
@@ -235,6 +228,19 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
             .and_then(JsValue::as_string),
         Some(&JsString::from("server_error"))
     );
+}
+
+fn response_recording_client() -> (Arc<Mutex<Client>>, Arc<Mutex<Vec<JsValue>>>) {
+    let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let response_sink = Arc::clone(&responses);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |frame| response_sink.lock().expect("response lock").push(frame)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+        via_hub_link: false,
+    }));
+    (client, responses)
 }
 
 fn parse_frame(value: Value) -> JsObject {
@@ -715,5 +721,6 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,
+        pid: None,
     }
 }
