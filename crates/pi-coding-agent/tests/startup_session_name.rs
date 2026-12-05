@@ -205,6 +205,10 @@ fn second_writer_is_refused_while_another_process_holds_the_session() {
     }
     let second = ["--session", &session, "--model", "missing-model", "-p", "hi"];
 
+    // In-memory startup paths never write the transcript, so they are not refused.
+    let help = run_cli(&["--help", "--session-id", "startup-session"], &dirs);
+    assert_eq!(help.code, 0, "{}", help.stderr);
+
     let refused = run_cli(&second, &dirs);
     assert_eq!(refused.code, 1);
     let message = format!(

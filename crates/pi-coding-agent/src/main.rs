@@ -2469,6 +2469,9 @@ pub(crate) fn choose_startup_session_dir(
 
 /// Two processes appending to one transcript fork it, so a session has one writer (usually `pi server`).
 fn refuse_second_session_writer(session_manager: &SessionManager, control_db_path: &JsString) -> MainResult<()> {
+    if !session_manager.is_persisted() {
+        return Ok(());
+    }
     let session_id = session_manager.get_session_id();
     let writer = crate::core::session_directory::find_other_session_writer(
         control_db_path,

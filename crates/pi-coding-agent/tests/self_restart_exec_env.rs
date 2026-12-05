@@ -147,6 +147,15 @@ fn replaced_executable_child() {
     )
     .unwrap();
     println!("runner-executable={}", invocation.executable.to_utf8_lossy());
+    let pyrun = pi_coding_agent::bundled_extensions::pyrun::detached_runner::get_detached_pyrun_runner_invocation(
+        &"/tmp/manifest.json".into(),
+        &pi_coding_agent::bundled_extensions::pyrun::detached_runner::DetachedPyrunRunnerInvocationOptions {
+            compiled: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    println!("pyrun-executable={}", pyrun.executable.to_utf8_lossy());
 }
 
 /// After an update replaces the installed binary, runners launch the replacement at the same path.
@@ -174,6 +183,10 @@ fn detached_runner_uses_startup_path_after_binary_replacement() {
     );
     assert!(
         stdout.contains(&format!("runner-executable={}\n", copy.display())),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("pyrun-executable={}\n", copy.display())),
         "{stdout}"
     );
 }

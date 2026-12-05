@@ -254,7 +254,7 @@ pub fn get_detached_pyrun_runner_invocation(
     let executable = match &options.executable_path {
         Some(executable) => executable.clone(),
         None => JsString::from(
-            std::env::current_exe()
+            crate::core::self_restart::startup_executable_path()
                 .map_err(|error| JsString::from(error.to_string()))?
                 .to_string_lossy()
                 .into_owned(),

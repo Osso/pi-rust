@@ -163,7 +163,7 @@ fn read_sandbox_params(
 }
 
 fn worker_path() -> Result<JsString, JsString> {
-    std::env::current_exe()
+    crate::core::self_restart::startup_executable_path()
         .map(|path| path.to_string_lossy().into_owned().into())
         .map_err(|error| error.to_string().into())
 }
