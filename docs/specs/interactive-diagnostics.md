@@ -8,7 +8,7 @@ Match frozen `interactive-mode.ts:5511–5521` error/warning rendering. [Proof a
 - [x] Prefix errors with `Error: ` and warnings with `Warning: `, preserving raw UTF-16 and already-prefixed input literally.
 - [x] Preserve frozen width-dependent Text wrapping and full ANSI/UTF-16 output.
 - [x] Use real frozen diagnostic/status helpers in every affected non-login frame oracle; retain all native assertions against their literal frames.
-- [x] Reconcile login frame fixtures/oracles: both login oracles (`interactive-login-oracle.mts`, `interactive-login-callback-oracle.mts`) render complete chat frames through the real frozen notification helpers ([Q15 checkpoint](../porting/traceability/interactive-mode.md#q15-login-options-command-checkpoint-2026-10-23)).
+- [x] Reconcile login frame fixtures/oracles: both login oracles (`interactive-login-oracle.mts`, `interactive-login-callback-oracle.mts`) render complete chat frames through the real frozen notification helpers ([Q15 checkpoint](../porting/traceability/interactive-mode.md#q15-login-optionscommand-checkpoint-2026-10-23)).
 
 ## How it works
 
