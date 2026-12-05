@@ -460,3 +460,20 @@ fn pathbuf_components_are_used_for_relative_paths() {
         Some(std::path::Component::RootDir)
     ));
 }
+
+#[test]
+fn directory_completion_offers_root_shortcuts_without_reading_the_cwd() {
+    let missing_cwd = JsString::from("/nonexistent/pi-root-shortcut-cwd");
+    for (prefix, value, label) in [
+        ("~", "~/", "~/"),
+        ("..", "../", "../"),
+        (".", "./", "./"),
+        ("\"~", "\"~/\"", "~/"),
+    ] {
+        let items = get_directory_completions(&prefix.into(), &missing_cwd);
+        assert_eq!(items.len(), 1, "{prefix}");
+        assert_eq!(items[0].value, JsString::from(value), "{prefix}");
+        assert_eq!(items[0].label, JsString::from(label), "{prefix}");
+    }
+    assert!(get_directory_completions(&"~x".into(), &missing_cwd).is_empty());
+}
