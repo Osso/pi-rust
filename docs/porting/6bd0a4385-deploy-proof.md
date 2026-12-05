@@ -1,0 +1,26 @@
+# `agent-server`: release `6bd0a4385`
+
+Activated on December 5, 2026 (UTC) for `osso` and `allison`. It fixes two live failures that followed the [federation release](f35ffa1fe-deploy-proof.md):
+
+- `031025152`: the built-in claude-bridge now finds the Claude Code executable in the user's installed bridge package (Allison: "Could not find Claude Code executable").
+- `6bd0a4385`: [federation](../specs/server-federation.md) replies reach the peer user's other hosts (Allison could not reply to `osso@aso`).
+
+| Check | Receipt |
+| --- | --- |
+| Installed executable | VERIFIED: `~/.local/bin/pi-rust` for `osso` and `allison` has SHA-256 `dcc9422b0589cc2cddb672a76cb06172a79b6903ff611c88b520e51a3a8da000`; both `pi-server` daemons were restarted on it. |
+| Rollback | VERIFIED: `rollback-before-6bd0a4385` (SHA-256 `652bb09c…`, the `f35ffa1fe` binary). |
+| Session restore | VERIFIED: osso 14 of 14 daemon-owned sessions back as `owner=server` after 14.4 s (`deploy-6bd0a4385.log`); allison `b04ecc19`, `1caa649e`, `01a133bd` back as `owner=server`. |
+| Federation sockets | VERIFIED: `/run/pi-federation/{osso,allison}.sock` recreated, mode `0660`, group `pi-federation`. |
+| claude-bridge | VERIFIED: with Allison's original `claude-bridge.json` (the `pathToClaudeCodeExecutable` workaround removed), `pi -p --model claude-bridge/claude-haiku-5-5` as allison replied `bridge-ok`. |
+| Cross-host reply | VERIFIED: a throwaway allison session sent to `osso@aso` (unused session ID). The osso hub counters advanced `fed-in:allison@agent-server` to 2, then `relay-out:aso`, and the hub row was deleted on aso's ACK. aso (still on an older release) returned a not-running notice, which the hub dropped as non-federable (`pi-server` journal). The test session file was deleted. |
+
+Evidence: `/var/tmp/osso/pi-server-bughunt-cutover/deploy-6bd0a4385.{py,log}`.
+
+## remote-agent retired
+
+User decision: every session is attached through `pi server`; there is no `remote-agent` unit anymore. A disposable experiment (VERIFIED, `/var/tmp/osso/dualwriter/`) showed that a `remote-agent` TUI (`pi --session <id>`) and the daemon worker each wrote their own branch of the same transcript. This was the ownership race in the federation release notes.
+
+- All `remote-agent@*` units were disabled and stopped (`retire-remote-agent.{py,log}`). Daemon-owned sessions stayed `owner=server`; `b1aa5ca1` (creatures) was resumed in the daemon.
+- `remote-agent` was uninstalled for both users: binary link, `~/.local/share/remote-agent`, `~/.local/state/remote-agent` and `remote-agent@.service` removed; user managers reloaded.
+
+Open: aso runs an older release; until it is updated, aso queues not-running notices for federated senders, which agent-server drops and logs.
