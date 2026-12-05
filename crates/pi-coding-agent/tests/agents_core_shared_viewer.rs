@@ -550,6 +550,53 @@ fn lifecycle_trace_maps_malformed_and_array_process_identity_to_unbound() {
 }
 
 #[test]
+fn lifecycle_trace_formats_every_event_kind() {
+    use pi_coding_agent::core::agent_lifecycle_trace::{AgentLifecycleTrace, format_agent_lifecycle_trace};
+    let event = |fields: serde_json::Value| {
+        let mut event = serde_json::json!({"timestamp": "2026-11-12T00:00:00.000Z", "timestampSource": "entry"});
+        event
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        pi_js_compat::js_json::to_value(&event).unwrap()
+    };
+    let trace = AgentLifecycleTrace {
+        events: vec![
+            event(serde_json::json!({"kind": "agent_snapshot", "lifecycle": "running", "revision": 2})),
+            event(
+                serde_json::json!({"kind": "descendant_admitted", "agentId": "c1", "parentId": "p", "agentType": "explore", "detached": false}),
+            ),
+            event(
+                serde_json::json!({"kind": "descendant_snapshot", "agentId": "c1", "parentId": "p", "lifecycle": "completed", "revision": 3}),
+            ),
+            event(serde_json::json!({"kind": "parent_agent_start", "entryId": "e1"})),
+            event(serde_json::json!({"kind": "parent_agent_complete", "lifecycle": "completed", "entryId": "e2"})),
+            event(serde_json::json!({"kind": "child_end_turn", "reason": "Done \"now\"", "entryId": "e3"})),
+            event(
+                serde_json::json!({"kind": "terminal_outbox", "agentId": "c1", "eventKind": "completion", "terminalRevision": 4, "status": "delivered"}),
+            ),
+        ],
+        ownership: None,
+    };
+    let stamp = "2026-11-12T00:00:00.000Z [entry]";
+    assert_eq!(
+        format_agent_lifecycle_trace(&trace).to_utf8().unwrap(),
+        [
+            "Lifecycle trace:".to_owned(),
+            "runtime_ownership absent".to_owned(),
+            format!("{stamp} agent_snapshot lifecycle=running revision=2"),
+            format!("{stamp} descendant_admitted agent=c1 parent=p type=explore detached=false"),
+            format!("{stamp} descendant_snapshot agent=c1 parent=p lifecycle=completed revision=3"),
+            format!("{stamp} parent_agent_start lifecycle=unknown entry=e1"),
+            format!("{stamp} parent_agent_complete lifecycle=completed entry=e2"),
+            format!("{stamp} child_end_turn reason=\"Done \\\"now\\\"\" entry=e3"),
+            format!("{stamp} terminal_outbox agent=c1 event=completion revision=4 status=delivered"),
+        ]
+        .join("\n")
+    );
+}
+
+#[test]
 fn mailbox_message_round_trips_through_serde() {
     let message: AgentMailboxMessage = pi_js_compat::js_json::from_value(&json!({
         "id": "m1",
