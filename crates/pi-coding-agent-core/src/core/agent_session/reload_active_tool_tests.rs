@@ -114,6 +114,35 @@ async fn late_registration_reactivates_allowlisted_tools_in_registry_order() {
     session.dispose();
 }
 
+#[tokio::test]
+async fn reload_keeps_the_active_tool_selection() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(directory.path().to_str().unwrap());
+    let model = faux_provider(Default::default()).get_model(None).unwrap();
+    let session = create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd),
+        model: Some(model),
+        no_supervisor: Some(true),
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session;
+    // Drop bash and move write first; both choices must survive reload.
+    let mut selected = session.get_active_tool_names();
+    selected.retain(|name| name != "bash" && name != "write");
+    selected.insert(0, "write".to_owned());
+    session.set_active_tools_by_name(&selected).unwrap();
+    let before = session.get_active_tool_names();
+    assert!(!before.iter().any(|name| name == "bash"));
+
+    session.reload(None).await.unwrap();
+
+    assert_eq!(session.get_active_tool_names(), before);
+    session.dispose();
+}
+
 fn echo_test_definition() -> ToolDefinition {
     ToolDefinition {
         name: "echo_test".to_owned(),

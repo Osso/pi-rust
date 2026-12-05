@@ -12,14 +12,6 @@ use pi_coding_agent::core::tools::{
 use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
 
-const PENDING_TOOL_DEFINITION_ROWS: [&str; 5] = [
-    "resume_session",
-    "search_current_session_history",
-    "channel_post",
-    "ask_questions",
-    "ask_supervisor",
-];
-
 fn describe(name: ToolName, cwd: &str) -> Value {
     let definition = create_tool_definition(name, &JsString::from(cwd), ToolsOptions::default());
     json!({
@@ -103,9 +95,6 @@ fn tools_index_factories_match_the_pinned_typescript_source() {
     let expected_definitions = expected["definitions"].as_array().expect("definition array");
     for (index, actual) in definitions.iter().enumerate() {
         assert_eq!(actual["name"], json!(names[index]));
-        if PENDING_TOOL_DEFINITION_ROWS.contains(&names[index]) {
-            continue;
-        }
         if let Some(difference) = first_difference(names[index], actual, &expected_definitions[index]) {
             panic!("definition {index} mismatch: {difference}");
         }

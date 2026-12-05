@@ -11,7 +11,7 @@
 
 ### Reload behavior
 - [x] The pure reload helper preserves active names in order, adds only default names missing from the previous registry, leaves previously available but inactive tools disabled, and restricts new defaults to `initialActiveToolNames` when set.
-- [ ] The `AgentSession` caller uses the helper during reload; this caller is owned by the core-modes lane.
+- [x] The `AgentSession` caller uses the helper during reload.
 
 ### Groups and executable availability
 - [x] `createCodingTools` returns read, bash, edit, and write tools; `createReadOnlyTools` returns read, grep, find, ls, outline, symbol, and references.
@@ -30,13 +30,13 @@
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_tools_index.rs`
+- `crates/pi-coding-agent/tests/differential_tools_index.rs` — names, order and full definition metadata of all 19 tools against frozen.
+- `crates/pi-coding-agent-core/src/core/agent_session/reload_active_tool_tests.rs::reload_keeps_the_active_tool_selection` — a real `AgentSession::reload` keeps a deactivated default tool inactive and keeps the selected order.
 - `crates/pi-coding-agent/tests/differential_session_tools.rs`
 
 ## Known gaps (current cycle)
 
-- [ ] The `AgentSession` caller applies the helper on reload; core-modes owns this caller.
-- [ ] Full definition metadata for `resume_session`, `search_current_session_history`, `channel_post`, `ask_questions`, and `ask_supervisor` is checked with each tool's own source row. The index differential still checks their registered names and order.
+None.
 
 ## Out of scope
 
