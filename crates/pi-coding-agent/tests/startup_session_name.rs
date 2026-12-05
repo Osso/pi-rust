@@ -172,3 +172,50 @@ fn empty_startup_name_is_rejected_without_touching_metadata() {
         "the rejected startup name leaves no session_info entry"
     );
 }
+
+#[test]
+fn second_writer_is_refused_while_another_process_holds_the_session() {
+    use pi_coding_agent::core::session_control_db::{RuntimeMailboxAddress, read_runtime_mailbox_listener};
+    let dirs = setup();
+    let session = dirs.session_file.display().to_string();
+    let before = std::fs::read(&dirs.session_file).expect("session bytes");
+    let mut writer = Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(["--mode", "rpc", "--session", &session])
+        .current_dir(&dirs.project_dir)
+        .env("PI_CODING_AGENT_DIR", &dirs.agent_dir)
+        .env("PI_CODING_AGENT_STATE_DIR", &dirs.state_dir)
+        .env("PI_OFFLINE", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("first writer");
+    let control_db_path = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dirs.state_dir.as_os_str()));
+    let address = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: "startup-session".into(),
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while read_runtime_mailbox_listener(control_db_path.clone(), &address)
+        .ok()
+        .flatten()
+        .is_none_or(|listener| listener.pid != writer.id())
+    {
+        assert!(std::time::Instant::now() < deadline, "first writer never registered");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let second = ["--session", &session, "--model", "missing-model", "-p", "hi"];
+
+    let refused = run_cli(&second, &dirs);
+    assert_eq!(refused.code, 1);
+    let message = format!(
+        "Error: Session startup-session is already open in pi process {}. Attach to it through pi server instead.",
+        writer.id()
+    );
+    assert!(refused.stderr.contains(&message), "{}", refused.stderr);
+    assert_eq!(std::fs::read(&dirs.session_file).expect("session bytes"), before);
+
+    drop(writer.stdin.take());
+    assert!(writer.wait().expect("first writer exit").success());
+    let reopened = run_cli(&second, &dirs);
+    assert!(!reopened.stderr.contains("already open"), "{}", reopened.stderr);
+}

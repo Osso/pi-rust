@@ -81,6 +81,24 @@ pub fn reconcile_session_runtime_bindings(
     reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options), None).map(|_| ())
 }
 
+/// Another live Pi process that holds `session_id` as its main session, after retiring dead listeners.
+pub fn find_other_session_writer(
+    control_db_path: &JsString,
+    session_id: &JsString,
+    options: &SessionDirectoryOptions,
+) -> Result<Option<u32>, ControlDbError> {
+    let bindings = reconcile_current_main_session_bindings(
+        control_db_path,
+        resolve_now_ms(options),
+        &runtime_probe(options),
+        Some(session_id),
+    )?;
+    Ok(bindings
+        .get(session_id)
+        .map(|binding| binding.pid)
+        .filter(|pid| *pid != std::process::id()))
+}
+
 fn reconcile_current_main_session_bindings(
     control_db_path: &JsString,
     now_ms: i64,

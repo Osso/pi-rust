@@ -2467,6 +2467,24 @@ pub(crate) fn choose_startup_session_dir(
     configured_session_dir()
 }
 
+/// Two processes appending to one transcript fork it, so a session has one writer (usually `pi server`).
+fn refuse_second_session_writer(session_manager: &SessionManager, control_db_path: &JsString) -> MainResult<()> {
+    let session_id = session_manager.get_session_id();
+    let writer = crate::core::session_directory::find_other_session_writer(
+        control_db_path,
+        session_id,
+        &SessionDirectoryOptions::default(),
+    )
+    .map_err(CallbackError::from)?;
+    let Some(pid) = writer else { return Ok(()) };
+    console_error(Chalk::stdout().red(js_format!(
+        "Error: Session {} is already open in pi process {}. Attach to it through pi server instead.",
+        session_id,
+        pid
+    )));
+    Err(MainExit(1).into())
+}
+
 async fn load_main_session(
     parsed: &Args,
     cwd: &JsString,
@@ -2484,6 +2502,7 @@ async fn load_main_session(
         Some(control_db_path),
     )
     .await?;
+    refuse_second_session_writer(&session_manager, control_db_path)?;
     session_manager
         .set_metadata_control_db_path(
             Some(control_db_path),
