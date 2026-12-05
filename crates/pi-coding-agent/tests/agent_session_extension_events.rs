@@ -446,3 +446,155 @@ async fn duplicate_message_end_replacement_keeps_suppression_marker() {
         ],
     );
 }
+
+#[tokio::test]
+async fn thinking_level_listener_starts_inline_and_resumes_after_pending_await() {
+    use pi_coding_agent::core::extensions::types::ThinkingLevelSelectEvent;
+    let cwd = tempfile::tempdir().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen_by_handler = seen.clone();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let handler_release = release.clone();
+    let completed = Arc::new(tokio::sync::Notify::new());
+    let handler_completed = completed.clone();
+    let fixture = bound_session(cwd.path(), json!({}), &[], ExtensionBindings::default(), move |api| {
+        api.on_thinking_level_select(move |event: ThinkingLevelSelectEvent, _: ExtensionContext| {
+            let seen = seen_by_handler.clone();
+            let release = handler_release.clone();
+            let completed = handler_completed.clone();
+            Box::pin(async move {
+                seen.lock().unwrap().push((event.previous_level, event.level));
+                release.notified().await;
+                seen.lock().unwrap().push((event.level, event.previous_level));
+                completed.notify_one();
+                Ok(None)
+            }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+    })
+    .await;
+    let previous = fixture.session.thinking_level();
+    let target = if previous == ThinkingLevel::High {
+        ThinkingLevel::Low
+    } else {
+        ThinkingLevel::High
+    };
+    fixture.session.set_thinking_level(target).unwrap();
+    assert_eq!(*seen.lock().unwrap(), [(previous, target)]);
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(3), completed.notified())
+        .await
+        .unwrap();
+    assert_eq!(*seen.lock().unwrap(), [(previous, target), (target, previous)]);
+    fixture.session.dispose();
+}
+
+#[derive(Default)]
+struct EffortStatusUi(Mutex<Vec<(JsString, JsString)>>);
+impl ExtensionUiContext for EffortStatusUi {
+    fn set_status(
+        &self,
+        key: &JsString,
+        status: Option<pi_coding_agent::core::footer_data_provider::ExtensionStatus>,
+    ) -> Result<(), pi_ai::request::CallbackError> {
+        if let Some(status) = status {
+            self.0
+                .lock()
+                .unwrap()
+                .push((key.clone(), status.evaluate(None)?.unwrap()));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn ultra_setter_applies_real_effort_extension_before_returning() {
+    use pi_coding_agent::bundled_extensions::effort::effort_extension;
+    use pi_coding_agent::core::session_manager::KnownSessionEntry;
+    use pi_coding_agent::modes::interactive::theme::{ThemeColor, init_theme, try_current_theme};
+    let cwd = tempfile::tempdir().unwrap();
+    let directory = JsString::from(cwd.path().to_str().unwrap());
+    let runtime = extension_support::runtime();
+    let extension = extension_support::extension(&runtime, cwd.path().to_str().unwrap(), "/tmp/effort.rs", |api| {
+        effort_extension(api).unwrap()
+    })
+    .await;
+    let mut manager = SessionManager::create(&directory, Some(&directory), None).unwrap();
+    manager
+        .append_custom_entry(
+            &"multi-agent-mode".into(),
+            Some(pi_js_compat::js_json!({"mode":"disabled"})),
+        )
+        .unwrap();
+    manager.persist_for_recovery().unwrap();
+    let transcript = manager.get_session_file().unwrap().clone();
+    let mut tool = custom_grep_definition(Arc::new(Mutex::new(Vec::new())));
+    tool.name = "spawn_agent".to_owned();
+    let fixture = fixture_with_multi_agent(
+        Default::default(),
+        Vec::new(),
+        Some(vec!["spawn_agent".to_owned()]),
+        None,
+        FixtureOverrides {
+            cwd: Some(directory),
+            session_manager: Some(manager),
+            custom_tool_definitions: vec![tool],
+            extensions: Some(LoadExtensionsResult {
+                extensions: vec![extension],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        },
+    )
+    .await;
+    let mut model = fixture.session.model();
+    model.thinking_level_map = Some(
+        [(pi_ai::types::ModelThinkingLevel::Ultra, Some("high".into()))]
+            .into_iter()
+            .collect(),
+    );
+    fixture.session.agent().set_model(model);
+    init_theme(Some(&"dark".into()), false).unwrap();
+    let ui = Arc::new(EffortStatusUi::default());
+    let active = fixture.session.get_active_tool_names();
+    assert_eq!(active, ["spawn_agent", "end_turn"]);
+    fixture
+        .session
+        .bind_extensions(ExtensionBindings {
+            ui_context: Some(ui.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(fixture.session.get_active_tool_names(), ["end_turn"]);
+    let prefix = try_current_theme().unwrap().fg(ThemeColor::Dim, "multi-agent: ");
+    assert_eq!(
+        ui.0.lock().unwrap().last(),
+        Some(&(JsString::from("multi-agent-mode"), prefix.clone() + "disabled"))
+    );
+    fixture.session.set_thinking_level(ThinkingLevel::Ultra).unwrap();
+    assert_eq!(fixture.session.thinking_level(), ThinkingLevel::Ultra);
+    assert_eq!(fixture.session.get_active_tool_names(), ["end_turn", "spawn_agent"]);
+    assert_eq!(
+        ui.0.lock().unwrap().last(),
+        Some(&(JsString::from("multi-agent-mode"), prefix + "active"))
+    );
+    let reopened = SessionManager::open_read_only(&transcript, None).unwrap();
+    let entries = reopened.get_entries();
+    let modes = entries
+        .iter()
+        .filter_map(|entry| match entry.known().as_deref() {
+            Some(KnownSessionEntry::Custom(custom)) if custom.custom_type == "multi-agent-mode" => custom.data.clone(),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        modes,
+        [
+            pi_js_compat::js_json!({"mode":"disabled"}),
+            pi_js_compat::js_json!({"mode":"proactive"})
+        ]
+    );
+    fixture.session.dispose();
+}

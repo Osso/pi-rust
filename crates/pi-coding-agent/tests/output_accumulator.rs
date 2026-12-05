@@ -284,6 +284,7 @@ fn accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close() {
         let after = root.join("after");
         let mut output = accumulator(OutputAccumulatorOptions {
             max_bytes: 1.0,
+            temp_file_prefix: "gap-output".into(),
             ..Default::default()
         });
         pi_js_compat::process_env::set("TMPDIR", "");
@@ -297,7 +298,32 @@ fn accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close() {
             .unwrap();
         let file = std::path::PathBuf::from(path.to_utf8().unwrap());
         assert_eq!(file.parent(), Some(after.as_path()));
+        let filename = file.file_name().unwrap().to_str().unwrap();
+        let suffix = filename
+            .strip_prefix("gap-output-")
+            .unwrap()
+            .strip_suffix(".log")
+            .unwrap();
+        assert_eq!(suffix.len(), 16);
+        assert!(suffix.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        println!("ACCUMULATOR_SUFFIX:{suffix}");
+        let mut another = accumulator(OutputAccumulatorOptions {
+            max_bytes: 1.0,
+            temp_file_prefix: "gap-output".into(),
+            ..Default::default()
+        });
+        another.append(b"second spill").unwrap();
+        another.finish().unwrap();
+        let other_path = another
+            .snapshot(SnapshotOptions::default())
+            .unwrap()
+            .full_output_path
+            .unwrap();
+        assert_ne!(other_path, path, "each spill must have its own random path");
+        another.close_temp_file().unwrap();
         output.close_temp_file().unwrap();
+        let moved = after.join("moved.log");
+        fs::rename(&file, &moved).unwrap();
         pi_js_compat::process_env::set("TMPDIR", root.join("before").to_str().unwrap());
         let snapshot = output
             .snapshot(SnapshotOptions {
@@ -305,18 +331,35 @@ fn accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close() {
             })
             .unwrap();
         assert_eq!(snapshot.full_output_path, Some(path));
-        assert_eq!(fs::read(file).unwrap(), b"payload");
+        assert!(!file.exists(), "closed path must not be reopened");
+        assert_eq!(fs::read(moved).unwrap(), b"payload");
         return;
     }
     let root = tempfile::tempdir().unwrap();
     let before = root.path().join("before");
     fs::create_dir(&before).unwrap();
     fs::create_dir(root.path().join("after")).unwrap();
+    let library = root.path().join("accumulator-entropy.so");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/output_accumulator_entropy.c");
+    let compiled = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&library)
+        .arg(fixture)
+        .arg("-ldl")
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "output_accumulator::accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close",
+            "--nocapture",
         ])
+        .env("LD_PRELOAD", &library)
         .env(CHILD, root.path())
         .env("TMPDIR", before)
         .output()
@@ -324,4 +367,15 @@ fn accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{stdout}");
     assert!(stdout.contains("1 passed"), "{stdout}");
+    let suffix = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("ACCUMULATOR_SUFFIX:"))
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line == format!("accumulator entropy: {suffix}")),
+        "name not derived from eight OS random bytes: {stderr}"
+    );
 }

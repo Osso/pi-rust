@@ -9,6 +9,9 @@ Port of frozen `packages/orchestrator/src/rpc-process.ts`. Native boundary decis
 - [x] send; handleLine; handleUiResponse; pending requests: concurrent IDs, events/UI routing, duplicate ID orphan lifetime, exit/disposal errors, EOF-tail and Node UTF-8 decoding: rpc_process.
 - [x] setUiRequestHandler/onEvent/onExit and unsubscribes: frozen Set identity, repeated callback deduplication and unsubscribe counts: rpc_process; raw supervisor stream tests.
 
+- [x] Ignore malformed JSON and parsed non-object/array child frames; dispatch a later valid response from the same process.
+- [x] Report spawn failures, closed stdin EPIPE, SIGKILL/code errors, dispose pending requests and clean up after fatal errors.
+
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-rpc-process.md)
 
@@ -18,12 +21,15 @@ Port of frozen `packages/orchestrator/src/rpc-process.ts`. Native boundary decis
 ## Tests asserting this spec
 - `crates/pi-orchestrator/tests/rpc_process.rs`
 - `crates/pi-orchestrator/tests/supervisor.rs`
+- `crates/pi-orchestrator/tests/rpc_process.rs::child_ignores_invalid_frames_before_a_correlated_response`: malformed JSON and non-object frames do not emit events and later correlated replies arrive.
+- `crates/pi-orchestrator/tests/rpc_process.rs::child_spawn_and_closed_stdin_report_exact_errors`: spawn ENOENT, closed stdin EPIPE, fatal error notification and disposal.
+- `crates/pi-orchestrator/tests/rpc_process.rs::child_disposal_rejects_a_pending_request_after_child_receipt`: reject pending request on disposal and refuse subsequent calls.
+- `crates/pi-orchestrator/tests/rpc_process.rs::child_response_correlation_events_exit_and_disposal`: exact exit code 7 diagnostic.
+- `crates/pi-orchestrator/tests/rpc_process.rs::child_signal_error_uses_node_signal_name`: exact SIGKILL diagnostic.
 
 ## Known gaps (current cycle)
 
-- [ ] Ignore malformed JSON and parsed non-object/array child frames; dispatch a later valid response from the same process — no automated test since the TS oracle removal.
-- [ ] Report spawn failures, closed stdin EPIPE, SIGKILL/code errors, dispose pending requests and clean up after fatal errors — no automated test since the TS oracle removal.
-
+No current-cycle gap remains for the tested behavior.
 
 ## Out of scope
 Live services, user state and real Radius network calls; native packaging follows the approved library boundary.

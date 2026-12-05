@@ -25,6 +25,7 @@ Agent-core exposes the typed filesystem, process-execution, compaction, and bran
 - [x] Preserve `CompactionError` and `BranchSummaryError` constructor order, exact names, public message/code fields, and optional typed causes from `types.ts:183-211`.
 - [x] Preserve `Display` and `Error::source()` behavior after public field mutation.
 - [x] Prove both ordinary and cross-class nested cause chains with focused tests.
+- [x] The Node execution environment produces filesystem and process errors with the specified names, codes, addressed paths and native messages; failed filesystem changes preserve existing data.
 
 ## How it works
 
@@ -41,10 +42,11 @@ Agent-core exposes the typed filesystem, process-execution, compaction, and bran
 
 - `crates/pi-agent-core/tests/harness_errors.rs`
 - `crates/pi-agent-core/tests/compaction_errors.rs`
+- `crates/pi-agent-core/tests/differential_node_env.rs::native_node_filesystem_errors_keep_codes_messages_and_state` and `native_node_filesystem_read_and_mutation_failure_matrix` — metadata, FIFO, broken symlink, native read/create/write/list/canonicalize errors and file mutation state.
+- `crates/pi-agent-core/tests/differential_node_env.rs::native_node_execution_reports_missing_working_directory_and_merges_env` — merged environment and structured spawn failure.
 
 ## Known gaps (current cycle)
 
-- [ ] The Node execution environment produces these errors from source-compatible branches and messages: `differential_node_env::node_filesystem_metadata_and_failure_matrix_matches_frozen`, `node_filesystem_mutation_failures_and_state_match_frozen`, `node_env_exec_environment_and_spawn_failures_match_frozen` ([trace](../porting/traceability/harness-nodejs-env.md)) — no automated test since the TS oracle removal.
 
 - [x] Compaction and branch-summary producers return aborted/failure errors as `Result` values: `compaction::returns_error_results_for_failed_or_aborted_summary_generations`, `returns_compaction_error_results_without_throwing`, `returns_turn_prefix_compaction_errors_without_throwing`, `branch_summarization::returns_branch_summary_errors_for_failed_or_aborted_generations`.
 

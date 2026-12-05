@@ -11,6 +11,9 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 - [x] Re-arm idle compaction for a persisted session after a new process resumes it.
 - [x] Treat a configured pool-member assistant response as eligible for idle compaction. Select the deadline from that response's API and model, not from the synthetic pool model.
 
+- [x] Compute due time at 90% of the cache lifetime: model names that start with `claude-` use 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
+- [x] Preserve numeric timestamps, including negative and fractional values.
+
 ## How it works
 
 - [Identity and scheduler traceability](../porting/traceability/idle-compaction.md).
@@ -28,11 +31,10 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 
 - `crates/pi-coding-agent/tests/own_key_tables.rs` — unknown API uses the five-minute cache lifetime.
 - `crates/pi-coding-agent/tests/agent_session_codex_pool_deadline.rs` — Codex pool-member deadline.
+- `crates/pi-coding-agent/tests/own_key_tables.rs::idle_compaction_deadlines_preserve_fractional_timestamps_and_token_boundaries`: TTL precedence, 90% delays, threshold and truthy token total, negative and fractional timestamps.
 
 ## Known gaps (current cycle)
 
-- [ ] Compute due time at 90% of the cache lifetime: model names that start with `claude-` use 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens — no automated test since the TS oracle removal.
-- [ ] Preserve numeric timestamps. The current TTL selection uses explicit string conditions and a default; it does not use a plain-object TTL map — no automated test since the TS oracle removal.
 
 - [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 

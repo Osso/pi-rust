@@ -30,3 +30,49 @@ pub static STANDALONE_DISABLED_TOOL_NAMES: std::sync::LazyLock<indexmap::IndexSe
             ])
             .collect()
     });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_disabled_tools_have_exact_order_and_membership() {
+        assert_eq!(
+            STANDALONE_DISABLED_TOOL_NAMES.iter().copied().collect::<Vec<_>>(),
+            [
+                "agent_viewer",
+                "answer_question",
+                "answer_user_question",
+                "attach_session_agent",
+                "close_agent",
+                "set_agent_model",
+                "rename_agent",
+                "steer_agent",
+                "wait_agent",
+                "ask_supervisor",
+                "manage_goal",
+                "spawn_agent",
+                "list_agents",
+                "send_agent_message",
+                "contact_parent",
+                "list_sessions",
+                "channel_post",
+                "resume_session",
+            ]
+        );
+        for name in [
+            "Spawn_agent",
+            "spawn_agent ",
+            " spawn_agent",
+            "constructor",
+            "__proto__",
+            "toString",
+            "",
+        ] {
+            assert!(
+                !STANDALONE_DISABLED_TOOL_NAMES.contains(name),
+                "unexpected member {name:?}"
+            );
+        }
+    }
+}

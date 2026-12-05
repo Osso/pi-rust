@@ -45,3 +45,29 @@ fn mutation_rejects_noncompaction_before_testing_empty_summary() {
         &(JsString::from("Entry ") + &id + " is not a compaction")
     );
 }
+
+#[test]
+fn legacy_aborted_assistant_record_round_trips_raw_wire_bytes() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let path = sandbox.path().join("session.jsonl");
+    let wire = concat!(
+        r#"{"type":"session","version":3,"id":"s","timestamp":"2026-10-21T00:00:00.000Z","cwd":"/tmp/project"}"#,
+        "\n",
+        r#"{"type":"message","id":"root","parentId":null,"timestamp":"2026-10-21T00:00:00.001Z","message":{"role":"user","content":"think","timestamp":1}}"#,
+        "\n",
+        r#"{"type":"message","id":"abort","parentId":"root","timestamp":"2026-10-21T00:00:00.002Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"partial\ud800"}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt","usage":{"input":233,"output":17,"cacheRead":123,"cacheWrite":0,"totalTokens":373,"cost":{"input":0.00001,"output":0.00002,"cacheRead":0.000003,"cacheWrite":0,"total":0.000033}},"stopReason":"aborted","timestamp":2,"errorMessage":"Request aborted"}}"#,
+        "\n",
+    );
+    std::fs::write(&path, wire).unwrap();
+    let entries = load_entries_from_file(&JsString::from(path.to_str().unwrap())).unwrap();
+    assert_eq!(entries.len(), 3);
+    let output_file = sandbox.path().join("roundtrip.jsonl");
+    let records = entries
+        .iter()
+        .map(|entry| serde_json::to_string(entry).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    std::fs::write(&output_file, records).unwrap();
+    assert_eq!(std::fs::read(&output_file).unwrap(), wire.as_bytes());
+}

@@ -875,6 +875,52 @@ mod lossless_tests {
     use super::*;
     use pi_js_compat::js_json::JsString;
     #[test]
+    fn completion_display_uses_time_clip_and_en_gb_clock() {
+        const CHILD: &str = "PI_TOOL_COMPLETION_TIME_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("completion_display_uses_time_clip_and_en_gb_clock")
+                .env(CHILD, "1")
+                .env("TZ", "UTC")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            return;
+        }
+        crate::modes::interactive::theme::init_theme(None, false).unwrap();
+        let component = ToolExecutionComponent::new(
+            "probe",
+            "call",
+            JsValue::Null,
+            ToolExecutionOptions::default(),
+            None,
+            Arc::new(|| {}),
+            "/tmp",
+        );
+        let mut component = component.borrow_mut();
+        assert_eq!(component.format_completion_time(), None);
+        for (millis, expected) in [
+            (-0.5, "00:00:00"),
+            (-1000.5, "23:59:59"),
+            (46_802_999.9, "13:00:02"),
+            (f64::NAN, "Invalid Date"),
+            (9e15, "Invalid Date"),
+        ] {
+            component.execution_finished_at = Some(millis);
+            assert_eq!(
+                component.format_completion_time(),
+                Some(JsString::from(expected)),
+                "{millis}"
+            );
+        }
+    }
+    #[test]
     fn output_limit_retains_surrogates_and_original_result() {
         let raw = JsString::join((0..101).map(|_| JsString::from_utf16(vec![0xd800])), "\n");
         let original = vec![TextOrImageContent::Text(pi_ai::types::TextContent::new(raw.clone()))];

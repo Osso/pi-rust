@@ -294,3 +294,25 @@ pub fn advisory_payload(question: &JsString, context: Option<&JsString>) -> JsOb
     }
     payload
 }
+
+#[cfg(test)]
+mod timing_gap_tests {
+    use super::*;
+
+    #[test]
+    fn supervisor_timing_clips_deadline_and_preserves_invalid_date() {
+        let before = now_millis() as f64;
+        let deadline = request_deadline(1_234.75).unwrap();
+        let after = now_millis() as f64;
+        let parsed = pi_js_compat::date::date_parse_utf16(JsString::from(deadline).units());
+        assert!(
+            parsed >= before + 1234.0 && parsed <= after + 1234.0,
+            "{parsed} not within {before}..{after} plus 1234"
+        );
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 9e15] {
+            let error = request_deadline(invalid).unwrap_err();
+            assert_eq!(error.name, "RangeError");
+            assert_eq!(error.message, "Invalid time value");
+        }
+    }
+}

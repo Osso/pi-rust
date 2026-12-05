@@ -8,6 +8,7 @@ Estimate input tokens for context management. See [traceability](../porting/trac
 - [x] Count assistant text, thinking and tool-call names plus JSON arguments; estimate user and tool-result content alike.
 - [x] Use positive assistant usage only when its timestamp is at least as new as every preceding message timestamp; skip aborted/error responses and add estimated trailing messages. Use reported total tokens or the sum of input, output and cache components.
 - [x] Without usable usage, estimate all messages; context inputs also include the system prompt and tool definitions.
+- [x] Include complete enumerable tool definitions and use JavaScript JSON number formatting when counting them, including numeric JSON Schema bounds and defaults.
 
 ## How it works
 
@@ -21,10 +22,7 @@ Estimate input tokens for context management. See [traceability](../porting/trac
 
 - `crates/pi-ai/tests/estimate.rs` — direct behavior, including 3.5-unit rounding.
 - `crates/pi-ai/tests/simple_options.rs` — output clamping using the current input estimate.
-
-## Known gaps (current cycle)
-
-- [ ] Include complete enumerable tool definitions and use JavaScript JSON number formatting when counting them, including numeric JSON Schema bounds and defaults — no automated test since the TS oracle removal.
+- `crates/pi-ai/tests/estimate.rs::tool_definition_estimate_counts_json_number_spelling_and_metadata` — 73 tokens for 253 UTF-16 units including schema bounds, defaults and enumerable metadata.
 
 ## Out of scope
 

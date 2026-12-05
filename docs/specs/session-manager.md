@@ -27,6 +27,9 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - [x] With a control DB, backfill each unindexed non-archived root once before listing. Write only normalized transcript paths absent from metadata, preserve indexed and metadata-only rows, exclude subagents, then mark the root. Return an empty list for no matches; do not rescan a root after it is indexed.
 - [x] During first-listing backfill, check normalized transcript paths against existing metadata before reading transcript bodies. Read previously unindexed transcripts to discover missing sessions. Preserve listing results and existing progress counts and notifications.
 
+- [x] Constructor and listing truthiness cases.
+- [x] Existing TypeScript-format sessions remain readable, and new and appended records preserve the existing on-disk format, including exact write bytes except for independent IDs, timestamps and the approved assistant key order.
+
 ## How it works
 
 - [Whole-module traceability](../porting/traceability/session-manager.md).
@@ -51,13 +54,14 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - `record_identity_tests` in the manager module — locked v1 collision delta versus frozen discrepancy.
 - `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — explicit DB open and persisted cwd.
 - `crates/pi-coding-agent/tests/indexed_restore.rs::unindexed_open_follows_ancestors_past_the_cutoff_to_the_preceding_cwd`.
+- `crates/pi-coding-agent/tests/session_manager.rs::empty_session_dir_and_database_options_preserve_constructor_and_listing_results`: child process checks empty options, create/open/read-only/continue/fork/set-file, leading blank header and all listing paths.
+- `crates/pi-coding-agent/tests/session_manager.rs::seeded_session_format_and_native_appends_have_exact_wire_bytes`: legacy-format seeded transcript opens, append preserves prior bytes and exact new record shape.
+- `crates/pi-coding-agent/tests/session_manager.rs::native_new_session_preserves_header_and_message_wire_format`: new header and user/assistant disk records have exact bytes except generated IDs/timestamps.
 
 ## Known gaps (current cycle)
 
 Windows junction behavior remains unverified on this Linux host.
 
-- [ ] Constructor and listing truthiness cases — no automated test since the TS oracle removal.
-- [ ] Existing TypeScript-created sessions remain readable, and new and appended records preserve the existing on-disk format, including exact write bytes except for independent IDs, timestamps and the approved assistant key order — native RPC reopening covers seeded persisted branches, but existing TS-written transcripts and exact append bytes remain untested.
 
 ## Out of scope
 

@@ -4,7 +4,9 @@ Opt-in native counterpart of pinned `coding-agent/examples/extensions/provider-p
 
 ## What it must do
 
-See Known gaps for the requirements that no longer have automated tests.
+- [x] Append pretty JSON request payloads and two newlines to `cwd/CONFIG_DIR_NAME/provider-payload.log`, without changing the payload.
+- [x] Append `[status] `, compact JSON response headers in observable record order, and two newlines to the same file.
+- [x] Preserve existing content; create the file but not its parent directory. Surface append errors through extension runtime error reporting.
 
 ## How it works
 
@@ -17,13 +19,7 @@ See Known gaps for the requirements that no longer have automated tests.
 
 ## Tests asserting this spec
 
-None remain for this example.
-
-## Known gaps (current cycle)
-
-- [ ] Append pretty JSON request payloads and two newlines to `cwd/CONFIG_DIR_NAME/provider-payload.log`, without changing the payload: no automated test since the TS oracle removal.
-- [ ] Append `[status] `, compact JSON response headers in observable record order, and two newlines to the same file: no automated test since the TS oracle removal.
-- [ ] Preserve existing content; create the file but not its parent directory. Surface append errors through extension runtime error reporting: no automated test since the TS oracle removal.
+- `crates/pi-coding-agent/tests/example_provider_payload.rs::provider_payload_log_bytes_and_append_failures`: literal pretty/compact log bytes, intact request payloads, existing-content append, missing-directory errors and no parent creation.
 
 ## Out of scope
 

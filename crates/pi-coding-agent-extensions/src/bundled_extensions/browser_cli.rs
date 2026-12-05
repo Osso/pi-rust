@@ -350,6 +350,36 @@ mod lossless_tests {
         );
     }
 
+    #[tokio::test]
+    async fn batch_failure_retains_prior_output_and_stops_later_commands() {
+        let runner: BrowserCliCommandRunner = Arc::new(|_, args, _, _| {
+            Box::pin(async move {
+                let (stdout, stderr, code) = match args[0].to_utf8().unwrap().as_str() {
+                    "first" => ("one\n", "warning\n", 0),
+                    "second" => ("two\n", "failure\n", 7),
+                    _ => panic!("later command ran after failure"),
+                };
+                Ok(BrowserCliCommandResult {
+                    stdout: stdout.into(),
+                    stderr: stderr.into(),
+                    exit_code: Some(code),
+                })
+            })
+        });
+        let error = run_browser_cli_batch(
+            runner,
+            vec![vec!["first".into()], vec!["second".into()], vec!["third".into()]],
+            "fixture:main".into(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.message,
+            "one\nwarning\ntwo\nfailure\nbrowser-cli command 2 exited with code 7"
+        );
+    }
+
     #[test]
     fn failure_output_trims_javascript_whitespace_in_stream_order() {
         let execution = BrowserCliCommandExecution {

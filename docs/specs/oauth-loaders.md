@@ -7,6 +7,7 @@ The native port retains two of the three built-in loaders in frozen `utils/oauth
 - [x] Load Anthropic and OpenAI Codex auth implementations, preserving their current name/method/toAuth contracts.
 - [x] Advertise API-key auth only from the OpenRouter image-provider factory; no OAuth handler or unavailable-flow stub.
 - [x] Remove old-only OpenRouter/Radius/Kimi/xAI OAuth modules, override registrations/exports and standalone-binary registration hook. No fallback path.
+- [x] Retain Anthropic manual/callback and Codex device/refresh behavior.
 
 ## How it works
 
@@ -24,10 +25,12 @@ The native port retains two of the three built-in loaders in frozen `utils/oauth
 
 - `crates/pi-ai/tests/auth.rs`: lazy OAuth loading, delegation, and rejected loads.
 - `crates/pi-ai/tests/openrouter_images_provider.rs`: catalog/auth/factory behavior.
+- `crates/pi-ai/tests/auth.rs::retained_oauth_loaders_return_named_access_token_auth` — names and complete to-auth records of both actual loaders.
+- `crates/pi-ai/tests/anthropic_oauth.rs::manual_code_login_posts_the_expected_exchange_body_and_cancels_the_prompt` and `callback_login_uses_the_local_server_and_redirect_uri` — manual and local callback login.
+- `crates/pi-ai/tests/openai_codex_oauth.rs::device_code_login_notifies_polls_and_extracts_the_account_id` and `refresh_posts_the_rotated_token_and_reads_the_account_id` — device flow and refresh using scripted HTTP.
 
 ## Known gaps (current cycle)
 
-- [ ] Retain Anthropic manual/callback and Codex device/refresh behavior — no automated test since the TS oracle removal.
 
 The retired GitHub Copilot loader is an approved gap; final checkpoint gates remain separate.
 

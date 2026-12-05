@@ -17,6 +17,7 @@ User questions let a person send durable questions to a running main Pi session 
 ### Other consumers
 - [x] Agent questions passed to the user remain available until answered, revised, or withdrawn. Preserve answer source and revision time. The shared-store consumer contract is in the [question-center spec](question-center.md).
 - [x] CLI question consumers read and update the same durable store. Their detailed interface contract is tracked by the [question-center spec](question-center.md).
+- [x] List questions newest first, with descending ID order when creation times match, and read one question by ID.
 
 ## How it works
 
@@ -43,10 +44,7 @@ User questions let a person send durable questions to a running main Pi session 
 - `crates/pi-coding-agent/tests/core_constants.rs` and `agents_core_session_factories.rs` — tool capability tests.
 - `crates/pi-coding-agent/tests/repin_control_question_requests.rs` — answer source and revision persistence.
 - `crates/pi-coding-agent/src/cli/questions_control.rs` and `questions_list.rs` — CLI behavior and table rendering tests.
-
-## Known gaps (current cycle)
-
-- [ ] List questions newest first, with descending ID order when creation times match, and read one question by ID — no automated test since the TS oracle removal.
+- `crates/pi-coding-agent/tests/answer_user_question.rs::user_questions_are_listed_by_date_then_descending_id`: timestamp and ID order, reading a row by ID, and missing ID.
 
 ## Out of scope
 

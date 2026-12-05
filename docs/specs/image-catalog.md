@@ -6,6 +6,9 @@ The bounded catalog contract is the complete `IMAGE_MODELS` literal exported by 
 
 - [x] Preserve provider/model insertion order and membership through static lists and lookups.
 - [x] Static OpenRouter provider catalog consumption preserves all full records in source order, without invoking auth, refresh or generation.
+- [x] Preserve every record and field (including optional-field absence and exact floating-point values), with no supplements or source-absent records.
+- [x] Return full matching records for all source IDs and absence for all seven removed native-only IDs; missing provider/model sentinels return absence/empty lists.
+- [x] Single-model and model-list getters return independent copies; caller mutations cannot change later getter results or the embedded catalog.
 
 ## How it works
 
@@ -23,12 +26,9 @@ The bounded catalog contract is the complete `IMAGE_MODELS` literal exported by 
 
 - `crates/pi-ai/tests/image_models.rs`: selected names, modalities, prices and missing-model/provider lookups.
 - `crates/pi-ai/tests/openrouter_images_provider.rs`: static provider/collection catalog equality.
-
-## Known gaps (current cycle)
-
-- [ ] Preserve every record and field (including optional-field absence and exact floating-point values), with no supplements or source-absent records — no automated test since the TS oracle removal.
-- [ ] Return full matching records for all source IDs and absence for all seven removed native-only IDs; missing provider/model sentinels return absence/empty lists — no automated test since the TS oracle removal.
-- [ ] Single-model and model-list getters return independent copies; caller mutations cannot change later getter results or the embedded catalog — no automated test since the TS oracle removal.
+- `crates/pi-ai/tests/image_models.rs::image_catalog_full_records_match_literal_fixture` — 35 full records in order, all lookups, optional-field absence and cost bits.
+- `crates/pi-ai/tests/image_models.rs::model_lookup_returns_generated_model_and_none_for_missing` and `unknown_provider_has_no_models` — removed IDs and missing sentinels.
+- `crates/pi-ai/tests/image_models.rs::image_catalog_getters_return_independent_owned_records` — mutation of owned single and list records cannot affect later reads.
 
 ## Out of scope
 

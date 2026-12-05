@@ -6,6 +6,7 @@ The extension launches `claude-memory index-file` after session shutdown. See [t
 
 - [x] Skip indexing when the transcript path is set but the file does not exist.
 - [x] Launch indexing detached for an existing transcript and record launch failures without failing shutdown.
+- [x] Skip indexing when the session manager has no transcript path.
 
 ## How it works
 
@@ -18,10 +19,7 @@ The extension launches `claude-memory index-file` after session shutdown. See [t
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/claude_memory_session_end.rs` — file-existence guard and detached launch behavior.
-
-## Known gaps (current cycle)
-
-- [ ] Skip indexing when the session manager has no transcript path — no automated test since the TS oracle removal.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/claude_memory_session_end.rs::tests::skips_indexing_without_a_transcript_path`: absent transcript path produces no index launch.
 
 ## Out of scope
 

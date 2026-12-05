@@ -8,6 +8,8 @@ Port of frozen `packages/orchestrator/src/radius.ts`. Native boundary decisions 
 - [x] RadiusPresence start/stop/registerPi/disconnectPi; registerMachine: frozen HTTP path/body and machine persistence; cached machine short-circuit; timers canceled on stop/disconnect.
 - [x] machine/Pi heartbeats; backoff; reRegisterMachineAndPis/reRegisterPi: frozen fake-fetch and paused-time matrices: transient 500 backoff/reset, third 404 recovery, live-Pi coordinator update; no request before exact deadline.
 
+- [x] Handle re-registration failure, coordinator disappearance and ignored disconnect 404, with the expected requests, deadlines and jitter.
+
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-radius.md)
 
@@ -16,11 +18,12 @@ Port of frozen `packages/orchestrator/src/radius.ts`. Native boundary decisions 
 
 ## Tests asserting this spec
 - `crates/pi-orchestrator/tests/radius.rs`
+- `crates/pi-orchestrator/tests/radius.rs::radius_failed_reregistration_and_disappearing_coordinator_respect_deadlines`: Pi registration failure, coordinator disappearance, exact HTTP request sequence, 1125ms retry and ignored disconnect 404.
+- `crates/pi-orchestrator/tests/radius.rs::radius_machine_reregistration_failure_draws_jitter_only_for_retry`: machine registration failure, 1225ms retry deadline and one jitter draw.
 
 ## Known gaps (current cycle)
 
-- [ ] Handle re-registration failure, coordinator disappearance and ignored disconnect 404, with the expected requests, deadlines and jitter — no automated test since the TS oracle removal.
-
+No current-cycle gap remains for the tested behavior.
 
 ## Out of scope
 Live services, user state and real Radius network calls; native packaging follows the approved library boundary.

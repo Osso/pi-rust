@@ -10,6 +10,7 @@ The bundled tool executes a batch of browser-cli commands. See [traceability](..
 - [x] Run batches in order, preserve argv and exact UTF-16 output, and stop before later commands on failure.
 - [x] On failure, place failed stderr before the final exit-code line.
 - [x] Reject aborted commands with the specified abort error text while allowing the runner to send SIGTERM and reap the real child.
+- [x] On failure, retain output from completed commands and the failed command.
 
 ## How it works
 
@@ -24,10 +25,7 @@ The bundled tool executes a batch of browser-cli commands. See [traceability](..
 - `crates/pi-coding-agent/tests/bundled_extensions_tools.rs` — pre-aborted invocation.
 - `crates/pi-coding-agent/tests/browser_cli_availability.rs` — executable availability.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/browser_cli.rs` — process, exit error and UTF-16 unit tests.
-
-## Known gaps (current cycle)
-
-- [ ] On failure, retain output from completed commands and the failed command — no automated test since the TS oracle removal.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/browser_cli.rs::lossless_tests::batch_failure_retains_prior_output_and_stops_later_commands`: literal output from the successful and failed commands, with no execution after failure.
 
 ## Out of scope
 

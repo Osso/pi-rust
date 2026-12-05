@@ -160,3 +160,54 @@ fn renders_json_keywords_strings_and_numbers() {
     .unwrap();
     assert_eq!(rendered, "{[attr:\"key\"]: [literal:true], [attr:\"n\"]: [number:1]}");
 }
+
+#[test]
+fn all_189_named_grammars_preserve_multiconstruct_source() {
+    const NAMES: &str = "1c abnf accesslog actionscript ada angelscript apache applescript arcade arduino armasm xml asciidoc aspectj autohotkey autoit avrasm awk axapta bash basic bnf brainfuck c-like c cal capnproto ceylon clean clojure clojure-repl cmake coffeescript coq cos cpp crmsh crystal csharp csp css d markdown dart delphi diff django dns dockerfile dos dsconfig dts dust ebnf elixir elm ruby erb erlang-repl erlang excel fix flix fortran fsharp gams gauss gcode gherkin glsl gml go golo gradle groovy haml handlebars haskell haxe hsp htmlbars http hy inform7 ini irpf90 isbl java javascript jboss-cli json julia julia-repl kotlin lasso latex ldif leaf less lisp livecodeserver livescript llvm lsl lua makefile matlab maxima mel mercury mipsasm mizar perl mojolicious monkey moonscript n1ql nginx nim nix node-repl nsis objectivec ocaml openscad oxygene parser3 pf pgsql php php-template plaintext pony powershell processing profile prolog properties protobuf puppet purebasic python python-repl q qml reasonml rib roboconf routeros rsl ruleslanguage rust sas scala scheme scilab scss shell smali smalltalk sml sqf sql_more sql stan stata step21 stylus subunit swift taggerscript yaml tap tcl thrift tp twig typescript vala vbnet vbscript vbscript-html verilog vhdl vim x86asm xl xquery zephir";
+    const SOURCE: &str = "/* comment */\nlet value = 42; // comment\n<p>text &amp; more</p>\n";
+    assert_eq!(NAMES.split_whitespace().count(), 189);
+    for language in NAMES.split_whitespace() {
+        assert!(
+            supports_language(&language.into()),
+            "missing registered language: {language}"
+        );
+        let result = highlight(
+            &SOURCE.into(),
+            &HighlightOptions {
+                language: Some(language.into()),
+                ignore_illegals: Some(true),
+                theme: theme(&[]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(result, SOURCE, "source bytes for {language}");
+    }
+}
+
+#[test]
+fn named_aliases_apply_literal_themed_tokens() {
+    let cases = [
+        ("rs", "fn main() {}", "[kw:fn] [title:main]() {}"),
+        ("py", "return 42", "[kw:return] [num:42]"),
+        ("js", "const value = true;", "[kw:const] value = [lit:true];"),
+    ];
+    for (language, code, expected) in cases {
+        let result = highlight(
+            &code.into(),
+            &HighlightOptions {
+                language: Some(language.into()),
+                ignore_illegals: Some(true),
+                theme: theme(&[
+                    ("keyword", "kw"),
+                    ("title", "title"),
+                    ("number", "num"),
+                    ("literal", "lit"),
+                ]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(result, expected, "theme for {language}");
+    }
+}

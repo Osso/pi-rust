@@ -19,7 +19,7 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 - [x] Synchronous append, finish, snapshot, and invalid-path failures return through `Result`, not panic. Temp-file open/write/close failures are stored in snapshots instead of reaching Bash as tool errors.
 - [x] Record the first temp-file open/write/close error. A later snapshot omits `fullOutputPath` and returns its message in `fullOutputError`; closing a failed temp file does not reject.
 - [x] Constructor path validation fails synchronously before a stream exists and retains the original path; a later close does not reopen it.
-
+- [x] Resolve the temporary directory on first spill and use the supplied prefix plus eight cryptographic random bytes as sixteen lowercase hexadecimal digits. Retain the original path after close without reopening it.
 
 ## How it works
 
@@ -38,11 +38,7 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 - `crates/pi-coding-agent/tests/bash_tool.rs::shows_an_overlong_line_before_a_retained_trailing_blank_line`
 - `crates/pi-coding-agent/tests/bash_tool.rs::returns_the_truncated_tail_when_full_output_cannot_be_saved`
 - `crates/pi-coding-agent/tests/lossless_output_accumulator.rs`
-
-## Known gaps (current cycle)
-
-- [ ] The first spill resolves tmpdir at spill time and uses the supplied prefix plus eight cryptographic random bytes as sixteen lowercase hexadecimal digits. Later persistence uses the first path and does not reopen it after close — no automated test since the TS oracle removal.
-
+- `crates/pi-coding-agent/tests/output_accumulator.rs::accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close`: spill-time temporary directory, prefix and hex suffix matching the eight bytes returned by the OS `getrandom`, independent paths, and persistence after the original file is moved.
 
 ## Out of scope
 

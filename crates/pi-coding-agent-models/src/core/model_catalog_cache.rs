@@ -636,3 +636,101 @@ fn fs_error(error: &std::io::Error, operation: &str, path: &Path) -> NativeNodeE
         &JsString::from(path.display().to_string()),
     ))
 }
+
+#[cfg(test)]
+mod retry_gap_tests {
+    use super::*;
+    use pi_ai::request::{BoxFuture, HttpBody};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct EmptyBody;
+    impl HttpBody for EmptyBody {
+        fn next_chunk(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
+            Box::pin(async { None })
+        }
+    }
+
+    struct RetryScript {
+        start: tokio::time::Instant,
+        arrivals: Mutex<Vec<Duration>>,
+        first_retry_after: &'static str,
+    }
+    impl Fetch for RetryScript {
+        fn fetch(
+            &self,
+            request: HttpRequest,
+            _: Option<AbortSignal>,
+        ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+            assert_eq!(request.method, "GET");
+            assert_eq!(request.url, "https://openrouter.ai/api/v1/models");
+            let mut arrivals = self.arrivals.lock().unwrap();
+            arrivals.push(self.start.elapsed());
+            let status = if arrivals.len() == 3 { 400 } else { 503 };
+            let headers = if arrivals.len() == 1 {
+                vec![("Retry-After".into(), self.first_retry_after.into())]
+            } else {
+                vec![]
+            };
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status,
+                    status_text: "fixture".into(),
+                    headers,
+                    body: Box::new(EmptyBody),
+                })
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn catalog_retries_use_injected_clock_jitter_and_truncated_timer_waits() {
+        let start = tokio::time::Instant::now();
+        let fetch = RetryScript {
+            start,
+            arrivals: Mutex::new(vec![]),
+            first_retry_after: "Thu, 01 Jan 1970 00:00:01 GMT",
+        };
+        let calls = AtomicUsize::new(0);
+        let now = || 100.25 + start.elapsed().as_secs_f64() * 1000.0;
+        let random = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            0.125
+        };
+        let error = fetch_catalog_with_runtime(
+            &fetch,
+            CatalogRetryRuntime {
+                now: &now,
+                random: &random,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.message.contains("HTTP 400"), "{error:?}");
+        assert_eq!(
+            *fetch.arrivals.lock().unwrap(),
+            [Duration::ZERO, Duration::from_millis(899), Duration::from_millis(1461)]
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+    #[tokio::test(start_paused = true)]
+    async fn catalog_retry_admission_rejects_wait_at_injected_deadline() {
+        let start = tokio::time::Instant::now();
+        let fetch = RetryScript {
+            start,
+            arrivals: Mutex::new(vec![]),
+            first_retry_after: "Thu, 01 Jan 1970 00:00:05 GMT",
+        };
+        let now = || start.elapsed().as_secs_f64() * 1000.0;
+        let error = fetch_catalog_with_runtime(
+            &fetch,
+            CatalogRetryRuntime {
+                now: &now,
+                random: &|| 0.0,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.message.contains("HTTP 503"), "{error:?}");
+        assert_eq!(*fetch.arrivals.lock().unwrap(), [Duration::ZERO]);
+    }
+}

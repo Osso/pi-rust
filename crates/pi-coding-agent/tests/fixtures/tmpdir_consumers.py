@@ -16,6 +16,11 @@ if program == "wl-paste" and operation == "image-text":
 if program == "wslpath":
     Path(os.environ["PI_TMPDIR_PROBE_REPORT"]).write_text(json.dumps({"path": args[1]}))
     sys.exit(0)
+if program == "editor":
+    staged = Path(args[-1])
+    Path(os.environ["PI_TMPDIR_PROBE_REPORT"]).write_text(json.dumps({"path": str(staged), "content": staged.read_text()}))
+    staged.write_text("after edit\n")
+    sys.exit(0)
 if program == "gh":
     if args[0] == "auth":
         sys.exit(0)

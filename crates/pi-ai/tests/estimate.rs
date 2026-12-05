@@ -198,3 +198,18 @@ fn tool_definitions_are_ignored_when_assistant_usage_exists() {
     assert_eq!(estimate.usage_tokens, 100.0);
     assert_eq!(estimate.last_usage_index, Some(1));
 }
+
+#[test]
+fn tool_definition_estimate_counts_json_number_spelling_and_metadata() {
+    let tools: Vec<Tool> = serde_json::from_str(r#"[{"name":"counter","description":"Count","parameters":{"type":"object","properties":{"limit":{"type":"number","minimum":1e-6,"maximum":1e20,"default":3e-6,"multipleOf":1e-6}}},"label":"Counter","executionMode":"sequential"}]"#).unwrap();
+    let context = Context {
+        system_prompt: None,
+        messages: vec![],
+        tools: Some(tools),
+    };
+    // The compact JSON tool array, including label and executionMode, has 253 UTF-16 units.
+    let estimate = estimate_context_tokens(&context);
+    assert_eq!(estimate.tokens, 73.0);
+    assert_eq!(estimate.trailing_tokens, estimate.tokens);
+    assert_eq!(estimate.usage_tokens, 0.0);
+}

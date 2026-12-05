@@ -8,6 +8,7 @@ The sole `pi_js_compat::date::to_locale_string` authority formats the frozen con
 - [x] Retain the original Gregorian year over the full JavaScript Date range; local calendar fields must not stop at Jiff's calendar bounds.
 - [x] Format DateTimeEnUs, TimeEnUs and TimeEnGb from the same local-calendar authority; Invalid Date is a string, not an unavailable-calendar error.
 - [x] Resolve historical second offsets, future DST and local day/year crossings; equivalent-year mapping changes only the offset lookup.
+- [x] Route tool completion and example date displays through this authority, without a separate local formatter or early integer clamp.
 
 ## How it works
 
@@ -29,10 +30,12 @@ The sole `pi_js_compat::date::to_locale_string` authority formats the frozen con
 - `crates/pi-js-compat/tests/date.rs`: local date fields, DST transitions and UTC field conversion.
 
 - Existing date parser and native calendar tests remain the regression gate.
+- `crates/pi-coding-agent-ui/src/modes/interactive/components/tool_execution.rs::lossless_tests::completion_display_uses_time_clip_and_en_gb_clock` — time clipping and invalid dates under UTC.
+- `crates/pi-coding-agent/tests/example_overlay_qa_tests.rs::example_date_displays_preserve_local_time_clip` — input clock, custom message and entry renderers with literal local time/date outputs.
+- `crates/pi-coding-agent/tests/example_overlay_qa_tests.rs::overlay_streaming_renders_local_twelve_hour_timestamp` — actual streaming row uses a twelve-hour clock with seconds and AM/PM.
 
 ## Known gaps (current cycle)
 
-- [ ] Route tool completion and example date displays through this authority, without a separate local formatter or early integer clamp: no automated test since the TS oracle removal.
 
 - [x] Final gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 

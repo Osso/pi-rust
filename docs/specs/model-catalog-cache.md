@@ -18,6 +18,7 @@ Frozen `packages/coding-agent/src/core/model-catalog-cache.ts` supplies startup 
 - [x] Retry HTTP429/5xx at most twice; stop on success or permanent HTTP400. Preserve enumerable retry metadata in returned nested errors.
 - [x] Retry eligible transport failures with constructor-based TypeError checks. Trim HTTP whitespace and join repeated Retry-After values. Retry waits reject on abort with the original reason.
 - [x] Preserve rename/mkdir primary errors and cleanup failure context, including actual Node filesystem cause metadata. Failed writes do not publish models.
+- [x] Exact exponential jitter, future-date Retry-After calculations using the same injected wall clock as admission, and deterministic fractional-wait Node timer truncation.
 
 ## Startup and CLI consumers
 
@@ -54,12 +55,12 @@ Frozen `packages/coding-agent/src/core/model-catalog-cache.ts` supplies startup 
 - `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_failed_mkdir_keeps_primary_and_cleanup_errors`: mkdir metadata, unlink failure and unchanged catalog.
 - `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_refresh_flag_is_boolean_and_plain_metadata`: Args, metadata mode and help row.
 - `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_cli_startup_and_registry_lifetime`: child CLI list and offline failure; isolated registry probe asserts forced refresh summary, snapshot refresh, dynamic root and lossless model JSON.
+- `crates/pi-coding-agent-models/src/core/model_catalog_cache.rs::retry_gap_tests::catalog_retries_use_injected_clock_jitter_and_truncated_timer_waits` — future date and fractional jitter produce attempts at 0, 899 and 1461 ms.
+- `crates/pi-coding-agent-models/src/core/model_catalog_cache.rs::retry_gap_tests::catalog_retry_admission_rejects_wait_at_injected_deadline` — no retry at the injected deadline.
 
 ## Known gaps (current cycle)
 
-- [ ] Exact exponential jitter, future-date Retry-After calculations using the same injected wall clock as admission, and deterministic fractional-wait Node timer truncation. The public native ensure API does not inject a retry clock or random source; these require tests at the private retry-runtime boundary — no automated test since the TS oracle removal.
-- [ ] The pinned module does not export a standalone fetch helper or accept a caller signal for it. This is an API-surface constraint rather than a runtime behavior (candidate for removal from behavioral gaps) — no automated test since the TS oracle removal.
-- [ ] Architect and Supervisor service startup load the disk/bundled catalog before entering their services; only normal CLI startup was exercised here.
+- [ ] Architect and Supervisor service startup load the disk/bundled catalog before entering their services; only normal CLI startup was exercised here. The current Architect service selects a fixed Codex model, so startup cache contents are not observable through its public behavior without a separate service fixture. The old standalone Supervisor startup path is not present in `main.rs`.
 
 ## Out of scope
 

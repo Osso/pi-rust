@@ -5,6 +5,9 @@ Support `tui/src/components/image.ts` and its `terminal-image.ts` calculations f
 ## What it must do
 
 - [x] Keep Kitty/iTerm2 blank-line layout, explicit image ID retention and no-capability fallback.
+- [x] Preserve fractional maxWidthCells until the component derives default maxHeightCells; do not narrow either option early.
+- [x] Preserve JavaScript Math.min/max NaN propagation into cell-size metadata and protocol output.
+- [x] Cache by render width; invalidate before observing capability changes, preserving fallback callback effects.
 
 ## How it works
 
@@ -21,12 +24,12 @@ Support `tui/src/components/image.ts` and its `terminal-image.ts` calculations f
 ## Tests asserting this spec
 
 - `crates/pi-tui/tests/terminal_image.rs` — protocol output and image sizing.
+- `crates/pi-tui/tests/terminal_image.rs::image_fractional_width_survives_default_height_derivation` — reserves two rows with fractional width 2.5.
+- `crates/pi-tui/tests/terminal_image.rs::image_nan_limits_propagate_into_cell_metadata_and_protocol` — NaN rows and columns, omitted Kitty fields and literal iTerm2 NaN parameters.
+- `crates/pi-tui/tests/terminal_image.rs::image_render_cache_is_width_keyed_and_preserves_fallback_effects` — same-width cache, explicit invalidation, changed width and fallback call counts.
 
 ## Known gaps (current cycle)
 
-- [ ] Preserve fractional maxWidthCells until the component derives default maxHeightCells; do not narrow either option early — no automated test since the TS oracle removal.
-- [ ] Preserve JavaScript Math.min/max NaN propagation into cell-size metadata and protocol output — no automated test since the TS oracle removal.
-- [ ] Cache by render width; invalidate before observing capability changes, preserving fallback callback effects — no automated test since the TS oracle removal.
 
 - [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 

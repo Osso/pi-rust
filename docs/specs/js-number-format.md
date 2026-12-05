@@ -12,6 +12,7 @@
 - [x] `parse_float_utf16(&[u16])` consumes JS leading whitespace and the ASCII parseFloat prefix without Unicode replacement; lone surrogates terminate the prefix. Delegate to the existing `parse_float(&str)` grammar; preserve negative zero and all binary64 results against pinned Node.
 - [x] Retain other public helper APIs and parseNumber/parseInt/parseFloat/toFixed behavior; toFixed's existing non-finite/large-number formatter delegation uses the corrected primitive.
 - [x] Plain `serde_json` text of attributed fields matches Node `JSON.stringify` for finite fractions.
+- [x] Interactive session token display uses the shared default en-US grouping and rounding semantics. Date locale formatting is a different API and stays unchanged.
 
 ## Default locale number formatting
 
@@ -38,10 +39,11 @@
 
 - `crates/pi-js-compat/tests/number.rs` — parsing and formatting.
 - `crates/pi-js-compat/tests/differential_number_bits.rs` — finite numeric serde meaning and range handling.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::session_info_displays_grouped_fractional_tokens_with_js_rounding` — grouped fractions, midpoint rounding and negative zero in the session display.
 
 ## Known gaps (current cycle)
 
-- [ ] Interactive token display and custom-compaction notifications consume the shared helper; local grouping/rounding copies are deleted. Date locale formatting is a different API and stays unchanged — no automated test since the TS oracle removal.
+
 
 - Exhaustive coverage of all binary64 values is out of scope.
 - [x] Attributed serde fields (`number::serialize`) write finite fractions and integers outside i64/u64 as a raw `JSON.stringify` fragment, so plain `serde_json` output matches Node (`0.000003`, not ryu's `3e-6`). i64/u64-range integers keep exact stored digits (recorded numeric-extreme difference above 2^53). Every serialized struct `f64` field carries the attribute (map values use `serialize_map`), e.g. the claude-bridge `state.json` writes `"updatedAt":1733000000000`, not `1733000000000.0`. `serde_json::Value` numbers keep ryu spelling; lossless values use `JsValue`.

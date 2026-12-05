@@ -290,3 +290,57 @@ async fn openai_unmatched_session_id_is_rejected_at_header_boundary() {
     );
     assert!(fetch.0.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn explicit_chat_image_payloads_omit_unknown_image_properties() {
+    use pi_ai::types::{Context, Modality};
+    let context: Context = serde_json::from_str(r#"{"messages":[{"role":"user","content":[{"type":"image","data":"AA==","mimeType":"image/png","privateImageProperty":{"nested":"\ud800"}}],"timestamp":0}]}"#).unwrap();
+    for (api, provider) in [
+        ("anthropic-messages", "anthropic"),
+        ("openai-completions", "openai"),
+        ("openai-responses", "openai"),
+        ("openai-codex-responses", "openai-codex"),
+        ("google-generative-ai", "google"),
+        ("google-vertex", "google-vertex"),
+    ] {
+        let fetch = std::sync::Arc::new(CaptureRequest::default());
+        let mut model = prompt_cache_probe(api, provider);
+        model.input.push(Modality::Image);
+        let mut options = prompt_cache_options(fetch.clone());
+        options.session_id = Some("image-test".into());
+        if api == "openai-codex-responses" {
+            let payload =
+                pi_js_compat::base64::btoa(br#"{"https://api.openai.com/auth":{"chatgpt_account_id":"acc_test"}}"#);
+            options.request.api_key = Some(
+                format!(
+                    "header.{}.signature",
+                    payload.trim_end_matches('=').replace('+', "-").replace('/', "_")
+                )
+                .into(),
+            );
+            options.transport = Some(pi_ai::types::Transport::Sse);
+        }
+        let result = tool_description_stream(model, context.clone(), options)
+            .result()
+            .await
+            .unwrap();
+        let requests = fetch.0.lock().unwrap();
+        assert_eq!(requests.len(), 1, "{api}: {:?}", result.error_message);
+        let request = &requests[0];
+        let bytes = request.body.as_ref().unwrap();
+        let decoded = if request
+            .headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("content-encoding") && value == "zstd")
+        {
+            zstd::stream::decode_all(bytes.as_slice()).unwrap()
+        } else {
+            bytes.clone()
+        };
+        let body = std::str::from_utf8(&decoded).unwrap();
+        assert!(body.contains("AA=="), "{api}: {body}");
+        assert!(body.contains("image/png"), "{api}: {body}");
+        assert!(!body.contains("privateImageProperty"), "{api}: {body}");
+        assert!(!body.contains("nested"), "{api}: {body}");
+    }
+}

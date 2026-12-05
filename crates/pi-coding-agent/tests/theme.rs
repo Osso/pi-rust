@@ -1130,6 +1130,64 @@ mod native_gap_cases {
     }
 
     #[test]
+    fn reloads_theme_for_filename_less_watch_event() {
+        let package = fixture_package_dir();
+        let agent = fixture_agent_dir();
+        let library = agent.path().join("theme-event.so");
+        let compiled = std::process::Command::new("cc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&library)
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/theme_filename_less_event.c"))
+            .arg("-ldl")
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        let result = run_theme_probe(
+            "native_gap_cases::filename_less_watch_probe",
+            package.path(),
+            agent.path(),
+            &[("LD_PRELOAD", library.into_os_string())],
+        );
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("theme fixture: filename-less event"),
+            "fixture did not inject an event: {stderr}"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "child process probe"]
+    async fn filename_less_watch_probe() {
+        if !env_probe::in_probe() {
+            return;
+        }
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let watched = PathBuf::from(std::env::var_os("PI_CODING_AGENT_DIR").unwrap()).join("themes/watch.json");
+                write_palette(&watched, "watch", 1);
+                let updates = record_reload_colors();
+                theme::init_theme(Some(&"watch".into()), true).unwrap();
+                assert_eq!(theme::current_theme().get_fg_ansi(ThemeColor::Accent), "\x1b[38;5;1m");
+                write_palette(&watched, "watch", 7);
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while updates.borrow().is_empty() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("pathless event reload");
+                theme::stop_theme_watcher();
+                assert_eq!(*updates.borrow(), ["\x1b[38;5;7m"]);
+                assert_eq!(theme::current_theme().get_fg_ansi(ThemeColor::Accent), "\x1b[38;5;7m");
+            })
+            .await;
+    }
+
+    #[test]
     fn stop_or_switch_cancels_pending_watcher_reload() {
         let package = fixture_package_dir();
         let agent = fixture_agent_dir();

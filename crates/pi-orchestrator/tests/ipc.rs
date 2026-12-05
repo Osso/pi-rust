@@ -329,3 +329,138 @@ async fn approved_delta_skips_blank_initial_lines_without_stalling_plain_request
     );
     server.close().await;
 }
+
+#[tokio::test]
+async fn ipc_close_unlinks_listener_but_keeps_established_stream() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let server = start_ipc_server(&JsString::from(path.to_str().unwrap()), Arc::new(Handler))
+        .await
+        .unwrap();
+    let socket = tokio::net::UnixStream::connect(&path).await.unwrap();
+    let mut socket = BufReader::new(socket);
+    socket
+        .get_mut()
+        .write_all(b"{\"type\":\"rpc_stream\",\"instanceId\":\"i\"}\n")
+        .await
+        .unwrap();
+    let mut line = String::new();
+    socket.read_line(&mut line).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"type":"rpc_ready","ok":true,"instance":{"id":"i"}})
+    );
+    server.close().await;
+    assert!(!path.exists());
+    assert_eq!(
+        tokio::net::UnixStream::connect(&path).await.unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    socket
+        .get_mut()
+        .write_all(b"{\"type\":\"get_state\",\"id\":\"post-close\"}\n")
+        .await
+        .unwrap();
+    line.clear();
+    tokio::time::timeout(std::time::Duration::from_secs(3), socket.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"type":"response","command":"get_state","success":true,"id":"post-close"})
+    );
+}
+
+#[tokio::test]
+async fn ipc_parser_errors_are_exact_at_request_and_rpc_stream_boundaries() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let server = start_ipc_server(&JsString::from(path.to_str().unwrap()), Arc::new(Handler))
+        .await
+        .unwrap();
+    for (frame, error) in [
+        ("{}\n", "Invalid orchestrator request: missing string type"),
+        ("[]\n", "Invalid orchestrator request: expected a JSON object"),
+        (
+            "{\n",
+            "Invalid orchestrator request JSON: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+        ),
+    ] {
+        let mut socket = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
+        socket.get_mut().write_all(frame.as_bytes()).await.unwrap();
+        let mut line = String::new();
+        socket.read_line(&mut line).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({"type":"error","ok":false,"error":error})
+        );
+        assert_eq!(socket.read_line(&mut line).await.unwrap(), 0);
+    }
+    let mut socket = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
+    socket
+        .get_mut()
+        .write_all(
+            b"{\"type\":\"rpc_stream\",\"instanceId\":\"i\"}\n{}\n[]\n{\n{\"type\":\"get_state\",\"id\":\"ok\"}\n",
+        )
+        .await
+        .unwrap();
+    let mut line = String::new();
+    socket.read_line(&mut line).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap()["type"],
+        json!("rpc_ready")
+    );
+    for error in [
+        "Invalid RPC command: missing string type",
+        "Invalid RPC command: expected a JSON object",
+        "Invalid RPC command JSON: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+    ] {
+        line.clear();
+        socket.read_line(&mut line).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({"type":"error","ok":false,"error":error})
+        );
+    }
+    line.clear();
+    socket.read_line(&mut line).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"type":"response","command":"get_state","success":true,"id":"ok"})
+    );
+    server.close().await;
+}
+
+#[tokio::test]
+async fn ipc_client_reports_connect_and_reset_errors() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let addr = JsString::from(path.to_str().unwrap());
+    let request = json!({"type":"list"});
+    assert_eq!(
+        send_ipc_request(&addr, &request).await.unwrap_err(),
+        format!("connect ENOENT {}", path.display())
+    );
+    std::fs::write(&path, "regular file").unwrap();
+    assert_eq!(
+        send_ipc_request(&addr, &request).await.unwrap_err(),
+        format!("connect ECONNREFUSED {}", path.display())
+    );
+    std::fs::remove_file(&path).unwrap();
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let result = send_ipc_request(&addr, &request).await;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(result.unwrap_err(), format!("connect EACCES {}", path.display()));
+    let serve = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        socket.readable().await.unwrap();
+        drop(socket);
+    };
+    let (result, ()) = tokio::join!(send_ipc_request(&addr, &request), serve);
+    assert_eq!(result.unwrap_err(), "read ECONNRESET");
+}

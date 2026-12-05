@@ -144,6 +144,17 @@ mod tests {
     }
 
     #[test]
+    fn skips_indexing_without_a_transcript_path() {
+        let mut launched = false;
+        launch_index_if_transcript_exists(None, |_| {
+            launched = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!launched);
+    }
+
+    #[test]
     fn skips_missing_transcripts_and_launches_for_existing_files() {
         use std::cell::Cell;
 

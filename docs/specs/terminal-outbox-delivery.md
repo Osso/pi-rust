@@ -10,6 +10,8 @@ The terminal-outbox-delivery module claims persisted terminal projections, publi
 - [x] Claim persisted terminal rows, publish projections and acknowledge delivery.
 - [x] Remove the temporary reserved-finalize native bool/error sink after the stage4 Result listener migration; apply frozen's store-local listener catch/log.
 
+- [x] Terminal-row claim conflicts, retry/poison, original-error propagation and cleanup-finally behavior.
+
 ## How it works
 
 - [Source branch/caller mapping](../porting/traceability/terminal-outbox-delivery.md).
@@ -25,10 +27,13 @@ The terminal-outbox-delivery module claims persisted terminal projections, publi
 
 - `crates/pi-coding-agent/tests/session_control_db.rs::terminal_outbox_replay_is_idempotent`
 - `crates/pi-coding-agent/tests/terminal_outbox_delivery.rs`
+- `crates/pi-coding-agent/tests/terminal_outbox_delivery.rs::terminal_delivery_respects_another_claim_until_lease_expires`: active claim blocks delivery until expiry, stale claim cannot acknowledge.
+- `crates/pi-coding-agent/tests/terminal_outbox_delivery.rs::fails_a_projection_that_does_not_match_the_persisted_agent`: original mismatch error preserved through five attempts and poison.
+- `crates/pi-coding-agent/tests/terminal_outbox_delivery.rs::terminal_delivery_cleans_prior_projection_artifacts_after_later_failure`: cleanup runs after prior success even when a later projection fails.
 
 ## Known gaps (current cycle)
 
-- [ ] Terminal-row claim conflicts, retry/poison, original-error propagation and cleanup-finally behavior — no automated test since the TS oracle removal.
+No current-cycle gap remains for the tested behavior.
 
 ## Out of scope
 

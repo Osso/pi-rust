@@ -769,3 +769,148 @@ fn tmux_probe_child() {
     let expected = std::env::var("PI_EXPECT_HYPERLINKS").unwrap() == "true";
     assert_eq!(pi_tui::detect_capabilities().hyperlinks, expected);
 }
+
+#[test]
+fn image_fractional_width_survives_default_height_derivation() {
+    use pi_tui::{Component, Image, ImageOptions, ImageTheme};
+    use std::rc::Rc;
+    with_caps(
+        TerminalCapabilities {
+            images: Some(ImageProtocol::Iterm2),
+            true_color: true,
+            hyperlinks: true,
+        },
+        || {
+            set_cell_dimensions(CellDimensions {
+                width_px: 10,
+                height_px: 20,
+            });
+            let mut image = Image::new(
+                "AAAA",
+                "image/png",
+                Rc::new(ImageTheme {
+                    fallback_color: Rc::new(Clone::clone),
+                }),
+                ImageOptions {
+                    max_width_cells: Some(2.5),
+                    ..Default::default()
+                },
+                Some(ImageDimensions {
+                    width_px: 20,
+                    height_px: 40,
+                }),
+            );
+            let lines = image.render(80);
+            assert_eq!(lines, ["", "\x1b[1A\x1b]1337;File=inline=1;width=2;height=2:AAAA\x07"]);
+        },
+    );
+}
+
+#[test]
+fn image_nan_limits_propagate_into_cell_metadata_and_protocol() {
+    with_caps(kitty_caps(), || {
+        let dimensions = ImageDimensions {
+            width_px: 20,
+            height_px: 20,
+        };
+        let cells = CellDimensions {
+            width_px: 10,
+            height_px: 10,
+        };
+        set_cell_dimensions(cells);
+        for (width, height) in [(f64::NAN, Some(2.0)), (2.0, Some(f64::NAN))] {
+            let size = calculate_image_cell_size(dimensions, width, height, cells, true);
+            assert!(size.columns.is_nan());
+            assert!(size.rows.is_nan());
+            let rendered = render_image(
+                "AAAA",
+                dimensions,
+                &ImageRenderOptions {
+                    max_width_cells: Some(width),
+                    max_height_cells: height,
+                    image_id: Some(42),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(rendered.rows.is_nan());
+            assert!(!rendered.sequence.contains("c="));
+            assert!(!rendered.sequence.contains("r="));
+            set_capabilities(TerminalCapabilities {
+                images: Some(ImageProtocol::Iterm2),
+                true_color: true,
+                hyperlinks: true,
+            });
+            let rendered = render_image(
+                "AAAA",
+                dimensions,
+                &ImageRenderOptions {
+                    max_width_cells: Some(width),
+                    max_height_cells: height,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(rendered.rows.is_nan());
+            assert_eq!(
+                rendered.sequence,
+                "\x1b]1337;File=inline=1;width=NaN;height=NaN:AAAA\x07"
+            );
+            set_capabilities(kitty_caps());
+        }
+    });
+}
+
+#[test]
+fn image_render_cache_is_width_keyed_and_preserves_fallback_effects() {
+    use pi_tui::{Component, Image, ImageOptions, ImageTheme};
+    use std::{cell::Cell, rc::Rc};
+    with_caps(
+        TerminalCapabilities {
+            images: None,
+            true_color: true,
+            hyperlinks: true,
+        },
+        || {
+            let calls = Rc::new(Cell::new(0));
+            let observed = calls.clone();
+            let mut image = Image::new(
+                "AAAA",
+                "image/png",
+                Rc::new(ImageTheme {
+                    fallback_color: Rc::new(move |text| {
+                        observed.set(observed.get() + 1);
+                        JsString::from(format!("{}:", observed.get())) + text
+                    }),
+                }),
+                ImageOptions {
+                    image_id: Some(42),
+                    ..Default::default()
+                },
+                Some(ImageDimensions {
+                    width_px: 20,
+                    height_px: 20,
+                }),
+            );
+            let first = image.render(80);
+            assert_eq!(calls.get(), 1);
+            assert_eq!(image.render(80), first);
+            assert_eq!(calls.get(), 1);
+            set_capabilities(kitty_caps());
+            assert_eq!(image.render(80), first);
+            image.invalidate();
+            assert!(image.render(80)[0].contains("i=42"));
+            assert_eq!(calls.get(), 1);
+            set_capabilities(TerminalCapabilities {
+                images: None,
+                true_color: true,
+                hyperlinks: true,
+            });
+            let second = image.render(81);
+            assert_eq!(calls.get(), 2);
+            assert_ne!(second, first);
+            assert_eq!(image.render(81), second);
+            assert_eq!(calls.get(), 2);
+        },
+    );
+}

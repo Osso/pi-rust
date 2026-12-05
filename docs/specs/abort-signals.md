@@ -25,6 +25,9 @@ One shared native signal carrier implements Node AbortController/AbortSignal sem
 
 - [x] Auth callbacks, credential operations, queued mutations and storage locks retain the actual signal reason instead of manufacturing a generic cancellation. Legacy OAuth refresh catches use Error.message or shared JS String(value), preserve the original cause, and propagate conversion failures. [Boundary proof](../porting/traceability/auth-types.md).
 
+- [x] Combine abort signals with zero/single-input identity and synchronous reason forwarding, including first pre-aborted input order.
+- [x] Discarding the wrapper while retaining its signal does not stop propagation. Combining signals requires no async runtime.
+
 ## How it works
 
 - [Carrier API, consumer audit and proof](../porting/traceability/shared-abort.md).
@@ -41,11 +44,10 @@ One shared native signal carrier implements Node AbortController/AbortSignal sem
 
 - `crates/pi-js-compat/tests/abort_signal.rs` — native threaded wakeup and lifetime tests.
 - `crates/pi-ai/tests/abort.rs` — zero, one and multiple inputs, cleanup and pre-aborted inputs.
+- `crates/pi-ai/tests/abort.rs::combine_preserves_single_identity_and_first_preaborted_reason`: zero/single signal identity and first pre-aborted input reason.
+- `crates/pi-ai/tests/abort.rs::combine_retained_signal_forwards_first_reason_inline_without_runtime`: synchronous UTF-16 reason forwarding after wrapper drop, without a runtime.
 
 ## Known gaps (current cycle)
-
-- [ ] Combine abort signals with zero/single-input identity and synchronous reason forwarding, including first pre-aborted input order — no automated test since the TS oracle removal.
-- [ ] Discarding the wrapper while retaining its signal does not stop propagation. Combining signals requires no async runtime — no automated test since the TS oracle removal.
 
 - [x] Migrate production consumers off tokio_util CancellationToken; no compatibility aliases or token fallback.
 - [x] Propagate supplied reasons through Node IO nested causes and coding/provider consumers. Audit of every frozen `signal.reason`/`throwIfAborted` reader at the pin: harness `readFile` keeps the reason as the AbortError `cause` (`pi-agent-core::abort_reasons::in_flight_file_abort_preserves_supplied_reason_in_nested_node_cause`); agents-core child construction forwards it to the child signal (`agents_core_runtime::spawn_agent_fails_if_parent_turn_aborts_during_child_construction`); claude-memory-enrich reports an Error reason and otherwise `operation aborted` (`claude_memory_enrich_lifecycle::pre_aborted_signal_reports_its_error_reason_without_starting_a_child`); Codex hosted tools, auth, SDK wrappers and Google are the rows above. Write/edit/ask-secret/browser-cli throw fixed messages and auto-compaction discards the message once aborted, so the reason is not observable there; Mistral is retired.

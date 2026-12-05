@@ -9,6 +9,7 @@ Shared `CallbackError` in `crates/pi-ai/src/request.rs` carries native fetch fai
 - [x] Preserve supplied abort rejection values and Error/DOMException brands through fetch send and body reads. Body reads match Node's falsey-reason replacement with its body-specific AbortError. Never eagerly stringify arbitrary reasons.
 - [x] Keep request-builder error identity; do not reclassify it as a network failure.
 - [x] Preserve existing method/header/body and chunked response behavior.
+- [x] Report refused native connections as `TypeError` / `fetch failed`, preserving useful native connection diagnostics separately without the request URL or its credential/query secrets.
 
 ## How it works
 
@@ -23,10 +24,10 @@ Shared `CallbackError` in `crates/pi-ai/src/request.rs` carries native fetch fai
 
 - `crates/pi-ai/tests/model_catalog_generator_native_http.rs`: incomplete response body failure.
 - `crates/pi-ai/tests/http.rs`: constructor/display, invalid method/URL/header, cancellation, successful HTTP request/response.
+- `crates/pi-ai/tests/http.rs::refused_connection_has_fetch_identity_without_url_secrets` — real closed local port with exact name/message and sanitized native cause.
 
 ## Known gaps (current cycle)
 
-- [ ] Report refused native connections as `TypeError` / `fetch failed`, preserving useful native connection diagnostics separately without the request URL or its credential/query secrets — no automated test since the TS oracle removal.
 
 - [x] Parent integration wires generator consumers to read error name/cause: the catalog generator logs `Failed to fetch <label> models:` with the shared `TypeError` thrown value (`fetch failed`/`terminated`, sanitized cause), proven by `pi-ai::model_catalog_generator_native_http::generator_native_send_and_body_failures_use_shared_identity_and_sanitized_causes` and `unsuccessful_status_reads_broken_body_and_catches_terminated_error` against real Node fetch identity.
 

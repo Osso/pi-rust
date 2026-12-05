@@ -95,6 +95,24 @@ async fn reviews_pyrun_eval_with_the_hook() {
 }
 
 #[tokio::test]
+async fn hook_uses_child_decision_when_stdin_pipe_breaks() {
+    let dir = TestDir::new();
+    let script = dir.path().join("closed-input.sh");
+    executable_script::write_executable_script(
+        &script,
+        "#!/bin/sh\nexec 0<&-\nprintf '%s' '{\"hookSpecificOutput\":{\"permissionDecision\":\"allow\"}}'\n",
+    );
+    let result = review_tool_with_claude_bash_hook(
+        &event("bash", json!({"command": "x".repeat(2 * 1024 * 1024)})),
+        &JsString::from("/repo"),
+        &options(&script),
+    )
+    .await
+    .expect("child decision must survive the broken pipe");
+    assert_eq!(result, ClaudeBashHookReviewResult::Allow { updated_input: None });
+}
+
+#[tokio::test]
 async fn maps_updated_input_and_bash_tool_names() {
     let dir = TestDir::new();
     let capture = dir.path().join("input.json");

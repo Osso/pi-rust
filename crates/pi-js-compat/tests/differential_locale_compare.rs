@@ -124,3 +124,41 @@ fn utf16_collation_distinguishes_raw_surrogates_in_en_us() {
         assert_eq!(locale_compare(left, right), expected);
     }
 }
+
+#[test]
+fn utf16_collation_initialization_failure_does_not_replace_raw_units() {
+    use pi_js_compat::collator::locale_compare_utf16;
+    use std::cmp::Ordering;
+    const CHILD: &str = "PI_COLLATION_INIT_FAILURE_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        assert_eq!(compare_in_locale("z", "å", "sv"), Ordering::Less);
+        assert_eq!(compare_in_locale("z", "å", "en-US"), Ordering::Greater);
+        let failure = std::panic::catch_unwind(|| locale_compare_utf16(&[0xd800], &[0xd801]))
+            .expect_err("ICU initialization failure must not silently repair raw units");
+        let message = failure
+            .downcast_ref::<String>()
+            .expect("ICU initialization panic message");
+        assert!(
+            message.contains("ICU4C must initialize the host-locale UTF-16 collator"),
+            "{message}"
+        );
+        assert_eq!(compare_in_locale("z", "å", "sv"), Ordering::Less);
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "differential_locale_compare::utf16_collation_initialization_failure_does_not_replace_raw_units",
+        ])
+        .env(CHILD, "1")
+        .env("LC_ALL", "x".repeat(4096))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}

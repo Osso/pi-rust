@@ -195,12 +195,15 @@ async fn null_caller_header_suppresses_a_model_default_case_insensitively() {
 }
 
 #[tokio::test]
-async fn sends_image_inputs_as_data_urls() {
+async fn sends_image_inputs_as_data_urls_without_unknown_properties() {
     let fetch = RecordingFetch::new(vec![ScriptedResponse::json(200, &success_body())]);
     let context = ImagesContext {
         input: vec![
             TextOrImageContent::Text(pi_ai::types::TextContent::new("Make it blue")),
-            TextOrImageContent::Image(pi_ai::types::ImageContent::new("aGk=", "image/png")),
+            serde_json::from_str(
+                r#"{"type":"image","data":"aGk=","mimeType":"image/png","privateImageProperty":{"nested":"\ud800"}}"#,
+            )
+            .unwrap(),
         ],
     };
     generate_images(model(), context, options_with_fetch("test", fetch.clone()))

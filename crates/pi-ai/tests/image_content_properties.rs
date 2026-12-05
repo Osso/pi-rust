@@ -28,3 +28,14 @@ fn image_unknown_native_infinity_survives_before_json_output() {
     let json = serde_json::to_string(&cloned).unwrap();
     assert_eq!(js_json::parse_lossless(&json).unwrap()["middle"], JsValue::Null);
 }
+
+#[test]
+fn image_mutation_serializes_current_known_fields_in_original_order() {
+    let mut image: ImageContent = serde_json::from_str(IMAGE).unwrap();
+    image.data = "BB==".into();
+    image.mime_type = "image/webp".into();
+    assert_eq!(
+        serde_json::to_string(&image).unwrap(),
+        r#"{"before":{"\ud800":["\udfff",null]},"type":"image","middle":17,"data":"BB==","mimeType":"image/webp","after":[{"nested":"\ud800"}]}"#
+    );
+}

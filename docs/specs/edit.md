@@ -21,7 +21,6 @@ This specification covers the direct-module edit records in `packages/agent/src/
 
 ## Known gaps (current cycle)
 
-- [ ] Reject missing, wrong-type and extra fields at compilation; verify absence from other module exports: no automated test since the TS oracle removal.
 
 ## Boundary and exclusions
 

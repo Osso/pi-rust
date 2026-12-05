@@ -31,8 +31,12 @@ pub mod differential_list_extensions;
 pub mod goal_extension;
 #[path = "goal_rendering.rs"]
 pub mod goal_rendering;
+#[path = "goal_review_evidence.rs"]
+pub mod goal_review_evidence;
 #[path = "goal_scheduling.rs"]
 pub mod goal_scheduling;
+#[path = "loop_runtime.rs"]
+pub mod loop_runtime;
 #[path = "lossless_extension_loader.rs"]
 pub mod lossless_extension_loader;
 #[path = "pyrun_extension.rs"]
@@ -83,3 +87,10 @@ pub mod extension_example_forms;
 
 #[path = "extension_example_space_invaders.rs"]
 pub mod extension_example_space_invaders;
+
+#[path = "example_commands.rs"]
+pub mod example_commands;
+#[path = "example_custom_header.rs"]
+pub mod example_custom_header;
+#[path = "example_provider_payload.rs"]
+pub mod example_provider_payload;

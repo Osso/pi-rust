@@ -31,7 +31,6 @@ This specification covers the direct-module result interface in `packages/agent/
 
 ## Known gaps (current cycle)
 
-- [ ] Reject invalid field assignments and verify absence from other module exports: no automated test since the TS oracle removal.
 
 ## Out of scope
 

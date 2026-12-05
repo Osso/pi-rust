@@ -150,3 +150,38 @@ async fn latin1_header_values_cross_the_wire_as_single_bytes() {
         "{raw_request:?}"
     );
 }
+
+#[tokio::test]
+async fn refused_connection_has_fetch_identity_without_url_secrets() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://user-secret:password-secret@{}/private-secret?token=query-secret",
+        listener.local_addr().unwrap()
+    );
+    drop(listener);
+    let request = HttpRequest {
+        method: "GET".into(),
+        url,
+        headers: vec![],
+        body: None,
+    };
+    let error = tokio::time::timeout(Duration::from_secs(4), default_fetch().fetch(request, None))
+        .await
+        .unwrap()
+        .err()
+        .expect("refused connection");
+    assert_eq!(error.name, "TypeError");
+    assert_eq!(error.message, "fetch failed");
+    assert_eq!(error.to_string(), "fetch failed");
+    let cause = error.cause.expect("native connection diagnostics");
+    assert!(cause.contains("Connection refused"), "{cause}");
+    for secret in [
+        "http://",
+        "private-secret",
+        "query-secret",
+        "user-secret",
+        "password-secret",
+    ] {
+        assert!(!cause.contains(secret), "{cause}");
+    }
+}

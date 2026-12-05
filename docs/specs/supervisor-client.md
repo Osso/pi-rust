@@ -19,6 +19,7 @@ The client submits a decision request to the configured Supervisor session and r
 
 ### JavaScript timing
 - [x] Timeout expiry does not cancel the request.
+- [x] Build an ISO deadline from `Date.now() + timeoutMs`. Preserve invalid-date errors.
 
 ## How it works
 - [Supervisor routing](../wiki/systems/supervisor.md)
@@ -35,10 +36,10 @@ The client submits a decision request to the configured Supervisor session and r
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/supervisor_client.rs`
 - `crates/pi-coding-agent/tests/supervisor_mail.rs`
+- `crates/pi-coding-agent-tools/src/supervisor/client.rs::timing_gap_tests::supervisor_timing_clips_deadline_and_preserves_invalid_date` — fractional deadline clipping and exact RangeError for invalid dates.
 
 ## Known gaps (current cycle)
-- [ ] Build an ISO deadline from `Date.now() + timeoutMs`. Preserve invalid-date errors — no automated test since the TS oracle removal.
-- [ ] Normalize timeout values like Node timers — no automated test since the TS oracle removal.
+- [x] Normalize timeout values through the shared Node timer authority (`pi_js_compat::node_timers::normalize_timeout_delay`): out-of-range delays become 1 ms, fractional delays are kept. Node's sub-millisecond scheduling truncation is deliberately not modeled (`node_timers.rs`); `crates/pi-js-compat/tests/node_timers.rs` covers the range rules.
 
 ## Out of scope
 - Launching, replacing, or stopping a detached Supervisor process. Availability checks must not start a process.

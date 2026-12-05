@@ -119,3 +119,69 @@ fn storage_absent_delete_corrupt_json_unknown_fields_and_enum_wire_values() {
         pi_js_compat::js_json::from_value(&json!({"heartbeatIntervalMs":1000,"expiresInMs":2000})).unwrap();
     assert_eq!(registration.heartbeat_interval_ms, 1000);
 }
+
+#[test]
+fn native_config_reports_packaging_version() {
+    assert_eq!(pi_orchestrator::config::VERSION, "1.0.0");
+    assert!(!std::hint::black_box(pi_orchestrator::config::IS_BUN_BINARY));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn storage_reports_filesystem_operation_failures() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let machine = dir.path().join("machine.json");
+    let storage = Storage(dir.path().to_str().unwrap().into());
+    let record = json!({"id":"m","createdAt":"t"});
+    std::fs::create_dir(&machine).unwrap();
+    assert_eq!(
+        storage.load_machine().unwrap_err(),
+        "EISDIR: illegal operation on a directory, read"
+    );
+    assert_eq!(
+        storage.save_machine(&record).unwrap_err(),
+        format!("EISDIR: illegal operation on a directory, open '{}'", machine.display())
+    );
+    assert_eq!(
+        storage.delete_machine().unwrap_err(),
+        format!(
+            "Path is a directory: rm returned EISDIR (is a directory) {}",
+            machine.display()
+        )
+    );
+    std::fs::remove_dir(&machine).unwrap();
+    symlink("/dev/full", &machine).unwrap();
+    assert_eq!(
+        storage.save_machine(&record).unwrap_err(),
+        "ENOSPC: no space left on device, write"
+    );
+    std::fs::remove_file(&machine).unwrap();
+    std::fs::write(&machine, "{}").unwrap();
+    std::fs::set_permissions(&machine, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let read = storage.load_machine();
+    let write = storage.save_machine(&record);
+    std::fs::set_permissions(&machine, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let missing = dir.path().join("missing");
+    let inaccessible = Storage(missing.to_str().unwrap().into());
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let mkdir = inaccessible.save_machine(&record);
+    let remove = storage.delete_machine();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        read.unwrap_err(),
+        format!("EACCES: permission denied, open '{}'", machine.display())
+    );
+    assert_eq!(
+        write.unwrap_err(),
+        format!("EACCES: permission denied, open '{}'", machine.display())
+    );
+    assert_eq!(
+        mkdir.unwrap_err(),
+        format!("EACCES: permission denied, mkdir '{}'", missing.display())
+    );
+    assert_eq!(
+        remove.unwrap_err(),
+        format!("EACCES, Permission denied: '{}'", machine.display())
+    );
+}

@@ -2120,3 +2120,46 @@ async fn detach_callback_rejection_reaches_session_and_blocks_either_restart_bra
         assert!(context.cwd().is_ok());
     }
 }
+
+#[test]
+fn absolute_relocation_repairs_deleted_process_directory_before_invalidation() {
+    env_probe::run_probe("absolute_relocation_deleted_cwd_probe", &[]);
+}
+
+#[tokio::test]
+#[ignore = "process cwd probe invoked by absolute_relocation_repairs_deleted_process_directory_before_invalidation"]
+async fn absolute_relocation_deleted_cwd_probe() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let harness = build_harness(false, false).await;
+    let original = std::env::current_dir().unwrap();
+    let deleted = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    std::env::set_current_dir(deleted.path()).unwrap();
+    deleted.close().unwrap();
+    assert!(std::env::current_dir().is_err());
+    let target_path = target.path().to_path_buf();
+    let expected = target_path.clone();
+    let invalidated = Arc::new(AtomicBool::new(false));
+    let observed = invalidated.clone();
+    harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
+        assert_eq!(std::env::current_dir().unwrap(), expected);
+        observed.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    })));
+    harness
+        .runtime
+        .relocate(&JsString::from(target_path.to_str().unwrap()), None)
+        .await
+        .unwrap();
+    assert_eq!(std::env::current_dir().unwrap(), target_path);
+    assert!(invalidated.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(
+        harness.runtime.session().cwd(),
+        &JsString::from(target.path().to_str().unwrap())
+    );
+    let entries = harness.runtime.session().session_manager().get_entries();
+    assert!(entries.iter().any(|entry| matches!(entry, pi_coding_agent::core::session_manager::SessionEntry::Known(pi_coding_agent::core::session_manager::KnownSessionEntry::CustomMessage(message)) if message.custom_type == "cwd_changed")));
+    std::env::set_current_dir(original).unwrap();
+}

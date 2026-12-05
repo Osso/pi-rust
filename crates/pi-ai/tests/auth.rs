@@ -576,3 +576,103 @@ fn models_error_with_cause_preserves_message_and_separate_cause() {
     );
     assert_eq!(error.code.as_str(), "oauth");
 }
+
+fn store_credential(key: &str) -> Credential {
+    Credential::ApiKey(pi_ai::auth::ApiKeyCredential {
+        key: Some(key.into()),
+        env: None,
+    })
+}
+
+fn store_modifier(result: Result<Option<Credential>, AuthError>) -> CredentialModifier {
+    Arc::new(move |_| {
+        let result = result.clone();
+        Box::pin(async move { result })
+    })
+}
+
+#[tokio::test]
+async fn credential_store_serializes_provider_operations_and_recovers() {
+    use std::task::{Context, Poll, Waker};
+    use tokio::sync::Notify;
+
+    let store = InMemoryCredentialStore::new();
+    let seed = store_credential("seed");
+    let updated = store_credential("updated");
+    store.modify("p", store_modifier(Ok(Some(seed.clone())))).await.unwrap();
+    let gate = Arc::new(Notify::new());
+    let release = gate.clone();
+    let mut first = store.modify(
+        "p",
+        Arc::new(move |current| {
+            assert_eq!(current, Some(store_credential("seed")));
+            let gate = gate.clone();
+            Box::pin(async move {
+                gate.notified().await;
+                Ok(Some(store_credential("updated")))
+            })
+        }),
+    );
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(matches!(first.as_mut().poll(&mut cx), Poll::Pending));
+    let mut second = store.modify(
+        "p",
+        Arc::new(move |current| {
+            assert_eq!(current, Some(store_credential("updated")));
+            Box::pin(async { Err(AuthError::failed("denied")) })
+        }),
+    );
+    assert!(matches!(second.as_mut().poll(&mut cx), Poll::Pending));
+    let mut unchanged = store.modify("p", store_modifier(Ok(None)));
+    assert!(matches!(unchanged.as_mut().poll(&mut cx), Poll::Pending));
+    let mut deletion = store.delete("p");
+    assert!(matches!(deletion.as_mut().poll(&mut cx), Poll::Pending));
+    assert_eq!(store.read("p").await.unwrap(), Some(seed));
+    assert_eq!(store.modify("q", store_modifier(Ok(None))).await.unwrap(), None);
+    assert_eq!(
+        store
+            .modify("q", store_modifier(Ok(Some(store_credential("other")))))
+            .await
+            .unwrap(),
+        Some(store_credential("other"))
+    );
+    release.notify_one();
+    assert_eq!(first.await.unwrap(), Some(updated.clone()));
+    assert_eq!(second.await.unwrap_err(), AuthError::failed("denied"));
+    assert_eq!(unchanged.await.unwrap(), Some(updated.clone()));
+    assert_eq!(store.read("p").await.unwrap(), Some(updated));
+    deletion.await.unwrap();
+    assert_eq!(store.read("p").await.unwrap(), None);
+    assert_eq!(
+        store
+            .modify("p", store_modifier(Ok(Some(store_credential("recreated")))))
+            .await
+            .unwrap(),
+        Some(store_credential("recreated"))
+    );
+    assert_eq!(store.read("p").await.unwrap(), Some(store_credential("recreated")));
+    assert_eq!(store.read("q").await.unwrap(), Some(store_credential("other")));
+}
+
+#[tokio::test]
+async fn retained_oauth_loaders_return_named_access_token_auth() {
+    use pi_ai::auth::oauth::load::{load_anthropic_oauth, load_openai_codex_oauth};
+    for (flow, name) in [
+        (load_anthropic_oauth(), "Anthropic (Claude Pro/Max)"),
+        (load_openai_codex_oauth(), "OpenAI (ChatGPT Plus/Pro)"),
+    ] {
+        assert_eq!(flow.name(), name);
+        let auth = flow
+            .to_auth(OAuthCredential::new("refresh-secret", "fixture-access", 10.0))
+            .await
+            .unwrap();
+        assert_eq!(auth.api_key, Some(JsString::from("fixture-access")));
+        assert_eq!(
+            auth,
+            pi_ai::auth::ModelAuth {
+                api_key: Some("fixture-access".into()),
+                ..Default::default()
+            }
+        );
+    }
+}

@@ -492,3 +492,45 @@ async fn every_catalog_api_dispatches_to_an_implementation() {
         }
     }
 }
+
+#[test]
+fn known_provider_literals_preserve_source_order_and_membership() {
+    assert_eq!(
+        pi_ai::types::KNOWN_PROVIDERS,
+        [
+            "ant-ling",
+            "anthropic",
+            "google",
+            "google-vertex",
+            "openai",
+            "openai-codex",
+            "openai-codex-gc",
+            "openai-codex-team",
+            "nvidia",
+            "deepseek",
+            "xai",
+            "groq",
+            "cerebras",
+            "openrouter",
+            "vercel-ai-gateway",
+            "zai",
+            "zai-coding-cn",
+            "minimax",
+            "minimax-cn",
+            "moonshotai",
+            "moonshotai-cn",
+            "huggingface",
+            "fireworks",
+            "together",
+            "opencode",
+            "opencode-go",
+            "kimi-coding",
+            "cloudflare-workers-ai",
+            "cloudflare-ai-gateway",
+            "xiaomi",
+            "xiaomi-token-plan-cn",
+            "xiaomi-token-plan-ams",
+            "xiaomi-token-plan-sgp",
+        ]
+    );
+}

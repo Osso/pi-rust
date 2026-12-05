@@ -25,6 +25,7 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
 - [x] Agent result text/details survive agent loop, JSONL append/reload (`pi-agent-core` `lossless_agent`; `lossless_session::session_jsonl_retains_message_summary_and_custom_units_on_reload`).
 - [x] Question relay, ask-questions, mailbox and session-name tools preserve arbitrary UTF-16 (`ask_questions_tool::panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state`, `lossless_coordination_format`, `lossless_runtime_mailbox`, `lossless_session::in_memory_session_name_keeps_units_after_source_normalization`).
 - [x] Coding tool caps preserve retained UTF-16 lines/prefixes; only the UTF-8 Buffer suffix boundary decodes encoded bytes (`lossless_session::tool_truncation_keeps_units_until_the_source_utf8_suffix_boundary`, `lossless_tools::tool_spill_keeps_raw_tail_and_detail_keys_but_encodes_file_bytes_like_node`).
+- [x] Incoming control-message producer and claimed/delivered content use native UTF-16. SQLite TEXT encoding alone applies Node replacement; completion/failure transitions must not mutate the caller's text.
 
 ## How it works
 
@@ -46,10 +47,10 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
 - `crates/pi-ai/tests/faux_provider.rs::tool_metadata_and_lossless_description_reach_whole_tool_consumers` — checks lossless Tool serialization and literal estimator usage.
 - `crates/pi-agent-core/tests/lossless_agent.rs`.
 - `crates/pi-coding-agent/tests/lossless_session.rs`, `lossless_tools.rs` and `lossless_session_manager_io.rs`.
+- `crates/pi-coding-agent-storage/src/core/session_control_db/incoming.rs::lossless_gap_tests::incoming_control_message_preserves_units_until_sqlite_and_across_transitions` — exact DTO units, stored replacement, claim and both final statuses.
 
 ## Known gaps (current cycle)
 
-- [ ] Incoming control-message producer and claimed/delivered content use native UTF-16. SQLite TEXT encoding alone applies Node replacement; completion/failure transitions must not mutate the caller's text — no automated test since the TS oracle removal.
 
 - [x] Downstream compilation, persisted JSONL proof and session-name runtime integration: the workspace compiles warning-free under clippy, and all `lossless_session`/`lossless_tools` tests pass in the full suite (`a6ed076b1`).
 - [x] Raw UI text survives component rendering/composition to the actual terminal write: `Component::render` returns `Vec<JsString>`, `ProcessTerminal` encodes only at `write_all` ([TUI raw UTF-16](../porting/traceability/tui-raw-utf16.md); historical evidence).

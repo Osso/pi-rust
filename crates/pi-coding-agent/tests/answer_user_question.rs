@@ -98,6 +98,53 @@ async fn local_answers_are_recorded_revised_and_unknown_ids_are_rejected() {
     );
 }
 
+#[test]
+fn user_questions_are_listed_by_date_then_descending_id() {
+    use pi_coding_agent::core::session_control_db::list_user_questions;
+    use rusqlite::{Connection, params};
+
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("control.sqlite");
+    let path = JsString::from(db_path.to_str().unwrap());
+    let post = |question: &str| {
+        post_user_question(
+            path.clone(),
+            &PostUserQuestionInput {
+                target_host: None,
+                target_session_id: "target-session".into(),
+                question: question.into(),
+                parent_id: None,
+            },
+        )
+        .unwrap()
+    };
+    let first = post("first");
+    let second = post("second");
+    let third = post("third");
+    let db = Connection::open(&db_path).unwrap();
+    for (id, date) in [
+        (first, "2026-12-05T10:00:00.000Z"),
+        (second, "2026-12-05T09:00:00.000Z"),
+        (third, "2026-12-05T10:00:00.000Z"),
+    ] {
+        db.execute(
+            "UPDATE user_questions SET created_at = ? WHERE id = ?",
+            params![date, id],
+        )
+        .unwrap();
+    }
+    let rows = list_user_questions(path.clone()).unwrap();
+    assert_eq!(
+        rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [third, first, second]
+    );
+    assert_eq!(
+        read_user_question(path.clone(), second).unwrap().unwrap().question,
+        "second"
+    );
+    assert!(read_user_question(path, third + 100).unwrap().is_none());
+}
+
 #[tokio::test]
 async fn answer_validation_precedes_database_lookup_and_non_ecmascript_whitespace_is_answer_text() {
     let session = tool_context::in_memory_session("/tmp", "answer-user-question-validation");

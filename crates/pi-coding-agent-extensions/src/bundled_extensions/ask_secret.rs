@@ -611,6 +611,57 @@ mod gap_ask_secret_tests {
     }
 
     #[tokio::test]
+    async fn secret_fsync_failure_prevents_rename_and_preserves_existing_file() {
+        const CHILD: &str = "PI_SECRET_FSYNC_TEST_DIR";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = std::path::PathBuf::from(root);
+            let dest = root.join("secret");
+            std::fs::write(&dest, b"previous\n").unwrap();
+            let rename: AskSecretRenameFile = Arc::new(|_, _| {
+                panic!("rename called after failed fsync");
+            });
+            let error = write_secret_payload_atomically(&dest.to_str().unwrap().into(), b"replacement\n", rename, None)
+                .await
+                .unwrap_err();
+            assert!(
+                error.message.starts_with("EIO: i/o error, fsync '"),
+                "{:?}",
+                error.message
+            );
+            assert_eq!(std::fs::read(&dest).unwrap(), b"previous\n");
+            assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("fsync-failure.so");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../pi-coding-agent/tests/support/bash_spill_failure.c");
+        let output = std::process::Command::new("cc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&library)
+            .arg(fixture)
+            .arg("-ldl")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let secret_dir = root.path().join("secrets");
+        std::fs::create_dir(&secret_dir).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "bundled_extensions::ask_secret::gap_ask_secret_tests::secret_fsync_failure_prevents_rename_and_preserves_existing_file", "--nocapture"])
+            .env(CHILD, &secret_dir).env("LD_PRELOAD", &library)
+            .env("PI_BASH_SPILL_PATH", secret_dir.join(".secret."))
+            .env_remove("PI_BASH_SPILL_EXACT").env("PI_BASH_SPILL_FAIL", "fsync")
+            .output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
+    #[tokio::test]
     async fn gap_ask_secret_file_permissions_cleanup_and_failed_rename() {
         let dir = tempfile::tempdir().unwrap();
         let parent = dir.path().join("private");

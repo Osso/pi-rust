@@ -8,6 +8,7 @@ SDK examples use the shared Node IO/argument inspection authority in `pi-js-comp
 - [x] Split long strings after each newline into quoted segments joined by ` +` line breaks (Node `formatPrimitive`, breakLength 80).
 - [x] Preserve UTF-16 string units until inspection escapes or the final UTF-8 output boundary.
 - [x] Keep existing filesystem/spawn error inspection on the same formatting authority.
+- [x] The SDK skills example prints skill arrays and diagnostic warning objects through this inspection.
 - [x] Color console arguments like Node's console: `shouldColorize(process.stdout)` (`FORCE_COLOR` decides alone; otherwise a TTY with `getColorDepth() > 2`) selects the default `inspect.styles` (string green, number/boolean yellow, null bold, undefined grey, `[Array]`/`[Object]` cyan, quoted keys green). Layout widths ignore color codes like `removeColors`.
 
 ## How it works
@@ -25,10 +26,9 @@ SDK examples use the shared Node IO/argument inspection authority in `pi-js-comp
 
 - `crates/pi-js-compat/tests/console_inspect.rs`: `console_log_colors_follow_node_for_pipe_and_terminal_stdout` checks automatic color selection for a pipe and a pty.
 - `crates/pi-coding-agent/tests/example_sdk_custom_model.rs`
+- `crates/pi-coding-agent/tests/example_sdk_skills.rs::sdk04_skill_and_diagnostic_console_values_have_node_formatting`: SDK04 skill-array and warning-object output, plain and colored.
 
 ## Known gaps (current cycle)
-
-- [ ] SDK skills example inspection integration: no automated test since the TS oracle removal.
 
 - [x] Fourteen default-inspection cases plus13 IO regression cases pass at3129cc56; SDK02 full-output/error cases pass. SDK04 warning-object integration remains pending.
 - [x] TTY automatic-color behavior is ported and compared with Node on a pipe and a pty.

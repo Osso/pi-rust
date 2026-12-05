@@ -153,3 +153,39 @@ fn asserts_and_reopens_with_selected_cwd() {
     .expect("metadata snapshot written on reopen");
     assert_eq!(metadata.cwd, fallback.display().to_string());
 }
+
+#[test]
+fn cwd_recovery_skips_empty_or_existing_inputs_before_fallback_stat() {
+    use pi_coding_agent::core::session_cwd::SessionCwdSource;
+    struct Source {
+        file: Option<JsString>,
+        cwd: JsString,
+    }
+    impl SessionCwdSource for Source {
+        fn get_cwd(&self) -> &JsString {
+            &self.cwd
+        }
+        fn get_session_file(&self) -> Option<&JsString> {
+            self.file.as_ref()
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    let invalid_fallback = JsString::from("invalid\0path");
+    for (file, cwd) in [
+        (None, missing.to_str().unwrap()),
+        (Some(""), missing.to_str().unwrap()),
+        (Some("session.jsonl"), ""),
+        (Some("session.jsonl"), dir.path().to_str().unwrap()),
+    ] {
+        let source = Source {
+            file: file.map(JsString::from),
+            cwd: cwd.into(),
+        };
+        assert!(
+            get_missing_session_cwd_issue(&source, &invalid_fallback)
+                .unwrap()
+                .is_none()
+        );
+    }
+}

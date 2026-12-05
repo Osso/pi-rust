@@ -7,6 +7,8 @@
 - Child sessions allow `list_agents` and `spawn_agent`; they remain unavailable to standalone workers. Child factory exclusions also include `change_working_directory` and `set_session_name`.
 
 The standalone-disabled set excludes `broadcast`.
+- [x] Build the standalone-disabled set in insertion order: child-disabled names, supervisor-only names, then `spawn_agent`, `list_agents`, `send_agent_message`, `contact_parent`, `list_sessions`, `channel_post`, `resume_session`.
+- [x] Preserve membership without case folding, trimming, or treating prototype-property names as members.
 
 ## How it works
 
@@ -21,14 +23,8 @@ The module has three data exports and no input functions. Rust arrays and an imm
 ## Tests asserting this spec
 
 `core_constants::exposes_tool_capability_constants` checks the two exported array orders; `agents_core_session_factories::child_agent_tools_append_control_tools_in_order` checks that child sessions receive the exclusion.
-
-## Known gaps (current cycle)
-
-- [ ] Build the standalone-disabled set in insertion order: child-disabled names, supervisor-only names, then `spawn_agent`, `list_agents`, `send_agent_message`, `contact_parent`, `list_sessions`, `channel_post`, `resume_session` — no automated test since the TS oracle removal.
-- [ ] Preserve membership without case folding, trimming, or treating prototype-property names as members — no automated test since the TS oracle removal.
-
-- The child-history and `end_design` custom tools are tracked under [child tools](../porting/traceability/child-response.md).
+- `crates/pi-coding-agent-data/src/core/tool_capabilities.rs::tests::standalone_disabled_tools_have_exact_order_and_membership`: exact ordered list and negative membership cases for case, whitespace, and prototype names.
 
 ## Out of scope
 
-Changing session, architect, or agents-core runtime filtering beyond the current child-factory contract; shared runtime APIs, new dependencies and operational state.
+Changing session, architect, or agents-core runtime filtering beyond the current child-factory contract; shared runtime APIs, new dependencies and operational state. The child-history and `end_design` custom tools are tracked under [child tools](../porting/traceability/child-response.md).

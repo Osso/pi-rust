@@ -4,7 +4,10 @@ Discover fd/ripgrep from PATH. [Module map](../porting/traceability/tools-manage
 
 ## What it must do
 
-See Known gaps.
+- [x] Try `fd` before `fdfind`; use `rg` for ripgrep. Run `--version`, suppress its stdout/stderr, and treat nonzero exit as available when spawning succeeds.
+- [x] Ignore old managed binaries and offline settings. Never configure/read an agent directory, fetch HTTP, install or extract a release, or print old download/offline messages.
+- [x] Return the command name when found; otherwise return no path. Silent lookup prints nothing; non-silent failure prints the missing-tool/package-manager hint.
+- [x] Preserve Android's fd/ripgrep package names and trailing punctuation.
 
 ## How it works
 
@@ -18,17 +21,8 @@ See Known gaps.
 
 ## Tests asserting this spec
 
-None.
-- Native Android hint unit test in `utils/tools_manager.rs`.
-
-## Known gaps (current cycle)
-
-- [ ] Try `fd` before `fdfind`; use `rg` for ripgrep. Run `--version`, suppress its stdout/stderr, and treat nonzero exit as available when spawning succeeds — no automated test since the TS oracle removal.
-- [ ] Ignore old managed binaries and offline settings. Never configure/read an agent directory, fetch HTTP, install or extract a release, or print old download/offline messages — no automated test since the TS oracle removal.
-- [ ] Return the command name when found; otherwise return no path. Silent lookup prints nothing; non-silent failure prints the missing-tool/package-manager hint — no automated test since the TS oracle removal.
-- [ ] Preserve Android's fd/ripgrep package names and trailing punctuation — no automated test since the TS oracle removal.
-
-No open module gap beyond the explicitly classified runtime/typed-input exclusions below. Own tools-manager source has zero primary clippy diagnostics; package-wide coding-agent lint debt remains parent-owned.
+- `crates/pi-coding-agent-base/src/utils/tools_manager.rs::tests::android_install_hints_keep_the_frozen_package_and_punctuation`: exact Android package-manager hints.
+- `crates/pi-coding-agent/tests/tools_manager.rs::path_lookup_probes_suppress_output_and_ignore_managed_binaries`: subprocess PATH probes, nonzero exit, stdout/stderr suppression, silent/non-silent missing hints and ignored managed binaries/offline setting.
 
 ## Out of scope
 

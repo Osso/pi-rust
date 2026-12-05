@@ -26,7 +26,7 @@ async fn child_response_correlation_events_exit_and_disposal() {
     assert_eq!(second.unwrap()["id"], json!("b"));
     assert_eq!(events.lock().unwrap().len(), 2);
     let error = rpc.send(json!({"type":"exit","id":"e"})).await.unwrap_err();
-    assert!(error.contains("code=7"), "{error:?}");
+    assert_eq!(error, "RPC process exited (code=7 signal=null). Stderr: ");
     assert!(
         rpc.send(json!({"type":"get_state"}))
             .await
@@ -131,4 +131,101 @@ async fn native_sibling_pi_receives_rpc_mode_and_working_directory() {
         serde_json::from_str::<Value>(result).unwrap(),
         json!({"argv":["--mode","rpc"],"cwd":cwd})
     );
+}
+
+#[tokio::test]
+async fn child_ignores_invalid_frames_before_a_correlated_response() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = tokio::process::Command::new("node");
+    command.arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/orchestrator-rpc-fake.mjs"));
+    let rpc = RpcProcessInstance::spawn_command(&mut command, &JsString::from(dir.path().to_str().unwrap())).unwrap();
+    let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let events = received.clone();
+    rpc.on_event(std::sync::Arc::new(move |value| events.lock().unwrap().push(value)));
+    for id in ["first", "second"] {
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            rpc.send(json!({"type":"malformed","id":id})),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            response,
+            json!({"type":"response","id":id,"command":"malformed","success":true})
+        );
+    }
+    assert!(received.lock().unwrap().is_empty());
+    rpc.dispose().await.unwrap();
+}
+
+#[tokio::test]
+async fn child_spawn_and_closed_stdin_report_exact_errors() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(dir.path().to_str().unwrap());
+    let missing = dir.path().join("missing");
+    let mut command = tokio::process::Command::new(&missing);
+    let Err(error) = RpcProcessInstance::spawn_command(&mut command, &cwd) else {
+        panic!("missing executable spawned")
+    };
+    assert_eq!(
+        error,
+        format!("RPC process error: spawn {} ENOENT. Stderr: ", missing.display())
+    );
+    let mut command = tokio::process::Command::new("node");
+    command.args([
+        "-e",
+        "require('node:fs').closeSync(0);console.log(JSON.stringify({type:'ready'}));setInterval(()=>{},1000)",
+    ]);
+    let rpc = RpcProcessInstance::spawn_command(&mut command, &cwd).unwrap();
+    let mut fatal = rpc.subscribe_fatal_errors();
+    let ready = Arc::new(tokio::sync::Notify::new());
+    let notify = ready.clone();
+    rpc.on_event(Arc::new(move |event| {
+        if event["type"] == json!("ready") {
+            notify.notify_one();
+        }
+    }));
+    tokio::time::timeout(std::time::Duration::from_secs(3), ready.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        rpc.send(json!({"type":"get_state","id":"probe"})).await.unwrap_err(),
+        "write EPIPE"
+    );
+    assert_eq!(fatal.borrow_and_update().as_ref(), Some(&JsString::from("write EPIPE")));
+    rpc.dispose().await.unwrap();
+    assert_eq!(
+        rpc.send(json!({"type":"get_state"})).await.unwrap_err(),
+        "RPC process is not running. Stderr: "
+    );
+}
+
+#[tokio::test]
+async fn child_disposal_rejects_a_pending_request_after_child_receipt() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = tokio::process::Command::new("node");
+    command.arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/orchestrator-rpc-fake.mjs"));
+    let rpc = RpcProcessInstance::spawn_command(&mut command, &JsString::from(dir.path().to_str().unwrap())).unwrap();
+    let ready = Arc::new(tokio::sync::Notify::new());
+    let notify = ready.clone();
+    rpc.on_event(Arc::new(move |event| {
+        if event == json!({"type":"received","id":"pending"}) {
+            notify.notify_one();
+        }
+    }));
+    let clone = rpc.clone();
+    let pending = tokio::spawn(async move { clone.send(json!({"type":"hold","id":"pending"})).await });
+    tokio::time::timeout(std::time::Duration::from_secs(3), ready.notified())
+        .await
+        .unwrap();
+    rpc.dispose().await.unwrap();
+    assert_eq!(pending.await.unwrap().unwrap_err(), "RPC process disposed");
+    assert_eq!(
+        rpc.send(json!({"type":"get_state"})).await.unwrap_err(),
+        "RPC process is not running. Stderr: "
+    );
+    rpc.dispose().await.unwrap();
 }

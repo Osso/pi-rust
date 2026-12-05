@@ -6,6 +6,10 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 
 - [x] Retain successful nonblank `end_turn` reasons untrimmed as durable evidence. Do not add errored or blank reasons.
 - [x] Add active child agents as `activeAgents` with `id`, `name`, `type`, and `lifecycle`; omit the field when none are active. If listing fails, continue the review with `activeAgentsError` instead.
+- [x] Retain the latest 20 nonempty, non-extension user messages per session, including successful blocking `ask_questions` answers.
+- [x] Track queued nonblocking `ask_questions` requests by request ID. Remove a request when its inbox reply arrives; include successful user answers as messages, but exclude cancellation, failure, and Supervisor answers.
+- [x] Merge nonempty `userMessages`, `openQuestions`, and `conversationEvents` into review payloads without replacing caller fields that are not present in the evidence.
+- [x] Return the reviewed evidence count; consume only that prefix from the same goal, preserving evidence added during review and clearing the field when empty.
 
 ## How it works
 
@@ -22,13 +26,9 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/goal_extension.rs` — review evidence accumulation, active agents, and listing errors.
-
-## Known gaps
-
-- [ ] Retain the latest 20 nonempty, non-extension user messages per session, including successful blocking `ask_questions` answers — no automated test since the TS oracle removal.
-- [ ] Track queued nonblocking `ask_questions` requests by request ID. Remove a request when its inbox reply arrives; include successful user answers as messages, but exclude cancellation, failure, and Supervisor answers — no automated test since the TS oracle removal.
-- [ ] Merge nonempty `userMessages`, `openQuestions`, and `conversationEvents` into review payloads without replacing caller fields that are not present in the evidence — no automated test since the TS oracle removal.
-- [ ] Return the reviewed evidence count; consume only that prefix from the same goal, preserving evidence added during review and clearing the field when empty — no automated test since the TS oracle removal.
+- `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_retains_latest_twenty_user_messages`: latest 20 messages and blocking answers.
+- `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_merges_questions_and_consumes_only_reviewed_prefix`: queued replies, payload field preservation, counts and partial consumption.
+- `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_keeps_sessions_separate_and_does_not_consume_replaced_goal`: session isolation and protection of replacement goal evidence.
 
 ## Out of scope
 

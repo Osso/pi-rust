@@ -36,6 +36,8 @@ Manage session lifecycle and replacement. [Runtime traceability](../porting/trac
 - [x] Service creation preserves an SDK-supplied false value for boolean extension flags; a bare/string-valued flag keeps the frozen true behavior.
 - [x] When `ModelRegistry.getError()` returns a message during service creation, append one non-fatal `warning` diagnostic with the `models.json error: ` prefix; the CLI reports it once through runtime diagnostics.
 
+- [x] If an absolute cwd relocation starts after the physical process cwd is deleted, resolve the target without a cwd syscall, repair process cwd before invalidating the old session, and preserve the relocation result.
+
 ## How it works
 
 - [Runtime traceability](../porting/traceability/agent-session-runtime.md)
@@ -53,10 +55,10 @@ Manage session lifecycle and replacement. [Runtime traceability](../porting/trac
 - `ui_tests::resume_open_elsewhere_error_is_returned_before_current_session_teardown`, the focused interactive `resume_` tests, and `suite_session_1::repin_storage_control_eligibility` — typed open-elsewhere refusal before teardown; both focused filters pass 4/4 (2026-11-26).
 - `crates/pi-coding-agent/tests/support/runtime_restart.rs` — native restart and interrupted-run state.
 - `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — native persisted restart/fork cwd and control DB.
+- `crates/pi-coding-agent/tests/agent_session_runtime.rs::absolute_relocation_repairs_deleted_process_directory_before_invalidation`: isolated process with removed physical cwd, invalidate callback observes repaired cwd and relocated session records cwd_changed.
 
 ## Known gaps (current cycle)
 
-- [ ] If an absolute cwd relocation starts after the physical process cwd is deleted, resolve the target without a cwd syscall, repair process cwd before invalidating the old session, and preserve the relocation result — no automated test since the TS oracle removal.
 - [ ] Interactive runtime reload body success and raw failure rendering — no automated test since the TS oracle removal.
 - [x] Explicit UI-thread hook dispatch and removal of partial `adopt_session`; worker activation and interleaved worker/owner rebind ordering proven.
 - [x] UI-specific reset/restart rendering and resource binding branches are closed in the interactive-mode row: [whole-module closure](../porting/traceability/interactive-mode.md#whole-module-closure-2026-10-25).

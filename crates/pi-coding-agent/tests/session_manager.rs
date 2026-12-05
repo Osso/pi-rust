@@ -2118,3 +2118,225 @@ fn opening_an_empty_file_resets_names_without_restoring_stale_metadata() {
     assert!(!manager.has_session_name_state());
     assert_ne!(manager.get_session_id(), "stale");
 }
+
+#[test]
+fn seeded_session_format_and_native_appends_have_exact_wire_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = JsString::from(dir.path().join("seed.jsonl").to_str().unwrap());
+    let directory = JsString::from(dir.path().to_str().unwrap());
+    let seed = concat!(
+        r#"{"type":"session","version":3,"id":"ts-session","timestamp":"2025-01-01T00:00:00.000Z","cwd":"/tmp/project"}"#,
+        "\n",
+        r#"{"type":"message","id":"root","parentId":null,"timestamp":"2025-01-01T00:00:01.000Z","message":{"role":"user","content":"hello from ts","timestamp":1}}"#,
+        "\n",
+        r#"{"type":"message","id":"reply","parentId":"root","timestamp":"2025-01-01T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hi from ts"}],"api":"anthropic-messages","provider":"anthropic","model":"claude-test","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2}}"#,
+        "\n",
+    );
+    fs::write(encode_node_utf8(&path), seed).unwrap();
+    let mut manager = SessionManager::open(&path, Some(&directory), None).unwrap();
+    assert_eq!(manager.get_session_id(), "ts-session");
+    assert_eq!(manager.get_cwd(), &JsString::from("/tmp/project"));
+    assert_eq!(manager.get_leaf_id(), Some(&JsString::from("reply")));
+    assert_eq!(manager.build_session_context().messages.len(), 2);
+    let id = manager.append_message(user_message("appended by rust", 3)).unwrap();
+    let bytes = fs::read_to_string(encode_node_utf8(&path)).unwrap();
+    let suffix = bytes.strip_prefix(seed).expect("preexisting bytes unchanged");
+    let line = pi_js_compat::js_json::parse_lossless(suffix.trim_end()).unwrap();
+    let timestamp = line["timestamp"].as_string().unwrap();
+    assert_eq!(
+        suffix,
+        format!(
+            r#"{{"type":"message","id":{},"parentId":"reply","timestamp":{},"message":{{"role":"user","content":"appended by rust","timestamp":3}}}}"#,
+            serde_json::to_string(&id).unwrap(),
+            serde_json::to_string(timestamp).unwrap()
+        ) + "\n"
+    );
+    let reopened = SessionManager::open(&path, Some(&directory), None).unwrap();
+    assert_eq!(reopened.get_entries().len(), 3);
+    assert_eq!(reopened.get_leaf_id(), Some(&id));
+}
+
+#[test]
+fn empty_session_dir_and_database_options_preserve_constructor_and_listing_results() {
+    let root = tempfile::tempdir().unwrap();
+    let agent = root.path().join("agent");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "session_manager::empty_session_options_probe",
+            "--nocapture",
+        ])
+        .env(pi_coding_agent::config::env_agent_dir(), &agent)
+        .env_remove(pi_coding_agent::config::env_session_dir())
+        .env("PI_SESSION_TRUTHINESS_PROBE", root.path())
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+#[ignore = "child probe for empty_session_dir_and_database_options_preserve_constructor_and_listing_results"]
+fn empty_session_options_probe() {
+    let Some(root) = std::env::var_os("PI_SESSION_TRUTHINESS_PROBE") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    let cwd = root.join("workdir");
+    fs::create_dir(&cwd).unwrap();
+    let cwd = JsString::from(cwd.to_str().unwrap());
+    let root_path = JsString::from(root.to_str().unwrap());
+    let default_dir =
+        get_default_session_dir_path(&cwd, &JsString::from(root.join("agent").to_str().unwrap())).unwrap();
+    let empty = JsString::default();
+    assert!(
+        SessionManager::list(&cwd, Some(&empty), None, Some(&empty))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!exists_sync(&default_dir));
+    let created = SessionManager::create(
+        &cwd,
+        Some(&empty),
+        Some(NewSessionOptions {
+            id: Some("created-id".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert_eq!(created.get_session_dir(), &default_dir);
+    assert_eq!(created.get_session_id(), "created-id");
+    let fixture = default_dir.clone() + "/fixture.jsonl";
+    let source = root_path.clone() + "/source.jsonl";
+    let header = format!(
+        r#"{{"type":"session","version":3,"id":"fixture-id","timestamp":"2025-01-01T00:00:00.000Z","cwd":{}}}"#,
+        serde_json::to_string(&cwd).unwrap()
+    );
+    let messages = concat!(
+        r#"{"type":"message","id":"entry-one","parentId":null,"timestamp":"2025-01-01T00:00:01.000Z","message":{"role":"user","content":"history","timestamp":1}}"#,
+        "\n",
+        r#"{"type":"message","id":"entry-two","parentId":"entry-one","timestamp":"2025-01-01T00:00:02.000Z","message":{"role":"assistant","content":[],"api":"anthropic-messages","provider":"anthropic","model":"claude-test","usage":{"input":1,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":1,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2}}"#,
+        "\n"
+    );
+    let seed = format!("{header}\n{messages}");
+    fs::write(encode_node_utf8(&fixture), &seed).unwrap();
+    assert!(SessionManager::list_all(Some(&empty), None, None).unwrap().is_empty());
+    assert_eq!(
+        find_most_recent_session(&default_dir, Some(&empty), None).unwrap(),
+        Some(fixture)
+    );
+    fs::write(encode_node_utf8(&source), &seed).unwrap();
+    let open = SessionManager::open(&source, Some(&empty), Some(&empty)).unwrap();
+    assert_eq!(open.get_session_id(), "fixture-id");
+    // Explicit empty cwd resolves to the child's current directory; absent cwd reads the header.
+    assert_eq!(open.get_cwd(), &root_path);
+    assert_eq!(open.get_session_dir(), &root_path);
+    assert_eq!(open.get_leaf_id(), Some(&JsString::from("entry-two")));
+    let stored = SessionManager::open(&source, Some(&empty), None).unwrap();
+    assert_eq!(stored.get_cwd(), &cwd);
+    let readonly = SessionManager::open_read_only(&source, Some(&empty)).unwrap();
+    assert_eq!(readonly.get_session_id(), "fixture-id");
+    assert_eq!(readonly.get_session_dir(), &empty);
+    let ids = SessionManager::list(&cwd, Some(&empty), None, Some(&empty))
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["fixture-id"]);
+    let explicit_dir_ids = SessionManager::list(&cwd, Some(&default_dir), None, Some(&empty))
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect::<Vec<_>>();
+    assert_eq!(explicit_dir_ids, ["fixture-id"]);
+    assert_eq!(
+        SessionManager::continue_recent(&cwd, Some(&empty))
+            .unwrap()
+            .get_session_id(),
+        "fixture-id"
+    );
+    assert!(
+        SessionManager::list_archived(Some(&"file://not-local/forbidden".into()), Some(&empty))
+            .unwrap()
+            .is_empty()
+    );
+    assert_empty_session_fork_options(&source, &cwd, &default_dir, &root_path);
+    let mut manager = SessionManager::in_memory(Some(&root_path), None).unwrap();
+    manager.set_session_file(&source).unwrap();
+    assert_eq!(manager.get_session_id(), "fixture-id");
+    assert_eq!(manager.get_cwd(), &root_path);
+    fs::write(encode_node_utf8(&source), format!("\n  \n{seed}")).unwrap();
+    let leading_blanks = SessionManager::open(&source, Some(&empty), None).unwrap();
+    assert_eq!(leading_blanks.get_cwd(), &root_path);
+    assert_eq!(leading_blanks.get_leaf_id(), Some(&JsString::from("entry-two")));
+}
+
+fn assert_empty_session_fork_options(source: &JsString, cwd: &JsString, default_dir: &JsString, root: &JsString) {
+    let empty = JsString::default();
+    let fork = SessionManager::fork_from(
+        source,
+        cwd,
+        Some(&empty),
+        Some(NewSessionOptions {
+            id: Some("fork-one".into()),
+            ..Default::default()
+        }),
+        None,
+    )
+    .unwrap();
+    assert_eq!(fork.get_session_dir(), default_dir);
+    assert_eq!(fork.get_session_id(), "fork-one");
+    assert_eq!(ids(&fork.get_entries()), ["entry-one", "entry-two"]);
+    let custom = root.clone() + "/custom";
+    let fork = SessionManager::fork_from(
+        source,
+        cwd,
+        Some(&custom),
+        Some(NewSessionOptions {
+            id: Some("fork-two".into()),
+            ..Default::default()
+        }),
+        Some(ForkEntrySelection::From(empty)),
+    )
+    .unwrap();
+    assert_eq!(fork.get_session_dir(), &custom);
+    assert_eq!(fork.get_session_id(), "fork-two");
+    assert_eq!(ids(&fork.get_entries()), ["entry-one", "entry-two"]);
+}
+
+#[test]
+fn native_new_session_preserves_header_and_message_wire_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(dir.path().to_str().unwrap());
+    let mut session = SessionManager::create(
+        &cwd,
+        Some(&cwd),
+        Some(NewSessionOptions {
+            id: Some("wire-session".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    let user_id = session.append_message(user_message("hello", 1)).unwrap();
+    let assistant_id = session.append_message(assistant_message("world", 2)).unwrap();
+    let contents = fs::read_to_string(encode_node_utf8(session.get_session_file().unwrap())).unwrap();
+    let lines = contents.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3);
+    let timestamp = |line: &str| {
+        let json = pi_js_compat::js_json::parse_lossless(line).unwrap();
+        serde_json::to_string(json["timestamp"].as_string().unwrap()).unwrap()
+    };
+    let header_time = timestamp(lines[0]);
+    let first_time = timestamp(lines[1]);
+    let second_time = timestamp(lines[2]);
+    let cwd = serde_json::to_string(&cwd).unwrap();
+    let user_id = serde_json::to_string(&user_id).unwrap();
+    let assistant_id = serde_json::to_string(&assistant_id).unwrap();
+    let expected = [
+        format!(r#"{{"type":"session","version":3,"id":"wire-session","timestamp":{header_time},"cwd":{cwd}}}"#),
+        format!(r#"{{"type":"message","id":{user_id},"parentId":null,"timestamp":{first_time},"message":{{"role":"user","content":"hello","timestamp":1}}}}"#),
+        format!(r#"{{"type":"message","id":{assistant_id},"parentId":{user_id},"timestamp":{second_time},"message":{{"role":"assistant","content":[{{"type":"text","text":"world"}}],"api":"anthropic-messages","provider":"anthropic","model":"claude-test","usage":{{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}},"stopReason":"stop","timestamp":2}}}}"#),
+    ].join("\n") + "\n";
+    assert_eq!(contents, expected);
+}

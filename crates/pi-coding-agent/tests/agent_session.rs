@@ -8310,10 +8310,14 @@ async fn restriction_timeout_and_abort_restore_tools_and_reset_for_a_new_human_r
         .await;
         let retry_starts = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = retry_starts.clone();
-        fixture.session.subscribe(Arc::new(move |event| {
-            if let AgentSessionEvent::AutoRetryStart(event) = event {
-                sink.lock().unwrap().push(event.error_message.clone());
+        let retry_ends = Arc::new(AtomicUsize::new(0));
+        let endings = retry_ends.clone();
+        fixture.session.subscribe(Arc::new(move |event| match event {
+            AgentSessionEvent::AutoRetryStart(event) => sink.lock().unwrap().push(event.error_message.clone()),
+            AgentSessionEvent::AutoRetryEnd(_) => {
+                endings.fetch_add(1, Ordering::SeqCst);
             }
+            _ => {}
         }));
         let mut responses = vec![restriction_response().into()];
         if operative {
@@ -8348,6 +8352,7 @@ async fn restriction_timeout_and_abort_restore_tools_and_reset_for_a_new_human_r
         assert_eq!(fixture.faux.get_pending_response_count(), 1);
         assert_eq!(fixture.session.get_active_tool_names(), vec!["echo".to_owned()]);
         assert!(retry_starts.lock().unwrap().is_empty());
+        assert_eq!(retry_ends.load(Ordering::SeqCst), 0);
         fixture.faux.set_responses(vec![
             faux_assistant_message(
                 "",

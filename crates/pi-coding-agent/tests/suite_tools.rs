@@ -67,3 +67,6 @@ pub mod shared_executable_script;
 pub mod shared_extensions;
 #[path = "support/tool_context.rs"]
 pub mod shared_tool_context;
+
+#[path = "tools_manager.rs"]
+pub mod tools_manager;

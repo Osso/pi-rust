@@ -1,3 +1,9 @@
+#[path = "../examples/extensions/entry_renderer.rs"]
+mod entry_renderer;
+#[path = "../examples/extensions/input_transform.rs"]
+pub mod input_transform;
+#[path = "../examples/extensions/message_renderer.rs"]
+mod message_renderer;
 #[path = "../examples/extensions/overlay_qa_tests.rs"]
 mod overlay_qa_tests;
 use crate::shared_extensions as support;
@@ -145,7 +151,7 @@ fn theme() -> Arc<Theme> {
                     )
                 })
                 .collect::<Vec<_>>(),
-            &[],
+            &[("customMessageBg".into(), ColorValue::Text("#502020".into()))],
             ColorMode::Truecolor,
             None,
             None,
@@ -667,3 +673,105 @@ pub mod shared_executable_script;
 pub mod shared_extensions;
 #[path = "support/ui_thread.rs"]
 pub mod shared_ui_thread;
+
+#[tokio::test]
+async fn example_date_displays_preserve_local_time_clip() {
+    const CHILD: &str = "PI_DATE_EXAMPLES_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "example_date_displays_preserve_local_time_clip"])
+            .env(CHILD, "1")
+            .env("TZ", "UTC")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let runtime = create_extension_runtime();
+    let factory: ExtensionFactory = Arc::new(|api| {
+        let result = message_renderer::message_renderer_extension(api)
+            .and_then(|_| entry_renderer::entry_renderer_extension(api))
+            .and_then(|_| input_transform::register_with_clock(api, Arc::new(|| 46_802_999)));
+        Box::pin(async move { result })
+    });
+    let extension = load_extension_from_factory(
+        factory,
+        &"/fixture".into(),
+        support::event_bus(),
+        runtime.clone(),
+        &"<date-example>".into(),
+    )
+    .await
+    .unwrap();
+    let mut runner = support::runner_for(vec![extension], "/fixture", runtime, support::model_registry().await);
+    runner
+        .bind_core(support::actions(), support::context_actions(), None)
+        .unwrap();
+    let ui = Arc::new(Ui {
+        scripts: Mutex::new(VecDeque::new()),
+        calls: Arc::new(Mutex::new(vec![])),
+        mount_clock: None,
+    });
+    runner.set_ui_context(Some(ui.clone()), ExtensionMode::Tui);
+    runner
+        .emit_input(&"time".into(), None, InputSource::Interactive, None)
+        .await;
+    assert_eq!(
+        *ui.calls.lock().unwrap(),
+        [json!(["notify", "1/1/1970, 1:00:02 PM", "info"])]
+    );
+    assert_example_renderer_dates(&runner);
+}
+
+fn assert_example_renderer_dates(runner: &ExtensionRunner) {
+    use pi_coding_agent::core::session_manager::CustomEntry;
+    let message_renderer = runner.get_message_renderer("status-update").unwrap();
+    let entry_renderer = runner.get_entry_renderer("status-card").unwrap();
+    let theme = theme();
+    for (time, clock, full) in [
+        (-0.5, "12:00:00 AM", "1/1/1970, 12:00:00 AM"),
+        (46_802_999.9, "1:00:02 PM", "1/1/1970, 1:00:02 PM"),
+        (9e15, "Invalid Date", "Invalid Date"),
+    ] {
+        let message = CustomMessageValue {
+            custom_type: "status-update".into(),
+            content: CustomMessageContent::Text("message".into()),
+            display: true,
+            details: Some(pi_js_compat::js_json!({"timestamp": time})),
+            timestamp: 0.0,
+        };
+        let rendered = message_renderer(&message, &MessageRenderOptions { expanded: true }, &theme).unwrap();
+        let text = pi_tui::utils::strip_terminal_sequences(JsString::join(rendered.borrow_mut().render(80), "\n"));
+        assert!(text.contains(format!("at {clock}")), "{text:?}");
+        let entry = CustomEntry {
+            custom_type: "status-card".into(),
+            data: Some(pi_js_compat::js_json!({"message":"message","timestamp":time})),
+            id: "entry".into(),
+            parent_id: None,
+            timestamp: "1970-01-01T00:00:00.000Z".into(),
+        };
+        let options = EntryRenderOptions {
+            expanded: true,
+            session_id: "probe".into(),
+            request_render: Rc::new(|| Ok(true)),
+            register_cleanup: Rc::new(|_| {}),
+        };
+        let rendered = entry_renderer(&entry, &options, &theme).unwrap();
+        let text = pi_tui::utils::strip_terminal_sequences(JsString::join(rendered.borrow_mut().render(80), "\n"));
+        assert!(text.contains(full), "{text:?}");
+    }
+}
+
+#[tokio::test]
+async fn overlay_streaming_renders_local_twelve_hour_timestamp() {
+    let result = native(&json!({"command":"overlay-streaming","scripts":[{"width":80,"steps":[{"ms":2000}]}]})).await;
+    let compact = serde_json::to_string(&result).unwrap();
+    let pattern =
+        regex::Regex::new(r"\[(?:[1-9]|1[0-2]):[0-5][0-9]:[0-5][0-9] [AP]M\] Streaming line 1\.\.\.").unwrap();
+    assert!(pattern.is_match(&compact), "{compact}");
+}

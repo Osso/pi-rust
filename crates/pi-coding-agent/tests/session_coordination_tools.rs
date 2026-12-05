@@ -673,3 +673,29 @@ fn gap_ask_supervisor_render_text_and_component_errors() {
         assert_eq!(native.message, "text.setText is not a function");
     }
 }
+
+#[test]
+fn mailbox_format_preserves_utf16_units_and_rejects_invalid_refs() {
+    use pi_coding_agent::core::runtime_coordination_format::format_runtime_mailbox_prompt;
+    use pi_coding_agent::core::session_control_db::RuntimeMailboxMessage;
+    use pi_js_compat::js_json::{self, JsString, JsValue};
+    let raw = js_json::parse_lossless(r#"{"id":1,"recipient":{"sessionId":"s\ud800","agentId":null},"sender":{"sessionId":"s\ud800","agentId":"a\udfff"},"senderHost":"h\ud800","kind":"message","body":"  \ud800  ","fileRefs":[{"path":"p\ud800","label":"l\udfff"}],"storeRef":{"messageId":"m","sessionPath":"/tmp/source.jsonl"},"status":"claimed","createdAt":"2026-10-21T00:00:00Z","updatedAt":"2026-10-21T00:00:00Z"}"#).unwrap();
+    let message: RuntimeMailboxMessage = js_json::from_value(&raw).unwrap();
+    let expected = js_json::parse_lossless(r#""From:\n- host: h\ud800 (reply with toHost and toSessionId)\n- session: s\ud800\n- agent: a\udfff\n\nMessage:\n  \ud800  \nAttached files:\n- l\udfff — p\ud800""#).unwrap();
+    assert_eq!(
+        JsValue::String(format_runtime_mailbox_prompt(&message, JsString::from_utf16(vec![0x73, 0xd800])).unwrap()),
+        expected
+    );
+    for (refs, expected) in [
+        ("{}", "message.fileRefs?.map is not a function"),
+        ("[null]", "Cannot read properties of null (reading 'label')"),
+    ] {
+        let mut malformed = raw.clone();
+        malformed["fileRefs"] = js_json::parse_lossless(refs).unwrap();
+        let message: RuntimeMailboxMessage = js_json::from_value(&malformed).unwrap();
+        assert_eq!(
+            format_runtime_mailbox_prompt(&message, "recipient").unwrap_err(),
+            expected
+        );
+    }
+}

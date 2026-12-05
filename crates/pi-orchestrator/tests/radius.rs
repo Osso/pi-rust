@@ -200,3 +200,175 @@ async fn cached_machine_identity_does_not_read_replaced_disk_record() {
     presence.stop().await.unwrap();
     assert_eq!(result.unwrap()["radiusPiId"], json!("pi-id"));
 }
+
+struct FailureFetch {
+    script: Mutex<std::collections::VecDeque<(&'static str, u16, Value)>>,
+    requests: Mutex<Vec<String>>,
+}
+impl Fetch for FailureFetch {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        _: Option<pi_js_compat::abort::AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        Box::pin(async move {
+            let (path, status, body) = self
+                .script
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unexpected Radius request");
+            assert!(request.url.ends_with(path), "expected {path}, got {:?}", request.url);
+            self.requests.lock().unwrap().push(path.to_owned());
+            Ok(HttpResponse {
+                status,
+                status_text: "".into(),
+                headers: vec![],
+                body: Box::new(Body(Some(
+                    pi_js_compat::js_json::stringify_lossless(&body).into_bytes(),
+                ))),
+            })
+        })
+    }
+}
+async fn advance_radius_deadline(fetch: &FailureFetch, delay: u64, expected_requests: usize) {
+    for _ in 0..30 {
+        tokio::task::yield_now().await;
+    }
+    let before = fetch.requests.lock().unwrap().len();
+    tokio::time::advance(std::time::Duration::from_millis(delay - 1)).await;
+    for _ in 0..30 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(fetch.requests.lock().unwrap().len(), before);
+    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    for _ in 0..30 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(fetch.requests.lock().unwrap().len(), before + expected_requests);
+}
+
+#[tokio::test(start_paused = true)]
+async fn radius_failed_reregistration_and_disappearing_coordinator_respect_deadlines() {
+    for disappearing in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut script = vec![
+            (
+                "machines/register",
+                200,
+                json!({"id":"m1","heartbeatIntervalMs":1000000,"expiresInMs":2000000}),
+            ),
+            (
+                "pis/register",
+                200,
+                json!({"id":"p1","heartbeatIntervalMs":10,"expiresInMs":20}),
+            ),
+            ("pis/p1/heartbeat", 404, json!("gone")),
+            ("pis/p1/heartbeat", 404, json!("gone")),
+            ("pis/p1/heartbeat", 404, json!("gone")),
+        ];
+        if !disappearing {
+            script.extend([
+                ("pis/register", 503, json!("recover")),
+                ("pis/p1/heartbeat", 200, json!({})),
+            ]);
+        }
+        script.extend([
+            ("pis/p1/disconnect", 404, json!("gone")),
+            ("machines/m1/disconnect", 404, json!("gone")),
+        ]);
+        let fetch = Arc::new(FailureFetch {
+            script: Mutex::new(script.into()),
+            requests: Mutex::new(Vec::new()),
+        });
+        let presence = RadiusPresence::new(
+            pi_orchestrator::storage::Storage(dir.path().to_str().unwrap().into()),
+            fetch.clone(),
+            RadiusOptions {
+                env: Arc::new(|| [("PI_RADIUS_API_KEY".into(), "key".into())].into()),
+                credential: Arc::new(|| None),
+                now: Arc::new(|| "2026-10-21T00:00:00.000Z".into()),
+                random: Arc::new(|| 0.5),
+                hostname: "test".into(),
+                platform: "linux".into(),
+                arch: "x64".into(),
+                pid: 1,
+            },
+        );
+        let instance = json!({"id":"local","cwd":"/tmp","sessionId":"session"});
+        let coordinator: Arc<dyn RadiusPresenceCoordinator> = Arc::new(Coordinator(Mutex::new(instance.clone())));
+        presence.set_coordinator(Arc::downgrade(&coordinator));
+        presence.start(None).await.unwrap();
+        let registered = presence.register_pi(instance).await.unwrap();
+        assert_eq!(registered["radiusPiId"], json!("p1"));
+        advance_radius_deadline(&fetch, 10, 1).await;
+        advance_radius_deadline(&fetch, 10, 1).await;
+        if disappearing {
+            drop(coordinator);
+            advance_radius_deadline(&fetch, 10, 1).await;
+            advance_radius_deadline(&fetch, 1125, 0).await;
+        } else {
+            advance_radius_deadline(&fetch, 10, 2).await;
+            advance_radius_deadline(&fetch, 1125, 1).await;
+            drop(coordinator);
+        }
+        presence.disconnect_pi(&registered).await.unwrap();
+        presence.stop().await.unwrap();
+        assert!(fetch.script.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn radius_machine_reregistration_failure_draws_jitter_only_for_retry() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let script = [
+        (
+            "machines/register",
+            200,
+            json!({"id":"m1","heartbeatIntervalMs":10,"expiresInMs":20}),
+        ),
+        ("machines/m1/heartbeat", 404, json!("gone")),
+        ("machines/m1/heartbeat", 404, json!("gone")),
+        ("machines/m1/heartbeat", 404, json!("gone")),
+        ("machines/register", 503, json!("unavailable")),
+        ("machines/m1/heartbeat", 200, json!({})),
+        ("machines/m1/disconnect", 404, json!("gone")),
+    ];
+    let fetch = Arc::new(FailureFetch {
+        script: Mutex::new(script.into()),
+        requests: Mutex::new(Vec::new()),
+    });
+    let draws = Arc::new(AtomicUsize::new(0));
+    let counted_draws = draws.clone();
+    let storage = pi_orchestrator::storage::Storage(dir.path().to_str().unwrap().into());
+    let presence = RadiusPresence::new(
+        storage.clone(),
+        fetch.clone(),
+        RadiusOptions {
+            env: Arc::new(|| [("PI_RADIUS_API_KEY".into(), "key".into())].into()),
+            credential: Arc::new(|| None),
+            now: Arc::new(|| "2026-10-21T00:00:00.000Z".into()),
+            random: Arc::new(move || {
+                counted_draws.fetch_add(1, Ordering::SeqCst);
+                0.9
+            }),
+            hostname: "test".into(),
+            platform: "linux".into(),
+            arch: "x64".into(),
+            pid: 1,
+        },
+    );
+    let registered = presence.start(None).await.unwrap().unwrap();
+    assert_eq!(registered["id"], json!("m1"));
+    advance_radius_deadline(&fetch, 10, 1).await;
+    advance_radius_deadline(&fetch, 10, 1).await;
+    assert_eq!(draws.load(Ordering::SeqCst), 0);
+    advance_radius_deadline(&fetch, 10, 2).await;
+    assert_eq!(draws.load(Ordering::SeqCst), 1);
+    advance_radius_deadline(&fetch, 1225, 1).await;
+    assert_eq!(draws.load(Ordering::SeqCst), 1);
+    assert_eq!(storage.load_machine().unwrap(), Some(registered));
+    presence.stop().await.unwrap();
+    assert!(fetch.script.lock().unwrap().is_empty());
+}

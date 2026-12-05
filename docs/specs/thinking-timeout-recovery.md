@@ -14,6 +14,9 @@ AgentSession provides a thinking watchdog and per-dispatch recovery. [Traceabili
 - [x] Schedule literal idle compaction at dispatch finalization; [idle tests](idle-compaction.md) exercise actual compaction after the due time.
 - [x] Persist aborted AssistantMessages with exact values and field presence under the approved fixed-order deviation.
 
+- [x] Validation spends the dispatch allowance without retry events.
+- [x] Preserve legacy aborted assistant records byte-for-byte when reading and writing raw data.
+
 ## How it works
 
 - [AgentSession traceability](../porting/traceability/agent-session.md#thinking-timeout-dispatch).
@@ -26,15 +29,15 @@ AgentSession provides a thinking watchdog and per-dispatch recovery. [Traceabili
 
 - `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::thinking_timeout_recovery_retries_and_persists`: native RPC recovery event order, one user message, and exact aborted-record round trip.
 - `crates/pi-coding-agent/tests/agent_session.rs`: thinking timeout lifecycle, tool suspension, observer exemption, main/child subject, per-request deadline reset, and cancellation.
+- `crates/pi-coding-agent/tests/agent_session.rs::restriction_timeout_and_abort_restore_tools_and_reset_for_a_new_human_retry`: validation and operative timeouts spend dispatch allowance; no auto-retry start/end events and no extra provider call.
+- `crates/pi-coding-agent/tests/lossless_session_manager_io.rs::legacy_aborted_assistant_record_round_trips_raw_wire_bytes`: seeded legacy aborted assistant record round-trips exact bytes including raw UTF-16 and usage.
 
 ## Known gaps (current cycle)
 
-- [ ] Preserve RPC event/message order and semantic JSON, immutable push snapshots, equal input+cacheRead totals and exact other usage fields — the native RPC recovery test checks event/message order and JSON values for one retry with immutable partials. Input-plus-cacheRead equivalence across implementations remains untested.
+- [x] Preserve RPC event/message order and semantic JSON and immutable push snapshots — the native RPC recovery test checks event/message order and JSON values for one retry with immutable partials. (Cross-implementation input+cacheRead equivalence was a TS parity check, retired in a02416f1f.)
 
 
 - [x] Restriction validation cancellation and finalization preserve tool state and reset for a new human retry (`restriction_timeout_and_abort_restore_tools_and_reset_for_a_new_human_retry`; `restriction_discards_independently_delayed_advice_after_state_change_or_cancellation`).
-- [ ] Validation spends the dispatch allowance without retry events — no automated test since the TS oracle removal.
-- [ ] Preserve existing TS-written aborted records byte-for-byte when reading and writing raw data — the native RPC recovery test checks an exact round trip of a Rust-written aborted record only.
 
 ## Out of scope
 

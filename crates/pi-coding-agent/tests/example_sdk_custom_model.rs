@@ -56,3 +56,45 @@ async fn streaming_stops_after_first_writer_error() {
 
 #[path = "support/scripted_registry.rs"]
 pub mod shared_scripted_registry;
+
+#[path = "support/sdk_output.rs"]
+mod sdk_output;
+
+#[tokio::test]
+async fn sdk02_model_array_uses_plain_and_colored_node_inspection() {
+    if std::env::var_os("SDK02_INSPECT_CHILD").is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sdk02_model_array_uses_plain_and_colored_node_inspection",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("SDK02_INSPECT_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    for (colors, array) in [
+        (false, "[ 'faux/sdk-fixture' ]"),
+        (true, "[ \x1b[32m'faux/sdk-fixture'\x1b[39m ]"),
+    ] {
+        let (_home, options, requests) = support::fixture().await;
+        let output = sdk_output::Output::default();
+        example::run(options, output.clone(), colors).await.unwrap();
+        assert_eq!(
+            output.text(),
+            format!("Found model: anthropic/claude-opus-4-5\nAvailable models: {array}\nHello!\n")
+        );
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+}

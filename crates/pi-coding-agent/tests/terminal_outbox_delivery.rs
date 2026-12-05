@@ -276,6 +276,29 @@ fn fails_a_projection_that_does_not_match_the_persisted_agent() {
         failure.as_deref(),
         Some("Terminal outbox projection does not match agent missing revision 2")
     );
+    drop(connection);
+    for attempt in 2..=5 {
+        let error = deliver_terminal_outbox_projections(&options(&fixture)).unwrap_err();
+        assert_eq!(
+            error.message,
+            "Terminal outbox projection does not match agent missing revision 2"
+        );
+        let connection = pi_coding_agent::core::sqlite::create_sqlite_database(&fixture.control_db_path).unwrap();
+        let (status, count, failure): (String, i64, String) = connection
+            .query_row(
+                "SELECT status, attempt_count, last_error FROM multi_agent_terminal_outbox WHERE agent_id = 'missing'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(count, attempt);
+        assert_eq!(status, if attempt == 5 { "poisoned" } else { "pending" });
+        assert_eq!(
+            failure,
+            "Terminal outbox projection does not match agent missing revision 2"
+        );
+    }
+    assert_eq!(deliver_terminal_outbox_projections(&options(&fixture)).unwrap(), 0.0);
 }
 
 #[test]
@@ -297,5 +320,70 @@ fn retention_threshold_is_seven_days_before_now() {
     assert_eq!(
         terminal_outbox_retention_threshold(now as f64).unwrap(),
         "2026-07-04T22:00:00.000Z"
+    );
+}
+
+#[test]
+fn terminal_delivery_respects_another_claim_until_lease_expires() {
+    use pi_coding_agent::core::session_control_db::{
+        ClaimMultiAgentTerminalOutboxOptions, claim_multi_agent_terminal_outbox, deliver_multi_agent_terminal_outbox,
+    };
+    let fixture = fixture();
+    terminal_job(&fixture, "agent_1");
+    let record = claim_multi_agent_terminal_outbox(
+        &fixture.control_db_path,
+        &"other".into(),
+        NOW,
+        &ClaimMultiAgentTerminalOutboxOptions::default(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(record.attempt_count, 1);
+    assert_eq!(deliver_terminal_outbox_projections(&options(&fixture)).unwrap(), 0.0);
+    let mut delivery = options(&fixture);
+    delivery.now = Arc::new(|| Ok("2026-07-11T22:00:31.000Z".into()));
+    assert_eq!(deliver_terminal_outbox_projections(&delivery).unwrap(), 1.0);
+    assert!(!deliver_multi_agent_terminal_outbox(&fixture.control_db_path, &record).unwrap());
+    assert_eq!(
+        fixture.store.get_agent(&"agent_1".into()).unwrap().lifecycle,
+        AgentLifecycle::Completed
+    );
+}
+
+#[test]
+fn terminal_delivery_cleans_prior_projection_artifacts_after_later_failure() {
+    let fixture = fixture();
+    terminal_job(&fixture, "agent_1");
+    let persisted = read_multi_agent_agent(&fixture.control_db_path, &fixture.session_path, "agent_1")
+        .unwrap()
+        .unwrap();
+    let output = &persisted.result.as_ref().unwrap().file_refs.as_ref().unwrap()[0].path;
+    let directory = std::path::Path::new(&encode_node_utf8(output))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    assert!(directory.exists());
+    let connection = pi_coding_agent::core::sqlite::create_sqlite_database(&fixture.control_db_path).unwrap();
+    connection.execute("UPDATE multi_agent_agents SET data = json_set(data, '$.updatedAt', '2026-01-01T00:00:00.000Z'), updated_at = '2026-01-01T00:00:00.000Z' WHERE agent_id = 'agent_1'", []).unwrap();
+    connection
+        .execute(
+            "UPDATE multi_agent_terminal_outbox SET updated_at = '2026-01-01T00:00:00.000Z' WHERE agent_id = 'agent_1'",
+            [],
+        )
+        .unwrap();
+    connection.execute("INSERT INTO multi_agent_terminal_outbox (session_path, agent_id, terminal_revision, event_kind, status, attempt_count, updated_at) VALUES (?, 'missing', 2, 'completed', 'pending', 0, ?)", rusqlite::params![fixture.session_path, NOW]).unwrap();
+    drop(connection);
+    let error = deliver_terminal_outbox_projections(&options(&fixture)).unwrap_err();
+    assert_eq!(
+        error.message,
+        "Terminal outbox projection does not match agent missing revision 2"
+    );
+    assert!(
+        !directory.exists(),
+        "successful projection artifact must be cleaned despite later failure"
+    );
+    assert_eq!(
+        fixture.store.get_agent(&"agent_1".into()).unwrap().lifecycle,
+        AgentLifecycle::Completed
     );
 }

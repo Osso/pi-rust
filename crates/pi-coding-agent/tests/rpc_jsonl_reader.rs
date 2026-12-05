@@ -87,3 +87,60 @@ async fn detach_stops_delivering_later_chunks_and_the_final_line() {
 
     assert_eq!(*lines.lock().unwrap(), ["one"]);
 }
+
+#[tokio::test]
+async fn jsonl_callback_errors_are_uncaught_for_data_and_end() {
+    use pi_js_compat::js_json::{JsString, JsValue};
+    use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
+    for input in [b"line\n".as_slice(), b"line".as_slice()] {
+        let reader = attach_jsonl_line_reader(input, |line| {
+            assert_eq!(line, "line");
+            Err(NativeNodeError::from_constructor(
+                NativeErrorClass::TypeError,
+                JsString::from("callback-") + JsString::from_utf16(vec![0xd800]),
+            )
+            .with_property("code", JsValue::String("ECALL".into()))
+            .into())
+        });
+        let panic = tokio::spawn(async move { reader.finished().await })
+            .await
+            .unwrap_err()
+            .into_panic();
+        let callback = panic
+            .downcast_ref::<pi_ai::request::CallbackError>()
+            .expect("shared callback carrier");
+        let expected =
+            pi_js_compat::js_json::parse_lossless(r#"{"name":"TypeError","message":"callback-\ud800","code":"ECALL"}"#)
+                .unwrap();
+        assert_eq!(callback.thrown_value().value(), expected);
+    }
+}
+
+struct BrokenRead;
+impl tokio::io::AsyncRead for BrokenRead {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Err(std::io::Error::from_raw_os_error(
+            rustix::io::Errno::IO.raw_os_error(),
+        )))
+    }
+}
+
+#[tokio::test]
+async fn jsonl_read_errors_reach_uncaught_authority() {
+    let reader = attach_jsonl_line_reader(BrokenRead, |_| Ok(()));
+    let panic = tokio::spawn(async move { reader.finished().await })
+        .await
+        .unwrap_err()
+        .into_panic();
+    let error = panic
+        .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
+        .expect("native uncaught stream error");
+    assert_eq!(
+        error.value(),
+        pi_js_compat::js_json!({"name":"Error","message":"read EIO","code":"EIO","errno":-5,"syscall":"read"})
+    );
+}

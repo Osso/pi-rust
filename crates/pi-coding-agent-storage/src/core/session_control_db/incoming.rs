@@ -165,3 +165,60 @@ pub fn read_incoming_message_status(
             .optional()?)
     })
 }
+
+#[cfg(test)]
+mod lossless_gap_tests {
+    use super::*;
+
+    #[test]
+    fn incoming_control_message_preserves_units_until_sqlite_and_across_transitions() {
+        use pi_js_compat::js_json;
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("control.sqlite");
+        let db_path = JsString::from(db.to_str().unwrap());
+        let units = [0x61, 0xd800, 0x62, 0xdfff, 0xd83d, 0xde80, 0];
+        let content = JsString::from_utf16(units.to_vec());
+        let message: IncomingControlMessage =
+            serde_json::from_str(r#"{"id":1,"content":"a\ud800b\udfff🚀\u0000"}"#).unwrap();
+        assert_eq!(message.content.units(), units);
+        assert_eq!(
+            js_json::to_value(&message).unwrap()["content"].as_string(),
+            Some(&content)
+        );
+        let first = enqueue_incoming_message(&db_path, &message.content, None).unwrap();
+        let claimed = claim_latest_incoming_message(&db_path, &"session".into())
+            .unwrap()
+            .unwrap();
+        assert_eq!(claimed.id, first);
+        assert_eq!(claimed.content, "a�b�🚀\0");
+        complete_incoming_message(&db_path, first).unwrap();
+        assert_eq!(
+            read_incoming_message_status(&db_path, first).unwrap().as_deref(),
+            Some("completed")
+        );
+        let second = enqueue_incoming_message(&db_path, &message.content, None).unwrap();
+        let error = JsString::from_utf16(vec![0x65, 0xd801]);
+        fail_incoming_message(&db_path, second, &error).unwrap();
+        assert_eq!(
+            read_incoming_message_status(&db_path, second).unwrap().as_deref(),
+            Some("failed")
+        );
+        let connection = rusqlite::Connection::open(&db).unwrap();
+        let rows: Vec<(String, Option<String>)> = connection
+            .prepare("SELECT content,error FROM incoming_messages ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("a�b�🚀\0".to_owned(), None),
+                ("a�b�🚀\0".to_owned(), Some("e�".to_owned()))
+            ]
+        );
+        assert_eq!(message.content.units(), units);
+        assert_eq!(error.units(), [0x65, 0xd801]);
+    }
+}

@@ -8,6 +8,8 @@ Port of frozen `packages/orchestrator/src/ipc/client.ts`. Native boundary decisi
 - [x] response parse and socket write diagnostics: shared JS parser and Node stream error helpers; malformed request/pipe-write fixtures cover common helpers.
 - [x] Preserve UTF-8 characters split across response chunks before line parsing, matching the pinned client's `setEncoding("utf8")`: source-paired client socket test in `ipc.rs`.
 
+- [x] Report ENOENT, ECONNREFUSED, EACCES, ECONNRESET and EOF errors with Node-compatible text.
+
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-ipc-client.md)
 
@@ -16,10 +18,10 @@ Port of frozen `packages/orchestrator/src/ipc/client.ts`. Native boundary decisi
 
 ## Tests asserting this spec
 - `crates/pi-orchestrator/tests/ipc.rs`
+- `crates/pi-orchestrator/tests/ipc.rs::ipc_client_reports_connect_and_reset_errors`: literal ENOENT, ECONNREFUSED, EACCES and ECONNRESET messages.
+- `crates/pi-orchestrator/tests/ipc.rs::client_requires_a_nonblank_terminated_first_response`: literal EOF message.
 
 ## Known gaps (current cycle)
-
-- [ ] Report ENOENT, ECONNREFUSED, EACCES, ECONNRESET and EOF errors with Node-compatible text — no automated test since the TS oracle removal.
 
 No current-cycle gap remains for the pinned client behavior.
 

@@ -81,3 +81,125 @@ async fn queue_subscription_rebinds_without_duplicate_or_stale_output() {
 
 #[path = "support/scripted_registry.rs"]
 pub mod shared_scripted_registry;
+
+#[tokio::test]
+async fn sdk13_queue_output_failure_reports_stderr_and_continues() {
+    if std::env::var_os("SDK13_CALLBACK_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sdk13_queue_output_failure_reports_stderr_and_continues",
+                "--nocapture",
+            ])
+            .env("SDK13_CALLBACK_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            stderr
+                .lines()
+                .filter(|line| line.contains("Session event listener error (queue_update)"))
+                .collect::<Vec<_>>(),
+            ["Session event listener error (queue_update): Error: fixture queue writer refused"]
+        );
+        return;
+    }
+    let (_home, options, requests) = support::fixture().await;
+    let runtime = example::create_runtime(options).await.unwrap();
+    let output = std::sync::Arc::new(std::sync::Mutex::new(FailOnceWriter {
+        failed: false,
+        bytes: Vec::new(),
+    }));
+    let (session, id) = example::bind_session(&runtime, None, output.clone(), true)
+        .await
+        .unwrap();
+    session.steer("first", Some(&[])).await.unwrap();
+    session.follow_up("second", Some(&[])).await.unwrap();
+    assert_eq!(output.lock().unwrap().bytes, b"Queued: \x1b[33m2\x1b[39m\n");
+    session.unsubscribe(id);
+    runtime.dispose().await.unwrap();
+    assert!(requests.lock().unwrap().is_empty());
+}
+
+struct FailOnceWriter {
+    failed: bool,
+    bytes: Vec<u8>,
+}
+impl std::io::Write for FailOnceWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if !self.failed {
+            self.failed = true;
+            return Err(std::io::Error::other("fixture queue writer refused"));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn sdk13_runtime_disposal_does_not_abort_queued_session_first() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let (_home, options, requests) = support::fixture().await;
+    let runtime = example::create_runtime(options).await.unwrap();
+    let (session, subscription) = example::bind_session(
+        &runtime,
+        None,
+        Arc::new(std::sync::Mutex::new(sdk_output::Output::default())),
+        false,
+    )
+    .await
+    .unwrap();
+    session.steer("pending fixture", Some(&[])).await.unwrap();
+    assert!(session.has_pending_messages());
+    session.unsubscribe(subscription);
+    let queue_updates = Arc::new(AtomicUsize::new(0));
+    let observed = queue_updates.clone();
+    session.subscribe(Arc::new(move |event| {
+        if matches!(
+            event,
+            pi_coding_agent::core::agent_session::AgentSessionEvent::QueueUpdate(_)
+        ) {
+            observed.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    let observed = session.clone();
+    runtime.set_before_session_invalidate(Some(Arc::new(move || {
+        assert!(
+            observed.has_pending_messages(),
+            "runtime must not abort before invalidation"
+        );
+        Ok(())
+    })));
+    runtime.dispose().await.unwrap();
+    assert_eq!(
+        queue_updates.load(Ordering::SeqCst),
+        0,
+        "abort would emit an empty QueueUpdate before disposal"
+    );
+    assert!(requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn sdk13_run_prints_colored_undefined_for_in_memory_session_files() {
+    let (_home, options, requests) = support::fixture().await;
+    let output = sdk_output::Output::default();
+    let files = example::run(options, output.clone(), true).await.unwrap();
+    assert_eq!(files, [None, None]);
+    assert_eq!(
+        output.text(),
+        "Initial session: \x1b[90mundefined\x1b[39m\nAfter newSession(): \x1b[90mundefined\x1b[39m\n"
+    );
+    assert!(requests.lock().unwrap().is_empty());
+}

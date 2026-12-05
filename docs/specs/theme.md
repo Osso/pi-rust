@@ -17,6 +17,7 @@ Frozen `modes/interactive/theme/theme.ts` defines theme loading, styling, global
 - [x] setTheme catches callback errors, activates dark, and returns the original UTF-16 message.
 - [x] Highlighter formatter throws return raw lines in highlightCode and styled lines in the Markdown adapter.
 - [x] OSC and direct RGB numbers retain fractions/nonfinite values; detector luminance and diagnostic text use JavaScript semantics.
+- [x] Accept a watch event with no filename.
 
 ## How it works
 
@@ -40,10 +41,7 @@ Frozen `modes/interactive/theme/theme.ts` defines theme loading, styling, global
 - `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::set_theme_callback_error_returns_raw_message_and_activates_dark` — callback throws a raw UTF-16 message and dark becomes active.
 - `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::failed_highlighter_returns_raw_lines_or_markdown_styled_lines` — sparse-palette formatter failure yields raw or styled lines.
 - `crates/pi-coding-agent/tests/theme.rs::theme_detection_cases::osc_and_direct_rgb_keep_nonfinite_and_fractional_numbers` — OSC channel overflow and direct RGB numbers retain detector output and diagnostic text.
-
-## Known gaps (current cycle)
-
-- [ ] Accept a watch event with no filename — no automated test since the TS oracle removal.
+- `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::reloads_theme_for_filename_less_watch_event`: an injected pathless inotify rescan event reloads the palette.
 
 ## Out of scope
 

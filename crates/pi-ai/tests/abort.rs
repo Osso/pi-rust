@@ -122,3 +122,39 @@ async fn aborts_immediately_when_a_source_signal_is_already_cancelled() {
     assert!(combined.signal().unwrap().aborted());
     combined.cleanup();
 }
+
+#[test]
+fn combine_preserves_single_identity_and_first_preaborted_reason() {
+    use pi_js_compat::abort::{AbortController, AbortReason};
+    use pi_js_compat::js_json::JsValue;
+    assert!(combine_abort_signals(&[None, None]).signal().is_none());
+    let first = AbortController::new();
+    let second = AbortController::new();
+    let single = combine_abort_signals(&[None, Some(first.signal()), None]);
+    assert_eq!(single.signal(), Some(&first.signal()));
+    single.cleanup();
+    let reason = AbortReason::Value(JsValue::Bool(false));
+    first.abort(Some(reason.clone()));
+    second.abort(Some(AbortReason::Value(JsValue::Null)));
+    assert_eq!(single.signal().unwrap().reason(), Some(reason.clone()));
+    let combined = combine_abort_signals(&[Some(first.signal()), Some(second.signal())]);
+    assert_eq!(combined.signal().unwrap().reason(), Some(reason));
+}
+
+#[test]
+fn combine_retained_signal_forwards_first_reason_inline_without_runtime() {
+    use pi_js_compat::abort::{AbortController, AbortReason};
+    use pi_js_compat::js_json::{JsString, JsValue};
+    let first = AbortController::new();
+    let second = AbortController::new();
+    let signal = combine_abort_signals(&[Some(first.signal()), Some(second.signal())])
+        .signal()
+        .unwrap()
+        .clone();
+    assert_eq!(signal.reason(), None);
+    let reason = AbortReason::Value(JsValue::String(JsString::from_utf16(vec![0xd800, 0x61])));
+    second.abort(Some(reason.clone()));
+    assert_eq!(signal.reason(), Some(reason.clone()));
+    first.abort(Some(AbortReason::Value(JsValue::Null)));
+    assert_eq!(signal.reason(), Some(reason));
+}
