@@ -87,7 +87,7 @@ Historical suites not linked in the current matrix are not promoted into accepta
 
 - [x] [Child envp ordering](../porting/traceability/child-process.md#accepted-runtime-gap-child-envp-order) is an accepted runtime gap (user decision 2026-10-24): native std Command sorts envp; frozen uses JS own-key order. The active test asserts both real orders and unchanged names/values; original frozen evidence is retained. No replacement spawn backend or change to pre-spawn validation order.
 - [ ] Core-modes must port and verify the e731bb033 `core/bash-executor.ts` spill-failure behavior; that Rust caller is outside this lane.
-- [ ] Coding-agent package-global lint debt remains parent-owned; current scoped source is clean, not the whole package.
+- [x] Package-wide lint: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 
 ## Out of scope
 

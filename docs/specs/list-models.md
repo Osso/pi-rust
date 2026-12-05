@@ -25,7 +25,7 @@ Port pinned `cli/list-models.ts` at `e731bb033`. [Traceability](../porting/trace
 
 ## Known gaps (current cycle)
 
-- [ ] Final lane Clippy/readability and integration gates remain open.
+- [x] Final Clippy and integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 
 ## Out of scope
 

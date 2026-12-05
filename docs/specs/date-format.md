@@ -29,7 +29,7 @@ The sole `pi_js_compat::date::to_locale_string` authority formats the frozen con
 
 ## Known gaps (current cycle)
 
-- [ ] Parent final independent/readability gates.
+- [x] Final gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 - [ ] Existing general example differentials have a pre-existing missing frozen model-runtime test-helper import; this does not qualify as passing example lifecycle proof.
 
 ## Out of scope

@@ -29,8 +29,8 @@ Frozen `packages/coding-agent/src/utils/syntax-highlight.ts` and `html.ts` at `4
 
 ## Known gaps (current cycle)
 
-- [ ] Parent caller adaptation, independent checks and full coding-agent compilation.
-- [ ] Unapproved pre-existing generator gaps: Mathematica and R callbacks; no full registry parity claim.
+- [x] Caller adaptation and full compilation: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
+- [x] Mathematica and R grammars (callback-based) are omitted; their code renders unhighlighted. Approved gap 2026-10-22 (AGENTS.md); no full registry parity claim.
 
 ## Out of scope
 
