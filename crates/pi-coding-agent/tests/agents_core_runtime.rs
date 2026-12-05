@@ -822,7 +822,7 @@ async fn spawn_agent_rejects_missing_runtime_and_invalid_prompts() {
 }
 
 #[tokio::test]
-async fn spawn_agent_validates_remote_host_cwd_and_context() {
+async fn spawn_agent_validates_remote_host_and_context() {
     let test = test_dir();
     let store = store_with_persistence(&test);
     let (_runner, ctx) = test_context(&test, None, None, false).await;
@@ -831,10 +831,6 @@ async fn spawn_agent_validates_remote_host_cwd_and_context() {
         (
             json!({"prompt":"work", "host":"  "}),
             "spawn_agent host must be a non-empty pi server host ID",
-        ),
-        (
-            json!({"prompt":"work", "cwd":"/remote"}),
-            "spawn_agent cwd requires host",
         ),
         (
             json!({"prompt":"work", "host":"spoke", "context":"inherit"}),
@@ -853,6 +849,47 @@ async fn spawn_agent_validates_remote_host_cwd_and_context() {
         assert_eq!(error.message, message);
     }
     assert!(store.list_active_agents().is_empty());
+}
+
+#[tokio::test]
+async fn spawn_agent_without_host_starts_local_child_in_requested_cwd() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let child_cwd = format!("{}/worktree", test.cwd);
+    std::fs::create_dir_all(&child_cwd).expect("child cwd");
+    let observed = Arc::new(Mutex::new(Vec::<JsString>::new()));
+    let factory = {
+        let observed = Arc::clone(&observed);
+        ChildAgentSessionFactory::new(move |input| {
+            observed
+                .lock()
+                .expect("factory observations")
+                .push(input.agent.cwd.clone());
+            Box::pin(async {
+                Ok(Arc::new(FakeSession::new("local child", Some("local-child-session")))
+                    as Arc<dyn ChildAgentSession>)
+            })
+        })
+    };
+    let result = spawn_agent(spawn_runtime_input(
+        Arc::clone(&store),
+        ctx,
+        &handles,
+        factory,
+        json!({"prompt":"Work in the worktree.", "cwd":child_cwd}),
+    ))
+    .await
+    .expect("cwd without host must start a local child");
+    assert_eq!(
+        result.details.as_ref().expect("spawn details")["dispatched"],
+        json!(true)
+    );
+    assert_eq!(
+        *observed.lock().expect("factory observations"),
+        vec![JsString::from(child_cwd.as_str())]
+    );
 }
 
 #[tokio::test]
@@ -3034,7 +3071,7 @@ async fn registration_exposes_the_source_tools_and_commands() {
                 "parentId": {"type": "string"},
                 "prompt": {"type": "string"},
                 "host": {"type":"string","description":"pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub. This machine's host ID runs the child locally."},
-                "cwd": {"type":"string","description":"Working directory on host; requires host. Defaults to the current cwd."},
+                "cwd": {"type":"string","description":"Working directory for the child, on host when set. Defaults to the current cwd."},
                 "grantHostAccess": {"type":"boolean","description":"Requires host. Lets the child run tools and sub-agents on this machine even when this machine refuses remote execution; revoked when the child finishes."}
             }
         })

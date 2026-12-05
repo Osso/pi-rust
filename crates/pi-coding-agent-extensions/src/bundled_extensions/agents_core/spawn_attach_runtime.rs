@@ -90,7 +90,7 @@ pub fn spawn_agent_schema() -> serde_json::Value {
             "parentId": {"type": "string"},
             "prompt": {"type": "string"},
             "host": {"type": "string", "description": "pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub. This machine's host ID runs the child locally."},
-            "cwd": {"type": "string", "description": "Working directory on host; requires host. Defaults to the current cwd."},
+            "cwd": {"type": "string", "description": "Working directory for the child, on host when set. Defaults to the current cwd."},
             "grantHostAccess": {"type": "boolean", "description": "Requires host. Lets the child run tools and sub-agents on this machine even when this machine refuses remote execution; revoked when the child finishes."}
         }
     })
@@ -277,9 +277,6 @@ fn require_spawn_agent_params(params: &Value) -> Result<SpawnAgentParams, Handle
         return Err(HandlerError::new("spawn_agent prompt must be a string"));
     }
     let host = remote_host_target(object.get("host"), "spawn_agent").map_err(HandlerError::new)?;
-    if object.contains_key("cwd") && !object.contains_key("host") {
-        return Err(HandlerError::new("spawn_agent cwd requires host"));
-    }
     validate_grant_host_access(object.get("grantHostAccess"), host.is_some())?;
     if host.is_some()
         && object
