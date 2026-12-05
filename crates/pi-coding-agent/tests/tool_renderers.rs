@@ -149,3 +149,128 @@ fn edit_render_call_without_path_shows_placeholder() {
     let title = format!(" {} {} ", tool_title(&bold("edit")), error("[invalid arg]"));
     assert!(lines[0].to_utf8_lossy().contains(&title), "{:?}", lines[0]);
 }
+
+fn find_display_lines(component: &pi_tui::tui::ComponentRef) -> Vec<JsString> {
+    component
+        .borrow_mut()
+        .render(100)
+        .iter()
+        .map(|line| pi_coding_agent::utils::ansi::strip_ansi(line).trim_end().to_owned())
+        .collect()
+}
+
+fn find_render_result(value: JsValue) -> pi_agent_core::agent::AgentToolResult {
+    pi_js_compat::js_json::from_value(&value).unwrap()
+}
+
+#[test]
+fn find_renderer_reuses_call_component_and_recovers_from_incompatible_prior() {
+    use pi_coding_agent::core::tools::find::render_call;
+    let theme = dark_theme();
+    let mut ctx = context();
+    let first = render_call(&pi_js_compat::js_json!({"pattern":"*.rs","limit":3}), &theme, &ctx).unwrap();
+    assert_eq!(find_display_lines(&first), ["find *.rs in . (limit 3)"]);
+    ctx.last_component = Some(first.clone());
+    let second = render_call(&pi_js_compat::js_json!({"pattern":"*.txt","limit":2}), &theme, &ctx).unwrap();
+    assert!(std::rc::Rc::ptr_eq(&first, &second));
+    assert_eq!(find_display_lines(&second), ["find *.txt in . (limit 2)"]);
+    ctx.last_component = Some(std::rc::Rc::new(std::cell::RefCell::new(pi_tui::Container::new())));
+    let error = render_call(&pi_js_compat::js_json!({"pattern":"*.png"}), &theme, &ctx)
+        .err()
+        .unwrap();
+    assert_find_wrong_component_error(&error);
+    assert_eq!(find_display_lines(&first), ["find *.txt in . (limit 2)"]);
+    ctx.last_component = Some(first.clone());
+    let recovered = render_call(&pi_js_compat::js_json!({"pattern":"*.md"}), &theme, &ctx).unwrap();
+    assert!(std::rc::Rc::ptr_eq(&first, &recovered));
+    assert_eq!(find_display_lines(&recovered), ["find *.md in ."]);
+}
+
+fn assert_find_wrong_component_error(error: &pi_coding_agent::core::extensions::types::HandlerError) {
+    let source = std::error::Error::source(error).unwrap();
+    let source = source
+        .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
+        .unwrap();
+    assert_eq!(source.name, "TypeError");
+    assert_eq!(error.message, "text.setText is not a function");
+    assert_eq!(source.message, "text.setText is not a function");
+}
+
+#[test]
+fn find_renderer_reuses_result_for_collapsed_and_expanded_output() {
+    use pi_coding_agent::core::extensions::types::ToolRenderResultOptions;
+    use pi_coding_agent::core::keybindings::keybindings;
+    use pi_coding_agent::core::tools::find::render_result;
+    pi_tui::set_keybindings(pi_tui::KeybindingsManager::new(keybindings(), Vec::new()));
+    let theme = dark_theme();
+    let mut ctx = context();
+    let value = find_render_result(pi_js_compat::js_json!({"content":[{"type":"text","text":"line\n".repeat(22)}]}));
+    let collapsed = ToolRenderResultOptions {
+        expanded: false,
+        is_partial: false,
+    };
+    let first = render_result(&value, &collapsed, &theme, &ctx).unwrap();
+    let lines = find_display_lines(&first);
+    assert_eq!(lines.len(), 22);
+    assert_eq!(lines[0], "");
+    assert_eq!(lines[1..21], vec![JsString::from("line"); 20]);
+    assert_eq!(lines[21], "... (2 more lines, ctrl+o to expand)");
+    ctx.last_component = Some(first.clone());
+    let expanded = ToolRenderResultOptions {
+        expanded: true,
+        is_partial: false,
+    };
+    let second = render_result(&value, &expanded, &theme, &ctx).unwrap();
+    assert!(std::rc::Rc::ptr_eq(&first, &second));
+    let lines = find_display_lines(&second);
+    assert_eq!(lines.len(), 23);
+    assert_eq!(lines[0], "");
+    assert_eq!(lines[1..], vec![JsString::from("line"); 22]);
+    ctx.last_component = Some(std::rc::Rc::new(std::cell::RefCell::new(pi_tui::Container::new())));
+    let error = render_result(&value, &collapsed, &theme, &ctx).err().unwrap();
+    assert_find_wrong_component_error(&error);
+    assert_eq!(find_display_lines(&first), lines);
+    ctx.last_component = Some(first.clone());
+    let recovered = render_result(&value, &collapsed, &theme, &ctx).unwrap();
+    assert!(std::rc::Rc::ptr_eq(&first, &recovered));
+    assert_eq!(
+        find_display_lines(&recovered)[21],
+        "... (2 more lines, ctrl+o to expand)"
+    );
+}
+
+#[test]
+fn find_renderer_preserves_image_fallback_and_lossless_text_and_warning_order() {
+    use pi_coding_agent::core::extensions::types::ToolRenderResultOptions;
+    use pi_coding_agent::core::tools::find::render_result;
+    use pi_coding_agent::core::tools::truncate::{TruncationOptions, truncate_head};
+    let theme = dark_theme();
+    let mut ctx = context();
+    ctx.show_images = false;
+    let raw = JsString::from("raw-") + JsString::from_utf16(vec![0xd800]);
+    let mut result = find_render_result(
+        pi_js_compat::js_json!({"content":[{"type":"image","data":"AA==","mimeType":"image/png"},{"type":"text","text":raw.clone()}]}),
+    );
+    let options = ToolRenderResultOptions {
+        expanded: true,
+        is_partial: false,
+    };
+    let component = render_result(&result, &options, &theme, &ctx).unwrap();
+    assert_eq!(
+        find_display_lines(&component),
+        [JsString::from(""), raw.clone(), "[Image: [image/png]]".into()]
+    );
+    let truncation = truncate_head(JsString::from("x".repeat(12000)), TruncationOptions::default());
+    result.details = Some(pi_js_compat::js_json!({"resultLimitReached":2,"truncation":truncation}));
+    let component = render_result(&result, &options, &theme, &ctx).unwrap();
+    let lines = find_display_lines(&component);
+    assert_eq!(
+        lines,
+        [
+            JsString::from(""),
+            raw,
+            "[Image: [image/png]]".into(),
+            "[Truncated: 2 results limit, 10.0KB limit]".into()
+        ]
+    );
+}
