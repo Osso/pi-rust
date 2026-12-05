@@ -7,7 +7,7 @@ Port of frozen `packages/orchestrator/src/radius.ts`. Native boundary decisions 
 - [x] getRadiusUrl/getRadiusOrchestratorBaseUrl/getRadiusAccessToken/isRadiusEnabled: URL/credential precedence native tests; actual fake-fetch frozen registration differential; coding-agent AuthStorage reused.
 - [x] RadiusPresence start/stop/registerPi/disconnectPi; registerMachine: frozen HTTP path/body and machine persistence; cached machine short-circuit; timers canceled on stop/disconnect.
 - [x] machine/Pi heartbeats; backoff; reRegisterMachineAndPis/reRegisterPi: frozen fake-fetch and paused-time matrices: transient 500 backoff/reset, third 404 recovery, live-Pi coordinator update; no request before exact deadline.
-- [ ] Re-registration failure, coordinator disappearance and disconnect-404 branches lack complete frozen failure matrices.
+- [x] Re-registration failure, coordinator disappearance and ignored disconnect 404: `radius_failure_process::frozen_radius_failure_matrix`, an owned-process five-case frozen matrix with exact console bytes, requests, deadlines and jitter consumption.
 
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-radius.md)
@@ -17,9 +17,10 @@ Port of frozen `packages/orchestrator/src/radius.ts`. Native boundary decisions 
 
 ## Tests asserting this spec
 - `crates/pi-orchestrator/tests/radius.rs`
+- `crates/pi-orchestrator/tests/radius_failure_process.rs`
 
 ## Known gaps (current cycle)
-- [ ] Re-registration failure, coordinator disappearance and disconnect-404 branches lack complete frozen failure matrices.
+None.
 
 ## Out of scope
 Live services, user state and real Radius network calls; native packaging follows the approved library boundary.
