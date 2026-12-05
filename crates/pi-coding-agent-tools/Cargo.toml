@@ -47,5 +47,9 @@ nix = { version = "=0.30.1", features = ["poll", "process", "term"] }
 name = "skill_metadata_memory"
 path = "tests/skill_metadata_memory.rs"
 
+[[test]]
+name = "supervisor_request_evaluation"
+path = "tests/supervisor_request_evaluation.rs"
+
 [lints]
 workspace = true
