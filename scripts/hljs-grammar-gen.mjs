@@ -3,7 +3,7 @@
  * interpreted by the Rust port. Modes are emitted as an id table so shared and
  * cyclic mode graphs survive serialization. Regenerate with:
  *
- *   node oracle/hljs-grammar-gen.mjs <highlight.js package dir> <output.json>
+ *   node scripts/hljs-grammar-gen.mjs <highlight.js package dir> <output.json>
  */
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";

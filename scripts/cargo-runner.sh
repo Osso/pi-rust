@@ -1,6 +1,6 @@
 #!/bin/sh
 # Cargo's common test-binary entrypoint (.cargo/config.toml). Keep ordinary
-# `cargo run` unchanged; test binaries and every CLI/oracle descendant enter
+# `cargo run` unchanged; test binaries and every CLI descendant enter
 # the same mandatory helper/network boundary used by bounded startup proofs.
 # `cargo run` executes uplifted binaries in a profile directory (or its
 # examples/), whose parent holds CACHEDIR.TAG. Every other binary is sandboxed,
