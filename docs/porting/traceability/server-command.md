@@ -90,3 +90,7 @@ The pinned frame carries a bearer token, not a verified source host or session. 
 ## Re-pin `057ff305b` — worker executable selection
 
 Integrated `f00c7672c`: validated resume IDs select the map for start and owned-session restore; fresh starts and unknown IDs retain admission/default behavior. Existing real daemon tests cover selection, restart, mismatch and ignored wire overrides. `daemon_mapped_worker_executables_do_not_retry_with_shell_or_default_launcher` checks the exact shipped `start_session` failure frames, restore warnings and forgotten owned records. [Approved Node difference](../repin-057ff305b-proof.md#mapped-launch-discrepancy).
+
+## Source discrepancy — resuming a session that has no transcript file
+
+Observed live on `04d14d172` (bug hunt round 8, disposable daemon). The steps: start a session, send no prompt, kill its worker with SIGKILL, then `start_session` with `resumeSessionId`. The summary keeps the metadata `sessionPath`, so `server-command.ts:241-250` admits the resume. Because no file exists there, the worker creates a new session. The ID check at `server-command.ts:269-270` rejects the result with `server_error` "Resumed worker opened <new>, expected <requested>". The `not_found` "Saved session was not found" error is not used. Rust has the same behavior (`server_command_handlers.rs`). Classified as a frozen source bug with no change: the error is explicit, no data is lost, and a session with a transcript resumes correctly.
