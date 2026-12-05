@@ -12,7 +12,7 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - [x] Let an attached agent with no `parentId` contact `main`. Preserve an explicit empty `parentId` as an empty target and validate the persisted parent-request target exactly.
 - [x] Check for caller-eligible pending runtime messages without claiming them.
 - [x] While a session streams without a delivery checkpoint, a pending steer whose target checkpoint is not `when_waiting` detaches running tools without delivering the steer. A `when_waiting` steer does not trigger detachment; the pending row remains until a valid checkpoint.
-- [ ] Reject main/supervisor routing to known local sessions with only child listeners.
+- [x] Reject main/supervisor routing to known local sessions with only child listeners.
 
 ## How it works
 
@@ -36,11 +36,14 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - `crates/pi-coding-agent/tests/repin_control_mailbox.rs::pending_runtime_mailbox_check_matches_frozen_without_claiming`
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_detach.rs::pending_steer_detaches_running_tools_without_delivering_before_a_checkpoint`
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_detach.rs::when_waiting_steer_does_not_detach_tools_during_streaming`
+- `crates/pi-coding-agent/tests/session_message_route.rs::local_remote_and_child_only_listener_routes_match_frozen_on_same_database` — frozen and native route helpers on one DB: unknown/known local session, literal current hostname, child-only listeners, added main listener, zero listeners.
+- `crates/pi-coding-agent/tests/agents_core_runtime.rs::main_route_rejects_attached_child_session_and_keeps_direct_child_delivery` — tool-level child-only rejection for `main` and `supervisor`; nothing is queued.
+- `crates/pi-coding-agent/tests/agents_core_runtime.rs::request_handler_send_callback_matches_frozen` — local session-message callback count matches frozen.
 - Pinned source test `packages/coding-agent/test/mailbox-child-to-main-parent.test.ts`
 
 ## Known gaps (current cycle)
 
-- [ ] Local hostname/child-only listeners/callback behavior need focused branch proof.
+None.
 
 ## Out of scope
 
