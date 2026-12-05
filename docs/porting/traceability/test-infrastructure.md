@@ -147,3 +147,7 @@ binaries × 20 iterations) then passes without failures.
 - Tests: `tests/errno_codes.rs`, `tests/executable_script_race.rs`, `tests/oracle_lifecycle.rs`.
 - Dependencies: `rustix = 1.1.5` (`process`) as a development dependency of the crates whose tests own
   an oracle; see `docs/dependencies.md`.
+
+## Incident (2026-12-05): Cargo 1.100 layout bypassed the test sandbox
+
+After the rustc 1.100.1 upgrade, Cargo placed test binaries in `<profile>/build/<package>/<hash>/out/` instead of `<profile>/deps/`. `scripts/cargo-runner.sh` sandboxed only `*/deps/*`, so one aborted full run executed test binaries with the real HOME. That run wrote fixture data into `~/.config/pi/agent`: `presets.json`, `pi-crash.log`, `cc-cli-logs/`, 44 claude-bridge session files, appended bridge log lines, and temporary session directories. It also wrote `~/.claude/projects/-var-tmp-osso--tmp*` and 69 `session_metadata` rows with temporary paths. All of these were removed. Live-session rows and files, and the two remote-grant files for real openc2e child sessions, were kept. Fix `b2768c2d6`: the runner now runs directly only uplifted `cargo run` binaries (a profile directory, or its `examples/`, whose parent holds `CACHEDIR.TAG`). It sandboxes every other binary, so a layout change cannot bypass isolation. `test_isolation::test_processes_resolve_a_private_state_root` and `scripts/test-isolation-test.py` pass on the new layout.
