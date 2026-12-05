@@ -1,0 +1,621 @@
+[
+  {
+    "mode": "plain",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "foreground"
+            }
+          ]
+        }
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "foreground",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "environment-undefined",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "absent:kept"
+            }
+          ]
+        }
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "absent:kept",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "nonzero",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "failure\n\nCommand exited with code 7"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "failure",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "timeout",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "ready\n\nCommand timed out after 0.05 seconds"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "ready",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "abort",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "ready\n\nCommand aborted"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "ready",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "abort-term-resistant",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "ready\n\nCommand aborted"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "ready",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false,
+      "payloadSurvived": false
+    }
+  },
+  {
+    "mode": "completion-fraction",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "(no output)\n\nCommand exited with code 1.25"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "completion-empty-reason",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "(no output)"
+            }
+          ]
+        }
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "completion-string",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "(no output)"
+            }
+          ]
+        }
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "completion-bool",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "(no output)"
+            }
+          ]
+        }
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "completion-directory",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "EISDIR: illegal operation on a directory, rename '<ROOT>/detached-jobs/session/bash_1/foreground-completed.tmp' -> '<ROOT>/detached-jobs/session/bash_1/foreground-completed'"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "completion-invalid-utf8",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "(no output)"
+            }
+          ]
+        }
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "output-directory",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "EISDIR: illegal operation on a directory, read"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "ready",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "runner-error",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "runner error"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "runner-error-directory",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "EISDIR: illegal operation on a directory, read"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "detach-activation-error",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "EISDIR: illegal operation on a directory, open '<ROOT>/detached-jobs/session/bash_1/activation.json.tmp'"
+      },
+      "synchronous": [
+        {
+          "detached": false,
+          "activationExists": false
+        }
+      ],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "ready",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "completion-missing-code",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "(no output)"
+            }
+          ]
+        }
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "completion-null-code",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "(no output)\n\nCommand exited with code 1"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "completion-truthy-timeout",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "(no output)"
+            }
+          ]
+        }
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "detach-completed",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "ready"
+            }
+          ]
+        }
+      },
+      "synchronous": [
+        {
+          "detached": false,
+          "activationExists": false
+        }
+      ],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "ready",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "signal-exit",
+    "history": {
+      "result": {
+        "ok": false,
+        "error": "(no output)\n\nCommand exited with code 143"
+      },
+      "synchronous": [],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "detach-from-update",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "start-of-output\nend-of-output\n"
+            }
+          ]
+        }
+      },
+      "synchronous": [
+        {
+          "detached": false,
+          "activationExists": false
+        }
+      ],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "start-of-output\n",
+          "activationExists": false
+        },
+        {
+          "text": "start-of-output\nend-of-output\n",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false
+    }
+  },
+  {
+    "mode": "detach-intent-observed",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "readyreleased payload output"
+            }
+          ]
+        }
+      },
+      "synchronous": [
+        {
+          "detached": true,
+          "activationExists": true
+        }
+      ],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "ready",
+          "activationExists": false
+        },
+        {
+          "text": "readyreleased payload output",
+          "activationExists": true
+        }
+      ],
+      "hasRunningAfter": false,
+      "activationIntentPresentDuringRegistration": true,
+      "payloadOutputContainsReleased": true
+    }
+  },
+  {
+    "mode": "detach",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "ready\n\nCommand moved to background as job bash_1. Detached bash command as background job bash_1."
+            }
+          ],
+          "details": {
+            "backgroundJobId": "bash_1",
+            "fullOutputPath": "<ROOT>/detached-jobs/session/bash_1/output.log"
+          }
+        }
+      },
+      "synchronous": [
+        {
+          "detached": true,
+          "activationExists": true
+        }
+      ],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "ready",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false,
+      "terminal": "completed"
+    }
+  },
+  {
+    "mode": "detach-abort",
+    "history": {
+      "result": {
+        "ok": true,
+        "value": {
+          "content": [
+            {
+              "type": "text",
+              "text": "ready\n\nCommand moved to background as job bash_1. Detached bash command as background job bash_1."
+            }
+          ],
+          "details": {
+            "backgroundJobId": "bash_1",
+            "fullOutputPath": "<ROOT>/detached-jobs/session/bash_1/output.log"
+          }
+        }
+      },
+      "synchronous": [
+        {
+          "detached": true,
+          "activationExists": true
+        }
+      ],
+      "updates": [
+        {
+          "text": "",
+          "activationExists": false
+        },
+        {
+          "text": "ready",
+          "activationExists": false
+        }
+      ],
+      "hasRunningAfter": false,
+      "terminal": "completed"
+    }
+  }
+]

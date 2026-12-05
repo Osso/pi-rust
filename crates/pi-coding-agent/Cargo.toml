@@ -731,6 +731,11 @@ name = "codex_usage_auth_boundary"
 path = "tests/codex_usage_auth_boundary.rs"
 
 [[test]]
+name = "bash-runner-lifecycle"
+path = "tests/bin/bash_runner_lifecycle.rs"
+harness = false
+
+[[test]]
 name = "bwrap-detached-lifecycle"
 path = "tests/bin/bwrap_detached_lifecycle.rs"
 harness = false

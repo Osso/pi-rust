@@ -42,6 +42,10 @@ name = "mermaid_core"
 path = "tests/mermaid_core.rs"
 
 [[test]]
+name = "terminal_stream"
+harness = false
+
+[[test]]
 name = "suite_core"
 path = "tests/suite_core.rs"
 
