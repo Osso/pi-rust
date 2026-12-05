@@ -68,7 +68,9 @@ use crate::core::model_resolver::{
 use crate::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
 use crate::core::output_guard::{is_stdout_taken_over, restore_stdout, take_over_stdout};
 use crate::core::project_trust::{AppMode, ResolveProjectTrustedOptions, resolve_project_trusted};
-use crate::core::resource_loader::{DefaultResourceLoaderOptions, InlineExtension, ResourceLoader};
+use crate::core::resource_loader::{
+    CLAUDE_BRIDGE_EXTENSION_PATH, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader,
+};
 use crate::core::sdk::{CreateAgentSessionOptions, NoTools};
 use crate::core::self_restart::{
     SelfRestartHandoff, SelfRestartWaitDependencies, append_self_restart_notice, apply_self_restart_request,
@@ -201,54 +203,8 @@ pub fn create_first_party_extension_factories(
     agent_dir: JsString,
     runtime_extension_factories: Arc<dyn Fn() -> Vec<InlineExtension> + Send + Sync>,
 ) -> Result<Vec<InlineExtension>, CallbackError> {
-    use crate::bundled_extensions::agents_core::session_factories::{
-        AgentSessionChildSession, ChildExtensionFactories, CreateChildSession, CreateChildSessionManager,
-        ProductionAttachedSessionFactoryOptions, ProductionChildAgentSessionFactoryOptions, UnboundChildAgentSession,
-        create_production_attached_session_factory, create_production_child_agent_session_factory,
-    };
-
     let agent_options = orchestration.as_ref().map(|orchestration| {
-        let store = &orchestration.store;
-        let create_session: CreateChildSession = Arc::new(|options: CreateAgentSessionOptions| {
-            Box::pin(async move {
-                let result = crate::core::sdk::create_agent_session(options)
-                    .await
-                    .map_err(|error| error.message)?;
-                Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
-            })
-        });
-        let create_session_manager: CreateChildSessionManager = Arc::new(|cwd, session_dir, options| {
-            SessionManager::create(cwd, session_dir, Some(options)).map_err(|error| error.message().clone())
-        });
-        let child_agent_session_factory =
-            create_production_child_agent_session_factory(ProductionChildAgentSessionFactoryOptions {
-                browser_agent_config_root: None,
-                agent_dir: Some(agent_dir.clone()),
-                create_session: Arc::clone(&create_session),
-                create_session_manager,
-                extension_factories: Some(ChildExtensionFactories::Dynamic(Arc::clone(
-                    &runtime_extension_factories,
-                ))),
-                multi_agent_store: Some(Arc::clone(store)),
-                session_dir: None,
-            });
-        let attached_session_factory =
-            create_production_attached_session_factory(ProductionAttachedSessionFactoryOptions {
-                browser_agent_config_root: None,
-                agent_dir: Some(agent_dir.clone()),
-                create_session,
-                extension_factories: Some(ChildExtensionFactories::Dynamic(runtime_extension_factories)),
-                multi_agent_store: Some(Arc::clone(store)),
-                session_dir: None,
-            });
-        crate::bundled_extensions::agents_core::runtime::MultiAgentExtensionOptions {
-            create_attached_session: Some(attached_session_factory),
-            create_child_session: Some(child_agent_session_factory),
-            runtime_handles: Some(orchestration.runtime_handles.clone()),
-            is_agent_view_user_owned: Arc::clone(&orchestration.is_agent_view_user_owned),
-            store: Some(Arc::clone(store)),
-            ..Default::default()
-        }
+        create_multi_agent_extension_options(orchestration, &agent_dir, runtime_extension_factories)
     });
     let mut registry = ExtensionRegistry::new();
     crate::bundled_extensions::register_small_extensions(
@@ -262,10 +218,80 @@ pub fn create_first_party_extension_factories(
                 .map(|orchestration| Arc::clone(&orchestration.store)),
         },
     );
-    let bridge_agent_dir = PathBuf::from(encode_node_utf8(&agent_dir));
-    let claude_bridge_factory: ExtensionFactory = Arc::new(move |pi| {
+    registry.register(CLAUDE_BRIDGE_EXTENSION_PATH, claude_bridge_factory(&agent_dir));
+    if let Some(agent_options) = &agent_options {
+        crate::bundled_extensions::register_agents_extensions(&mut registry, agent_options);
+    }
+    crate::bundled_extensions::register_bundled_extensions(&mut registry);
+    let pyrun_factory = match agent_options {
+        Some(options) => pyrun_extension_factory(options),
+        None => crate::bundled_extensions::pyrun::index::pyrun_extension_factory(Default::default()),
+    };
+    registry.register("<first-party:pyrun>", pyrun_factory);
+
+    select_first_party_extension_factories(&registry, orchestration.is_some())
+}
+
+fn create_multi_agent_extension_options(
+    orchestration: &FirstPartyOrchestration,
+    agent_dir: &JsString,
+    runtime_extension_factories: Arc<dyn Fn() -> Vec<InlineExtension> + Send + Sync>,
+) -> crate::bundled_extensions::agents_core::runtime::MultiAgentExtensionOptions {
+    use crate::bundled_extensions::agents_core::session_factories::{
+        AgentSessionChildSession, ChildExtensionFactories, CreateChildSession, CreateChildSessionManager,
+        ProductionAttachedSessionFactoryOptions, ProductionChildAgentSessionFactoryOptions, UnboundChildAgentSession,
+        create_production_attached_session_factory, create_production_child_agent_session_factory,
+    };
+    let store = &orchestration.store;
+    let create_session: CreateChildSession = Arc::new(|options: CreateAgentSessionOptions| {
+        Box::pin(async move {
+            let result = crate::core::sdk::create_agent_session(options)
+                .await
+                .map_err(|error| error.message)?;
+            Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
+        })
+    });
+    let create_session_manager: CreateChildSessionManager = Arc::new(|cwd, session_dir, options| {
+        SessionManager::create(cwd, session_dir, Some(options)).map_err(|error| error.message().clone())
+    });
+    let child_agent_session_factory =
+        create_production_child_agent_session_factory(ProductionChildAgentSessionFactoryOptions {
+            browser_agent_config_root: None,
+            agent_dir: Some(agent_dir.clone()),
+            create_session: Arc::clone(&create_session),
+            create_session_manager,
+            extension_factories: Some(ChildExtensionFactories::Dynamic(Arc::clone(
+                &runtime_extension_factories,
+            ))),
+            multi_agent_store: Some(Arc::clone(store)),
+            session_dir: None,
+        });
+    let attached_session_factory =
+        create_production_attached_session_factory(ProductionAttachedSessionFactoryOptions {
+            browser_agent_config_root: None,
+            agent_dir: Some(agent_dir.clone()),
+            create_session,
+            extension_factories: Some(ChildExtensionFactories::Dynamic(runtime_extension_factories)),
+            multi_agent_store: Some(Arc::clone(store)),
+            session_dir: None,
+        });
+    crate::bundled_extensions::agents_core::runtime::MultiAgentExtensionOptions {
+        create_attached_session: Some(attached_session_factory),
+        create_child_session: Some(child_agent_session_factory),
+        runtime_handles: Some(orchestration.runtime_handles.clone()),
+        is_agent_view_user_owned: Arc::clone(&orchestration.is_agent_view_user_owned),
+        store: Some(Arc::clone(store)),
+        ..Default::default()
+    }
+}
+
+/// The built-in bridge searches for the Claude Code SDK next to its source: the installed bridge
+/// package when settings install one, otherwise this pi installation.
+fn claude_bridge_factory(agent_dir: &JsString) -> ExtensionFactory {
+    let bridge_agent_dir = PathBuf::from(encode_node_utf8(agent_dir));
+    Arc::new(move |pi| {
         let resolved_path = pi.resolved_path();
-        let source = if resolved_path == "<first-party:claude-bridge>" {
+        let source = if resolved_path == CLAUDE_BRIDGE_EXTENSION_PATH {
             get_package_dir().map(|package_dir| {
                 PathBuf::from(encode_node_utf8(&package_dir)).join("extensions/claude-bridge/src/index.ts")
             })
@@ -282,19 +308,7 @@ pub fn create_first_party_extension_factories(
                 )
             });
         Box::pin(async move { result })
-    });
-    registry.register("<first-party:claude-bridge>", claude_bridge_factory);
-    if let Some(agent_options) = &agent_options {
-        crate::bundled_extensions::register_agents_extensions(&mut registry, agent_options);
-    }
-    crate::bundled_extensions::register_bundled_extensions(&mut registry);
-    let pyrun_factory = match agent_options {
-        Some(options) => pyrun_extension_factory(options),
-        None => crate::bundled_extensions::pyrun::index::pyrun_extension_factory(Default::default()),
-    };
-    registry.register("<first-party:pyrun>", pyrun_factory);
-
-    select_first_party_extension_factories(&registry, orchestration.is_some())
+    })
 }
 
 fn select_first_party_extension_factories(

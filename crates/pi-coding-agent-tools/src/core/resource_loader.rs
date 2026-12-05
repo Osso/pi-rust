@@ -582,6 +582,9 @@ pub type AppendSystemPromptOverride = Arc<dyn Fn(&[JsString]) -> Vec<JsString> +
 pub type ResolveProjectTrust =
     Arc<dyn Fn(LoadExtensionsResult) -> BoxFuture<'static, Result<bool, JsString>> + Send + Sync>;
 
+/// Registry path of the built-in claude-bridge factory.
+pub const CLAUDE_BRIDGE_EXTENSION_PATH: &str = "<first-party:claude-bridge>";
+
 /// `DefaultResourceLoaderOptions`.
 #[derive(Default)]
 pub struct DefaultResourceLoaderOptions {
@@ -797,7 +800,7 @@ impl DefaultResourceLoader {
         let bundled_bridge_active = self.extension_factories.iter().any(|factory| {
             factory
                 .explicit_extension_path()
-                .is_some_and(|path| path == "<first-party:claude-bridge>")
+                .is_some_and(|path| path == CLAUDE_BRIDGE_EXTENSION_PATH)
         });
         if !bundled_bridge_active {
             return Ok((paths, None));
@@ -1720,7 +1723,7 @@ impl DefaultResourceLoader {
             if self.is_extension_factory_disabled_with(&disabled, &extension_path) {
                 continue;
             }
-            let resolved_path = if extension_path == "<first-party:claude-bridge>" {
+            let resolved_path = if extension_path == CLAUDE_BRIDGE_EXTENSION_PATH {
                 bridge_source.unwrap_or(&extension_path)
             } else {
                 &extension_path
