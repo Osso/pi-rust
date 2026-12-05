@@ -119,6 +119,22 @@ fn missing_session_configuration_returns_an_error_without_starting_a_process() {
     );
 }
 
+/// Frozen `SettingsManager.create` records a malformed settings file as a load error
+/// and continues with empty settings, so the missing-session error follows.
+#[test]
+fn malformed_settings_fall_back_to_the_missing_session_error() {
+    let outcome = run_availability_child(Some("{\"supervisor\":"), None, None);
+    assert_eq!(
+        outcome,
+        json!({
+            "error":{
+                "name":"Error",
+                "message":"no Supervisor session is configured; set supervisor.sessionId"
+            }
+        })
+    );
+}
+
 #[test]
 fn configured_local_session_requires_a_verified_live_process() {
     let outcome = run_availability_child(
