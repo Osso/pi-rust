@@ -4,11 +4,10 @@
 Usage: python3 scripts/test-sandbox.py -- COMMAND [ARG ...]
 PI_TEST_SANDBOX_DIR selects an explicit private writable proof directory.
 PI_TEST_NODE_DIR selects a Node distribution root (containing bin/node) that
-oracles use instead of the host node, e.g. the version pinned by the source locks.
+tests use instead of the host node.
 Otherwise logs/state are retained in a fresh pi-test-* directory under TMPDIR.
 """
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -27,59 +26,6 @@ HELPER = "/home/osso/.cargo/bin/claude-memory"
 def bind(arguments, source, writable=False):
     source = Path(source).absolute()
     arguments.extend(["--bind" if writable else "--ro-bind", str(source), str(source)])
-
-
-def locked_delta_paths(lock):
-    for delta in lock["deltas"]:
-        checkout = Path(delta["checkout"])
-        result = subprocess.run(
-            ["git", "-C", str(checkout), "rev-parse", "HEAD"],
-            capture_output=True, text=True,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"cannot verify locked delta HEAD at {checkout}: {result.stderr.strip()}")
-        actual = result.stdout.strip()
-        if actual != delta["commit"]:
-            raise RuntimeError(f"locked delta HEAD mismatch at {checkout}: expected {delta['commit']}, got {actual}")
-        for relative, expected in delta["modules"].items():
-            module = checkout / relative
-            try:
-                actual = hashlib.sha256(module.read_bytes()).hexdigest()
-            except OSError as error:
-                raise RuntimeError(f"cannot read locked delta module {module}: {error}") from error
-            if actual != expected:
-                raise RuntimeError(f"locked delta module SHA256 mismatch at {module}: expected {expected}, got {actual}")
-        yield checkout
-
-
-def node_modules_dependency_roots(reference):
-    node_modules = Path(reference) / "node_modules"
-    if not node_modules.is_symlink():
-        return
-    dependency_root = node_modules.resolve()
-    if not dependency_root.is_dir():
-        raise RuntimeError(f"node_modules symlink target is missing: {dependency_root}")
-    yield dependency_root
-
-
-def reference_inputs():
-    lock = json.loads((ROOT / "docs/porting/source-lock.json").read_text())
-    deltas = json.loads((ROOT / "docs/porting/delta-lock.json").read_text())
-    references = [
-        ROOT,
-        Path(lock["worktree"]),
-        *locked_delta_paths(deltas),
-    ]
-    for reference in references:
-        yield reference
-        yield from node_modules_dependency_roots(reference)
-        git_file = reference / ".git"
-        if git_file.is_file():
-            git_dir = (
-                reference / git_file.read_text().strip().removeprefix("gitdir: ")
-            ).resolve()
-            # Linked worktree metadata points back to its repository's common Git directory.
-            yield git_dir.parent.parent
 
 
 def pyrun_inputs():
@@ -288,7 +234,7 @@ def launch(command):
         "/proc",
     ]
     node_inputs = [node_directory] if node_directory else []
-    for source in dict.fromkeys([*reference_inputs(), *pyrun_inputs(), *test_tools, *node_inputs]):
+    for source in dict.fromkeys([ROOT, *pyrun_inputs(), *test_tools, *node_inputs]):
         bind(arguments, source)
     # Parent-created literal fixture files and sockets must survive nested guards.
     # Never expose the host's TMPDIR; the initial guard supplies private TMPDIR.

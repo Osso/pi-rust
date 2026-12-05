@@ -27,21 +27,6 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
-    def delta_fixture(self, directory):
-        checkout = Path(directory) / "delta"
-        checkout.mkdir()
-        module = checkout / "resident.ts"
-        module.write_text("export const separator = 'backslash';\n")
-        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
-        subprocess.run(["git", "-C", str(checkout), "add", "resident.ts"], check=True)
-        subprocess.run([
-            "git", "-C", str(checkout), "-c", "user.name=Fixture",
-            "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture",
-        ], check=True)
-        commit = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
-        return {"deltas": [{"checkout": str(checkout), "commit": commit,
-                            "modules": {"resident.ts": hashlib.sha256(module.read_bytes()).hexdigest()}}]}
-
     def test_selected_node_directory_is_first_on_guard_path(self):
         with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
             node = Path(directory) / "bin/node"
@@ -64,74 +49,6 @@ class SandboxTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 1)
             self.assertIn("PI_TEST_NODE_DIR has no bin/node", result.stderr)
-
-    def test_node_modules_symlink_exposes_only_its_dependency_root(self):
-        with tempfile.TemporaryDirectory() as directory:
-            reference = Path(directory) / "reference"
-            dependency_root = Path(directory) / "frozen-node-modules"
-            reference.mkdir()
-            dependency_root.mkdir()
-            (reference / "node_modules").symlink_to(dependency_root, target_is_directory=True)
-
-            self.assertEqual(
-                list(SANDBOX.node_modules_dependency_roots(reference)),
-                [dependency_root],
-            )
-
-    def test_node_modules_symlink_rejects_missing_dependency_root(self):
-        with tempfile.TemporaryDirectory() as directory:
-            reference = Path(directory) / "reference"
-            reference.mkdir()
-            (reference / "node_modules").symlink_to(
-                Path(directory) / "missing-node-modules",
-                target_is_directory=True,
-            )
-
-            with self.assertRaisesRegex(RuntimeError, "node_modules symlink target is missing"):
-                list(SANDBOX.node_modules_dependency_roots(reference))
-
-    def test_locked_delta_exposes_verified_checkout(self):
-        with tempfile.TemporaryDirectory() as directory:
-            lock = self.delta_fixture(directory)
-            self.assertEqual(list(SANDBOX.locked_delta_paths(lock)), [Path(lock["deltas"][0]["checkout"])])
-
-    def test_locked_delta_rejects_missing_checkout(self):
-        with tempfile.TemporaryDirectory() as directory:
-            lock = self.delta_fixture(directory)
-            lock["deltas"][0]["checkout"] += "/absent"
-            with self.assertRaisesRegex(RuntimeError, "HEAD"):
-                list(SANDBOX.locked_delta_paths(lock))
-
-    def test_locked_delta_rejects_wrong_head(self):
-        with tempfile.TemporaryDirectory() as directory:
-            lock = self.delta_fixture(directory)
-            lock["deltas"][0]["commit"] = "0" * 40
-            with self.assertRaisesRegex(RuntimeError, "HEAD mismatch"):
-                list(SANDBOX.locked_delta_paths(lock))
-
-    def test_locked_delta_rejects_changed_module(self):
-        with tempfile.TemporaryDirectory() as directory:
-            lock = self.delta_fixture(directory)
-            (Path(lock["deltas"][0]["checkout"]) / "resident.ts").write_text("changed\n")
-            with self.assertRaisesRegex(RuntimeError, "SHA256 mismatch"):
-                list(SANDBOX.locked_delta_paths(lock))
-
-    def test_locked_delta_rejects_missing_module(self):
-        with tempfile.TemporaryDirectory() as directory:
-            lock = self.delta_fixture(directory)
-            (Path(lock["deltas"][0]["checkout"]) / "resident.ts").unlink()
-            with self.assertRaisesRegex(RuntimeError, "cannot read locked delta module"):
-                list(SANDBOX.locked_delta_paths(lock))
-
-    def test_locked_delta_is_read_only_inside_guard(self):
-        probe = (
-            "import errno,json,pathlib; "
-            f"lock=json.loads(pathlib.Path({str(ROOT / 'docs/porting/delta-lock.json')!r}).read_text()); "
-            "module=pathlib.Path(lock['deltas'][0]['checkout']) / next(iter(lock['deltas'][0]['modules'])); "
-            "assert module.is_file(); "
-            "exec(\"try:\\n module.open('r+b')\\nexcept OSError as error:\\n assert error.errno == errno.EROFS\\nelse:\\n raise AssertionError('delta checkout is writable')\")"
-        )
-        self.run_guard(["/usr/bin/python3", "-c", probe])
 
     def test_children_see_only_their_own_cgroup_root(self):
         probe = "from pathlib import Path; print(Path('/proc/self/cgroup').read_text(), end='')"

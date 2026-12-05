@@ -42,23 +42,6 @@ SELECTIONS = {
             ),
         },
     },
-    "differential": {
-        "pi-coding-agent": {
-            "differential_config_value_references": "",
-            "suite_core_2": (
-                "differential_skill_block differential_default_thinking_level "
-                "differential_thinking_level_validator differential_source_info"
-            ),
-            "suite_modes": "differential_rpc_jsonl differential_cli_mode",
-            "suite_session_1": "differential_current_session_version",
-            "suite_tool_data": "differential_format_size differential_truncation_constants",
-            "suite_tools": "differential_tool_output_persistence_constants",
-        },
-        "pi-agent-core": {
-            "suite_session": "differential_compaction",
-            "suite_tools": "differential_truncate",
-        },
-    },
 }
 
 VALUE_OPTIONS = {"--color", "--format", "--logfile", "--shuffle-seed", "--test-threads"}
