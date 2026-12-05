@@ -228,13 +228,77 @@ fn inspect_row(row: &[JsString], widths: &[usize], numbers: bool) -> JsString {
 }
 
 fn inspect_entry_width(entry: &JsString) -> usize {
-    char::decode_utf16(entry.units().iter().copied()).count()
+    char::decode_utf16(remove_colors(entry)).count()
+}
+
+/// Node `removeColors` (`/\u001b\[\d\d?m/g`) for layout widths. Uncolored inspection
+/// never contains a raw ESC: `strEscape` writes it as `\x1B`.
+fn remove_colors(entry: &JsString) -> Vec<u16> {
+    let units = entry.units();
+    let mut visible = Vec::with_capacity(units.len());
+    let mut index = 0;
+    while index < units.len() {
+        let sequence = color_sequence_length(&units[index..]);
+        if sequence == 0 {
+            visible.push(units[index]);
+            index += 1;
+        } else {
+            index += sequence;
+        }
+    }
+    visible
+}
+
+fn color_sequence_length(units: &[u16]) -> usize {
+    let digit = |index: usize| units.get(index).is_some_and(|unit| (48..=57).contains(unit));
+    if units.first() != Some(&0x1b) || units.get(1) != Some(&u16::from(b'[')) || !digit(2) {
+        return 0;
+    }
+    let end = if digit(3) { 4 } else { 3 };
+    if units.get(end) == Some(&u16::from(b'm')) {
+        end + 1
+    } else {
+        0
+    }
+}
+
+/// util.inspect `stylize` style names used by JSON-shaped console values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InspectStyle {
+    Special,
+    Number,
+    Boolean,
+    Undefined,
+    Null,
+    String,
+}
+
+/// Node `stylizeWithColor` with the default `inspect.styles`; identity without colors.
+pub fn stylize(text: impl Into<JsString>, style: InspectStyle, colors: bool) -> JsString {
+    let text = text.into();
+    if !colors {
+        return text;
+    }
+    let (open, close) = match style {
+        InspectStyle::Special => (36, 39),
+        InspectStyle::Number | InspectStyle::Boolean => (33, 39),
+        InspectStyle::Undefined => (90, 39),
+        InspectStyle::Null => (1, 22),
+        InspectStyle::String => (32, 39),
+    };
+    js_format!("\u{1b}[{}m{}\u{1b}[{}m", open, text, close)
 }
 
 /// Default, non-colored util.inspect for JSON-shaped SDK console arguments.
 /// Shares quoting and compact-array layout with Node IO/argument diagnostics.
 pub fn inspect_console_value(value: &crate::js_json::JsValue) -> JsString {
-    inspect_console_value_at(value, 0, 0)
+    inspect_console_value_with_colors(value, false)
+}
+
+/// util.inspect for a console argument; `colors` follows the console stream
+/// (see [`crate::node_tty::stdout_should_colorize`]).
+pub fn inspect_console_value_with_colors(value: &crate::js_json::JsValue, colors: bool) -> JsString {
+    inspect_console_value_at(value, 0, 0, colors)
 }
 
 /// Keep the multiline property block from Node's error inspector without the stack frames.
@@ -245,10 +309,10 @@ pub(crate) fn inspect_console_error(headline: JsString, properties: &JsObject) -
     let rows: Vec<_> = properties
         .iter()
         .map(|(key, value)| {
-            let key = inspect_console_key(key);
+            let key = inspect_console_key(key, false);
             let value = match value {
-                JsValue::Array(values) => inspect_console_array(values, 2, 1, key.len()),
-                _ => inspect_console_value_at(value, 2, 1),
+                JsValue::Array(values) => inspect_console_array(values, 2, 1, key.len(), false),
+                _ => inspect_console_value_at(value, 2, 1, false),
             };
             js_format!("{}: {}", key, value)
         })
@@ -256,22 +320,35 @@ pub(crate) fn inspect_console_error(headline: JsString, properties: &JsObject) -
     headline + " " + inspect_console_container(("{", "}"), &rows, 0, false)
 }
 
-fn inspect_console_value_at(value: &crate::js_json::JsValue, indentation: usize, depth: usize) -> JsString {
+fn inspect_console_value_at(
+    value: &crate::js_json::JsValue,
+    indentation: usize,
+    depth: usize,
+    colors: bool,
+) -> JsString {
     use crate::js_json::JsValue;
     match value {
-        JsValue::Null => "null".into(),
-        JsValue::Bool(value) => value.to_string().into(),
-        JsValue::Number(value) if *value == 0.0 && value.is_sign_negative() => "-0".into(),
-        JsValue::Number(value) => crate::number::js_number_to_string(*value).into(),
-        JsValue::String(value) => inspect_console_string(value, indentation),
-        JsValue::Array(values) => inspect_console_array(values, indentation, depth, 0),
-        JsValue::Object(values) => inspect_console_object(values, indentation, depth),
+        JsValue::Null => stylize("null", InspectStyle::Null, colors),
+        JsValue::Bool(value) => stylize(value.to_string().as_str(), InspectStyle::Boolean, colors),
+        JsValue::Number(value) => stylize(inspect_number(*value).as_str(), InspectStyle::Number, colors),
+        JsValue::String(value) => inspect_console_string(value, indentation, colors),
+        JsValue::Array(values) => inspect_console_array(values, indentation, depth, 0, colors),
+        JsValue::Object(values) => inspect_console_object(values, indentation, depth, colors),
+    }
+}
+
+/// Node `formatNumber`: `-0` keeps its sign.
+fn inspect_number(value: f64) -> String {
+    if value == 0.0 && value.is_sign_negative() {
+        "-0".into()
+    } else {
+        crate::number::js_number_to_string(value)
     }
 }
 
 /// Node `formatPrimitive`: a string longer than `breakLength - indentationLvl - 4` (and 16)
 /// is split after each newline into quoted segments joined by ` +` line breaks.
-fn inspect_console_string(value: &JsString, indentation: usize) -> JsString {
+fn inspect_console_string(value: &JsString, indentation: usize, colors: bool) -> JsString {
     let visible = value.slice(0, 10000);
     let inspected = if visible.len() > 16 && visible.len() + indentation + 4 > 80 {
         let separator = JsString::from(" +\n") + " ".repeat(indentation + 2).as_str();
@@ -283,13 +360,13 @@ fn inspect_console_string(value: &JsString, indentation: usize) -> JsString {
                 if start > 0 {
                     joined = joined + &separator;
                 }
-                joined = joined + inspect_string(&visible.slice(start, end));
+                joined = joined + stylize(inspect_string(&visible.slice(start, end)), InspectStyle::String, colors);
                 start = end;
             }
         }
         joined
     } else {
-        inspect_string(&visible)
+        stylize(inspect_string(&visible), InspectStyle::String, colors)
     };
     if value.len() <= 10000 {
         return inspected;
@@ -304,18 +381,19 @@ fn inspect_console_array(
     indentation: usize,
     depth: usize,
     key_width: usize,
+    colors: bool,
 ) -> JsString {
     use crate::js_json::JsValue;
     if values.is_empty() {
         return "[]".into();
     }
     if depth > 2 {
-        return "[Array]".into();
+        return stylize("[Array]", InspectStyle::Special, colors);
     }
     let mut entries: Vec<_> = values
         .iter()
         .take(100)
-        .map(|value| inspect_console_value_at(value, indentation + 2, depth + 1))
+        .map(|value| inspect_console_value_at(value, indentation + 2, depth + 1, colors))
         .collect();
     let primitive = values
         .iter()
@@ -339,20 +417,25 @@ fn inspect_console_array(
     inspect_console_container(("[", "]"), &grouped, indentation, inline)
 }
 
-fn inspect_console_object(values: &crate::js_json::JsObject, indentation: usize, depth: usize) -> JsString {
+fn inspect_console_object(
+    values: &crate::js_json::JsObject,
+    indentation: usize,
+    depth: usize,
+    colors: bool,
+) -> JsString {
     if values.is_empty() {
         return "{}".into();
     }
     if depth > 2 {
-        return "[Object]".into();
+        return stylize("[Object]", InspectStyle::Special, colors);
     }
     let entries: Vec<_> = values
         .iter()
         .map(|(key, value)| {
             js_format!(
                 "{}: {}",
-                inspect_console_key(key),
-                inspect_console_value_at(value, indentation + 2, depth + 1)
+                inspect_console_key(key, colors),
+                inspect_console_value_at(value, indentation + 2, depth + 1, colors)
             )
         })
         .collect();
@@ -360,11 +443,11 @@ fn inspect_console_object(values: &crate::js_json::JsObject, indentation: usize,
     inspect_console_container(("{", "}"), &entries, indentation, inline)
 }
 
-fn inspect_console_key(key: &JsString) -> JsString {
+fn inspect_console_key(key: &JsString, colors: bool) -> JsString {
     if is_inspect_identifier(key) {
         key.clone()
     } else {
-        inspect_string(key)
+        stylize(inspect_string(key), InspectStyle::String, colors)
     }
 }
 
@@ -378,7 +461,8 @@ fn is_inspect_identifier(value: &JsString) -> bool {
 }
 
 fn can_inspect_inline(entries: &[JsString], indentation: usize, grouped: bool) -> bool {
-    let width = entries.iter().map(JsString::len).sum::<usize>() + entries.len() * 2 + 2 + indentation;
+    let width =
+        entries.iter().map(|entry| remove_colors(entry).len()).sum::<usize>() + entries.len() * 2 + 2 + indentation;
     !grouped && width <= 80 && entries.iter().all(|entry| !entry.contains('\n'))
 }
 

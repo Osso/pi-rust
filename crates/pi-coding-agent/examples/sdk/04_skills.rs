@@ -16,6 +16,7 @@ use std::sync::Arc;
 pub async fn run(
     mut options: CreateAgentSessionOptions,
     mut output: impl Write + Send + 'static,
+    colors: bool,
 ) -> Result<AgentSession, pi_ai::request::CallbackError> {
     let mut loader_options = resources::options(&options)?;
     loader_options.skills_override = Some(Arc::new(|mut current| {
@@ -47,8 +48,9 @@ pub async fn run(
     writeln!(
         output,
         "Discovered skills: {}",
-        pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_fs::inspect_console_value(
+        pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_fs::inspect_console_value_with_colors(
             &pi_js_compat::js_json::to_value(&names).map_err(|error| JsString::from(error.to_string()))?,
+            colors,
         ))
     )
     .map_err(|e| JsString::from(e.to_string()))?;
@@ -56,9 +58,10 @@ pub async fn run(
         writeln!(
             output,
             "Warnings: {}",
-            pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_fs::inspect_console_value(
+            pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_fs::inspect_console_value_with_colors(
                 &pi_js_compat::js_json::to_value(&discovered.diagnostics)
                     .map_err(|error| JsString::from(error.to_string()))?,
+                colors,
             ))
         )
         .map_err(|e| JsString::from(e.to_string()))?;
@@ -73,8 +76,12 @@ pub async fn run(
 }
 #[tokio::main(flavor = "current_thread")]
 pub async fn main() -> Result<(), error::ExampleError> {
-    run(CreateAgentSessionOptions::default(), std::io::stdout())
-        .await
-        .map(|_| ())
-        .map_err(error::ExampleError::new)
+    run(
+        CreateAgentSessionOptions::default(),
+        std::io::stdout(),
+        pi_js_compat::node_tty::stdout_should_colorize(),
+    )
+    .await
+    .map(|_| ())
+    .map_err(error::ExampleError::new)
 }

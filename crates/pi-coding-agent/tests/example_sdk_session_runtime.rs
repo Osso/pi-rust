@@ -25,9 +25,14 @@ async fn queue_output_failure_report_child() {
     }
     let fixture = support::fixture().await;
     let runtime = example::create_runtime(fixture.options).await.unwrap();
-    let subscription = example::bind_session(&runtime, None, std::sync::Arc::new(std::sync::Mutex::new(QueueFailure)))
-        .await
-        .unwrap();
+    let subscription = example::bind_session(
+        &runtime,
+        None,
+        std::sync::Arc::new(std::sync::Mutex::new(QueueFailure)),
+        false,
+    )
+    .await
+    .unwrap();
     subscription.0.clear_queue();
     subscription.0.unsubscribe(subscription.1);
     runtime.dispose().await.unwrap();
@@ -55,9 +60,14 @@ async fn queue_output_failure_does_not_interrupt_replacement() {
 
     let fixture = support::fixture().await;
     let runtime = example::create_runtime(fixture.options).await.unwrap();
-    let subscription = example::bind_session(&runtime, None, std::sync::Arc::new(std::sync::Mutex::new(QueueFailure)))
-        .await
-        .unwrap();
+    let subscription = example::bind_session(
+        &runtime,
+        None,
+        std::sync::Arc::new(std::sync::Mutex::new(QueueFailure)),
+        false,
+    )
+    .await
+    .unwrap();
     subscription.0.clear_queue();
     let original_id = subscription.0.session_id();
     let transition = runtime.new_session(Default::default()).await;
@@ -90,7 +100,7 @@ async fn queue_output_failure_does_not_interrupt_replacement() {
     assert_eq!(reports, vec![expected_report]);
     assert!(!String::from_utf8(child.stdout).unwrap().contains(expected_report));
     let fixture = support::fixture().await;
-    let result = example::run(fixture.options, QueueFailure).await;
+    let result = example::run(fixture.options, QueueFailure, false).await;
     assert!(result.is_ok(), "frozen catches queue subscriber failures: {result:?}");
 }
 
@@ -100,7 +110,7 @@ async fn replaces_rebinds_and_switches_the_active_session() {
     fixture.options.session_manager = None;
     let output = support::Output::default();
     let _main = example::main;
-    let files = example::run(fixture.options, output.clone()).await.unwrap();
+    let files = example::run(fixture.options, output.clone(), false).await.unwrap();
     assert_eq!(files.len(), 3);
     assert_ne!(files[0], files[1]);
     assert_eq!(files[0], files[2]);
@@ -112,6 +122,28 @@ async fn replaces_rebinds_and_switches_the_active_session() {
     assert_eq!(output.text(), expected["stdout"]);
     assert!(fixture.requests.lock().unwrap().is_empty());
     assert!(fixture.home.path().exists());
+}
+
+#[tokio::test]
+async fn color_console_styles_undefined_session_files_like_node() {
+    let mut fixture = support::fixture().await;
+    fixture.options.session_manager = Some(
+        pi_coding_agent::core::session_manager::SessionManager::in_memory(fixture.options.cwd.as_ref(), None).unwrap(),
+    );
+    let output = support::Output::default();
+    let files = example::run(fixture.options, output.clone(), true).await.unwrap();
+    assert_eq!(files[0], None);
+    let mut source = oracle::TsOracle::spawn(
+        "sdk-examples-oracle.ts",
+        "packages/coding-agent/examples/sdk/13-session-runtime.ts",
+    );
+    let expected = source.request(&json!({"runtimeFiles":files,"colors":true}));
+    assert_eq!(output.text(), expected["stdout"]);
+    assert!(
+        output
+            .text()
+            .starts_with("Initial session: \u{1b}[90mundefined\u{1b}[39m\n")
+    );
 }
 
 #[tokio::test]
@@ -153,7 +185,7 @@ async fn queue_subscription_rebinds_without_duplicate_or_stale_output() {
         },
     ));
     let runtime = example::create_runtime(fixture.options).await.unwrap();
-    let first = example::bind_session(&runtime, None, std::sync::Arc::clone(&output))
+    let first = example::bind_session(&runtime, None, std::sync::Arc::clone(&output), false)
         .await
         .unwrap();
     assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -161,7 +193,7 @@ async fn queue_subscription_rebinds_without_duplicate_or_stale_output() {
     let replacement_fixture = support::fixture().await;
     let replacement = example::create_runtime(replacement_fixture.options).await.unwrap();
     let old = first.0.clone();
-    let second = example::bind_session(&replacement, Some(first), std::sync::Arc::clone(&output))
+    let second = example::bind_session(&replacement, Some(first), std::sync::Arc::clone(&output), false)
         .await
         .unwrap();
     let live_events = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

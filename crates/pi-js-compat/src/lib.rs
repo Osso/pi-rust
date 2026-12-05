@@ -23,6 +23,7 @@ pub mod node_os;
 pub mod node_readline;
 pub mod node_string_decoder;
 pub mod node_timers;
+pub mod node_tty;
 pub mod node_url;
 pub mod number;
 pub mod process_cwd;

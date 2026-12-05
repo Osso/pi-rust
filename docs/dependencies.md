@@ -20,6 +20,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 
 ### `pi-js-compat`
 
+- `nix = 0.30.1` (`term`; development dependency of `pi-js-compat`, exact) — `pty::openpty` gives the Node `console.log` color-decision differential a real terminal stdout.
 - `nix = 0.30.1` (`user`, exact) — safe effective-UID passwd lookup for POSIX Node `os.homedir()` when HOME is absent. HOME present (including empty) uses the shared Node OS-byte decoder. NSS failure errno discrepancy is an approved gap; no fallback directory is invented. Storage enables the same existing `user` feature for the real-UID passwd lookup of [federation](specs/server-federation.md).
 
 - `tokio = 1.53.3` (exact; `sync`, `time`, `rt`, `fs`; development adds `macros`, `rt-multi-thread`) — shared Node realpath IO, reason-bearing abort notifications and owner-released timeout tasks; reuses the workspace's existing version. [Contract](specs/abort-signals.md).

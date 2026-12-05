@@ -7,7 +7,7 @@ SDK demonstrations follow the frozen `4f9e6f8a4` programs in `packages/coding-ag
 - [x] SDK03 replaces the prompt, clears append files, then appends instructions in a second session. Preserve the frozen date/cwd suffix, prompt/output order and disposal.
 - [x] SDK09 creates four sessions: default storage/registry, custom storage, shared ephemeral key override and a built-in-only registry sharing default storage. Preserve all labels and disposal order without persisting the override.
 - [ ] SDK12 uses custom auth storage but an in-memory registry that ignores models.json, explicit Sonnet/off settings and read/bash tools.
-- [ ] Console output matches Node formatting, including string arrays and diagnostic objects; JSON formatting is not a substitute.
+- [x] Console output matches Node formatting, including string arrays and diagnostic objects; JSON formatting is not a substitute. On a color-capable stdout, SDK02/04/13 color inspected values like Node (`color_console_*` tests in `example_sdk_custom_model`, `example_sdk_skills`, `example_sdk_session_runtime`).
 
 - [x] SDK13 queue-output callback failures report on stderr with the frozen session-listener prefix and Error name/message, then continue. No deferred post-transition rejection; V8 stack text is omitted under the approved gap.
 - [x] SDK13 replacement does not generate queue updates through an extra pre-disposal abort; frozen teardown does not call abort. Actual runtime source probe and exact stdout differential cover these separately.

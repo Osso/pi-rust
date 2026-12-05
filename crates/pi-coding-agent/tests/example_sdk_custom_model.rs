@@ -9,6 +9,15 @@ mod support;
 
 #[tokio::test]
 async fn selects_first_available_model_and_streams_greeting() {
+    assert_selects_first_available_model(false).await;
+}
+
+#[tokio::test]
+async fn color_console_prints_the_model_list_with_node_inspect_styles() {
+    assert_selects_first_available_model(true).await;
+}
+
+async fn assert_selects_first_available_model(colors: bool) {
     let fixture = support::fixture().await;
     let _home = fixture.home;
     let runtime = fixture.options.model_registry.as_ref().unwrap().clone();
@@ -23,14 +32,15 @@ async fn selects_first_available_model_and_streams_greeting() {
         .into_iter()
         .filter_map(|(provider, id)| runtime.find(provider, id))
         .collect();
-    let expected = source.request(&serde_json::json!({"models":models,"available":available}));
+    let expected = source.request(&serde_json::json!({"models":models,"available":available,"colors":colors}));
     let output = support::Output::default();
     let _main = example::main;
-    example::run(fixture.options, output.clone()).await.unwrap();
+    example::run(fixture.options, output.clone(), colors).await.unwrap();
     assert!(output.text().contains(&format!(
         "Available models: {}\n",
-        pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_fs::inspect_console_value(
-            &pi_js_compat::js_json::to_value(&names).unwrap()
+        pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_fs::inspect_console_value_with_colors(
+            &pi_js_compat::js_json::to_value(&names).unwrap(),
+            colors
         ))
     )));
     assert!(output.text().ends_with("Hello!\n"));
@@ -68,6 +78,7 @@ async fn no_available_model_prints_catalog_without_creating_a_session() {
             ..Default::default()
         },
         output.clone(),
+        false,
     )
     .await
     .unwrap();
@@ -120,7 +131,7 @@ async fn stream_write_failure_retains_message_and_disposes_owned_session() {
     let expected = source
         .request(&serde_json::json!({"models":models,"available":available,"writeFailure":"fixture write failed"}));
     let output = support::Output::default();
-    let error = example::run(fixture.options, FailText(output.clone()))
+    let error = example::run(fixture.options, FailText(output.clone()), false)
         .await
         .unwrap_err();
     assert_eq!(
@@ -179,7 +190,7 @@ async fn streaming_stops_after_first_writer_error() {
         FauxAssistantMessageOptions::default(),
     )))]);
     let writes = Arc::new(Mutex::new(Vec::new()));
-    let error = example::run(fixture.options, FailDeltas(Arc::clone(&writes)))
+    let error = example::run(fixture.options, FailDeltas(Arc::clone(&writes)), false)
         .await
         .unwrap_err();
     assert_eq!(error.message, "first failure");

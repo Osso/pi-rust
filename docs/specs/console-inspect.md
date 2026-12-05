@@ -8,6 +8,7 @@ SDK examples use the shared Node IO/argument inspection authority in `pi-js-comp
 - [x] Split long strings after each newline into quoted segments joined by ` +` line breaks (Node `formatPrimitive`, breakLength 80).
 - [x] Preserve UTF-16 string units until inspection escapes or the final UTF-8 output boundary.
 - [x] Keep existing filesystem/spawn error inspection on the same formatting authority.
+- [x] Color console arguments like Node's console: `shouldColorize(process.stdout)` (`FORCE_COLOR` decides alone; otherwise a TTY with `getColorDepth() > 2`) selects the default `inspect.styles` (string green, number/boolean yellow, null bold, undefined grey, `[Array]`/`[Object]` cyan, quoted keys green). Layout widths ignore color codes like `removeColors`.
 
 ## How it works
 
@@ -15,21 +16,23 @@ SDK examples use the shared Node IO/argument inspection authority in `pi-js-comp
 
 ## Implementation inventory
 
-- `crates/pi-js-compat/src/node_fs.rs`: shared quoting/container/column layout.
+- `crates/pi-js-compat/src/node_fs.rs`: shared quoting/container/column layout and `stylize`.
+- `crates/pi-js-compat/src/node_tty.rs`: `getColorDepth` and the console color decision.
 - `crates/pi-coding-agent/examples/sdk/02_custom_model.rs`: available-model console list.
 - `crates/pi-coding-agent/examples/sdk/04_skills.rs`: skill list and diagnostic objects.
 
 ## Tests asserting this spec
 
-- `crates/pi-js-compat/tests/console_inspect.rs`
+- `crates/pi-js-compat/tests/console_inspect.rs`: uncolored and colored corpus against `util.inspect`; `color_depth_matches_node_tty_write_stream_for_each_environment_branch` (50 environments); `console_log_colors_follow_node_for_pipe_and_terminal_stdout` (real Node console on a pipe and a pty).
 - `crates/pi-coding-agent/tests/example_sdk_custom_model.rs`
 - `crates/pi-coding-agent/tests/example_sdk_skills.rs`
 
 ## Known gaps (current cycle)
 
 - [x] Fourteen default-inspection cases plus13 IO regression cases pass at3129cc56; SDK02 full-output/error cases pass. SDK04 warning-object integration remains pending.
-- [ ] TTY automatic-color behavior is not established by non-TTY fixture output.
+- [x] TTY automatic-color behavior is ported and compared with Node on a pipe and a pty.
+- Recorded gaps: the win32 `getColorDepth` branch; Node's one-time `process.emitWarning` when `FORCE_COLOR` overrides `NO_COLOR`/`NODE_DISABLE_COLORS`; inherited `Object.prototype` names as `TERM`.
 
 ## Out of scope
 
-JavaScript functions, symbols and cyclic/non-JSON argument objects are outside this typed helper's input domain.
+JavaScript functions, symbols and cyclic/non-JSON argument objects are outside this typed helper's input domain. `console.warn`/`console.error` colors (stderr TTY) are not used by the SDK examples' inspected values.

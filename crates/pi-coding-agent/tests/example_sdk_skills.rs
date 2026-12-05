@@ -24,7 +24,7 @@ async fn filters_discovered_skills_and_appends_virtual_skill() {
     let state = real.request(&json!({"cwd":fixture.options.cwd,"agentDir":fixture.options.agent_dir}));
     let output = support::Output::default();
     let _main = example::main;
-    let session = example::run(fixture.options, output.clone()).await.unwrap();
+    let session = example::run(fixture.options, output.clone(), false).await.unwrap();
     let skills = session.resource_loader().get_skills().skills;
     // Frozen package-manager.ts:362 consumes readdir order, not a name sort.
     // Compare complete records without requiring Node/libuv enumeration order.
@@ -57,6 +57,15 @@ async fn filters_discovered_skills_and_appends_virtual_skill() {
 
 #[tokio::test]
 async fn warning_diagnostics_use_literal_node_object_inspection() {
+    assert_warning_diagnostics_match_node(false).await;
+}
+
+#[tokio::test]
+async fn color_console_styles_skill_names_and_warning_diagnostics_like_node() {
+    assert_warning_diagnostics_match_node(true).await;
+}
+
+async fn assert_warning_diagnostics_match_node(colors: bool) {
     let fixture = support::fixture().await;
     for (name, content) in [
         (
@@ -85,9 +94,10 @@ async fn warning_diagnostics_use_literal_node_object_inspection() {
         "sdk-examples-oracle.ts",
         "packages/coding-agent/examples/sdk/04-skills.ts",
     );
-    let expected = source.request(&json!({"skills":{"skills":state["skills"],"diagnostics":state["diagnostics"]}}));
+    let expected = source
+        .request(&json!({"skills":{"skills":state["skills"],"diagnostics":state["diagnostics"]},"colors":colors}));
     let output = support::Output::default();
-    let session = example::run(fixture.options, output.clone()).await.unwrap();
+    let session = example::run(fixture.options, output.clone(), colors).await.unwrap();
     assert_eq!(
         serde_json::to_value(&session.resource_loader().get_skills().diagnostics).unwrap(),
         state["diagnostics"]

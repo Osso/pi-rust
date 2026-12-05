@@ -3,16 +3,17 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { format } from "node:util";
+import { format, formatWithOptions } from "node:util";
 const ts = createRequire(resolve(dirname(process.argv[2]), "../../../..", "package.json"))("typescript");
 
 // Execute the complete pinned program with SDK/config/provider I/O replaced at
-// the import boundary. Console output uses Node's real formatter.
+// the import boundary. Console output uses Node's real formatter; `colors`
+// selects the console's color inspect options for a color-capable stdout.
 const source = readFileSync(process.argv[2], "utf8");
 async function run(request: any) {
  const logs: any[] = [], prompts: any[] = [], disposed: number[] = [], created: any[] = [];
  let stdout = "", stderr = "";
- const append = (...args: any[]) => { logs.push(args); stdout += format(...args) + "\n"; };
+ const append = (...args: any[]) => { logs.push(args); stdout += formatWithOptions({colors: request.colors === true}, ...args) + "\n"; };
  const core = resolve(dirname(process.argv[2]), "../../src/core");
  const [{ AuthStorage }, { ModelRegistry }, compat] = await Promise.all([
   import(pathToFileURL(resolve(core,"auth-storage.ts")).href),
@@ -88,7 +89,7 @@ async function run(request: any) {
    const initial = await factory(options);
    const runtime = {
     session: initial.session,
-    async newSession() { this.session.dispose(); this.session = (await factory({...options,sessionManager:{file:request.runtimeFiles?.[1]}})).session; },
+    async newSession() { this.session.dispose(); this.session = (await factory({...options,sessionManager:{file:request.runtimeFiles?.[1] ?? undefined}})).session; },
     async switchSession(path: string) { this.session.dispose(); this.session = (await factory({...options,sessionManager:{file:path}})).session; },
     async dispose() { this.session.dispose(); },
    };
