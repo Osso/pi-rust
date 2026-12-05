@@ -77,8 +77,7 @@ pub fn reconcile_session_runtime_bindings(
     control_db_path: &JsString,
     options: &SessionDirectoryOptions,
 ) -> Result<(), ControlDbError> {
-    let now_ms = resolve_now_ms(options);
-    reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options), None).map(|_| ())
+    reconcile_current_main_session_bindings(control_db_path, options, None).map(|_| ())
 }
 
 /// Another live Pi process that writes `session_id`, after retiring dead main listeners. Rust-only:
@@ -89,8 +88,7 @@ pub fn find_other_session_writer(
     options: &SessionDirectoryOptions,
 ) -> Result<Option<u32>, ControlDbError> {
     let probe = runtime_probe(options);
-    let bindings =
-        reconcile_current_main_session_bindings(control_db_path, resolve_now_ms(options), &probe, Some(session_id))?;
+    let (bindings, _) = reconcile_current_main_session_bindings(control_db_path, options, Some(session_id))?;
     let own_pid = std::process::id();
     if let Some(pid) = bindings
         .get(session_id)
@@ -106,16 +104,20 @@ pub fn find_other_session_writer(
         .find(|pid| *pid != own_pid && probe(*pid)))
 }
 
+/// Returns the live main-session bindings and the time they were judged at. The time is read
+/// after the listener rows (frozen reads it before), so a heartbeat refreshed between the two
+/// reads is never in the future and never marks a live session ended. Approved fix 2026-12-05.
 fn reconcile_current_main_session_bindings(
     control_db_path: &JsString,
-    now_ms: i64,
-    is_runtime_process_alive: &RuntimeProcessProbe,
+    options: &SessionDirectoryOptions,
     main_session_id: Option<&JsString>,
-) -> Result<HashMap<JsString, CurrentMainSessionBinding>, ControlDbError> {
+) -> Result<(HashMap<JsString, CurrentMainSessionBinding>, i64), ControlDbError> {
     let mut listeners = match main_session_id {
         Some(id) => list_runtime_mailbox_listeners_for_main_session(control_db_path, id)?,
         None => list_runtime_mailbox_listeners(control_db_path)?,
     };
+    let now_ms = resolve_now_ms(options);
+    let is_runtime_process_alive = runtime_probe(options);
     listeners.retain(|listener| listener.agent_id.is_none());
     listeners.sort_by(|left, right| {
         let updated_at_order = locale_compare(&right.updated_at, &left.updated_at);
@@ -152,7 +154,7 @@ fn reconcile_current_main_session_bindings(
             },
         );
     }
-    Ok(bindings)
+    Ok((bindings, now_ms))
 }
 
 fn binding_heartbeat_is_fresh(updated_at: &str, now_ms: i64) -> bool {
@@ -290,13 +292,11 @@ pub fn read_session_directory_entry(
     metadata: &SessionMetadata,
     options: &SessionDirectoryOptions,
 ) -> Result<SessionDirectoryEntry, ControlDbError> {
-    let now_ms = resolve_now_ms(options);
+    let stored_health = read_session_health(control_db_path, &metadata.id)?;
+    let (bindings, now_ms) = reconcile_current_main_session_bindings(control_db_path, options, Some(&metadata.id))?;
     let now_iso = format_iso_millis(now_ms);
-    let health = read_session_health(control_db_path, &metadata.id)?
-        .unwrap_or_else(|| empty_session_health(&metadata.id, &now_iso));
+    let health = stored_health.unwrap_or_else(|| empty_session_health(&metadata.id, &now_iso));
     let mut health_map = HashMap::from([(metadata.id.clone(), health.clone())]);
-    let bindings =
-        reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options), Some(&metadata.id))?;
     if let Some(binding) = bindings.get(&metadata.id) {
         sync_bound_session_health(control_db_path, &metadata.id, binding, &mut health_map, &now_iso)?;
     } else {
@@ -314,8 +314,6 @@ pub fn list_sessions(
     control_db_path: &JsString,
     options: &SessionDirectoryOptions,
 ) -> Result<Vec<SessionDirectoryEntry>, ControlDbError> {
-    let now_ms = resolve_now_ms(options);
-    let now_iso = format_iso_millis(now_ms);
     let metadata_rows = if options.include_subagents == Some(true) {
         list_active_session_metadata(control_db_path)?
     } else {
@@ -323,7 +321,8 @@ pub fn list_sessions(
     };
     let metadata = newest_metadata_by_session_id(metadata_rows);
     let mut health_map = health_by_session_id(control_db_path)?;
-    let bindings = reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options), None)?;
+    let (bindings, now_ms) = reconcile_current_main_session_bindings(control_db_path, options, None)?;
+    let now_iso = format_iso_millis(now_ms);
     ensure_health_synced_from_listeners(control_db_path, &metadata, &mut health_map, &bindings, now_ms)?;
     Ok(metadata
         .iter()

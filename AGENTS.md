@@ -7,6 +7,7 @@
 - Type and runtime proofs use the unmodified common pin; retired type patch fails on this revision. Integrity/setup: `docs/porting/oracle-gate.md`.
 - Approved TS+Rust fix (2026-10-21): v1 session migration records generated IDs in its collision set. Locked delta `6573c713`; frozen bytes stay unchanged.
 - Approved TS+Rust fix (2026-10-24): Codex WebSocket cache is keyed by session ID and account ID; frozen session-only key reuses the previous account's authenticated socket and response chain.
+- Approved TS+Rust fix (2026-12-05, Supervisor-answered question): session-directory reconcile reads the clock after the listener rows; frozen reads it first, so a heartbeat refreshed in between looks future-dated and a live session reports `ended` (a move then takes a terminal-held session). [Trace](docs/porting/traceability/session-directory.md).
 - Approved TS+Rust fix (2026-12-04): Vertex `gemini-4-*` sends `thinkingLevel` LOW/MEDIUM/HIGH (off and minimal map to LOW), never `thinkingBudget`/MINIMAL; frozen request is rejected by Vertex. [Trace](docs/porting/traceability/google-vertex.md).
 - Approved TS+Rust fix (2026-10-24): editor bottom scroll indicator (editor.ts:883-889) is truncated to width like the top one; frozen untruncated line crashes the TUI width check.
 - Common-pin approval (2026-10-21): opaque provider IDs/names, type/stop tags and signatures may remain Unicode scalars; reject unpaired units explicitly, never replace. Human text/errors and arbitrary argument JSON are excluded.

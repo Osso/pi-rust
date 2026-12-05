@@ -52,6 +52,10 @@ The existing unscoped directory path still lists and reconciles all sessions. Th
 
 `465144318` moves the sub-agent exclusion into `listActiveMainSessionMetadata`. Rust `list_sessions` calls the new shared query instead of loading every metadata row and filtering in memory; the DB uses the partial `session_metadata_main_idx` on `archived_at` where `is_subagent = 0`. `active_main_session_query_and_partial_index_match_both_initializers` verifies the persisted index and shared-query interoperability; existing session-directory tests cover liveness and ordering.
 
+## Approved fix 2026-12-05: clock read after the listener rows
+
+Frozen `listSessions`/`readSessionDirectoryEntry`/`reconcileSessionRuntimeBindings` resolve `now` before reading `runtime_mailbox_listeners`. A pi process that refreshes its heartbeat between the two reads (startup registers twice about 100 ms apart, then every 60 s) leaves a heartbeat a few milliseconds in the future; `heartbeatAgeMs >= 0` fails, health becomes `timeout`, and the session lists as `ended`. `move_session` then accepted a session a terminal still held (server_remote stress timeline: heartbeat `…59.945Z`, health `timeout` at `…59.943Z`). Rust `reconcile_current_main_session_bindings` reads the listeners first, then the clock, and returns that time to its callers. Proof: `session_directory::concurrent_heartbeat_refreshes_never_end_a_live_session` (wall clock, concurrent re-registration for 3 s) reports `Ended` without the reorder. An injected `now_ms` keeps the frozen semantics.
+
 ## Gaps
 
 - `readArchitectSnapshot` side effects in the source test are not ported: the architect

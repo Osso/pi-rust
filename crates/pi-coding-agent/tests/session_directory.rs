@@ -156,6 +156,34 @@ fn lists_sessions_with_purpose_metadata_and_live_pid_health() {
     assert_eq!(entry.agent_generation, 1);
 }
 
+/// A heartbeat refreshed between the directory's clock read and its listener read must not look
+/// future-dated: frozen reported the live session ended in that window (approved fix 2026-12-05).
+#[test]
+fn concurrent_heartbeat_refreshes_never_end_a_live_session() {
+    let fixture = Fixture::new();
+    fixture.write_session("session-live", SessionOverrides::default());
+    fixture.register_listener("session-live", std::process::id(), None);
+    let control_db_path = JsString::from(&fixture.control_db_path);
+    let wall_clock = SessionDirectoryOptions {
+        now_ms: None,
+        include_ended: None,
+        include_subagents: None,
+        is_runtime_process_alive: None,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while std::time::Instant::now() < deadline {
+                fixture.register_listener("session-live", std::process::id(), None);
+            }
+        });
+        while std::time::Instant::now() < deadline {
+            let sessions = list_sessions(&control_db_path, &wall_clock).expect("list sessions");
+            assert_eq!(sessions[0].status, SessionLiveStatus::Running, "{:?}", sessions[0]);
+        }
+    });
+}
+
 #[test]
 fn does_not_claim_listener_ownership_while_listing_another_live_process() {
     let fixture = Fixture::new();
