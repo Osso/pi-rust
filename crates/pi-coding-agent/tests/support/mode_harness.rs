@@ -310,13 +310,18 @@ pub fn create_package_dir(length: usize) -> PathBuf {
     );
     let directory = PathBuf::from(format!("{prefix}{}", "x".repeat(length - prefix.len())));
     std::fs::create_dir(&directory).expect("unique package directory");
+    install_package_assets(&directory);
+    directory
+}
+
+/// Copies the theme and export assets a `PI_PACKAGE_DIR` must provide.
+pub fn install_package_assets(directory: &Path) {
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("theme");
     copy_directory(&source, &directory.join("theme"));
     copy_directory(&source, &directory.join("dist/modes/interactive/theme"));
     let templates =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pi-coding-agent-tools/src/core/export_html/templates");
     copy_directory(&templates, &directory.join("export-html"));
-    directory
 }
 
 fn copy_directory(source: &Path, target: &Path) {

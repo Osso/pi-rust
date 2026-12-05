@@ -1255,9 +1255,12 @@ fn check_wire<T: Serialize>(
 fn create_server_options(root: &Path) -> RpcClientOptions {
     let proxy =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modes/print_mode_wire/rpc_wire_proxy.py");
-    for name in ["cwd", "agent", "sessions", "state"] {
+    for name in ["cwd", "agent", "sessions", "state", "package"] {
         std::fs::create_dir(root.join(name)).unwrap();
     }
+    // The system prompt cites the package docs; a package under the fixed-length
+    // root keeps token estimates independent of the build's target directory.
+    mode_harness::install_package_assets(&root.join("package"));
     std::fs::write(
         root.join("agent/settings.json"),
         r#"{"compaction":{"enabled":false,"keepRecentMessages":1,"reserveTokens":100},"retry":{"enabled":false}}"#,
@@ -1274,6 +1277,7 @@ fn create_server_options(root: &Path) -> RpcClientOptions {
         ("PI_RPC_WIRE_LOG",root.join("wire.jsonl").display().to_string()),
         ("PI_HARNESS_MODE","rpc".into()),
         ("PI_HARNESS_CWD",root.join("cwd").display().to_string()),
+        ("PI_PACKAGE_DIR",root.join("package").display().to_string()),
         ("PI_HARNESS_AGENT_DIR",root.join("agent").display().to_string()),
         ("PI_HARNESS_SESSION_DIR",root.join("sessions").display().to_string()),
         ("PI_CODING_AGENT_STATE_DIR",root.join("state").display().to_string()),
