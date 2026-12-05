@@ -393,10 +393,14 @@ pub async fn write_worker_line(worker: &SharedWorker, frame: JsValue) -> Result<
     let mut stdin = stdin.lock().await;
     let mut line = stringify_lossless(&frame);
     line.push('\n');
-    stdin
-        .write_all(line.as_bytes())
-        .await
-        .map_err(|error| JsString::from(error.to_string()))
+    stdin.write_all(line.as_bytes()).await.map_err(|error| {
+        // EPIPE: the worker exited before the exit watcher cleared its stdin.
+        if error.kind() == std::io::ErrorKind::BrokenPipe {
+            JsString::from("RPC worker stdin is closed")
+        } else {
+            JsString::from(error.to_string())
+        }
+    })
 }
 
 /// Parses one worker stdout line, resolves response ids, and forwards other frames as events.
@@ -1010,6 +1014,36 @@ mod tests {
         );
         let child = worker.lock().unwrap().child.clone().unwrap();
         assert!(child.kill().await);
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_closed_its_stdin_reports_it_as_closed() {
+        let cwd = std::env::current_dir().expect("test current directory");
+        let mut command = Command::new("sh");
+        command.args(["-c", "exec 0<&-; sleep 30"]).current_dir(&cwd);
+        let worker = spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None, None)
+            .await
+            .expect("worker starts");
+        let frame = JsValue::Object(rpc_frame("get_state"));
+        let error = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                // The first writes can land in the pipe before the shell closes its end.
+                if let Err(error) = super::write_worker_line(&worker, frame.clone()).await {
+                    return error;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("write fails once the worker closed stdin");
+        assert_eq!(error, JsString::from("RPC worker stdin is closed"));
+        let child = worker
+            .lock()
+            .expect("worker state lock")
+            .child
+            .clone()
+            .expect("worker process handle");
+        assert!(child.kill().await, "fixture process stops");
     }
 
     #[tokio::test]
