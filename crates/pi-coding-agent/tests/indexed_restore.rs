@@ -1,7 +1,7 @@
 use crate::shared_oracle as oracle;
 use pi_coding_agent::config::get_user_state_root;
 use pi_coding_agent::core::session_control_db::{get_control_db_path, read_session_metadata};
-use pi_coding_agent::core::session_manager::SessionManager;
+use pi_coding_agent::core::session_manager::{SessionManager, SetMetadataControlDbPathOptions};
 use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
 use std::fs;
@@ -296,6 +296,29 @@ fn missing_index_row_or_no_database_still_reads_the_preceding_cwd_or_header() {
                 assert_reads(size, bytes, &expected, false);
             }
         }
+    }
+}
+
+#[test]
+fn sliced_open_without_an_index_row_counts_the_whole_transcript_into_metadata() {
+    // The seed pads the summarized message with `x`, so it starts the first message without a preceding root.
+    for (preceding, count, first) in [(false, 3, "xxxx"), (true, 4, "old")] {
+        let mut fixture = RestoreFixture::new(Database::Explicit);
+        fixture.seed(fixture.compacted(preceding), SUMMARIZED_BYTES, None);
+        let mut manager = fixture.open_native(&fixture.request("open", &fixture.header_cwd, true));
+        assert_eq!(entry_ids(&manager), ["kept-1", "compaction-1", "after-1"]);
+        let options = SetMetadataControlDbPathOptions {
+            index_message_text: None,
+            cwd_override: None,
+        };
+        manager
+            .set_metadata_control_db_path(Some(&fixture.db), options)
+            .unwrap();
+        let stored = read_session_metadata(&fixture.db, fixture.file.as_str())
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.message_count, count);
+        assert!(stored.first_message.starts_with(first), "preceding={preceding}");
     }
 }
 

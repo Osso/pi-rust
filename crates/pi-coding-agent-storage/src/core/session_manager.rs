@@ -1731,28 +1731,37 @@ fn decode_utf8_lossy(bytes: &[u8]) -> String {
 
 /// Load every entry from a session file, skipping malformed lines.
 pub fn load_entries_from_file(file_path: &JsString) -> Result<Vec<FileEntry>, SessionManagerError> {
+    let mut entries = Vec::new();
+    for_each_entry_in_file(file_path, |entry| entries.push(entry))?;
+    Ok(entries)
+}
+
+/// Visit `load_entries_from_file` entries in order without holding the whole transcript in memory.
+fn for_each_entry_in_file(file_path: &JsString, mut visit: impl FnMut(FileEntry)) -> Result<(), SessionManagerError> {
     let source = read_session_transcript_path(&normalize(file_path)?);
     if !exists_sync(&source) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     super::session_transcript_spool::with_seekable_session_transcript(&source, |plain| {
         let file = File::open(encode_node_utf8(plain)).map_err(|cause| filesystem_error(cause, "open", plain))?;
-        let mut entries = Vec::new();
+        let mut has_valid_header = None;
         for line in BufReader::with_capacity(SESSION_READ_BUFFER_SIZE, file).split(b'\n') {
             let line = line.map_err(|cause| filesystem_error(cause, "read", plain))?;
-            if let Some(entry) = parse_session_entry_line(&decode_utf8_lossy(&line)) {
-                entries.push(entry);
+            let Some(entry) = parse_session_entry_line(&decode_utf8_lossy(&line)) else {
+                continue;
+            };
+            // Frozen header check on the first entry: `type === "session"` and a string `id`; otherwise no entries.
+            if *has_valid_header.get_or_insert_with(|| is_valid_session_header(&entry)) {
+                visit(entry);
             }
         }
-        // Frozen header check: `type === "session"` and a string `id`.
-        if entries.first().is_some_and(|entry| {
-            !matches!(entry, FileEntry::Header(header) if header.fields.get("id").and_then(JsValue::as_string).is_some())
-        }) {
-            entries.clear();
-        }
-        Ok(entries)
+        Ok(())
     })
     .map_err(SessionManagerError::from)
+}
+
+fn is_valid_session_header(entry: &FileEntry) -> bool {
+    matches!(entry, FileEntry::Header(header) if header.fields.get("id").and_then(JsValue::as_string).is_some())
 }
 
 pub struct LoadedSessionContextEntries {
@@ -3542,19 +3551,15 @@ impl SessionManager {
                 last_activity_time: Some(pi_js_compat::date::date_parse(&metadata.modified_at)),
             }
         } else {
-            let entries = if self.has_active_slice {
-                match self.session_file.as_ref() {
-                    Some(session_file) => load_entries_from_file(session_file)?,
-                    None => self.file_entries.clone(),
-                }
-            } else {
-                self.file_entries.clone()
-            };
             let mut accumulator = SessionInfoAccumulator::default();
-            for entry in entries {
+            let mut apply = |entry: &FileEntry| {
                 if let FileEntry::Entry(entry) = entry {
-                    apply_session_info_entry(&mut accumulator, &entry);
+                    apply_session_info_entry(&mut accumulator, entry);
                 }
+            };
+            match self.session_file.as_ref().filter(|_| self.has_active_slice) {
+                Some(session_file) => for_each_entry_in_file(session_file, |entry| apply(&entry))?,
+                None => self.file_entries.iter().for_each(apply),
             }
             accumulator
         };
