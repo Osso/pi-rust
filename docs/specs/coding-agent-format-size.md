@@ -11,7 +11,6 @@ This specification covers `formatSize` from the pinned coding-agent source `pack
 - [x] Implement the coding-agent function as a wrapper over the identical proven `pi_agent_core::harness::utils::format_size` helper.
 - [x] Cover 16 hard-coded focused byte-count cases across branch thresholds and rounding boundaries.
 - [x] Cover all three Rust export paths with focused tests.
-- [x] Complete real direct-module/tools-index/package-index proof: exact `(number) => string` signature, three valid assignments, and three wrong-string diagnostics; targeted Clippy, typecheck, formatting, diff, and readability pass.
 
 ## How it works
 
@@ -24,14 +23,11 @@ This specification covers `formatSize` from the pinned coding-agent source `pack
 - `crates/pi-coding-agent-core/src/core/mod.rs` — coding-agent tools module boundary.
 - `crates/pi-coding-agent/src/lib.rs` — crate-root export.
 - `crates/pi-coding-agent/tests/format_size.rs` — 16 focused cases and three export-path tests.
-- `crates/pi-coding-agent/tests/differential_format_size/` — request `13185` source comparison.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/format_size.rs`
-- `crates/pi-coding-agent/tests/differential_format_size.rs`
 - `crates/pi-agent-core/tests/truncate.rs`
-- `crates/pi-agent-core/tests/differential_truncate/format_size.rs`
 
 ## Known gaps (current cycle)
 

@@ -22,4 +22,3 @@ Frozen authority: `packages/coding-agent/src/core/tools/read.ts` at `e731bb033`,
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/read_tool.rs` (included by `suite_tools`)
-- `crates/pi-coding-agent/tests/differential_read_tool.rs` (included by `suite_tools`)

@@ -30,8 +30,6 @@ This spec covers `packages/coding-agent/src/core/compaction/compaction.ts` at pi
 
 - `crates/pi-coding-agent/tests/compaction.rs`
 - `crates/pi-coding-agent/tests/compaction_generation.rs`
-- `crates/pi-coding-agent/tests/differential_compaction.rs`
-- `crates/pi-coding-agent/tests/differential_compaction_generation.rs`
 
 ## Known gaps (current cycle)
 

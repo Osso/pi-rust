@@ -4,9 +4,8 @@ Supervisor mail routes local and remote Supervisor requests, replies, question a
 
 ## What it must do
 
-- [x] Persist each request's reply route and cancel only the request matching its sender session and route request ID, when its status is pending, claimed, or escalated; do not cancel completed questions.
+- [x] Persist each request's reply route.
 - [x] Queue remote requests, cancellations, replies, and inspection requests under the `supervisor-mail` store path with the pinned message IDs, envelope JSON, and host routing.
-- [x] Include `localAnswers` in cancellation input and the remote envelope, and store those answers with `answeredBy: "local"`.
 - [x] Ingest relayed requests and cancellations into the local Supervisor queue, attach the relay peer as the reply host, and wake the Supervisor only for queue changes.
 - [x] Deliver a reply to its active waiter; turn a relay not-running notice into an error reply without cancelling the queued request.
 - [x] Keep an unclaimed question answer available to the inbox; drop a late escalation only when the same question was answered locally.
@@ -27,19 +26,18 @@ Supervisor mail routes local and remote Supervisor requests, replies, question a
 - `crates/pi-coding-agent/src/supervisor/mod.rs` — public Supervisor module facade.
 - `crates/pi-coding-agent-storage/src/core/session_control_db/requests.rs` — reply-route persistence and cancellation.
 - `crates/pi-coding-agent/src/supervisor/service.rs` — question response shape and payload validation required by mail.
-- `packages/coding-agent/src/supervisor/mail.ts` — frozen reference.
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/repin_control_requests.rs::supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways`
+- `crates/pi-coding-agent/tests/repin_control_question_requests.rs::question_answer_source_and_revision_fields_round_trip`
 - `crates/pi-coding-agent/tests/supervisor_mail.rs`
 - `crates/pi-coding-agent/tests/supervisor_inspect_session.rs`
 - `crates/pi-coding-agent/tests/host_relay_store.rs`
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::prompts_and_parsed_responses_match_the_typescript_module`
 
 ## Known gaps (current cycle)
 
-None. The structured response tool accepts `answer`, `answers` and `escalate` ([Supervisor response tool](supervisor-response-tool.md); `differential_supervisor_response.rs`, `differential_supervisor_service.rs` escalate cases). Route-scoped cancellation, completed-question refusal and `localAnswers` stored as `answeredBy: "local"` are compared with frozen storage in both directions by `supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways`.
+- [ ] Cancel only the request matching its sender session and route request ID, when its status is pending, claimed, or escalated; do not cancel completed questions — no automated test since the TS oracle removal.
+- [ ] Include `localAnswers` in cancellation input and the remote envelope, and store those answers with `answeredBy: "local"` — no automated test since the TS oracle removal.
 
 ## Out of scope
 

@@ -18,13 +18,11 @@ This specification covers the module-local TypeScript `CutPointResult` interface
 
 - `crates/pi-agent-core/src/harness/compaction/mod.rs` — module-local value record.
 - `crates/pi-agent-core/tests/cut_point_result.rs` — focused field, mutation, Debug, and binary64 proof.
-- `crates/pi-agent-core/tests/differential_truncate/cut_point_result.rs` — eight source-shaped differential request groups with binary64 normalization.
 - `run-tests.sh` — focused test and standalone direct-module typeproof registration.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/cut_point_result.rs`
-- `crates/pi-agent-core/tests/differential_truncate/cut_point_result.rs`
 
 ## Known gaps (current cycle)
 
@@ -32,4 +30,4 @@ This specification covers the module-local TypeScript `CutPointResult` interface
 
 ## Out of scope
 
-`findCutPoint`, `findTurnStartIndex`, entry/session/message unions, cut-point discovery, protected-suffix/token logic, compaction preparation/orchestration, constructors, serialization, validation, normalization, integer narrowing, package or harness-root exports, the coding-agent duplicate, dependencies, and unrelated compaction APIs remain deferred. Differential cases use final source-shaped records; direct type proof separately exercises public mutation without claiming runtime construction or validation.
+`findCutPoint`, `findTurnStartIndex`, entry/session/message unions, cut-point discovery, protected-suffix/token logic, compaction preparation/orchestration, constructors, serialization, validation, normalization, integer narrowing, package or harness-root exports, the coding-agent duplicate, dependencies, and unrelated compaction APIs remain deferred.

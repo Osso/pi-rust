@@ -4,9 +4,6 @@
 
 ## What it must do
 
-- [x] Append six random ASCII alphanumeric characters to the exact prefix and create exclusively with POSIX mode0700.
-- [x] Reject NUL prefixes with Node's exact TypeError/ERR_INVALID_ARG_VALUE.
-- [x] Return filesystem errors as NativeNodeError with exact message/code/errno, syscall `mkdtemp`, and the unexpanded `prefix + XXXXXX` error path.
 
 ## How it works
 
@@ -20,11 +17,14 @@
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/repin_storage_spool.rs`: actual frozen mkdtemp, error fields, suffix shape/mode and isolated missing/non-directory TMPDIR processes.
+- `crates/pi-js-compat/tests/node_fs_errors.rs::exists_sync_checks_node_encoded_paths_and_follows_symlinks`: creates a private test directory and verifies that the directory is usable.
 
 ## Known gaps (current cycle)
 
-None in the tested POSIX branch contract.
+- [ ] Append six random ASCII alphanumeric characters to the exact prefix and create exclusively with POSIX mode0700 — no automated test since the TS oracle removal.
+- [ ] Reject NUL prefixes with Node's exact TypeError/ERR_INVALID_ARG_VALUE — no automated test since the TS oracle removal.
+- [ ] Return filesystem errors as NativeNodeError with exact message/code/errno, syscall `mkdtemp`, and the unexpanded `prefix + XXXXXX` error path — no automated test since the TS oracle removal.
+
 
 ## Out of scope
 

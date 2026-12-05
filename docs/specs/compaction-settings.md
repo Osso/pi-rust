@@ -20,12 +20,10 @@ This specification covers the public compaction settings value and threshold pre
 - `crates/pi-agent-core/src/harness/compaction/mod.rs` — settings value and threshold predicate.
 - `crates/pi-agent-core/src/harness/mod.rs` — harness-root re-exports.
 - `crates/pi-agent-core/tests/compaction_settings.rs` — focused value and predicate proof.
-- `crates/pi-agent-core/tests/differential_truncate/compaction_settings.rs` — eight persistent differential request groups.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/compaction_settings.rs`
-- `crates/pi-agent-core/tests/differential_truncate/compaction_settings.rs`
 
 ## Known gaps (current cycle)
 

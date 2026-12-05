@@ -6,7 +6,6 @@ Match frozen `core/runtime-coordination-format.ts` at `4f9e6f8a4`. [Traceability
 
 - [x] Format mailbox prompts with exact sender/host lines, body whitespace, fallback text and file-reference order/labels.
 - [x] Format shared-channel prompts with trimmed bodies, exact sender/host lines, message separators and action-only handling guidance, including an empty message list.
-- [x] Preserve the existing mailbox UTF-16 carriers and explicit errors for invalid reference lists/null references.
 
 ## How it works
 
@@ -18,12 +17,13 @@ Match frozen `core/runtime-coordination-format.ts` at `4f9e6f8a4`. [Traceability
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_runtime_coordination_format.rs`
-- `crates/pi-coding-agent/tests/lossless_coordination_format.rs`
+- `crates/pi-coding-agent/tests/agent_session.rs::runtime_mailbox_delivery_prompts_the_session_and_removes_the_accepted_row`: sender session and body in delivered mailbox prompts.
+- `crates/pi-coding-agent/tests/agent_session.rs::shared_channel_delivery_formats_and_queues_messages_after_the_initial_cursor`: sender session and body in delivered channel prompts.
 
 ## Known gaps (current cycle)
 
-None.
+- [ ] Preserve the existing mailbox UTF-16 carriers and explicit errors for invalid reference lists/null references — no automated test since the TS oracle removal.
+
 
 ## Out of scope
 

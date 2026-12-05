@@ -1,13 +1,10 @@
 # Enumerable AgentTool metadata in AI contexts
 
-Frozen AgentTool values structurally extend AI Tool. Their enumerable label and optional executionMode survive whole-object JSON serialization and affect token estimates. Source ownership and consumer audit: [AI types traceability](../porting/traceability/ai-types.md#enumerable-agenttool-metadata).
+AgentTool values structurally extend AI Tool. Their enumerable label and optional executionMode survive whole-object JSON serialization and affect token estimates. Source ownership and consumer audit: [AI types traceability](../porting/traceability/ai-types.md#enumerable-agenttool-metadata).
 
 ## What it must do
 
-- [x] Retain optional native UTF-16 label/executionMode strings without interpreting them as provider parameters.
-- [x] Serialize present fields in frozen built-in AgentTool order: name, label, description, parameters, executionMode; omit absent metadata and function-valued hooks.
-- [x] Match frozen Faux input usage and estimateContextTokens for labeled tools, optional execution modes and unpaired label units.
-- [x] Keep metadata out of provider adapters that explicitly map tool fields; preserve it when whole contexts are serialized.
+- [x] Retain optional native UTF-16 labels and execution modes when whole contexts are serialized.
 
 ## How it works
 
@@ -20,13 +17,14 @@ Frozen AgentTool values structurally extend AI Tool. Their enumerable label and 
 
 ## Tests asserting this spec
 
-- `crates/pi-ai/tests/tool_metadata.rs`: actual frozen whole-tool wire, Faux53-vs48 harness regression, estimator and explicit provider mapping.
-- `crates/pi-agent-core/tests/proxy.rs`: whole-context request serialization.
-- `crates/pi-agent-core/tests/differential_agent_loop/mod.rs`: recorded provider requests include `tools`, compared with `oracle/agent-loop-oracle.ts`.
+- `crates/pi-agent-core/tests/proxy.rs::proxy_stream_preserves_utf16_deltas_arguments_and_request_context`: request context retains unpaired UTF-16 label units and execution mode.
 
 ## Known gaps (current cycle)
 
-- [x] AgentTool-to-AI-Tool population: the agent loop's provider `context.tools` (name, label, description, parameters, executionMode) equals frozen in every `differential_agent_loop::agent_loop_scenarios_match_the_pinned_typescript_source` scenario, including `sequential_tool_mode`.
+- [ ] Serialize present fields in order: name, label, description, parameters, executionMode; omit absent metadata and function-valued hooks — no automated test since the TS oracle removal.
+- [ ] Include labels, execution modes and unpaired label units in Faux input usage and estimateContextTokens — no automated test since the TS oracle removal.
+- [ ] Keep metadata out of provider adapters that explicitly map tool fields — no automated test since the TS oracle removal.
+- [ ] Populate the provider's `context.tools` with name, label, description, parameters and executionMode, including sequential tool mode — no automated test since the TS oracle removal.
 
 ## Out of scope
 

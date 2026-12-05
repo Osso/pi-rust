@@ -4,20 +4,8 @@ This contract covers request policy, prompt construction, response parsing, and 
 
 ## What it must do
 
-### Policy and prompt
-- [x] Expose the pinned standing policy for injection into the configured Supervisor session's system prompt, including the active-child-agent evidence rule: claims about waiting agents must match `payload.activeAgents`.
-- [x] Build each request message with the exact response shape for its kind, a reference to the standing policy, and the five request fields in source order as two-space JSON. Do not repeat the standing policy in each request message.
-
-### Instruction review
-- [x] Accept only the six exact uppercase decision tokens. Do not trim, fold case, infer a decision, or accept objects.
-- [x] Preserve the fixed rejection-reason order and exact feedback strings.
-- [x] Build a stateless review context with only the review system prompt and the supplied user message and timestamp. Preserve UTF-16 text.
-
-### Response parsing and evaluation
-- [x] Parse responses per request kind, including JSON strings and the first non-empty text block. Preserve response fields and arbitrary question keys.
-- [x] Accept question answers only when they cover every retained exact question once, with a nonblank answer and reason. Accept escalation and error only with a nonblank reason.
-- [x] Mark parsed model answers with `answeredBy: "supervisor"`.
-- [x] Preserve cancellation, deadline, and approval-preemption order. Await evaluator cleanup before requeue, and propagate unexpected evaluator failures.
+### Response parsing
+- [x] Parse advisory responses from direct JSON objects, JSON strings and text blocks. Preserve raw UTF-16 answer values.
 
 ## How it works
 - [Supervisor system and request routing](../wiki/systems/supervisor.md)
@@ -27,12 +15,19 @@ This contract covers request policy, prompt construction, response parsing, and 
 - `crates/pi-coding-agent/src/supervisor/service.rs` — compatibility re-export.
 
 ## Tests asserting this spec
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs`
-- `crates/pi-coding-agent/tests/supervisor.rs`
-- `crates/pi-coding-agent/tests/differential_supervisor_service_lifecycle.rs`
+- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::response_serialization_is_stable` — native response serialization.
+- `crates/pi-coding-agent/tests/lossless_control_response_parsers.rs::supervisor_response_carriers_preserve_literal_unpaired_units` — advisory response parsing.
 
 ## Known gaps (current cycle)
-None.
+- [ ] Expose the standing policy for injection into the configured Supervisor session's system prompt, including the active-child-agent evidence rule: claims about waiting agents must match `payload.activeAgents` — no automated test since the TS oracle removal.
+- [ ] Build each request message with the exact response shape for its kind, a reference to the standing policy, and the five request fields in order as two-space JSON. Do not repeat the standing policy in each request message — no automated test since the TS oracle removal.
+- [ ] Accept only the six exact uppercase decision tokens. Do not trim, fold case, infer a decision, or accept objects — no automated test since the TS oracle removal.
+- [ ] Preserve the fixed rejection-reason order and exact feedback strings — no automated test since the TS oracle removal.
+- [ ] Build a stateless review context with only the review system prompt and the supplied user message and timestamp. Preserve UTF-16 text — no automated test since the TS oracle removal.
+- [ ] Parse other response kinds, including JSON strings and the first non-empty text block. Preserve response fields and arbitrary question keys — no automated test since the TS oracle removal.
+- [ ] Accept question answers only when they cover every retained exact question once, with a nonblank answer and reason. Accept escalation and error only with a nonblank reason — no automated test since the TS oracle removal.
+- [ ] Mark parsed model answers with `answeredBy: "supervisor"` — no automated test since the TS oracle removal.
+- [ ] Preserve cancellation, deadline, and approval-preemption order. Await evaluator cleanup before requeue, and propagate unexpected evaluator failures — no automated test since the TS oracle removal.
 
 ## Out of scope
 - Serving requests from the interactive Supervisor session; see the Supervisor-session spec.

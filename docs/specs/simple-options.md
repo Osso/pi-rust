@@ -8,7 +8,7 @@ This feature turns `SimpleStreamOptions` into the base provider options and limi
 - [x] For a positive window, estimate input tokens, reserve the greater of 4,096 tokens or 15% of the input rounded up, then clamp output to the remaining room.
 - [x] If the proportional reserve leaves less than 32,768 output tokens, use at most 32,768 after the fixed 4,096-token reserve. Never return less than one token.
 - [x] Keep the model or caller output limit when it fits within the calculated room.
-- [x] Build base options from the frozen listed fields and omit API-specific extras from the base object.
+- [x] Build base options from the listed fields and omit API-specific extras from the base object.
 
 ## How it works
 
@@ -22,7 +22,6 @@ This feature turns `SimpleStreamOptions` into the base provider options and limi
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/simple_options.rs` — proportional margin and boundary behavior.
-- `crates/pi-ai/tests/differential_simple_options.rs` — pinned base-option and clamp comparison.
 - `crates/pi-ai/tests/estimate.rs` — 3.5-unit estimate used by the clamp.
 
 ## Known gaps (current cycle)

@@ -25,13 +25,10 @@ The agent-core port exposes the native UTF16 `FileKind` and `FileInfo` value con
 - `crates/pi-agent-core/src/harness/types.rs` — `FileKind` and `FileInfo` definitions.
 - `crates/pi-agent-core/src/harness/mod.rs` — public harness re-exports.
 - `crates/pi-agent-core/tests/file_info.rs` — focused value and bit-preservation proof.
-- `crates/pi-agent-core/tests/differential_truncate/file_info.rs` — 10 runtime record/binary64 differential fixtures (`13014..=13023`).
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/file_info.rs`
-- `crates/pi-agent-core/tests/differential_truncate.rs`
-- `crates/pi-agent-core/tests/differential_truncate/file_info.rs`
 
 ## Known gaps (current cycle)
 

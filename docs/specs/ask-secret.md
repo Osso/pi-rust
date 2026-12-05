@@ -1,15 +1,10 @@
 # Secret prompts
 
-Match frozen `coding-agent/extensions/ask-secret/src/index.ts` at the [common pin](../porting/source-lock.json).
+The tool prompts for secrets without exposing secret values to the model.
 
 ## What it must do
 
-- [x] Accept exactly one of path/label or record/fields; validate strings and browser field types with frozen messages.
-- [x] Require an interactive TUI or RPC session with a UI; mask file secrets and password fields, preserve field order, and return no secret values. RPC clients receive `secret: true` for masked input.
-- [x] Provision browser credentials with `--fields-json` and a JSON values array on stdin.
-- [x] When `authsudo` is missing, return `Secrets Broker provisioning failed` without a process crash or an `authsudo` child start.
-- [x] Save file secrets with a trailing newline, owner-only directories/files, sync-before-rename and temporary-file cleanup. Reject symlink/non-regular destinations.
-- [x] Match cancellation, unavailable results and errors; keep existing destination contents when persistence fails before rename.
+
 
 ## How it works
 
@@ -21,12 +16,16 @@ Match frozen `coding-agent/extensions/ask-secret/src/index.ts` at the [common pi
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/bundled_extensions_tools.rs`: current-pin tool/UI differential and actual file byte/permission differential.
-- `crates/pi-coding-agent/tests/ask_secret_process.rs`: default-process protocol, cancellation, and missing-executable behavior.
+None.
 
 ## Known gaps (current cycle)
 
-None. The current frozen-source and native missing-executable test passes.
+- [ ] Accept exactly one of path/label or record/fields; validate strings and browser field types with the specified messages — no automated test since the TS oracle removal.
+- [ ] Require an interactive TUI or RPC session with a UI; mask file secrets and password fields, preserve field order, and return no secret values. RPC clients receive `secret: true` for masked input — no automated test since the TS oracle removal.
+- [ ] Provision browser credentials with `--fields-json` and a JSON values array on stdin — no automated test since the TS oracle removal.
+- [ ] When `authsudo` is missing, return `Secrets Broker provisioning failed` without a process crash or an `authsudo` child start — no automated test since the TS oracle removal.
+- [ ] Save file secrets with a trailing newline, owner-only directories/files, sync-before-rename and temporary-file cleanup. Reject symlink/non-regular destinations — no automated test since the TS oracle removal.
+- [ ] Preserve cancellation, unavailable results and errors; keep existing destination contents when persistence fails before rename — no automated test since the TS oracle removal.
 
 ## Out of scope
 

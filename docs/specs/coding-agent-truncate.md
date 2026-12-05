@@ -11,7 +11,7 @@ Port `packages/coding-agent/src/core/tools/truncate.ts` at immutable `258073c32`
 
 ### Single-line truncation
 - [x] Compare UTF-16 length, then truncate at the requested integer boundary without retaining a high surrogate that would split a valid pair; append `... [truncated]`.
-- [x] Preserve the frozen default line length and marker.
+- [x] Preserve the default line length and marker.
 
 ## How it works
 
@@ -26,12 +26,11 @@ Port `packages/coding-agent/src/core/tools/truncate.ts` at immutable `258073c32`
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/coding_agent_truncate.rs`
-- `crates/pi-coding-agent/tests/differential_coding_agent_truncate.rs`
 - `crates/pi-coding-agent/tests/lossless_session.rs`
 
 ## Known gaps (current cycle)
 
-- [x] VERIFIED: The 258073c32 TypeScript oracle throws `UTF-8 buffer byte 2.75 is missing` for `truncateTail("last", { maxBytes: 1.25 })`. INFERRED: the new missing-first-line guard also throws for empty head input with negative limits. Rust keeps its infallible API for these approved out-of-domain numeric cases.
+Rust keeps its infallible API for the approved out-of-domain numeric cases (fractional byte limits and negative limits).
 
 ## Out of scope
 

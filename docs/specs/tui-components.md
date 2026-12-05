@@ -24,7 +24,7 @@ The paragraph above records the earlier Q2 baseline. The current re-pin must als
 - [x] Markdown removes closed and unclosed HTML comments while retaining visible HTML text. Narrow table allocation keeps a two-cell floor only for columns containing a wide grapheme when that allocation fits.
 - [x] Kitty image placement selects the less-distorted cell count; iTerm2 keeps ceiling-based reservations. OSC 8 links are not emitted for URLs longer than 8192 UTF-16 code units.
 
-Tests: `crates/pi-tui/tests/differential_autocomplete.rs`, `editor_history.rs`, `editor_autocomplete.rs`, `input.rs`, `settings_list.rs`, `markdown.rs`, `differential_markdown.rs`, `terminal_image.rs`, `differential_terminal_image.rs`, and `suite_core`'s utility tests. Proof: autocomplete differential 4, native autocomplete 29, editor history 28, editor autocomplete 26, input/settings tests passed; Markdown 93 plus differential 2, terminal image 36 plus differential 1, and the filtered utility proof 5 passed. `cargo check` and Clippy with `-D warnings` pass for `pi-tui`; formatting and source inventory pass.
+Tests: `crates/pi-tui/tests/autocomplete.rs`, `editor_history.rs`, `editor_autocomplete.rs`, `input.rs`, `settings_list.rs`, `markdown.rs`, `terminal_image.rs`, and `suite_core`'s utility tests.
 
 ## 4d836f6c5 re-pin requirements
 

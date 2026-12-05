@@ -4,7 +4,7 @@ This feature classifies provider errors and completed usage that mean the model 
 
 ## What it must do
 
-- [x] Match the pinned provider context-overflow phrases and the accepted HTTP 413 request-size formats.
+- [x] Match provider context-overflow phrases and the accepted HTTP 413 request-size formats.
 - [x] Recognize OpenCode Go's `decoded body exceeds <digits> bytes` request-size error (HTTP 400). Match it case-insensitively at word boundaries, without a provider or status-code restriction. Reject unrelated 400 errors and partial matches.
 - [x] Treat bodyless HTTP 400 errors as overflow only for Cerebras; the general HTTP 413 rule applies regardless of provider.
 - [x] Do not classify rate limits or service-unavailable errors as overflow when they overlap an overflow phrase.
@@ -23,7 +23,6 @@ This feature classifies provider errors and completed usage that mean the model 
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/overflow.rs` — native provider, status, and usage cases.
-- `crates/pi-ai/tests/differential_overflow.rs` — current-pin decisions and ordered pattern comparisons.
 
 ## Known gaps (current cycle)
 

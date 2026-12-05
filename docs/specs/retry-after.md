@@ -25,11 +25,10 @@ This feature reads a provider-requested retry delay from headers or error text. 
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/retry_after.rs` — native parser behavior, new duration forms, rounding, and bounded HTTP-date check.
-- `crates/pi-ai/tests/differential_retry_after.rs` — current-pin comparison for deterministic headers and text.
 - `crates/pi-ai/tests/compat.rs` — retry-after exports and built-in override behavior.
 - `crates/pi-ai/tests/differential_openai_responses.rs` — frozen header and streamed-error text propagation.
 - `crates/pi-ai/tests/types.rs` — assistant-message retry-delay round-trip and omission.
-- `crates/pi-ai/tests/openai_completions.rs`, `crates/pi-ai/tests/openai_codex_responses.rs`, `crates/pi-ai/tests/differential_openai_codex_responses.rs` — Completions and Codex failure delays.
+- `crates/pi-ai/tests/openai_completions.rs`, `crates/pi-ai/tests/openai_codex_responses.rs` — Completions and Codex failure delays.
 
 ## Known gaps (current cycle)
 

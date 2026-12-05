@@ -1,14 +1,12 @@
 # Persisted session tool output
 
-The frozen `core/session-tool-output.ts` contract limits persisted tool results without changing runtime messages. [Source/branch proof](../porting/traceability/session-tool-output.md).
+Limit persisted tool results without changing runtime messages. [Source/branch proof](../porting/traceability/session-tool-output.md).
 
 ## What it must do
 
-- [x] Match frozen text-byte, serialized-content and complete-entry caps: drop oversized `details` before reducing otherwise-fitting text; include details removal and minimal identity truncation; preserve unknown fields and exact UTF-16 before the source UTF-8 boundary.
-- [x] Preserve frozen raw-entry/property/Buffer.from errors; never silently omit invalid primitive identities.
-- [x] Scan recursive JSONL files in frozen report order; classify malformed, non-session and per-file failures identically.
-- [x] Preserve original bytes in a backup, publish capped content atomically with the same mode, and skip changed files including negative-epoch timestamp races.
-- [x] Catch clock callback throws per file, preserving Error.message or String(value); invalid dates report the frozen RangeError message. Callback and catch-conversion failures are fallible.
+- [x] Apply text-byte, serialized-content and complete-entry caps: drop oversized `details` before reducing otherwise-fitting text; include details removal and minimal identity truncation; preserve unknown fields and exact UTF-16 before the source UTF-8 boundary.
+- [x] Scan recursive JSONL files and classify malformed, non-session and changed-file failures.
+- [x] Create a backup, publish capped content with the same mode, and skip changed files.
 
 ## How it works
 
@@ -23,13 +21,15 @@ The frozen `core/session-tool-output.ts` contract limits persisted tool results 
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/repin_storage_tool_output.rs`
 - `crates/pi-coding-agent/tests/session_tool_output.rs`
-- `crates/pi-coding-agent/tests/differential_session_manager.rs`
 - `crates/pi-coding-agent/tests/lossless_session_persistence.rs`
-- `crates/pi-coding-agent/tests/repin_session_storage.rs`
 
 ## Known gaps (current cycle)
+
+- [ ] Preserve raw-entry/property/Buffer.from errors; never silently omit invalid primitive identities — no automated test since the TS oracle removal.
+- [ ] Preserve report order and classify other per-file failures — no automated test since the TS oracle removal.
+- [ ] Preserve original backup bytes and publish atomically; skip changed files including negative-epoch timestamp races — no automated test since the TS oracle removal.
+- [ ] Catch clock callback throws per file, preserving Error.message or String(value); invalid dates report the RangeError message. Callback and catch-conversion failures are fallible — no automated test since the TS oracle removal.
 
 - [x] Recorded gap, approved 2026-10-25: non-string Buffer-like array/array-like/object identities at the minimal fallback are rejected explicitly; frozen may preserve the original value. No single native String conversion exists.
 

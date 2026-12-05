@@ -4,11 +4,7 @@ The sole `pi_js_compat::date::to_locale_string` authority formats the frozen con
 
 ## What it must do
 
-- [x] Apply TimeClip at Date construction, including fractional milliseconds, invalid numbers and the inclusive ±8.64e15ms bounds.
-- [x] Retain the original Gregorian year over the full JavaScript Date range; local calendar fields must not stop at Jiff's calendar bounds.
-- [x] Format DateTimeEnUs, TimeEnUs and TimeEnGb from the same local-calendar authority; Invalid Date is a string, not an unavailable-calendar error.
-- [x] Resolve historical second offsets, future DST and local day/year crossings; equivalent-year mapping changes only the offset lookup.
-- [x] Route tool completion and example date displays through this authority, without a separate local formatter or early integer clamp.
+See Known gaps for the requirements that no longer have automated tests.
 
 ## How it works
 
@@ -19,18 +15,23 @@ The sole `pi_js_compat::date::to_locale_string` authority formats the frozen con
 
 - `crates/pi-js-compat/src/date.rs`: sole parameterized locale formatter, local-calendar fields and shared Gregorian/equivalent-year authority.
 - `crates/pi-coding-agent-ui/src/modes/interactive/components/tool_execution.rs`: completion display delegates to TimeEnGb.
-- `crates/pi-coding-agent/examples/extensions/{input_transform,message_renderer,entry_renderer,overlay_qa_tests}.rs`: mechanical date-display consumers.
+- `crates/pi-coding-agent/examples/extensions/input_transform.rs`, `crates/pi-coding-agent/examples/extensions/message_renderer.rs`, `crates/pi-coding-agent/examples/extensions/entry_renderer.rs`, and `crates/pi-coding-agent/examples/extensions/overlay_qa_tests.rs`: mechanical date-display consumers.
 
 ## Tests asserting this spec
 
-- `crates/pi-js-compat/tests/differential_date_format.rs`:1891 instants ×7 explicit zones, three formats plus local getters; inherited-zone display also compared.
-- `crates/pi-coding-agent/tests/differential_tool_execution.rs`:45 actual frozen/native non-image sequences, including24 full-range/TimeClip completion cases.
+- `crates/pi-js-compat/tests/date.rs`: local date fields, DST transitions and UTC field conversion.
+
 - Existing date parser and native calendar tests remain the regression gate.
 
 ## Known gaps (current cycle)
 
+- [ ] Apply TimeClip at Date construction, including fractional milliseconds, invalid numbers and the inclusive ±8.64e15ms bounds: no automated test since the TS oracle removal.
+- [ ] Retain the original Gregorian year over the full JavaScript Date range; local calendar fields must not stop at Jiff's calendar bounds: no automated test since the TS oracle removal.
+- [ ] Format DateTimeEnUs, TimeEnUs and TimeEnGb from the same local-calendar authority; Invalid Date is a string, not an unavailable-calendar error: no automated test since the TS oracle removal.
+- [ ] Resolve historical second offsets, future DST and local day/year crossings; equivalent-year mapping changes only the offset lookup: no automated test since the TS oracle removal.
+- [ ] Route tool completion and example date displays through this authority, without a separate local formatter or early integer clamp: no automated test since the TS oracle removal.
+
 - [x] Final gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
-- [x] No oracle or test imports the absent `model-runtime-test-utils.ts` any more; the date-display example targets (`example_{message_renderer,entry_renderer,input_transform,input_transform_streaming,overlay_qa_tests}`) pass 17/17 (2026-12-04).
 
 ## Out of scope
 

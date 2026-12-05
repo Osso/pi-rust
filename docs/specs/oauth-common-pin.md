@@ -26,7 +26,7 @@ The [direct-provider removal decision](retired-direct-providers.md) excludes the
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/{oauth_repin_edges,public_oauth_types,oauth_registry,anthropic_oauth,openai_codex_oauth}.rs`.
-- Existing `differential_oauth_flows`, `differential_anthropic_timeout`, `oauth_abort_wrapper`, `auth_types_contract` and app `auth_codex_credential_order` retain frozen HTTP/credential and failure proof.
+- `oauth_abort_wrapper`, `auth_types_contract`, and app `auth_codex_credential_order`: auth and credential contracts.
 
 ## Known gaps (current cycle)
 

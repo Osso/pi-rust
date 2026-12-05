@@ -1,13 +1,10 @@
 # Tools manager
 
-Discover fd/ripgrep from PATH, matching frozen `coding-agent/src/utils/tools-manager.ts` at immutable4f9e6f8a4. [Module map](../porting/traceability/tools-manager.md).
+Discover fd/ripgrep from PATH. [Module map](../porting/traceability/tools-manager.md).
 
 ## What it must do
 
-- [x] Try `fd` before `fdfind`; use `rg` for ripgrep. Run `--version`, suppress its stdout/stderr, and treat nonzero exit as available when spawning succeeds.
-- [x] Ignore old managed binaries and offline settings. Never configure/read an agent directory, fetch HTTP, install or extract a release, or print old download/offline messages.
-- [x] Return the command name when found; otherwise return no path. Silent lookup prints nothing; non-silent failure prints the frozen missing-tool/package-manager hint.
-- [x] Preserve Android's fd/ripgrep package names and trailing punctuation under the frozen platform branch.
+See Known gaps.
 
 ## How it works
 
@@ -21,10 +18,15 @@ Discover fd/ripgrep from PATH, matching frozen `coding-agent/src/utils/tools-man
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/tools_manager.rs`: actual frozen lookup/ensure differential, real executable probes and child-process console output. Replaces all retired asset/download/extract/install tests.
+None.
 - Native Android hint unit test in `utils/tools_manager.rs`.
 
 ## Known gaps (current cycle)
+
+- [ ] Try `fd` before `fdfind`; use `rg` for ripgrep. Run `--version`, suppress its stdout/stderr, and treat nonzero exit as available when spawning succeeds — no automated test since the TS oracle removal.
+- [ ] Ignore old managed binaries and offline settings. Never configure/read an agent directory, fetch HTTP, install or extract a release, or print old download/offline messages — no automated test since the TS oracle removal.
+- [ ] Return the command name when found; otherwise return no path. Silent lookup prints nothing; non-silent failure prints the missing-tool/package-manager hint — no automated test since the TS oracle removal.
+- [ ] Preserve Android's fd/ripgrep package names and trailing punctuation — no automated test since the TS oracle removal.
 
 No open module gap beyond the explicitly classified runtime/typed-input exclusions below. Own tools-manager source has zero primary clippy diagnostics; package-wide coding-agent lint debt remains parent-owned.
 

@@ -33,8 +33,6 @@ The wrapper adapts extension `ToolDefinition` values to `AgentTool` and caps the
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/tool_definition_wrapper.rs` (included by `suite_tools`)
-- `crates/pi-coding-agent/tests/differential_tool_definition_wrapper.rs`
-- `crates/pi-coding-agent/tests/differential_tmpdir_consumers.rs`
 - `crates/pi-coding-agent/tests/extensions.rs`
 - `crates/pi-coding-agent/tests/lossless_tool_output_spill.rs`
 - `crates/pi-coding-agent/tests/lossless_tools.rs`

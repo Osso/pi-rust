@@ -23,11 +23,12 @@ SDK examples use the shared Node IO/argument inspection authority in `pi-js-comp
 
 ## Tests asserting this spec
 
-- `crates/pi-js-compat/tests/console_inspect.rs`: uncolored and colored corpus against `util.inspect`; `color_depth_matches_node_tty_write_stream_for_each_environment_branch` (50 environments); `console_log_colors_follow_node_for_pipe_and_terminal_stdout` (real Node console on a pipe and a pty).
+- `crates/pi-js-compat/tests/console_inspect.rs`: `console_log_colors_follow_node_for_pipe_and_terminal_stdout` checks automatic color selection for a pipe and a pty.
 - `crates/pi-coding-agent/tests/example_sdk_custom_model.rs`
-- `crates/pi-coding-agent/tests/example_sdk_skills.rs`
 
 ## Known gaps (current cycle)
+
+- [ ] SDK skills example inspection integration: no automated test since the TS oracle removal.
 
 - [x] Fourteen default-inspection cases plus13 IO regression cases pass at3129cc56; SDK02 full-output/error cases pass. SDK04 warning-object integration remains pending.
 - [x] TTY automatic-color behavior is ported and compared with Node on a pipe and a pty.

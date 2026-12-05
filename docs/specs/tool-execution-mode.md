@@ -1,6 +1,6 @@
 # ToolExecutionMode
 
-This specification covers the committed `ToolExecutionMode` value from `packages/agent/src/types.ts:34-42` and its package export through `packages/agent/src/index.ts:145`. Rust production is `db9f5e2`; differential and typeproof support is `30d0165`. Tool preparation, scheduling, execution, and event ordering remain separate behavior.
+This specification covers the committed `ToolExecutionMode` value from `packages/agent/src/types.ts:34-42` and its package export through `packages/agent/src/index.ts:145`. Tool preparation, scheduling, execution, and event ordering remain separate behavior.
 
 ## What it must do
 
@@ -19,12 +19,10 @@ This specification covers the committed `ToolExecutionMode` value from `packages
 - `crates/pi-agent-core/src/harness/types.rs` — closed enum and literal mapping.
 - `crates/pi-agent-core/src/harness/mod.rs` — harness-root re-export.
 - `crates/pi-agent-core/tests/tool_execution_mode.rs` — focused behavioral/API and generic `Clone` proof.
-- `crates/pi-agent-core/tests/differential_truncate/tool_execution_mode.rs` — request `13165` plain-value differential proof.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/tool_execution_mode.rs`
-- `crates/pi-agent-core/tests/differential_truncate/tool_execution_mode.rs`
 
 ## Final integration proof
 
@@ -41,9 +39,7 @@ This specification covers the committed `ToolExecutionMode` value from `packages
 - Focused GREEN: `/tmp/pi-rust-tool-execution-mode-green-corrected.out` records 3 passed and 0 failed.
 - Targeted Clippy RED/GREEN: `/tmp/pi-rust-tool-execution-mode-clippy-red.out` records the unsuppressed `clone_on_copy` failure; `/tmp/pi-rust-tool-execution-mode-clippy-green.out` records denied-warning Clippy exit 0 after the generic `Clone` proof replaced the invalid direct clone.
 - Request `13165` is the single persistent source-shaped plain-value group after QueueMode request `13164`; it contains both `sequential` and `parallel`.
-- `/tmp/pi-rust-tool-execution-mode-differential-red.out` records the valid unsupported-operation RED before oracle support; `/tmp/pi-rust-tool-execution-mode-differential-green.out` records the differential GREEN.
-- `/tmp/pi-rust-tool-execution-mode-oracle.out` records the pinned oracle and strict public-index typeproof GREEN.
-- Runtime plain-value comparison and erased public-index typeproof remain separate; no constructor, parser, validation, scheduling, execution, event-order, or invalid-runtime-input behavior is claimed.
+- This spec does not cover constructor, parser, validation, scheduling, execution, or event ordering.
 
 ## Out of scope
 

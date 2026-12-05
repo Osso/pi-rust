@@ -4,9 +4,6 @@ The shared Google converter maps internal tool definitions to Gemini `functionDe
 
 ## What it must do
 
-- [x] Convert string and numeric `const` values in `parametersJsonSchema` to one-value `enum` arrays, including nested object and array schemas.
-- [x] Preserve boolean `const` values, existing `enum` values, property names such as `const`, and the caller's original schema.
-
 ## How it works
 
 - [Google shared API traceability](../porting/traceability/google-shared.md)
@@ -17,13 +14,12 @@ The shared Google converter maps internal tool definitions to Gemini `functionDe
 
 ## Tests asserting this spec
 
-- `crates/pi-ai/tests/differential_google_shared.rs::google_const_schemas_match_frozen_conversion` — compares the full serialized conversion output, including key order, with the pinned TypeScript converter. It also checks that the native caller's complete `Tool.parameters` stays unchanged, including key order.
 - `crates/pi-ai/tests/google_shared.rs::json_schema_parameters_keep_their_meta_keys` — independently checks the native caller's `Tool.parameters` integrity for a schema with metadata keys.
-- `crates/pi-ai/tests/differential_google_api.rs::google_tool_const_rewrite_preserves_frozen_wire_key_order` — compares complete Studio and Vertex request bodies, including key order, for schemas with rewritten constants.
 
 ## Known gaps (current cycle)
 
-None in this scoped schema-conversion contract.
+- [ ] Convert string and numeric `const` values in `parametersJsonSchema` to one-value `enum` arrays, including nested object and array schemas — no automated test since the TS oracle removal.
+- [ ] Preserve boolean `const` values, existing `enum` values, property names such as `const`, and the caller's original schema — no automated test since the TS oracle removal.
 
 ## Out of scope
 

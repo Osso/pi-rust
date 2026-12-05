@@ -1,6 +1,6 @@
 # Agent-core skill and prompt resources
 
-Agent-core exposes the dependency-free `Skill`, `PromptTemplate`, and concrete `AgentHarnessResources` value contracts from `packages/agent/src/harness/types.ts`, plus pure prompt-template and Skill formatting helpers; pinned public-index and direct differential proofs are complete for the values and both formatter slices, while loading and harness integration remain later slices. Prompt-template diagnostic values have a dedicated [specification](prompt-template-diagnostics.md) and [traceability](../porting/traceability/prompt-template-diagnostics.md). See the [resource traceability](../porting/traceability/resources.md) for source mappings.
+Agent-core exposes the dependency-free `Skill`, `PromptTemplate`, and concrete `AgentHarnessResources` value contracts from `packages/agent/src/harness/types.ts`, plus pure prompt-template and Skill formatting helpers; loading and harness integration have separate requirements. Prompt-template diagnostic values have a dedicated [specification](prompt-template-diagnostics.md) and [traceability](../porting/traceability/prompt-template-diagnostics.md). See the [resource traceability](../porting/traceability/resources.md) for source mappings.
 
 ## What it must do
 
@@ -49,18 +49,12 @@ Agent-core exposes the dependency-free `Skill`, `PromptTemplate`, and concrete `
 - `crates/pi-agent-core/src/harness/skills.rs` — pure raw Skill invocation formatting and lexical dirname handling, exported only through `harness::skills`.
 - `crates/pi-agent-core/src/harness/mod.rs` — public harness modules and value re-exports.
 - `crates/pi-agent-core/tests/resources.rs` — focused field, option, mutation, ordering, duplicate, and `Debug` proof.
-- `crates/pi-agent-core/tests/differential_truncate/resources.rs` — 12 plain-record differential fixtures (`13024..=13035`).
-- `crates/pi-agent-core/tests/differential_truncate/prompt_templates.rs` — 15 prompt-helper differential fixtures (`13046..=13060`).
-- `crates/pi-agent-core/tests/differential_truncate/skill_formatting.rs` — 8 Skill-formatting differential fixtures (`13061..=13068`).
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/resources.rs`
 - `crates/pi-agent-core/tests/prompt_templates.rs`
 - `crates/pi-agent-core/tests/skill_formatting.rs`
-- `crates/pi-agent-core/tests/differential_truncate.rs`
-- `crates/pi-agent-core/tests/differential_truncate/resources.rs`
-- `crates/pi-agent-core/tests/differential_truncate/prompt_templates.rs`
 
 ## Known gaps (current cycle)
 

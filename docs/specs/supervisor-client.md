@@ -18,8 +18,7 @@ The client submits a decision request to the configured Supervisor session and r
 - [x] Reject a session-inspection reply as an invalid decision response.
 
 ### JavaScript timing
-- [x] Build an ISO deadline from `Date.now() + timeoutMs`. Preserve invalid-date errors.
-- [x] Normalize timeout values like Node timers. Timeout expiry does not cancel the request.
+- [x] Timeout expiry does not cancel the request.
 
 ## How it works
 - [Supervisor routing](../wiki/systems/supervisor.md)
@@ -35,11 +34,11 @@ The client submits a decision request to the configured Supervisor session and r
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/supervisor_client.rs`
-- `crates/pi-coding-agent/tests/differential_supervisor_client.rs`
 - `crates/pi-coding-agent/tests/supervisor_mail.rs`
 
 ## Known gaps (current cycle)
-None.
+- [ ] Build an ISO deadline from `Date.now() + timeoutMs`. Preserve invalid-date errors — no automated test since the TS oracle removal.
+- [ ] Normalize timeout values like Node timers — no automated test since the TS oracle removal.
 
 ## Out of scope
 - Launching, replacing, or stopping a detached Supervisor process. Availability checks must not start a process.

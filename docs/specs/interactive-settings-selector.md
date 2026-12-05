@@ -4,11 +4,7 @@ Port the frozen `coding-agent/src/modes/interactive/components/settings-selector
 
 ## What it must do
 
-- [x] Preserve frozen row ordering, terminal-image capability gating, search/navigation, toggle callbacks and missing hide-tool/hide-coordination settings.
-- [x] Preserve fractional/nonfinite numeric configuration display and parsed numeric callbacks through the shared JavaScript number authority.
-- [x] Preserve unknown warning properties, lone UTF-16 units, warning submenu state across reopen and callback failure ordering.
-- [x] Retain themed Text/SelectList/SettingsList instances for each submenu lifetime; preview, rollback, automatic/single selection and invalidation match frozen sequences.
-- [x] Expose the same live settings list used by inherited Container rendering.
+- [x] Preserve row ordering, terminal-image capability gating, search/navigation, toggle callbacks and missing hide-tool/hide-coordination settings.
 - [x] Clear an active OSC 9;4 terminal progress indicator immediately when the user disables Terminal progress, even during a turn.
 
 ## How it works
@@ -23,11 +19,15 @@ Port the frozen `coding-agent/src/modes/interactive/components/settings-selector
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_settings_selector.rs`
 - `crates/pi-coding-agent/tests/settings_selector.rs`
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::disabling_terminal_progress_clears_the_active_indicator`
 
 ## Known gaps (current cycle)
+
+- [ ] Preserve fractional/nonfinite numeric configuration display and parsed numeric callbacks through the shared JavaScript number authority — no automated test since the TS oracle removal.
+- [ ] Preserve unknown warning properties, lone UTF-16 units, warning submenu state across reopen and callback failure ordering — no automated test since the TS oracle removal.
+- [ ] Retain themed Text/SelectList/SettingsList instances for each submenu lifetime; preview, rollback, automatic/single selection and invalidation match these sequences — no automated test since the TS oracle removal.
+- [ ] Expose the same live settings list used by inherited Container rendering — no automated test since the TS oracle removal.
 
 - [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 

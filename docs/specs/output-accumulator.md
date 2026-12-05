@@ -16,7 +16,6 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 - [x] Intended numeric limits preserve JavaScript binary64 comparison behavior; rolling-byte bounds use JavaScript `Math.max` semantics.
 
 ### Spill and errors
-- [x] The first spill resolves tmpdir at spill time and uses the supplied prefix plus eight cryptographic random bytes as sixteen lowercase hexadecimal digits. Later persistence uses the first path and does not reopen it after close.
 - [x] Synchronous append, finish, snapshot, and invalid-path failures return through `Result`, not panic. Temp-file open/write/close failures are stored in snapshots instead of reaching Bash as tool errors.
 - [x] Record the first temp-file open/write/close error. A later snapshot omits `fullOutputPath` and returns its message in `fullOutputError`; closing a failed temp file does not reject.
 - [x] Constructor path validation fails synchronously before a stream exists and retains the original path; a later close does not reopen it.
@@ -35,19 +34,15 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/output_accumulator.rs`
-- `crates/pi-coding-agent/tests/differential_output_accumulator.rs`
-- `crates/pi-coding-agent/tests/differential_accumulator_sequences.rs`
 - `crates/pi-coding-agent/tests/differential_bash_core.rs`
 - `crates/pi-coding-agent/tests/bash_tool.rs::shows_an_overlong_line_before_a_retained_trailing_blank_line`
 - `crates/pi-coding-agent/tests/bash_tool.rs::returns_the_truncated_tail_when_full_output_cannot_be_saved`
-- `crates/pi-coding-agent/tests/differential_accumulator_open_errors.rs`
-- `crates/pi-coding-agent/tests/differential_accumulator_path_error.rs`
-- `crates/pi-coding-agent/tests/differential_tmpdir_consumers.rs`
 - `crates/pi-coding-agent/tests/lossless_output_accumulator.rs`
 
 ## Known gaps (current cycle)
 
-None within the intended typed-input domain.
+- [ ] The first spill resolves tmpdir at spill time and uses the supplied prefix plus eight cryptographic random bytes as sixteen lowercase hexadecimal digits. Later persistence uses the first path and does not reopen it after close — no automated test since the TS oracle removal.
+
 
 ## Out of scope
 

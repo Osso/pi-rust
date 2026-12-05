@@ -1,12 +1,10 @@
 # Agent-session thinking events
 
-Thinking-level selection preserves the synchronous prefix of frozen `setThinkingLevel` event dispatch. See the [module trace](../porting/traceability/agent-session.md).
+Thinking-level selection starts event dispatch synchronously. See the [module trace](../porting/traceability/agent-session.md).
 
 ## What it must do
 
-- [x] Start a thinking-level listener inline before the setter returns.
-- [x] Retain and execute an asynchronous listener remainder after its first pending await.
-- [x] Activating ultra must let the actual effort extension persist proactive mode, restore delegation tools and update status before the setter returns.
+
 
 ## How it works
 
@@ -19,12 +17,13 @@ Thinking-level selection preserves the synchronous prefix of frozen `setThinking
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/agent_session_thinking_cycle.rs`
-- `crates/pi-coding-agent/tests/agent_session_effort_prefix.rs`
+- `crates/pi-coding-agent/tests/bundled_commands.rs::effort_thinking_level_ultra_reactivates_proactive` — tests the effort listener, but not the setter's timing.
 
 ## Known gaps (current cycle)
 
-No known gap in the synchronous-prefix scope. Generic sync/pending and actual effort observations pass against frozen; see the proof ledger.
+- [ ] Start a thinking-level listener inline before the setter returns — no automated test since the TS oracle removal.
+- [ ] Retain and execute an asynchronous listener remainder after its first pending await — no automated test since the TS oracle removal.
+- [ ] Activating ultra must let the actual effort extension persist proactive mode, restore delegation tools and update status before the setter returns — no automated test since the TS oracle removal.
 
 ## Out of scope
 

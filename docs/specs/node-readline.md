@@ -5,8 +5,6 @@ One byte-to-line authority for agent-core file reads and coding-agent fd output.
 ## What it must do
 
 - [x] Preserve the existing agent-core LineBuffer algorithm: CR/LF/CRLF delimiters, lossy UTF-8 only at complete-line/EOF boundaries, no invented final empty line, binary64 line-limit comparison after a completed line.
-- [x] File reads still stop/close at the requested line limit before FIFO writer EOF and abort a pending FIFO read promptly.
-- [x] FD output uses the same parser, including bare CR and malformed UTF-8; stdout/stderr content and exact JS trimming remain visible through the tool's existing result/error boundaries.
 - [x] Explicit input chunks split within a UTF-8 scalar or CRLF retain the same public byte/line behavior; online consumers can take completed lines without discarding partial bytes or CRLF state.
 
 ## How it works
@@ -23,13 +21,14 @@ One byte-to-line authority for agent-core file reads and coding-agent fd output.
 
 ## Tests asserting this spec
 
-- `crates/pi-agent-core/tests/repin_node_lines.rs`: actual frozen limit/line-ending matrix and FIFO early-close/abort boundaries.
-- `crates/pi-coding-agent/tests/differential_find_process.rs`: actual frozen FD argv/stream/result/error cases.
+- `crates/pi-coding-agent/tests/find_tool.rs`: native find results, limits, and missing paths.
 - `crates/pi-js-compat/tests/node_readline.rs`: direct chunk-splitting/malformed-byte contract. Added at `230fb91f1`: mixed delimiters and empty lines, CRLF split by an empty chunk, a limit reached after completing a split line and then a CR-terminated line (including drain and subsequent LF), and zero-limit comparison only after a completed line. Fixture coverage recorded by source inspection; no new run result or timing claimed.
 
 ## Known gaps (current cycle)
 
-No newly identified gap from the delimiter-scan change. Historical proof before `230fb91f1`: shared-byte2/0, agent-core frozen/FIFO3/0, FD37-case differential GREEN; workspace all-target0 errors/0 warnings and js-compat/agent-core all-target clippy -D warnings pass. Package-wide coding-agent lint debt is tracked by the parent.
+- [ ] File reads still stop/close at the requested line limit before FIFO writer EOF and abort a pending FIFO read promptly — no automated test since the TS oracle removal.
+- [ ] FD output uses the same parser, including bare CR and malformed UTF-8; stdout/stderr content and exact JS trimming remain visible through the tool's existing result/error boundaries — no automated test since the TS oracle removal.
+
 
 ## Out of scope
 

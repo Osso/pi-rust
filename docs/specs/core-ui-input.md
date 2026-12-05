@@ -11,7 +11,6 @@ Evidence: [traceability](../porting/traceability/core-ui-input.md).
 
 - [x] Default key-release opt-out; forward explicit opt-in through the production interactive-mode component adapter to the real TUI filter.
 - [x] Continue delivering ordinary presses regardless of release opt-in.
-- [x] Preserve Space Invaders held movement/fire, release, timer, collision, scoring, level, pause/save, restart, rendering and disposal behavior against pinned source.
 
 ### Terminal ownership
 
@@ -35,11 +34,11 @@ Evidence: [traceability](../porting/traceability/core-ui-input.md).
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests`
-- `crates/pi-coding-agent/tests/example_space_invaders.rs`
 - `crates/pi-coding-agent/tests/example_interactive_shell.rs`
-- `crates/pi-coding-agent/tests/support/extension_examples_l_games.rs`
 
 ## Known gaps (current cycle)
+
+- [ ] Preserve Space Invaders held movement/fire, release, timer, collision, scoring, level, pause/save, restart, rendering and disposal behavior: no automated test since the TS oracle removal.
 
 - [x] The three formerly hanging interactive-mode tests (`command_restart_always_restarts_the_process_and_propagates_errors`, `entry_appended_renders_registered_custom_entries`, `render_session_entries_renders_persisted_custom_entries`) pass in about 1 s each (2026-12-04). [Historical proof limits](../porting/traceability/core-ui-input.md#redgreen-mutation-and-compatibility-proof).
 

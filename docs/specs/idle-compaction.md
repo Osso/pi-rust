@@ -1,11 +1,9 @@
 # Idle compaction
 
-Preserve frozen `core/idle-compaction.ts` and AgentSession's idle prompt-cache compaction lifecycle. [Traceability](../porting/traceability/idle-compaction.md) maps source and proof.
+Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compaction lifecycle. [Traceability](../porting/traceability/idle-compaction.md) maps source and proof.
 
 ## What it must do
 
-- [x] Compute due time at 90% of the cache lifetime: model names that start with `claude-` use 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
-- [x] Preserve numeric timestamps. The current TTL selection uses explicit string conditions and a default; it does not use a plain-object TTL map.
 - [x] Schedule after dispatch finalization; compact once at the due time with reason `idle`, without retrying the turn.
 - [x] Recheck settings, latest-message reference, model, queues, disposal and manual-compaction boundary before execution. Equal-valued replacement does not retain the scheduled reference.
 - [x] Schedule restored contexts at session-start/reload and skip observers/errors; aborted messages remain eligible, matching the source's error-only exclusion.
@@ -26,10 +24,15 @@ Preserve frozen `core/idle-compaction.ts` and AgentSession's idle prompt-cache c
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_idle_compaction.rs`: actual-frozen API/model/token/timestamp/total-token cases.
 - `crates/pi-coding-agent/tests/agent_session.rs`: scheduler lifecycle, restore/reload, queue/model/disposal/manual-boundary, branch-navigation, process-restart, configured pool-member eligibility, and Codex pool-member TTL tests.
 
+- `crates/pi-coding-agent/tests/own_key_tables.rs` — unknown API uses the five-minute cache lifetime.
+- `crates/pi-coding-agent/tests/agent_session_codex_pool_deadline.rs` — Codex pool-member deadline.
+
 ## Known gaps (current cycle)
+
+- [ ] Compute due time at 90% of the cache lifetime: model names that start with `claude-` use 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens — no automated test since the TS oracle removal.
+- [ ] Preserve numeric timestamps. The current TTL selection uses explicit string conditions and a default; it does not use a plain-object TTL map — no automated test since the TS oracle removal.
 
 - [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 

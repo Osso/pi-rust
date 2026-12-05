@@ -17,9 +17,9 @@ Frozen `core/extensions/types.ts`, `core/event-bus.ts:19-23`, and their callers 
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-core/src/core/extensions/types.rs`: UI result contract.
-- `crates/pi-coding-agent-core/src/core/event_bus.rs`: callback error transport and catch logging.
-- `crates/pi-coding-agent-core/src/core/desktop_notification.rs`: shared original-throw console reporter.
+- `crates/pi-coding-agent-tools/src/core/extensions/types.rs`: UI result contract.
+- `crates/pi-coding-agent-data/src/core/event_bus.rs`: callback error transport and catch logging.
+- `crates/pi-coding-agent-data/src/core/desktop_notification.rs`: shared original-throw console reporter.
 - Native bundled extensions, examples, host UI adapters and test hosts implement the same result boundary.
 
 ## Tests asserting this spec

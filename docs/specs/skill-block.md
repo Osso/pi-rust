@@ -1,6 +1,6 @@
 # Skill block parsing
 
-This specification covers the typed Rust boundary for parsing a complete skill block from user-message text, ported from `packages/coding-agent/src/core/skill-block.ts:1-22`. The pinned package export is near `packages/coding-agent/src/index.ts:281`; the Rust crate-root export is proven separately from the direct-module type proof. Pinned differential/oracle proof covers the same representable input boundary.
+This specification covers the typed Rust boundary for parsing a complete skill block from user-message text, ported from `packages/coding-agent/src/core/skill-block.ts:1-22`. The pinned package export is near `packages/coding-agent/src/index.ts:281`; the Rust crate-root export is proven separately from the direct-module type proof.
 
 ## Rust API
 
@@ -24,19 +24,16 @@ This specification covers the typed Rust boundary for parsing a complete skill b
 - `crates/pi-coding-agent-core/src/core/mod.rs` — public `core` exports.
 - `crates/pi-coding-agent/src/lib.rs` — crate-root public exports.
 - `crates/pi-coding-agent/tests/skill_block.rs` — focused behavioral coverage.
-- `crates/pi-coding-agent/tests/differential_skill_block.rs` — persistent pinned differential runner.
-- `crates/pi-coding-agent/tests/differential_skill_block/fixtures.rs` — 10 contiguous semantic fixture requests (`13138..=13147`).
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/skill_block.rs`
-- `crates/pi-coding-agent/tests/differential_skill_block.rs`
 
-## Differential/oracle proof
+## Behavioral coverage
 
-- [x] Compare 10 persistent requests (`13138..=13147`) covering valid records, mismatch cases, exact LF anchoring, first-quote boundaries, the earliest closing delimiter whose trailing grammar completes the anchored match, suffix grammar, JavaScript trim characters, U+001C preservation, Unicode, NUL, and full-input anchoring.
+- [x] Parse valid records and reject mismatches. Require exact LF anchoring, first-quote boundaries, a closing delimiter whose remaining text satisfies the grammar, and the correct suffix grammar. Preserve JavaScript trim semantics, U+001C, Unicode, NUL, and full-input anchoring.
 
-- [x] Prove exact required mutable `ParsedSkillBlock` fields and `parseSkillBlock` return type with a direct-module TypeScript fixture; runtime differential import proves the package public export.
+- [x] Expose the required mutable `ParsedSkillBlock` fields and `parseSkillBlock` return type through the Rust public API.
 - [x] Regression-test regex-candidate backtracking when an earlier closing delimiter leaves an invalid remainder; request `13141` remains within the original fixture range.
 
 

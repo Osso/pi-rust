@@ -4,11 +4,8 @@ The bounded catalog contract is the complete `IMAGE_MODELS` literal exported by 
 
 ## What it must do
 
-- [x] Preserve every record and field (including optional-field absence and exact floating-point values), with no supplements or source-absent records.
 - [x] Preserve provider/model insertion order and membership through static lists and lookups.
-- [x] Return full matching records for all source IDs and absence for all seven removed native-only IDs; missing provider/model sentinels return absence/empty lists.
 - [x] Static OpenRouter provider catalog consumption preserves all full records in source order, without invoking auth, refresh or generation.
-- [x] Single-model and model-list getters return independent copies; caller mutations cannot change later getter results or the embedded catalog.
 
 ## How it works
 
@@ -24,14 +21,14 @@ The bounded catalog contract is the complete `IMAGE_MODELS` literal exported by 
 
 ## Tests asserting this spec
 
-- `crates/pi-ai/tests/differential_image_models.rs`: actual frozen literal vs full native values; explicit ordered keys/lists; every source plus removed-ID lookup; full static provider records.
-- `crates/pi-ai/tests/image_models.rs`: concrete names, modalities, prices/f64 bits, removed IDs and absent branches.
-- `crates/pi-ai/tests/openrouter_images_provider.rs`: full static provider/collection catalog equality instead of old count/first-record checks.
-- `crates/pi-ai/tests/approved_image_delta.rs`: current-source and native single/list copy isolation for scalar, nested and list mutations.
+- `crates/pi-ai/tests/image_models.rs`: selected names, modalities, prices and missing-model/provider lookups.
+- `crates/pi-ai/tests/openrouter_images_provider.rs`: static provider/collection catalog equality.
 
 ## Known gaps (current cycle)
 
-- None for the bounded catalog and copy-on-read contract.
+- [ ] Preserve every record and field (including optional-field absence and exact floating-point values), with no supplements or source-absent records — no automated test since the TS oracle removal.
+- [ ] Return full matching records for all source IDs and absence for all seven removed native-only IDs; missing provider/model sentinels return absence/empty lists — no automated test since the TS oracle removal.
+- [ ] Single-model and model-list getters return independent copies; caller mutations cannot change later getter results or the embedded catalog — no automated test since the TS oracle removal.
 
 ## Out of scope
 

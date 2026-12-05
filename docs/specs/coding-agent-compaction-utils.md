@@ -27,7 +27,6 @@ This spec covers file-operation tracking and summary text helpers in `packages/c
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_compaction.rs`
 - `crates/pi-coding-agent/tests/compaction_utils.rs` — includes the signed-narration/private-thinking regression.
 - `crates/pi-coding-agent/tests/compaction_generation.rs`
 - `crates/pi-coding-agent/tests/branch_summarization.rs`

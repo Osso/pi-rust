@@ -1,6 +1,6 @@
 # CURRENT_SESSION_VERSION
 
-This specification covers `packages/coding-agent/src/core/session-manager.ts:52` at pinned TypeScript commit `532f7d12cd19235081bd4d6e425bde185652d86f`. The coding-agent package re-exports the constant from `packages/coding-agent/src/index.ts:241`. Focused production is committed as `1b78900`; differential work is at `c039d67`.
+This specification covers `packages/coding-agent/src/core/session-manager.ts:52` at pinned TypeScript commit `532f7d12cd19235081bd4d6e425bde185652d86f`. The coding-agent package re-exports the constant from `packages/coding-agent/src/index.ts:241`.
 
 ## What it must do
 
@@ -8,7 +8,6 @@ This specification covers `packages/coding-agent/src/core/session-manager.ts:52`
 - [x] Preserve value `3.0` as `f64`.
 - [x] Preserve the package export without adding a `core` aggregate re-export.
 - [x] Keep the source session-header contract explicit: `version?: number` has no integer validation, so the literal source constant does not justify a narrower Rust type.
-- [x] Prove the exact public-index literal type and runtime value through the real pinned package index.
 
 ## How it works
 
@@ -20,17 +19,14 @@ This specification covers `packages/coding-agent/src/core/session-manager.ts:52`
 - `crates/pi-coding-agent-core/src/core/mod.rs` — public module exposure without aggregate re-export.
 - `crates/pi-coding-agent/src/lib.rs` — crate-root re-export.
 - `crates/pi-coding-agent/tests/current_session_version.rs` — focused value/export proof.
-- `crates/pi-coding-agent/tests/differential_current_session_version.rs` and `.../mod.rs` — one-request differential proof.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/current_session_version.rs`
-- `crates/pi-coding-agent/tests/differential_current_session_version.rs`
 
 ## Bounded proof status
 
 - [x] Production commit `1b78900`; focused missing-API RED and exact committed GREEN pass.
-- [x] Differential/public-index proof commit `c039d67` adds exactly request `13179`; structured unsupported-operation RED and `1 passed, 0 failed` GREEN pass.
 
 ## Out of scope
 

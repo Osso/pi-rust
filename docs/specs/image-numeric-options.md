@@ -1,13 +1,10 @@
 # Image numeric cell options
 
-Match frozen `tui/src/components/image.ts` and its `terminal-image.ts` calculations for numeric cell limits. [Traceability](../porting/traceability/image.md) records proof.
+Support `tui/src/components/image.ts` and its `terminal-image.ts` calculations for numeric cell limits. [Traceability](../porting/traceability/image.md) records proof.
 
 ## What it must do
 
-- [x] Preserve fractional maxWidthCells until the component derives default maxHeightCells; do not narrow either option early.
-- [x] Preserve JavaScript Math.min/max NaN propagation into cell-size metadata and protocol output.
-- [x] Keep frozen Kitty/iTerm2 blank-line layout, explicit image ID retention and no-capability fallback.
-- [x] Cache by render width; invalidate before observing capability changes, preserving fallback callback effects.
+- [x] Keep Kitty/iTerm2 blank-line layout, explicit image ID retention and no-capability fallback.
 
 ## How it works
 
@@ -23,11 +20,13 @@ Match frozen `tui/src/components/image.ts` and its `terminal-image.ts` calculati
 
 ## Tests asserting this spec
 
-- `crates/pi-tui/tests/differential_image_component_numbers.rs`:420 frozen component cases.
-- `crates/pi-js-compat/tests/differential_number_math.rs`: 121 same-bit min/max pairs including signed zero and NaN GREEN.
-- Existing `differential_components`, `differential_terminal_image`, `raw_images`, `terminal_image` regression consumers remain adapted to f64.
+- `crates/pi-tui/tests/terminal_image.rs` — protocol output and image sizing.
 
 ## Known gaps (current cycle)
+
+- [ ] Preserve fractional maxWidthCells until the component derives default maxHeightCells; do not narrow either option early — no automated test since the TS oracle removal.
+- [ ] Preserve JavaScript Math.min/max NaN propagation into cell-size metadata and protocol output — no automated test since the TS oracle removal.
+- [ ] Cache by render width; invalidate before observing capability changes, preserving fallback callback effects — no automated test since the TS oracle removal.
 
 - [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 

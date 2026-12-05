@@ -1,11 +1,11 @@
 # Structured questions
 
-Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/agents-core/src/question-relay-tools.ts` at `4f9e6f8a4` govern user questions and child-parent question relay.
+The question tools support local user questions and child-parent question relay.
 
 ## What it must do
 
 - [x] Reject omitted/nonboolean blocking before UI availability and question validation; options are optional for free text.
-- [x] Register child-aware ask_questions and answer_question with exact frozen metadata and tool order (12 tools).
+- [x] Register child-aware ask_questions and answer_question in tool order.
 - [x] Relay child requests to the direct parent with child-scoped request IDs; nonblocking returns queued, blocking cancellation retains the sent request.
 - [x] Route parent answers only to active direct children in the same persisted control store; blocking claims only its exact child/request and returns durable-acceptance metadata.
 - [x] Persist tool-result mailbox receipts before deleting claimed answers; do not append the tool result twice.
@@ -15,14 +15,12 @@ Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/
 - [x] Close the inline panel on a Supervisor answer or blocking turn abort without waiting for it to render. Leave a covering dialog open.
 - [x] A nonblocking Supervisor setup error still returns a queued result. Send the correlated failure to the inbox and show it as an error notification.
 - [x] On local answer, cancellation, blocking abort, or panel failure, stop the reply watcher and withdraw the submitted question; nonblocking Supervisor answers use the Supervisor inbox title and are excluded from user-answer readers.
-- [x] Match frozen tab navigation, free text, Other, multi-select source-order formatting, partial cancellation, submission, and rendering. Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
+- [x] Support tab navigation, free text, Other, multi-select source-order formatting, cancellation and submission.
 
 - [x] Desktop notification send/close failures log at the frozen catch boundary and do not cancel the question panel. Native notifier/handle boundaries retain `CallbackError`, including arbitrary throws and raw UTF-16.
 - [x] Pass the explicit SDK session to ask-questions notifications. Use its trimmed session name, or the cwd basename and first eight session-ID units when the name is empty; do not depend on the runtime provider.
 
-- [x] Render answers on the call row as results arrive. A retained result component is returned unchanged, including its existing text; incompatible retained call components fail with the frozen TypeError.
 - [x] In RPC mode, use `ExtensionUiContext.questions` when the UI supports it. Forward the original questions with their property order, including options and optional `preview`, plus `blocking` and the tool-call ID. Preserve per-UI FIFO and let user abort or a winning Supervisor answer dismiss the active RPC dialog. Return the frozen unavailable error when the RPC UI does not support questions.
-- [x] Emit queued result details in this order: `blocking`, `queued`, `requestId`, `questions`, `answers`, `cancelled`, then `metadata` when present.
 
 ## How it works
 
@@ -45,19 +43,21 @@ Paths above are relative to `crates/pi-coding-agent/`.
 - `crates/pi-coding-agent/tests/question_relay.rs`
 - `crates/pi-coding-agent/tests/ask_questions_tool.rs`
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::supervisor_answer_closes_visible_and_covered_questions_before_render`
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs::rpc_queued_questions_preserve_frozen_request_and_result_bytes`
 - `crates/pi-coding-agent/tests/differential_question_queue.rs` — RPC answer, FIFO, abort, nonblocking delivery, and Supervisor-win dialog dismissal.
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_panel.rs` (unit tests)
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_supervisor.rs` (unit tests)
-- `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs::registration_metadata_matches_the_pinned_typescript_registration`
-- `crates/pi-coding-agent/tests/differential_session_tools.rs::ask_questions_tool_differential`
+- `crates/pi-coding-agent/tests/agents_core_runtime.rs::mailbox_registration_includes_question_relay_tools`
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox.rs::question_tool_result_persists_receipt_before_consuming_answer`
 
 ## Known gaps (current cycle)
 
 - [x] Five production mutants are killed by behavioral failures; all source restored.
 - [x] Lone-surrogate text/details: result text is `JsString` and details are lossless `JsValue` (`lossless_session::question_parser_and_answer_results_keep_raw_units_and_metadata`, `raw_queue_tests::queued_answer_body_keeps_raw_request_question_and_answer_units`); the panel-rendering mismatch is closed. See [panel traceability](../porting/traceability/ask-questions-panel.md#e731bb033-line-formatting-and-editor-label-re-pin). This is not a typed-core exclusion.
-- [x] Six exact frozen malformed/unchecked answer payload cases pass, retaining source cast behavior.
+- [ ] Preserve the specified registration metadata for child-aware question tools — no automated test since the TS oracle removal.
+- [ ] Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property — no automated test since the TS oracle removal.
+- [ ] Render answers on the call row as results arrive. A retained result component is returned unchanged, including its existing text; incompatible retained call components fail with a TypeError — no automated test since the TS oracle removal.
+- [ ] Emit queued result details in this order: `blocking`, `queued`, `requestId`, `questions`, `answers`, `cancelled`, then `metadata` when present — no automated test since the TS oracle removal.
+- [ ] Preserve malformed/unchecked answer payload cast behavior — no automated test since the TS oracle removal.
 - [x] Late-reply 500ms poll and inactive/unavailable/parent-transport failure fixtures pass.
 
 ## Out of scope

@@ -1,6 +1,6 @@
 # Context usage estimate
 
-This specification covers the module-local `ContextUsageEstimate` interface from `packages/agent/src/harness/compaction/compaction.ts:200-208` and its Rust value boundary. Context-token estimation and compaction orchestration remain deferred. Current committed revisions: production `6d51639`; differential and direct-module proof `a4d33ae`.
+This specification covers the module-local `ContextUsageEstimate` interface from `packages/agent/src/harness/compaction/compaction.ts:200-208` and its Rust value boundary. Context-token estimation and compaction orchestration remain deferred.
 
 ## What it must do
 
@@ -8,7 +8,7 @@ This specification covers the module-local `ContextUsageEstimate` interface from
 - [x] Preserve required fields in source order: `tokens: f64`, `usage_tokens: f64`, `trailing_tokens: f64`, and `last_usage_index: Option<f64>`.
 - [x] Derive `Debug` only without constructors, serialization, validation, normalization, or integer narrowing.
 - [x] Preserve ordinary values, `None`/`Some` index states, public mutation, signed zero, subnormals, finite extremes, infinities, and distinct NaN payloads in every numeric field.
-- [x] Prove the pinned direct-module interface's exact required shape, `number | null` index, public mutation, and unrestricted number assignments without public-index proof or runtime-construction claims.
+- [x] Keep the required fields, optional index, public mutation and unrestricted number assignments.
 
 ## How it works
 
@@ -19,12 +19,10 @@ This specification covers the module-local `ContextUsageEstimate` interface from
 
 - `crates/pi-agent-core/src/harness/compaction/mod.rs` — module-local value record.
 - `crates/pi-agent-core/tests/context_usage_estimate.rs` — focused field, mutation, Debug, optional-state, and binary64 proof.
-- `crates/pi-agent-core/tests/differential_truncate/context_usage_estimate.rs` — eight source-shaped differential request groups.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/context_usage_estimate.rs`
-- `crates/pi-agent-core/tests/differential_truncate/context_usage_estimate.rs`
 
 ## Final integration proof
 
@@ -34,7 +32,6 @@ This specification covers the module-local `ContextUsageEstimate` interface from
 
 ## Verification closure
 
-
 ## Out of scope
 
-`estimateContextTokens`, `calculateContextTokens`, `getLastAssistantUsageInfo`, message and usage models, token estimation, compaction preparation/orchestration, constructors, serialization, production validation/normalization, integer narrowing, package or harness-root exports, `DEFAULT_COMPACTION_SETTINGS`, dependencies, and unrelated compaction APIs remain deferred. The differential adapter uses final source-shaped records only; it does not call or reimplement the producer. Invalid JavaScript runtime values and lone UTF-16 surrogate strings remain outside the typed Rust boundary.
+`estimateContextTokens`, `calculateContextTokens`, `getLastAssistantUsageInfo`, message and usage models, token estimation, compaction preparation/orchestration, constructors, serialization, production validation/normalization, integer narrowing, package or harness-root exports, `DEFAULT_COMPACTION_SETTINGS`, dependencies, and unrelated compaction APIs remain deferred. Invalid JavaScript runtime values and lone UTF-16 surrogate strings remain outside the typed Rust boundary.

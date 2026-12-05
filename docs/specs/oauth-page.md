@@ -19,7 +19,6 @@ Port frozen `packages/ai/src/utils/oauth/oauth-page.ts` at `4f9e6f8a4`. [Traceab
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/oauth_page.rs` — escaping and optional details.
-- `crates/pi-ai/tests/differential_oauth/mod.rs` — complete HTML comparisons with frozen source.
 
 ## Known gaps (current cycle)
 

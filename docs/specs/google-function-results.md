@@ -4,10 +4,9 @@ The shared Google API converter turns tool results into GenerateContent `functio
 
 ## What it must do
 
-- [x] Join tool-result text blocks with newlines, then use JavaScript `trim()` only to decide whether text is present. When the raw joined text is nonblank, remove unmatched UTF-16 surrogates from it and preserve its whitespace. Do not test for blank text again after removing surrogates.
 - [x] Treat whitespace-only text as absent. Use an empty response string when there are no images; use `(see attached image)` when images are present.
 - [x] Keep image parts in the source-selected location: inside `functionResponse.parts` for supported Gemini models, or in a separate user turn otherwise.
-- [x] Include call and response IDs for Claude, GPT-OSS, and Gemini 3-or-later model IDs recognized by the frozen helper.
+- [x] Include call and response IDs for Claude, GPT-OSS, and Gemini 3-or-later model IDs recognized by the model-ID helper.
 
 ## How it works
 
@@ -21,13 +20,12 @@ The shared Google API converter turns tool results into GenerateContent `functio
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/google_shared.rs::whitespace_only_tool_result_text_uses_the_empty_or_image_response` — concrete native output for BOM-only text, whitespace with an image, and nonblank text preservation.
-- `crates/pi-ai/tests/differential_google_shared.rs::google_tool_result_text_presence_uses_frozen_trim_semantics` — actual-source comparisons for the same request values.
-- `crates/pi-ai/tests/differential_google_shared.rs::gemini_three_tool_calls_and_results_keep_ids_like_frozen` — actual-source ID preservation across Studio and Vertex, including Gemini 3.6.
-- `crates/pi-ai/tests/differential_google_shared.rs::all_google_shared_helper_exports_match_frozen` — checks the helper result for Gemini 3 model IDs.
+
+- `crates/pi-ai/tests/google_shared.rs` — image placement and required model call IDs.
 
 ## Known gaps (current cycle)
 
-None in this scoped function-result contract.
+- [ ] Join tool-result text blocks with newlines, then use JavaScript `trim()` only to decide whether text is present. When the raw joined text is nonblank, remove unmatched UTF-16 surrogates from it and preserve its whitespace. Do not test for blank text again after removing surrogates — no automated test since the TS oracle removal.
 
 ## Out of scope
 

@@ -7,7 +7,7 @@ Human provider error text retains exact JavaScript UTF16 units through the froze
 - [x] Preserve unmatched human error units in `AssistantMessage.error_message`, emitted Error events and JSON persistence.
 - [x] Preserve SDK inner error payloads and human `metadata.raw`; structured JSON formatting follows source stringification.
 - [x] Keep parser error message data authoritative, including excerpts split across surrogate pairs.
-- [x] Preserve callback, retry-event/retry-limit and diagnostic human text; UTF16 retry/overflow classification retains frozen character semantics.
+- [x] Preserve callback, retry-event/retry-limit and diagnostic human text; UTF16 retry/overflow classification retains UTF-16 character semantics.
 
 ## How it works
 
@@ -29,7 +29,7 @@ Human provider error text retains exact JavaScript UTF16 units through the froze
 
 ## Known gaps (current cycle)
 
-- [x] Reconcile remaining base native-content fixture drift at the full-port integration gate: every `crates/pi-ai/tests/*.rs` file is compiled into a registered suite target, and the full workspace suite at `3fff8f9fe` passed them; see [classification](../porting/traceability/lossless-provider-errors.md#pre-existing-port-discrepancy).
+- No additional gap identified in the retained native error tests.
 
 ## Out of scope
 

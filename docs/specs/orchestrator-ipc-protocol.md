@@ -3,7 +3,7 @@
 Port of frozen `packages/orchestrator/src/ipc/protocol.ts`. Native boundary decisions and proof scope: [Q3 proof](../porting/orchestrator-proof.md).
 
 ## What it must do
-- [x] encodeMessage; parseRequestLine/parseResponseLine: JS number and integer-key order, LF framing, and Node-compatible JSON syntax errors: foundation/differential + IPC errors.
+- [x] encodeMessage; parseRequestLine/parseResponseLine: JS number and integer-key order, LF framing, and Node-compatible JSON syntax errors.
 - [x] request interfaces/RequestMap/OrchestratorRequest: native OrchestratorRequest enum and six request discriminators.
 - [x] response interfaces/ResponseMap/ResponseFor; RpcClientMessage/RpcServerMessage/ProtocolMessage: native JSON response/event envelopes; shared coding-agent RpcCommand/RpcResponse/UI types reused, not copied; handler/stream fixtures exercise wire values.
 - [x] Request and RPC-client parsers require an object with a non-empty string `type`; response parsers also require boolean `ok`. Report context-specific parse and shape errors.
@@ -18,7 +18,6 @@ Port of frozen `packages/orchestrator/src/ipc/protocol.ts`. Native boundary deci
 
 ## Tests asserting this spec
 - `crates/pi-orchestrator/tests/foundation.rs`
-- `crates/pi-orchestrator/tests/differential.rs`
 - `crates/pi-orchestrator/tests/ipc.rs`
 - `crates/pi-orchestrator/tests/supervisor.rs`
 - `crates/pi-orchestrator/tests/lossless_ipc.rs`

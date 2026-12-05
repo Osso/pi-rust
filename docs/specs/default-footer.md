@@ -40,14 +40,13 @@ The `default-footer` extension renders the session path, branch, pull request, s
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/default_footer_extension.rs` — footer rendering, lifecycle events, branch behavior, reply speed, and session-cost updates.
-- `crates/pi-coding-agent/tests/differential_default_footer.rs` — current-pin full-render comparison.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/default_footer/pull_request.rs` — response validation.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/default_footer/pull_request_status.rs` — polling, branch races, process limits, errors, and disposal.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/default_footer/reply_speed.rs` — measurement boundaries and failed replies.
 
 ## Verification note
 
-- `UNVERIFIED-host`: frozen current-pin TypeScript comparisons for render and CLI behavior require Node 26.11.1; this host has Node 26.13.0. Targeted Rust behavior tests use a temporary fake GitHub executable; they do not make live GitHub calls.
+Targeted Rust behavior tests use a temporary fake GitHub executable; they do not make live GitHub calls.
 
 ## Out of scope
 

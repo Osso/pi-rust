@@ -4,9 +4,7 @@ Shared `pi_js_compat::collator::locale_compare_utf16` reproduces host-locale Nod
 
 ## What it must do
 
-- [x] Compare raw UTF-16 code units without replacing unpaired surrogates, including mixed valid/unpaired strings and valid surrogate pairs.
-- [x] Match direct Node pair-order signs across high/low surrogates, replacement character, ASCII case/numeric IDs, emoji, and canonically equivalent accented strings.
-- [x] Leave the existing UTF-8 collation backend unchanged; never select a lossy replacement backend on failure.
+See Known gaps.
 
 ## How it works
 
@@ -19,9 +17,13 @@ Shared `pi_js_compat::collator::locale_compare_utf16` reproduces host-locale Nod
 
 ## Tests asserting this spec
 
-- `crates/pi-js-compat/tests/image_generator_collation.rs` — 16 × 16 exact pair-order comparisons against Node.
+None.
 
 ## Known gaps (current cycle)
+
+- [ ] Compare raw UTF-16 code units without replacing unpaired surrogates, including mixed valid/unpaired strings and valid surrogate pairs — no automated test since the TS oracle removal.
+- [ ] Match Node pair-order signs across high/low surrogates, replacement character, ASCII case/numeric IDs, emoji, and canonically equivalent accented strings — no automated test since the TS oracle removal.
+- [ ] Leave the existing UTF-8 collation backend unchanged; never select a lossy replacement backend on failure — no automated test since the TS oracle removal.
 
 - [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`. The deployed `pi-rust` links the host ICU (`libicui18n.so.78`) and runs on all three production hosts.
 

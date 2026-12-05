@@ -1,14 +1,11 @@
 # Session archive storage
 
-The six frozen `core/session-archive-storage.ts` exports archive and restore session files without changing transcript bytes. [Traceability](../porting/traceability/session-archive-storage.md).
+Session archive storage archives and restores session files without changing transcript bytes. [Traceability](../porting/traceability/session-archive-storage.md).
 
 ## What it must do
 
-- [x] Compress and restore bidirectionally with TypeScript while preserving decompressed bytes and file modes.
-- [x] Roll back archive or restore publication when metadata relocation fails; preserve a newer surviving plain transcript.
-- [x] When a surviving plain transcript has archived metadata only on its plain path, clear that archived flag before removing an archive. Preserve archived-path relocation and newer plain-transcript precedence.
-- [x] Preserve original filesystem, decoder and metadata Error constructors, messages and properties.
-- [x] Match missing-file, already-archived, plain-file and existing-target short circuits without replacing input files.
+- [x] Compress and restore transcripts while preserving decompressed bytes.
+- [x] Roll back restore publication when metadata relocation fails.
 
 ## How it works
 
@@ -22,12 +19,16 @@ The six frozen `core/session-archive-storage.ts` exports archive and restore ses
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/repin_storage_archive.rs` (module in `suite_session_1`).
-- `crates/pi-coding-agent/tests/repin_session_storage.rs` — reciprocal bytes, modes, rollback and plain precedence.
+- `crates/pi-coding-agent/tests/idle_session_archive.rs` — archive lifecycle.
+- `crates/pi-coding-agent/tests/server_daemon.rs::daemon_unarchive_failure_preserves_archive_and_retry_publishes_update` — preserved compressed data and metadata after failed restore, then successful retry.
 
 ## Known gaps (current cycle)
 
-Current focused matrix, reciprocal tests, protected fixture checks, scoped lint and storage check pass. Whole manager/control acceptance remains separate.
+- [ ] Preserve file modes — no automated test since the TS oracle removal.
+- [ ] Roll back archive publication when metadata relocation fails; preserve a newer surviving plain transcript — no automated test since the TS oracle removal.
+- [ ] When a surviving plain transcript has archived metadata only on its plain path, clear that archived flag before removing an archive. Preserve archived-path relocation and newer plain-transcript precedence — no automated test since the TS oracle removal.
+- [ ] Preserve original filesystem, decoder and metadata Error constructors, messages and properties — no automated test since the TS oracle removal.
+- [ ] Handle missing-file, already-archived, plain-file and existing-target short circuits without replacing input files — no automated test since the TS oracle removal.
 
 ## Out of scope
 

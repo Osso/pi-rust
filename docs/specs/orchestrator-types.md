@@ -4,7 +4,7 @@ Port of frozen `packages/orchestrator/src/types.ts`. Native boundary decisions a
 
 ## What it must do
 - [x] InstanceStatus: all five concrete serde wire values in foundation.
-- [x] MachineRecord, InstanceRecord, RadiusRegistration: required/optional camelCase fields and omitted options: foundation; serialized records compared to TS storage fixtures.
+- [x] MachineRecord, InstanceRecord, RadiusRegistration: required and optional camelCase fields and omitted options.
 
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-types.md)
@@ -14,7 +14,6 @@ Port of frozen `packages/orchestrator/src/types.ts`. Native boundary decisions a
 
 ## Tests asserting this spec
 - `crates/pi-orchestrator/tests/foundation.rs`
-- `crates/pi-orchestrator/tests/differential.rs`
 
 ## Known gaps (current cycle)
 No additional in-slice gap beyond the proof boundary above.

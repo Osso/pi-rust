@@ -5,7 +5,7 @@ Frozen `packages/coding-agent/src/utils/syntax-highlight.ts` and `html.ts` at `4
 ## What it must do
 
 - [x] Preserve JS UTF-16 code units through code, language names, regex captures, HTML, formatter callbacks and return values.
-- [x] Match frozen named-language/alias highlighting for all 189 serialized grammars and the existing themed corpus.
+- [x] Highlight registered named languages.
 - [x] Select auto-detection for absent or empty language; retain raw subset strings without scalar conversion.
 - [x] Return exact unknown-language Error messages, including raw names, through `HighlightError.message` rather than panic or fallback output.
 - [x] Decode named/numeric HTML entities, including surrogate code points, and consume UTF-16 unit offsets.
@@ -24,10 +24,12 @@ Frozen `packages/coding-agent/src/utils/syntax-highlight.ts` and `html.ts` at `4
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/{syntax_highlight,differential_syntax_highlight,differential_syntax_highlight_grammars,lossless_syntax_highlight}.rs`.
-- `crates/pi-coding-agent/tests/{html,differential_html}.rs`.
+- `crates/pi-coding-agent/tests/syntax_highlight.rs`.
+- `crates/pi-coding-agent/tests/html.rs`.
 
 ## Known gaps (current cycle)
+
+- [ ] Named-language/alias highlighting for all 189 serialized grammars and the existing themed corpus — no automated test since the TS oracle removal.
 
 - [x] Caller adaptation and full compilation: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 - [x] Mathematica and R grammars (callback-based) are omitted; their code renders unhighlighted. Approved gap 2026-10-22 (AGENTS.md).

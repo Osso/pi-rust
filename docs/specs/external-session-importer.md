@@ -16,7 +16,7 @@ Import Codex and Claude transcripts through `codex/<id>` and `claude/<id>` alias
 
 - `crates/pi-coding-agent-tools/src/core/external_session_importer.rs` — source discovery, provider parsing, ID selection, message conversion, and destination reuse.
 - `crates/pi-coding-agent/tests/external_session_importer.rs` — provider import, filename fallback, sidechain filtering, and archive reuse behavior.
-- `crates/pi-coding-agent-tools/src/core/session_archive_storage.rs` — archived transcript resolution.
+- `crates/pi-coding-agent-storage/src/core/session_archive_storage.rs` — archived transcript resolution.
 
 ## Tests asserting this spec
 

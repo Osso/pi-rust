@@ -8,8 +8,8 @@ Agent-core exposes the typed filesystem, process-execution, compaction, and bran
 
 - [x] Expose every `FileErrorCode` literal through a closed Rust enum and exact `as_str()` mapping.
 - [x] Expose every `ExecutionErrorCode` literal through a closed Rust enum and exact `as_str()` mapping.
-- [x] Export the filesystem and process-execution Rust types through `pi_agent_core::harness` and invoke their TypeScript classes through the public agent package index.
-- [x] Export the compaction and branch-summary Rust types through `pi_agent_core::harness` and invoke their TypeScript classes through the public agent package index.
+- [x] Export the filesystem and process-execution Rust types through `pi_agent_core::harness`.
+- [x] Export the compaction and branch-summary Rust types through `pi_agent_core::harness`.
 
 ### Error values
 
@@ -25,7 +25,6 @@ Agent-core exposes the typed filesystem, process-execution, compaction, and bran
 - [x] Preserve `CompactionError` and `BranchSummaryError` constructor order, exact names, public message/code fields, and optional typed causes from `types.ts:183-211`.
 - [x] Preserve `Display` and `Error::source()` behavior after public field mutation.
 - [x] Prove both ordinary and cross-class nested cause chains with focused tests.
-- [x] Compare 10 normalized compaction/branch-summary constructor values directly with the pinned public-package TypeScript classes through `harness_error` requests `13036..=13045`, including ordinary and cross-class nested causes.
 
 ## How it works
 
@@ -37,18 +36,16 @@ Agent-core exposes the typed filesystem, process-execution, compaction, and bran
 - `crates/pi-agent-core/src/harness/mod.rs` — public harness exports.
 - `crates/pi-agent-core/tests/harness_errors.rs` — focused filesystem/execution constructor, field, code, cause, chain, and trait proof.
 - `crates/pi-agent-core/tests/compaction_errors.rs` — focused compaction/branch-summary constructor, field, code, cause, chain, mutation, and trait proof.
-- `crates/pi-agent-core/tests/differential_truncate/errors.rs` — 24 direct harness-error fixtures: filesystem/execution (`13000..=13013`) and compaction/branch-summary (`13036..=13045`); metadata/resource requests occupy `13014..=13035` in the persistent sequence.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/harness_errors.rs`
 - `crates/pi-agent-core/tests/compaction_errors.rs`
-- `crates/pi-agent-core/tests/differential_truncate/errors.rs`
-- `crates/pi-agent-core/tests/differential_truncate.rs`
 
 ## Known gaps (current cycle)
 
-- [x] The Node execution environment produces these errors from source-compatible branches and messages: `differential_node_env::node_filesystem_metadata_and_failure_matrix_matches_frozen`, `node_filesystem_mutation_failures_and_state_match_frozen`, `node_env_exec_environment_and_spawn_failures_match_frozen` ([trace](../porting/traceability/harness-nodejs-env.md)).
+- [ ] The Node execution environment produces these errors from source-compatible branches and messages: `differential_node_env::node_filesystem_metadata_and_failure_matrix_matches_frozen`, `node_filesystem_mutation_failures_and_state_match_frozen`, `node_env_exec_environment_and_spawn_failures_match_frozen` ([trace](../porting/traceability/harness-nodejs-env.md)) — no automated test since the TS oracle removal.
+
 - [x] Compaction and branch-summary producers return aborted/failure errors as `Result` values: `compaction::returns_error_results_for_failed_or_aborted_summary_generations`, `returns_compaction_error_results_without_throwing`, `returns_turn_prefix_compaction_errors_without_throwing`, `branch_summarization::returns_branch_summary_errors_for_failed_or_aborted_generations`.
 
 ## Out of scope

@@ -23,8 +23,6 @@ This spec covers `packages/coding-agent/src/core/compaction/branch-summarization
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/branch_summarization.rs`
-- `crates/pi-coding-agent/tests/differential_compaction.rs`
-- `crates/pi-coding-agent/tests/differential_compaction_generation.rs`
 
 ## Known gaps (current cycle)
 

@@ -10,7 +10,6 @@ This specification covers the typed `QueueMode` union from `packages/agent/src/t
 - [x] Re-export `QueueMode` from `pi_agent_core::harness` without a crate-root direct re-export.
 - [x] Cover both variants, literals, equality, copying, Debug output, and the harness-root import in focused behavioral tests.
 
-- [x] Keep the runtime final-literal differential proof separate from the strict package-index exact-union typeproof.
 - [x] Prove the package-index `QueueMode` union is exactly `"all" | "one-at-a-time"`, including both valid assignments and rejected empty/alternate literals.
 
 ## How it works
@@ -22,12 +21,10 @@ This specification covers the typed `QueueMode` union from `packages/agent/src/t
 - `crates/pi-agent-core/src/harness/types.rs` — closed enum and literal mapping.
 - `crates/pi-agent-core/src/harness/mod.rs` — harness-root re-export.
 - `crates/pi-agent-core/tests/queue_mode.rs` — focused behavioral/API proof.
-- `crates/pi-agent-core/tests/differential_truncate/queue_mode.rs` — one persistent plain-value differential group.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/queue_mode.rs`
-- `crates/pi-agent-core/tests/differential_truncate/queue_mode.rs`
 
 ## Final integration proof
 

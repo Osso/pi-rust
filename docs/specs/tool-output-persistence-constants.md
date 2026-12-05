@@ -1,6 +1,6 @@
 # Tool-output persistence constants
 
-This specification covers `packages/coding-agent/src/core/session-tool-output.ts:19-20` at pinned TypeScript commit `532f7d12cd19235081bd4d6e425bde185652d86f`. The coding-agent package re-exports both constants from `packages/coding-agent/src/index.ts:262-269`; Rust exposes the module and crate-root paths while `core` does not aggregate-re-export them. Focused production is committed as `1a8077a`; differential/public-index proof is committed as `66e30fa`.
+This specification covers `packages/coding-agent/src/core/session-tool-output.ts:19-20` at pinned TypeScript commit `532f7d12cd19235081bd4d6e425bde185652d86f`. The coding-agent package re-exports both constants from `packages/coding-agent/src/index.ts:262-269`; Rust exposes the module and crate-root paths while `core` does not aggregate-re-export them.
 
 ## What it must do
 
@@ -22,12 +22,10 @@ This specification covers `packages/coding-agent/src/core/session-tool-output.ts
 - `crates/pi-coding-agent-core/src/core/mod.rs` — public module exposure without aggregate re-exports.
 - `crates/pi-coding-agent/src/lib.rs` — crate-root re-exports.
 - `crates/pi-coding-agent/tests/session_tool_output_constants.rs` — focused value and export proof.
-- `crates/pi-coding-agent/tests/differential_tool_output_persistence_constants.rs` and `.../mod.rs` — one-request differential proof.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/session_tool_output_constants.rs`
-- `crates/pi-coding-agent/tests/differential_tool_output_persistence_constants.rs`
 
 ## Bounded proof status
 

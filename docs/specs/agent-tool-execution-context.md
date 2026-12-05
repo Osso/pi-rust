@@ -1,6 +1,6 @@
 # AgentToolExecutionContext
 
-This specification covers `packages/agent/src/types.ts:387-393` and its package export through `packages/agent/src/index.ts:145` at pinned TypeScript commit `532f7d12cd19235081bd4d6e425bde185652d86f`. Focused production is committed as `dd1cb19`; differential/public-index proof is committed as `4e524da`.
+This specification covers `packages/agent/src/types.ts:387-393` and its package export through `packages/agent/src/index.ts:145` at pinned TypeScript commit `532f7d12cd19235081bd4d6e425bde185652d86f`. Focused production is committed as `dd1cb19`.
 
 ## What it must do
 
@@ -10,14 +10,12 @@ This specification covers `packages/agent/src/types.ts:387-393` and its package 
 - [x] Preserve unrestricted source `number` values through Rust `f64`, including the focused binary64 bit patterns.
 - [x] Preserve absent and present optional `agentId` states and representable strings, including Unicode, NUL, and newline content.
 - [x] Cover the module path, harness-root path, mutation, optional states, binary64 values, and strings in the focused test; GREEN is 5 passed and 0 failed.
-- [x] Prove the exact public-index interface shape, mutability, optionality, and `number` identity.
 
 ## Implementation inventory
 
 - `crates/pi-agent-core/src/harness/types.rs` — value record.
 - `crates/pi-agent-core/src/harness/mod.rs` — harness-root re-export.
 - `crates/pi-agent-core/tests/agent_tool_execution_context.rs` — focused behavioral proof.
-- `crates/pi-agent-core/tests/differential_truncate/agent_tool_execution_context.rs` — eight source-shaped differential groups.
 
 ## Focused proof
 
@@ -25,7 +23,6 @@ This specification covers `packages/agent/src/types.ts:387-393` and its package 
 - GREEN: `/tmp/pi-rust-agent-tool-execution-context-green.out` records 5 passed and 0 failed.
 - Targeted denied-warning Clippy, formatting, and diff checks pass in `/tmp/pi-rust-agent-tool-execution-context-clippy.out`, `/tmp/pi-rust-agent-tool-execution-context-fmt.out`, and `/tmp/pi-rust-agent-tool-execution-context-diff.out`.
 - Changed-Rust/TypeScript/JavaScript readability artifacts report no threshold violations or suppressions.
-- Differential RED/GREEN, direct public-index typeproof, Node syntax, bounded formatting/diff, and targeted differential Clippy pass.
 
 ## Boundary
 
@@ -37,7 +34,7 @@ The record preserves lifecycle metadata shape only. It does not implement timest
 
 - [x] At code/proof HEAD `4e524da`, `cargo test --workspace --all-targets` passes with `271 passed, 0 failed, 2 ignored`.
 - [x] Workspace check and all-target/all-feature Clippy with `-D warnings` pass.
-- [x] Final oracle/typeproof, both Node syntax checks, formatting, and slice-range diff checks exit 0.
+- [x] Formatting and slice-range diff checks exit 0.
 - [x] Changed Rust/TypeScript/JavaScript readability, documentation, dependency/lock, and clean-pin audits pass.
 - [x] The Rust worktree is clean at `4e524da`; the source worktree is clean at `532f7d12cd19235081bd4d6e425bde185652d86f`.
 

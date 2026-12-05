@@ -1,6 +1,6 @@
 # Codex usage reports
 
-The `codex-usage` extension implements `/usage` reports for Codex accounts, Claude bridge accounts, OpenAI API spend, and supported DeepSeek-pool providers. The frozen source is `packages/coding-agent/extensions/codex-usage/src/`; the current Rust map is in [traceability](../porting/traceability/codex-usage.md).
+The `codex-usage` extension implements `/usage` reports for Codex accounts, Claude bridge accounts, OpenAI API spend, and supported DeepSeek-pool providers. See [traceability](../porting/traceability/codex-usage.md).
 
 ## What it must do
 
@@ -43,14 +43,12 @@ The `codex-usage` extension implements `/usage` reports for Codex accounts, Clau
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/codex_usage_extension.rs` — command routing, scope reports, reset-provider selection, OAuth refresh failures, redacted reset errors, partial errors, admin-key behavior, busy delivery, and the pinned provider wire oracle.
+- `crates/pi-coding-agent/tests/codex_usage_extension.rs` — command routing, scope reports, reset-provider selection, OAuth refresh failures, redacted reset errors, partial errors, admin-key behavior, busy delivery.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/deepseek.rs` — provider payload mapping, reset-period columns, epoch-zero resets, UTF-16 spacing, and the formatted pool table.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/openai_platform.rs` — UTC bucket boundaries, the asynchronous midnight clock case, UTF-16 spacing, and platform table formatting.
-- `crates/pi-coding-agent/tests/differential_codex_usage.rs` — existing Codex request and report oracle.
 
 ## Verification
 
-- [x] **VERIFIED (pinned Node v26.11.1 + Rust):** the provider wire oracle matches request methods, URLs, authorization headers, and report tables for the DeepSeek pool and OpenAI platform readers.
 - [x] **VERIFIED (Rust):** all 27 `codex_usage_extension` tests and 5 focused DeepSeek module tests pass. These include the asynchronous UTC-midnight case, reset-provider selection, reset error redaction, and UTF-16 currency text.
 
 ## Out of scope

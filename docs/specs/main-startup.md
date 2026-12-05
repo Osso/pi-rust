@@ -45,7 +45,6 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 - `crates/pi-coding-agent/tests/main_interactive.rs`: real PTY missing-model startup warning, resume selection, active and legacy archived rows with missing transcripts, and queued archive/cancel order.
 - `crates/pi-coding-agent/tests/startup_ui.rs`: validated picker result, failed validation/retry and cancel at the terminal boundary.
 - `crates/pi-coding-agent/tests/main_process.rs`: provider-without-model differential, configured Supervisor scope, and `startup_reports_runtime_diagnostics_before_list_and_print_dispatch` for exact source/native diagnostics before both CLI paths.
-- `crates/pi-coding-agent/tests/differential_catalog_startup.rs`: fresh catalog loading before registry/list-model output and offline-refresh cache preservation.
 - `crates/pi-coding-agent/tests/export_terminal.rs`: existing paths take precedence over external session aliases.
 - `crates/pi-coding-agent/tests/differential_migrations.rs`: frozen/native auth-write failure and retry.
 - `crates/pi-coding-agent/tests/server_daemon.rs`: actual `pi` process dispatches daemon, `--stdio`, and `--link` commands.

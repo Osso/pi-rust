@@ -15,7 +15,7 @@ Frozen `agent-session.ts:5432-5438` at `4f9e6f8a4` governs the extension-context
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-core/src/core/extensions/types.rs`: callback signatures.
+- `crates/pi-coding-agent-tools/src/core/extensions/types.rs`: callback signatures.
 - `crates/pi-coding-agent-core/src/core/agent_session.rs`: compact binding and callback dispatch.
 - `crates/pi-coding-agent/examples/extensions/trigger_compact.rs`: completion/error notification consumer.
 

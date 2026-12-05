@@ -22,7 +22,6 @@ The direct Azure OpenAI adapter is not part of this contract. See the [direct-pr
 - [x] If an HTTP error body fails during reading, discard the partial bytes and interpret the read error's message as the response text. Keep the HTTP status and headers.
 - [x] Remove one leading UTF-8 byte order mark from completed HTTP error bodies before parsing JSON or reporting plain text. Preserve interior marks.
 - [x] Name non-OpenAI providers in HTTP error prefixes; keep `OpenAI API error` for provider `openai`.
-- [x] Subtract cached and cache-write tokens from input tokens, and report each in its own usage field.
 - [x] Price usage at the `service_tier` value after `onPayload`; a response tier takes precedence.
 - [x] Price `fast` as priority: 2.5 for `gpt-5.5` and 2 for other models.
 - [x] Replay completed function calls with `status: "completed"`.
@@ -50,12 +49,13 @@ The direct Azure OpenAI adapter is not part of this contract. See the [direct-pr
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/differential_openai_responses.rs` — request, error, routing, service-tier (including `fast`), reasoning, retry-delay, and session-header differentials.
-- `crates/pi-ai/tests/differential_openai_responses_shared.rs` — frozen conversion and stream behavior, including cache-write usage, reasoning backfill/replay, trailing reasoning, completed tool-call status, and terminal image failure.
 - `crates/pi-ai/src/api/openai_sdk.rs` — `sse_defers_cr_tail_until_next_segment_or_clean_eof` is the focused native regression for CR CR at clean EOF and body rejection, with LF LF as the rejection control. The separate pinned SDK runtime probe is in `target/verify-pinned-openai-deferred-cr.log`.
 - `crates/pi-ai/tests/openai_responses_shared.rs` — native output-state assertions for malformed arguments, failed images, incomplete responses, and unfinished calls.
 - `crates/pi-ai/tests/types.rs` — `AssistantMessage.retryAfterMs` round-trip and omission.
 
 ## Known gaps (current cycle)
+
+- [ ] Subtract cached and cache-write tokens from input tokens, and report each in its own usage field — no automated test since the TS oracle removal.
 
 - OpenAI Completions and Codex retry-delay fields are tracked separately in [retry-after parsing](retry-after.md).
 

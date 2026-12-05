@@ -13,7 +13,6 @@
 - [x] Expose typed provider-attempt diagnostics through `StreamOptions.onDiagnostic` and forward the callback through `streamSimple`.
 - [x] Use the shared retry/quota and Retry-After rules. Report `onRetry.attempt` as the next 1-based attempt number, including `2` for the first retry.
 - [x] Clamp nonempty session IDs to 64 code points for `prompt_cache_key`, SSE affinity headers, and WebSocket request/session headers. Keep raw IDs for WebSocket cache identity and debug stats.
-- [x] Treat parsed HTTP errors as API errors, not network failures. Retry network errors by source error class rather than quota-message text.
 - [x] Clear the session ID for `cacheRetention: "none"`: omit SSE cache affinity and keep one-shot WebSocket requests outside the reusable session continuation.
 - [x] Keep WebSocket failure statistics keyed by the original session ID after cache clearing.
 - [x] Key reusable WebSockets by session, account and hosted tools.
@@ -59,19 +58,13 @@ Direct `streamSimple` setup throws are native Result errors. Only the lazy adapt
 - `crates/pi-ai/tests/openai_codex_responses.rs::session_headers_use_clamped_id_and_retention_none_omits_affinity`
 - `crates/pi-ai/tests/openai_codex_responses.rs::maps_usage_and_reasoning_tokens`
 - `crates/pi-ai/tests/openai_codex_responses.rs::does_not_keep_retry_after_from_recovered_sse_failure`
-- `crates/pi-ai/tests/openai_codex-responses.rs::websocket_retries_missing_cached_continuation_with_full_context_once`
-- `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_sse_api_http_errors_are_not_retried_as_transport_failures`
-- `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_retries_transport_errors_even_when_the_message_looks_like_quota`
-- `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_maps_cache_write_tokens_in_codex_usage`
-- `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_clamps_long_codex_session_ids_in_sse_and_websocket_headers`
-- `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_codex_session_headers_and_cache_key_use_clamped_id`
-- `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_missing_cached_continuation_retries_with_full_context`
-- `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_websocket_missing_context_preserves_liveness_diagnostic`
+- `crates/pi-ai/tests/openai_codex_responses.rs::websocket_retries_missing_cached_continuation_with_full_context_once`
 - `crates/pi-ai/tests/types.rs` (public event-type witness).
 
 ## Known gaps (current cycle)
 
-No assigned e731bb033 re-pin gaps remain. Approved input-shape, timer-overflow, native/owned/scalar, stack, and Node-runtime boundaries are recorded in [traceability](../porting/traceability/openai-codex-responses.md). No SSE fallback is added.
+- [ ] Treat parsed HTTP errors as API errors, not network failures. Retry network errors by source error class rather than quota-message text — no automated test since the TS oracle removal.
+
 
 ## Out of scope
 

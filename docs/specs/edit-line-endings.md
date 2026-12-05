@@ -6,7 +6,7 @@ Agent-core ports the pure line-ending and leading-BOM helpers used by the edit t
 
 ### Line-ending detection and conversion
 
-- [x] Expose `LineEnding::{CrLf,Lf}` with exact `as_str()` literals through `pi_agent_core::harness::tools::edit_diff` only.
+- [x] Expose `LineEnding::{CrLf,Lf}` with exact `as_str()` literals through `pi_coding_agent::core::tools::edit_primitives` only.
 - [x] Detect CRLF only when the first CRLF begins before the first LF; treat missing LF and lone CR as LF.
 - [x] Normalize every CRLF to LF, then every remaining CR to LF, preserving sequential quirks such as `\r\r\n`.
 - [x] Restore LF unchanged for `LineEnding::Lf`; replace every LF with CRLF for `LineEnding::CrLf`, including doubling an existing CRLF.
@@ -26,21 +26,18 @@ Agent-core ports the pure line-ending and leading-BOM helpers used by the edit t
 
 ## Implementation inventory
 
-- `crates/pi-agent-core/src/harness/tools/edit_diff.rs` — line-ending and BOM helpers.
-- `crates/pi-agent-core/src/harness/tools/mod.rs` — module-only public boundary.
-- `crates/pi-agent-core/tests/edit_line_endings.rs` — focused behavior proof.
-- `crates/pi-agent-core/tests/differential_truncate/edit_line_endings.rs` — eight pinned differential fixture groups (`13081..=13088`).
+- `crates/pi-coding-agent-tool-support/src/core/tools/edit_primitives.rs` — line-ending and BOM helpers.
+- `crates/pi-coding-agent-tool-support/src/core/tools/mod.rs` — module-only public boundary.
+- `crates/pi-coding-agent/tests/agent_core_edit_line_endings.rs` — focused behavior proof.
 - `run-tests.sh` — focused test registration.
 
 ## Tests asserting this spec
 
-- `crates/pi-agent-core/tests/edit_line_endings.rs`
-- `crates/pi-agent-core/tests/differential_truncate.rs`
-- `crates/pi-agent-core/tests/differential_truncate/edit_line_endings.rs`
+- `crates/pi-coding-agent/tests/agent_core_edit_line_endings.rs`
 
 ## Known gaps (current cycle)
 
-None for this bounded line-ending/BOM differential slice. Edit application, fuzzy matching, diff generation, and orchestration remain out of scope.
+None for these line-ending and BOM helpers. Edit application, fuzzy matching, diff generation, and orchestration remain out of scope.
 
 ## Out of scope
 

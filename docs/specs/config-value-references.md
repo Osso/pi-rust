@@ -58,9 +58,6 @@ Config values parse literals, environment templates, and shell commands, then re
 - `crates/pi-coding-agent/tests/config_value_references.rs` — focused parser/classification behavior.
 - `crates/pi-coding-agent/tests/config_value_status.rs` — focused explicit-map and deterministic process-environment behavior.
 - `crates/pi-coding-agent/tests/support/config_value_status_probe.rs` — shared self-spawned child-process probe.
-- `crates/pi-coding-agent/tests/differential_config_value_references.rs` — direct comparison entry point.
-- `crates/pi-coding-agent/tests/differential_config_value_references/fixtures.rs` — exact reference parser/classification fixtures.
-- `crates/pi-coding-agent/tests/differential_config_value_references/status.rs` — explicit/process environment status fixtures, including Unix non-Unicode bytes.
 
 ## Tests asserting this spec
 
@@ -71,9 +68,6 @@ Config values parse literals, environment templates, and shell commands, then re
 - `crates/pi-coding-agent-models/src/core/config_value.rs::default_shell_status_tests` — checks exit status, trimming, and the `execSync` buffer boundary.
 - `crates/pi-coding-agent/tests/model_registry_lossless_config.rs`
 - `crates/pi-coding-agent/tests/config_value_status.rs`
-- `crates/pi-coding-agent/tests/differential_config_value_references.rs`
-- `crates/pi-coding-agent/tests/differential_config_value_references/fixtures.rs`
-- `crates/pi-coding-agent/tests/differential_config_value_references/status.rs`
 
 ## Known gaps (current cycle)
 

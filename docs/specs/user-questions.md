@@ -6,7 +6,6 @@ User questions let a person send durable questions to a running main Pi session 
 
 ### Central storage
 - [x] Store question ID, parent ID, target host/session, question, status, answer, creation time, and answer time in the host control database.
-- [x] List questions newest first, with descending ID order when creation times match, and read one question by ID.
 - [x] Record or revise an answer and answer time; return false when the row does not exist.
 - [x] Remove open and answered question rows after three days from creation, regardless of status. Do not apply the general 24-hour completed-request retention to question requests.
 
@@ -38,15 +37,16 @@ User questions let a person send durable questions to a running main Pi session 
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/repin_control_user_questions.rs` — reciprocal schema, CRUD, ordering, null fields, and retention tests.
+- `crates/pi-coding-agent-storage/src/core/session_control_db/retention.rs::question_retention_includes_the_exact_three_day_cutoff`.
+- `crates/pi-coding-agent/tests/supervisor_session.rs` — question persistence and delivery.
 - `crates/pi-coding-agent/tests/answer_user_question.rs` — local and remote behavior, validation, revision wire output, and renderers; included by `suite_tools`.
-- `crates/pi-coding-agent/tests/differential_tools_index.rs`, `differential_core_leaves.rs`, `core_constants.rs`, and `agents_core_session_factories.rs` — frozen tool registration and capability proofs.
-- `crates/pi-coding-agent/tests/question_center.rs` — source/native listing, reads, answers, revisions, follow-ups, and mailbox state.
+- `crates/pi-coding-agent/tests/core_constants.rs` and `agents_core_session_factories.rs` — tool capability tests.
+- `crates/pi-coding-agent/tests/repin_control_question_requests.rs` — answer source and revision persistence.
 - `crates/pi-coding-agent/src/cli/questions_control.rs` and `questions_list.rs` — CLI behavior and table rendering tests.
 
 ## Known gaps (current cycle)
 
-None.
+- [ ] List questions newest first, with descending ID order when creation times match, and read one question by ID — no automated test since the TS oracle removal.
 
 ## Out of scope
 

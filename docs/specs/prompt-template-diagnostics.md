@@ -21,13 +21,11 @@ This specification covers the prompt-template diagnostic value contract from `pa
 - `crates/pi-agent-core/src/harness/prompt_templates.rs` — diagnostic code/type enums and value record.
 - `crates/pi-agent-core/src/harness/mod.rs` — harness-root diagnostic re-exports.
 - `crates/pi-agent-core/tests/prompt_template_diagnostic.rs` — focused literal, export, mutation, and string-boundary proof.
-- `crates/pi-agent-core/tests/differential_truncate/prompt_template_diagnostic.rs` — eight pinned plain-record differential groups (`13121..=13128`).
 - `run-tests.sh` — focused test registration.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/prompt_template_diagnostic.rs`
-- `crates/pi-agent-core/tests/differential_truncate/prompt_template_diagnostic.rs`
 
 ## Known gaps (current cycle)
 

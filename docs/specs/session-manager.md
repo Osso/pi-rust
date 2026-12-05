@@ -4,7 +4,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 
 ## What it must do
 
-- [x] Read TypeScript-created sessions and let TypeScript read native-created and appended records. Preserve entry order, unknown fields, omission versus null, UTF-16 carriers and frozen write bytes. Only independently allocated IDs/clocks differ; native assistant key order follows the existing approved exception.
+- [x] Read existing session records. Preserve entry order, unknown fields, omission versus null, and UTF-16 carriers. New IDs and timestamps are independently allocated; native assistant key order follows the existing approved exception.
 - [x] Keep setup entries in memory until the first user or assistant message, unless recovery persistence is requested. Use exclusive initial creation. When appending to a loaded transcript, add a newline after a complete unterminated JSONL record or truncate an incomplete final record. If the path is missing, propagate the source `stat` error rather than recreating it. On transcript persistence failure, roll back the appended entry and leaf so later entries still use the last persisted parent.
 - [x] `stop_persisting()` keeps the path and in-memory history while preventing later transcript writes.
 - [x] Preserve branch, label, compaction and context semantics. When selected ancestry stops before the root or a compaction boundary, load full history before branching, extracting, or forking; keep post-compaction forks on the active slice. Rechain extracted branches after removing labels and remap a compaction boundary that points to a removed label. Branch summaries record the previous leaf as `fromId`. After reopening an active slice, editing a compaction summary rewrites the full persisted transcript and keeps summarized prefixes and inactive branches. Restore the in-memory compaction entry if the rewrite fails. Migrate legacy entries before fork writes and invoke recursive destination mkdir to preserve source errors.
@@ -24,7 +24,6 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - [x] On POSIX, default session-root discovery follows directory links and preserves their alias paths. Broken links and links to files do not hide valid session directories.
 - [x] Without a control DB, global listing sorts by descending `modified`. Ties keep Node's directory enumeration order in the default sessions root, then its filename enumeration order within each directory.
 - [x] Windows directory junctions: recorded gap under the approved Windows-branch decision (AGENTS.md, 2026-10-22); POSIX behavior above is exact.
-- [x] Audit all 25 `258073c32` manager source commits and 11 changed manager test files. Behavioral deltas have focused or reciprocal frozen proof; type-only edits preserve runtime behavior.
 - [x] With a control DB, backfill each unindexed non-archived root once before listing. Write only normalized transcript paths absent from metadata, preserve indexed and metadata-only rows, exclude subagents, then mark the root. Return an empty list for no matches; do not rescan a root after it is indexed.
 - [x] During first-listing backfill, check normalized transcript paths against existing metadata before reading transcript bodies. Read previously unindexed transcripts to discover missing sessions. Preserve listing results and existing progress counts and notifications.
 
@@ -42,20 +41,22 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/repin_session_manager.rs` — current frozen reciprocal lifecycle, migrations, discovery, errors, relocation, first-message persistence, append rollback, trailing-line repair, stopped writes, active-slice metadata, indexed directory scope, metadata-cwd continue selection, default-root symlink discovery, reopened compaction-summary rewrite, ancestry reload, fork selection/migration, branch-summary source, branch-summary write-failure rollback, relative-directory lifecycle, relocated-tail repair, and extracted compaction-boundary repair.
-- `crates/pi-coding-agent/tests/repin_session_storage.rs` — archive-aware context reads by the original path and backfill rejection of a header without a string ID.
+- `crates/pi-coding-agent/tests/repin_session_manager.rs::stop_persisting_keeps_the_session_path_and_memory_but_stops_transcript_writes`.
+- `crates/pi-coding-agent/tests/repin_session_storage.rs` — cold-root backfill skips indexed transcript bodies.
 - `crates/pi-coding-agent/tests/export_terminal.rs` — global prefix export from tied sessions in the default root.
 - `very_large_compacted_histories_build_context_entries_iteratively` — full context projection after compaction.
-- `crates/pi-coding-agent/tests/session_manager.rs` and `differential_session_manager.rs` — traversal, metadata, settings, caps, writes and source comparisons.
-- `crates/pi-coding-agent/tests/session_manager_truthiness.rs`, `lossless_session_manager_io.rs` and `repin_session_storage.rs` — truthiness, raw UTF-16, archive/stream/inactive-history boundaries, and native index-backfill proofs.
+- `crates/pi-coding-agent/tests/session_manager.rs` — traversal, metadata, settings, caps and writes.
+- `crates/pi-coding-agent/tests/lossless_session_manager_io.rs` and `repin_session_storage.rs` — raw UTF-16, archive/stream/inactive-history boundaries, and native index-backfill tests.
 - `record_identity_tests` in the manager module — locked v1 collision delta versus frozen discrepancy.
-- `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — explicit DB open and reciprocal persisted cwd against the approved delta.
-- `crates/pi-coding-agent/tests/indexed_restore.rs` — indexed writable/read-only/continue restore against `fd5a8c9aa`, bounded actual read bytes, row absence/no DB fallback, exact legacy migration and reciprocal persisted entries/metadata.
-- `crates/pi-coding-agent/tests/server_remote.rs` and `agent_session.rs` — actual answer-time model metadata, source/native shared rows and the post-answer restriction baseline.
+- `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — explicit DB open and persisted cwd.
+- `crates/pi-coding-agent/tests/indexed_restore.rs::unindexed_open_follows_ancestors_past_the_cutoff_to_the_preceding_cwd`.
 
 ## Known gaps (current cycle)
 
-The whole `258073c32` manager audit and all six `e731bb033` source deltas are closed. Windows junction behavior remains unverified on this Linux host. The pinned source CLI relative-path test cannot start because `@earendil-works/pi-ai/dist/index.js` is missing; frozen manager-oracle tests cover the same path behavior. Final merge-train integration acceptance belongs to the parent.
+Windows junction behavior remains unverified on this Linux host.
+
+- [ ] Constructor and listing truthiness cases — no automated test since the TS oracle removal.
+- [ ] Existing TypeScript-created sessions remain readable, and new and appended records preserve the existing on-disk format, including exact write bytes except for independent IDs, timestamps and the approved assistant key order — no automated test since the TS oracle removal.
 
 ## Out of scope
 

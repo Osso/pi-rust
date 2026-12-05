@@ -4,9 +4,7 @@ Port frozen `packages/ai/src/auth/credential-store.ts` at `4f9e6f8a4`. [Traceabi
 
 ## What it must do
 
-- [x] Serialize modify/delete operations per provider during normal awaiting, while reads and other providers remain independent.
-- [x] Invoke modifiers with the current value after earlier writes complete. Store a returned credential; undefined retains and returns the current credential, including an absent entry.
-- [x] Preserve stored values when a modifier rejects, propagate the rejection and let later queued operations complete. Delete removes the entry; later writes can recreate it.
+See Known gaps for the requirements that no longer have automated tests.
 
 ## How it works
 
@@ -18,12 +16,15 @@ Port frozen `packages/ai/src/auth/credential-store.ts` at `4f9e6f8a4`. [Traceabi
 
 ## Tests asserting this spec
 
-- `crates/pi-ai/tests/credential_store.rs` — gated native queues compared with actual frozen queues.
+- `crates/pi-ai/tests/auth.rs`: credential resolution, refresh persistence, and preservation on OAuth refresh failure.
+
 - `crates/pi-ai/tests/auth_types_contract.rs` — original callback rejection preservation.
 
 ## Known gaps (current cycle)
 
-None within the approved scope.
+- [ ] Serialize modify/delete operations per provider during normal awaiting, while reads and other providers remain independent: no automated test since the TS oracle removal.
+- [ ] Invoke modifiers with the current value after earlier writes complete. Store a returned credential; undefined retains and returns the current credential, including an absent entry: no automated test since the TS oracle removal.
+- [ ] Preserve stored values when a modifier rejects, propagate the rejection and let later queued operations complete. Delete removes the entry; later writes can recreate it: no automated test since the TS oracle removal.
 
 ## Out of scope
 

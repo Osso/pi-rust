@@ -30,8 +30,6 @@ RPC JSONL framing ports `packages/coding-agent/src/modes/rpc/jsonl.ts` from the 
 
 ### Asynchronous errors
 
-- [x] Unhandled read failures reach the shared uncaught authority with exact Node stream error name/message/code/errno/syscall fields.
-- [x] Frozen-throwable line callbacks return `Result<(), CallbackError>`; a rejection from the asynchronous data/end listener is uncaught, not a silent task result. Frozen `jsonl.ts:25,38,49–50` has no enclosing catch/error listener.
 
 ## How it works
 
@@ -49,12 +47,12 @@ RPC JSONL framing ports `packages/coding-agent/src/modes/rpc/jsonl.ts` from the 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/rpc_jsonl.rs`
-- `crates/pi-coding-agent/tests/differential_rpc_jsonl.rs`
-- `crates/pi-coding-agent/tests/differential_rpc_jsonl/decoder.rs`
-- `crates/pi-coding-agent/tests/differential_rpc_jsonl/serialization.rs`
-- `crates/pi-coding-agent/tests/rpc_jsonl_errors.rs`: actual-source stream-error/callback-throw boundaries compared with native authority payloads.
+- `crates/pi-coding-agent/tests/rpc_jsonl_reader.rs`: line delivery, split UTF-8, EOF, and detachment.
 
 ## Known gaps (current cycle)
+
+- [ ] Unhandled read failures reach the shared uncaught authority with exact Node stream error name/message/code/errno/syscall fields — no automated test since the TS oracle removal.
+- [ ] Line callbacks that can reject return `Result<(), CallbackError>`; a rejection from the asynchronous data/end listener is uncaught, not a silent task result.  — no automated test since the TS oracle removal.
 
 The new-pin client slice proves byte-stream lifetime/errors only. Historical serializer-number and arbitrary decoded-string exclusions below remain pending revalidation; they are not new-pin parity evidence.
 

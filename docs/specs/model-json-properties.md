@@ -11,7 +11,6 @@
 - [x] Preserve nested cost and cost-tier unknown properties/native values and their interleaved key order.
 - [x] Preserve nested unknown properties and nested key order in typed compat objects.
 - [x] Preserve source override-spread/reconstruction ordering and property retention. models.json models are rebuilt from known fields, so unknown top-level keys drop as in frozen; compat keeps unknown keys in order.
-- [x] Preserve complete model JSON in RPC get_available_models/set_model/get_state: RPC serializes the registry model unchanged.
 
 ## How it works
 
@@ -35,12 +34,13 @@ Known thinking-level values retain exact UTF16 strings or explicit null. Missing
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs`: actual frozen cached-model JSON order, raw name/unknown text and explicit opaque/null rejection.
-- `crates/pi-coding-agent/tests/model_registry_repin.rs`: complete actual-source configuration models/errors/serialized order, including raw compat/null/unknown fields and nested UTF16 spread.
-- `crates/pi-coding-agent/tests/model_registry_compat_requests.rs`: actual-source models.json requests for16 removed fields and literal read controls.
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs::rpc_model_commands_return_registry_models_unchanged`: frozen and native RPC modes over one models.json return byte-equal models from get_available_models, set_model and get_state, with compat unknown keys in order and unknown top-level keys dropped by both.
+- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs`: raw names and unknown fields, invalid identifiers and null known fields.
+- `crates/pi-coding-agent/tests/model_registry_lossless_config.rs`: invalid raw identifiers and registry configuration.
+- `crates/pi-coding-agent/tests/model_registry.rs`: request configuration and merged routing.
 
 ## Known gaps (current cycle)
+
+- [ ] Preserve complete model JSON in RPC get_available_models/set_model/get_state: RPC serializes the registry model unchanged — no automated test since the TS oracle removal.
 
 - [x] Complete compat property carriers and registry/RPC integration proof. Catalog-cache unknown top-level fields are proven at the `Model` carrier (`differential_model_catalog_cache.rs`); RPC uses the same serializer (source inspection, not a cache-backed RPC run).
 - [x] Full constructor/test-fixture migration and all-target checkpoint for compat/thinking-map carriers; broader model/RPC closure remains above.

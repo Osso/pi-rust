@@ -1,6 +1,6 @@
 # Agents-core runtime
 
-The orchestration runtime follows `extensions/agents-core/src/` at frozen `258073c32`; the `4f9e6f8a4` source map and current extracted-module audit are recorded in its [module trace](../porting/traceability/agents-core.md). The trace maps source declarations, branches and proof.
+The agents-core runtime manages child-agent construction, admission, recovery, coordination, and lifecycle. See the [module trace](../porting/traceability/agents-core.md).
 
 ## What it must do
 
@@ -11,8 +11,7 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - [x] Spawned and attached child sessions register `search_parent_session_history` for direct-parent history. It follows `end_turn`, precedes optional browser `read`, and precedes conditional `end_design`.
 - [x] A child profile with nonempty `implementAs` receives `end_design` after the other child tools. Its closed handoff schema and metadata match the source; success switches to the exact implementation model and configured effort from the next request, while a repeat call fails with the pinned message.
 - [x] Missing profile models, unresolved model references, and targets without configured API keys return the pinned error text.
-- [x] The `spawn_agent` tool exposes the four current prompt guidelines in frozen order, with child-consultation limits and main-session-specific context/type defaults.
-- [x] The `attach_session_agent` schema includes the frozen descriptions for its `name`, `path`, and `sessionId` parameters.
+
 - [x] Browser read definitions use the supplied configuration root, or the module-import HOME snapshot. Reads outside that root fail.
 - [x] Attached factories restore archived transcripts, validate their session identity and cwd, bind extensions, and leave settings creation to SDK. They do not apply a separate permission override.
 - [x] Child settings inherit the parent's project-trust decision for the same cwd. For another cwd, use the stored trust decision; if unknown, trust only when that cwd has no trust-requiring project resources.
@@ -33,9 +32,7 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 ### Remote child grants (`77cc3aa79`)
 
 - [x] `grantHostAccess` is an optional boolean. Only `true` requests a new grant, and it requires a host other than the local host after trimming.
-- [x] A remote start sends any grant the parent holds for the destination. If the parent opts in, send the newly issued grant for the child and wait for acknowledgment before attaching or prompting it.
-- [x] New local descendants receive the parent's full held-grant map before session creation, even with fresh context.
-- [x] Revoke the exact host/session pair before stopping a finished worker, on failed setup after the child ID is known, or when attach fails after the hub opens. An active detach, a successful reattach, and a failed hub open do not revoke the pair.
+
 
 ### Child explore consultations
 
@@ -60,7 +57,6 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 
 - [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Pending lifecycle notices retain mailbox order; wait reads only referenced terminal agents, maps aborted agents to failed notices, and excludes explore consultations. Active wait setup reads non-terminal agents once and excludes explore consultations.
 - [x] Coordination wakes preserve their prompt. Wait tools return claimed mailbox references for durable session acceptance; they do not mark content delivered first. Bridge waits leave coordination wakes unconsumed for session delivery and consume other notification wakes.
-- [x] Preserve a waiting-for-input notice's optional thread ID so the coordination filter leaves it pending for the lifecycle path.
 - [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. An attached agent with no `parentId` contacts `main`; an empty parent ID remains empty. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
 - [x] List an attached agent with no stored `parentId` as a descendant of `main` without adding a parent to its stored snapshot.
 - [x] A session with child-agent listeners but no main listener rejects `main`/`supervisor` sends; offline main-session mail stays queued, and child-ID routing still reaches the child.
@@ -97,25 +93,29 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - `crates/pi-coding-agent/tests/multi_agent_store.rs`: descendant order and parentless attached-agent traversal.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory options, archive/metadata, profile/model and browser-read boundaries, spawned/attached parent-history registration, conditional `end_design` registration, next-request model/effort switch, repeat rejection, exact profile/model/API-key errors, and consultation tool/prompt restrictions.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — indexed-transcript filtering and current-cwd selection for path and ID attachment.
-- `crates/pi-coding-agent/tests/support/remote_child_grants.rs` — common-pin and native grant placement, inert lifecycle requests, and local inheritance.
-- `crates/pi-coding-agent/tests/server_remote/grant_roundtrip.rs` — common-pin live daemon pairs exercise opted-in child delivery, local descendant use, and revocation on completion in both directions.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages, shutdown, missing-transcript rejection, default-tree ID lookup, saved model/thinking restoration, consultation admission, result drain, wait isolation, and frozen marker cross-reads.
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_delivery.rs` — fresh shared-channel delivery and cursor advancement past a newer expired relay tail.
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox.rs` — idle delivery of after-tool-result steering when the turn ended without a tool result.
-- `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
-- `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
+- `crates/pi-coding-agent/tests/agents_core_runtime.rs::registration_exposes_the_source_tools_and_commands` — native tool order, spawn schema, and command registration.
+- `crates/pi-coding-agent/tests/agents_core_session_factories.rs::fresh_child_gets_its_own_session_with_only_the_assignment` — native child construction.
 - `wait_runtime.rs::tracked_read_failure_tests` — persisted error wakes and ordered terminal selection.
-- `agents_core_runtime.rs` — rename guards, validation order, exact result/details, state preservation, listing and completion text; bidirectional persistence through the frozen TypeScript oracle, plus `renaming_terminal_agent_preserves_completion_age_and_restores_name`.
-- `agents_core_session_factories.rs` and `differential_agents_core_deterministic.rs` — child exclusion and full tool registration metadata; consultation tests force disallowed tools through a faux provider.
+- `agents_core_runtime.rs` — rename guards, validation order, exact result/details, state preservation, listing and completion text; includes `renaming_terminal_agent_preserves_completion_age_and_restores_name`.
+- `agents_core_session_factories.rs` — child exclusion and tool order; consultation tests force disallowed tools through a faux provider.
 - `wait_runtime.rs::notification_performance_tests` — large terminal-history scan, aborted-notice selection, and explore-consultation filters.
-- `tests/repin_control_mailbox.rs::lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_take` — frozen thread-ID projection and coordination delivery boundary.
-- `agents_core_runtime.rs::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header` and `repin_multi_agent_store.rs::attached_parent_contact_and_explore_marker_roundtrip_both_ways` — attached-parent runtime routing and bidirectional persisted targets.
+- `agents_core_runtime.rs::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header` — attached-parent runtime routing.
 - `docs/porting/traceability/child-explore-consultation.md` — current-pin consultation behavior and proof map.
 - `VERIFIED` (2026-11-24): `tracked_terminal_wake_preserves_captured_agent_order` used expired 1970 terminal timestamps, which schema retention correctly removed when the test reopened the control DB. The fixture now uses current timestamps and its original order assertion passes 1/1 (`/tmp/pi-rust-repin2/storage5/tracked-terminal-wake-order.log`). See [multi-agent traceability](../porting/traceability/multi-agent-store.md#re-pin-258073c32-attached-parent-contact-and-wait-scans).
 
 ## Known gaps (current cycle)
 
-No child explore-consultation gap remains. The extracted dispatch, wait, and session-factory modules still have open whole-module audits in [coverage](../porting/coverage.md). Guarded `end_turn`, `search_parent_session_history`, browser `read`, and conditional `end_design` retain their existing registration order. See the [child-response trace](../porting/traceability/child-response.md).
+- [ ] The `spawn_agent` tool exposes the four prompt guidelines in order, with child-consultation limits and main-session-specific context/type defaults — no automated test since the TS oracle removal.
+- [ ] The `attach_session_agent` schema includes the specified descriptions for its `name`, `path`, and `sessionId` parameters — no automated test since the TS oracle removal.
+- [ ] A remote start sends any grant the parent holds for the destination. If the parent opts in, send the newly issued grant for the child and wait for acknowledgment before attaching or prompting it — no automated test since the TS oracle removal.
+- [ ] New local descendants receive the parent's full held-grant map before session creation, even with fresh context — no automated test since the TS oracle removal.
+- [ ] Revoke the exact host/session pair before stopping a finished worker, on failed setup after the child ID is known, or when attach fails after the hub opens. An active detach, a successful reattach, and a failed hub open do not revoke the pair — no automated test since the TS oracle removal.
+- [ ] Preserve a waiting-for-input notice's optional thread ID so the coordination filter leaves it pending for the lifecycle path — no automated test since the TS oracle removal.
+
+The extracted dispatch, wait, and session-factory modules still have open whole-module audits in [coverage](../porting/coverage.md).
 
 ## Out of scope
 

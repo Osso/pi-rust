@@ -1,6 +1,6 @@
 # Reason-bearing abort signals
 
-One shared native signal carrier matches Node AbortController/AbortSignal and the frozen `ai/src/utils/abort-signals.ts` consumers at `4f9e6f8a4`. [Semantics and proof](../porting/traceability/shared-abort.md).
+One shared native signal carrier implements Node AbortController/AbortSignal semantics. [Semantics and proof](../porting/traceability/shared-abort.md).
 
 ## What it must do
 
@@ -12,8 +12,7 @@ One shared native signal carrier matches Node AbortController/AbortSignal and th
 - [x] Await cancellation without lost wakeups; retain composite sources and release subscriptions/timers with their owners.
 - [x] Validate timeout's binary64 integer/uint32 domain with exact Node errors; normalize accepted oversized timer delays like Node.
 - [x] Share NativeNodeError from pi-js-compat::node_error, with no old core re-export. Preserve native human fields and arbitrary metadata; omit error.stack.
-- [x] Frozen combineAbortSignals preserves zero/single-input identity and forwards supplied reasons synchronously, including first pre-aborted input order.
-- [x] Its explicit cleanup removes listeners; discarding the wrapper while retaining its signal does not stop propagation. Combining supplied signals requires no async runtime.
+- [x] Combine abort signals with zero, one or multiple inputs. An already aborted input causes immediate cancellation. Explicit cleanup stops propagation.
 - [x] Codex SSE header fetch validates the timeout before fetch, receives the literal combined signal, and detaches combined listeners after header completion. Body completion never fabricates a signal abort; header timeout exposes TimeoutError DOMException to fetch and the frozen caller-facing timeout message.
 
 - [x] Anthropic OAuth token requests use an independent 30s timeout signal through fetch/body; reason-derived wrapping retains TimeoutError/code23 and native Error metadata/raw value formatting. Rust trait caller cancellation is not substituted for that frozen deadline.
@@ -40,10 +39,13 @@ One shared native signal carrier matches Node AbortController/AbortSignal and th
 
 ## Tests asserting this spec
 
-- `crates/pi-js-compat/tests/abort_signal.rs` — direct Node/frozen-consumer differential and native threaded wakeup/lifetime tests.
-- `crates/pi-ai/tests/differential_abort_combine.rs` and `oracle/abort-combine-oracle.ts` — exported helper's state/reason/identity, explicit cleanup and dropped-wrapper lifetimes.
+- `crates/pi-js-compat/tests/abort_signal.rs` — native threaded wakeup and lifetime tests.
+- `crates/pi-ai/tests/abort.rs` — zero, one and multiple inputs, cleanup and pre-aborted inputs.
 
 ## Known gaps (current cycle)
+
+- [ ] Combine abort signals with zero/single-input identity and synchronous reason forwarding, including first pre-aborted input order — no automated test since the TS oracle removal.
+- [ ] Discarding the wrapper while retaining its signal does not stop propagation. Combining signals requires no async runtime — no automated test since the TS oracle removal.
 
 - [x] Migrate production consumers off tokio_util CancellationToken; no compatibility aliases or token fallback.
 - [x] Propagate supplied reasons through Node IO nested causes and coding/provider consumers. Audit of every frozen `signal.reason`/`throwIfAborted` reader at the pin: harness `readFile` keeps the reason as the AbortError `cause` (`pi-agent-core::abort_reasons::in_flight_file_abort_preserves_supplied_reason_in_nested_node_cause`); agents-core child construction forwards it to the child signal (`agents_core_runtime::spawn_agent_fails_if_parent_turn_aborts_during_child_construction`); claude-memory-enrich reports an Error reason and otherwise `operation aborted` (`claude_memory_enrich_lifecycle::pre_aborted_signal_reports_its_error_reason_without_starting_a_child`); Codex hosted tools, auth, SDK wrappers and Google are the rows above. Write/edit/ask-secret/browser-cli throw fixed messages and auto-compaction discards the message once aborted, so the reason is not observable there; Mistral is retired.

@@ -4,24 +4,24 @@ This specification covers the direct-module edit records in `packages/agent/src/
 
 ## What it must do
 
-- [x] Expose `Edit` from `pi_agent_core::harness::tools::edit_diff`.
-- [x] Preserve exactly two public mutable required fields, in source order: `old_text: String` and `new_text: String`.
+- [x] Expose `Edit` from `pi_coding_agent::core::tools::edit_primitives`.
+- [x] Preserve exactly two public mutable required fields, in source order: `old_text: JsString` and `new_text: JsString`.
 - [x] Derive `Debug` only; add no constructors, defaults, cloning, equality, serialization, validation, or conversion behavior.
-- [x] Prove the real direct-module declaration, exact required mutable string fields, invalid missing/wrong/excess cases, and omission from the real `harness/tools` and package indexes.
+- [x] Expose both required mutable string fields from the edit primitives module.
 
 ## Implementation inventory
 
-- `crates/pi-agent-core/src/harness/tools/edit_diff.rs` — direct-module record.
-- `crates/pi-agent-core/tests/edit_record.rs` — focused field, string, mutation, and `Debug` proof.
-- `crates/pi-agent-core/tests/differential_truncate/edit_record.rs` — request `13181` source-shaped comparison.
+- `crates/pi-coding-agent-tool-support/src/core/tools/edit_primitives.rs` — direct-module record.
+- `crates/pi-coding-agent/tests/agent_core_edit_record.rs` — focused field, string, mutation, and `Debug` proof.
 
 ## Bounded proof status
 
 - [x] Focused RED/GREEN and production commit `7085ae5` for `Edit`.
-- [x] Differential RED at `7085ae5` and GREEN/typeproof commit `4b5fa7b` for request `13181`.
-- [x] Four independent raw source-shaped `Edit` cases compare through request `13181`; the erased interface has no runtime identity claim.
-- [x] `AppliedEditsResult` production/proof commit `39bb794`/`27ac88c` adds request `13183`; four independent raw records and the existing direct-module typeproof pass.
 - [x] Inherited verification for the AppliedEditsResult documentation closure passes at `76d759f` (`OVERALL: PASS`).
+
+## Known gaps (current cycle)
+
+- [ ] Reject missing, wrong-type and extra fields at compilation; verify absence from other module exports: no automated test since the TS oracle removal.
 
 ## Boundary and exclusions
 

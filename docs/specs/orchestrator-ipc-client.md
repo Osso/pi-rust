@@ -4,8 +4,7 @@ Port of frozen `packages/orchestrator/src/ipc/client.ts`. Native boundary decisi
 
 ## What it must do
 - [x] Frame padding uses ECMAScript String.trim, not Rust Unicode trim.
-- [x] sendIpcRequest: TS client→Rust server and Rust client→frozen TS server; first JSONL response and fragment buffering: ipc.rs.
-- [x] connect/read/EOF failure: ENOENT/ECONNREFUSED/EACCES/read ECONNRESET exact Node text and EOF message: errors.rs/ipc.rs.
+- [x] sendIpcRequest returns the first JSONL response and buffers fragmented frames.
 - [x] response parse and socket write diagnostics: shared JS parser and Node stream error helpers; malformed request/pipe-write fixtures cover common helpers.
 - [x] Preserve UTF-8 characters split across response chunks before line parsing, matching the pinned client's `setEncoding("utf8")`: source-paired client socket test in `ipc.rs`.
 
@@ -17,9 +16,11 @@ Port of frozen `packages/orchestrator/src/ipc/client.ts`. Native boundary decisi
 
 ## Tests asserting this spec
 - `crates/pi-orchestrator/tests/ipc.rs`
-- `crates/pi-orchestrator/tests/errors.rs`
 
 ## Known gaps (current cycle)
+
+- [ ] Report ENOENT, ECONNREFUSED, EACCES, ECONNRESET and EOF errors with Node-compatible text — no automated test since the TS oracle removal.
+
 No current-cycle gap remains for the pinned client behavior.
 
 ## Out of scope

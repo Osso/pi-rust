@@ -20,13 +20,10 @@ This specification covers the module-local `SUMMARIZATION_SYSTEM_PROMPT` constan
 
 - `crates/pi-agent-core/src/harness/compaction/mod.rs` — module-local exact constant.
 - `crates/pi-agent-core/tests/summarization_system_prompt.rs` — focused value, metric, line-structure, and const-usage proof.
-- `crates/pi-agent-core/tests/differential_truncate/summarization_system_prompt.rs` — direct request `13129` against the pinned TypeScript value.
-- `crates/pi-agent-core/tests/differential_truncate/mod.rs` — persistent oracle source-module and request registration.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/summarization_system_prompt.rs`
-- `crates/pi-agent-core/tests/differential_truncate/summarization_system_prompt.rs`
 
 ## Known gaps (current cycle)
 

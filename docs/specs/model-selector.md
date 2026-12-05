@@ -24,16 +24,16 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/differential_model_selector.rs` — actual-source/real-registry scenarios, including exact provider/id ranking.
-- `crates/pi-coding-agent/tests/differential_model_selector_nss.rs` — real Vertex NSS throw/catch process differential.
 - `interactive_mode::ui_tests::viewed_child_cycle_routes_live_targets_and_preserves_frozen_errors` — six actual frozen resolver/cycle and native-mode scenarios.
 - `interactive_mode::ui_tests::model_command_uses_exact_references_and_the_frozen_model_selector` — 11 actual-source controller/widget and native-mode scenarios.
 
 ## Known gaps (current cycle)
 
+- [ ] Candidate target errors escape before registry catch with native identity/properties; selector selection re-resolves the target after mounting — no automated test since the TS oracle removal.
+
 - [x] Viewed-child cycling resolves a live interactive target; absent/core-only targets fail explicitly without mutating main.
 - [x] Viewed-child model candidates, exact selection and selector callbacks use the live target; main post-binds the first-party resolver.
 - [x] Successful child mutation refreshes both footer consumers using persisted > published > transcript model/thinking precedence; metadata read failures remain explicit.
-- [x] Candidate target errors escape before registry catch with native identity/properties; selector selection re-resolves the target after mounting.
 - [x] `app.model.select` key-action wiring: `ui_tests::rank5_model_select_shortcut_matches_frozen_key_dispatch_and_selection` compares Ctrl+L dispatch, selector frames and selection with frozen.
 
 ## Out of scope

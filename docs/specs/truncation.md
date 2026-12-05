@@ -47,16 +47,10 @@ Agent-core truncation ports `packages/agent/src/harness/utils/truncate.ts` from 
 - `crates/pi-agent-core/src/harness/utils/truncate.rs` — constants, public result types, formatting, and truncation algorithms.
 - `crates/pi-agent-core/src/harness/utils/mod.rs` — public utility exports.
 - `crates/pi-agent-core/tests/truncate.rs` — focused shared-domain behavior and approved Unicode policy.
-- `crates/pi-agent-core/tests/differential_truncate/` — targeted full-metadata, fallback, discrepancy, and deterministic-corpus proof.
 
 ## Tests asserting this spec
 
 - `crates/pi-agent-core/tests/truncate.rs`
-- `crates/pi-agent-core/tests/differential_truncate.rs`
-- `crates/pi-agent-core/tests/differential_truncate/format_size.rs`
-- `crates/pi-agent-core/tests/differential_truncate/targeted.rs`
-- `crates/pi-agent-core/tests/differential_truncate/truncate_line.rs`
-- `crates/pi-agent-core/tests/differential_truncate/tail_corpus.rs`
 
 ## Known gaps (current cycle)
 

@@ -1,6 +1,6 @@
 # Session cwd
 
-Preserve the frozen `core/session-cwd.ts` contract at the [common pin](../porting/source-lock.json). [Branch matrix and proof](../porting/traceability/session-cwd.md).
+Recover a session whose stored working directory no longer exists. [Branch matrix and proof](../porting/traceability/session-cwd.md).
 
 ## What it must do
 
@@ -8,9 +8,8 @@ Preserve the frozen `core/session-cwd.ts` contract at the [common pin](../portin
 
 - [x] Find the nearest existing directory, following directory symlinks but rejecting regular files as candidates; ignore only ENOENT/ENOTDIR during ascent.
 - [x] Propagate other stat failures with exact Node error class, UTF-16 message and native properties.
-- [x] Skip recovery for absent/empty session-file names and empty/existing stored cwd values before examining the fallback.
 - [x] Preserve `MissingSessionCwdError` name, UTF-16 message, issue fields and original native error type/source through CallbackError.
-- [x] Format errors/prompts with frozen empty-string truthiness and exact UTF-16.
+- [x] Format errors/prompts with empty-string truthiness and exact UTF-16.
 
 ### Reopen and resume
 
@@ -18,7 +17,6 @@ Preserve the frozen `core/session-cwd.ts` contract at the [common pin](../portin
 - [x] Bare compressed transcript names count as paths even when absent. Native main regressions assert both boundaries.
 
 - [x] Reject absent/empty session-file names before reopen I/O; open with the explicit control DB, preserve the selected cwd even when indexed cwd differs, preserve the optional session directory and persist the selected cwd. [Approved delta](../porting/deltas/reopen-session-cwd.json).
-- [x] Resume prompts use the caught MissingSessionCwdError issue, even if the session file changes before the catch; never reopen the file to reconstruct the error.
 
 ## How it works
 
@@ -33,12 +31,14 @@ Preserve the frozen `core/session-cwd.ts` contract at the [common pin](../portin
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/session_cwd.rs` and `oracle/session-cwd-oracle.mts` — actual frozen module, real filesystem and metadata boundaries.
-- `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — conflicting indexed cwd, selected cwd and explicit DB; reciprocal approved-source proof.
-- `crates/pi-coding-agent/tests/session_manager_truthiness.rs` and `oracle/session-manager-truthiness-oracle.mts` — constructor/listing regressions.
-- `ui_tests::resume_missing_cwd_uses_caught_issue_after_session_file_changes_like_frozen` and `oracle/interactive-resume-cwd-error-oracle.mts` — real runtime error delivery, intervening file rewrite, confirmation and cancellation status.
+- `crates/pi-coding-agent/tests/session_cwd.rs` — real filesystem and metadata boundaries.
+- `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — conflicting indexed cwd, selected cwd and explicit DB.
+
 
 ## Known gaps (current cycle)
+
+- [ ] Skip recovery for absent/empty session-file names and empty/existing stored cwd values before examining the fallback — no automated test since the TS oracle removal.
+- [ ] Resume prompts use the caught MissingSessionCwdError issue, even if the session file changes before the catch; never reopen the file to reconstruct the error — no automated test since the TS oracle removal.
 
 - [x] Recorded gap (OS fault shape, parity bar 2026-10-25): the fixed-point “No existing directory found” guard has source-correspondence proof only: a normal POSIX root/current-directory inode is a directory, so the branch cannot be reproduced with the real filesystem fixtures. No fake filesystem seam was added.
 

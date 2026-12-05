@@ -1,6 +1,6 @@
 # AgentSession interrupt
 
-The frozen `interruptSession` module aborts the current run and submits the queued user input with the explicit interrupt message. Rust implements this behavior in `AgentSession::interrupt`; RPC mode calls that method. See [traceability](../porting/traceability/agent-session-interrupt.md).
+An interrupt aborts the current run and submits the queued user input with the explicit interrupt message. Rust implements this behavior in `AgentSession::interrupt`; RPC mode calls that method. See [traceability](../porting/traceability/agent-session-interrupt.md).
 
 ## What it must do
 
@@ -22,11 +22,11 @@ The frozen `interruptSession` module aborts the current run and submits the queu
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agent_session_interrupt.rs`: direct session queue, image-only, empty-input and failed-preflight cases.
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: frozen-source RPC process path.
+
 
 ## Known gaps (current cycle)
 
-None.
+- [ ] Submit the interrupt through the RPC process path — no automated test since the TS oracle removal.
 
 ## Out of scope
 

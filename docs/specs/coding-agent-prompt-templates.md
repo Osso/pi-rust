@@ -1,6 +1,6 @@
 # Coding-agent prompt templates
 
-This feature parses command arguments, substitutes them into prompt templates, and loads user/project templates with diagnostics. Frozen source: `packages/coding-agent/src/core/prompt-templates.ts`. See the [traceability map](../porting/traceability/prompt-templates.md).
+This feature parses command arguments, substitutes them into prompt templates, and loads user/project templates with diagnostics. See the [traceability map](../porting/traceability/prompt-templates.md).
 
 ## What it must do
 
@@ -25,13 +25,11 @@ This feature parses command arguments, substitutes them into prompt templates, a
 - `crates/pi-coding-agent-tools/src/core/resource_loader.rs` — prompt diagnostic merge.
 - `crates/pi-coding-agent/tests/prompt_templates.rs` — native parser and substitution tests.
 - `crates/pi-coding-agent/tests/resource_loader.rs` — invalid-frontmatter diagnostic, sibling-loading, and warning-before-collision tests.
-- `crates/pi-coding-agent/tests/differential_prompt_templates/mod.rs` — pinned-source parser, substitution, expansion, and load comparisons.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/prompt_templates.rs`
 - `crates/pi-coding-agent/tests/resource_loader.rs`
-- `crates/pi-coding-agent/tests/differential_prompt_templates/mod.rs`
 
 ## Known gaps (current cycle)
 

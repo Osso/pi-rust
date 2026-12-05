@@ -1,15 +1,14 @@
 # FuzzyMatchResult
 
-This specification covers the direct-module result interface in `packages/agent/src/harness/tools/edit-diff.ts:171-184` at pinned TypeScript commit `532f7d12cd19235081bd4d6e425bde185652d86f`. The `harness/tools` and package indexes omit it; Rust preserves only `pi_agent_core::harness::tools::edit_diff::FuzzyMatchResult`.
+This specification covers the direct-module result interface in `packages/agent/src/harness/tools/edit-diff.ts:171-184` at pinned TypeScript commit `532f7d12cd19235081bd4d6e425bde185652d86f`. The `harness/tools` and package indexes omit it; Rust preserves only `pi_coding_agent::core::tools::edit_primitives::FuzzyMatchResult`.
 
 ## What it must do
 
-- [x] Preserve exactly five public mutable fields in source order: `found: bool`, `index: f64`, `match_length: f64`, `used_fuzzy_match: bool`, and `content_for_replacement: String`.
+- [x] Preserve exactly five public mutable fields in source order: `found: bool`, `index: f64`, `match_length: f64`, `used_fuzzy_match: bool`, and `content_for_replacement: JsString`.
 - [x] Derive `Debug` only; add no constructors, defaults, cloning, equality, serialization, validation, or conversion behavior.
 - [x] Preserve empty, Unicode, NUL, newline, and CRLF replacement content.
 - [x] Preserve independent public mutation of all five fields.
 - [x] Preserve unrestricted binary64 bit patterns in `index` and `match_length`, including signed zero, subnormal, finite, infinity, and NaN payload cases.
-- [x] Prove the real direct-module declaration, exact mutable field types, two valid assignments, nine exact structural invalid diagnostics, and omission from the real `harness/tools` and package indexes.
 
 ## How it works
 
@@ -17,22 +16,22 @@ This specification covers the direct-module result interface in `packages/agent/
 
 ## Implementation inventory
 
-- `crates/pi-agent-core/src/harness/tools/edit_diff.rs` — direct-module result record.
-- `crates/pi-agent-core/tests/fuzzy_match_result.rs` — focused shape, mutation, string-boundary, `Debug`, and binary64 coverage.
-- `crates/pi-agent-core/tests/differential_truncate/fuzzy_match_result.rs` — request `13184` source-shaped comparison.
+- `crates/pi-coding-agent-tool-support/src/core/tools/edit_primitives.rs` — direct-module result record.
+- `crates/pi-coding-agent/tests/agent_core_fuzzy_match_result.rs` — focused shape, mutation, string-boundary, `Debug`, and binary64 coverage.
 - `packages/agent/src/harness/tools/edit-diff.ts` — pinned source contract.
 
 ## Tests asserting this spec
 
-- `crates/pi-agent-core/tests/fuzzy_match_result.rs`
-- `crates/pi-agent-core/tests/differential_truncate/fuzzy_match_result.rs`
+- `crates/pi-coding-agent/tests/agent_core_fuzzy_match_result.rs`
 
 ## Proof status
 
 - [x] Focused RED at `2cc5386` and GREEN with four tests; targeted Clippy, typecheck, fmt, diff, and readability pass.
-- [x] Production commit `1a8ba0c`; differential RED at `1a8ba0c` and GREEN at `62e5770` for request `13184` with eight independent cases.
-- [x] Real direct-module type/export proof completes two valid assignments and nine exact invalid diagnostics; targeted Clippy/typecheck/fmt/diff/readability pass.
 - [x] Inherited independent verification at docs-only closure HEAD `0fdd0ed` returns `OVERALL: PASS`; broad evidence remains valid from `f802bf1`.
+
+## Known gaps (current cycle)
+
+- [ ] Reject invalid field assignments and verify absence from other module exports: no automated test since the TS oracle removal.
 
 ## Out of scope
 

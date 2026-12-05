@@ -13,10 +13,7 @@ Native factories cross the extension/UI request boundary; their returned compone
 - [x] Nested overlays preserve options, keyboard routing, passive focus, hide/restore, and native handle focus queries.
 - [x] Overlay `custom()` delivers its handle immediately after mounting, once per invocation; non-overlay and synchronously completed factories do not deliver one.
 - [x] A UI-local component callback can retain the handle and hide/restore it from a later local timer. The local callback precedes the optional shared options callback when both are supplied.
-- [x] Question forms preserve selection bounds, inline Editor input, blank/back/cancel behavior, result details, renderers, wrapped ANSI output, and source cache invalidation.
-- [x] Questionnaire forms preserve single/multiple navigation, defaults, insertion-ordered answer replacement, partial cancellation, custom/blank answers, summaries, and renderers on tested normal paths.
 - [x] Existing String boundaries project unmatched UTF-16 surrogates to U+FFFD before Editor input.
-- [x] User-approved post-pin optionless questionnaires keep index 0 on Down, ignore Enter without changing frames or answers, and still cancel on Escape.
 
 ## How it works
 
@@ -33,10 +30,12 @@ Native factories cross the extension/UI request boundary; their returned compone
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs` (`ui_tests::extension_ui_*`).
-- `crates/pi-coding-agent/tests/example_question.rs`.
-- `crates/pi-coding-agent/tests/example_questionnaire.rs`.
 
 ## Known gaps (current cycle)
+
+- [ ] Question forms preserve selection bounds, inline Editor input, blank/back/cancel behavior, result details, renderers, wrapped ANSI output, and source cache invalidation: no automated test since the TS oracle removal.
+- [ ] Questionnaire forms preserve single/multiple navigation, defaults, insertion-ordered answer replacement, partial cancellation, custom/blank answers, summaries, and renderers on tested normal paths: no automated test since the TS oracle removal.
+- [ ] User-approved post-pin optionless questionnaires keep index 0 on Down, ignore Enter without changing frames or answers, and still cancel on Escape: no automated test since the TS oracle removal.
 
 - [x] Editor recursion for width-2 graphemes at layout width 1 is fixed: an overwide grapheme forms its own chunk ([post-pin fix](../porting/traceability/editor.md#overwide-graphemes-post-pin-fix); `pi-tui::editor_wide_wrap`, 3/3).
 

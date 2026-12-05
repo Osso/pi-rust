@@ -24,7 +24,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 
 ### Protocol and sessions
 - [x] Require protocol version 1 in `hello`; return the frozen host, home, instance, feature, and question-store fields.
-- [x] Complete frozen success/error branch proof for session listing, start, stop, delete, rename, archive, attach, detach, and RPC commands. Errors: `server_command::dispatch_and_question_errors_match_the_frozen_command_handler`, `session_admin_error_responses_match_frozen_handlers`, `delete_failure_response_matches_the_frozen_command_handler`. Successes: `session_admin_commands_match_frozen_responses_and_persistence` (list, rename, archive, delete), `server_worker_lifecycle` (start, stop, attach snapshot, release, abrupt exit against the frozen daemon; detach `{detached:true}`), `session_rpc_extension_ui_response_matches_frozen_worker_line`.
+- [x] Handle session start, stop and attach. Detach returns `{detached:true}`.
 - [x] Verify worker and attachment cleanup across client disconnect, worker exit, and daemon shutdown. A controller that disconnects without detaching releases control, while a live controller makes a second one fail with `controller_busy`. A worker killed outside the daemon lists as `ended`, its attachment is released (`not_attached`), and it resumes on a new runtime. `server_daemon::abrupt_controller_disconnect_releases_control_and_killed_worker_resumes` covers both. SIGTERM shutdown is covered by `daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session` and `server_remote::tool_owner_stop_finishes_before_daemon_shutdown`.
 - [x] Record owned sessions and cwd in `server-sessions.json`; reopen those still ended on server startup, continue interrupted turns, and forget sessions explicitly stopped or that exit normally. Invalid owned-session files warn and act as empty until the next change.
 - [x] Restore up to four owned sessions concurrently. Do not wait for an earlier slow handshake before starting the next session when another slot is free. Keep ownership records for successfully registered or already managed sessions and remove failed unregistered sessions.
@@ -33,11 +33,10 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] For an existing, ended session, `start_session` and daemon restore launch the executable mapped to its exact session ID. New sessions and unmapped IDs use the normal launcher. Do not accept an executable from a client frame or project settings, interpret a shell command, or retry with another executable. Set `argv[0]` to `pi-rpc` for mapped native workers and for default workers of the dedicated `pi-rust` binary (including launches through `libexec/pi-rust/pi`). Preserve the executable path as `argv[0]` for canonical unmapped `pi` workers. A shebang interpreter or wrapper can replace `argv[0]` when it starts another process. Keep the normal RPC arguments and verify the session ID reported by the worker.
 - [x] For a mapped POSIX worker that is absent (`ENOENT`), cannot execute (`EACCES`), or has no executable format (`ENOEXEC`), match the shipped compiled Bun server's `start_session` response and owned-session restore warning exactly. Do not substitute the POSIX Node wrapper child's `execve` stderr or synthesize a stack. This selection applies only to those mapped launch failures; it does not change the normal launcher. [Exact frames and warnings](../../crates/pi-coding-agent/tests/support/mapped-launch-bun.json).
 - [x] Once a resumed worker is reserved, list its requested session ID with `owner: "server"` and `attachment: "rpc"` while it loads, before its first `get_state` reply. Still require the actual reported session ID to match; reject mismatches, terminate the worker, and remove the failed restore reservation.
-- [x] Verify attachment snapshots include RPC state, messages, agents, pending dialogs at the event sequence watermark, and runtime identity. `server_worker_lifecycle::verify_worker_attach_and_rpc` compares `runtimeInstanceId`, `firstSequence`, `mode` and `snapshot` with the frozen handler; `server_daemon` dialog tests cover `pending_dialogs` at the watermark.
+- [x] Attachments include RPC state, messages, agents, pending dialogs at the event sequence watermark, and runtime identity. `server_daemon` dialog tests cover `pending_dialogs` at the watermark.
 - [x] When the controller answers or cancels a pending dialog, notify attached observers with a sequenced `extension_ui_dismiss` containing only its type and ID. Do not include the answer or change session control.
 - [x] Include open `select`, `confirm`, `input`, and `editor` requests in late-attach snapshots until response, dismissal, or worker exit; keep `questions` in `list_questions`.
-- [x] Verify observers can use only read-only RPC commands and identity-changing RPC commands are rejected. `server_worker_lifecycle::verify_observer_rpc_policy`: all eight read-only commands succeed, `set_model` fails `read_only`, and the four identity changes fail `identity_change_rejected` before the read-only check.
-- [x] Publish session and question revisions and cancel unanswered questions when their worker ends. `server_worker_lifecycle::stop_and_delete_polled_question_session` and `assert_polled_daemon_streams` compare the polled streams with the frozen daemon process.
+- [x] Publish session and question revisions.
 - [x] Include optional main-thread `model` as `"<provider>/<modelId>"` in `list_sessions` and `session_updated`, after `sessionPath` and before `agents` and `supervisor`. Use the existing resumable metadata (non-archived, nonresident main sessions with messages), omit the field when its model ID is absent or empty, and never substitute an agent snapshot model. A stored ID without a provider renders `"undefined/<modelId>"`. Linked hubs retain the field and its order.
 - [x] A direct summary lookup matches only the exact active session ID. It includes tool and child sessions and does not reconcile unrelated sessions. For duplicate paths, use the newest directory row and the last eligible resume row in query order.
 - [x] Live server-owned summaries include `turn: { busy, since }` between `runtimeInstanceId` and `sessionPath`, with `busy` first and `since` second. Initialize `busy: false` and set `since` to the worker startup time. Change the state and UTC millisecond ISO timestamp only on `agent_start` (busy) or `agent_settled` (idle) when `busy` changes. `agent_end`, repeated starts/settles, and queued goal continuations do not reset that timestamp. Heartbeat `status` and `lastActiveAt` are independent.
@@ -51,27 +50,12 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Route commands and events between hub clients and linked spokes.
 - [x] Report each machine's `home` in `hello`, `list_machines`, and `machine_updated`; a spoke includes its home in `link_hello`, and the hub keeps that value while the spoke is offline.
 - [x] `list_directory { hostId?, path }` lists one absolute directory level on the selected machine, includes hidden entries, sorts by UTF-16 code units, follows directory symlinks, and returns at most 500 entries. Missing paths use `not_found`; non-directories use `not_a_directory`; relative paths use `invalid_request`.
-- [x] `server.allowRemoteExecution` defaults to true. When false on a spoke, a hub-link `start_session` with `toolSession: true` or a `parent` field requires a grant that matches an issued record. Otherwise return `remote_execution_refused` with `<hostId> refuses remote tools and sub-agents (server.allowRemoteExecution is false)`. Local tool sessions and normal remote sessions do not require a grant.
-- [x] For a tool worker admitted by a grant, recheck the issued record before each new non-read-only hub-link `session_rpc`. Revocation blocks those RPCs, not reads or work already dispatched.
 - [x] On Linux, report whole-percent CPU and memory load in machine entries, send spoke `link_load` frames on link acceptance and every five seconds, and omit load for offline spokes.
 - [x] Remote child workers start, attach, accept one prompt, report `agent_settled`, and stop when complete. Parent restart reattaches a live worker without sending a second prompt.
 - [x] Remote tool workers use `start_session` with `toolSession: true`, control attachment and `session_rpc` `call_tool`. Cache them by caller session/agent, host and cwd. Main shutdown or an aborted/failed remote request closes them. They do not appear in ordinary session summaries or updates, and are not reopened after a daemon restart. Start, attach and stop replies retain their worker summaries; cwd `~` resolves to the target's home.
-- [x] For a fresh remote tool start, include the held `grant` for the caller session and target host. Omit the field if there is no held value. Reusing an attachment does not read the held store or resend a grant.
 - [x] Tool workers with a reported `toolOwner: {hostId, process: {pid, startTimeTicks}}` are stopped by the daemon when the owner has exited (including PID reuse). Check local process identity and, for other hosts, route a version-1 `hello` with `toolOwner` through the configured hub to the owner's server; only an explicit `toolOwnerAlive: false` permits cleanup. Socket closure, an unreachable host, or a peer that does not report liveness leaves the worker running. Legacy starts without owner metadata remain unchanged. In-place `exec` that retains the PID and start time is not distinguishable from a live owner.
 - [x] Keep last-known spoke snapshots while offline, mark their entries stale, and request a refresh after reconnection.
 - [x] Reject invalid and duplicate live host links, retry outbound links, and fail forwarded requests when a spoke disconnects.
-
-### Local grant administration
-- [x] `list_remote_grants` returns `{ grants: [{ hostId, sessionId, createdAt }] }` from the grantor's [issued store](server-remote-grant-storage.md). Include duplicate entries and return an empty array when there are no records. Do not return tokens, hashes, or extra record fields.
-- [x] `revoke_remote_execution` requires nonempty string `hostId` and `sessionId` without trimming either. Reject invalid input with `invalid_request` and `revoke_remote_execution needs hostId and sessionId`. Remove all grants for that exact pair and return `{}` even when the pair does not exist.
-- [x] Run local grant administration commands on the local connection before host routing. `hostId` is the grantee, not a destination. On a hub link, return `not_allowed` and `<command> requires a local connection to the grantor` before validation or storage access. On a spoke `link_request`, return `not_allowed` and `A spoke link cannot send <command>` in the `link_reply` envelope.
-- [x] Report corrupt issued records as `server_error` without the record's path or contents.
-
-### Grant issuance and delivery
-- [x] `grant_remote_execution` requires nonempty string `hostId` and `sessionId`. Reject the local host and require a configured hub before issuance.
-- [x] Deliver `store_remote_grant` through the hub. On a spoke's `link_request`, require `grantorHostId` to match the registered link host before routing. The recipient requires string `sessionId`, `grantorHostId`, and a nonempty string `token`.
-- [x] Store the token only for a session in the recipient's managed-worker map. The recipient returns `{}` after storage. The operator receives `{}` only after the recipient acknowledges success. Do not include a token or its hash in either success response.
-- [x] After a failed delivery, remove only the new issuance before replying. Keep earlier issuances and return the delivery error. For `not_managed`, the message is `Session <sessionId> on <hostId> is not a running server worker. Start it first.`
 
 ## How it works
 - [Server wire trace](../porting/traceability/server-wire.md)
@@ -116,19 +100,31 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/tests/server_command.rs`
 - `crates/pi-coding-agent/tests/server_worker.rs`
 - `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs`
-- `crates/pi-coding-agent/tests/server_hub.rs`
-- `crates/pi-coding-agent/tests/server_list_directory.rs`
+- `crates/pi-coding-agent/tests/server_daemon.rs::hub_reports_machine_home_and_routes_directory_listing_to_spoke` and `hub_acknowledges_one_link_and_rejects_a_live_duplicate_host`
 - `crates/pi-coding-agent/tests/server_load.rs`
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
-- `crates/pi-coding-agent/tests/server_remote.rs` and `crates/pi-coding-agent/tests/server_remote/turn_activity.rs` — bidirectional live TS/Rust turn-summary wire, start/attach/stop, publication and goal continuation.
-- `crates/pi-coding-agent/tests/server_remote/grant_admin.rs` — bidirectional live TS/Rust list, revoke, and link denial wire; native redaction.
-- `crates/pi-coding-agent/tests/bin/grant_delivery.rs` — mixed TS/Rust issuance, delivery replies, rollback, and wrong-issuer denial; uses inert workers.
-- `crates/pi-coding-agent/tests/bin/server_worker_grants.rs` — protected starts and revocation checks on cached workers; uses inert workers.
-- `crates/pi-coding-agent/tests/server_remote/tool_session_grants.rs` — common-pin start and cached RPC frames in both directions, with inert replies.
-- `crates/pi-coding-agent/tests/server_remote/grant_roundtrip.rs` — live common-pin daemon pairs in both directions: manual issuance, delivery, use and revocation; child opt-in, local descendant inheritance and terminal cleanup. No-op tools and a scripted model keep the test independent of live providers.
+- `crates/pi-coding-agent/tests/server_worker.rs::turn_activity_delta_only_changes_on_busy_transitions`.
 
 ## Known gaps (current cycle)
 - Linux procfs load sampling is not implemented on non-Linux platforms.
+- [ ] Full success and error branch coverage for session listing, start, stop, delete, rename, archive, attach, detach and RPC commands — no automated test since the TS oracle removal.
+- [ ] Observers can use only read-only RPC commands; all eight read-only commands succeed, `set_model` fails `read_only`, and the four identity changes fail `identity_change_rejected` before the read-only check — no automated test since the TS oracle removal.
+- [ ] Cancel unanswered questions when their worker ends — no automated test since the TS oracle removal.
+- [ ] `server.allowRemoteExecution` defaults to true. When false on a spoke, a hub-link `start_session` with `toolSession: true` or a `parent` field requires a grant that matches an issued record. Otherwise return `remote_execution_refused` with `<hostId> refuses remote tools and sub-agents (server.allowRemoteExecution is false)`. Local tool sessions and normal remote sessions do not require a grant — no automated test since the TS oracle removal.
+- [ ] For a tool worker admitted by a grant, recheck the issued record before each new non-read-only hub-link `session_rpc`. Revocation blocks those RPCs, not reads or work already dispatched — no automated test since the TS oracle removal.
+- [ ] For a fresh remote tool start, include the held `grant` for the caller session and target host. Omit the field if there is no held value. Reusing an attachment does not read the held store or resend a grant — no automated test since the TS oracle removal.
+
+### Local grant administration
+- [ ] `list_remote_grants` returns `{ grants: [{ hostId, sessionId, createdAt }] }` from the grantor's [issued store](server-remote-grant-storage.md). Include duplicate entries and return an empty array when there are no records. Do not return tokens, hashes, or extra record fields — no automated test since the TS oracle removal.
+- [ ] `revoke_remote_execution` requires nonempty string `hostId` and `sessionId` without trimming either. Reject invalid input with `invalid_request` and `revoke_remote_execution needs hostId and sessionId`. Remove all grants for that exact pair and return `{}` even when the pair does not exist — no automated test since the TS oracle removal.
+- [ ] Run local grant administration commands on the local connection before host routing. `hostId` is the grantee, not a destination. On a hub link, return `not_allowed` and `<command> requires a local connection to the grantor` before validation or storage access. On a spoke `link_request`, return `not_allowed` and `A spoke link cannot send <command>` in the `link_reply` envelope — no automated test since the TS oracle removal.
+- [ ] Report corrupt issued records as `server_error` without the record's path or contents — no automated test since the TS oracle removal.
+
+### Grant issuance and delivery
+- [ ] `grant_remote_execution` requires nonempty string `hostId` and `sessionId`. Reject the local host and require a configured hub before issuance — no automated test since the TS oracle removal.
+- [ ] Deliver `store_remote_grant` through the hub. On a spoke's `link_request`, require `grantorHostId` to match the registered link host before routing. The recipient requires string `sessionId`, `grantorHostId`, and a nonempty string `token` — no automated test since the TS oracle removal.
+- [ ] Store the token only for a session in the recipient's managed-worker map. The recipient returns `{}` after storage. The operator receives `{}` only after the recipient acknowledges success. Do not include a token or its hash in either success response — no automated test since the TS oracle removal.
+- [ ] After a failed delivery, remove only the new issuance before replying. Keep earlier issuances and return the delivery error. For `not_managed`, the message is `Session <sessionId> on <hostId> is not a running server worker. Start it first.` — no automated test since the TS oracle removal.
 
 ## Out of scope
 - SQLite implementation details in `sqlite.ts`; tracked in the misc lane.

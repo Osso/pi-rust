@@ -5,7 +5,6 @@ Shared `CallbackError` in `crates/pi-ai/src/request.rs` carries native fetch fai
 ## What it must do
 
 - [x] Keep `CallbackError::new(message)` as name `Error`, no cause, and message-only `Display`; expose native UTF-16 `name`/`message` and `cause: Option<String>`.
-- [x] Report refused native connections as `TypeError` / `fetch failed`, preserving useful native connection diagnostics separately without the request URL or its credential/query secrets.
 - [x] Resolve headers/status before reporting an incomplete response body as `TypeError` / `terminated`; preserve useful native EOF diagnostics separately.
 - [x] Preserve supplied abort rejection values and Error/DOMException brands through fetch send and body reads. Body reads match Node's falsey-reason replacement with its body-specific AbortError. Never eagerly stringify arbitrary reasons.
 - [x] Keep request-builder error identity; do not reclassify it as a network failure.
@@ -22,10 +21,12 @@ Shared `CallbackError` in `crates/pi-ai/src/request.rs` carries native fetch fai
 
 ## Tests asserting this spec
 
-- `crates/pi-ai/tests/differential_http_failures.rs`: closed loopback and premature content-length body vs real Node fetch; name/message, response status, failure ordering/boundary, native causes and URL removal.
+- `crates/pi-ai/tests/model_catalog_generator_native_http.rs`: incomplete response body failure.
 - `crates/pi-ai/tests/http.rs`: constructor/display, invalid method/URL/header, cancellation, successful HTTP request/response.
 
 ## Known gaps (current cycle)
+
+- [ ] Report refused native connections as `TypeError` / `fetch failed`, preserving useful native connection diagnostics separately without the request URL or its credential/query secrets — no automated test since the TS oracle removal.
 
 - [x] Parent integration wires generator consumers to read error name/cause: the catalog generator logs `Failed to fetch <label> models:` with the shared `TypeError` thrown value (`fetch failed`/`terminated`, sanitized cause), proven by `pi-ai::model_catalog_generator_native_http::generator_native_send_and_body_failures_use_shared_identity_and_sanitized_causes` and `unsuccessful_status_reads_broken_body_and_catches_terminated_error` against real Node fetch identity.
 

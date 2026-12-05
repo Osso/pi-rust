@@ -1,18 +1,12 @@
 # Anthropic Messages
 
-The Anthropic Messages adapter converts shared chat messages to Anthropic requests and streams provider events into assistant-message events. Its pinned source is `packages/ai/src/api/anthropic-messages.ts`; implementation details are in [traceability](../porting/traceability/anthropic-messages.md) and the shared [message transform contract](transform-messages.md).
+The Anthropic Messages adapter converts shared chat messages to Anthropic requests and streams provider events into assistant-message events. Implementation details are in [traceability](../porting/traceability/anthropic-messages.md) and the shared [message transform contract](transform-messages.md).
 
 ## What it must do
 
-### Request conversion
-- [x] Preserve a root JSON Schema `$schema` key in tool input schemas.
-- [x] Move images out of errored tool results and place their caption and image blocks after the grouped tool results.
-
 ### Streaming and errors
-- [x] At a blank line, an empty SSE event name with no `data:` lines does not dispatch. Keep the raw lines so they can appear in a later event’s parse error. A `data:` line with an empty value counts as one line: dispatch the SSE frame and clear its raw context.
 - [x] Report an event reader error once. Later reads return `Ok(None)`, even if the reader buffered another event before the error.
 - [x] Keep message-start usage when a `message_delta` event omits usage.
-- [x] Remove one leading UTF-8 byte order mark from a completed HTTP error body before parsing JSON or reporting plain text. Preserve byte order marks inside the error message.
 - [x] If reading an HTTP error body fails, discard partial bytes and use the read failure as error text. Preserve raw string rejections and serialize object rejections as JSON before applying Anthropic's status error formatting.
 - [x] Report the provider error text for the `sensitive` stop reason.
 - [x] Expose retry delay from a `Retry-After` response header in milliseconds, and parse a supported retry-delay phrase from the error text when the header is absent.
@@ -25,16 +19,19 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 ## Implementation inventory
 - `crates/pi-ai/src/api/anthropic_messages.rs` — request conversion, stream event handling, and provider error mapping.
 - `crates/pi-ai/src/api/transform_messages.rs` — shared errored-tool image relocation.
-- `crates/pi-ai/tests/differential_anthropic_messages.rs` — frozen-source request and stream comparisons.
 - `crates/pi-ai/tests/anthropic_messages.rs` — native request, usage, stop-reason, and retry behavior tests.
 
 ## Tests asserting this spec
-- `crates/pi-ai/tests/differential_anthropic_messages.rs`
 - `crates/pi-ai/tests/anthropic_messages.rs`
+- `crates/pi-ai/src/api/openai_sdk.rs` — tests for Anthropic error-body read rejection and raw string/object formatting.
 
 ## Known gaps (current cycle)
-SDK injection and runtime-specific cancellation/body boundaries remain recorded in [traceability](../porting/traceability/anthropic-messages.md).
+- [ ] Preserve a root JSON Schema `$schema` key in tool input schemas — no automated test since the TS oracle removal.
+- [ ] Move images out of errored tool results and place their caption and image blocks after the grouped tool results — no automated test since the TS oracle removal.
+- [ ] At a blank line, an empty SSE event name with no `data:` lines does not dispatch. Keep the raw lines so they can appear in a later event’s parse error. A `data:` line with an empty value counts as one line: dispatch the SSE frame and clear its raw context — no automated test since the TS oracle removal.
+- [ ] Remove one leading UTF-8 byte order mark from a completed HTTP error body before parsing JSON or reporting plain text. Preserve byte order marks inside the error message — no automated test since the TS oracle removal.
+- SDK injection and runtime-specific cancellation/body boundaries remain recorded in [traceability](../porting/traceability/anthropic-messages.md).
 
 ## Out of scope
 - Injected SDK clients, SDK runtime cancellation objects, and missing-response-body representation; these are existing native runtime boundaries.
-- Live provider requests; pinned local differentials provide the behavior oracle.
+- Live provider requests.

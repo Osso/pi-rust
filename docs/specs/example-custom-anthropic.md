@@ -4,12 +4,7 @@ Opt-in Rust-native counterpart of pinned `coding-agent/examples/extensions/custo
 
 ## What it must do
 
-- [x] Register two exact model definitions under `custom-anthropic`, custom API `custom-anthropic-api`, OAuth/provider display name and API-key environment binding without autoloading; preserve source registration adapter's configured-key checks, source labels and missing-env errors.
-- [x] Generate 32-byte PKCE, notify the exact authorization URL, prompt once, split `code#state`, exchange/refresh tokens, return access token and expiry minus five minutes; forward callback/fetch/status failures.
-- [x] Match API-key/OAuth headers, identity/system prompts, tool casing, messages/images/tool-result grouping, cache control and reasoning budgets.
-- [x] Preserve literal producer `index` and `partialJson` lifecycle: first matching source index, removal only at block stop, catch removes indices but retains partial JSON, successful unclosed blocks retain scratch; malformed JSON retains last valid object arguments.
-- [x] Reject parsed null, arrays and scalar tool arguments with `Tool arguments must be a JSON object`, emitting an error after start/toolcall_start, preserving the raw buffer and last object arguments. Approved deviation: source accepts arbitrary JSON; native typed arguments are object-only.
-- [x] Prove installed-SDK actual HTTP auth/compatibility headers, body and events; native runtime identity and exactly four native transport defaults are approved differences ([decision and wire proof](../porting/traceability/example-custom-anthropic.md#approved-native-transport-defaults)).
+See Known gaps for the requirements that no longer have automated tests.
 
 ## How it works
 
@@ -18,14 +13,21 @@ Opt-in Rust-native counterpart of pinned `coding-agent/examples/extensions/custo
 ## Implementation inventory
 
 - `crates/pi-coding-agent/examples/extensions/custom_provider_anthropic.rs`: embeddable registration and native Provider/OAuth implementation.
-- `crates/pi-coding-agent/examples/extensions/custom_provider_anthropic/{request,stream}.rs`: example-specific conversion, headers and SDK event handling.
-- `crates/pi-ai/src/api/{anthropic_sdk,anthropic_messages}.rs`: existing SDK request/HTTP and SSE decoder primitives, exposed without behavior changes.
+- `crates/pi-coding-agent/examples/extensions/custom_provider_anthropic/request.rs` and `crates/pi-coding-agent/examples/extensions/custom_provider_anthropic/stream.rs`: example-specific conversion, headers and SDK event handling.
+- `crates/pi-ai/src/api/anthropic_sdk.rs` and `crates/pi-ai/src/api/anthropic_messages.rs`: existing SDK request/HTTP and SSE decoder primitives, exposed without behavior changes.
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/example_custom_anthropic.rs`: actual-file native factory/registry registration, controlled OAuth differential and valid-event boundary regression.
+None remain for this example.
 
 ## Known gaps (current cycle)
+
+- [ ] Register two exact model definitions under `custom-anthropic`, custom API `custom-anthropic-api`, OAuth/provider display name and API-key environment binding without autoloading; preserve source registration adapter's configured-key checks, source labels and missing-env errors: no automated test since the TS oracle removal.
+- [ ] Generate 32-byte PKCE, notify the exact authorization URL, prompt once, split `code#state`, exchange/refresh tokens, return access token and expiry minus five minutes; forward callback/fetch/status failures: no automated test since the TS oracle removal.
+- [ ] Match API-key/OAuth headers, identity/system prompts, tool casing, messages/images/tool-result grouping, cache control and reasoning budgets: no automated test since the TS oracle removal.
+- [ ] Preserve literal producer `index` and `partialJson` lifecycle: first matching source index, removal only at block stop, catch removes indices but retains partial JSON, successful unclosed blocks retain scratch; malformed JSON retains last valid object arguments: no automated test since the TS oracle removal.
+- [ ] Reject parsed null, arrays and scalar tool arguments with `Tool arguments must be a JSON object`, emitting an error after start/toolcall_start, preserving the raw buffer and last object arguments. Approved deviation: source accepts arbitrary JSON; native typed arguments are object-only: no automated test since the TS oracle removal.
+- [ ] Send SDK-compatible HTTP authentication headers, body and events; keep the four approved native transport defaults ([decision and wire proof](../porting/traceability/example-custom-anthropic.md#approved-native-transport-defaults)): no automated test since the TS oracle removal.
 
 - [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 

@@ -6,7 +6,6 @@ The native port retains two of the three built-in loaders in frozen `utils/oauth
 
 - [x] Load Anthropic and OpenAI Codex auth implementations, preserving their current name/method/toAuth contracts.
 - [x] Advertise API-key auth only from the OpenRouter image-provider factory; no OAuth handler or unavailable-flow stub.
-- [x] Retain frozen Anthropic manual/callback and Codex device/refresh behavior in real-source differential tests.
 - [x] Remove old-only OpenRouter/Radius/Kimi/xAI OAuth modules, override registrations/exports and standalone-binary registration hook. No fallback path.
 
 ## How it works
@@ -23,11 +22,12 @@ The native port retains two of the three built-in loaders in frozen `utils/oauth
 
 ## Tests asserting this spec
 
-- `crates/pi-ai/tests/oauth_load_contract.rs`, `oracle/oauth-load-contract-oracle.mts`: actual loader/factory records.
+- `crates/pi-ai/tests/auth.rs`: lazy OAuth loading, delegation, and rejected loads.
 - `crates/pi-ai/tests/openrouter_images_provider.rs`: catalog/auth/factory behavior.
-- `crates/pi-ai/tests/differential_oauth_flows/`, `oracle/oauth-flows-oracle.mts`: retained frozen flow transcripts.
 
 ## Known gaps (current cycle)
+
+- [ ] Retain Anthropic manual/callback and Codex device/refresh behavior — no automated test since the TS oracle removal.
 
 The retired GitHub Copilot loader is an approved gap; final checkpoint gates remain separate.
 

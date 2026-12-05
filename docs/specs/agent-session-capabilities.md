@@ -21,8 +21,8 @@
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent-core/src/core/agent_session/capabilities_tests.rs`: capability/role errors and tool-filter precedence.
-- `crates/pi-coding-agent/tests/differential_standalone_worker.rs::standalone_partial_config_validation_and_capability_order_match_frozen`: actual-frozen option validation, error order, and disabled-tool list.
-- Locked-source `packages/coding-agent/test/agent-session-runtime-role.test.ts`: missing orchestrator capability and capability on a child session.
+- `crates/pi-coding-agent/tests/standalone_worker_sdk.rs::standalone_sdk_rejects_persisted_or_orchestrated_options_before_runtime_creation`: standalone option validation.
+- `crates/pi-coding-agent/tests/standalone_worker_runtime.rs::standalone_runtime_rejects_persisted_manager_before_cwd_or_factory_work`: persisted-session validation order.
 
 ## Known gaps (current cycle)
 

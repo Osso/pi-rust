@@ -9,7 +9,6 @@
 - [x] Enumerate canonical indices `0..=4294967294` numerically before other keys in insertion order; reject leading-zero, signed, decimal, and `4294967295` keys as indices.
 - [x] Stringify lone surrogates as lowercase `\uXXXX`, valid pairs as raw Unicode, and controls with JavaScript escapes; support compact and two-space pretty output.
 - [x] Supply UTF-16 construction/access, code-unit equality/hash/order, valid Rust-string construction, checked UTF-8 conversion, and explicitly lossy UTF-8 conversion. Numeric arguments do not implicitly convert to JsString; single units require explicit from_utf16 construction.
-- [x] Preserve existing null/bool/number/array/object support and V8 diagnostic text/UTF-16 positions.
 - [x] Retain JavaScript binary64 numbers, including negative zero and overflow infinities, until JSON serialization or explicitly lossy serde JSON-value projection maps non-finite values to null.
 - [x] Checked to_serde rejects nonfinite numbers at every nesting depth instead of silently projecting them to null; scalar-string validation remains checked.
 - [x] Decode typed records directly from JsValue: f64/Option<f64> preserve nonfinite numbers and signed zero; integer targets reject fractions, nonfinite values and range overflow explicitly.
@@ -27,7 +26,7 @@ Use the shared `stringify`/`stringify_pretty` writer whenever serde-backed arbit
 
 Ingress canonicalization is insufficient: `serde_json::Number` cannot represent the complete JS decimal spelling contract (`2.0`, `-0`, exponent thresholds, and binary64 rounding above 2^53). Even a recursively reordered ingress value would diverge after Rust construction/insertion or when serde writes a float. Replacing all ingress values with `JsValue` would instead change typed API/storage contracts and lone-surrogate collision behavior. Reuse the existing writer at the observable boundary, without altering stored values or parsing errors.
 
-Evidence: the serialization audit's `{"2":2.0,"1":1.0,"x":3.0}` changes tool-details caps, approval/tree text, Pyrun text and argument strings, embedded HTML, and persisted session entries. `{"2":"second","1":"first"}` changes plain-object traversal. Existing `js_json_lossless` and `differential_js_json_lossless` prove UTF-16 identity and binary64 behavior; session codec numeric validation remains independently covered by `differential_session_codec_numbers`. Neither parser nor codec representation is changed by this migration.
+Evidence: the serialization audit's `{"2":2.0,"1":1.0,"x":3.0}` changes tool-details caps, approval/tree text, Pyrun text and argument strings, embedded HTML, and persisted session entries. `{"2":"second","1":"first"}` changes plain-object traversal. `js_json_lossless` tests UTF-16 identity. Neither parser nor codec representation is changed by this migration.
 
 The audit has six uncertain groups (despite the brief's count of five): scanning's nested custom data, search-history context assistant arguments, detached bridge params/results, remote dedup numeric leaves, SDK arbitrary settings, and numeric provider IDs. All are reachable and confirmed. Exact cases, RED/GREEN evidence and remaining pattern classifications: [boundary proof](../porting/js-value-semantics-proof.md).
 
@@ -44,16 +43,16 @@ The audit has six uncertain groups (despite the brief's count of five): scanning
 
 - `crates/pi-js-compat/tests/checked_scalar_projection.rs` — checked adapter rejects NaN/±Infinity at root/array/nested-object depth.
 - `crates/pi-ai/tests/native_number_decode.rs` — actual message/content unions retain native numbers and UTF-16.
-- `crates/pi-agent-core/tests/session_number_decode.rs` — actual JSONL read/context versus frozen, with pre-wire number tags and typed field assertions.
 - `crates/pi-js-compat/tests/js_value_deserializer.rs` — direct float/optional/integer/native-key/value/enum/sequence/map-key decoding.
-- `crates/pi-ai/tests/types.rs::cached_nonfinite_optional_number_remains_present_like_the_frozen_module` — actual frozen valid cache with autoCompactionThreshold:1e400 retains Infinity until output serialization.
 - `crates/pi-js-compat/tests/js_json_lossless.rs` — string identity/order/hash, conversion boundaries, legacy collision regression; includes the existing six focused serde tests.
-- `crates/pi-js-compat/tests/differential_js_json_lossless.rs` — real Node output/key-unit comparison without normalization; includes the existing scalar/error mutation corpus.
-- `crates/pi-js-compat/tests/image_generator_coercion.rs` and `oracle/image-generator-coercion-oracle.ts` — real Node truthiness/String conversion, including raw overflow and own-method shadowing.
+
+- `crates/pi-js-compat/tests/image_generator_coercion.rs` — truthiness and String conversion.
 
 ## Known gaps (current cycle)
 
-- [x] Model-data consumption (`f2ec514`, timestamp adapter `3e6cb09`) no longer needs verification: frozen `4f9e6f8a4` removed `model-data.ts`/`check-model-data.ts`, and the native module, validator and tests were deleted ([model-data tools — retired](model-data-tools.md)). V8 date parsing from that integration stays covered by `pi-js-compat::differential_date_parse`.
+- [ ] Preserve existing null/bool/number/array/object support and V8 diagnostic text/UTF-16 positions — no automated test since the TS oracle removal.
+
+- [x] Model-data consumption (`f2ec514`, timestamp adapter `3e6cb09`) no longer needs verification: frozen `4f9e6f8a4` removed `model-data.ts`/`check-model-data.ts`, and the native module, validator and tests were deleted ([model-data tools — retired](model-data-tools.md)).
 
 ## Out of scope
 
@@ -76,5 +75,3 @@ The audit has six uncertain groups (despite the brief's count of five): scanning
 ## Lossless parse errors (2026-10-21)
 
 `JsonParseError` stores its V8 message as `JsString`. `message(&self) -> &JsString` and `into_message(self) -> JsString` retain every UTF-16 unit, including the single offending unit of a valid surrogate pair and excerpts cut through pairs at V8's 10-unit context boundary. ASCII templates, position/line/column calculations and error selection remain unchanged. `Display` alone calls `encode_node_utf8` for the final UTF-8 diagnostic boundary.
-
-`crates/pi-js-compat/tests/support/js_json_error_units.rs` and `oracle/js-json-error-units-oracle.ts` compare actual Node `JSON.parse` SyntaxError message-unit arrays and Node UTF-8 display bytes: raw high/low tokens, split emoji token, short/head/middle/tail excerpts, both excerpt cut edges, multiline input, positioned errors, special source and end-of-input. No message normalization.

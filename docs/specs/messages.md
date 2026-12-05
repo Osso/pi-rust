@@ -36,9 +36,6 @@ This document covers the completed summary framing constants and value-only mess
 - `crates/pi-agent-core/tests/summary_markers.rs` — focused marker behavioral/API proof.
 - `crates/pi-agent-core/tests/bash_execution_message.rs` — focused Bash-execution value/API proof.
 - `crates/pi-agent-core/tests/branch_summary_message.rs` — focused branch-summary value/API proof.
-- `crates/pi-agent-core/tests/differential_truncate/summary_markers.rs` — pinned marker request `13096`.
-- `crates/pi-agent-core/tests/differential_truncate/bash_execution_message.rs` — eight Bash-execution plain-record groups (`13097..=13104`).
-- `crates/pi-agent-core/tests/differential_truncate/branch_summary_message.rs` — eight branch-summary plain-record groups (`13105..=13112`).
 - `run-tests.sh` — focused test registration.
 
 ## Tests asserting this spec
@@ -46,21 +43,14 @@ This document covers the completed summary framing constants and value-only mess
 - `crates/pi-agent-core/tests/summary_markers.rs`
 - `crates/pi-agent-core/tests/bash_execution_message.rs`
 - `crates/pi-agent-core/tests/branch_summary_message.rs`
-- `crates/pi-agent-core/tests/differential_truncate.rs`
-- `crates/pi-agent-core/tests/differential_truncate/summary_markers.rs`
-- `crates/pi-agent-core/tests/differential_truncate/bash_execution_message.rs`
-- `crates/pi-agent-core/tests/differential_truncate/branch_summary_message.rs`
 
 ## Proof status
 
 - Summary-marker production implementation: commit `6f3a6cc`; focused proof has 4 passed tests.
 - BashExecutionMessage production implementation: commit `143c635`; focused proof has 5 passed tests.
-- BashExecutionMessage differential proof: commit `0fa04e1`; eight request groups (`13097..=13104`) pass against pinned TypeScript plain records.
 - BranchSummaryMessage production implementation: commit `8e32578`; focused proof has 4 passed tests.
-- BranchSummaryMessage differential proof: commit `fa8f6f2`; eight request groups (`13105..=13112`) pass against pinned TypeScript plain records, with strict public-index proof.
 - BranchSummaryMessage readability proof: commit `0fad1f2` resolves both Rust fixture findings; `a991812` fixes hexadecimal grouping required by Clippy.
 - BranchSummaryMessage final workspace proof at `a991812`: 226 passed, 0 failed, and 2 ignored; oracle/public-index, check, Clippy with denied warnings, formatting, documentation, source-pin, worktree, and diff gates pass.
-- BashExecutionMessage readability proof: commit `07b6557` resolves the only TypeScript oracle finding; Rust, TypeScript, and JavaScript audits are clean.
 - BashExecutionMessage final workspace proof at `07b6557`: 222 passed, 0 failed, and 2 ignored; oracle/public-index, check, Clippy with denied warnings, formatting, documentation, source-pin, worktree, and diff gates pass.
 
 ## Known gaps (current cycle)

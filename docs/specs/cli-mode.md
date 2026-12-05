@@ -1,6 +1,6 @@
 # CLI Mode
 
-This specification covers the direct-module `Mode` union from `packages/coding-agent/src/cli/args.ts:13` at pinned TypeScript commit `532f7d12cd19235081bd4d6e425bde185652d86f`. The coding-agent package index exports only `Args` and `parseArgs` from this module at `index.ts:3`; it omits named `Mode`. Rust therefore exposes only `pi_coding_agent::cli::args::Mode`. Focused production is committed as `f9a20d1`; differential/typeproof proof is committed as `95fbc1f`.
+This specification covers the direct-module `Mode` union from `packages/coding-agent/src/cli/args.ts:13` at pinned TypeScript commit `532f7d12cd19235081bd4d6e425bde185652d86f`. The coding-agent package index exports only `Args` and `parseArgs` from this module at `index.ts:3`; it omits named `Mode`. Rust therefore exposes only `pi_coding_agent::cli::args::Mode`. Focused production is committed as `f9a20d1`.
 
 ## What it must do
 
@@ -19,18 +19,12 @@ This specification covers the direct-module `Mode` union from `packages/coding-a
 - `crates/pi-coding-agent-data/src/cli/args.rs` — closed enum and literal mapping.
 - `crates/pi-coding-agent/src/cli/mod.rs` — public direct `args` module.
 - `crates/pi-coding-agent/tests/cli_mode.rs` — focused behavioral/API proof.
-- `crates/pi-coding-agent/tests/differential_cli_mode.rs` and `.../differential_cli_mode/mod.rs` — one-request direct-module differential proof.
 
-## Bounded differential/typeproof proof
+## Bounded proof
 
 - [x] Focused RED exits 101 because `pi_coding_agent::cli::args` is absent at base revision `2ba1d17`; no other diagnostic is reported.
 - [x] Focused GREEN records 1 passed and 0 failed after the direct module was added and redundant assertions were removed.
-- [x] Differential RED `/tmp/pi-rust-cli-mode-differential-red.out` exits 101 at `f9a20d1` because the skeleton returns structured `Error: unsupported operation: cli_mode`, not because of startup or JSONL failure.
-- [x] Differential GREEN `/tmp/pi-rust-cli-mode-differential-green.out` records exactly 1 passed and 0 failed for request `13176`.
-- [x] Targeted direct oracle source typecheck, standalone direct-module typeproof, aggregate `./run-tests.sh oracle`, Node syntax, denied-warning Clippy, formatting, diff, and changed Rust/TypeScript/JavaScript readability artifacts pass.
-- [x] The standalone proof uses the pinned source's own `utils/highlight-js-lib-index.d.ts` declaration for the transitive module graph; it adds no declaration copy, suppression, dependency, or package-index claim.
-- [x] Because the TypeScript alias is erased at runtime, the oracle proves direct-module loadability and compares only source-shaped typed literals; the standalone typeproof proves the exact union.
-- [x] The Rust worktree is clean at `95fbc1f`; the source worktree is clean at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+- [x] Targeted denied-warning Clippy, formatting, diff, and changed Rust readability pass.
 
 No dependency change or deployment applies to this slice.
 
