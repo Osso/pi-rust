@@ -173,22 +173,36 @@ fn empty_startup_name_is_rejected_without_touching_metadata() {
     );
 }
 
-#[test]
-fn second_writer_is_refused_while_another_process_holds_the_session() {
-    use pi_coding_agent::core::session_control_db::{RuntimeMailboxAddress, read_runtime_mailbox_listener};
-    let dirs = setup();
-    let session = dirs.session_file.display().to_string();
-    let before = std::fs::read(&dirs.session_file).expect("session bytes");
-    let mut writer = Command::new(env!("CARGO_BIN_EXE_pi"))
-        .args(["--mode", "rpc", "--session", &session])
+/// A real RPC-mode writer holding `session`, as a `pi server` worker would.
+fn spawn_rpc_writer(dirs: &CliDirs, session: &str) -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(["--mode", "rpc", "--session", session])
         .current_dir(&dirs.project_dir)
         .env("PI_CODING_AGENT_DIR", &dirs.agent_dir)
         .env("PI_CODING_AGENT_STATE_DIR", &dirs.state_dir)
         .env("PI_OFFLINE", "1")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("first writer");
+        .expect("writer")
+}
+
+fn exit_code_and_stderr(child: &mut std::process::Child) -> (Option<i32>, String) {
+    use std::io::Read;
+    let status = child.wait().unwrap();
+    let mut stderr = String::new();
+    child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    (status.code(), stderr)
+}
+
+#[test]
+fn second_writer_is_refused_while_another_process_holds_the_session() {
+    use pi_coding_agent::core::session_control_db::{RuntimeMailboxAddress, read_runtime_mailbox_listener};
+    let dirs = setup();
+    let session = dirs.session_file.display().to_string();
+    let before = std::fs::read(&dirs.session_file).expect("session bytes");
+    let mut writer = spawn_rpc_writer(&dirs, &session);
     let control_db_path = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dirs.state_dir.as_os_str()));
     let address = RuntimeMailboxAddress {
         agent_id: None,
@@ -224,21 +238,8 @@ fn second_writer_is_refused_while_another_process_holds_the_session() {
 fn concurrent_session_opens_leave_exactly_one_writer() {
     let dirs = setup();
     let session = dirs.session_file.display().to_string();
-    let spawn = || {
-        Command::new(env!("CARGO_BIN_EXE_pi"))
-            .args(["--mode", "rpc", "--session", &session])
-            .current_dir(&dirs.project_dir)
-            .env("PI_CODING_AGENT_DIR", &dirs.agent_dir)
-            .env("PI_CODING_AGENT_STATE_DIR", &dirs.state_dir)
-            .env("PI_OFFLINE", "1")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("writer")
-    };
     for round in 0..5 {
-        let mut writers = [spawn(), spawn()];
+        let mut writers = [spawn_rpc_writer(&dirs, &session), spawn_rpc_writer(&dirs, &session)];
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let refused = loop {
             let exited: Vec<usize> = (0..2)
@@ -254,7 +255,7 @@ fn concurrent_session_opens_leave_exactly_one_writer() {
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
         assert_eq!(refused.len(), 1, "round {round}: both writers exited");
-        let loser = writers[refused[0]].wait_with_output_ref();
+        let loser = exit_code_and_stderr(&mut writers[refused[0]]);
         assert_eq!(loser.0, Some(1), "round {round}: {}", loser.1);
         assert!(
             loser.1.contains("already open in pi process") || loser.1.contains("open in another Pi process"),
@@ -266,19 +267,5 @@ fn concurrent_session_opens_leave_exactly_one_writer() {
         assert!(winner.try_wait().unwrap().is_none(), "round {round}: winner exited");
         drop(winner.stdin.take());
         assert!(winner.wait().unwrap().success());
-    }
-}
-
-trait WaitOutputRef {
-    fn wait_with_output_ref(&mut self) -> (Option<i32>, String);
-}
-
-impl WaitOutputRef for std::process::Child {
-    fn wait_with_output_ref(&mut self) -> (Option<i32>, String) {
-        use std::io::Read;
-        let status = self.wait().unwrap();
-        let mut stderr = String::new();
-        self.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
-        (status.code(), stderr)
     }
 }
