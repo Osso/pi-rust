@@ -102,6 +102,64 @@ print(json.dumps({{'hookSpecificOutput': {{'additionalContext': prompt}}}}))
     process_env::clear();
 }
 
+/// A pre-aborted turn fails with its Error reason (Node's DOMException is an Error) and
+/// otherwise with "operation aborted", before any child starts (index.ts `runEnrich`); the
+/// handler reports it on stderr and injects nothing.
+#[test]
+fn pre_aborted_signal_reports_its_error_reason_without_starting_a_child() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("enrich.py");
+    let started = temp.path().join("started");
+    let body = format!(
+        "#!/usr/bin/python3\nimport pathlib\npathlib.Path({:?}).write_text('started')\n",
+        started.to_str().unwrap()
+    );
+    executable_script::write_executable_script(&script, &body);
+    for (case, expected) in [
+        ("error", "claude-memory-enrich: turn interrupted"),
+        ("default", "claude-memory-enrich: This operation was aborted"),
+        ("plain", "claude-memory-enrich: operation aborted"),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "pre_aborted_enrich_child", "--nocapture"])
+            .env("PI_ENRICH_ABORT_CASE", case)
+            .env("PI_ENRICH_SCRIPT", &script)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{case}: {stderr}");
+        assert!(stderr.lines().any(|line| line == expected), "{case}: {stderr}");
+        assert!(!started.exists(), "{case}: no enrich child starts after a pre-abort");
+    }
+}
+
+#[tokio::test]
+#[ignore = "run by pre_aborted_signal_reports_its_error_reason_without_starting_a_child"]
+async fn pre_aborted_enrich_child() {
+    use pi_js_compat::abort::{AbortController, AbortReason};
+    use pi_js_compat::js_json::JsValue;
+    use pi_js_compat::node_error::NativeNodeError;
+
+    let script = std::env::var("PI_ENRICH_SCRIPT").unwrap();
+    let reason = match std::env::var("PI_ENRICH_ABORT_CASE").unwrap().as_str() {
+        "error" => Some(AbortReason::Error(NativeNodeError::new("Error", "turn interrupted"))),
+        "default" => None,
+        _ => Some(AbortReason::Value(JsValue::String("plain".into()))),
+    };
+    let (extension, mut runner) = create_enrich_extension_runner(std::path::Path::new(&script)).await;
+    let controller = AbortController::new();
+    controller.abort(reason);
+    let signal = controller.signal();
+    let mut context_actions = shared_extensions::context_actions();
+    context_actions.get_signal = Arc::new(move || Some(signal.clone()));
+    runner
+        .bind_core(shared_extensions::actions(), context_actions, None)
+        .unwrap();
+    let before = extension.read().handlers.before_agent_start[0].clone();
+    let result = before.call(event("prompt"), runner.create_context()).await.unwrap();
+    assert!(result.is_none(), "an aborted enrichment injects nothing");
+}
+
 async fn create_enrich_extension_runner(
     script: &std::path::Path,
 ) -> (pi_coding_agent::core::extensions::Extension, ExtensionRunner) {
@@ -158,3 +216,5 @@ use crate::shared_executable_script as executable_script;
 // Shared support is compiled once per integration target.
 #[path = "support/executable_script.rs"]
 pub mod shared_executable_script;
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;
