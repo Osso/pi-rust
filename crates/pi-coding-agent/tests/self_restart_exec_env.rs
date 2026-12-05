@@ -122,3 +122,58 @@ fn failed_self_restart_exec_never_corrupts_the_environment() {
         "concurrent environment reads observed invalid entries"
     );
 }
+
+const REPLACED_EXE_CHILD: &str = "PI_REPLACED_EXECUTABLE_CHILD";
+
+/// Child mode: replace this process's executable file, then resolve the detached runner command.
+#[test]
+fn replaced_executable_child() {
+    let Ok(copy) = std::env::var(REPLACED_EXE_CHILD) else {
+        return;
+    };
+    capture_process_executable();
+    let staged = format!("{copy}.new");
+    std::fs::copy(&copy, &staged).unwrap();
+    std::fs::rename(&staged, &copy).unwrap();
+    let running = std::fs::read_link("/proc/self/exe").unwrap();
+    assert!(running.to_string_lossy().ends_with(" (deleted)"), "{running:?}");
+    let invocation = pi_coding_agent::core::detached_bash_runner::get_detached_bash_runner_invocation(
+        &"/tmp/manifest.json".into(),
+        &pi_coding_agent::core::detached_bash_runner::DetachedBashRunnerInvocationOptions {
+            compiled: true,
+            entry_path: None,
+            executable_path: None,
+        },
+    )
+    .unwrap();
+    println!("runner-executable={}", invocation.executable.to_utf8_lossy());
+}
+
+/// After an update replaces the installed binary, runners launch the replacement at the same path.
+#[cfg(target_os = "linux")]
+#[test]
+fn detached_runner_uses_startup_path_after_binary_replacement() {
+    let temp = tempfile::tempdir().unwrap();
+    let copy = temp.path().join("pi");
+    std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+    let output = std::process::Command::new(&copy)
+        .args([
+            "--exact",
+            "replaced_executable_child",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(REPLACED_EXE_CHILD, &copy)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains(&format!("runner-executable={}\n", copy.display())),
+        "{stdout}"
+    );
+}

@@ -300,7 +300,10 @@ pub fn get_detached_bash_runner_invocation(
 ) -> Result<DetachedBashRunnerInvocation, DetachedBashRunnerError> {
     let executable = match &options.executable_path {
         Some(executable) => executable.clone(),
-        None => std::env::current_exe()?.to_string_lossy().into_owned().into(),
+        None => crate::core::self_restart::startup_executable_path()?
+            .to_string_lossy()
+            .into_owned()
+            .into(),
     };
     let args = match &options.entry_path {
         None if options.compiled => vec![DETACHED_BASH_RUNNER_MODE.into(), manifest_path.clone()],

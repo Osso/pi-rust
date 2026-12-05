@@ -645,6 +645,14 @@ pub fn capture_process_executable() {
     });
 }
 
+/// The executable path captured at process entry. After an update replaces the file, Linux reports
+/// the running image as `<path> (deleted)`; child launches must use the path, which now holds the update.
+pub fn startup_executable_path() -> std::io::Result<std::path::PathBuf> {
+    capture_process_executable();
+    let path = process_executable().map_err(|error| std::io::Error::other(error.message.to_utf8_lossy()))?;
+    Ok(std::path::PathBuf::from(pi_js_compat::js_json::encode_node_utf8(path)))
+}
+
 fn process_executable() -> Result<&'static JsString, CallbackError> {
     PROCESS_EXECUTABLE
         .get()

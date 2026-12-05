@@ -204,7 +204,8 @@ fn remove_finished_proxy_start(socket_path: &Path, start: &Arc<ProxyStart>) {
 
 /// `ensurePyrunSessionProxy`: reuse a listening proxy or start one detached process.
 pub async fn ensure_pyrun_session_proxy(target: PyrunSessionProxyTarget) -> Result<PathBuf, JsString> {
-    let executable = std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?;
+    let executable =
+        crate::core::self_restart::startup_executable_path().map_err(|error| JsString::from(error.to_string()))?;
     ensure_pyrun_session_proxy_with_executable(target, executable).await
 }
 
