@@ -1,8 +1,8 @@
 use std::ffi::OsString;
-use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ pub(crate) struct TsOracle {
     child: Child,
     stdin: BufWriter<ChildStdin>,
     stdout: BufReader<ChildStdout>,
-    stderr_eof: Receiver<io::Result<u64>>,
+    stderr_eof: Option<Receiver<io::Result<Vec<u8>>>>,
 }
 
 impl TsOracle {
@@ -55,7 +55,7 @@ impl TsOracle {
             child,
             stdin,
             stdout,
-            stderr_eof,
+            stderr_eof: Some(stderr_eof),
         }
     }
 
@@ -80,12 +80,44 @@ impl TsOracle {
         self.stdin.flush().expect("oracle stdin must flush");
 
         let mut line = String::new();
-        let bytes_read = self
-            .stdout
-            .read_line(&mut line)
-            .expect("oracle response must be readable");
-        assert_ne!(bytes_read, 0, "oracle must return one response per request");
-        T::from_wire(pi_js_compat::js_json::parse_lossless(&line).expect("oracle response must be valid JSON"))
+        if let Err(error) = self.stdout.read_line(&mut line) {
+            self.fail_response(&line, &format!("cannot read response: {error}"));
+        }
+        if !line.ends_with('\n') {
+            self.fail_response(&line, "EOF before a complete JSONL frame");
+        }
+        let value = pi_js_compat::js_json::parse_lossless(&line)
+            .unwrap_or_else(|error| self.fail_response(&line, &format!("invalid JSON: {error:?}")));
+        T::from_wire(value)
+    }
+
+    fn fail_response(&mut self, line: &str, reason: &str) -> ! {
+        let status_before_cleanup = self.child.try_wait();
+        let (status, stderr) = self.finish_oracle();
+        let stderr = match stderr {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(error) => format!("cannot collect stderr: {error}"),
+        };
+        panic!(
+            "oracle {}: {reason} ({} response bytes); wrapper status before cleanup: {status_before_cleanup:?}; after cleanup: {status:?}\nstderr:\n{stderr}",
+            self.child.id(),
+            line.len(),
+        );
+    }
+
+    fn finish_oracle(&mut self) -> (io::Result<ExitStatus>, Result<Vec<u8>, String>) {
+        let _ = self.stdin.flush();
+        kill_oracle_process_group(&mut self.child);
+        let status = self.child.wait();
+
+        // Reaping tsx does not mean its descendants have closed their stderr writers.
+        let eof = self.stderr_eof.take().expect("oracle cleanup must only run once");
+        let stderr = match eof.recv_timeout(STDERR_DRAIN_TIMEOUT) {
+            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Err(error)) => Err(format!("cannot forward stderr: {error}")),
+            Err(error) => Err(format!("stderr did not reach EOF: {error}")),
+        };
+        (status, stderr)
     }
 }
 
@@ -118,15 +150,12 @@ impl OracleWire for Value {
 
 impl Drop for TsOracle {
     fn drop(&mut self) {
-        let _ = self.stdin.flush();
-        kill_oracle_process_group(&mut self.child);
-        let _ = self.child.wait();
-
-        // Reaping tsx does not mean its descendants have closed their stderr writers.
-        let error = match self.stderr_eof.recv_timeout(STDERR_DRAIN_TIMEOUT) {
-            Ok(Ok(_)) => return,
-            Ok(Err(error)) => format!("cannot forward stderr: {error}"),
-            Err(error) => format!("stderr did not reach EOF: {error}"),
+        if self.stderr_eof.is_none() {
+            return;
+        }
+        let (_, stderr) = self.finish_oracle();
+        let Err(error) = stderr else {
+            return;
         };
         let message = format!("oracle {} cleanup: {error}", self.child.id());
         if std::thread::panicking() {
@@ -137,13 +166,29 @@ impl Drop for TsOracle {
     }
 }
 
-fn forward_stderr(mut stderr: ChildStderr) -> Receiver<io::Result<u64>> {
+fn forward_stderr(stderr: ChildStderr) -> Receiver<io::Result<Vec<u8>>> {
     let (finished, eof) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = io::copy(&mut stderr, &mut io::stderr());
+        let result = copy_stderr(stderr);
         let _ = finished.send(result);
     });
     eof
+}
+
+fn copy_stderr(mut stderr: ChildStderr) -> io::Result<Vec<u8>> {
+    let mut buffer = [0; 8192];
+    let mut capture = Vec::new();
+    loop {
+        let count = match stderr.read(&mut buffer) {
+            Ok(0) => return Ok(capture),
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        let bytes = &buffer[..count];
+        capture.extend_from_slice(bytes);
+        io::stderr().write_all(bytes)?;
+    }
 }
 
 fn kill_oracle_process_group(child: &mut Child) {

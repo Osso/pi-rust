@@ -201,6 +201,23 @@ fn oracle_process_tree_exits_when_the_holder_drops_the_oracle() {
     assert_oracle_tree_exits("drop", false);
 }
 
+#[test]
+fn oracle_truncated_response_reports_stderr_and_exit_status() {
+    let mut oracle = oracle::TsOracle::spawn("partial-response-oracle.mjs", "packages/coding-agent/src");
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| oracle.request(&serde_json::json!({}))))
+        .expect_err("truncated response must fail");
+    let message = failure.downcast::<String>().expect("panic message");
+    assert!(
+        message.contains("EOF before a complete JSONL frame (6 response bytes)"),
+        "{message}"
+    );
+    assert!(message.contains("after cleanup: Ok(ExitStatus"), "{message}");
+    assert!(
+        message.contains("stderr:\npartial response fixture stderr\n"),
+        "{message}"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn oracle_drop_waits_for_the_last_stderr_writer() {

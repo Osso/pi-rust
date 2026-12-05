@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
@@ -306,7 +306,11 @@ async function captureImportFailure(
 				? captureImportedSession(runtime.session)
 				: {}),
 		};
-		writeSync(1, `${JSON.stringify({ ok: true, output })}\n`);
+		// Exit listeners cannot await stdout's asynchronous pipe writes. Switch
+		// its Node handle to blocking mode and write the complete JSONL frame.
+		const stdout = process.stdout as NodeJS.WriteStream & { _handle?: { setBlocking(blocking: boolean): void } };
+		stdout._handle?.setBlocking(true);
+		writeFileSync(1, Buffer.from(`${JSON.stringify({ ok: true, output })}\n`));
 	});
 	const command = request.importFailure === "usage" ? '/import ""' : `/import '${path}' ignored`;
 	const operation = mode.handleImportCommand(command);
