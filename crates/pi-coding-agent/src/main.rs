@@ -2857,6 +2857,7 @@ async fn dispatch_main_mode(
         print_timings();
         let agents = orchestration.as_ref().map(|orchestration| RpcAgentControls {
             store: Arc::clone(&orchestration.store),
+            child_sessions: Arc::clone(&orchestration.runtime_handles.sessions),
             steer_multi_agent: Some(Arc::clone(&controls.steer_multi_agent)),
             wake_wait_agents_after_steering: controls.wake_wait_agents_after_steering.clone(),
         });

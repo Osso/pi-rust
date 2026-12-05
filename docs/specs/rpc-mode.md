@@ -19,6 +19,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Tree commands filter custom entries, report the branch-summary prompt setting, navigate to an entry, and abort an active branch summary.
 - [x] `get_messages` returns conversation messages and `toolCallStarts`, a map from current-branch tool call IDs to their assistant entry append time in Unix milliseconds.
 - [x] With shared controls, list agents, read their transcript messages, and steer by agent id. Without controls, return the frozen unavailable error; unknown agents return the frozen unknown-agent error.
+- [x] `get_agent_messages` adds `contextUsage` (`tokens`, `contextWindow`, `percent`, same shape as `get_session_stats`) computed by the child's own live runtime in this process. Omit it when the child has no live runtime here (finished, remote or not yet started) or its model has no context window; never report the parent's usage (`agents::tests::agent_messages_report_context_usage_only_from_a_live_child_runtime`).
 - [x] Return active tool descriptions, loaded extension paths/errors, effective keybindings/shortcuts, changelog text, and scoped model records. Set scoped models from string IDs and return the updated records.
 - [x] Read and set project trust for the current cwd, relocate to a valid cwd, import a valid JSONL session, and reload an idle runtime.
 - [x] Continue an empty or restored session and return when the run starts. Return successful private-gist viewer URLs from the session-share flow.

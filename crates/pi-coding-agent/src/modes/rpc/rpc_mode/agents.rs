@@ -50,11 +50,27 @@ fn list_agent_messages_response(
         return Ok(error_response(command, JsString::from("Unknown agent: ") + &agent_id));
     };
     let messages = read_agent_messages(&agent, session_dir)?;
-    let messages = serialize(&messages)?;
-    Ok(success_response(
-        command,
-        Some(pi_js_compat::js_json!({"messages":messages})),
-    ))
+    let mut data = pi_js_compat::js_json!({"messages":serialize(&messages)?});
+    if let Some(usage) = child_context_usage(controls, &agent_id) {
+        data.as_object_mut()
+            .expect("data is an object")
+            .insert("contextUsage".into(), serialize(&usage)?);
+    }
+    Ok(success_response(command, Some(data)))
+}
+
+/// Usage from the child's live runtime in this process; absent for finished, remote or unknown children.
+fn child_context_usage(
+    controls: &RpcAgentControls,
+    agent_id: &JsString,
+) -> Option<crate::core::agent_session::ContextUsage> {
+    let session = controls
+        .child_sessions
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(agent_id)
+        .cloned()?;
+    session.context_usage()
 }
 
 async fn steer_agent(command: &JsValue, controls: &RpcAgentControls, session_id: &JsString) -> JsValue {
@@ -148,6 +164,70 @@ mod tests {
         }
     }
 
+    /// A store with one helper agent whose transcript holds one user message.
+    fn store_with_transcript_child(root: &std::path::Path) -> (Arc<MultiAgentStore>, JsString, JsString) {
+        let cwd = JsString::from(root.join("cwd").display().to_string());
+        let session_dir = JsString::from(root.join("sessions").display().to_string());
+        let transcript_path = write_child_transcript(&cwd, &session_dir);
+        let store = Arc::new(MultiAgentStore::new(Default::default()));
+        let id = store
+            .allocate_agent_id_for_lifecycle_coordinator("helper")
+            .expect("agent id");
+        store
+            .publish_lifecycle_coordinator_snapshot(&agent_snapshot(id.clone()))
+            .expect("publish snapshot");
+        let transcript = AgentTranscriptMetadata {
+            path: Some(transcript_path),
+            session_id: "child-session".into(),
+            host: None,
+        };
+        store
+            .update_agent_transcript(&id, &transcript)
+            .expect("set child transcript");
+        (store, id, session_dir)
+    }
+
+    #[tokio::test]
+    async fn agent_messages_report_context_usage_only_from_a_live_child_runtime() {
+        let root = tempfile::tempdir().expect("temporary root");
+        let (store, id, session_dir) = store_with_transcript_child(root.path());
+        let controls = RpcAgentControls {
+            store,
+            child_sessions: super::super::ChildSessions::default(),
+            steer_multi_agent: None,
+            wake_wait_agents_after_steering: None,
+        };
+        let request = pi_js_compat::js_json!({"id":"m","type":"get_agent_messages","agentId":id.clone()});
+        let messages = |controls: &RpcAgentControls| {
+            let controls = controls.clone();
+            let (request, session_dir) = (request.clone(), session_dir.clone());
+            async move {
+                dispatch_agent_command(
+                    Some(&controls),
+                    &"main".into(),
+                    &session_dir,
+                    &request,
+                    "get_agent_messages",
+                )
+                .await
+                .expect("messages command")
+                .expect("response")
+            }
+        };
+
+        let without_runtime = messages(&controls).await;
+        assert_eq!(without_runtime["data"]["messages"].as_array().map(Vec::len), Some(1));
+        assert!(without_runtime["data"].get("contextUsage").is_none());
+
+        controls.child_sessions.lock().unwrap().insert(id, Arc::new(LiveChild));
+        let live = messages(&controls).await;
+        assert_eq!(
+            pi_js_compat::js_json::to_value(&live["data"]["contextUsage"]).unwrap(),
+            pi_js_compat::js_json!({"tokens":4200,"contextWindow":200000,"percent":2.1})
+        );
+        assert_eq!(live["data"]["messages"].as_array().map(Vec::len), Some(1));
+    }
+
     #[tokio::test]
     async fn agent_commands_list_transcripts_and_route_steering() {
         let root = tempfile::tempdir().expect("temporary root");
@@ -183,6 +263,7 @@ mod tests {
         });
         let controls = RpcAgentControls {
             store,
+            child_sessions: super::super::ChildSessions::default(),
             steer_multi_agent: Some(steer),
             wake_wait_agents_after_steering: None,
         };
@@ -221,7 +302,6 @@ mod tests {
             messages["data"]["messages"][0]["content"],
             JsValue::String("Read the child transcript".into())
         );
-
         let steered = dispatch_agent_command(
             Some(&controls),
             &session_id,
@@ -253,6 +333,28 @@ mod tests {
             pi_js_compat::js_json!({"id":"missing","type":"response","command":"get_agent_messages","success":false,"error":"Unknown agent: absent"})
         );
     }
+    /// A live child whose runtime reports a fixed context usage.
+    struct LiveChild;
+
+    impl crate::bundled_extensions::agents_core::shared::ChildAgentSession for LiveChild {
+        fn messages(&self) -> Vec<Arc<pi_agent_core::agent::AgentMessage>> {
+            Vec::new()
+        }
+        fn prompt(&self, _text: JsString, _expand: bool) -> pi_ai::request::BoxFuture<'static, Result<(), JsString>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn transcript(&self) -> Option<AgentTranscriptMetadata> {
+            None
+        }
+        fn context_usage(&self) -> Option<crate::core::agent_session::ContextUsage> {
+            Some(crate::core::agent_session::ContextUsage {
+                tokens: 4200.0,
+                context_window: 200_000.0,
+                percent: 2.1,
+            })
+        }
+    }
+
     fn write_child_transcript(cwd: &JsString, session_dir: &JsString) -> JsString {
         std::fs::create_dir_all(encode_node_utf8(cwd)).expect("cwd directory");
         std::fs::create_dir_all(encode_node_utf8(session_dir)).expect("session directory");

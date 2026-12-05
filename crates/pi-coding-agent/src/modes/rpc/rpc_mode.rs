@@ -63,9 +63,14 @@ use pi_js_compat::js_json;
 #[derive(Clone)]
 pub struct RpcAgentControls {
     pub store: Arc<MultiAgentStore>,
+    /// Live child sessions owned by this process, keyed by agent id.
+    pub child_sessions: ChildSessions,
     pub steer_multi_agent: Option<SteerMultiAgent>,
     pub wake_wait_agents_after_steering: Option<Arc<dyn Fn() + Send + Sync>>,
 }
+
+pub type ChildSessions =
+    Arc<Mutex<HashMap<JsString, Arc<dyn crate::bundled_extensions::agents_core::shared::ChildAgentSession>>>>;
 
 type PendingSender = oneshot::Sender<Option<JsValue>>;
 
@@ -1221,6 +1226,7 @@ mod tests {
     async fn rpc_agent_controls_accept_server_steering_and_a_shared_store() {
         let controls = RpcAgentControls {
             store: Arc::new(crate::core::multi_agent_store::MultiAgentStore::new(Default::default())),
+            child_sessions: ChildSessions::default(),
             steer_multi_agent: Some(Arc::new(|_, _, _| Box::pin(async { Ok(()) }))),
             wake_wait_agents_after_steering: None,
         };

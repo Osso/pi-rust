@@ -9,7 +9,7 @@ use pi_js_compat::js_json::{JsString, JsValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::core::agent_session::{AgentSessionEvent, AgentSessionEventListener};
+use crate::core::agent_session::{AgentSessionEvent, AgentSessionEventListener, ContextUsage};
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::multi_agent_store::{
     AgentLifecycle, AgentPermission, AgentSnapshot, AgentTranscriptMetadata, is_active_lifecycle,
@@ -220,6 +220,10 @@ pub trait ChildAgentSession: Send + Sync {
     fn unsubscribe_events(&self, _subscription_id: u64) {}
     /// Live mutation surface when this session supports the `model`/`effort` commands.
     fn session_mutation_target(&self) -> Option<Arc<dyn crate::core::extensions::types::ViewedSessionMutationTarget>> {
+        None
+    }
+    /// Context window usage of this session's own runtime; `None` when it is not known here.
+    fn context_usage(&self) -> Option<ContextUsage> {
         None
     }
 }

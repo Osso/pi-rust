@@ -262,6 +262,10 @@ impl ChildAgentSession for AgentSessionChildSession {
             session: self.session.clone(),
         }))
     }
+
+    fn context_usage(&self) -> Option<crate::core::agent_session::ContextUsage> {
+        self.session.get_context_usage()
+    }
 }
 
 /// Live viewed-session target backed by a child [`AgentSession`].
@@ -947,6 +951,10 @@ impl ChildAgentSession for TranscriptChildSession {
 
     fn session_mutation_target(&self) -> Option<Arc<dyn ViewedSessionMutationTarget>> {
         self.inner.session_mutation_target()
+    }
+
+    fn context_usage(&self) -> Option<crate::core::agent_session::ContextUsage> {
+        self.inner.context_usage()
     }
 }
 
