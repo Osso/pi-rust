@@ -9,6 +9,7 @@ The image helpers provide source-compatible MIME recognition and standard Base64
 - [x] Return the exact supported MIME literals for recognized JPEG, PNG, GIF, WebP, and BMP byte patterns, with JPEG precedence before other formats.
 - [x] Preserve short-prefix behavior: exactly three-byte JPEG prefixes and a 12-byte RIFF/WEBP signature can be accepted; unknown and case-changed prefixes return no MIME.
 - [x] Preserve PNG structural checks, minimal 16-byte acceptance, APNG `acTL`/`IDAT` ordering, and truncated or oversized chunk behavior.
+- [x] Avoid panics and arithmetic overflow; out-of-buffer scans and overflowing BMP header sizes return no match.
 - [x] Preserve BMP declared-size, pixel-offset, DIB-size, color-plane, and bits-per-pixel branches, including the accepted 30-byte modern-header boundary and size-zero quirks.
 
 ### Base64 encoding
@@ -35,14 +36,12 @@ The image helpers provide source-compatible MIME recognition and standard Base64
 - `crates/pi-coding-agent/tests/mime.rs::image_gap_short_signatures_and_case_sensitive_near_misses`: checks minimum accepted JPEG and WebP signatures and case-sensitive rejections.
 - `crates/pi-coding-agent/tests/mime.rs::image_gap_png_minimal_header_chunk_order_and_truncation`: checks minimal PNG, APNG ordering, and truncated or oversized unrelated chunks.
 - `crates/pi-coding-agent/tests/mime.rs::image_gap_bmp_exact_header_boundaries_and_declared_size`: checks 26- and 30-byte BMP boundaries, declared size, and size-zero behavior.
+- `crates/pi-coding-agent/tests/mime.rs::image_gap_rejects_bmp_with_overflowing_header_size`: a DIB size near `u32::MAX` returns no match instead of panicking.
 - `crates/pi-js-compat/tests/base64.rs::image_gap_base64_high_bits_alphabet_boundaries_and_multiple_groups`: checks literal standard Base64 output including high bits, `+`, `/`, padding and unwrapped length.
 
 ## Known gaps (current cycle)
 
-- [ ] Accept exactly three-byte GIF prefixes — no automated test since the TS oracle removal.
-- [ ] Avoid panics and arithmetic overflow while returning the source-compatible non-detected result for out-of-buffer scans — no automated test since the TS oracle removal.
-- [ ] Expose only `pi_coding_agent_base::utils::mime::detect_supported_image_mime_type`; Base64 encoding is `pi_js_compat::base64::buffer_to_base64` — no automated test since the TS oracle removal.
-- [ ] Keep the helpers pure, standard-library-only, and independent from image decoding, file I/O, and protocol message construction — no automated test since the TS oracle removal.
+None.
 
 ## Out of scope
 

@@ -220,6 +220,13 @@ fn image_gap_bmp_exact_header_boundaries_and_declared_size() {
     );
 }
 
+#[test]
+fn image_gap_rejects_bmp_with_overflowing_header_size() {
+    let mut bytes = bmp_with_header(40, 1, 24);
+    bytes[14..18].copy_from_slice(&(u32::MAX - 5).to_le_bytes());
+    assert_eq!(detect_supported_image_mime_type(&bytes), None);
+}
+
 #[tokio::test]
 async fn reads_image_mime_type_from_a_file() {
     let dir = TempDir::new().expect("temp dir");

@@ -101,7 +101,7 @@ fn is_bmp(buffer: &[u8]) -> bool {
     if declared_file_size != 0 && declared_file_size < 26 {
         return false;
     }
-    if pixel_data_offset < 14 + dib_header_size {
+    if u64::from(pixel_data_offset) < 14 + u64::from(dib_header_size) {
         return false;
     }
     if declared_file_size != 0 && pixel_data_offset >= declared_file_size {
