@@ -39,7 +39,7 @@ Native factories cross the extension/UI request boundary; their returned compone
 
 ## Known gaps (current cycle)
 
-- [ ] Shared existing Editor recursion for width-2 graphemes at layout width 1 remains a confirmed defect assigned to a separate corrective slice, not an approved gap.
+- [x] Editor recursion for width-2 graphemes at layout width 1 is fixed: an overwide grapheme forms its own chunk ([post-pin fix](../porting/traceability/editor.md#overwide-graphemes-post-pin-fix); `pi-tui::editor_wide_wrap`, 3/3).
 
 ## Out of scope
 
