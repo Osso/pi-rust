@@ -368,11 +368,14 @@ async fn serve_startup_logs_and_signal_cleanup_match_frozen() {
     let config = pi_orchestrator::config::Config {
         dir: JsString::from((dir.path().join("runtime")).to_str().expect("utf-8 test path")),
     };
-    let mut child = tokio::process::Command::new(source.join("node_modules/.bin/tsx"))
-        .arg("--tsconfig")
-        .arg(source.join("tsconfig.json"))
+    // No tsx wrapper process: it relays SIGTERM with 30 ms IPC windows and, when the child is
+    // slow to acknowledge under load, SIGKILLs it and exits 128+signal.
+    let mut child = tokio::process::Command::new("node")
+        .arg("--import")
+        .arg(source.join("node_modules/tsx/dist/loader.mjs"))
         .arg(source.join("packages/orchestrator/src/cli.ts"))
         .arg("serve")
+        .env("TSX_TSCONFIG_PATH", source.join("tsconfig.json"))
         .env("PI_ORCHESTRATOR_DIR", encode_node_utf8(&config.dir))
         .env_remove("PI_RADIUS_API_KEY")
         .stdout(std::process::Stdio::piped())
