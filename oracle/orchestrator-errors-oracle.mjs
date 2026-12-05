@@ -1,4 +1,5 @@
 import {pathToFileURL} from "node:url";
+import { exitAfterOutput } from "./final-output.mjs";
 import {mkdirSync,writeFileSync,chmodSync,symlinkSync,existsSync} from "node:fs";
 const [root,mode,inputJson]=process.argv.slice(2);
 const input=JSON.parse(inputJson);
@@ -59,7 +60,7 @@ if(mode==="storage"){
    }else{
     await new Promise(resolve=>server.close(resolve));process.stdout.write(`${JSON.stringify({existsAfterClose:existsSync(`${input.dir}/orchestrator.sock`)})}\n`);
    }
-   process.exit(0);
+   await exitAfterOutput(0);
   }
   throw new Error("operation unexpectedly succeeded");
  }catch(error){process.stdout.write(`${JSON.stringify({message:error.message})}\n`);}

@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { exitAfterOutput } from "./final-output.mjs";
 const [root,fake,cwd] = process.argv.slice(2);
 const load = (name) => import(pathToFileURL(`${root}/packages/orchestrator/src/${name}.ts`).href);
 delete process.env.PI_RADIUS_API_KEY;
@@ -16,7 +17,8 @@ if(process.argv[5]==="listener_identity"){
  const first=supervisor.openRpcStream(id,event,onUi),second=supervisor.openRpcStream(id,event,onUi);
  await first.handleRpc({type:"get_state",id:"one"});const before={events,ui};first.close();
  await second.handleRpc({type:"get_state",id:"two"});second.close();await supervisor.stopInstance(id);
- process.stdout.write(`${JSON.stringify({before,after:{events,ui}})}\n`);process.exit(0);
+ process.stdout.write(`${JSON.stringify({before,after:{events,ui}})}\n`);
+ await exitAfterOutput(0);
 }
 const ready = await handleIpcRequest({ type: "rpc_stream", instanceId: id });
 const list=await handleIpcRequest({type:"list"});

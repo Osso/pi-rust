@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { exitAfterOutput } from "./final-output.mjs";
 
 async function main(): Promise<void> {
 	const modulePath = process.argv[2];
@@ -30,7 +31,7 @@ async function main(): Promise<void> {
 		process.stderr.write(`RESULT ${JSON.stringify({ inputs, sizes, kitty, modify, waitedForLateData })}\n`);
 		await new Promise((resolve) => setTimeout(resolve, 40));
 }
-	process.exit(0);
+	await exitAfterOutput(0);
 
 }
 void main().catch((error: unknown) => { console.error(error); process.exit(1); });

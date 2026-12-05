@@ -8,6 +8,7 @@
 import { appendFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { exitAfterOutput } from "./final-output.mjs";
 import { installAssistantSnapshots } from "./assistant-snapshots.ts";
 
 type Json = Record<string, unknown>;
@@ -412,13 +413,13 @@ async function main(): Promise<void> {
 	} catch (error) {
 		if (!fixture?.capture) throw error;
 		fixture.rejected(error);
-		process.exit(0);
+		return await exitAfterOutput(0);
 	}
 	if (fixture?.capture) {
 		fixture.returned(exitCode);
-		process.exit(0);
+		return await exitAfterOutput(0);
 	}
-	process.exit(exitCode);
+	return await exitAfterOutput(exitCode);
 }
 
 void main().catch((error: unknown) => {

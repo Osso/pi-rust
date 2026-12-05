@@ -1,4 +1,4 @@
-import { writeSync } from "node:fs";
+import { writeFinalStdout } from "./final-output.mjs";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
@@ -41,10 +41,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 						},
 					}
 				: { kind: "value", value: reason };
-		writeSync(
-			1,
-			`PROBE:${JSON.stringify({ unhandled: true, constructed, renders, rejection })}\n`,
-		);
+		writeFinalStdout(`PROBE:${JSON.stringify({ unhandled: true, constructed, renders, rejection })}\n`);
 		process.exit(23);
 	});
 	const value = "selector-\uD800";
@@ -99,10 +96,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 	);
 	constructed = true;
 	setTimeout(() => {
-		writeSync(
-			1,
-			`PROBE:${JSON.stringify({ unhandled: false, constructed, renders })}\n`,
-		);
+		writeFinalStdout(`PROBE:${JSON.stringify({ unhandled: false, constructed, renders })}\n`);
 		process.exit(0);
 	}, 100);
 }

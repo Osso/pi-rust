@@ -1,5 +1,6 @@
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
+import { writeFinalStdout } from "./final-output.mjs";
 
 const source = process.argv[2];
 const packages = source.slice(0, source.indexOf("/packages/") + "/packages".length);
@@ -14,7 +15,7 @@ registerHooks({
 
 let phase = "setup";
 process.on("uncaughtException", (error: Error) => {
-	process.stdout.write(`${JSON.stringify({ phase, name: error.name, message: error.message })}\n`);
+	writeFinalStdout(`${JSON.stringify({ phase, name: error.name, message: error.message })}\n`);
 	process.exit(17);
 });
 

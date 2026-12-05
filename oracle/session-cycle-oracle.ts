@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { writeFinalStdout } from "./final-output.mjs";
 
 async function main(): Promise<void> {
 	const { InMemorySessionStorage } = await import(
@@ -8,7 +9,7 @@ async function main(): Promise<void> {
 	for await (const line of createInterface({ input: process.stdin })) {
 		const input = JSON.parse(line);
 		const storage = new InMemorySessionStorage({ entries: input.entries });
-		console.log(JSON.stringify({ pid: process.pid }));
+		writeFinalStdout(`${JSON.stringify({ pid: process.pid })}\n`);
 		await storage.getPathToRoot("a");
 		process.exit(0);
 	}

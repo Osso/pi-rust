@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { writeFinalStdout } from "./final-output.mjs";
 import type { AgentMessage } from "@pi-oracle-source/agent-core/src/index.ts";
 import type { Model } from "@pi-oracle-source/ai/src/types.ts";
 import type { AgentSessionEvent } from "@pi-oracle-source/coding-agent/src/core/agent-session.ts";
@@ -306,11 +307,7 @@ async function captureImportFailure(
 				? captureImportedSession(runtime.session)
 				: {}),
 		};
-		// Exit listeners cannot await stdout's asynchronous pipe writes. Switch
-		// its Node handle to blocking mode and write the complete JSONL frame.
-		const stdout = process.stdout as NodeJS.WriteStream & { _handle?: { setBlocking(blocking: boolean): void } };
-		stdout._handle?.setBlocking(true);
-		writeFileSync(1, Buffer.from(`${JSON.stringify({ ok: true, output })}\n`));
+		writeFinalStdout(`${JSON.stringify({ ok: true, output })}\n`);
 	});
 	const command = request.importFailure === "usage" ? '/import ""' : `/import '${path}' ignored`;
 	const operation = mode.handleImportCommand(command);

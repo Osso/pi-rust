@@ -366,54 +366,61 @@ mod lossless_tests {
 
     #[tokio::test]
     async fn abort_keeps_default_runner_alive_to_send_sigterm_and_reap() {
+        use tokio::io::AsyncBufReadExt;
+
         let dir = tempfile::tempdir().unwrap();
-        let ready = dir.path().join("ready");
-        let terminated = dir.path().join("terminated");
-        let script = "import signal,time,sys,pathlib,os\nsignal.signal(signal.SIGTERM, lambda *args: (pathlib.Path(sys.argv[2]).write_text('term'), sys.exit(0)))\npathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\ntime.sleep(2)\n";
+        let socket_path = dir.path().join("signals.sock");
+        let listener = tokio::net::UnixListener::bind(&socket_path).unwrap();
+        let script = r#"import signal,socket,sys,os
+channel = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+channel.connect(sys.argv[1])
+signal.signal(signal.SIGTERM, lambda *args: (channel.sendall(b'term\n'), sys.exit(0)))
+channel.sendall((str(os.getpid()) + '\n').encode())
+channel.recv(1)
+"#;
         let controller = pi_js_compat::abort::AbortController::new();
         let signal = controller.signal();
         let args = vec![
             JsString::from("-c"),
             script.into(),
-            ready.to_str().unwrap().into(),
-            terminated.to_str().unwrap().into(),
+            socket_path.to_str().unwrap().into(),
         ];
-        let future = Box::pin(run_browser_cli_command(
-            "/usr/bin/python3".into(),
-            args,
-            "fixture:main".into(),
-            Some(signal.clone()),
-        ));
+        let (completed, runner_done) = tokio::sync::oneshot::channel();
+        let runner_signal = signal.clone();
+        let future = Box::pin(async move {
+            let result = run_browser_cli_command(
+                "/usr/bin/python3".into(),
+                args,
+                "fixture:main".into(),
+                Some(runner_signal),
+            )
+            .await;
+            completed.send(()).unwrap();
+            result
+        });
         let task = tokio::spawn(wait_for_abort(future, Some(signal)));
-        tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            while !ready.exists() {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
+        let timeout = std::time::Duration::from_secs(3);
+        let (mut messages, pid) = tokio::time::timeout(timeout, async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut messages = tokio::io::BufReader::new(socket).lines();
+            let ready = messages.next_line().await.unwrap().unwrap();
+            let pid = ready.parse::<u32>().unwrap();
+            (messages, pid)
         })
         .await
         .expect("child ready");
         controller.abort(None);
         assert_eq!(task.await.unwrap().unwrap_err().message, "browser-cli command aborted");
-        let observed = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            while !terminated.exists() {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await;
-        assert!(
-            observed.is_ok(),
-            "the real child must receive SIGTERM, not SIGKILL or a dropped future"
-        );
-        assert_eq!(std::fs::read_to_string(terminated).unwrap(), "term");
-        let pid = std::fs::read_to_string(ready).unwrap();
-        let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
-        tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            while proc.exists() {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("aborted child must be reaped");
+        let marker = tokio::time::timeout(timeout, messages.next_line())
+            .await
+            .expect("the real child must receive SIGTERM")
+            .unwrap();
+        assert_eq!(marker.as_deref(), Some("term"));
+        tokio::time::timeout(timeout, runner_done)
+            .await
+            .expect("aborted child must be reaped")
+            .unwrap();
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
     }
 
     #[test]

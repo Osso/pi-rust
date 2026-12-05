@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { writeFinalStdout } from "./final-output.mjs";
 
 type Session = {
 	dispose(): void;
@@ -241,14 +242,12 @@ async function runProbe(
 			"codex.jsonl",
 		);
 		const finalMessage = fixture.session.agent.state.messages.at(-1);
-		process.stdout.write(
-			JSON.stringify({
-				calls: fixture.getCalls(),
-				finalErrorContainsSensitive:
-					finalMessage?.errorMessage?.includes(sensitive) ?? false,
-				records: readDiagnosticRecords(file),
-			}),
-		);
+		writeFinalStdout(`${JSON.stringify({
+			calls: fixture.getCalls(),
+			finalErrorContainsSensitive:
+				finalMessage?.errorMessage?.includes(sensitive) ?? false,
+			records: readDiagnosticRecords(file),
+		})}\n`);
 	} finally {
 		fixture.session.dispose();
 		fixture.unregister();

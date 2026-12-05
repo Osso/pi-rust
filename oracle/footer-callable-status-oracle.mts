@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
+import { writeFinalStdout } from "./final-output.mjs";
 
 const root = process.argv[2];
 const requestPath = process.argv[3];
@@ -112,14 +113,12 @@ if (request.operation === "sequence") {
 		};
 		const tui = new TUI(terminal);
 		process.once("uncaughtException", (error) => {
-			console.log(
-				JSON.stringify({
-					uncaught: true,
-					sameError: error === failure,
-					error: errorValue(error),
-					trace,
-				}),
-			);
+			writeFinalStdout(`${JSON.stringify({
+				uncaught: true,
+				sameError: error === failure,
+				error: errorValue(error),
+				trace,
+			})}\n`);
 			process.exit(17);
 		});
 		tui.addChild(footer);

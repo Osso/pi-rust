@@ -111,7 +111,7 @@ test("compiler launch failure fails with context", () => {
 test("compiler stdout and stderr remain complete and separate", () => {
 	const result = runCompiler(process.execPath, [
 		"-e",
-		'process.stdout.write("context\\n  detail\\n"); process.stderr.write("fatal: compiler failure\\n"); process.exit(2);',
+		'process.stdout.write("context\\n  detail\\n"); process.stderr.write("fatal: compiler failure\\n"); process.exitCode = 2;',
 	]);
 	assert.equal(result.status, 2);
 	assert.equal(result.stdout, "context\n  detail\n");
