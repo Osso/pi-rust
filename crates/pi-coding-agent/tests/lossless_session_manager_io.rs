@@ -27,6 +27,7 @@ fn fixture() -> String {
         r#"{"type":"session_info","id":"name\udfff","parentId":"label\ud800","timestamp":"2026-10-21T00:00:03.000Z","name":"name\ud800"}"#,
         r#"{"type":"extension\ud800","id":"unknown\udfff","parentId":"name\udfff","timestamp":"2026-10-21T00:00:04.000Z","body":{"\udfff":"\ud800"},"details":null}"#,
         r#"{"type":"message","id":"result\ud800","parentId":"root\ud800","timestamp":"2026-10-21T00:00:05.000Z","message":{"role":"toolResult","toolCallId":"call","toolName":"probe","content":[{"type":"text","text":"out\ud800"}],"details":{"\udfff":["\ud800",null]},"isError":false,"timestamp":5}}"#,
+        r#"{"type":"message","id":"failed\udfff","parentId":"result\ud800","timestamp":"2026-10-21T00:00:06.000Z","message":{"role":"assistant","content":[],"api":"openai-responses","provider":"openai","model":"m","usage":{"input":1,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":1,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","timestamp":6,"errorMessage":"provider failed\ud800"}}"#,
     ].join("\n") + "\n"
 }
 
@@ -120,6 +121,11 @@ fn ts_file_load_lookup_tree_context_fork_and_write_remain_lossless() {
     )
     .unwrap();
     manager.append_message(tool_result).unwrap();
+    let failed_turn: AgentMessage = serde_json::from_str(
+        r#"{"role":"assistant","content":[],"api":"openai-responses","provider":"openai","model":"m","usage":{"input":1,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":1,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","timestamp":7,"errorMessage":"stopped\udfff"}"#,
+    )
+    .unwrap();
+    manager.append_message(failed_turn).unwrap();
     let written = request(&mut source, "read", &path, None);
     assert_serialized_entries(&manager, &written);
 }

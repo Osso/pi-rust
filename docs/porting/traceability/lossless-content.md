@@ -58,6 +58,8 @@ The main commits above preserve `SessionInfoChangedEvent.name` and `ExtensionUiC
 
 ### Unapproved TUI boundary gap
 
+Resolved (2026-12-03, `ba2fc9a42`): `Component::render` returns `Vec<JsString>` and `ProcessTerminal` encodes only at `write_all`; see [TUI raw UTF-16](tui-raw-utf16.md). The text below records the original finding.
+
 Frozen `Component.render(width): string[]` retains UTF-16 through composition until `terminal.write(buffer)`. Rust `Component::render -> Vec<String>` and scalar Text storage/cache/render cannot retain lone units. Encoding at Text/notification construction is premature, **not** the actual source terminal boundary; it is not approved. Raw input/cursor, width/wrap/slice, style and frame propagation also remain open. Exact investigation: `/tmp/pi-rust-repin-raw-tui-boundary.md`. Opaque scalar provider metadata now has [explicit user approval](../../specs/lossless-content.md#what-it-must-do); human text/errors and arbitrary argument JSON do not. Input must widen to UTF-16, not become a representation gap. These checkpoints establish neither Q18 nor full-port acceptance.
 
 ## Development proof ledger
