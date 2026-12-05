@@ -150,6 +150,11 @@ async fn run_fresh_evaluation(run: FreshRun) {
             "completed\n"
         );
     }
+    assert_runner_settled_once(&artifacts, if detach { "detached" } else { "foreground" }).await;
+}
+
+/// The artifact log holds exactly one result for the evaluated code, and the runner exits.
+async fn assert_runner_settled_once(artifacts: &std::path::Path, executed: &str) {
     let records = std::fs::read_to_string(artifacts.join("output.log"))
         .unwrap()
         .lines()
@@ -163,10 +168,7 @@ async fn run_fresh_evaluation(run: FreshRun) {
         1
     );
     assert_eq!(records.last().unwrap()["result"]["value"], json!(42));
-    assert_eq!(
-        records.last().unwrap()["result"]["executed"],
-        json!(if detach { "detached" } else { "foreground" })
-    );
+    assert_eq!(records.last().unwrap()["result"]["executed"], json!(executed));
     let manifest = pi_coding_agent::bundled_extensions::pyrun::detached_runner::read_detached_pyrun_launch_manifest(
         &artifacts.join("launch.json").to_str().unwrap().into(),
     )
