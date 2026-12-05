@@ -20,9 +20,9 @@ Deletion diagnostics match Node's Linux executable handling, including executabl
 - [x] Hide an archived copy only when the same ID is visible in the ordinary active list; an empty, ended active copy alone does not hide it. Keep the newest eligible archive once, in descending modified time, updated time and path order.
 - [x] Cap the list at 500 after filtering and deduplication; unarchive is not capped. Do not reconcile active directory state if no eligible archive ID intersects the active main-session index.
 - [x] `unarchive_session` validates `sessionId`, reports `not_found` for an unavailable archived ID, restores the transcript and metadata, and returns the restored summary.
-- [ ] Unarchive publishes the frozen update events and reports `unarchive_failed` when restore fails.
+- [x] Unarchive publishes the frozen update events and reports `unarchive_failed` when restore fails; a failed restore publishes nothing and keeps the archive.
 
-Tests: `archived_session_admin_commands_match_frozen_responses_and_persistence` compares archive/list/unarchive response frames and persisted metadata. `archived_session_listing_omits_empty_and_resident_sessions` compares filtering with the frozen oracle. `session_admin_error_responses_match_frozen_handlers` covers invalid and missing unarchive IDs.
+Tests: `archived_session_admin_commands_match_frozen_responses_and_persistence` compares archive/list/unarchive response frames and persisted metadata. `archived_session_listing_omits_empty_and_resident_sessions` compares filtering with the frozen oracle. `session_admin_error_responses_match_frozen_handlers` covers invalid and missing unarchive IDs. `server_daemon::daemon_unarchive_failure_preserves_archive_and_retry_publishes_update` forces a restore failure, then retries and checks the single `session_updated` frame.
 
 Approved delta `06688e713`: [live proof and scope](../porting/deltas/archive-list.json).
 

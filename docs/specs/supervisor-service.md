@@ -16,7 +16,7 @@ This contract covers request policy, prompt construction, response parsing, and 
 ### Response parsing and evaluation
 - [x] Parse responses per request kind, including JSON strings and the first non-empty text block. Preserve response fields and arbitrary question keys.
 - [x] Accept question answers only when they cover every retained exact question once, with a nonblank answer and reason. Accept escalation and error only with a nonblank reason.
-- [ ] Mark parsed model answers with `answeredBy: "supervisor"`.
+- [x] Mark parsed model answers with `answeredBy: "supervisor"` (exact serialized parity in `differential_supervisor_service::parsed_responses_match_the_typescript_module`).
 - [x] Preserve cancellation, deadline, and approval-preemption order. Await evaluator cleanup before requeue, and propagate unexpected evaluator failures.
 
 ## How it works
