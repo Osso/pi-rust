@@ -257,7 +257,12 @@ fn model_registry(handle: &FauxProviderHandle) -> ModelRegistry {
     if std::env::var("PI_HARNESS_NO_AUTH").as_deref() != Ok("1") {
         data.push(("faux", js_json!({"type": "api_key", "key": "faux-key"})));
     }
-    let registry = ModelRegistry::in_memory(AuthStorage::in_memory(data)).unwrap();
+    // PI_HARNESS_MODELS_JSON opts into a real models.json next to the faux provider.
+    let registry = match optional_env("PI_HARNESS_MODELS_JSON") {
+        Some(path) => ModelRegistry::create(AuthStorage::in_memory(data), Some(path.into())),
+        None => ModelRegistry::in_memory(AuthStorage::in_memory(data)),
+    }
+    .unwrap();
     let model = handle.get_model(None).expect("faux model");
     let provider = Arc::clone(&handle.provider);
     registry

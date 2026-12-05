@@ -173,7 +173,11 @@ async function main(): Promise<void> {
 			? {}
 			: { faux: { type: "api_key", key: "faux-key" } },
 	);
-	const modelRegistry = modelRegistryModule.ModelRegistry.inMemory(credentials);
+	// PI_HARNESS_MODELS_JSON opts into a real models.json next to the faux provider.
+	const modelsJson = process.env.PI_HARNESS_MODELS_JSON;
+	const modelRegistry = modelsJson
+		? modelRegistryModule.ModelRegistry.create(credentials, modelsJson)
+		: modelRegistryModule.ModelRegistry.inMemory(credentials);
 	modelRegistry.registerProvider("faux", {
 		api: faux.api,
 		baseUrl: faux.getModel().baseUrl,

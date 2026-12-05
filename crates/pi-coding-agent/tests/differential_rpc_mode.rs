@@ -2758,6 +2758,33 @@ fn rpc_call_tool_matches_frozen_success_and_inactive_responses() {
     assert_eq!(response["error"], "Tool is not active: not-active");
 }
 
+// Frozen rebuilds models.json models from their known fields, dropping unknown
+// top-level keys; compat keeps unknown keys in their original order. RPC returns
+// the registry model unchanged from get_available_models, set_model and get_state.
+#[test]
+fn rpc_model_commands_return_registry_models_unchanged() {
+    const KEPT_COMPAT: &str = r#""compat":{"zeta":"z","supportsStore":false,"alpha":[1]}"#;
+    let config = tempfile::tempdir().expect("models.json dir");
+    let models_json = config.path().join("models.json");
+    std::fs::write(
+        &models_json,
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","apiKey":"fixture-key","models":[{"unknownBefore":{"b":1},"id":"kept","name":"Kept","contextWindow":32,"compat":{"zeta":"z","supportsStore":false,"alpha":[1]},"unknownAfter":"after"}]}}}"#,
+    )
+    .expect("write models.json");
+    let (mut session, _root) = Session::start_with(&[("PI_HARNESS_MODELS_JSON", models_json.to_str().unwrap())]);
+
+    for command in [
+        json!({"id":"available","type":"get_available_models"}),
+        json!({"id":"select","type":"set_model","provider":"local","modelId":"kept"}),
+        json!({"id":"state","type":"get_state"}),
+    ] {
+        let (source, native) = session.command(command);
+        session.assert_same(&source, &native);
+        assert!(native.contains(KEPT_COMPAT), "{native}");
+        assert!(!native.contains("unknownAfter"), "{native}");
+    }
+}
+
 #[test]
 fn rpc_info_commands_match_frozen_wire_data() {
     let (mut session, root) = Session::start();

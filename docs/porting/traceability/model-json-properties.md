@@ -29,4 +29,4 @@ Model and cost metadata decode through the shared [native from_value adapter](js
 
 ## Pending
 
-Nested typed compat unknowns, reconstruction/spread ordering, complete RPC mode proof and all-target constructor migration remain pending. This is not whole-model or registry parity acceptance.
+Closed 2026-12-04. Reconstruction/spread order: `model_registry_repin::frozen_configuration_schema_defaults_merge_and_error_snapshots_match` compares `JSON.stringify` bytes for provider/model overrides, builtin replacement, nested compat merge and unknown properties. RPC: `differential_rpc_mode::rpc_model_commands_return_registry_models_unchanged` runs both modes on one models.json (`PI_HARNESS_MODELS_JSON`) and compares get_available_models, set_model and get_state byte for byte. VERIFIED: frozen drops unknown top-level models.json keys and keeps unknown compat keys in order; native matches. INFERRED: catalog-cache unknown top-level fields reach RPC through the same `Model` serializer; no cache-backed RPC run exists.
