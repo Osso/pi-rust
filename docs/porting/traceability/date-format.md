@@ -17,3 +17,5 @@ RED `test-date-format-red-1.log`:284 inherited-zone locale cases and1988 explici
 Manual Gregorian splitting already existed for full-range UTC/ISO output. Only the timezone offset lookup uses Jiff's representable equivalent year; the original year is never replaced in output. No libc, duplicate formatter, alternate path or dependency was added. No pi-ai or agent-core source call sites needed changes.
 
 Examples' general source harness remains blocked by its absent common-pin `coding-agent/test/model-runtime-test-utils.ts` import. That is recorded separately, not counted as GREEN. Parent owns final independent/readability gates.
+
+VERIFIED 2026-12-04: no oracle or test references `model-runtime-test-utils` now; the date-display example targets pass 17/17 and workspace clippy passes.
