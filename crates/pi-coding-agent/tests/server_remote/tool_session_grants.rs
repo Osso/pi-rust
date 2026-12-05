@@ -1,1 +1,137 @@
-//! Cross the actual source and native wire codecs without starting a worker or running a tool.
+//! Exercise the native remote tool sender against an inert JSONL peer.
+
+use std::sync::{Arc, Mutex};
+
+use pi_coding_agent::cli::server_remote_grants::RemoteGrantStore;
+use pi_coding_agent::core::extensions::{ExtensionContext, ExtensionRunner, create_extension_runtime};
+use pi_coding_agent::core::remote_host::{run_remote_tool, server_host_id, stop_remote_tool_sessions};
+use pi_coding_agent::core::session_manager::SessionManager;
+use pi_coding_agent::core::settings_manager::SettingsManager;
+use pi_coding_agent_base::server_wire::socket_path;
+use pi_js_compat::js_json::{JsObject, JsValue};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+
+use super::TIMEOUT;
+
+const HOST: &str = "inert-target";
+const CWD: &str = "/inert/work";
+const TOOL: &str = "inert_fixture";
+
+fn caller() -> (ExtensionContext, String) {
+    let manager = SessionManager::in_memory(Some(&CWD.into()), None).unwrap();
+    let id = manager.get_session_id().to_utf8().unwrap();
+    let settings = pi_js_compat::js_json!({"server":{"hub":server_host_id(), "hubCommand":[]}});
+    let settings = SettingsManager::in_memory(settings.as_object().unwrap().clone(), Default::default());
+    let auth = pi_coding_agent::core::auth_storage::AuthStorage::in_memory(JsObject::new());
+    let models = pi_coding_agent::core::model_registry::ModelRegistry::in_memory(auth).unwrap();
+    let runner = ExtensionRunner::new(
+        vec![],
+        create_extension_runtime(),
+        CWD,
+        Arc::new(Mutex::new(manager)),
+        Arc::new(models),
+        Some(Arc::new(Mutex::new(settings))),
+    );
+    (runner.create_context(), id)
+}
+
+fn tool_result(text: &Value) -> Value {
+    json!({"content":[{"type":"text","text":text}]})
+}
+
+fn reply(frame: &Value) -> Value {
+    let command = frame["type"].as_str().unwrap();
+    let data = match command {
+        "hello" | "stop_session" => json!({}),
+        "start_session" => json!({"session":{"sessionId":"inert-worker","runtimeInstanceId":"inert-start"}}),
+        "attach_session" => json!({"runtimeInstanceId":"inert-attached"}),
+        "session_rpc" => {
+            assert_eq!(frame["command"]["type"], "call_tool");
+            assert_eq!(frame["command"]["toolName"], TOOL);
+            json!({"response":{"success":true,"data":{"result":tool_result(&frame["command"]["params"]["text"])}}})
+        }
+        _ => panic!("unexpected inert peer command: {command}"),
+    };
+    json!({"type":"response","id":frame["id"],"command":command,"success":true,"data":data})
+}
+
+async fn serve_connection(socket: UnixStream) -> Vec<Value> {
+    let (read, mut write) = socket.into_split();
+    let mut lines = BufReader::new(read).lines();
+    let mut frames = Vec::new();
+    while let Some(line) = lines.next_line().await.unwrap() {
+        let frame: Value = serde_json::from_str(&line).unwrap();
+        write
+            .write_all(format!("{}\n", reply(&frame)).as_bytes())
+            .await
+            .unwrap();
+        frames.push(frame);
+    }
+    frames
+}
+
+async fn call_inert_tool(caller: &ExtensionContext, text: &str) {
+    let host = JsValue::String(HOST.into());
+    let call = run_remote_tool(caller, Some(&host), CWD.into(), TOOL, json!({"text":text}).into(), None);
+    let result = tokio::time::timeout(TIMEOUT, call).await.unwrap().unwrap();
+    assert_eq!(serde_json::to_value(result).unwrap(), tool_result(&json!(text)));
+}
+
+fn assert_connection(frames: &[Value], grant: Option<&str>, texts: &[&str]) {
+    let types: Vec<_> = frames.iter().map(|frame| frame["type"].as_str().unwrap()).collect();
+    let mut expected = vec!["hello", "start_session", "attach_session"];
+    expected.extend(std::iter::repeat_n("session_rpc", texts.len()));
+    expected.push("stop_session");
+    assert_eq!(types, expected);
+    assert_eq!(frames[1]["hostId"], HOST);
+    assert_eq!(frames[1]["cwd"], CWD);
+    assert_eq!(frames[1]["toolSession"], true);
+    assert_eq!(frames[1].get("grant"), grant.map(|text| json!(text)).as_ref());
+    for (frame, text) in frames[3..3 + texts.len()].iter().zip(texts) {
+        assert_eq!(frame["command"]["params"], json!({"text":text}));
+        assert!(frame.get("grant").is_none());
+    }
+    assert!(
+        frames[0].get("grant").is_none()
+            && frames[2].get("grant").is_none()
+            && frames.last().unwrap().get("grant").is_none()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_gap_remote_tool_sender_grant_only_on_fresh_start() {
+    let dir = std::path::PathBuf::from(std::env::var_os("PI_CODING_AGENT_DIR").unwrap());
+    let socket = socket_path().unwrap();
+    assert_eq!(socket, dir.parent().unwrap().join("run/pi/server.sock"));
+    assert_ne!(server_host_id(), HOST);
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let listener = UnixListener::bind(&socket).unwrap();
+    let peer = tokio::spawn(async move {
+        let first = serve_connection(listener.accept().await.unwrap().0).await;
+        let second = serve_connection(listener.accept().await.unwrap().0).await;
+        (first, second)
+    });
+    let (caller, id) = caller();
+    let store = RemoteGrantStore::new(&dir);
+    store
+        .store_held_remote_grant(&id, &HOST.into(), &"synthetic-held".into())
+        .unwrap();
+    call_inert_tool(&caller, "fresh").await;
+    let held_path = dir.join("remote-grants").join(format!("{id}.json"));
+    std::fs::write(&held_path, "not JSON").unwrap();
+    call_inert_tool(&caller, "cached").await;
+    tokio::time::timeout(TIMEOUT, stop_remote_tool_sessions())
+        .await
+        .unwrap();
+    std::fs::remove_file(&held_path).unwrap();
+    call_inert_tool(&caller, "no held grant").await;
+    tokio::time::timeout(TIMEOUT, stop_remote_tool_sessions())
+        .await
+        .unwrap();
+    let (fresh, reopened) = tokio::time::timeout(TIMEOUT, peer).await.unwrap().unwrap();
+    assert_connection(&fresh, Some("synthetic-held"), &["fresh", "cached"]);
+    assert_connection(&reopened, None, &["no held grant"]);
+    std::fs::remove_file(socket).unwrap();
+}

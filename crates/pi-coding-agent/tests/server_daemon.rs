@@ -198,6 +198,72 @@ async fn start_daemon_session(
         .clone()
 }
 
+#[tokio::test]
+async fn native_gap_observer_rpc_policy() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_daemon_session(&fixture, &mut client).await;
+    let attached = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"observe"}),
+        )
+        .await,
+    );
+    assert_eq!(attached["runtimeInstanceId"], session["runtimeInstanceId"]);
+    for command in [
+        "get_state",
+        "get_messages",
+        "get_agents",
+        "get_commands",
+        "get_tree",
+        "get_entries",
+        "get_last_assistant_text",
+        "get_session_stats",
+    ] {
+        let response = daemon_rpc(&mut client, &session, json!({"type":command})).await;
+        assert_eq!(response["response"]["success"], true, "{command}: {response}");
+        assert_eq!(response["response"]["command"], command);
+    }
+    for (command, code, message) in [
+        (
+            "set_model",
+            "read_only",
+            "Observer attachment cannot send this RPC command",
+        ),
+        (
+            "new_session",
+            "identity_change_rejected",
+            "Identity-changing RPC commands are disabled in v1",
+        ),
+        (
+            "switch_session",
+            "identity_change_rejected",
+            "Identity-changing RPC commands are disabled in v1",
+        ),
+        (
+            "fork",
+            "identity_change_rejected",
+            "Identity-changing RPC commands are disabled in v1",
+        ),
+        (
+            "clone",
+            "identity_change_rejected",
+            "Identity-changing RPC commands are disabled in v1",
+        ),
+    ] {
+        let response = daemon_request(&mut client, json!({"id":"rpc","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":command}})).await;
+        assert_eq!(
+            response,
+            json!({"type":"response","id":"rpc","command":"session_rpc","success":false,"error":{"code":code,"message":message}})
+        );
+    }
+    let detached = daemon_data(daemon_request(&mut client,json!({"id":"detach","type":"detach_session","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"]})).await);
+    assert_eq!(detached, json!({"detached":true}));
+    fixture.stop(&mut server).await;
+}
+
 async fn start_controlled_session(
     fixture: &RealDaemonFixture,
     client: &mut tokio::io::BufReader<UnixStream>,
@@ -808,6 +874,53 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
     }
 }
 
+#[tokio::test]
+async fn native_gap_worker_exit_cancels_pending_question() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let mut inbox = tokio::io::BufReader::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    daemon_data(daemon_request(&mut inbox, json!({"id":"list","type":"list_questions"})).await);
+    daemon_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"Ask one question."}),
+    )
+    .await;
+    let (request, _) = provider.request().await;
+    reply_with_tool(
+        request,
+        "exit-question",
+        "ask_questions",
+        json!({"blocking":true,"questions":[{"question":"Still there?"}]}),
+        None,
+    )
+    .await;
+    let pending = daemon_event(&mut inbox, |frame| {
+        frame["question"]["toolCallId"] == "exit-question" && frame["question"]["state"] == "pending"
+    })
+    .await;
+    let question = pending["question"]["questionId"].clone();
+    let before = daemon_data(daemon_request(&mut inbox, json!({"id":"before","type":"list_questions"})).await);
+    assert_eq!(before["questions"].as_array().unwrap().len(), 1);
+    assert_eq!(before["questions"][0]["questionId"], question);
+    crash_fixture_worker(&fixture, &session);
+    let cancelled = daemon_event(&mut inbox, |frame| {
+        frame["question"]["questionId"] == question && frame["question"]["state"] != "pending"
+    })
+    .await;
+    assert_eq!(cancelled["question"]["state"], "cancelled");
+    let after = daemon_data(daemon_request(&mut inbox, json!({"id":"after","type":"list_questions"})).await);
+    assert_eq!(after["questions"], json!([]));
+    fixture.stop(&mut server).await;
+}
+
 async fn answer_question_dialog(
     fixture: &RealDaemonFixture,
     inbox: &mut tokio::io::BufReader<UnixStream>,
@@ -946,6 +1059,248 @@ async fn assert_escalated_dialog_is_the_only_listed_question(
     .await;
     assert_eq!(stored_answer["success"], false);
     assert_eq!(stored_answer["error"]["code"], "not_found");
+}
+
+#[tokio::test]
+async fn native_gap_session_admin_updates_listing_and_disk() {
+    use pi_coding_agent::core::session_control_db::read_session_metadata;
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let renamed = fixture.seed_ended_session("rename-me");
+    let archived = fixture.seed_ended_session("archive-me");
+    let deleted = fixture.seed_ended_session("delete-me");
+    let transcript = std::fs::read(&archived).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let list = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"list","type":"list_sessions","includeEnded":true}),
+        )
+        .await,
+    );
+    let mut ids: Vec<_> = list["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["sessionId"].as_str().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["archive-me", "delete-me", "rename-me"]);
+    for (input, expected) in [("  New title  ", json!("New title")), ("", json!(null))] {
+        let result = daemon_data(
+            daemon_request(
+                &mut client,
+                json!({"id":"rename","type":"rename_session","sessionId":"rename-me","name":input}),
+            )
+            .await,
+        );
+        assert_eq!(result, json!({"sessionId":"rename-me","name":expected}));
+        let metadata = read_session_metadata(fixture.db(), renamed.to_str().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(serde_json::to_value(metadata.name).unwrap(), expected);
+    }
+    let result = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"archive","type":"archive_session","sessionId":"archive-me"}),
+        )
+        .await,
+    );
+    assert_eq!(result, json!({"sessionId":"archive-me"}));
+    assert!(!archived.exists());
+    assert!(archived.with_extension("jsonl.zst").exists());
+    let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_archived_sessions"})).await);
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(list["sessions"][0]["sessionId"], "archive-me");
+    let result = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"delete","type":"delete_session","sessionId":"delete-me"}),
+        )
+        .await,
+    );
+    assert_eq!(result, json!({"sessionId":"delete-me"}));
+    assert!(!deleted.exists());
+    assert!(
+        read_session_metadata(fixture.db(), deleted.to_str().unwrap())
+            .unwrap()
+            .is_none()
+    );
+    let active = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"active","type":"list_sessions","includeEnded":true}),
+        )
+        .await,
+    );
+    assert_eq!(active["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(active["sessions"][0]["sessionId"], "rename-me");
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"unarchive","type":"unarchive_session","sessionId":"archive-me"}),
+        )
+        .await,
+    );
+    assert_eq!(std::fs::read(archived).unwrap(), transcript);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn native_gap_session_command_invalid_requests_and_runtime_errors() {
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("saved");
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let id = &session["sessionId"];
+    assert_session_start_errors(&mut client, &fixture, id).await;
+    assert_session_admin_and_attachment_errors(&mut client, id).await;
+    fixture.stop(&mut server).await;
+}
+
+async fn assert_session_start_errors(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    fixture: &RealDaemonFixture,
+    id: &serde_json::Value,
+) {
+    use serde_json::json;
+    let cwd = fixture.path("work");
+    let missing = fixture.path("missing");
+    assert_session_command_errors(
+        client,
+        [
+            (
+                json!({"type":"start_session"}),
+                "invalid_request",
+                "cwd must be a non-empty path".to_owned(),
+            ),
+            (
+                json!({"type":"start_session","cwd":missing}),
+                "invalid_cwd",
+                format!("cwd is not a directory on this machine: {}", missing.display()),
+            ),
+            (
+                json!({"type":"start_session","cwd":cwd,"resumeSessionId":7}),
+                "invalid_request",
+                "resumeSessionId must be a string".to_owned(),
+            ),
+            (
+                json!({"type":"start_session","cwd":cwd,"resumeSessionId":id}),
+                "already_running",
+                "Session is already managed by this server".to_owned(),
+            ),
+            (
+                json!({"type":"start_session","cwd":cwd,"resumeSessionId":"missing"}),
+                "not_found",
+                "Saved session was not found".to_owned(),
+            ),
+            (
+                json!({"type":"stop_session","sessionId":"missing"}),
+                "not_managed",
+                "Session is not owned by this server".to_owned(),
+            ),
+            (
+                json!({"type":"stop_session","sessionId":id,"runtimeInstanceId":"old"}),
+                "stale_runtime",
+                "Runtime instance ID does not match".to_owned(),
+            ),
+        ],
+    )
+    .await;
+}
+
+async fn assert_session_admin_and_attachment_errors(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    id: &serde_json::Value,
+) {
+    use serde_json::json;
+    assert_session_command_errors(
+        client,
+        [
+            (
+                json!({"type":"rename_session","sessionId":"saved","name":4}),
+                "invalid_request",
+                "name must be a string".to_owned(),
+            ),
+            (
+                json!({"type":"rename_session","sessionId":"missing"}),
+                "not_found",
+                "Session is not in the session directory".to_owned(),
+            ),
+            (
+                json!({"type":"delete_session","sessionId":"missing"}),
+                "not_found",
+                "Session is not in the session directory".to_owned(),
+            ),
+            (
+                json!({"type":"delete_session","sessionId":id}),
+                "running",
+                "Stop the session before deleting it".to_owned(),
+            ),
+            (
+                json!({"type":"archive_session","sessionId":"missing"}),
+                "not_found",
+                "Session is not in the session directory".to_owned(),
+            ),
+            (
+                json!({"type":"archive_session","sessionId":id}),
+                "running",
+                "Stop the session before archiving it".to_owned(),
+            ),
+            (
+                json!({"type":"attach_session","sessionId":"saved","mode":"control"}),
+                "not_running",
+                "Session is not running".to_owned(),
+            ),
+            (
+                json!({"type":"attach_session","sessionId":"missing","mode":"control"}),
+                "not_attachable",
+                "Session is not an RPC worker owned by this server".to_owned(),
+            ),
+            (
+                json!({"type":"attach_session","sessionId":id,"mode":"invalid"}),
+                "invalid_request",
+                "mode must be observe or control".to_owned(),
+            ),
+            (
+                json!({"type":"detach_session","sessionId":"missing"}),
+                "not_attached",
+                "Client is not attached to this session".to_owned(),
+            ),
+            (
+                json!({"type":"detach_session","sessionId":id}),
+                "stale_runtime",
+                "Runtime instance ID does not match".to_owned(),
+            ),
+            (
+                json!({"type":"session_rpc"}),
+                "invalid_request",
+                "sessionId, runtimeInstanceId, and command are required".to_owned(),
+            ),
+            (
+                json!({"type":"session_rpc","sessionId":id,"runtimeInstanceId":"old","command":{"type":"get_state"}}),
+                "stale_runtime",
+                "Runtime instance ID does not match".to_owned(),
+            ),
+        ],
+    )
+    .await;
+}
+
+async fn assert_session_command_errors<const N: usize>(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    cases: [(serde_json::Value, &str, String); N],
+) {
+    use serde_json::json;
+    for (mut request, code, message) in cases {
+        let command = request["type"].clone();
+        request["id"] = json!("test");
+        assert_eq!(
+            daemon_request(client, request).await,
+            json!({"type":"response","id":"test","command":command,"success":false,"error":{"code":code,"message":message}})
+        );
+    }
 }
 
 #[tokio::test]
@@ -2328,6 +2683,176 @@ async fn spoke_dispatches_a_final_prompt_before_client_closed_in_the_same_read()
     let data = daemon_data(reply);
     assert_eq!(data["response"]["command"], "prompt");
     assert_eq!(data["response"]["success"], true, "{data}");
+    fixture.stop(&mut server).await;
+}
+
+async fn start_grant_test_spoke(
+    fixture: &RealDaemonFixture,
+    allow: Option<bool>,
+) -> (
+    tokio::process::Child,
+    tokio::io::BufReader<UnixStream>,
+    tokio::io::BufReader<UnixStream>,
+) {
+    use serde_json::json;
+    let hub_runtime = fixture.path("hub");
+    let listener = bind_test_daemon_socket(&hub_runtime);
+    let settings_path = fixture.path("agent/settings.json");
+    let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&settings_path).unwrap()).unwrap();
+    settings["server"] = json!({"hub":"fake-hub","hubCommand":["env",format!("XDG_RUNTIME_DIR={}",hub_runtime.display()),env!("CARGO_BIN_EXE_pi"),"server","--link"]});
+    if let Some(allow) = allow {
+        settings["server"]["allowRemoteExecution"] = json!(allow);
+    }
+    std::fs::write(settings_path, settings.to_string()).unwrap();
+    let (server, local) = fixture.start().await;
+    let mut hub = tokio::io::BufReader::new(accept_test_daemon_socket(&listener).await);
+    assert_eq!(
+        read_socket_frame(&mut hub).await["type"].as_string().unwrap(),
+        "link_hello"
+    );
+    hub.get_mut()
+        .write_all(b"{\"type\":\"link_hello_ack\",\"version\":1,\"hostId\":\"fake-hub\"}\n")
+        .await
+        .unwrap();
+    (server, local, hub)
+}
+
+async fn grant_test_start(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    cwd: &Path,
+    fields: serde_json::Value,
+) -> serde_json::Value {
+    use serde_json::json;
+    let mut frame = json!({"id":"start","type":"start_session","cwd":cwd});
+    frame
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    daemon_request(client, frame).await
+}
+
+fn assert_grant_start_succeeded(response: serde_json::Value) {
+    let session = daemon_data(response)["session"].clone();
+    assert!(session["sessionId"].is_string());
+    assert_eq!(session["owner"], "server");
+    assert_eq!(session["status"], "running");
+}
+
+#[tokio::test]
+async fn native_gap_remote_execution_defaults_to_allow_and_requires_issued_grant_when_disabled() {
+    use pi_coding_agent::cli::server_remote_grants::{Grantee, RemoteGrantStore};
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut local, mut hub) = start_grant_test_spoke(&fixture, Some(false)).await;
+    let cwd = fixture.path("work");
+    let host =
+        daemon_data(daemon_request(&mut local, json!({"id":"hello","type":"hello","version":1})).await)["hostId"]
+            .clone();
+    let message = format!(
+        "{} refuses remote tools and sub-agents (server.allowRemoteExecution is false)",
+        host.as_str().unwrap()
+    );
+    let tool = json!({"client":"operator","toolSession":true});
+    let parent = json!({"client":"operator","parent":{"hostId":"fake-hub","sessionId":"parent","agentId":"agent"}});
+    for fields in [
+        tool.clone(),
+        parent.clone(),
+        json!({"client":"operator","toolSession":true,"grant":"unknown-fixture"}),
+    ] {
+        let response = grant_test_start(&mut hub, &cwd, fields).await;
+        assert_eq!(
+            response,
+            json!({"type":"response","id":"start","command":"start_session","client":"operator","success":false,"error":{"code":"remote_execution_refused","message":message}})
+        );
+    }
+    assert_grant_start_succeeded(grant_test_start(&mut local, &cwd, json!({"toolSession":true})).await);
+    assert_grant_start_succeeded(grant_test_start(&mut hub, &cwd, json!({"client":"operator"})).await);
+    let store = RemoteGrantStore::new(fixture.path("agent"));
+    let token = store
+        .issue_remote_grant(&Grantee {
+            host_id: "fake-hub".into(),
+            session_id: "parent".into(),
+        })
+        .unwrap();
+    for mut fields in [tool, parent] {
+        fields["grant"] = serde_json::to_value(&token).unwrap();
+        assert_grant_start_succeeded(grant_test_start(&mut hub, &cwd, fields).await);
+    }
+    fixture.stop(&mut server).await;
+    let fixture = RealDaemonFixture::new();
+    let (mut server, _local, mut hub) = start_grant_test_spoke(&fixture, None).await;
+    assert_grant_start_succeeded(
+        grant_test_start(
+            &mut hub,
+            &fixture.path("work"),
+            json!({"client":"operator","toolSession":true}),
+        )
+        .await,
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn native_gap_remote_tool_revocation_denies_new_writes_not_dispatched_work() {
+    use pi_coding_agent::cli::server_remote_grants::{Grantee, RemoteGrantStore};
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut local, mut hub) = start_grant_test_spoke(&fixture, Some(false)).await;
+    let store = RemoteGrantStore::new(fixture.path("agent"));
+    let grantee = Grantee {
+        host_id: "fake-hub".into(),
+        session_id: "parent".into(),
+    };
+    let token = store.issue_remote_grant(&grantee).unwrap();
+    let started = grant_test_start(
+        &mut hub,
+        &fixture.path("work"),
+        json!({"client":"operator","toolSession":true,"grant":token}),
+    )
+    .await;
+    let session = daemon_data(started)["session"].clone();
+    let attached = daemon_request(&mut hub,json!({"client":"operator","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"})).await;
+    assert_eq!(daemon_data(attached)["mode"], "control");
+    let rpc = |command: serde_json::Value| json!({"client":"operator","id":"rpc","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":command});
+    let admitted = daemon_data(
+        daemon_request(
+            &mut hub,
+            rpc(json!({"type":"prompt","message":"Finish the inert test."})),
+        )
+        .await,
+    );
+    assert_eq!(admitted["response"]["success"], true);
+    let (pending, body) = provider.request().await;
+    assert!(body.to_string().contains("Finish the inert test."));
+    store.revoke_remote_grants(&grantee).unwrap();
+    assert!(store.list_issued_remote_grants().unwrap().is_empty());
+    let host =
+        daemon_data(daemon_request(&mut local, json!({"id":"hello","type":"hello","version":1})).await)["hostId"]
+            .clone();
+    let message = format!(
+        "{} refuses remote tools and sub-agents (server.allowRemoteExecution is false)",
+        host.as_str().unwrap()
+    );
+    let denied = daemon_request(&mut hub, rpc(json!({"type":"set_session_name","name":"Not allowed"}))).await;
+    assert_eq!(
+        denied,
+        json!({"type":"response","id":"rpc","command":"session_rpc","client":"operator","success":false,"error":{"code":"remote_execution_refused","message":message}})
+    );
+    let read = daemon_data(daemon_request(&mut hub, rpc(json!({"type":"get_state"}))).await);
+    assert_eq!(read["response"]["success"], true);
+    reply_with_tool(
+        pending,
+        "finish",
+        "end_turn",
+        json!({"reason":"done"}),
+        Some("Completed despite revocation."),
+    )
+    .await;
+    daemon_event(&mut hub, |event| event["event"]["type"] == "agent_settled").await;
+    let read = daemon_data(daemon_request(&mut hub, rpc(json!({"type":"get_last_assistant_text"}))).await);
+    assert_eq!(read["response"]["success"], true);
+    assert_eq!(read["response"]["data"]["text"], "Completed despite revocation.");
     fixture.stop(&mut server).await;
 }
 
