@@ -22,10 +22,10 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
 - [x] User classification (2026-10-21): “Approve scalar metadata gap” for opaque provider IDs/names, type/stop tags and signatures. Unpaired units must cause explicit errors, never replacement; arbitrary argument keys named `id`/`name`/`type` and human text/errors are not covered.
 - [x] Input values, UTF-16 cursor positions, inside-pair edits and rendered lines must match frozen source (`pi-tui::suite_core raw_input::native_input_edits_paste_kill_yank_undo_and_submit_match_frozen_source`, 108 scenarios). User chose “Widen Input to UTF-16” (2026-10-21), not a representation gap.
 - [x] Core execution/hook parameters use those same authorities; coding-agent tool wrappers remain pending.
-- [ ] Agent result text/details survive agent loop, JSONL append/reload and TS reread in both directions.
-- [ ] Question relay, ask-questions, mailbox and session-name tools preserve arbitrary UTF-16.
+- [x] Agent result text/details survive agent loop, JSONL append/reload and TS reread in both directions (`pi-agent-core` `lossless_agent`; `lossless_session::session_jsonl_retains_message_summary_and_custom_units_on_reload`; `lossless_session_manager_io::ts_file_load_lookup_tree_context_fork_and_write_remain_lossless` for TS-written and Rust-appended toolResult records).
+- [x] Question relay, ask-questions, mailbox and session-name tools preserve arbitrary UTF-16 (`question_relay::relay_requests_validation_and_cancellation_match_frozen_whole_module`, `ask_questions_tool::panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state`, `lossless_coordination_format`, `lossless_runtime_mailbox`, `lossless_session::in_memory_session_name_keeps_units_after_source_normalization`).
 - [x] Incoming control-message producer and claimed/delivered content use native UTF-16. SQLite TEXT encoding alone applies Node replacement; completion/failure transitions must not mutate the caller's text.
-- [ ] Coding tool caps preserve retained UTF-16 lines/prefixes; only the frozen Buffer suffix boundary decodes encoded bytes.
+- [x] Coding tool caps preserve retained UTF-16 lines/prefixes; only the frozen Buffer suffix boundary decodes encoded bytes (`lossless_session::tool_truncation_keeps_units_until_the_source_utf8_suffix_boundary`, `lossless_tools::tool_spill_keeps_raw_tail_and_detail_keys_but_encodes_file_bytes_like_node`).
 
 ## How it works
 
@@ -47,13 +47,13 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
 - `crates/pi-ai/tests/tool_description.rs` — actual frozen request descriptions for all nine chat APIs.
 - `crates/pi-ai/tests/tool_metadata.rs` — whole-Tool JSON, Faux and context estimates including unmatched description units.
 - `crates/pi-agent-core/tests/lossless_agent.rs`.
-- `crates/pi-coding-agent/tests/lossless_session.rs` and `lossless_tools.rs` (blocked pending coding-agent compilation).
+- `crates/pi-coding-agent/tests/lossless_session.rs`, `lossless_tools.rs` and `lossless_session_manager_io.rs`.
 - `crates/pi-coding-agent/tests/lossless_incoming_content.rs` — native DTO/producer/claim and real SQLite/frozen source boundary.
 - `oracle/lossless-content-oracle.ts` — frozen sanitizer plus Node JSON/string-unit inspection.
 
 ## Known gaps (current cycle)
 
-- [ ] Downstream compilation, broad affected targets, persisted JSONL proof, session-name runtime integration and final warning-free workspace check remain open. All new parent `lossless_session` tests are compiler-blocked, not runtime PASS.
+- [x] Downstream compilation, persisted JSONL proof and session-name runtime integration: the workspace compiles warning-free under clippy, and all `lossless_session`/`lossless_tools` tests pass in the full suite (`a6ed076b1`).
 - [x] Raw UI text survives component rendering/composition to the actual terminal write: `Component::render` returns `Vec<JsString>`, `ProcessTerminal` encodes only at `write_all` ([TUI raw UTF-16](../porting/traceability/tui-raw-utf16.md); `raw_text`, `raw_utils`, `raw_frame` frozen comparisons).
 - [x] OpenRouter image captions, nonstream SDK JSON and image onPayload replacement preserve native UTF-16/JSON; default caption sanitation remains at the source request site. See [image API trace](../porting/traceability/openrouter-images.md).
 - [ ] Human provider errors have a bounded native transport proof, but downstream error consumers, human stop explanations remain open. Opaque scalar protocol metadata is an approved gap with explicit rejection; it does not waive broader ingress validation. Merged ingress `5909f149` has six sandbox SSE/Codex-WebSocket tests PASS; runtime `e3ce34c3` and bundled `553ed154` have compiler-blocked tests, not runtime acceptance. See the [bounded integration checkpoints](../porting/traceability/lossless-content.md#merged-lane-checkpoints); no Q18/full-port acceptance.
