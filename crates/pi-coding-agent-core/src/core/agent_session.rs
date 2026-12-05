@@ -1763,7 +1763,7 @@ impl AgentSession {
             None,
             true,
         )?;
-        self.start_runtime_mailbox_signal_wake();
+        self.start_runtime_mailbox_signal_wake()?;
         self.start_runtime_mailbox_polling();
         Ok(())
     }
@@ -3490,15 +3490,17 @@ impl AgentSession {
         *lock(&self.inner.runtime_mailbox.control_db_path) = None;
     }
 
-    fn start_runtime_mailbox_signal_wake(&self) {
+    /// Frozen `_startRuntimeMailboxSignalWake`: the first registration throws (for example
+    /// `SessionOpenElsewhereError`); only heartbeat refreshes are reported and ignored.
+    fn start_runtime_mailbox_signal_wake(&self) -> Result<(), AgentSessionError> {
         if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
-            return;
+            return Ok(());
         }
         let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
-            return;
+            return Ok(());
         };
         let agent_id = self.inner.multi_agent_agent_id.clone();
-        self.register_runtime_mailbox_listeners(&control_db_path, agent_id.as_ref());
+        self.register_runtime_mailbox_listeners(&control_db_path, agent_id.as_ref())?;
         let recipient = self.runtime_mailbox_recipient();
         if let Err(error) =
             crate::core::session_control_db::initialize_shared_channel_cursor_at_tail(&control_db_path, &recipient)
@@ -3507,9 +3509,14 @@ impl AgentSession {
         }
         self.start_runtime_mailbox_heartbeat();
         self.start_runtime_mailbox_signal_handler();
+        Ok(())
     }
 
-    fn register_runtime_mailbox_listeners(&self, control_db_path: &JsString, agent_id: Option<&JsString>) {
+    fn register_runtime_mailbox_listeners(
+        &self,
+        control_db_path: &JsString,
+        agent_id: Option<&JsString>,
+    ) -> Result<(), ControlDbError> {
         let recipient = self.runtime_mailbox_recipient();
         let session_file = if agent_id.is_none() { self.session_file() } else { None };
         let entries = lock(&self.inner.session_manager).get_entries();
@@ -3520,15 +3527,13 @@ impl AgentSession {
             is_mailbox_store_ref_accepted: Some(is_accepted),
             ..Default::default()
         };
-        if let Err(error) = crate::core::session_control_db::register_runtime_mailbox_listener(
+        crate::core::session_control_db::register_runtime_mailbox_listener(
             control_db_path,
             &recipient,
             std::process::id(),
             session_file.as_ref(),
             options,
-        ) {
-            crate::core::sqlite::report_background_sqlite_error("Failed to refresh runtime mailbox listeners:", &error);
-        }
+        )
     }
 
     fn start_runtime_mailbox_heartbeat(&self) {
@@ -3554,7 +3559,12 @@ impl AgentSession {
                         let Some(control_db_path) = session.runtime_mailbox_control_db_path() else {
                             continue;
                         };
-                        session.register_runtime_mailbox_listeners(&control_db_path, agent_id.as_ref());
+                        if let Err(error) = session.register_runtime_mailbox_listeners(&control_db_path, agent_id.as_ref()) {
+                            crate::core::sqlite::report_background_sqlite_error(
+                                "Failed to refresh runtime mailbox listeners:",
+                                &error,
+                            );
+                        }
                     }
                 }
             }
@@ -8470,7 +8480,7 @@ impl AgentSession {
         if let Some(control_db_path) = bindings.control_db_path {
             *lock(&self.inner.extension_control_db_path) = Some(control_db_path);
         }
-        self.start_runtime_mailbox_signal_wake();
+        self.start_runtime_mailbox_signal_wake()?;
         self.start_runtime_mailbox_polling();
         if let Some(actions) = bindings.command_context_actions {
             *lock(&self.inner.extension_command_context_actions) = Some(actions);

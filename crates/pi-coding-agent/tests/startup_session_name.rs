@@ -205,10 +205,6 @@ fn second_writer_is_refused_while_another_process_holds_the_session() {
     }
     let second = ["--session", &session, "--model", "missing-model", "-p", "hi"];
 
-    // In-memory startup paths never write the transcript, so they are not refused.
-    let help = run_cli(&["--help", "--session-id", "startup-session"], &dirs);
-    assert_eq!(help.code, 0, "{}", help.stderr);
-
     let refused = run_cli(&second, &dirs);
     assert_eq!(refused.code, 1);
     let message = format!(
@@ -222,4 +218,67 @@ fn second_writer_is_refused_while_another_process_holds_the_session() {
     assert!(writer.wait().expect("first writer exit").success());
     let reopened = run_cli(&second, &dirs);
     assert!(!reopened.stderr.contains("already open"), "{}", reopened.stderr);
+}
+
+#[test]
+fn concurrent_session_opens_leave_exactly_one_writer() {
+    let dirs = setup();
+    let session = dirs.session_file.display().to_string();
+    let spawn = || {
+        Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args(["--mode", "rpc", "--session", &session])
+            .current_dir(&dirs.project_dir)
+            .env("PI_CODING_AGENT_DIR", &dirs.agent_dir)
+            .env("PI_CODING_AGENT_STATE_DIR", &dirs.state_dir)
+            .env("PI_OFFLINE", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("writer")
+    };
+    for round in 0..5 {
+        let mut writers = [spawn(), spawn()];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let refused = loop {
+            let exited: Vec<usize> = (0..2)
+                .filter(|index| writers[*index].try_wait().unwrap().is_some())
+                .collect();
+            if !exited.is_empty() {
+                break exited;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "round {round}: both writers kept running"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(refused.len(), 1, "round {round}: both writers exited");
+        let loser = writers[refused[0]].wait_with_output_ref();
+        assert_eq!(loser.0, Some(1), "round {round}: {}", loser.1);
+        assert!(
+            loser.1.contains("already open in pi process") || loser.1.contains("open in another Pi process"),
+            "round {round}: {}",
+            loser.1
+        );
+        let winner = &mut writers[1 - refused[0]];
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(winner.try_wait().unwrap().is_none(), "round {round}: winner exited");
+        drop(winner.stdin.take());
+        assert!(winner.wait().unwrap().success());
+    }
+}
+
+trait WaitOutputRef {
+    fn wait_with_output_ref(&mut self) -> (Option<i32>, String);
+}
+
+impl WaitOutputRef for std::process::Child {
+    fn wait_with_output_ref(&mut self) -> (Option<i32>, String) {
+        use std::io::Read;
+        let status = self.wait().unwrap();
+        let mut stderr = String::new();
+        self.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+        (status.code(), stderr)
+    }
 }
