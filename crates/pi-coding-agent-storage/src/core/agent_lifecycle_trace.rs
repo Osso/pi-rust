@@ -424,50 +424,56 @@ fn format_ownership(ownership: Option<&TraceOwnership>) -> JsString {
 fn format_trace_event(event: &JsValue) -> JsString {
     let kind = string_field(event, "kind").cloned().unwrap_or_default();
     let value = |key: &str| interpolate(event, key);
-    if kind == "agent_snapshot" {
-        js_format!(
-            "agent_snapshot lifecycle={} revision={}",
-            value("lifecycle"),
-            value("revision")
-        )
-    } else if kind == "descendant_admitted" {
-        js_format!(
-            "descendant_admitted agent={} parent={} type={} detached={}",
-            value("agentId"),
-            value("parentId"),
-            value("agentType"),
-            value("detached")
-        )
-    } else if kind == "descendant_snapshot" {
-        js_format!(
-            "descendant_snapshot agent={} parent={} lifecycle={} revision={}",
-            value("agentId"),
-            value("parentId"),
-            value("lifecycle"),
-            value("revision")
-        )
-    } else if kind == "parent_agent_start" || kind == "parent_agent_complete" {
-        let lifecycle = string_field(event, "lifecycle")
-            .cloned()
-            .unwrap_or_else(|| "unknown".into());
-        js_format!("{} lifecycle={} entry={}", kind, lifecycle, value("entryId"))
-    } else if kind == "child_end_turn" {
-        let reason = string_field(event, "reason").cloned().unwrap_or_default();
-        js_format!(
-            "child_end_turn reason={} entry={}",
-            js_json::stringify_lossless(&JsValue::String(reason)),
-            value("entryId")
-        )
-    } else if kind == "terminal_outbox" {
-        js_format!(
-            "terminal_outbox agent={} event={} revision={} status={}",
-            value("agentId"),
-            value("eventKind"),
-            value("terminalRevision"),
-            value("status")
-        )
-    } else {
-        unreachable!("trace event kind")
+    match kind.to_utf8().as_deref() {
+        Ok("agent_snapshot") => {
+            js_format!(
+                "agent_snapshot lifecycle={} revision={}",
+                value("lifecycle"),
+                value("revision")
+            )
+        }
+        Ok("descendant_admitted") => {
+            js_format!(
+                "descendant_admitted agent={} parent={} type={} detached={}",
+                value("agentId"),
+                value("parentId"),
+                value("agentType"),
+                value("detached")
+            )
+        }
+        Ok("descendant_snapshot") => {
+            js_format!(
+                "descendant_snapshot agent={} parent={} lifecycle={} revision={}",
+                value("agentId"),
+                value("parentId"),
+                value("lifecycle"),
+                value("revision")
+            )
+        }
+        Ok("parent_agent_start" | "parent_agent_complete") => {
+            let lifecycle = string_field(event, "lifecycle")
+                .cloned()
+                .unwrap_or_else(|| "unknown".into());
+            js_format!("{} lifecycle={} entry={}", kind, lifecycle, value("entryId"))
+        }
+        Ok("child_end_turn") => {
+            let reason = string_field(event, "reason").cloned().unwrap_or_default();
+            js_format!(
+                "child_end_turn reason={} entry={}",
+                js_json::stringify_lossless(&JsValue::String(reason)),
+                value("entryId")
+            )
+        }
+        Ok("terminal_outbox") => {
+            js_format!(
+                "terminal_outbox agent={} event={} revision={} status={}",
+                value("agentId"),
+                value("eventKind"),
+                value("terminalRevision"),
+                value("status")
+            )
+        }
+        _ => unreachable!("trace event kind"),
     }
 }
 pub fn format_agent_lifecycle_trace(trace: &AgentLifecycleTrace) -> JsString {

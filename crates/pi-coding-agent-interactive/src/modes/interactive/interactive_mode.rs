@@ -324,12 +324,13 @@ pub(crate) fn get_directory_completions(prefix: &JsString, cwd: &JsString) -> Ve
 }
 
 fn directory_root_completion(normalized_prefix: &JsString, quoted: bool) -> Option<AutocompleteItem> {
-    match normalized_prefix {
-        value if value == "~" => Some(directory_completion_value(&"~/".into(), quoted, &"~/".into())),
-        value if value == ".." => Some(directory_completion_value(&"../".into(), quoted, &"../".into())),
-        value if value == "." => Some(directory_completion_value(&"./".into(), quoted, &"./".into())),
-        _ => None,
-    }
+    let root: JsString = match normalized_prefix.to_utf8().ok()?.as_str() {
+        "~" => "~/".into(),
+        ".." => "../".into(),
+        "." => "./".into(),
+        _ => return None,
+    };
+    Some(directory_completion_value(&root, quoted, &root))
 }
 
 fn directory_completion_item(entry_name: &JsString, display_dir: &JsString, quoted: bool) -> AutocompleteItem {

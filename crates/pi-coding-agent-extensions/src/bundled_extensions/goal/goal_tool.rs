@@ -67,13 +67,13 @@ fn manage_goal_parameters() -> Value {
 }
 
 fn parse_action(value: Option<&JsValue>) -> Option<ManageGoalAction> {
-    match value?.as_string()? {
-        value if value == "set" => Some(ManageGoalAction::Set),
-        value if value == "pause" => Some(ManageGoalAction::Pause),
-        value if value == "resume" => Some(ManageGoalAction::Resume),
-        value if value == "complete" => Some(ManageGoalAction::Complete),
-        value if value == "clear" => Some(ManageGoalAction::Clear),
-        value if value == "status" => Some(ManageGoalAction::Status),
+    match value?.as_string()?.to_utf8().ok()?.as_str() {
+        "set" => Some(ManageGoalAction::Set),
+        "pause" => Some(ManageGoalAction::Pause),
+        "resume" => Some(ManageGoalAction::Resume),
+        "complete" => Some(ManageGoalAction::Complete),
+        "clear" => Some(ManageGoalAction::Clear),
+        "status" => Some(ManageGoalAction::Status),
         _ => None,
     }
 }
