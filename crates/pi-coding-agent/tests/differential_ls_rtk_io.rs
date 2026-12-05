@@ -18,7 +18,9 @@ fn fake_rtk(root: &std::path::Path) -> String {
     assert!(node.status.success());
     let node = String::from_utf8(node.stdout).unwrap();
     let script = format!(
-        "#!{}\nconst fs=require('node:fs');const p=JSON.parse(process.env.PI_FAKE_RTK_IO_CASE);\nfs.writeSync(1,p.stdout.repeat(p.repeat||1));fs.writeSync(2,p.stderr.repeat(p.repeat||1));\nif(p.marker)fs.writeFileSync(p.marker,'completed');process.exit(p.code);\n",
+        // A reader closing mid-write makes Linux return a short count instead of EPIPE, so the
+        // marker records completion only when every byte was delivered.
+        "#!{}\nconst fs=require('node:fs');const p=JSON.parse(process.env.PI_FAKE_RTK_IO_CASE);\nconst put=(fd,s)=>{{const b=Buffer.from(s.repeat(p.repeat||1));return fs.writeSync(fd,b)===b.length;}};\nconst done=put(1,p.stdout)&&put(2,p.stderr);\nif(p.marker&&done)fs.writeFileSync(p.marker,'completed');process.exit(p.code);\n",
         node.trim()
     );
     executable_script::write_executable_script(&bin.join("rtk"), &script);
