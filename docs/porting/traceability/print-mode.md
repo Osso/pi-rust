@@ -82,3 +82,7 @@ Proof artifacts and exact revision/invalidation ledger: `/tmp/pi-rust-repin-loss
 | In JSON mode, pause agent work until queued stdout writes drain | Subscribe to agent events and await `wait_for_raw_stdout_backpressure`; remove both subscriptions on rebind/disposal | `print_json_waits_for_blocked_stdout_before_starting_the_next_prompt` passes in the final 34/34 target, with a 10,000-character response and a gated stdout reader. |
 
 **VERIFIED:** the final print-mode differential target passes 34/34; the retry/backoff session test passes 1/1; targeted Clippy passes for `pi-coding-agent` and `pi-coding-agent-core`; the oracle TypeScript files pass `tsc --noEmit`. `cargo fmt --all -- --check` and source inventory pass. Windows signal execution remains a recorded gap.
+
+## Dispose rejection drains queued stdout (2026-12-04)
+
+Frozen `disposeAndFlush` skips `flushRawStdout()` when `runtimeHost.dispose()` rejects. Node has already written earlier queued chunks during dispose's event-loop turns, so the JSON session header always reaches stdout. The native writer task could lag under load, and the session header was lost (`print_mode_finally_rejects_with_original_dispose_error`, 1 of 6 runs at a 50% CPU quota). The rejection path now waits for queued writes without the final empty-write flush; 8/8 runs passed under the same quota.

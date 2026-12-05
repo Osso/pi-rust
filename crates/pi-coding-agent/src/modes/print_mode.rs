@@ -98,6 +98,10 @@ impl PrintState {
         if result.is_ok() {
             self.clear_subscriptions();
             flush_raw_stdout().await;
+        } else {
+            // Frozen skips flushRawStdout here, but Node already wrote earlier queued chunks during
+            // dispose()'s event-loop turns. The native writer task can lag, so drain what was queued.
+            wait_for_raw_stdout_backpressure().await;
         }
         *lock(&self.shutdown_result) = Some(result.clone());
         self.shutdown_complete.send_replace(true);

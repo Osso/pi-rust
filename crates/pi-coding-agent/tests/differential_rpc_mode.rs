@@ -1038,6 +1038,9 @@ fn rpc_external_steer_truthiness_and_export_html_nullish_paths_match_frozen() {
     let (source, native) =
         session.command(json!({"id":"steer-images","type":"steer","message":"hello","images":false}));
     session.assert_same(&source, &native);
+    // Idle steer starts a turn; the next prompt must not race it on either side.
+    session.ts.wait_for(|line| line.contains("\"type\":\"agent_end\""));
+    session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
     // Frozen session-manager.ts:1698 persists a new session only after an assistant entry.
     let (source, native) = session.command(json!({"id":"export-entry","type":"prompt","message":"seed export"}));
     session.assert_same(&source, &native);
