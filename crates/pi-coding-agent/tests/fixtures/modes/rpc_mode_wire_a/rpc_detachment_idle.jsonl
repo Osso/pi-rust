@@ -1,0 +1,1 @@
+{"id":"detach","type":"response","command":"detach_running_tool","success":true,"data":{"detached":false}}

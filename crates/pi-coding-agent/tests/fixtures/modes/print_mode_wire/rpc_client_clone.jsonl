@@ -1,0 +1,3 @@
+{"id":"req_1","type":"response","command":"prompt","success":true}
+{"id":"req_2","type":"response","command":"prompt","success":true}
+{"id":"req_3","type":"response","command":"clone","success":true,"data":{"cancelled":false}}

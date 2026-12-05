@@ -1,0 +1,9 @@
+{"id":"prompt-absent","type":"response","command":"prompt","success":true}
+{"id":"prompt-empty","type":"response","command":"prompt","success":true}
+{"id":"prompt-image","type":"response","command":"prompt","success":true}
+{"id":"steer-absent","type":"response","command":"steer","success":true}
+{"id":"steer-empty","type":"response","command":"steer","success":true}
+{"id":"steer-image","type":"response","command":"steer","success":true}
+{"id":"follow_up-absent","type":"response","command":"follow_up","success":true}
+{"id":"follow_up-empty","type":"response","command":"follow_up","success":true}
+{"id":"follow_up-image","type":"response","command":"follow_up","success":true}

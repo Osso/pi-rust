@@ -1,0 +1,5 @@
+{"type":"session","version":3,"id":"<uuid>","timestamp":"<timestamp>","cwd":"<cwd>"}
+{"type":"entry_appended","entry":{"type":"custom","customType":"start-marker","data":"startup","id":"<entryId>","parentId":null,"timestamp":"<timestamp>"}}
+{"type":"entry_appended","entry":{"type":"custom","customType":"shutdown-marker","data":"shutdown","id":"<entryId>","parentId":"<entryId>","timestamp":"<timestamp>"}}
+{"type":"entry_appended","entry":{"type":"custom","customType":"start-marker","data":"new","id":"<entryId>","parentId":null,"timestamp":"<timestamp>"}}
+{"type":"entry_appended","entry":{"type":"custom","customType":"shutdown-marker","data":"shutdown","id":"<entryId>","parentId":"<entryId>","timestamp":"<timestamp>"}}

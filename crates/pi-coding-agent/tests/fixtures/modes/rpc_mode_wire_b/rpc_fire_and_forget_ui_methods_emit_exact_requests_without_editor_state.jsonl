@@ -1,0 +1,12 @@
+{"type":"working_status","message":"working"}
+{"type":"working_status"}
+{"type":"extension_ui_request","id":"<uuid>","method":"notify","message":"notice-\ud800"}
+{"type":"extension_ui_request","id":"<uuid>","method":"notify","message":"warning","notifyType":"warning"}
+{"type":"extension_ui_request","id":"<uuid>","method":"setStatus","statusKey":"clear"}
+{"type":"extension_ui_request","id":"<uuid>","method":"setStatus","statusKey":"text","statusText":"status-\udc00"}
+{"type":"extension_ui_request","id":"<uuid>","method":"setWidget","widgetKey":"clear"}
+{"type":"extension_ui_request","id":"<uuid>","method":"setWidget","widgetKey":"lines","widgetLines":["one","two-\ud800"],"widgetPlacement":"belowEditor"}
+{"type":"extension_ui_request","id":"<uuid>","method":"setTitle","title":"title-\udc00"}
+{"type":"extension_ui_request","id":"<uuid>","method":"set_editor_text","text":"editor-\ud800"}
+{"type":"extension_ui_request","id":"<uuid>","method":"set_editor_text","text":"paste-\udc00"}
+{"id":"fire","type":"response","command":"prompt","success":true}

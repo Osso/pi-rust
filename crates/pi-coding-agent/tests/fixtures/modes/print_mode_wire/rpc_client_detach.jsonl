@@ -1,0 +1,4 @@
+{"id":"req_1","type":"response","command":"detach_running_tool","success":true,"data":{"detached":false}}
+{"id":"req_2","type":"response","command":"detach_running_tool","success":true,"data":{"detached":false}}
+{"id":"req_4","type":"response","command":"detach_running_tool","success":true,"data":{"detached":true}}
+{"id":"req_3","type":"response","command":"prompt","success":true}

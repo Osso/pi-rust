@@ -1,0 +1,2 @@
+{"type":"bash_messages_committed","messages":[{"role":"bashExecution","command":"printf hello","output":"hello","exitCode":0,"cancelled":false,"truncated":false,"timestamp":"<timestamp>","excludeFromContext":true}]}
+{"id":"bash","type":"response","command":"bash","success":true,"data":{"output":"hello","exitCode":0,"cancelled":false,"truncated":false}}

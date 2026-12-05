@@ -1,0 +1,12 @@
+{"type":"session","version":3,"id":"<uuid>","timestamp":"<timestamp>","cwd":"<cwd>"}
+{"type":"agent_start"}
+{"type":"turn_start"}
+{"type":"message_start","message":{"role":"user","timestamp":"<timestamp>"}}
+{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"hello"}],"timestamp":"<timestamp>"}}
+{"type":"model_request_start"}
+{"type":"message_start","message":{"role":"assistant","api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":"<timestamp>"}}
+{"type":"message_end","message":{"role":"assistant","content":[],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":11,"output":7,"cacheRead":5,"cacheWrite":3,"totalTokens":26,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","timestamp":"<timestamp>"}}
+{"type":"model_request_end"}
+{"type":"turn_end"}
+{"type":"agent_end","willRetry":false}
+{"type":"agent_settled","aborted":false}

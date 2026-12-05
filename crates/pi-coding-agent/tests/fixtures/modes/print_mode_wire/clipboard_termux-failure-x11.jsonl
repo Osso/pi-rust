@@ -1,0 +1,6 @@
+{"copied":true}
+{"program":"termux-clipboard-set","args":[]}
+{"program":"xclip","args":["-selection","clipboard"]}
+{"input":"termux-clipboard-set.input","bytes":11}
+{"input":"xclip.input","bytes":11}
+{"osc52":0}

@@ -1,0 +1,2 @@
+{"id":"req_1","type":"response","command":"prompt","success":true}
+{"id":"req_2","type":"response","command":"export_html","success":true,"data":{"path":"<htmlPath>"}}

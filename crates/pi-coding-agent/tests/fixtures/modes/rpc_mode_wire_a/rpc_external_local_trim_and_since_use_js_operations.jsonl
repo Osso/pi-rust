@@ -1,0 +1,9 @@
+{"id":"trim-0","type":"response","command":"set_session_name","success":false,"error":"name must be a string"}
+{"id":"trim-1","type":"response","command":"set_session_name","success":false,"error":"name must be a string"}
+{"id":"trim-2","type":"response","command":"set_session_name","success":false,"error":"name must be a string"}
+{"type":"session_info_changed","name":"raw name"}
+{"id":"trim-3","type":"response","command":"set_session_name","success":true}
+{"id":"since-0","type":"response","command":"get_entries","success":false,"error":"Entry not found: null"}
+{"id":"since-1","type":"response","command":"get_entries","success":false,"error":"Entry not found: false"}
+{"id":"since-2","type":"response","command":"get_entries","success":false,"error":"Entry not found: 1,2"}
+{"id":"since-3","type":"response","command":"get_entries","success":false,"error":"Cannot convert object to primitive value"}

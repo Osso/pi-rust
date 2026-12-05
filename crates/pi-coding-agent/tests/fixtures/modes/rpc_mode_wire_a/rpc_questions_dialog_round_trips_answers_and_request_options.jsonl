@@ -1,0 +1,2 @@
+{"type":"extension_ui_request","id":"<uuid>","method":"questions","questions":[{"question":"Favorite color?","header":"Color","options":[{"label":"Blue","description":"Cool","preview":"#0000ff"}],"multiSelect":false}],"blocking":true,"toolCallId":"tool-42"}
+{"id":"questions","type":"response","command":"prompt","success":true}

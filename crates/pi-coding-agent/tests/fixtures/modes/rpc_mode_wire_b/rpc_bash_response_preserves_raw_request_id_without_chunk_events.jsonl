@@ -1,0 +1,2 @@
+{"type":"bash_messages_committed","messages":[{"role":"bashExecution","command":"printf x","output":"x","exitCode":0,"cancelled":false,"truncated":false,"timestamp":"<timestamp>"}]}
+{"id":"\ud800","type":"response","command":"bash","success":true,"data":{"output":"x","exitCode":0,"cancelled":false,"truncated":false}}

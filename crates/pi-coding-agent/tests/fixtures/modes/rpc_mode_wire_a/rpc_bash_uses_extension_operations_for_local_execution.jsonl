@@ -1,0 +1,2 @@
+{"type":"bash_messages_committed","messages":[{"role":"bashExecution","command":"printf local","output":"operations output\n","exitCode":7,"cancelled":false,"truncated":false,"timestamp":"<timestamp>"}]}
+{"id":"bash-operations","type":"response","command":"bash","success":true,"data":{"output":"operations output\n","exitCode":7,"cancelled":false,"truncated":false}}

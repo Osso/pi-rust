@@ -1,0 +1,3 @@
+{"type":"bash_messages_committed","messages":[{"role":"bashExecution","command":"printf local","output":"handled output","exitCode":17,"cancelled":false,"truncated":false,"timestamp":"<timestamp>"}]}
+{"id":"bash-result","type":"response","command":"bash","success":true,"data":{"output":"handled output","exitCode":17,"cancelled":false,"truncated":false}}
+{"id":"messages","type":"response","command":"get_messages","success":true,"data":{"messages":[{"role":"bashExecution","command":"printf local","output":"handled output","exitCode":17,"cancelled":false,"truncated":false,"timestamp":"<timestamp>"}],"toolCallStarts":{}}}

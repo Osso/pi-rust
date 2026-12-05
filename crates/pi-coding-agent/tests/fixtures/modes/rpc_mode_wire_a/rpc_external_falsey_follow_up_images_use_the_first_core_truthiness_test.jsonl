@@ -1,0 +1,9 @@
+{"type":"queue_update","steering":[],"followUp":["queued"]}
+{"id":"images-0","type":"response","command":"follow_up","success":true}
+{"type":"queue_update","steering":[],"followUp":["queued","queued"]}
+{"id":"images-1","type":"response","command":"follow_up","success":true}
+{"type":"queue_update","steering":[],"followUp":["queued","queued","queued"]}
+{"id":"images-2","type":"response","command":"follow_up","success":true}
+{"type":"queue_update","steering":[],"followUp":["queued","queued","queued","queued"]}
+{"id":"images-3","type":"response","command":"follow_up","success":true}
+{"id":"queued-state","type":"response","command":"get_state","success":true,"data":{"model":{"id":"faux-1","name":"Faux Model","api":"faux","provider":"faux","baseUrl":"http://localhost:0","reasoning":false,"input":["text","image"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":128000,"maxTokens":16384},"thinkingLevel":"off","isStreaming":false,"isCompacting":false,"steeringMode":"all","followUpMode":"one-at-a-time","sessionFile":"<sessionFile>","sessionId":"<uuid>","autoCompactionEnabled":true,"messageCount":0,"pendingMessageCount":4,"extensionStatuses":{}}}

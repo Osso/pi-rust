@@ -1,0 +1,5 @@
+{"id":null,"type":"response","command":"get_tree","success":true,"data":{"tree":[],"leafId":null,"branchSummarySkipPrompt":false}}
+{"id":false,"type":"response","command":"get_tree","success":true,"data":{"tree":[],"leafId":null,"branchSummarySkipPrompt":false}}
+{"id":17,"type":"response","command":"get_tree","success":true,"data":{"tree":[],"leafId":null,"branchSummarySkipPrompt":false}}
+{"id":[1,2],"type":"response","command":"get_tree","success":true,"data":{"tree":[],"leafId":null,"branchSummarySkipPrompt":false}}
+{"id":{"value":"id"},"type":"response","command":"get_tree","success":true,"data":{"tree":[],"leafId":null,"branchSummarySkipPrompt":false}}

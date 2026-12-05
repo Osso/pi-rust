@@ -1,0 +1,2 @@
+{"id":"remote-1","type":"response","command":"call_tool","success":true,"data":{"result":{"content":[{"type":"text","text":"Turn ended: Fixture complete"}],"details":{"reason":"Fixture complete"},"terminate":true}}}
+{"id":"remote-2","type":"response","command":"call_tool","success":false,"error":"Tool is not active: not-active"}

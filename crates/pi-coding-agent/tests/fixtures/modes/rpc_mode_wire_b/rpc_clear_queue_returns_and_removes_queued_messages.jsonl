@@ -1,0 +1,20 @@
+{"id":"prompt","type":"response","command":"prompt","success":true}
+{"type":"agent_start"}
+{"type":"turn_start"}
+{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"start working"}],"inputSource":"rpc","timestamp":"<timestamp>"}}
+{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"start working"}],"inputSource":"rpc","timestamp":"<timestamp>"}}
+{"type":"model_request_start"}
+{"type":"queue_update","steering":[],"followUp":["then summarize"]}
+{"id":"queued-prompt","type":"response","command":"prompt","success":true}
+{"type":"queue_update","steering":[],"followUp":[]}
+{"id":"clear","type":"response","command":"clear_queue","success":true,"data":{"steering":[],"followUp":["then summarize"]}}
+{"type":"queue_update","steering":[],"followUp":[]}
+{"type":"message_start","message":{"role":"assistant","content":[{"type":"text","text":""}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","timestamp":"<timestamp>","errorMessage":"Agent run aborted"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":""}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","timestamp":"<timestamp>","errorMessage":"Agent run aborted"}}
+{"type":"model_request_end"}
+{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text","text":""}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","timestamp":"<timestamp>","errorMessage":"Agent run aborted"},"toolResults":[]}
+{"type":"agent_end","messages":[{"role":"assistant","content":[{"type":"text","text":""}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","timestamp":"<timestamp>","errorMessage":"Agent run aborted"}],"willRetry":false}
+{"id":"abort","type":"response","command":"abort","success":true}
+{"type":"agent_settled","aborted":true}
+{"id":"state","type":"response","command":"get_state","success":true,"data":{"model":{"id":"faux-1","name":"Faux Model","api":"faux","provider":"faux","baseUrl":"http://localhost:0","reasoning":false,"input":["text","image"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":128000,"maxTokens":16384},"thinkingLevel":"off","isStreaming":false,"isCompacting":false,"steeringMode":"all","followUpMode":"one-at-a-time","sessionFile":"<sessionFile>","sessionId":"<uuid>","autoCompactionEnabled":true,"messageCount":2,"pendingMessageCount":0,"extensionStatuses":{}}}
+{"id":"messages","type":"response","command":"get_messages","success":true,"data":{"messages":[{"role":"user","content":[{"type":"text","text":"start working"}],"inputSource":"rpc","timestamp":"<timestamp>"},{"role":"assistant","content":[{"type":"text","text":""}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","timestamp":"<timestamp>","errorMessage":"Agent run aborted"}],"toolCallStarts":{}}}

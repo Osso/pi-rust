@@ -1,0 +1,2 @@
+{"type":"extension_error","extensionPath":"<rpc-fixture>","event":"user_bash","error":"rpc bash hook failed"}
+{"id":"bash-failure","type":"response","command":"bash","success":false,"error":"rpc bash hook failed"}

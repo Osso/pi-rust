@@ -1,0 +1,4 @@
+{"id":"req_1","type":"response","command":"prompt","success":true}
+{"id":"req_2","type":"response","command":"prompt","success":true}
+{"id":"req_3","type":"response","command":"get_state","success":true,"data":{"model":{"id":"faux-1","name":"Faux Model","api":"faux","provider":"faux","baseUrl":"http://localhost:0","reasoning":false,"input":["text","image"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":128000,"maxTokens":16384},"thinkingLevel":"off","isStreaming":false,"isCompacting":false,"steeringMode":"all","followUpMode":"one-at-a-time","sessionFile":"<sessionFile>","sessionId":"<uuid>","autoCompactionEnabled":false,"messageCount":6,"pendingMessageCount":0,"extensionStatuses":{}}}
+{"id":"req_4","type":"response","command":"switch_session","success":true,"data":{"cancelled":false}}

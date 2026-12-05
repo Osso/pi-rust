@@ -1,0 +1,6 @@
+{"copied":true}
+{"program":"wl-copy","args":["-t","text/plain"]}
+{"program":"xclip","args":["-selection","clipboard"]}
+{"input":"wl-copy.input","bytes":11}
+{"input":"xclip.input","bytes":11}
+{"osc52":0}

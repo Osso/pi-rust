@@ -1,0 +1,5 @@
+{"copied":true}
+{"program":"xclip","args":["-selection","clipboard"]}
+{"program":"xsel","args":["--clipboard","--input"]}
+{"input":"xsel.input","bytes":11}
+{"osc52":0}

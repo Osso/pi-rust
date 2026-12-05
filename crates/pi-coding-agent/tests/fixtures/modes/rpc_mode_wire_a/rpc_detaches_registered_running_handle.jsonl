@@ -1,0 +1,4 @@
+{"type":"extension_ui_request","id":"<uuid>","method":"notify","message":"ready to detach"}
+{"id":"detach","type":"response","command":"detach_running_tool","success":true,"data":{"detached":true}}
+{"id":"waiting","type":"response","command":"prompt","success":true}
+{"id":"again","type":"response","command":"detach_running_tool","success":true,"data":{"detached":false}}

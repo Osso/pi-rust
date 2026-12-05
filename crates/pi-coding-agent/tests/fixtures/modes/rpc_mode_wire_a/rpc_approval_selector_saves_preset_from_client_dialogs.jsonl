@@ -1,0 +1,4 @@
+{"id":"selectors","type":"response","command":"prompt","success":true}
+{"type":"extension_ui_request","id":"<uuid>","method":"select","title":"Save approval preset to","options":["global","project"]}
+{"type":"extension_ui_request","id":"<uuid>","method":"select","title":"Approval preset","options":["Ask Me (current)","LLM Approved (and deny)","LLM Approved (and ask)","Never Ask/Deny","Auto Approve"]}
+{"type":"extension_ui_request","id":"<uuid>","method":"notify","message":"Saved approval preset Auto Approve to global settings. Restart pi for this to take effect.","notifyType":"info"}

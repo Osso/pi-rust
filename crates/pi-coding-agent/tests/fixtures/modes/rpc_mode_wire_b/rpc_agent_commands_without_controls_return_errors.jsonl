@@ -1,0 +1,3 @@
+{"id":"agents","type":"response","command":"get_agents","success":false,"error":"Agents are unavailable in this session (started with --no-supervisor)"}
+{"id":"messages","type":"response","command":"get_agent_messages","success":false,"error":"Agents are unavailable in this session (started with --no-supervisor)"}
+{"id":"steer","type":"response","command":"steer_agent","success":false,"error":"Agents are unavailable in this session (started with --no-supervisor)"}

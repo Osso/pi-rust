@@ -1,0 +1,5 @@
+{"type":"extension_ui_request","id":"<uuid>","method":"select","title":"select","options":["one","two"]}
+{"type":"extension_ui_request","id":"<uuid>","method":"confirm","title":"confirm","message":"message"}
+{"type":"extension_ui_request","id":"<uuid>","method":"input","title":"input"}
+{"type":"extension_ui_request","id":"<uuid>","method":"editor","title":"editor"}
+{"id":"dialogs","type":"response","command":"prompt","success":true}

@@ -1,0 +1,4 @@
+{"copied":true}
+{"program":"xclip","args":["-selection","clipboard"]}
+{"input":"xclip.input","bytes":11}
+{"osc52":1}
