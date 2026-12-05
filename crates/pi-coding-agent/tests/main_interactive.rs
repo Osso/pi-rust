@@ -360,7 +360,8 @@ fn search_prompt_history(child: &mut crate::shared_pty::PtyChild, query: &str) -
         let output = child.output();
         let text = encode_node_utf8(&visible(&output[start..]));
         let result = text.split(['\r', '\n']).find_map(|line| {
-            let result = line.strip_prefix("> ")?.trim_end();
+            // Stripping cursor movement can join the result row to the preceding border row.
+            let result = line.trim_start_matches('─').strip_prefix("> ")?.trim_end();
             let (prompt, count) = result.rsplit_once(' ')?;
             let (position, total) = count.split_once('/')?;
             position.parse::<usize>().ok()?;
