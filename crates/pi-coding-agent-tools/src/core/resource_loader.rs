@@ -21,7 +21,7 @@ use crate::core::event_bus::{EventBus, ReloadableEventBus, create_event_bus, cre
 use crate::core::extensions::extension_runtime::create_extension_runtime;
 use crate::core::extensions::loader::{
     ExtensionFactory, ExtensionRegistry, clear_extension_cache, is_extension_factory_disabled,
-    is_extension_path_disabled, load_extension_from_factory,
+    is_extension_path_disabled, load_extension_from_factory_resolved,
 };
 use crate::core::extensions::types::LoadExtensionsResult;
 use crate::core::package_manager::{
@@ -790,25 +790,31 @@ impl DefaultResourceLoader {
         .map_err(|error| error.message().clone())
     }
 
-    fn filter_bundled_bridge_package_paths(&self, paths: Vec<JsString>) -> Result<Vec<JsString>, JsString> {
+    fn filter_bundled_bridge_package_paths(
+        &self,
+        paths: Vec<JsString>,
+    ) -> Result<(Vec<JsString>, Option<JsString>), JsString> {
         let bundled_bridge_active = self.extension_factories.iter().any(|factory| {
             factory
                 .explicit_extension_path()
                 .is_some_and(|path| path == "<first-party:claude-bridge>")
         });
         if !bundled_bridge_active {
-            return Ok(paths);
+            return Ok((paths, None));
         }
 
         let bridge_package_name = JsString::from("pi-claude-bridge");
         let mut filtered = Vec::new();
+        let mut bridge_source = None;
         for path in paths {
             let resolved_path = self.resolve_extension_load_path(&path)?;
-            if read_nearest_package_name(&resolved_path).as_ref() != Some(&bridge_package_name) {
+            if read_nearest_package_name(&resolved_path).as_ref() == Some(&bridge_package_name) {
+                bridge_source.get_or_insert(resolved_path);
+            } else {
                 filtered.push(path);
             }
         }
-        Ok(filtered)
+        Ok((filtered, bridge_source))
     }
 
     fn merge_paths(&self, primary: &[JsString], additional: &[JsString]) -> Result<Vec<JsString>, JsString> {
@@ -985,9 +991,9 @@ impl DefaultResourceLoader {
             self.merge_paths(&resource_sets.cli_extensions, &resource_sets.enabled_extensions)?
         };
         let extension_paths = self.filter_disabled_extension_paths(primary_paths)?;
-        let extension_paths = self.filter_bundled_bridge_package_paths(extension_paths)?;
+        let (extension_paths, bridge_source) = self.filter_bundled_bridge_package_paths(extension_paths)?;
         let mut extensions_result = self
-            .load_final_extension_set(&extension_paths, pre_trust_extensions)
+            .load_final_extension_set(&extension_paths, bridge_source.as_ref(), pre_trust_extensions)
             .await?;
 
         for path in &self.additional_extension_paths {
@@ -1193,13 +1199,15 @@ impl DefaultResourceLoader {
         } else {
             self.merge_paths(&cli_enabled_extensions, &enabled_extensions)?
         })?;
-        let extension_paths = self.filter_bundled_bridge_package_paths(extension_paths)?;
+        let (extension_paths, bridge_source) = self.filter_bundled_bridge_package_paths(extension_paths)?;
         let mut extensions_result = self.load_extensions_cached(&extension_paths, None).await?;
         if !include_inline_factories {
             return Ok(extensions_result);
         }
 
-        let (inline_extensions, inline_errors) = self.load_extension_factories(extensions_result.runtime.clone()).await;
+        let (inline_extensions, inline_errors) = self
+            .load_extension_factories(extensions_result.runtime.clone(), bridge_source.as_ref())
+            .await;
         extensions_result.extensions.extend(inline_extensions);
         extensions_result.errors.extend(inline_errors);
         Ok(extensions_result)
@@ -1220,12 +1228,14 @@ impl DefaultResourceLoader {
     async fn load_final_extension_set(
         &self,
         extension_paths: &[JsString],
+        bridge_source: Option<&JsString>,
         pre_trust_extensions: Option<LoadExtensionsResult>,
     ) -> Result<LoadExtensionsResult, JsString> {
         let Some(pre_trust) = pre_trust_extensions else {
             let mut extensions_result = self.load_extensions_cached(extension_paths, None).await?;
-            let (inline_extensions, inline_errors) =
-                self.load_extension_factories(extensions_result.runtime.clone()).await;
+            let (inline_extensions, inline_errors) = self
+                .load_extension_factories(extensions_result.runtime.clone(), bridge_source)
+                .await;
             extensions_result.extensions.extend(inline_extensions);
             extensions_result.errors.extend(inline_errors);
             self.add_extension_conflict_diagnostics(&mut extensions_result);
@@ -1696,6 +1706,7 @@ impl DefaultResourceLoader {
     async fn load_extension_factories(
         &self,
         runtime: crate::core::extensions::extension_runtime::ExtensionRuntime,
+        bridge_source: Option<&JsString>,
     ) -> (
         Vec<crate::core::extensions::types::Extension>,
         Vec<crate::core::extensions::types::ExtensionLoadError>,
@@ -1709,12 +1720,18 @@ impl DefaultResourceLoader {
             if self.is_extension_factory_disabled_with(&disabled, &extension_path) {
                 continue;
             }
-            match load_extension_from_factory(
+            let resolved_path = if extension_path == "<first-party:claude-bridge>" {
+                bridge_source.unwrap_or(&extension_path)
+            } else {
+                &extension_path
+            };
+            match load_extension_from_factory_resolved(
                 input.factory(),
                 &self.cwd,
                 self.event_bus.clone(),
                 runtime.clone(),
                 &extension_path,
+                resolved_path,
             )
             .await
             {

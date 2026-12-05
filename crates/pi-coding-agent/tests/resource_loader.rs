@@ -1268,7 +1268,12 @@ async fn bundled_claude_bridge_filters_package_and_direct_paths_in_both_load_pha
                 ],
                 extension_factories: vec![InlineExtension::Factory {
                     extension_path: Some("<first-party:claude-bridge>".to_owned().into()),
-                    factory: factory(|_| {}),
+                    factory: factory({
+                        let bridge_entry = bridge_entry.clone();
+                        move |api| {
+                            assert_eq!(api.resolved_path(), JsString::from(bridge_entry.to_str().unwrap()));
+                        }
+                    }),
                 }],
                 ..Default::default()
             })

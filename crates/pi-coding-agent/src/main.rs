@@ -264,11 +264,17 @@ pub fn create_first_party_extension_factories(
     );
     let bridge_agent_dir = PathBuf::from(encode_node_utf8(&agent_dir));
     let claude_bridge_factory: ExtensionFactory = Arc::new(move |pi| {
-        let result = get_package_dir()
+        let resolved_path = pi.resolved_path();
+        let source = if resolved_path == "<first-party:claude-bridge>" {
+            get_package_dir().map(|package_dir| {
+                PathBuf::from(encode_node_utf8(&package_dir)).join("extensions/claude-bridge/src/index.ts")
+            })
+        } else {
+            Ok(PathBuf::from(encode_node_utf8(&resolved_path)))
+        };
+        let result = source
             .map_err(|error| crate::core::extensions::types::HandlerError::new(error.to_string()))
-            .and_then(|package_dir| {
-                let source =
-                    PathBuf::from(encode_node_utf8(&package_dir)).join("extensions/claude-bridge/src/index.ts");
+            .and_then(|source| {
                 pi_coding_agent_extensions::native_user_extensions::claude_bridge::activate_first_party(
                     pi,
                     source,

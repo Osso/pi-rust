@@ -17,7 +17,7 @@ Rust loads registered native ports through existing settings extension paths, pa
 
 ## Bundled Claude bridge coexistence
 
-- [x] When an explicit inline factory has path `<first-party:claude-bridge>`, omit extension paths whose nearest package manifest has the exact name `pi-claude-bridge`; keep unrelated extension paths.
+- [x] When an explicit inline factory has path `<first-party:claude-bridge>`, omit extension paths whose nearest package manifest has the exact name `pi-claude-bridge`; keep unrelated extension paths. Preserve the first matching resolved entry available at factory activation for SDK discovery, without changing the built-in extension identity.
 - [x] Without that inline factory, a configured package path with that manifest name can select the hidden native `<native:pi-claude-bridge>` factory. The native ID does not itself activate the bundled-package filter.
 
 ## Tests asserting this spec
@@ -25,4 +25,4 @@ Rust loads registered native ports through existing settings extension paths, pa
 - `crates/pi-coding-agent-tools/src/core/extensions/native_identity_tests.rs`: `native_settings_packages_resolve_manifest_entries_to_native_identity`.
 - `crates/pi-coding-agent/tests/resource_loader.rs`: `bundled_claude_bridge_filters_package_and_direct_paths_in_both_load_phases`.
 - `crates/pi-coding-agent/tests/main.rs`: `first_party_factories_load_and_register_agent_tools` loads the default first-party Claude bridge factory.
-- `crates/pi-coding-agent/tests/native_user_extensions_process.rs`: `startup_resolves_native_ports_from_user_package_and_extension_paths`.
+- `crates/pi-coding-agent/tests/native_user_extensions_process.rs`: `startup_resolves_native_ports_from_user_package_and_extension_paths`; `startup_claude_bridge_discovers_sdk_executable_from_installed_package` launches the SDK executable from a relative settings package path and also verifies discovery from the built-in install directory with no package setting.

@@ -100,6 +100,74 @@ fn startup_resolves_atlas_from_user_settings_package_path() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_claude_bridge_discovers_sdk_executable_from_installed_package() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let agent = temp.path().join(".config/pi/agent");
+    let package = temp.path().join(".local/share/pi-claude-bridge");
+    let platform_arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let sdk_binary = format!("node_modules/@anthropic-ai/claude-agent-sdk-linux-{platform_arch}/claude");
+    let executable = package.join(&sdk_binary);
+    write(
+        &package.join("package.json"),
+        r#"{"name":"pi-claude-bridge","pi":{"extensions":["./src/index.ts"]}}"#,
+    );
+    write(&package.join("src/index.ts"), "export default function () {}\n");
+    write(
+        &agent.join("settings.json"),
+        r#"{"packages":["../../../.local/share/pi-claude-bridge"]}"#,
+    );
+    write(
+        &executable,
+        include_str!("../../pi-coding-agent-extensions/src/native_user_extensions/claude_bridge/fixtures/claude.py"),
+    );
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    write(&temp.path().join(".fixture-record-launch"), "");
+    let install = temp.path().join("install");
+    write(&install.join("package.json"), include_str!("../package.json"));
+    write(&install.join("theme/dark.json"), include_str!("../theme/dark.json"));
+    write(&install.join("theme/light.json"), include_str!("../theme/light.json"));
+
+    let run_bridge = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args([
+                "-p",
+                "hi",
+                "--provider",
+                "claude-bridge",
+                "--model",
+                "claude-opus-5-5",
+                "--no-session",
+            ])
+            .current_dir(temp.path())
+            .env("HOME", temp.path())
+            .env("PI_CODING_AGENT_DIR", &agent)
+            .env("PI_CODING_AGENT_STATE_DIR", temp.path().join("state"))
+            .env("CLAUDE_CONFIG_DIR", temp.path().join("claude-state"))
+            .env("PI_PACKAGE_DIR", &install)
+            .env("PI_OFFLINE", "1")
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(stdout.contains("launch recorded"), "{stdout}\n{stderr}");
+        std::fs::remove_file(temp.path().join(".fixture-launch.json")).unwrap();
+    };
+    run_bridge();
+
+    // Without the package setting, the built-in still discovers its own SDK.
+    write(&agent.join("settings.json"), "{}");
+    let bundled_executable = install.join(&sdk_binary);
+    std::fs::create_dir_all(bundled_executable.parent().unwrap()).unwrap();
+    std::fs::rename(executable, bundled_executable).unwrap();
+    run_bridge();
+}
+
 #[test]
 fn startup_resolves_native_ports_from_user_package_and_extension_paths() {
     let temp = tempfile::tempdir().expect("temp dir");

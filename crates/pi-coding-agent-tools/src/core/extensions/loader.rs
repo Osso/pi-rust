@@ -206,7 +206,7 @@ pub async fn load_extension_from_factory(
     .await
 }
 
-async fn load_extension_from_factory_resolved(
+pub(crate) async fn load_extension_from_factory_resolved(
     factory: ExtensionFactory,
     cwd: &JsString,
     event_bus: Arc<dyn EventBus>,
