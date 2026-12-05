@@ -1458,6 +1458,113 @@ async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session(
     assert_eq!(loading["runtimeInstanceId"], restored["runtimeInstanceId"]);
 }
 
+fn worker_child_pid(server: &tokio::process::Child) -> i32 {
+    let pid = server.id().expect("server process ID");
+    let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap();
+    let workers = children
+        .split_whitespace()
+        .map(|child| child.parse::<i32>().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(workers.len(), 1, "one worker child: {children:?}");
+    workers[0]
+}
+
+async fn wait_for_session_status(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session_id: &str,
+    status: &str,
+) -> serde_json::Value {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let data =
+                daemon_data(daemon_request(client, serde_json::json!({"id":"poll","type":"list_sessions"})).await);
+            let found = data["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|session| session["sessionId"] == session_id && session["status"] == status)
+                .cloned();
+            if let Some(session) = found {
+                return session;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{session_id} reaches status {status}"))
+}
+
+#[tokio::test]
+async fn abrupt_controller_disconnect_releases_control_and_killed_worker_resumes() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("edge-session");
+    let (mut server, mut first) = fixture.start().await;
+    let cwd = fixture.path("work");
+    let socket = fixture.path("runtime/pi/server.sock");
+    let resume = |id: &str| json!({"id":id,"type":"start_session","cwd":cwd,"resumeSessionId":"edge-session"});
+    let session = daemon_data(daemon_request(&mut first, resume("resume")).await)["session"].clone();
+    let attach = |id: &str| json!({"id":id,"type":"attach_session","sessionId":"edge-session","mode":"control"});
+    daemon_data(daemon_request(&mut first, attach("first-control")).await);
+
+    // The controller vanishes without detaching; its control must not outlive the connection.
+    drop(first);
+    let mut second = tokio::io::BufReader::new(UnixStream::connect(&socket).await.unwrap());
+    let taken = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let reply = daemon_request(&mut second, attach("second-control")).await;
+            if reply["success"] == true {
+                return reply;
+            }
+            assert_eq!(reply["error"]["code"], "controller_busy", "{reply}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("control is released after the controller disconnects");
+    assert_eq!(taken["data"]["mode"], "control");
+    let state = daemon_rpc(&mut second, &session, json!({"type":"get_state"})).await;
+    assert_eq!(state["response"]["data"]["sessionId"], "edge-session", "{state}");
+
+    let mut third = tokio::io::BufReader::new(UnixStream::connect(&socket).await.unwrap());
+    assert_eq!(
+        daemon_request(&mut third, attach("third-control")).await,
+        json!({"type":"response","id":"third-control","command":"attach_session","success":false,
+            "error":{"code":"controller_busy","message":"Another client controls this session"}})
+    );
+
+    // A worker killed outside the daemon leaves its session ended and resumable.
+    let worker = rustix::process::Pid::from_raw(worker_child_pid(&server)).unwrap();
+    rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
+    let ended = wait_for_session_status(&mut third, "edge-session", "ended").await;
+    assert!(ended.get("turn").is_none(), "ended summary omits turn: {ended}");
+    // Until the daemon reaps the worker, a write reaches its closed stdin; afterwards the attachment is gone.
+    let stale_rpc = json!({"id":"stale-rpc","type":"session_rpc","sessionId":"edge-session",
+        "runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"get_state"}});
+    let released = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let reply = daemon_request(&mut second, stale_rpc.clone()).await;
+            if reply["error"]["code"] != "server_error" {
+                return reply;
+            }
+            assert_eq!(reply["error"]["message"], "RPC worker stdin is closed", "{reply}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the killed worker's attachment is released");
+    assert_eq!(
+        released,
+        json!({"type":"response","id":"stale-rpc","command":"session_rpc","success":false,
+            "error":{"code":"not_attached","message":"Attach to the session first"}})
+    );
+    let resumed = daemon_data(daemon_request(&mut third, resume("resume-again")).await)["session"].clone();
+    assert_eq!(resumed["owner"], "server");
+    assert_ne!(resumed["runtimeInstanceId"], session["runtimeInstanceId"]);
+    drop((second, third));
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn daemon_reopens_owned_sessions_and_does_not_restore_explicitly_stopped_sessions() {
     use serde_json::json;
