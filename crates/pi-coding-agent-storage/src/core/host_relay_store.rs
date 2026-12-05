@@ -133,6 +133,9 @@ struct StoredRelayRow {
     message_id: JsString,
     raw: JsString,
 }
+/// A federation link takes mail for its peer user at any host; that user's daemon relays it through
+/// its own hub network. When a host link can also reach the row, the first link to assign a relay
+/// sequence owns it: federation marks its rows with `relayLink`, and neither kind takes the other's.
 fn read_next_relay_row(
     db: &Connection,
     peer: &JsString,
@@ -147,9 +150,11 @@ fn read_next_relay_row(
    FROM multi_agent_mailbox_messages
    WHERE json_valid(data) AND json_extract(data, '$.status') = 'pending'
    ) SELECT session_path, message_id, data FROM routed
-   WHERE CASE WHEN ?1 THEN destination = ?2
-        WHEN ?3 IS NULL THEN substr(destination, instr(destination, '@') + 1) = ?2
-        ELSE substr(destination, instr(destination, '@') + 1) != ?3 END
+   WHERE CASE WHEN ?1 THEN substr(destination, 1, instr(destination, '@')) = substr(?2, 1, instr(?2, '@'))
+            AND (json_extract(data, '$.relaySeq') IS NULL OR json_extract(data, '$.relayLink') = 'federation')
+        ELSE json_extract(data, '$.relayLink') IS NULL AND CASE
+            WHEN ?3 IS NULL THEN substr(destination, instr(destination, '@') + 1) = ?2
+            ELSE substr(destination, instr(destination, '@') + 1) != ?3 END END
    AND json_type(data, '$.createdAt') = 'text'
    AND CAST(ROUND((julianday(json_extract(data, '$.createdAt')) - 2440587.5) * 86400000) AS INTEGER) > ?4
    ORDER BY json_extract(data, '$.relaySeq') IS NULL, json_extract(data, '$.relaySeq'), rowid LIMIT 1",
@@ -185,6 +190,9 @@ fn assign_relay_sequence(
         }
         if let JsValue::Object(object) = data {
             object.insert("relaySeq".into(), JsValue::Number(seq as f64));
+            if link == MailboxLinkKind::Federation {
+                object.insert("relayLink".into(), JsValue::String("federation".into()));
+            }
         }
         db.execute(
             "UPDATE multi_agent_mailbox_messages SET data = ? WHERE session_path = ? AND message_id = ? AND data = ?",
@@ -281,6 +289,7 @@ pub fn import_relay_mailbox_for_link(
         .cloned()
         .ok_or_else(|| ControlDbError::new("Invalid relay mailbox data"))?;
     data.shift_remove(&JsString::from("relaySeq"));
+    data.shift_remove(&JsString::from("relayLink"));
     let sender_host = data
         .get("senderHost")
         .and_then(JsValue::as_string)
@@ -288,7 +297,7 @@ pub fn import_relay_mailbox_for_link(
         .clone();
     data.insert("senderHost".into(), JsValue::String(sender_host.clone()));
     if data.get("recipientHost").and_then(JsValue::as_string) != Some(host) {
-        return forward_relay_mailbox(path, peer, message, JsValue::Object(data), &sender_host);
+        return forward_relay_mailbox(path, peer, message, JsValue::Object(data), &sender_host, link);
     }
     data.shift_remove(&JsString::from("recipientHost"));
     let inbound = parse_inbound_relay_mailbox(message, JsValue::Object(data))?;
@@ -305,7 +314,8 @@ pub fn import_relay_mailbox_for_link(
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;
     // Only ordinary messages cross a user boundary, so federated mail gets no system notice.
-    if link == MailboxLinkKind::Host {
+    let federated_sender = sender_host.units().contains(&u16::from(b'@'));
+    if link == MailboxLinkKind::Host && !federated_sender {
         queue_not_running_notice_if_needed(path, &sender_host, host, message, &inbound)?;
     }
     Ok(())
@@ -343,11 +353,12 @@ fn forward_relay_mailbox(
     message: &RelayMailbox,
     data: JsValue,
     sender_host: &JsString,
+    link: MailboxLinkKind,
 ) -> Result<(), ControlDbError> {
     let recipient_host = require_text(data.get("recipientHost"), "recipientHost")?;
     control::with_control_db(path, |db| {
         control::with_immediate_transaction(db, |db| {
-            let key = js_format!("relay-in:{}", peer);
+            let key = link.counter_key("in", peer);
             if message.seq <= read_counter(db, &key)? {
                 return Ok(());
             }

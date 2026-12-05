@@ -183,7 +183,6 @@ impl RelayState {
             RelayRoute::Federation {
                 ref local_identity,
                 outbound,
-                ..
             } => {
                 federation_peer(local_identity, options)?;
                 if !outbound {
@@ -259,6 +258,7 @@ impl RelayState {
                 RelayRoute::Federation {
                     outbound: false,
                     local_identity,
+                    ..
                 },
                 RelayFrame::Mailbox(message),
             ) => {
@@ -356,8 +356,10 @@ fn rewrite_federation_mailbox(
     options: &RelayOptions,
 ) -> Result<RelayMailbox, ControlDbError> {
     let peer = federation_peer(local_identity, options)?;
-    let target = message.data.get("recipientHost").and_then(JsValue::as_string);
-    if target != Some(local_identity) || !mailbox_sequence_matches(&message) {
+    let Some(target_host) = federation_target_host(&message, local_identity)? else {
+        return Err(ControlDbError::new("Federation mailbox route/sequence mismatch"));
+    };
+    if !mailbox_sequence_matches(&message) {
         return Err(ControlDbError::new("Federation mailbox route/sequence mismatch"));
     }
     if !is_federable_mail(&message.data, &message.message_id) {
@@ -374,12 +376,29 @@ fn rewrite_federation_mailbox(
         "senderHost".into(),
         JsValue::String(federated_identity(&peer.user, &origin_host)),
     );
-    data.insert("recipientHost".into(), JsValue::String(options.host.clone()));
+    // Mail for this user at another host continues through this user's own hub network.
+    data.insert("recipientHost".into(), JsValue::String(target_host));
     // Unlike a same-user link, the peer can use the same session path as another user.
     message.session_path = js_format!("federation:{}:{}", options.peer, message.session_path);
     message.message_id = js_format!("federated:{}:{}", options.peer, message.seq);
     data.insert("id".into(), JsValue::String(message.message_id.clone()));
     Ok(message)
+}
+
+/// The host part of a `<local user>@<host>` recipient; `None` for another user's address.
+fn federation_target_host(
+    message: &RelayMailbox,
+    local_identity: &JsString,
+) -> Result<Option<JsString>, ControlDbError> {
+    let Some(target) = message.data.get("recipientHost").and_then(JsValue::as_string) else {
+        return Ok(None);
+    };
+    let target = parse_federated_address(target).map_err(ControlDbError::new)?;
+    let local = parse_federated_address(local_identity).map_err(ControlDbError::new)?;
+    Ok(target
+        .zip(local)
+        .filter(|(target, local)| target.user == local.user)
+        .map(|(target, _)| target.host))
 }
 
 fn federation_origin_host(message: &RelayMailbox, local_host: &JsString) -> Result<JsString, ControlDbError> {

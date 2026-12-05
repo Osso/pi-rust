@@ -2683,7 +2683,10 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
     let user = local_federation_user();
     let peer = if user == "allison" { "osso" } else { "allison" };
     let peer = federated_identity(&peer.into(), &"remote".into());
-    let settings = json!({"server":{"federation":{"allow":[peer.clone()]}}});
+    // A peer user's daemon on this host relays to that user's other hosts.
+    let local_host = JsString::from(gethostname::gethostname().to_str().unwrap());
+    let local_peer = federated_identity(&"relaying-peer".into(), &local_host);
+    let settings = json!({"server":{"federation":{"allow":[peer.clone(), local_peer.clone()]}}});
     let mut settings_storage = InMemorySettingsStorage::new();
     settings_storage.set(SettingsScope::Global, Some(json::stringify_lossless(&settings)));
     settings_storage.set(
@@ -2727,9 +2730,15 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
     .unwrap();
     assert_eq!(empty.is_error, Some(true));
     assert!(list_runtime_mailbox_messages(&path).unwrap().is_empty());
-    for (target, expected) in [
-        (peer.clone(), peer),
-        (federated_identity(&user, &"own-remote".into()), "own-remote".into()),
+    let peer_elsewhere = federated_identity(&"relaying-peer".into(), &"elsewhere".into());
+    for (target, expected, link_peer) in [
+        (peer.clone(), peer.clone(), peer),
+        (
+            federated_identity(&user, &"own-remote".into()),
+            "own-remote".into(),
+            "own-remote".into(),
+        ),
+        (peer_elsewhere.clone(), peer_elsewhere, local_peer),
     ] {
         let result = send_agent_message(
             &store,
@@ -2750,10 +2759,11 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
         } else {
             MailboxLinkKind::Federation
         };
-        let mailbox = next_relay_mailbox_for_link(&path, &expected, None, link)
+        let mailbox = next_relay_mailbox_for_link(&path, &link_peer, None, link)
             .unwrap()
             .unwrap();
         assert_eq!(mailbox.data.get("recipientHost"), Some(&Value::String(expected)));
+        pi_coding_agent::core::host_relay_store::ack_relay_mailbox(&path, &mailbox).unwrap();
     }
 }
 

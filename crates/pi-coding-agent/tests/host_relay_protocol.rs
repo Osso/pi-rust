@@ -248,9 +248,24 @@ async fn federation_outbound_selects_only_peer_and_acknowledges_mail() {
         .unwrap()
         .unwrap();
     assert_eq!(spoke.message_id, "cross-host");
+    capture.relay.stop();
+    // A row claimed by a host link stays with host links.
+    let peer = "allison@host".into();
+    let federation = next_relay_mailbox_for_link(&path, &peer, None, MailboxLinkKind::Federation);
+    assert!(federation.unwrap().is_none());
     let hub = next_relay_mailbox(&path, &"remote".into(), None).unwrap().unwrap();
     assert_eq!(hub.message_id, "cross-host");
     ack_relay_mailbox(&path, &hub).unwrap();
+    // The federation link takes its peer user's mail for any host, and keeps it from host links.
+    queue(&path, "allison@far", "far", "relayed by allison's own network");
+    let federation = next_relay_mailbox_for_link(&path, &peer, None, MailboxLinkKind::Federation)
+        .unwrap()
+        .unwrap();
+    assert_eq!(federation.message_id, "far");
+    assert!(next_relay_mailbox(&path, &"far".into(), None).unwrap().is_none());
+    let spoke = next_relay_mailbox(&path, &"hub".into(), Some(&"host".into())).unwrap();
+    assert_eq!(spoke.unwrap().message_id, "plain");
+    ack_relay_mailbox(&path, &federation).unwrap();
     let plain = next_relay_mailbox(&path, &"plain".into(), None).unwrap().unwrap();
     assert_eq!(plain.message_id, "plain");
     ack_relay_mailbox(&path, &plain).unwrap();
@@ -326,7 +341,6 @@ async fn federation_rejects_disallowed_frame_and_stops_receive() {
         mailbox("supervisor_inspect_names:2", "allison@host", 1),
         mailbox("user_question_answer:1", "allison@host", 1),
         mailbox("wrong-recipient", "not-allison@host", 1),
-        mailbox("wrong-host", "allison@other", 1),
         user_origin,
         steer,
         invalid_sender_host,
@@ -421,6 +435,53 @@ async fn federation_cross_host_route_enters_local_federation_queue() {
     assert!(parse_lossless(&payload).unwrap().get("recipientHost").is_none());
     assert!(outbound.errors.lock().unwrap().is_empty());
     assert!(inbound.errors.lock().unwrap().is_empty());
+}
+
+fn relay_one(outbound: &FederationCapture, inbound: &FederationCapture) {
+    let frame = outbound.frames.lock().unwrap().last().unwrap().to_value();
+    inbound.relay.receive(&frame);
+    let ack = inbound.frames.lock().unwrap().last().unwrap().to_value();
+    outbound.relay.receive(&ack);
+}
+
+#[tokio::test]
+async fn federation_reply_reaches_peer_user_on_its_spoke_and_returns() {
+    let temp = tempfile::tempdir().unwrap();
+    let allison = db(&temp, "allison.sqlite");
+    let hub = db(&temp, "osso-hub.sqlite");
+    let spoke = db(&temp, "osso-aso.sqlite");
+    let _link = relay_pair::pair_relays(&spoke, &"aso".into(), &hub, &"host".into(), false);
+    queue(&allison, "osso@aso", "to-aso", "reply to osso on aso");
+    let allison_out = federation_capture(&allison, "allison@host", "osso@host", true);
+    let hub_in = federation_capture(&hub, "osso@host", "allison@host", false);
+    relay_one(&allison_out, &hub_in);
+    wait_until(|| pending(&spoke).len() == 1 && pending(&hub).is_empty()).await;
+    assert!(pending(&allison).is_empty());
+    let received = &pending(&spoke)[0];
+    assert_eq!(received.body, "reply to osso on aso");
+    assert_eq!(received.sender_host, Some("allison@host".into()));
+    assert_eq!(received.store_ref.message_id, "federated:allison@host:1");
+
+    queue(&spoke, "allison@host", "back", "answer from aso");
+    wait_until(|| pending(&spoke).len() == 1 && pending(&hub).len() == 1).await;
+    let hub_out = federation_capture(&hub, "osso@host", "allison@host", true);
+    let allison_in = federation_capture(&allison, "allison@host", "osso@host", false);
+    relay_one(&hub_out, &allison_in);
+    wait_until(|| pending(&hub).is_empty()).await;
+    let back = &pending(&allison)[0];
+    assert_eq!(back.body, "answer from aso");
+    assert_eq!(back.sender_host, Some("osso@aso".into()));
+    for capture in [&allison_out, &hub_in, &hub_out, &allison_in] {
+        assert!(capture.errors.lock().unwrap().is_empty());
+    }
+
+    // Mail for a third user's address never enters this user's network.
+    let stranger = federation_capture(&hub, "osso@host", "allison@host", false);
+    stranger
+        .relay
+        .receive(&JsValue::from(mailbox("stranger", "bob@aso", 2)));
+    assert_eq!(stranger.errors.lock().unwrap().len(), 1);
+    assert_eq!(pending(&hub).len(), 0);
 }
 
 #[tokio::test]

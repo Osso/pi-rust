@@ -20,13 +20,13 @@ Federation lets two Unix users' `pi server` daemons exchange runtime-mailbox **m
 ### Settings
 
 - [x] `server.federation.allow` is an array of `<user>@<host>` strings in the global server settings (project settings cannot change federation consent). A missing setting means federation is off: no federation socket and no cross-user sends.
-- [x] `send_agent_message` to another user's address that is not in `server.federation.allow` fails at once with an explicit error. Nothing is queued.
+- [x] `send_agent_message` to another user's address fails at once with an explicit error, and queues nothing, unless `server.federation.allow` contains that address or `U@LOCAL` (the peer user's daemon on this host, which relays to that user's other hosts).
 
 ### Routing (at a daemon of user ME on host LOCAL, recipient `U@H`)
 
 - [x] `U == ME`: route as host `H` in ME's own hub network (current relay behavior).
 - [x] `U != ME` and `H == LOCAL`: deliver over the federation socket of user `U` on this host.
-- [x] `U != ME` and `H != LOCAL`: forward in ME's own hub network to host `H`; ME's daemon on `H` then federates locally. Hub mailbox selection matches on the host part of `recipientHost`.
+- [x] `U != ME` and `H != LOCAL`: either route is valid. ME's hub network can carry it to host `H`, where ME's daemon federates locally (hub mailbox selection matches on the host part of `recipientHost`). The federation link to `U@LOCAL` also takes mail for `U` at any host, and `U`'s daemon relays it through `U`'s own hub network. The first link to assign a relay sequence owns the row; federation marks its rows `relayLink:"federation"` and neither link kind takes the other's rows, so mail is never sent twice.
 - [x] If no route exists (ME has no daemon on `H`, or `U` has no federation socket on `H`), mail stays pending until delivery or the 24 h mailbox expiry, like other relay mail.
 
 ### Federation socket
@@ -37,17 +37,17 @@ Federation lets two Unix users' `pi server` daemons exchange runtime-mailbox **m
 - [x] Limit concurrent accepted handshakes to eight; close excess connections immediately. Log accept errors and retry after a short delay. Limit relay frames to 1 MiB.
 - [x] Only `mailbox` relay frames and their `ack` frames are accepted. A `channel` frame, an inspection request, a `user_question_answer:` message, any server command and any hub request closes the link with an error.
 - [x] Inbound mail sets `senderHost` to `<peer user>@<origin host>`. The origin host is the incoming `senderHost` host part, or LOCAL when it is missing. The sender cannot choose the user part.
-- [x] Inbound mail whose `recipientHost` is not this daemon's identity, or whose host part is not LOCAL, is rejected. It is never forwarded.
+- [x] Inbound mail must address this daemon's user (`ME@H`); any other user part is rejected. Mail for `ME@LOCAL` is delivered here. Mail for `ME@H` with another host is forwarded in ME's hub network as plain host `H`, keeping the rewritten `senderHost`, the federation-scoped message ID and the federation replay counter. Forwarded mail from a federated sender gets no not-running notice.
 - [x] The dialing side sends; the accepting side receives and acknowledges. Outbound sequences, ACK, retry, expiry and replay protection use separate federation counters keyed by peer identity, independent of hub/spoke counters. Keep one dialer per allowed same-host peer, reconnect on closure with a bounded retry delay, and stop and await connection tasks on daemon shutdown; abort the relay poll timer.
 - [x] Only `kind:"message"` mail with a nonempty string body and at most 512 KiB of serialized data crosses; the tool rejects anything else at send time. Federated mail to an offline recipient queues no not-running notice (no system mail crosses a user boundary). Imported message IDs are federation-scoped. Non-federable outbound rows are dropped and reported, so they never block later mail.
 
 ### Replies
 
-- [x] The recipient sees the sender as `<user>@<host>` in the incoming message header. A reply with that `toHost` follows the routing rules above.
+- [x] The recipient sees the sender as `<user>@<host>` in the incoming message header. A reply with that `toHost` follows the routing rules above, also when the sender is on another host of its user's network (for example a reply from `allison@agent-server` to `osso@aso` goes through osso's daemon on agent-server and then osso's hub link to aso).
 
 ## Out of scope
 
-- Federation through another user's hub (cross-user SSH links).
+- Cross-user SSH links. Relaying within the recipient user's own hub network is supported.
 - Channel posts, Supervisor inspection, questions and tool sessions across users.
 - Discovery of remote users' sessions; senders need the session ID.
 
@@ -60,7 +60,7 @@ Federation lets two Unix users' `pi server` daemons exchange runtime-mailbox **m
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/host_relay_protocol.rs`: address/settings validation, exact mailbox selection and ACK, sender identity and prompt header, frame rejection, replay, hub/spoke routing, no notice for offline recipients, and oversized-mail drop.
+- `crates/pi-coding-agent/tests/host_relay_protocol.rs`: address/settings validation, peer-user mailbox selection, link ownership and ACK, the cross-host reply round trip, sender identity and prompt header, frame rejection, replay, hub/spoke routing, no notice for offline recipients, and oversized-mail drop.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs`: allowlist rejection, malformed addresses, allowed queueing, and same-user normalization. See [storage/tool traceability](../porting/traceability/federation.md).
 - `crates/pi-coding-agent/tests/server_federation.rs`: real same-UID daemons exchange mail and ACK it, reject a peer that is not allowlisted, and reject a channel frame or normal server command after a valid hello. Tests also check socket mode, setgid directory group inheritance, shutdown cleanup, invalid hello host/version/self, idle handshake timeout, and missing directory or absent settings without disrupting the normal server.
 - `crates/pi-coding-agent/src/cli/server_daemon/socket_tests.rs`: socket mode at creation, listen readiness, and unchanged daemon umask during successful and failed binds for both socket types.
