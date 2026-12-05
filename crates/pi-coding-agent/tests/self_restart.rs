@@ -578,7 +578,11 @@ fn self_restart_delayed_entry() {
         return;
     }
     std::thread::sleep(Duration::from_millis(200));
-    fs::write(std::env::var(ENV_SELF_RESTART_SESSION).unwrap(), "done").unwrap();
+    // Rename so the polling parent never observes the created-but-unwritten marker.
+    let marker = std::env::var(ENV_SELF_RESTART_SESSION).unwrap();
+    let partial = format!("{marker}.partial");
+    fs::write(&partial, "done").unwrap();
+    fs::rename(partial, marker).unwrap();
 }
 
 #[tokio::test]
