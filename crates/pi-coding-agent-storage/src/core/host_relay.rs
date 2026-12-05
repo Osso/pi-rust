@@ -356,12 +356,10 @@ fn rewrite_federation_mailbox(
     options: &RelayOptions,
 ) -> Result<RelayMailbox, ControlDbError> {
     let peer = federation_peer(local_identity, options)?;
-    let Some(target_host) = federation_target_host(&message, local_identity)? else {
+    let target_host = federation_target_host(&message, local_identity)?;
+    let Some(target_host) = target_host.filter(|_| mailbox_sequence_matches(&message)) else {
         return Err(ControlDbError::new("Federation mailbox route/sequence mismatch"));
     };
-    if !mailbox_sequence_matches(&message) {
-        return Err(ControlDbError::new("Federation mailbox route/sequence mismatch"));
-    }
     if !is_federable_mail(&message.data, &message.message_id) {
         return Err(ControlDbError::new(
             "Federation accepts only ordinary messages with a body within the size limit",
