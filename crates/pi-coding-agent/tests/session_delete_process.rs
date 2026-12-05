@@ -8,7 +8,7 @@ use pi_coding_agent::core::session_control_db::{
 };
 use pi_js_compat::js_json::{JsString, JsValue};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -284,17 +284,35 @@ async fn send_rpc(stdin: &mut ChildStdin, command: Value) {
     stdin.flush().await.expect("flush RPC command");
 }
 
+async fn read_rpc_output(stdout: ChildStdout, sender: UnboundedSender<std::io::Result<String>>) {
+    let mut lines = BufReader::new(stdout).lines();
+    loop {
+        match lines.next_line().await {
+            Ok(Some(line)) => {
+                if sender.send(Ok(line)).is_err() {
+                    return;
+                }
+            }
+            Ok(None) => return,
+            Err(error) => {
+                let _ = sender.send(Err(error));
+                return;
+            }
+        }
+    }
+}
+
 async fn wait_for_rpc(
-    lines: &mut Lines<BufReader<ChildStdout>>,
+    output: &mut UnboundedReceiver<std::io::Result<String>>,
     label: &str,
     matches: impl Fn(&Value) -> bool,
 ) -> Value {
     loop {
-        let line = tokio::time::timeout(EVENT_TIMEOUT, lines.next_line())
+        let line = tokio::time::timeout(EVENT_TIMEOUT, output.recv())
             .await
             .unwrap_or_else(|_| panic!("timed out waiting for {label}"))
-            .unwrap_or_else(|error| panic!("failed reading {label}: {error}"))
-            .unwrap_or_else(|| panic!("CLI exited before {label}"));
+            .unwrap_or_else(|| panic!("CLI exited before {label}"))
+            .unwrap_or_else(|error| panic!("failed reading {label}: {error}"));
         let value: Value = serde_json::from_str(&line)
             .unwrap_or_else(|error| panic!("invalid RPC JSON during {label}: {error}; line={line:?}"));
         if matches(&value) {
@@ -405,7 +423,7 @@ impl PrivatePaths {
 struct RpcProcess {
     child: Child,
     stdin: ChildStdin,
-    output: Lines<BufReader<ChildStdout>>,
+    output: UnboundedReceiver<std::io::Result<String>>,
 }
 
 impl RpcProcess {
@@ -443,11 +461,14 @@ impl RpcProcess {
         let mut child = Self::command(paths).spawn().expect("start real pi RPC process");
         let stdin = child.stdin.take().expect("CLI stdin is piped");
         let stdout = child.stdout.take().expect("CLI stdout is piped");
-        Self {
-            child,
-            stdin,
-            output: BufReader::new(stdout).lines(),
-        }
+        // Reproduce stdout backpressure without depending on the host's pipe-page usage.
+        #[cfg(target_os = "linux")]
+        nix::fcntl::fcntl(&stdout, nix::fcntl::FcntlArg::F_SETPIPE_SZ(8192)).expect("limit RPC stdout pipe capacity");
+        // Keep reading while the test waits for provider events or process exit. The CLI
+        // waits for RPC stdout backpressure before advancing its agent loop.
+        let (sender, output) = mpsc::unbounded_channel();
+        tokio::spawn(read_rpc_output(stdout, sender));
+        Self { child, stdin, output }
     }
 
     fn pid(&self) -> u32 {
@@ -465,8 +486,8 @@ impl RpcProcess {
     /// Diagnostics only: the RPC lines the CLI wrote and the test has not read yet.
     async fn drain_available_output(&mut self) -> String {
         let mut lines = Vec::new();
-        while let Ok(Ok(Some(line))) = tokio::time::timeout(Duration::from_secs(1), self.output.next_line()).await {
-            lines.push(line);
+        while let Ok(Some(line)) = tokio::time::timeout(Duration::from_secs(1), self.output.recv()).await {
+            lines.push(line.unwrap_or_else(|error| format!("failed reading RPC output: {error}")));
         }
         lines.join("\n")
     }

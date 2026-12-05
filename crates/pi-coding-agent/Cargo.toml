@@ -161,7 +161,8 @@ path = "examples/sdk/13_session_runtime.rs"
 tokio = { version = "=1.53.3", features = ["net", "rt-multi-thread", "fs", "test-util"] }
 # `pty::openpty` for process-boundary crash tests that need a pty without a
 # controlling terminal (`script(1)` delivers SIGHUP when its master closes).
-nix = { version = "=0.30.1", features = ["poll", "process", "term"] }
+# `fcntl` for reproducing RPC stdout backpressure with small pipes.
+nix = { version = "=0.30.1", features = ["fs", "poll", "process", "term"] }
 
 [lints]
 workspace = true
