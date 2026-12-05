@@ -742,3 +742,27 @@ path = "tests/differential_model_resolver.rs"
 [[test]]
 name = "uuid_source_boundaries"
 path = "tests/uuid_source_boundaries.rs"
+
+[[test]]
+name = "example_bookmark"
+path = "tests/example_bookmark.rs"
+
+[[test]]
+name = "example_confirm_destructive"
+path = "tests/example_confirm_destructive.rs"
+
+[[test]]
+name = "example_custom_footer"
+path = "tests/example_custom_footer.rs"
+
+[[test]]
+name = "example_qna"
+path = "tests/example_qna.rs"
+
+[[test]]
+name = "example_custom_anthropic"
+path = "tests/example_custom_anthropic.rs"
+
+[[test]]
+name = "set_agent_model"
+path = "tests/set_agent_model.rs"

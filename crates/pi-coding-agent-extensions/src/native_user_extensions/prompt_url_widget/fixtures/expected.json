@@ -1,0 +1,307 @@
+{
+  "pr-priority": {
+    "widgets": [
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3m#314\u001b[39m                   ",
+        " \u001b[38;2;7;8;9m#314\u001b[39m                   "
+      ],
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3m  Review change  \u001b[39m      ",
+        " \u001b[38;2;4;5;6mAda (@ada)\u001b[39m             ",
+        " \u001b[38;2;7;8;9m#314\u001b[39m                   "
+      ]
+    ],
+    "names": [
+      "PR: #314",
+      "PR: Review change (#314)"
+    ],
+    "commands": [
+      [
+        "gh",
+        "pr",
+        "view",
+        "#314",
+        "--json",
+        "title,author"
+      ]
+    ],
+    "finalName": "PR: Review change (#314)"
+  },
+  "restore-blocks": {
+    "widgets": [
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mhttps://github.com/a/b ",
+        " \u001b[38;2;1;2;3m/issues/2\u001b[39m              ",
+        " \u001b[38;2;7;8;9mhttps://github.com/a/b ",
+        " \u001b[38;2;7;8;9m/issues/2\u001b[39m              "
+      ],
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3m問題\u001b[39m                   ",
+        " \u001b[38;2;4;5;6m@abc\u001b[39m                   ",
+        " \u001b[38;2;7;8;9mhttps://github.com/a/b ",
+        " \u001b[38;2;7;8;9m/issues/2\u001b[39m              "
+      ]
+    ],
+    "names": [
+      "Issue: https://github.com/a/b/issues/2",
+      "Issue: 問題 (https://github.com/a/b/issues/2)"
+    ],
+    "commands": [
+      [
+        "gh",
+        "issue",
+        "view",
+        "https://github.com/a/b/issues/2",
+        "--json",
+        "title,author"
+      ]
+    ],
+    "finalName": "Issue: 問題 (https://github.com/a/b/issues/2)"
+  },
+  "manual-rename": {
+    "widgets": [
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3m#17\u001b[39m                    ",
+        " \u001b[38;2;7;8;9m#17\u001b[39m                    "
+      ],
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mRenamed issue\u001b[39m          ",
+        " \u001b[38;2;4;5;6mAlice\u001b[39m                  ",
+        " \u001b[38;2;7;8;9m#17\u001b[39m                    "
+      ]
+    ],
+    "names": [
+      "Issue: #17"
+    ],
+    "commands": [
+      [
+        "gh",
+        "issue",
+        "view",
+        "#17",
+        "--json",
+        "title,author"
+      ]
+    ],
+    "finalName": "My name"
+  },
+  "preserve-current": {
+    "widgets": [
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3m#18\u001b[39m                    ",
+        " \u001b[38;2;7;8;9m#18\u001b[39m                    "
+      ],
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3m#18\u001b[39m                    ",
+        " \u001b[38;2;7;8;9m#18\u001b[39m                    "
+      ]
+    ],
+    "names": [],
+    "commands": [
+      [
+        "gh",
+        "issue",
+        "view",
+        "#18",
+        "--json",
+        "title,author"
+      ]
+    ],
+    "finalName": "Existing name"
+  },
+  "pr-failure": {
+    "widgets": [
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mnot-even-a-url,\u001b[39m        ",
+        " \u001b[38;2;7;8;9mnot-even-a-url,\u001b[39m        "
+      ],
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mnot-even-a-url,\u001b[39m        ",
+        " \u001b[38;2;7;8;9mnot-even-a-url,\u001b[39m        "
+      ]
+    ],
+    "names": [
+      "PR: not-even-a-url,",
+      "PR: not-even-a-url,"
+    ],
+    "commands": [
+      [
+        "gh",
+        "pr",
+        "view",
+        "not-even-a-url,",
+        "--json",
+        "title,author"
+      ]
+    ],
+    "finalName": "PR: not-even-a-url,"
+  },
+  "advisory-draft": {
+    "widgets": [
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3m./draft.md\u001b[39m             ",
+        " \u001b[38;2;7;8;9m./draft.md\u001b[39m             "
+      ],
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3m  Advisory  \u001b[39m           ",
+        " \u001b[38;2;4;5;6mGHSA-123 · low ·       ",
+        " \u001b[38;2;4;5;6mpublished\u001b[39m              ",
+        " \u001b[38;2;7;8;9mhttps://example.test/p ",
+        " \u001b[38;2;7;8;9mublic\u001b[39m                  "
+      ]
+    ],
+    "names": [
+      "Advisory: ./draft.md",
+      "Advisory: Advisory (https://example.test/public)"
+    ],
+    "commands": [
+      [
+        "gh",
+        "api",
+        "repos/a/b/security-advisories/GHSA-123"
+      ]
+    ],
+    "finalName": "Advisory: Advisory (https://example.test/public)"
+  },
+  "advisory-malformed-json": {
+    "widgets": [
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mhttps://github.com/O/R ",
+        " \u001b[38;2;1;2;3m/security/advisories/G ",
+        " \u001b[38;2;1;2;3mHSA-A/?q=1\u001b[39m             ",
+        " \u001b[38;2;7;8;9mhttps://github.com/O/R ",
+        " \u001b[38;2;7;8;9m/security/advisories/G ",
+        " \u001b[38;2;7;8;9mHSA-A/?q=1\u001b[39m             "
+      ],
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mhttps://github.com/O/R ",
+        " \u001b[38;2;1;2;3m/security/advisories/G ",
+        " \u001b[38;2;1;2;3mHSA-A\u001b[39m                  ",
+        " \u001b[38;2;7;8;9mhttps://github.com/O/R ",
+        " \u001b[38;2;7;8;9m/security/advisories/G ",
+        " \u001b[38;2;7;8;9mHSA-A\u001b[39m                  "
+      ]
+    ],
+    "names": [
+      "Advisory: https://github.com/O/R/security/advisories/GHSA-A/?q=1",
+      "Advisory: https://github.com/O/R/security/advisories/GHSA-A"
+    ],
+    "commands": [
+      [
+        "gh",
+        "api",
+        "repos/O/R/security-advisories/GHSA-A"
+      ]
+    ],
+    "finalName": "Advisory: https://github.com/O/R/security/advisories/GHSA-A"
+  },
+  "home-draft": {
+    "widgets": [
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3m~/draft.md\u001b[39m             ",
+        " \u001b[38;2;7;8;9m~/draft.md\u001b[39m             "
+      ],
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mhttps://github.com/a/b ",
+        " \u001b[38;2;1;2;3m/security/advisories/G ",
+        " \u001b[38;2;1;2;3mHSA-z\u001b[39m                  ",
+        " \u001b[38;2;7;8;9mhttps://github.com/a/b ",
+        " \u001b[38;2;7;8;9m/security/advisories/G ",
+        " \u001b[38;2;7;8;9mHSA-z\u001b[39m                  "
+      ]
+    ],
+    "names": [
+      "Advisory: https://github.com/a/b/security/advisories/GHSA-z"
+    ],
+    "commands": [
+      [
+        "gh",
+        "api",
+        "repos/a/b/security-advisories/GHSA-z"
+      ]
+    ],
+    "finalName": "Advisory: https://github.com/a/b/security/advisories/GHSA-z"
+  },
+  "draft-frontmatter-only": {
+    "widgets": [
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mdraft.md\u001b[39m               ",
+        " \u001b[38;2;7;8;9mdraft.md\u001b[39m               "
+      ],
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mdraft.md\u001b[39m               ",
+        " \u001b[38;2;7;8;9mdraft.md\u001b[39m               "
+      ]
+    ],
+    "names": [
+      "Advisory: draft.md",
+      "Advisory: draft.md"
+    ],
+    "commands": [],
+    "finalName": "Advisory: draft.md"
+  },
+  "missing-draft": {
+    "widgets": [
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mmissing.md\u001b[39m             ",
+        " \u001b[38;2;7;8;9mmissing.md\u001b[39m             "
+      ],
+      [
+        "\u001b[38;2;4;5;6m────────────────────────\u001b[39m",
+        " \u001b[38;2;1;2;3mmissing.md\u001b[39m             ",
+        " \u001b[38;2;7;8;9mmissing.md\u001b[39m             "
+      ]
+    ],
+    "names": [
+      "Advisory: missing.md",
+      "Advisory: missing.md"
+    ],
+    "commands": [],
+    "finalName": "Advisory: missing.md"
+  },
+  "unmatched-start": {
+    "widgets": [
+      null
+    ],
+    "names": [],
+    "commands": [],
+    "finalName": null
+  },
+  "plain-url": {
+    "widgets": [],
+    "names": [],
+    "commands": [],
+    "finalName": null
+  },
+  "headless-prompt": {
+    "widgets": [],
+    "names": [],
+    "commands": [],
+    "finalName": null
+  },
+  "headless-start": {
+    "widgets": [],
+    "names": [],
+    "commands": [],
+    "finalName": null
+  }
+}

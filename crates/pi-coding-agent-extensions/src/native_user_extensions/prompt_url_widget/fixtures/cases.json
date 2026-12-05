@@ -1,0 +1,16 @@
+[
+  {"id":"pr-priority","prompt":"Analyze GitHub issue(s): #12\r  YOU ARE GIVEN ONE OR MORE GITHUB PR URLS:\n﻿#314 #315","reply":{"title":"  Review change  ","author":{"name":" Ada ","login":" ada "}},"afterPrompt":"https://github.com/a/b/pull/999"},
+  {"id":"restore-blocks","entries":[{"type":"message","message":{"role":"user","content":"You are given one or more GitHub PR URLs: old"}},{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Analyze GitHub issue(s):"},{"type":"image","mimeType":"image/png","data":"AA=="},{"type":"text","text":"https://github.com/a/b/issues/2"}]}},{"type":"message","message":{"role":"user","content":"unrelated"}},{"type":"custom","customType":"not-a-message"},{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Analyze GitHub issue(s): not-user"}]}}],"name":"  https://github.com/a/b/issues/2  ","reply":{"title":"問題","author":{"login":" abc "}}},
+  {"id":"manual-rename","prompt":"Analyze GitHub issue(s): #17","renameWhilePending":"My name","reply":{"title":"Renamed issue","author":{"name":" Alice "}}},
+  {"id":"preserve-current","prompt":"Analyze GitHub issue(s): #18","name":"Existing name","reply":{"title":"","author":{}}},
+  {"id":"pr-failure","prompt":"You are given one or more GitHub PR URLs: not-even-a-url, second","code":1},
+  {"id":"advisory-draft","prompt":"Update a GitHub security advisory for publication: ./draft.md","draft":"---\r\nadvisory_url: 'https://GitHub.com/a/b/security/advisories/GHSA-123#anchor'\r\n---\r\nadvisory_url: https://github.com/x/y/security/advisories/GHSA-ignore","reply":{"summary":"  Advisory  ","ghsa_id":" GHSA-123 ","cve_id":null,"severity":" low ","state":" published ","html_url":"https://example.test/public"}},
+  {"id":"advisory-malformed-json","prompt":"Update a GitHub security advisory for publication: https://github.com/O/R/security/advisories/GHSA-A/?q=1","stdout":"{broken"},
+  {"id":"home-draft","prompt":"Update a GitHub security advisory for publication: ~/draft.md","draft":"advisory_url: \"https://github.com/a/b/security/advisories/GHSA-z\"","code":2,"name":"Advisory: https://github.com/a/b/security/advisories/GHSA-z"},
+  {"id":"draft-frontmatter-only","prompt":"Update a GitHub security advisory for publication: draft.md","draft":"---\nother: value\n---\nadvisory_url: https://github.com/a/b/security/advisories/GHSA-ignore"},
+  {"id":"missing-draft","prompt":"Update a GitHub security advisory for publication: missing.md"},
+  {"id":"unmatched-start","entries":[{"type":"message","message":{"role":"user","content":"prefix Analyze GitHub issue(s): #7"}}]},
+  {"id":"plain-url","prompt":"See https://github.com/a/b/issues/24"},
+  {"id":"headless-prompt","hasUI":false,"prompt":"Analyze GitHub issue(s): #7"},
+  {"id":"headless-start","hasUI":false,"entries":[]}
+]

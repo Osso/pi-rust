@@ -168,4 +168,6 @@ pub fn extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
 }
 
 #[cfg(test)]
+mod fixture_cases;
+#[cfg(test)]
 mod tests;

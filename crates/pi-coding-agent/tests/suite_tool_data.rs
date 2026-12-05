@@ -33,3 +33,6 @@ pub mod shared_extensions;
 pub mod shared_render_owner;
 #[path = "../../pi-tui/tests/support/virtual_terminal.rs"]
 pub mod shared_tui_virtual_terminal;
+
+#[path = "extension_examples_editors.rs"]
+pub mod extension_examples_editors;
