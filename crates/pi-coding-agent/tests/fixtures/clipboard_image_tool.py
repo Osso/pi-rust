@@ -47,4 +47,9 @@ if "hex" in step:
 else:
     sys.stdout.buffer.write(step.get("text", "").encode())
 sys.stdout.buffer.flush()
+if step.get("stderrCount") or step.get("stdoutCount"):
+    # Keep the SIGTERM handler active until the reader detects buffer overflow.
+    # Interpreter shutdown can restore the default disposition before delivery.
+    while True:
+        signal.pause()
 sys.exit(step.get("status", 0))
