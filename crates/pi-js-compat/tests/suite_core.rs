@@ -42,6 +42,8 @@ pub mod math_round;
 pub mod minimatch_literal;
 #[path = "native_atob.rs"]
 pub mod native_atob;
+#[path = "native_error_classes.rs"]
+pub mod native_error_classes;
 #[path = "node_child_process.rs"]
 pub mod node_child_process;
 #[path = "node_fs_errors.rs"]

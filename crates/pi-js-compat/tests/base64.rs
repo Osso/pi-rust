@@ -57,6 +57,18 @@ fn buffer_encoding_matches_standard_padded_encoding() {
 }
 
 #[test]
+fn image_gap_base64_high_bits_alphabet_boundaries_and_multiple_groups() {
+    let bytes = [0xfb, 0xff, 0xbf, 0x01, 0x80, 0xff, 0x00];
+    assert_eq!(buffer_to_base64(&bytes), "+/+/AYD/AA==");
+    assert_eq!(buffer_to_base64(&bytes).len(), 12);
+    assert_eq!(buffer_to_base64(&[0xff, 0xff]), "//8=");
+    let many = vec![0xff; 60];
+    let encoded = buffer_to_base64(&many);
+    assert_eq!(encoded, "/".repeat(80));
+    assert_eq!(encoded.len(), 80);
+}
+
+#[test]
 fn buffer_decoded_len_counts_standard_symbols_before_padding() {
     for (value, expected) in [
         ("AAAA", 3),

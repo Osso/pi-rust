@@ -6,6 +6,13 @@ Shared `NativeNodeError` must preserve constructor identity separately from muta
 
 - [x] Node SystemError retains constructor identity, code-aware `toString`, `info`/`errno`/`syscall` data; Rust Display stays message-only. Uncaught panic formatting recognizes native errors without losing UTF-16 names/messages.
 - [x] HandlerError ↔ CallbackError preserves raw-value rejections, UTF-16 object keys/text and native constructor/code data without coercing the rejection into a generic Error.
+- [x] Represent built-in Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError and AggregateError constructors explicitly.
+- [x] Every built-in Error subclass is instanceof Error; subclass checks use constructor identity, never the name field.
+- [x] Existing `new(name, message)` creates a generic Error; `new("TypeError", ...)` remains a renamed plain Error, not a TypeError.
+- [x] Name/message/property mutation and native UTF-16 values never change constructor identity.
+- [x] Error properties use one ordered thrown-value map. Cause preserves Error/DOMException branding independently of plain JSON lookalikes; JSON property assignment replaces the same slot. Serialization projects values without a parallel cause store.
+- [x] Constructor metadata is not an enumerable JS field and must not appear in error-record output. Existing DOMException branding remains distinct.
+- [x] Regular Node-internal coded errors display their captured constructor code in toString, independent of later code-property mutation. Ordinary Error objects with code properties do not gain this override; SystemError retains its distinct dynamic-code override.
 
 ## Proof and implementation
 
@@ -13,15 +20,12 @@ Shared `NativeNodeError` must preserve constructor identity separately from muta
 
 Handler carrier proof: `core::extensions::types::tests::handler_error_round_trip_preserves_raw_callback_rejections`; [extension source chain](../porting/traceability/extensions-types.md#rejection-preserving-handler-carrier-2026-10-23).
 
-## Known gaps
+## Tests asserting this spec
 
-- [ ] Represent built-in Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError and AggregateError constructors explicitly — no automated test since the TS oracle removal.
-- [ ] Every built-in Error subclass is instanceof Error; subclass checks use constructor identity, never the name field — no automated test since the TS oracle removal.
-- [ ] Existing `new(name, message)` creates a generic Error; `new("TypeError", ...)` remains a renamed plain Error, not a TypeError — no automated test since the TS oracle removal.
-- [ ] Name/message/property mutation and native UTF-16 values never change constructor identity — no automated test since the TS oracle removal.
-- [ ] Error properties use one ordered thrown-value map. Cause preserves Error/DOMException branding independently of plain JSON lookalikes; JSON property assignment replaces the same slot. Serialization projects values without a parallel cause store — no automated test since the TS oracle removal.
-- [ ] Constructor metadata is not an enumerable JS field and must not appear in error-record output. Existing DOMException branding remains distinct — no automated test since the TS oracle removal.
-- [ ] Regular Node-internal coded errors display their captured constructor code in toString, independent of later code-property mutation. Ordinary Error objects with code properties do not gain this override; SystemError retains its distinct dynamic-code override — no automated test since the TS oracle removal.
+- `crates/pi-js-compat/tests/native_error_classes.rs::native_error_classes_are_distinct_from_names_and_not_serialized`: checks eight constructor classes, instanceof relations, renamed plain Error, and literal error records without constructor metadata.
+- `crates/pi-js-compat/tests/native_error_classes.rs::native_error_classes_keep_utf16_names_messages_and_properties`: checks mutation preserves class and exact unpaired UTF-16 code units.
+- `crates/pi-js-compat/tests/native_error_classes.rs::native_error_classes_preserve_branded_cause_and_replace_in_order`: checks distinct Error, DOMException and plain value causes, projected records and ordered replacement.
+- `crates/pi-js-compat/tests/native_error_classes.rs::native_error_classes_apply_captured_or_dynamic_code_to_string`: checks captured-code, plain Error and dynamic SystemError string output.
 
 ## Remaining work
 

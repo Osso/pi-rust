@@ -42,6 +42,8 @@ pub mod photon;
 pub mod pi_manifest;
 #[path = "pi_user_agent.rs"]
 pub mod pi_user_agent;
+#[path = "process_cwd.rs"]
+pub mod process_cwd;
 #[path = "project_resolver.rs"]
 pub mod project_resolver;
 #[path = "project_trust.rs"]

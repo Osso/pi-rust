@@ -1,6 +1,7 @@
 use std::fs;
 
-use pi_coding_agent::utils::mime::{detect_supported_image_mime_type, detect_supported_image_mime_type_from_file};
+use pi_coding_agent::utils::mime::detect_supported_image_mime_type_from_file;
+use pi_coding_agent_base::utils::mime::detect_supported_image_mime_type;
 use tempfile::TempDir;
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -140,6 +141,83 @@ fn rejects_invalid_bmp_headers() {
 fn rejects_unknown_formats() {
     assert_eq!(detect_supported_image_mime_type(b"not an image"), None);
     assert_eq!(detect_supported_image_mime_type(b""), None);
+}
+
+#[test]
+fn image_gap_short_signatures_and_case_sensitive_near_misses() {
+    for (bytes, expected) in [
+        (b"\xff\xd8\xff".as_slice(), Some("image/jpeg")),
+        (b"RIFF\x00\x00\x00\x00WEBP".as_slice(), Some("image/webp")),
+        (b"RIFF\x00\x00\x00\x00WEB".as_slice(), None),
+        (b"riff\x00\x00\x00\x00WEBP".as_slice(), None),
+        (b"RIFF\x00\x00\x00\x00webp".as_slice(), None),
+        (b"gif89a".as_slice(), None),
+    ] {
+        assert_eq!(
+            detect_supported_image_mime_type(bytes).as_deref(),
+            expected,
+            "{bytes:?}"
+        );
+    }
+}
+
+#[test]
+fn image_gap_png_minimal_header_chunk_order_and_truncation() {
+    let mut minimal = png();
+    minimal.truncate(16);
+    assert_eq!(detect_supported_image_mime_type(&minimal).as_deref(), Some("image/png"));
+    assert_eq!(detect_supported_image_mime_type(&minimal[..15]), None);
+
+    let mut complete_header = minimal;
+    complete_header.extend_from_slice(&[0; 17]); // IHDR payload and CRC
+    for (first, second, expected) in [(b"acTL", b"IDAT", None), (b"IDAT", b"acTL", Some("image/png"))] {
+        let mut bytes = complete_header.clone();
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes.extend_from_slice(first);
+        bytes.extend_from_slice(&[0; 8]); // first CRC and second length
+        bytes.extend_from_slice(second);
+        assert_eq!(detect_supported_image_mime_type(&bytes).as_deref(), expected);
+    }
+    for length in [12u32, u32::MAX] {
+        let mut truncated = complete_header.clone();
+        truncated.extend_from_slice(&length.to_be_bytes());
+        truncated.extend_from_slice(b"tEXt");
+        assert_eq!(
+            detect_supported_image_mime_type(&truncated).as_deref(),
+            Some("image/png")
+        );
+    }
+}
+
+#[test]
+fn image_gap_bmp_exact_header_boundaries_and_declared_size() {
+    let bytes = bmp_with_header(40, 1, 24);
+    assert_eq!(
+        detect_supported_image_mime_type(&bytes[..30]).as_deref(),
+        Some("image/bmp")
+    );
+    assert_eq!(detect_supported_image_mime_type(&bytes[..29]), None);
+    let core = bmp_with_header(12, 1, 24);
+    assert_eq!(
+        detect_supported_image_mime_type(&core[..26]).as_deref(),
+        Some("image/bmp")
+    );
+    assert_eq!(detect_supported_image_mime_type(&core[..25]), None);
+
+    let mut declared = bytes[..30].to_vec();
+    declared[2..6].copy_from_slice(&55u32.to_le_bytes());
+    assert_eq!(
+        detect_supported_image_mime_type(&declared).as_deref(),
+        Some("image/bmp")
+    );
+    declared[2..6].copy_from_slice(&54u32.to_le_bytes());
+    assert_eq!(detect_supported_image_mime_type(&declared), None);
+    declared[2..6].copy_from_slice(&0u32.to_le_bytes());
+    declared[10..14].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(
+        detect_supported_image_mime_type(&declared).as_deref(),
+        Some("image/bmp")
+    );
 }
 
 #[tokio::test]
