@@ -358,7 +358,13 @@ impl DetachState {
 }
 
 fn detach_state_fn(state: &DetachState) -> Result<bool, pi_js_compat::callback_error::CallbackError> {
-    if state.ownership().is_some() || !is_process_identity_alive(&state.process_identity) {
+    // The registry's auto-detach timer and an explicit detach can call concurrently; holding
+    // the slot keeps frozen's one-at-a-time check-then-register.
+    let mut ownership_slot = state
+        .ownership
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if ownership_slot.is_some() || !is_process_identity_alive(&state.process_identity) {
         return Ok(false);
     }
     let ownership = state.controller.register(&RegisterDetachedJobInput {
@@ -383,10 +389,7 @@ fn detach_state_fn(state: &DetachState) -> Result<bool, pi_js_compat::callback_e
         return Ok(false);
     }
     state.activated.store(true, Ordering::SeqCst);
-    *state
-        .ownership
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ownership);
+    *ownership_slot = Some(ownership);
     Ok(true)
 }
 
@@ -1219,6 +1222,88 @@ pub async fn run_durable_detachable_pyrun_evaluation(
 #[cfg(test)]
 mod js_value_tests {
     use super::*;
+
+    /// The auto-detach timer and an explicit detach can race; exactly one call registers the
+    /// job and writes the activation, the other reports nothing to detach.
+    #[test]
+    fn concurrent_detach_calls_register_the_job_once() {
+        use crate::core::lifecycle_coordinator::{LifecycleCoordinator, LifecycleCoordinatorOptions};
+        use crate::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
+        use std::os::unix::process::CommandExt;
+        use std::sync::Barrier;
+
+        let mut child = std::process::Command::new("/usr/bin/sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let identity = read_process_identity(child.id()).unwrap();
+        for attempt in 0..20 {
+            let root = tempfile::tempdir().unwrap();
+            let cwd = JsString::from(root.path().to_str().unwrap());
+            let control_db_path = cwd.clone() + "/control.sqlite";
+            let session_path = cwd.clone() + "/session.jsonl";
+            let coordinator = Arc::new(LifecycleCoordinator::new(LifecycleCoordinatorOptions {
+                control_db_path: control_db_path.clone(),
+                session_path: session_path.clone(),
+                create_agent_id: Arc::new(|| Ok("pyrun-job".into())),
+                now: Arc::new(|| "2026-10-24T00:00:00.000Z".into()),
+                process_identity: read_process_identity(std::process::id()).unwrap(),
+            }));
+            let controller = DetachedJobLifecycleController::new(
+                crate::core::detached_job_runner::DetachedJobLifecycleControllerOptions {
+                    artifact_root: cwd.clone() + "/artifacts",
+                    control_db_path,
+                    session_path,
+                    coordinator,
+                    store: Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default())),
+                    owner_session_id: "main".into(),
+                    owner_agent_id: None,
+                    write_bash_launch_manifest: None,
+                },
+            );
+            let state = Arc::new(DetachState {
+                cwd: cwd.clone(),
+                job_id: "job".into(),
+                process_identity: identity.clone(),
+                runner_pid: child.id(),
+                script_path: cwd.clone() + "/script.py",
+                activation_path: cwd.clone() + "/activation.json",
+                tool_call_id: Some("call".into()),
+                controller,
+                ownership: Mutex::new(None),
+                activated: AtomicBool::new(false),
+            });
+            let barrier = Arc::new(Barrier::new(2));
+            let calls: Vec<_> = (0..2)
+                .map(|_| {
+                    let (state, barrier) = (Arc::clone(&state), Arc::clone(&barrier));
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        detach_state_fn(&state)
+                    })
+                })
+                .collect();
+            let results: Vec<bool> = calls
+                .into_iter()
+                .map(|call| {
+                    call.join()
+                        .unwrap()
+                        .unwrap_or_else(|error| panic!("attempt {attempt}: {}", error.message.to_utf8_lossy()))
+                })
+                .collect();
+            assert_eq!(
+                results.iter().filter(|detached| **detached).count(),
+                1,
+                "attempt {attempt}: {results:?}"
+            );
+            assert!(state.is_activated());
+            assert!(state.ownership().is_some());
+            assert!(root.path().join("activation.json").exists());
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
 
     #[test]
     fn fragmented_artifact_lines_keep_unpaired_units() {
