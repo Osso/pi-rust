@@ -58,7 +58,7 @@ Manage session lifecycle and replacement. [Runtime traceability](../porting/trac
 - `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — native persisted restart/fork cwd and control DB.
 - `crates/pi-coding-agent/tests/agent_session_runtime.rs::absolute_relocation_repairs_deleted_process_directory_before_invalidation`: isolated process with removed physical cwd, invalidate callback observes repaired cwd and relocated session records cwd_changed.
 
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::gap_interactive_reload_body_renders_success_and_preserves_raw_failure`: verifies the loading display, editor restoration, settings application and status on success, and exact raw UTF-16 error rendering without applying settings on failure.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::gap_interactive_reload_body_renders_success_and_preserves_raw_failure`: verifies the loading display, editor restoration, settings application and status on success, and exact raw UTF-16 error rendering without applying settings on failure.
 
 ## Known gaps (current cycle)
 

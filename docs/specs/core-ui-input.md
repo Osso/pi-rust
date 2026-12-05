@@ -37,7 +37,7 @@ Evidence: [traceability](../porting/traceability/core-ui-input.md).
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests`
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs`
 - `crates/pi-coding-agent/tests/example_interactive_shell.rs`
 - `crates/pi-coding-agent/tests/extension_example_space_invaders.rs::gap_interactive_space_invaders_held_movement_fire_release_and_save` — real TUI release filtering, timed position and bullet state, pause frame and saved state.
 - `crates/pi-coding-agent/tests/extension_example_space_invaders.rs::gap_interactive_space_invaders_collision_score_restart_and_dispose` — victory, scoring, high score, level restart and no timer requests after disposal.

@@ -37,7 +37,7 @@ Recover a session whose stored working directory no longer exists. [Branch matri
 - `crates/pi-coding-agent/tests/session_cwd.rs` — real filesystem and metadata boundaries.
 - `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — conflicting indexed cwd, selected cwd and explicit DB.
 - `crates/pi-coding-agent/tests/session_cwd.rs::cwd_recovery_skips_empty_or_existing_inputs_before_fallback_stat`: absent/empty session file, empty/existing cwd with an invalid fallback.
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::gap_interactive_resume_uses_caught_cwd_issue_after_transcript_changes`: rewrites the transcript after the switch rejects but before delivery, checks the original confirmation text and verifies cancellation leaves the outgoing session unchanged.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::gap_interactive_resume_uses_caught_cwd_issue_after_transcript_changes`: rewrites the transcript after the switch rejects but before delivery, checks the original confirmation text and verifies cancellation leaves the outgoing session unchanged.
 
 ## Known gaps (current cycle)
 

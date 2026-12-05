@@ -23,7 +23,7 @@ Match pinned `258073c32` `coordination-message.ts` and `coordination-visibility.
 ## Tests asserting this spec
 
 - `tests/coordination_message.rs`: pinned plain/rich state differential and raw identity test.
-- `interactive_mode.rs::ui_tests::{coordination_question_reply_is_visible_and_compacted_when_hidden, periodic_coordination_message_shows_only_the_audit_tag, coordination_transcript_hides_and_restores_existing_components}`: actual chat consumer.
+- `interactive_mode/ui_tests.rs::{coordination_question_reply_is_visible_and_compacted_when_hidden, periodic_coordination_message_shows_only_the_audit_tag, coordination_transcript_hides_and_restores_existing_components}`: actual chat consumer.
 - `tests/coordination_visibility.rs::compacts_question_replies_and_periodic_audit_messages`: direct output and classification cases.
 
 ## Known gaps (current cycle)

@@ -27,7 +27,7 @@ This specification covers `packages/coding-agent/src/core/context-usage-estimate
 - `crates/pi-coding-agent/tests/agent_session.rs::context_usage_after_compaction_estimates_messages_until_fresh_usage`
 - `crates/pi-coding-agent/tests/agent_session.rs::context_usage_uses_post_compaction_usage_and_skips_zero_usage_tail`
 - `crates/pi-coding-agent/tests/agent_session.rs::context_usage_ignores_preceding_compaction_and_failed_post_compaction_replies`
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply`
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply`
 
 ## Known gaps (current cycle)
 

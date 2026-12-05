@@ -39,7 +39,7 @@
 
 - `crates/pi-js-compat/tests/number.rs` — parsing and formatting.
 - `crates/pi-js-compat/tests/differential_number_bits.rs` — finite numeric serde meaning and range handling.
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::session_info_displays_grouped_fractional_tokens_with_js_rounding` — grouped fractions, midpoint rounding and negative zero in the session display.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::session_info_displays_grouped_fractional_tokens_with_js_rounding` — grouped fractions, midpoint rounding and negative zero in the session display.
 
 ## Known gaps (current cycle)
 

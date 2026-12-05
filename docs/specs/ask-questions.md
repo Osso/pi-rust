@@ -49,7 +49,7 @@ Paths above are relative to `crates/pi-coding-agent/`.
 - `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_queued_questions_preserve_request_and_result_bytes`: queued result key order and original question and metadata order.
 - `crates/pi-coding-agent/tests/question_relay.rs`
 - `crates/pi-coding-agent/tests/ask_questions_tool.rs`
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::supervisor_answer_closes_visible_and_covered_questions_before_render`
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::supervisor_answer_closes_visible_and_covered_questions_before_render`
 - `crates/pi-coding-agent/tests/differential_question_queue.rs` — RPC answer, FIFO, abort, nonblocking delivery, and Supervisor-win dialog dismissal.
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_panel.rs` (unit tests)
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_supervisor.rs` (unit tests)

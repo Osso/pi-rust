@@ -23,7 +23,7 @@ See the [porting traceability map](../porting/traceability/user-bash-result.md).
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/extensions.rs::repin_user_bash_rejects_operations_and_result_together`
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::native_audit_user_bash_failures_are_reported_without_local_fallback`
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::native_audit_user_bash_failures_are_reported_without_local_fallback`
 
 ## Known gaps (current cycle)
 

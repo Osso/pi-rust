@@ -32,7 +32,7 @@ Port Node v26.11.1 `os.tmpdir()` for frozen `node:os` consumers. Reference: `lib
 - `crates/pi-js-compat/tests/node_tmpdir.rs`: eleven environment cases with fixed expected paths (values recorded from Node v26), including `/`, `//`, `///`, relative, Unicode and backslash values.
 - `crates/pi-coding-agent/tests/differential_bash_executor_spill.rs`: real spill paths under mutable environment priorities.
 - `interactive_mode::ui_tests::tmpdir_clipboard_and_share_consumers_match_frozen_mutable_environment`: three actual source/native consumers × four mutable environment cases. Fake tool/gh processes prevent live clipboard/network access. The source share dependency captures the export-path argument before deliberately rejecting; native uses a persisted local session and fake gh.
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::interactive_temp_consumers_use_changed_tmpdir` — child probes establish changed TMP root, actual image bytes, share export and editor contents, and staging cleanup.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::interactive_temp_consumers_use_changed_tmpdir` — child probes establish changed TMP root, actual image bytes, share export and editor contents, and staging cleanup.
 
 ## Out of scope
 

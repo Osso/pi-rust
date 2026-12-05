@@ -24,7 +24,7 @@ Port the frozen `coding-agent/src/modes/interactive/components/settings-selector
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/settings_selector.rs`
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::disabling_terminal_progress_clears_the_active_indicator`
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::disabling_terminal_progress_clears_the_active_indicator`
 - `crates/pi-coding-agent/tests/settings_selector.rs::gap_interactive_settings_numeric_displays_and_callbacks` — fractional and nonfinite display text and parsed choice values.
 - `crates/pi-coding-agent/tests/settings_selector.rs::gap_interactive_warnings_reopen_after_callback_failure` — warning state changes before callback failure and retains unknown raw fields on reopen.
 - `crates/pi-coding-agent/tests/settings_selector.rs::gap_interactive_theme_preview_invalidate_and_rollback` — actual preview theme changes preserve mounted description colors; invalidate, rollback and apply.
