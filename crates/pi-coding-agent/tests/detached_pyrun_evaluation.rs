@@ -2,10 +2,8 @@
 //! behavior: durable artifact replay, lost runtimes, artifact collisions, and
 //! cancelling-job settlement through a real control database.
 
+use crate::shared_bundled_extensions as support;
 use crate::shared_executable_script as executable_script;
-#[path = "support/bundled_extensions.rs"]
-#[allow(dead_code)]
-mod support;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

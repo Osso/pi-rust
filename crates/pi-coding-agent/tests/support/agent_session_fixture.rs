@@ -16,9 +16,8 @@ use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCr
 
 pub struct SessionFixture {
     pub session: AgentSession,
-    /// Kept alive so the native faux provider stays registered.
-    #[allow(dead_code)]
-    pub faux: FauxProviderHandle,
+    /// Held only so the native faux provider stays registered until the fixture drops.
+    pub _faux: FauxProviderHandle,
 }
 
 fn faux_model() -> FauxModelDefinition {
@@ -100,7 +99,7 @@ pub async fn fixture(cwd: &std::path::Path, thinking_level: ThinkingLevel) -> Se
         session_start_event: None,
     })
     .expect("session");
-    SessionFixture { session, faux }
+    SessionFixture { session, _faux: faux }
 }
 
 use crate::shared_scripted_registry as scripted_registry;

@@ -58,8 +58,6 @@ pub mod detached_job_runner;
 pub mod detached_pyrun;
 #[path = "detached_pyrun_bridge.rs"]
 pub mod detached_pyrun_bridge;
-#[path = "detached_pyrun_evaluation.rs"]
-pub mod detached_pyrun_evaluation;
 #[path = "differential_args.rs"]
 pub mod differential_args;
 #[path = "differential_bwrap.rs"]

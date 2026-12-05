@@ -12,7 +12,6 @@ use pi_ai::request::{SimpleStreamOptions, StreamOptions};
 use pi_ai::types::{Context, Model};
 use serde_json::json;
 
-#[allow(dead_code)]
 use crate::shared_recording_fetch as recording_fetch;
 
 use recording_fetch::{RecordingFetch, ScriptedResponse};

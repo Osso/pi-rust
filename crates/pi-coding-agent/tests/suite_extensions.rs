@@ -23,6 +23,8 @@ pub mod claude_bash_hook_extension;
 pub mod codex_daybreak;
 #[path = "codex_usage_extension.rs"]
 pub mod codex_usage_extension;
+#[path = "detached_pyrun_evaluation.rs"]
+pub mod detached_pyrun_evaluation;
 #[path = "differential_bundled_extensions.rs"]
 pub mod differential_bundled_extensions;
 #[path = "differential_list_extensions.rs"]

@@ -18,7 +18,6 @@ pub async fn lock_callback_port() -> tokio::sync::MutexGuard<'static, ()> {
     CALLBACK_PORT_LOCK.lock().await
 }
 
-#[allow(dead_code)]
 #[path = "recording_fetch.rs"]
 pub mod recording_fetch;
 

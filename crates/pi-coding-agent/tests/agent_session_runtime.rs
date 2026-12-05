@@ -1589,11 +1589,6 @@ async fn import_from_jsonl_switches_to_the_imported_session() {
     assert!(logs.contains(&"before_switch:resume".to_owned()), "logs: {logs:?}");
 }
 
-#[allow(dead_code)]
-fn assert_extension_event_compiles(event: &ExtensionEvent) -> bool {
-    matches!(event, ExtensionEvent::SessionShutdown(_))
-}
-
 #[tokio::test]
 async fn session_replacement_rebinds_the_shared_extension_handle() {
     let harness = build_harness(false, false).await;
