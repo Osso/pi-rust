@@ -459,3 +459,123 @@ async fn inactive_child_unavailable_mailbox_and_failed_parent_transport_are_expl
         "Could not send questions to parent: Could not contact parent: runtime mailbox transport is unavailable."
     );
 }
+
+#[tokio::test]
+async fn gap_ask_questions_child_registration_metadata() {
+    let f = Fixture::new().await;
+    assert_eq!(f.ask.name, "ask_questions");
+    assert_eq!(f.ask.label, "ask_questions");
+    assert_eq!(
+        f.ask.description,
+        "Ask the user questions with choices or free-text answers. Explicitly choose blocking to wait, or nonblocking to queue questions and receive answers through your inbox while work continues."
+    );
+    assert_eq!(
+        f.ask.prompt_snippet.unwrap(),
+        "Ask all user questions through this tool; explicitly choose blocking or nonblocking"
+    );
+    assert_eq!(f.ask.prompt_guidelines.unwrap(), ["Use ask_questions only in interactive sessions when you need user preferences, requirement clarification, or a decision between approaches.","Always use ask_questions for questions to the user; never ask for user input in chat. Omit options for free-text questions.","Always specify blocking explicitly. Use true when progress depends on the answer; use false to queue questions and continue independent authorized work. Nonblocking answers and cancellation arrive as inbox messages correlated by requestId.","For multiple-choice questions, provide 2-4 distinct options. Do not include an Other option; Pi adds it automatically.","If you recommend an option, make it first and add '(Recommended)' to its label.","In a child agent, ask_questions sends the questions to your parent agent, which answers or asks the user."].map(JsString::from));
+    assert_eq!(f.ask.execution_mode, Some(pi_agent_core::ToolExecutionMode::Sequential));
+    assert_eq!(f.answer.name, "answer_question");
+    assert_eq!(f.answer.label, "Answer Question");
+    assert_eq!(
+        f.answer.description,
+        "Answer questions a direct child agent sent with ask_questions. A blocking child resumes with these answers as its ask_questions result."
+    );
+    assert_eq!(f.answer.approval_required, Some(false));
+    assert_eq!(f.answer.execution_mode, None);
+    assert_eq!(
+        f.answer.parameters["required"],
+        serde_json::json!(["agentId", "requestId", "answers"])
+    );
+    assert_eq!(
+        f.answer.parameters["properties"]["answers"]["patternProperties"]["^.*$"]["type"],
+        "string"
+    );
+}
+
+#[tokio::test]
+async fn gap_ask_questions_malformed_and_unchecked_answer_payloads() {
+    use pi_coding_agent::core::session_control_db::{
+        EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
+        RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message, register_runtime_mailbox_listener,
+    };
+    for (body, expected_error, expected_text, answers, cancelled) in [
+        (
+            "not json",
+            Some("Unexpected token 'o', \"not json\" is not valid JSON"),
+            None,
+            Value::Null,
+            None,
+        ),
+        (
+            "null",
+            Some("Malformed question answer ask_questions:child:call"),
+            None,
+            Value::Null,
+            None,
+        ),
+        (
+            r#"{"type":"other"}"#,
+            Some("Malformed question answer ask_questions:child:call"),
+            None,
+            Value::Null,
+            None,
+        ),
+        (
+            r#"{"type":"ask_questions_answer","answers":null,"cancelled":false}"#,
+            Some("Cannot convert undefined or null to object"),
+            None,
+            Value::Null,
+            None,
+        ),
+        (
+            r#"{"type":"ask_questions_answer","answers":{"Choose?":"A"}}"#,
+            None,
+            Some("Parent answered questions:\n- Choose? → A"),
+            json!({"Choose?":"A"}),
+            None,
+        ),
+        (
+            r#"{"type":"ask_questions_answer","answers":{"Choose?":""},"cancelled":"declined"}"#,
+            None,
+            Some("Parent cancelled questions:\n- Choose? → (no selection)"),
+            json!({"Choose?":""}),
+            Some(json!("declined")),
+        ),
+        (
+            r#"{"type":"ask_questions_answer","answers":[12,false],"cancelled":false}"#,
+            None,
+            Some("Parent answered questions:\n- 0 → 12\n- 1 → (no selection)"),
+            json!([12, false]),
+            Some(json!(false)),
+        ),
+    ] {
+        let f = Fixture::new().await;
+        let recipient = RuntimeMailboxAddress {
+            agent_id: Some("child".into()),
+            session_id: "session-child".into(),
+        };
+        register_runtime_mailbox_listener(&f.db, &recipient, std::process::id(), None, Default::default()).unwrap();
+        enqueue_stored_runtime_mailbox_message(&f.db,&EnqueueStoredRuntimeMailboxMessageInput{recipient_host:None,recipient,sender:RuntimeMailboxAddress{agent_id:None,session_id:"parent".into()},kind:RuntimeMailboxMessageKind::Reply,store_ref:RuntimeMailboxStoreRef{session_path:lock_session_manager(&f.session).get_session_file().unwrap().into(),message_id:"ask_questions:child:call".into()},message:json!({"body":body,"id":"ask_questions:child:call","kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"child"}),updated_at:None}).unwrap();
+        let result = (f.ask.execute)(
+            "call".into(),
+            json!(questions(true)),
+            None,
+            None,
+            Some(f.context(Some("child"), true).await),
+        )
+        .await;
+        if let Some(error) = expected_error {
+            assert_eq!(result.unwrap_err().message, error, "{body}");
+        } else {
+            let result = result.unwrap();
+            let pi_ai::types::TextOrImageContent::Text(text) = &result.content[0] else {
+                panic!("text result expected")
+            };
+            assert_eq!(text.text, expected_text.unwrap(), "{body}");
+            let details = result.details.unwrap();
+            assert_eq!(details["answers"], answers);
+            assert_eq!(details.get("cancelled"), cancelled.as_ref());
+        }
+    }
+}

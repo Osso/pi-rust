@@ -60,12 +60,14 @@ impl ExtensionUiTuiBackend for Backend {
 struct Ui {
     scripts: Mutex<VecDeque<Result<Vec<JsString>, JsString>>>,
     seen: Mutex<Vec<JsString>>,
+    width: usize,
 }
 impl Ui {
     fn new(scripts: Vec<Result<Vec<JsString>, JsString>>) -> Arc<Self> {
         Arc::new(Self {
             scripts: Mutex::new(scripts.into()),
             seen: Mutex::new(Vec::new()),
+            width: 80,
         })
     }
 }
@@ -106,14 +108,14 @@ impl ExtensionUiContext for Ui {
             self.seen
                 .lock()
                 .unwrap()
-                .push(JsString::join(component.render(80), "\n"));
+                .push(JsString::join(component.render(self.width), "\n"));
             component.set_focused(true);
             for key in keys {
                 component.handle_input(&JsString::from(&key));
                 self.seen
                     .lock()
                     .unwrap()
-                    .push(JsString::join(component.render(80), "\n"));
+                    .push(JsString::join(component.render(self.width), "\n"));
             }
             let result = result.lock().unwrap().clone();
             Ok(result)
@@ -1066,4 +1068,115 @@ async fn agent_abort_keeps_pending_panel_fifo_until_settlement() {
         second.await.unwrap().unwrap().details.unwrap()["answers"]["Question?"],
         json!("settled")
     );
+}
+
+#[tokio::test]
+async fn gap_ask_questions_single_line_fields_and_proto_answer() {
+    let ui = Ui::new(vec![keys(&["\r", "custom", "\r", "\r"])]);
+    let result = AskQuestionsTool::new().execute("fixture".into(),json!({"blocking":true,"questions":[{"question":"First?","options":[{"label":"One \t\r\n  option","description":"Some \n detail"},{"label":"Two"}]},{"question":"__proto__"}]}),None,None,Some(ctx(ui.clone()).await),None).await.unwrap();
+    let seen = ui.seen.lock().unwrap();
+    let frame = pi_coding_agent::utils::ansi::strip_ansi(&seen[0]);
+    assert!(frame.contains("One option"), "{frame:?}");
+    assert!(frame.contains("Some detail"), "{frame:?}");
+    assert_eq!(
+        result.details.unwrap()["answers"],
+        json!({"First?":"One \t\r\n  option"})
+    );
+}
+
+#[tokio::test]
+async fn gap_ask_questions_editor_label_fits_narrow_panel() {
+    let mut ui = Ui::new(vec![keys(&["reply", "\r"])]);
+    Arc::get_mut(&mut ui).unwrap().width = 9;
+    let result = AskQuestionsTool::new()
+        .execute(
+            "fixture".into(),
+            json!({"blocking":true,"questions":[{"question":"Free?"}]}),
+            None,
+            None,
+            Some(ctx(ui.clone()).await),
+            None,
+        )
+        .await
+        .unwrap();
+    let frame = pi_coding_agent::utils::ansi::strip_ansi(&ui.seen.lock().unwrap()[0]);
+    assert!(
+        frame.to_utf8_lossy().lines().any(|line| line == " Your ..."),
+        "{frame:?}"
+    );
+    assert_eq!(result.details.unwrap()["answers"], json!({"Free?":"reply"}));
+}
+
+#[test]
+fn gap_ask_questions_result_updates_call_and_retains_result() {
+    use pi_coding_agent::core::tools::ask_questions::{render_call, render_result};
+    use pi_coding_agent::utils::ansi::strip_ansi;
+    use pi_tui::{
+        Text,
+        tui::{Component, ComponentRef},
+    };
+    use std::{cell::RefCell, error::Error};
+    struct Foreign;
+    impl Component for Foreign {
+        fn render(&mut self, _: usize) -> Vec<JsString> {
+            vec!["foreign".into()]
+        }
+    }
+    let theme = Ui::new(vec![]).theme().unwrap();
+    let mut context = ToolRenderContext {
+        args: json!({"questions":[{"question":"First?"},{"question":"Second?"}]}),
+        tool_call_id: "fixture".into(),
+        invalidate: Arc::new(|| {}),
+        last_component: None,
+        call_component: None,
+        state: ToolRenderState::new(),
+        cwd: "/repo".into(),
+        execution_started: true,
+        args_complete: true,
+        is_partial: false,
+        expanded: true,
+        show_images: false,
+        is_error: false,
+    };
+    let call = render_call(&context.args, &theme, &context).unwrap();
+    let render = |component: &ComponentRef| {
+        JsString::join(
+            component
+                .borrow_mut()
+                .render(80)
+                .iter()
+                .map(|line| strip_ansi(line).trim_end()),
+            "\n",
+        )
+    };
+    assert_eq!(render(&call), "ask_questions 2 questions\n  First?\n  Second?");
+    let retained: ComponentRef = Rc::new(RefCell::new(Text::new("retained", 0, 0)));
+    context.last_component = Some(retained.clone());
+    context.call_component = Some(call.clone());
+    let result = js_json::from_value(
+        &json!({"content":[],"details":{"answers":{"First?":"yes","Second?":""},"cancelled":false}}),
+    )
+    .unwrap();
+    let options = ToolRenderResultOptions {
+        expanded: true,
+        is_partial: false,
+    };
+    let returned = render_result(&result, &options, &theme, &context).unwrap();
+    assert!(Rc::ptr_eq(&returned, &retained));
+    assert_eq!(render(&returned), "retained");
+    assert_eq!(
+        render(&call),
+        "ask_questions 2 questions\n  First? → yes\n  Second? → (no selection)"
+    );
+    context.last_component = Some(Rc::new(RefCell::new(Foreign)));
+    let error = render_call(&context.args, &theme, &context)
+        .err()
+        .expect("foreign call rejected");
+    let native = error
+        .source()
+        .unwrap()
+        .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
+        .unwrap();
+    assert_eq!(native.name, "TypeError");
+    assert_eq!(native.message, "text.setText is not a function");
 }

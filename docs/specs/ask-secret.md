@@ -4,7 +4,12 @@ The tool prompts for secrets without exposing secret values to the model.
 
 ## What it must do
 
-
+- [x] Accept exactly one of path/label or record/fields; validate strings and browser field types with the specified messages.
+- [x] Require an interactive TUI or RPC session with a UI; mask file secrets and password fields, preserve field order, and return no secret values. RPC clients receive `secret: true` for masked input.
+- [x] Provision browser credentials with `--fields-json` and a JSON values array on stdin.
+- [x] When `authsudo` is missing, return `Secrets Broker provisioning failed` without a process crash or an `authsudo` child start.
+- [x] Save file secrets with a trailing newline, owner-only directories/files and temporary-file cleanup. Reject symlink/non-regular destinations.
+- [x] Preserve cancellation, unavailable results and errors; keep existing destination contents when persistence fails before rename.
 
 ## How it works
 
@@ -17,15 +22,14 @@ The tool prompts for secrets without exposing secret values to the model.
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_ask_secret_masked_request_and_transcript`: RPC masked file prompt, exact trailing newline, successful save, and no secret value in the transcript.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/ask_secret.rs::gap_ask_secret_tests::gap_ask_secret_request_validation`: request combinations and validation messages.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/ask_secret.rs::gap_ask_secret_tests::gap_ask_secret_file_permissions_cleanup_and_failed_rename`: concrete mode bits, bytes, symlink/directory rejection and cleanup after rename failure.
+- `crates/pi-coding-agent/tests/ask_secret_process.rs::gap_ask_secret_default_process_protocol_and_masking`: private fake provisioner, literal argument/stdin bytes, field order and masking, missing executable, process cancellation and failure.
+- `crates/pi-coding-agent/tests/ask_secret_process.rs::gap_ask_secret_unavailable_and_prompt_cancellation`: unavailable modes and browser/file prompt cancellation without persistence.
 
 ## Known gaps (current cycle)
 
-- [ ] Accept exactly one of path/label or record/fields; validate strings and browser field types with the specified messages — no automated test since the TS oracle removal.
-- [ ] Require an interactive TUI or RPC session with a UI; mask file secrets and password fields, preserve field order, and return no secret values. RPC clients receive `secret: true` for masked input — the RPC file prompt and secret-free transcript are tested; UI availability, browser fields and field order are untested.
-- [ ] Provision browser credentials with `--fields-json` and a JSON values array on stdin — no automated test since the TS oracle removal.
-- [ ] When `authsudo` is missing, return `Secrets Broker provisioning failed` without a process crash or an `authsudo` child start — no automated test since the TS oracle removal.
-- [ ] Save file secrets with a trailing newline, owner-only directories/files, sync-before-rename and temporary-file cleanup. Reject symlink/non-regular destinations — the trailing newline and successful file save are tested; permissions, sync, cleanup and rejection are untested.
-- [ ] Preserve cancellation, unavailable results and errors; keep existing destination contents when persistence fails before rename — no automated test since the TS oracle removal.
+- [ ] Sync the secret temporary file before rename — no automated test since the TS oracle removal. The filesystem tests prove bytes are readable and the prior file survives a failed rename, but cannot prove persistence to storage without a syscall fault or power-loss fixture.
 
 ## Out of scope
 

@@ -7,6 +7,11 @@ The question center reads and updates agent questions and user questions through
 ### Stored questions
 
 - [x] Route user answers and revisions to the asking session through stored mailbox messages.
+- [x] List agent and user questions newest first, preserve optional fields, and address entries as `a<id>` or `u<id>`. Agent entries include `inbox`, true only when the request payload contains literal `inbox: true`.
+- [x] Include each agent question's `toolCallId` from its reply route or `a<id>` fallback, and set `blocking` only when stored as literal `true`.
+- [x] Read an entry by reference and reject invalid, missing, or wrong-kind references.
+- [x] Answer an open agent question, revise an answered question, or answer a cancelled question late; require a nonblank answer for every exact question key.
+- [x] Ask a session a nonblank question and send a follow-up to the original target recorded by its parent question.
 
 ### Script interface
 
@@ -43,16 +48,14 @@ The question center reads and updates agent questions and user questions through
 - `crates/pi-coding-agent/src/cli/questions_list.rs` — age formatting, row contents, bounded rendering, selection, and selection retention.
 - `crates/pi-coding-agent/src/cli/questions_tui.rs` — unanswered filtering (`unanswered_filter_selects_waiting_rows_and_all_mode_keeps_history`), manual-target parsing, and command routing.
 - `crates/pi-coding-agent/tests/supervisor_mail.rs` — frozen mail bodies and remote-name lookup route cleanup.
+- `crates/pi-coding-agent/src/questions/question_center.rs::gap_question_center_tests::gap_question_center_lists_and_reads_literal_flags`: mixed listing, newest-first ordering, optional fields and exact references.
+- `crates/pi-coding-agent/src/questions/question_center.rs::gap_question_center_tests::gap_question_center_reference_errors`: invalid, missing and wrong-kind references.
+- `crates/pi-coding-agent/src/questions/question_center.rs::gap_question_center_tests::gap_question_center_open_revision_and_late_answer`: open, revision and cancelled-late answers and exact nonblank keys.
+- `crates/pi-coding-agent/src/questions/question_center.rs::gap_question_center_tests::gap_question_center_follow_up_inherits_target`: trim, reject blank and preserve parent target.
 
 ## Known gaps (current cycle)
 
-- [ ] List agent and user questions newest first, preserve optional fields, and address entries as `a<id>` or `u<id>`. Agent entries include `inbox`, true only when the request payload contains literal `inbox: true` — no automated test since the TS oracle removal.
-- [ ] Include each agent question's `toolCallId` from its reply route or `a<id>` fallback, and set `blocking` only when stored as literal `true` — no automated test since the TS oracle removal.
-- [ ] Read an entry by reference and reject invalid, missing, or wrong-kind references — no automated test since the TS oracle removal.
-- [ ] Answer an open agent question, revise an answered question, or answer a cancelled question late; require a nonblank answer for every exact question key — no automated test since the TS oracle removal.
-- [ ] Ask a session a nonblank question and send a follow-up to the original target recorded by its parent question — no automated test since the TS oracle removal.
-
-No known gaps remain for the checked requirements above.
+None.
 
 ## Out of scope
 

@@ -470,3 +470,206 @@ fn coordination_tools_expose_their_source_metadata() {
 
 #[path = "support/tool_context.rs"]
 pub mod shared_tool_context;
+
+#[tokio::test]
+async fn gap_ask_supervisor_loaded_empty_session_id() {
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use std::sync::{Arc, Mutex};
+    let root = tempfile::tempdir().unwrap();
+    let cwd = pi_js_compat::node_fs::decode_node_path(root.path().as_os_str());
+    let file = cwd.clone() + "/empty-id.jsonl";
+    let header = json!({"type":"session","version":3,"id":"","timestamp":"2026-01-01T00:00:00.000Z","cwd":cwd});
+    std::fs::write(
+        pi_js_compat::js_json::encode_node_utf8(&file),
+        pi_js_compat::js_json::stringify_lossless(&header) + "\n",
+    )
+    .unwrap();
+    for (path, message) in [
+        (
+            cwd.clone() + "/unused.sqlite",
+            "ask_supervisor requires a persisted session id",
+        ),
+        ("".into(), "ask_supervisor requires a control database path"),
+    ] {
+        let manager = SessionManager::open(&file, Some(&cwd), None).unwrap();
+        assert!(
+            manager.get_session_id().is_empty(),
+            "loaded native header must reach the sender guard"
+        );
+        let (_runner, context) = tool_context::TestContextBuilder::new(cwd.clone(), Arc::new(Mutex::new(manager)))
+            .control_db_path(path)
+            .build()
+            .await;
+        let error = AskSupervisorTool::new()
+            .execute(
+                "guard".into(),
+                json!({"question":"ignored"}),
+                None,
+                None,
+                Some(context),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, message);
+    }
+    assert!(!root.path().join("unused.sqlite").exists());
+}
+
+#[tokio::test]
+async fn gap_ask_supervisor_early_guards() {
+    let root = tempfile::tempdir().unwrap();
+    let cases = [
+        (
+            "standalone",
+            true,
+            Some("worker"),
+            false,
+            "Supervisor advisory is unavailable in standalone worker mode",
+        ),
+        (
+            "child",
+            false,
+            Some("worker"),
+            false,
+            "ask_supervisor is only available from main sessions",
+        ),
+        (
+            "required",
+            false,
+            None,
+            true,
+            "ask_supervisor is only available from main sessions",
+        ),
+        (
+            "empty-agent",
+            false,
+            Some(""),
+            false,
+            "ask_supervisor requires a control database path",
+        ),
+        (
+            "missing-db",
+            false,
+            None,
+            false,
+            "ask_supervisor requires a control database path",
+        ),
+    ];
+    for (name, disabled, agent, required, message) in cases {
+        let session = tool_context::in_memory_session("/repo", "main");
+        let mut builder = tool_context::TestContextBuilder::new("/repo", session)
+            .no_supervisor(disabled)
+            .requires_agent_id(required);
+        if let Some(agent) = agent {
+            builder = builder.agent_id(agent);
+        }
+        let (_runner, context) = builder.build().await;
+        let result = AskSupervisorTool::new()
+            .execute(
+                "guard".into(),
+                json!({"question": "ignored"}),
+                None,
+                None,
+                Some(context),
+                None,
+            )
+            .await;
+        assert_eq!(result.unwrap_err().message, message, "{name}");
+    }
+    assert!(
+        !root.path().join("unused.sqlite").exists(),
+        "guard failures must not open the DB"
+    );
+}
+
+#[path = "support/advisory_fixture.rs"]
+mod advisory_fixture;
+
+#[test]
+fn gap_ask_supervisor_durable_advisory() {
+    use pi_coding_agent::core::tools::ask_supervisor::create_ask_supervisor_tool_definition;
+    assert_eq!(
+        create_ask_supervisor_tool_definition().prompt_guidelines.unwrap()[2],
+        "Requests are durable and wait up to three minutes for a response."
+    );
+    advisory_fixture::run_isolated();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "private KB namespace probe invoked by the outer behavioral test"]
+async fn gap_ask_supervisor_isolated_advisory_probe() {
+    advisory_fixture::run_probe().await;
+}
+
+#[test]
+fn gap_ask_supervisor_render_text_and_component_errors() {
+    use pi_coding_agent::core::extensions::types::{ToolRenderContext, ToolRenderResultOptions, ToolRenderState};
+    use pi_coding_agent::core::tools::ask_supervisor::{render_call, render_result};
+    use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path};
+    use pi_coding_agent::utils::ansi::strip_ansi;
+    use pi_tui::{
+        Text,
+        tui::{Component, ComponentRef},
+    };
+    use std::{cell::RefCell, error::Error, rc::Rc, sync::Arc};
+    struct Foreign;
+    impl Component for Foreign {
+        fn render(&mut self, _: usize) -> Vec<JsString> {
+            vec!["foreign".into()]
+        }
+    }
+    let theme_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
+    let theme = load_theme_from_path(&theme_path.to_str().unwrap().into(), Some(ColorMode::Truecolor)).unwrap();
+    let mut context = ToolRenderContext {
+        args: json!({"question":"Check?"}),
+        tool_call_id: "fixture".into(),
+        invalidate: Arc::new(|| {}),
+        last_component: None,
+        call_component: None,
+        state: ToolRenderState::new(),
+        cwd: "/repo".into(),
+        execution_started: true,
+        args_complete: true,
+        is_partial: false,
+        expanded: true,
+        show_images: false,
+        is_error: false,
+    };
+    let retained: ComponentRef = Rc::new(RefCell::new(Text::new("old text", 0, 0)));
+    context.last_component = Some(retained.clone());
+    let call = render_call(&context.args, &theme, &context).unwrap();
+    let render = |component: &ComponentRef| {
+        JsString::join(
+            component
+                .borrow_mut()
+                .render(80)
+                .iter()
+                .map(|line| strip_ansi(line).trim_end()),
+            "\n",
+        )
+    };
+    assert!(Rc::ptr_eq(&call, &retained));
+    assert_eq!(render(&call), "ask_supervisor");
+    let result=pi_js_compat::js_json::from_value(&json!({"content":[{"type":"text","text":"first"},{"type":"image","data":"YQ==","mimeType":"image/png"},{"type":"text","text":"second"}]})).unwrap();
+    let options = ToolRenderResultOptions {
+        expanded: true,
+        is_partial: false,
+    };
+    let output = render_result(&result, &options, &theme, &context).unwrap();
+    assert!(Rc::ptr_eq(&output, &retained));
+    assert_eq!(render(&output), "\nfirst\nsecond");
+    context.last_component = Some(Rc::new(RefCell::new(Foreign)));
+    for error in [
+        render_call(&context.args, &theme, &context).err().unwrap(),
+        render_result(&result, &options, &theme, &context).err().unwrap(),
+    ] {
+        let native = error
+            .source()
+            .unwrap()
+            .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
+            .unwrap();
+        assert_eq!(native.name, "TypeError");
+        assert_eq!(native.message, "text.setText is not a function");
+    }
+}

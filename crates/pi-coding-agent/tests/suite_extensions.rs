@@ -73,3 +73,6 @@ pub mod shared_tool_context;
 pub mod shared_tui_virtual_terminal;
 #[path = "support/ui_thread.rs"]
 pub mod shared_ui_thread;
+
+#[path = "ask_secret_process.rs"]
+pub mod ask_secret_process;

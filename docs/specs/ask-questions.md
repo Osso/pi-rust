@@ -23,6 +23,11 @@ The question tools support local user questions and child-parent question relay.
 
 - [x] In RPC mode, use `ExtensionUiContext.questions` when the UI supports it. Forward the original questions with their property order, including options and optional `preview`, plus `blocking` and the tool-call ID. Preserve per-UI FIFO and let user abort or a winning Supervisor answer dismiss the active RPC dialog. Return the frozen unavailable error when the RPC UI does not support questions.
 
+- [x] Preserve the specified registration metadata for child-aware question tools.
+- [x] Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
+- [x] Render answers on the call row as results arrive. A retained result component is returned unchanged, including its existing text; incompatible retained call components fail with a TypeError.
+- [x] Preserve malformed/unchecked answer payload cast behavior.
+
 ## How it works
 
 - [Core traceability](../porting/traceability/ask-questions.md)
@@ -50,15 +55,16 @@ Paths above are relative to `crates/pi-coding-agent/`.
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_supervisor.rs` (unit tests)
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs::mailbox_registration_includes_question_relay_tools`
 - `crates/pi-coding-agent/tests/agent_session_runtime_mailbox.rs::question_tool_result_persists_receipt_before_consuming_answer`
+- `crates/pi-coding-agent/tests/question_relay.rs::gap_ask_questions_child_registration_metadata`: child-aware labels, prompt metadata, modes and answer schema.
+- `crates/pi-coding-agent/tests/ask_questions_tool.rs::gap_ask_questions_single_line_fields_and_proto_answer`: CR/LF whitespace and omitted `__proto__` assignment.
+- `crates/pi-coding-agent/tests/ask_questions_tool.rs::gap_ask_questions_editor_label_fits_narrow_panel`: exact narrow editor label and answer.
+- `crates/pi-coding-agent/tests/ask_questions_tool.rs::gap_ask_questions_result_updates_call_and_retains_result`: call answers, retained result text and TypeError.
+- `crates/pi-coding-agent/tests/question_relay.rs::gap_ask_questions_malformed_and_unchecked_answer_payloads`: malformed stored reply errors, omitted and truthy cancellation, unchecked array answers.
 
 ## Known gaps (current cycle)
 
 - [x] Five production mutants are killed by behavioral failures; all source restored.
 - [x] Lone-surrogate text/details: result text is `JsString` and details are lossless `JsValue` (`lossless_session::question_parser_and_answer_results_keep_raw_units_and_metadata`, `raw_queue_tests::queued_answer_body_keeps_raw_request_question_and_answer_units`); the panel-rendering mismatch is closed. See [panel traceability](../porting/traceability/ask-questions-panel.md#e731bb033-line-formatting-and-editor-label-re-pin). This is not a typed-core exclusion.
-- [ ] Preserve the specified registration metadata for child-aware question tools — no automated test since the TS oracle removal.
-- [ ] Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property — no automated test since the TS oracle removal.
-- [ ] Render answers on the call row as results arrive. A retained result component is returned unchanged, including its existing text; incompatible retained call components fail with a TypeError — no automated test since the TS oracle removal.
-- [ ] Preserve malformed/unchecked answer payload cast behavior — no automated test since the TS oracle removal.
 - [x] Late-reply 500ms poll and inactive/unavailable/parent-transport failure fixtures pass.
 
 ## Out of scope
