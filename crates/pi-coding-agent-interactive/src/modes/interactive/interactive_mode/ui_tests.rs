@@ -1,4 +1,3 @@
-
 mod scripted_registry {
     use crate as pi_coding_agent;
     include!(concat!(

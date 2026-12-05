@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::modes::interactive::loaded_resources_format::{
     DisplaySourceInfo, ScopeGroupKind, find_source_info_for_path, get_compact_display_path_segments,
