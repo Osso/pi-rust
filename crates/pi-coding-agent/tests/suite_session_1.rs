@@ -48,6 +48,8 @@ pub mod repin_storage_history;
 pub mod repin_storage_mailbox_acceptance;
 #[path = "resume_session_tool.rs"]
 pub mod resume_session_tool;
+#[path = "rpc_mode_session_name.rs"]
+pub mod rpc_mode_session_name;
 #[path = "search_current_session_history_tool.rs"]
 pub mod search_current_session_history_tool;
 #[path = "session_continuation.rs"]
