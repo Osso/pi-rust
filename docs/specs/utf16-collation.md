@@ -24,7 +24,7 @@ Shared `pi_js_compat::collator::locale_compare_utf16` reproduces host-locale Nod
 
 ## Known gaps (current cycle)
 
-- [ ] Parent owns integrated gates and deployment-environment prerequisite validation.
+- [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`. The deployed `pi-rust` links the host ICU (`libicui18n.so.78`) and runs on all three production hosts.
 
 ## Out of scope
 

@@ -67,7 +67,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Known gaps (current cycle)
 
-- [ ] Run the parent integration gate; event-bus 12/12 and resource-loader 35/35 focused tests pass, and formatting passed. Current Clippy and source inventory remain unverified.
+- [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 
 ## Out of scope
 

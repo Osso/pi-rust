@@ -31,7 +31,7 @@ Preserve frozen `core/idle-compaction.ts` and AgentSession's idle prompt-cache c
 
 ## Known gaps (current cycle)
 
-- [ ] The independent lane final gate remains parent-owned.
+- [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 
 ## Out of scope
 

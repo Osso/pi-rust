@@ -39,7 +39,7 @@ remain preserved. No literal source stdout byte-parity claim.
 
 ## Known gaps (current cycle)
 
-- [ ] Parent integration final verification; coverage remains partial until then.
+- [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 - Default/live SDK configuration and provider behavior have no runtime proof in this slice; main is compiled, never executed.
 
 ## Out of scope

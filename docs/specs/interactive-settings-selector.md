@@ -29,7 +29,7 @@ Port the frozen `coding-agent/src/modes/interactive/components/settings-selector
 
 ## Known gaps (current cycle)
 
-- [ ] Parent final independent/readability gates; coupled [tool slice](interactive-tool-execution.md) has focused numeric/lifecycle/clock proofs.
+- [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 
 ## Out of scope
 

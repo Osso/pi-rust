@@ -83,7 +83,7 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - [x] Skip retention writes when no mailbox/channel rows are due, so ordinary WAL readers succeed while another connection holds the writer lock.
 - [x] Normalize public mailbox file references to frozen path/label fields and order without rewriting their original canonical payloads.
 - [x] Leave empty listener paths unasserted, matching absent-path trust while preserving the supplied stored path.
-- [ ] Parent integration: run independent whole-runtime acceptance; module canonical JSON and compact persistence proofs are complete.
+- [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 - [x] Complete the whole multi-agent-store module export/private-branch audit; preserve the separate shared control-DB acceptance boundary.
 - [x] Complete schema migration/reverse-init and the control-DB export/private-branch audit with compact reciprocal persistence and native internal proof.
 

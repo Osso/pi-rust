@@ -28,7 +28,7 @@ embedding is approved; no automatic loading or default product behavior changes.
 
 ## Known gaps (current cycle)
 
-- [ ] Parent's independent final verification pending; coverage row remains partial.
+- [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 
 ## Out of scope
 

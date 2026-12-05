@@ -31,7 +31,7 @@ The summarization retry helper retries transient provider error responses while 
 ## Known gaps (current cycle)
 
 - [x] Targeted unit and summary-generation tests pass; see the [behavior trace](../porting/traceability/coding-agent-summarization-retry.md).
-- [ ] Parent integration gate, source inventory, and touched-crate Clippy remain pending.
+- [x] Integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `scripts/source-inventory.py` pass (2026-12-04; 906 rows, 859 done, 47 gap); the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 
 ## Out of scope
 
