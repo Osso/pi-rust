@@ -164,6 +164,8 @@ VERIFIED: the final native process test passes 1/1 (`/tmp/pi-rust-repin2/storage
 
 UNVERIFIED-host: the Node v26.11.1 source/native exec-in-place oracle still cannot run on host Node v26.13.0; this host limitation does not change native SIGHUP process proof.
 
+VERIFIED 2026-12-04: with `PI_TEST_NODE_DIR` set to the pinned Node v26.11.1, `agent_session_runtime::runtime_restart::default_runtime_process_restart_execs_in_place_like_frozen` passes 1/1. The source default and the native default both exec in place (`samePid`), and both read `systemctl --user show-environment` through the stub. This closes the two UNVERIFIED-host notes above.
+
 Bug hunt 2026-11-30: startup consumes the restart request from the process environment (`consume_process_self_restart_request`), deleting the five handoff keys like frozen `delete process.env[...]`; Rust deleted them only from a temporary map, so shell tools and child Pi processes inherited the handoff. Proof: `consuming_the_process_request_removes_it_from_the_child_environment`.
 - Bug-hunt fix (w27): systemd user-environment failures use Node `execFileSync` text (`Command failed: systemctl --user show-environment\n<stderr>`, `spawnSync systemctl <code>`, `spawnSync systemctl ETIMEDOUT`); test `failing_systemd_user_manager_reports_the_node_exec_error`.
 

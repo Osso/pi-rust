@@ -61,7 +61,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - [x] Whole-module realistic-branch audit is complete; current code reuses unchanged source/process evidence rather than rerunning the old numeric/fault matrices. [Audit and exact scope](../porting/traceability/self-restart.md#whole-module-audit-closure-2026-10-25).
 - [x] Historical common-pin acceptance: process16/16, legacy22/22+3/3, runtime44/44 plus parent-invoked isolated child, backend/outside-callers/abort regression; strict TS/Biome/fmt, workspace0 errors/0 warnings, owned-hunk clippy0 and locked inventory PASS. Full unrelated clippy debt remains explicit.
 - [x] The pinned Linux SIGHUP held-turn process regression passes with a private local provider and systemctl stub.
-- [ ] The source/native default exec-in-place comparison requires the pinned Node v26.11.1 oracle; this host has v26.13.0, so that comparison remains unverified.
+- [x] The source/native default exec-in-place comparison passes under the pinned Node v26.11.1 oracle (`runtime_restart::default_runtime_process_restart_execs_in_place_like_frozen`, 2026-12-04).
 
 ## Out of scope
 
