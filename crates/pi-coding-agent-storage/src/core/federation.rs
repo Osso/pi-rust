@@ -86,3 +86,26 @@ fn parse_allow_address(value: &JsValue) -> Result<JsString, JsString> {
 pub(crate) fn relay_destination_host(value: &JsString) -> Result<JsString, JsString> {
     Ok(parse_federated_address(value)?.map_or_else(|| value.clone(), |address| address.host))
 }
+
+/// Federation transports ordinary messages and generated delivery notices only.
+pub fn is_federable_mail(data: &JsValue, message_id: &JsString) -> bool {
+    let kind = data.get("kind").and_then(JsValue::as_string);
+    let ordinary = kind.is_some_and(|kind| kind == "message");
+    let notice = kind.is_some_and(|kind| kind == "system")
+        && message_id.starts_with("federated:")
+        && message_id.ends_with("-not-running");
+    let has_body = data
+        .get("body")
+        .and_then(JsValue::as_string)
+        .is_some_and(|body| !body.is_empty());
+    let reserved = [
+        "supervisor_inspect",
+        "supervisor_request:",
+        "supervisor_response:",
+        "supervisor_cancel:",
+        "user_question_answer:",
+    ]
+    .iter()
+    .any(|prefix| message_id.starts_with(*prefix));
+    (ordinary || notice) && has_body && !reserved && data.get("fromUser") != Some(&JsValue::Bool(true))
+}

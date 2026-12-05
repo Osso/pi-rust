@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::federation::{
-    FederatedAddress, FederationSettings, parse_federated_address, parse_federation_settings,
+    FederatedAddress, FederationSettings, is_federable_mail, parse_federated_address, parse_federation_settings,
 };
 use pi_coding_agent::core::host_relay::{
     FederationRelayOptions, HostRelay, HostRelayOptions, RelayFrame, start_federation_relay, start_host_relay,
@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 mod relay_pair;
 
 fn mailbox(id: &str, destination: &str, seq: i64) -> Value {
-    json!({"type":"mailbox","seq":seq,"sessionPath":"/s","messageId":id,"data":{"id":id,"kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"main","body":"line one\u{2028}line two\u{2029}paragraph","createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),"recipientHost":destination,"relaySeq":seq,"recipientSessionId":"r","recipientAgentId":null,"senderSessionId":"s","senderAgentId":null}})
+    json!({"type":"mailbox","seq":seq,"sessionPath":"/s","messageId":id,"data":{"id":id,"kind": if destination.contains('@') { "message" } else { "reply" },"status":"pending","fromAgentId":"main","toAgentId":"main","body":"line one\u{2028}line two\u{2029}paragraph","createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),"recipientHost":destination,"relaySeq":seq,"recipientSessionId":"r","recipientAgentId":null,"senderSessionId":"s","senderAgentId":null}})
 }
 
 fn native_protocol(path: &JsString, peer: &JsString, role: RelayRole, inputs: &[String]) -> JsValue {
@@ -122,7 +122,12 @@ async fn route_validation_acknowledgements_and_pause_match_frozen() {
 }
 
 fn queue(path: &JsString, recipient: &str, id: &str, body: &str) {
-    let input: EnqueueStoredRuntimeMailboxMessageInput = serde_json::from_value(json!({"kind":"reply","recipientHost":recipient,"recipient":{"sessionId":"r","agentId":null},"sender":{"sessionId":"s","agentId":null},"storeRef":{"sessionPath":"/s","messageId":id},"message":{"id":id,"kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"main","body":body,"createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}})).unwrap();
+    let kind = if recipient.contains('@') { "message" } else { "reply" };
+    queue_kind(path, recipient, id, body, kind);
+}
+
+fn queue_kind(path: &JsString, recipient: &str, id: &str, body: &str, kind: &str) {
+    let input: EnqueueStoredRuntimeMailboxMessageInput = serde_json::from_value(json!({"kind": kind,"recipientHost":recipient,"recipient":{"sessionId":"r","agentId":null},"sender":{"sessionId":"s","agentId":null},"storeRef":{"sessionPath":"/s","messageId":id},"message":{"id":id,"kind": kind,"status":"pending","fromAgentId":"main","toAgentId":"main","body":body,"createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}})).unwrap();
     enqueue_stored_runtime_mailbox_message(path, &input).unwrap();
 }
 
@@ -209,6 +214,7 @@ fn federation_capture(path: &JsString, local: &str, peer: &str, outbound: bool) 
         local_host: "host".into(),
         peer_identity: peer.into(),
         outbound,
+        allow: vec![peer.into()],
         send: Arc::new(move |frame| sink.lock().unwrap().push(frame)),
         on_error: Some(Arc::new(move |error| reports.lock().unwrap().push(error))),
         poll_ms: None,
@@ -273,6 +279,22 @@ async fn federation_inbound_rewrites_sender_deduplicates_and_formats_header() {
     let received = messages.iter().find(|message| message.sender_host.is_some()).unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(received.sender_host, Some("osso@origin".into()));
+    assert_eq!(received.store_ref.message_id, "federated:osso@host:1");
+    let stored = read_runtime_mailbox_message_for_delivery(&path, received.id)
+        .unwrap()
+        .unwrap()
+        .payload_data
+        .unwrap();
+    assert_eq!(
+        parse_lossless(&stored).unwrap().get("id"),
+        Some(&JsValue::String("federated:osso@host:1".into()))
+    );
+    // Only the explicitly allowlisted same-host sender is eligible for notices.
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.kind == RuntimeMailboxMessageKind::System)
+    );
     let prompt =
         pi_coding_agent::core::runtime_coordination_format::format_runtime_mailbox_prompt(received, "r").unwrap();
     assert!(prompt.to_utf8_lossy().contains("- host: osso@origin"));
@@ -346,8 +368,10 @@ async fn federation_not_running_notice_routes_back_as_system_mail() {
             .iter()
             .any(|message| message.sender_host == Some("osso@host".into()))
     );
-    let notice = next_relay_mailbox(&path, &"osso@host".into(), None).unwrap().unwrap();
-    assert_eq!(notice.message_id, "offline-not-running");
+    let notice = next_relay_mailbox_for_link(&path, &"osso@host".into(), None, MailboxLinkKind::Federation)
+        .unwrap()
+        .unwrap();
+    assert_eq!(notice.message_id, "federated:osso@host:1-not-running");
     assert_eq!(notice.data.get("kind"), Some(&JsValue::String("system".into())));
     assert_eq!(
         notice.data.get("recipientHost"),
@@ -559,4 +583,94 @@ async fn failure_pauses_traffic_then_resumes_and_stop_disables_delivery() {
     relay.stop();
     relay.receive(&JsValue::from(mailbox("after", "fixture-local", 2)));
     assert_eq!(pending(&path).len(), 1);
+}
+
+#[tokio::test]
+async fn hub_id_with_at_sign_relays_plain_host_mail() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = db(&temp, "source.sqlite");
+    let hub = db(&temp, "hub.sqlite");
+    queue(&source, "ordinary", "plain", "plain host mail");
+    let _pair = relay_pair::pair_relays(&source, &"source".into(), &hub, &"user@hub".into(), false);
+    wait_until(|| pending(&source).is_empty() && pending(&hub).len() == 1).await;
+}
+
+#[test]
+fn federation_mail_contract_requires_ordinary_nonempty_body() {
+    let id = "ordinary-message".into();
+    let data = |kind: &str, body: Value| JsValue::from(json!({"kind": kind, "body": body}));
+    assert!(is_federable_mail(&data("message", json!("hello")), &id));
+    for kind in ["ask", "steer", "parent_request", "reply", "system"] {
+        assert!(!is_federable_mail(&data(kind, json!("hello")), &id));
+    }
+    for body in [json!(null), json!(""), json!(42)] {
+        assert!(!is_federable_mail(&data("message", body), &id));
+    }
+    assert!(!is_federable_mail(&JsValue::from(json!({"kind":"message"})), &id));
+}
+
+#[tokio::test]
+async fn federation_outbound_drops_ineligible_row_and_continues() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = db(&temp, "queue.sqlite");
+    queue_kind(&path, "allison@host", "ordinary-reply", "same-user reply", "reply");
+    queue_kind(&path, "allison@host", "ordinary-message", "hello", "message");
+    let capture = federation_capture(&path, "osso@host", "allison@host", true);
+    let frames = capture.frames.lock().unwrap();
+    assert_eq!(frames.len(), 1);
+    let RelayFrame::Mailbox(mailbox) = &frames[0] else {
+        panic!("expected a mailbox row")
+    };
+    assert_eq!(mailbox.message_id, "ordinary-message");
+    assert_eq!(pending(&path).len(), 1);
+    assert_eq!(capture.errors.lock().unwrap().len(), 1);
+    capture.relay.receive(
+        &RelayFrame::Ack {
+            kind: "mailbox".into(),
+            id: mailbox.seq,
+        }
+        .to_value(),
+    );
+    assert!(pending(&path).is_empty());
+}
+
+#[tokio::test]
+async fn federation_and_host_links_use_independent_sequences() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = db(&temp, "sequence.sqlite");
+    let peer = "osso@host".into();
+    queue(&path, "ordinary", "host-message", "host mail");
+    queue(&path, "osso@host", "federation-message", "federated mail");
+    let host = next_relay_mailbox(&path, &peer, Some(&"host".into())).unwrap().unwrap();
+    let federation = next_relay_mailbox_for_link(&path, &peer, None, MailboxLinkKind::Federation)
+        .unwrap()
+        .unwrap();
+    assert_eq!(host.message_id, "host-message");
+    assert_eq!(federation.message_id, "federation-message");
+    assert_eq!(host.seq, 1);
+    assert_eq!(federation.seq, 1);
+    let receiver = db(&temp, "receiver.sqlite");
+    let host_message = mailbox("local-host-message", "host", 1);
+    let RelayFrame::Mailbox(host_message) =
+        pi_coding_agent::core::host_relay::parse_frame(&JsValue::from(host_message)).unwrap()
+    else {
+        panic!("expected host mailbox")
+    };
+    import_relay_mailbox(&receiver, &peer, &host_message, &"host".into()).unwrap();
+    let capture = federation_capture(&receiver, "allison@host", "osso@host", false);
+    capture
+        .relay
+        .receive(&JsValue::from(mailbox("local-federated-message", "allison@host", 1)));
+    let messages = pending(&receiver);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.store_ref.message_id == "local-host-message")
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.store_ref.message_id == "federated:osso@host:1")
+    );
+    assert!(capture.errors.lock().unwrap().is_empty());
 }

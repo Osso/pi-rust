@@ -149,6 +149,19 @@ pub fn send_agent_message(
         Ok(to_host) => to_host,
         Err(reason) => return route_error_result(store, params, ctx, sender, reason),
     };
+    if to_host
+        .as_ref()
+        .is_some_and(|host| host.units().contains(&u16::from(b'@')))
+        && params.message.is_empty()
+    {
+        return route_error_result(
+            store,
+            params,
+            ctx,
+            sender,
+            "Federated messages require a nonempty body.".into(),
+        );
+    }
     // Frozen routing uses truthiness at every toSessionId branch.
     let params = SendAgentMessageParams {
         to_host,
@@ -661,6 +674,19 @@ fn enqueue_runtime_session_message(
     recipient_agent_id: Option<JsString>,
     recipient_host: Option<JsString>,
 ) -> Result<bool, HandlerError> {
+    if recipient_host
+        .as_ref()
+        .is_some_and(|host| host.units().contains(&u16::from(b'@')))
+    {
+        let data = js_json::to_value(message).map_err(|error| HandlerError::new(error.to_string()))?;
+        if message.kind != MailboxMessageKindValue::Message
+            || !crate::core::federation::is_federable_mail(&data, &message.id)
+        {
+            return Err(HandlerError::new(
+                "Federated sends accept only ordinary messages with a nonempty body.",
+            ));
+        }
+    }
     let Some(ctx) = ctx else {
         return Ok(false);
     };

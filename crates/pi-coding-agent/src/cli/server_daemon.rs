@@ -507,7 +507,7 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
         .and_then(|server| server.get("allowRemoteExecution"))
         .is_some_and(|value| value == &JsValue::Bool(false));
     let hub_command = load_server_hub_command(server)?;
-    let federation = parse_federation_settings(settings.get("server").unwrap_or(&JsValue::Null))?;
+    let federation = parse_federation_settings(global.get("server").unwrap_or(&JsValue::Null))?;
     Ok(ServerSettings {
         worker_executables,
         hub,

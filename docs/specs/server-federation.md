@@ -19,7 +19,7 @@ Federation lets two Unix users' `pi server` daemons exchange runtime-mailbox **m
 
 ### Settings
 
-- [x] `server.federation.allow` is an array of `<user>@<host>` strings in the server settings. A missing setting means federation is off: no federation socket and no cross-user sends.
+- [x] `server.federation.allow` is an array of `<user>@<host>` strings in the global server settings (project settings cannot change federation consent). A missing setting means federation is off: no federation socket and no cross-user sends.
 - [x] `send_agent_message` to another user's address that is not in `server.federation.allow` fails at once with an explicit error. Nothing is queued.
 
 ### Routing (at a daemon of user ME on host LOCAL, recipient `U@H`)
@@ -33,12 +33,13 @@ Federation lets two Unix users' `pi server` daemons exchange runtime-mailbox **m
 
 - [x] With federation on, the daemon also listens on `<federation dir>/<user>.sock`. Default dir `/run/pi-federation`; the setting `server.federation.dir` overrides it (used by tests). Do not create or change the directory. If absent, log once and keep the normal server running. Remove the socket on shutdown.
 - [x] On accept, the daemon reads the peer UID with `SO_PEERCRED`. A peer with a different UID has the identity `<passwd name>@<this hostId>`. Only a peer with the same UID (already fully trusted) may declare its user name in its hello, so tests can run two identities under one UID. The dialer also verifies the destination UID's passwd name if the UID differs.
-- [x] The daemon closes the connection before it processes any relay frame if the peer identity is not in its `server.federation.allow`. Require a version-1 `federation_hello` within 5 seconds, with the local host ID and an identity different from the daemon's; reply with `federation_hello_ack` and the daemon's user name.
+- [x] The daemon closes the connection before it processes any relay frame if the peer identity is not in its `server.federation.allow`. Require a version-1 `federation_hello` of at most 4 KiB within 5 seconds, with the local host ID and an identity different from the daemon's; reply with `federation_hello_ack` and the daemon's user name.
+- [x] Limit concurrent accepted handshakes to eight; close excess connections immediately. Log accept errors and retry after a short delay. Limit relay frames to 1 MiB.
 - [x] Only `mailbox` relay frames and their `ack` frames are accepted. A `channel` frame, an inspection request, a `user_question_answer:` message, any server command and any hub request closes the link with an error.
 - [x] Inbound mail sets `senderHost` to `<peer user>@<origin host>`. The origin host is the incoming `senderHost` host part, or LOCAL when it is missing. The sender cannot choose the user part.
 - [x] Inbound mail whose `recipientHost` is not this daemon's identity, or whose host part is not LOCAL, is rejected. It is never forwarded.
-- [x] The dialing side sends; the accepting side receives and acknowledges. Outbound sequences, ACK, retry, expiry and replay protection are the host relay's, keyed by the peer identity. Keep one dialer per allowed same-host peer, reconnect on closure with a bounded retry delay, and stop and await all links on daemon shutdown.
-- [x] A not-running notice for federated mail goes back to the sender as system mail through the same route.
+- [x] The dialing side sends; the accepting side receives and acknowledges. Outbound sequences, ACK, retry, expiry and replay protection use separate federation counters keyed by peer identity, independent of hub/spoke counters. Keep one dialer per allowed same-host peer, reconnect on closure with a bounded retry delay, and stop and await connection tasks on daemon shutdown; abort the relay poll timer.
+- [x] A not-running notice for federated mail goes back to the sender as system mail only if the qualified sender address is in the receiver allowlist. Ordinary messages require a nonempty string body; other mailbox kinds do not cross except delivery notices. Imported message IDs are federation-scoped. Drop and report non-federable outbound rows.
 
 ### Replies
 

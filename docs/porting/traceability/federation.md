@@ -8,8 +8,12 @@ User-approved 2026-12-04; no frozen TypeScript module or wire fixture exists. Co
 | `local_federation_user`, `federated_identity`, `send_agent_message` allowlist and own-user normalization | `agents_core_runtime::federation_tool_*` |
 | `start_federation_relay`, `FederationRelayOptions`, exact peer polling, mailbox ACK, ordinary relay selection | `host_relay_protocol::federation_outbound_selects_only_peer_and_acknowledges_mail` |
 | Inbound identity rewrite, actual prompt header, replay cursor and deleted-row replay | `host_relay_protocol::federation_inbound_rewrites_sender_deduplicates_and_formats_header` |
+| `is_federable_mail`, nonempty body and ordinary message kinds; outbound ineligible rows deleted and reported | `host_relay_protocol::federation_mail_contract_requires_ordinary_nonempty_body`, `host_relay_protocol::federation_outbound_drops_ineligible_row_and_continues` |
+| Explicit store link kind and independent counters | `host_relay_protocol::hub_id_with_at_sign_relays_plain_host_mail`, `host_relay_protocol::federation_and_host_links_use_independent_sequences` |
 | Rejected frames stop the relay and invoke `on_error`; daemon must close the link | `host_relay_protocol::federation_rejects_disallowed_frame_and_stops_receive` |
 | Spoke → hub → spoke → local federation queue, origin host preserved | `host_relay_protocol::federation_cross_host_route_enters_local_federation_queue` |
-| Offline recipient notice routed back to peer as system mail | `host_relay_protocol::federation_not_running_notice_routes_back_as_system_mail` |
+| Offline recipient notice routed back to allowlisted peer as system mail | `host_relay_protocol::federation_not_running_notice_routes_back_as_system_mail` |
 
-Federation reuses existing mailbox rows, 24-hour expiry, per-peer persistent sequence counters, and the lossless mailbox/ACK frame format. Its inbound store key is namespaced by authenticated peer identity; it does not invoke inspection or question-answer imports. Protocol errors are fatal to the federation link (normal hub/spoke pause behavior is unchanged). Daemon listener, peer-credential authentication, and dialer are Slice B.
+Federation reuses existing mailbox rows, 24-hour expiry, separate `fed-in:` / `fed-out:` persistent sequence counters, and the lossless mailbox/ACK frame format. Imported message IDs and store keys are namespaced by authenticated peer identity; it does not invoke inspection or question-answer imports. Protocol errors are fatal to the federation link (normal hub/spoke pause behavior is unchanged). Daemon listener, peer-credential authentication, and dialer: [server federation](server-federation.md).
+
+The registration differential explicitly replaces only the frozen `send_agent_message.parameters.properties.toHost.description` with the approved Rust-only address description after asserting the exact frozen text.

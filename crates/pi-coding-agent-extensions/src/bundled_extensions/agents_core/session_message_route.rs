@@ -33,11 +33,11 @@ fn read_server_settings(context: Option<&ExtensionContext>) -> Result<JsValue, J
     let Some(settings) = settings else {
         return Ok(JsValue::Null);
     };
-    let merged = settings
+    let global = settings
         .lock()
         .map_err(|_| JsString::from("Could not read server settings"))?
-        .get_merged_settings();
-    Ok(merged.get("server").cloned().unwrap_or(JsValue::Null))
+        .get_global_settings();
+    Ok(global.get("server").cloned().unwrap_or(JsValue::Null))
 }
 
 pub fn is_remote_session_message(params: &SendAgentMessageParams) -> bool {

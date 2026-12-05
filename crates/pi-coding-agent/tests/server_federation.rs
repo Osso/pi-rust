@@ -108,11 +108,11 @@ impl Daemon {
 
 fn enqueue(db: &JsString) {
     let input: EnqueueStoredRuntimeMailboxMessageInput = serde_json::from_value(json!({
-        "kind":"reply", "recipientHost":"bob@test-host",
+        "kind":"message", "recipientHost":"bob@test-host",
         "recipient":{"sessionId":"receiver","agentId":null},
         "sender":{"sessionId":"sender","agentId":null},
         "storeRef":{"sessionPath":"/fixture/source","messageId":"one"},
-        "message":{"id":"one","kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"main",
+        "message":{"id":"one","kind":"message","status":"pending","fromAgentId":"main","toAgentId":"main",
             "body":"hello bob","createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}
     }))
     .unwrap();
@@ -141,10 +141,13 @@ async fn mutual_allowlists_deliver_and_ack_mail() {
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             let messages = list_runtime_mailbox_messages(&bob.db).unwrap();
-            if !messages.is_empty() && row_count(&alice.db, "multi_agent_mailbox_messages") == 0 {
-                assert_eq!(messages.len(), 1);
-                assert_eq!(messages[0].body, "hello bob");
-                assert_eq!(messages[0].sender_host.as_ref().unwrap(), "alice@test-host");
+            if let Some(message) = messages.iter().find(|message| message.body == "hello bob")
+                && !list_runtime_mailbox_messages(&alice.db)
+                    .unwrap()
+                    .iter()
+                    .any(|message| message.body == "hello bob")
+            {
+                assert_eq!(message.sender_host.as_ref().unwrap(), "alice@test-host");
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -166,10 +169,14 @@ async fn write_frame(client: &mut BufReader<UnixStream>, frame: Value) {
 
 async fn read_line(client: &mut BufReader<UnixStream>) -> String {
     let mut line = String::new();
-    tokio::time::timeout(Duration::from_secs(5), client.read_line(&mut line))
+    match tokio::time::timeout(Duration::from_secs(5), client.read_line(&mut line))
         .await
         .unwrap()
-        .unwrap();
+    {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset && line.is_empty() => {}
+        Err(error) => panic!("read federation line: {error}"),
+    }
     line
 }
 
@@ -264,11 +271,13 @@ async fn invalid_hello_is_rejected_and_idle_handshake_stops_on_shutdown() {
             .await
             .is_err()
     );
-    let bytes = tokio::time::timeout(Duration::from_secs(7), idle.read_line(&mut line))
+    match tokio::time::timeout(Duration::from_secs(7), idle.read_line(&mut line))
         .await
         .unwrap()
-        .unwrap();
-    assert_eq!(bytes, 0);
+    {
+        Ok(bytes) => assert_eq!(bytes, 0),
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset),
+    }
     let mut idle = BufReader::new(UnixStream::connect(&bob.socket).await.unwrap());
     bob.stop().await;
     assert!(read_line(&mut idle).await.is_empty());

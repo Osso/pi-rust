@@ -3,7 +3,6 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::federation::parse_federated_address;
 use super::session_control_db::{self as control, ControlDbError, RuntimeMailboxAddress};
 use super::session_inspection::{describe_session, lookup_session_names};
 use super::supervisor_mail::{is_session_inspection_request, queue_session_inspection_answer};
@@ -23,6 +22,22 @@ pub struct RelayMailbox {
 pub enum RelayRole {
     Hub,
     Spoke,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailboxLinkKind {
+    Host,
+    Federation,
+}
+
+impl MailboxLinkKind {
+    fn counter_key(self, direction: &str, peer: &JsString) -> JsString {
+        let prefix = match self {
+            Self::Host => "relay",
+            Self::Federation => "fed",
+        };
+        js_format!("{}-{}:{}", prefix, direction, peer)
+    }
 }
 
 impl RelayRole {
@@ -122,8 +137,9 @@ fn read_next_relay_row(
     db: &Connection,
     peer: &JsString,
     spoke_host: Option<&JsString>,
+    link: MailboxLinkKind,
 ) -> Result<Option<StoredRelayRow>, ControlDbError> {
-    let federation = parse_federated_address(peer).map_err(ControlDbError::new)?.is_some();
+    let federation = link == MailboxLinkKind::Federation;
     Ok(db
         .query_row(
             "WITH routed AS (
@@ -158,9 +174,10 @@ fn assign_relay_sequence(
     peer: &JsString,
     row: &StoredRelayRow,
     data: &mut JsValue,
+    link: MailboxLinkKind,
 ) -> Result<i64, ControlDbError> {
     if data.get("relaySeq").is_none() {
-        let key = js_format!("relay-out:{}", peer);
+        let key = link.counter_key("out", peer);
         let exhausted = || ControlDbError::new(js_format!("Relay sequence exhausted for {}", peer));
         let seq = read_counter(db, &key)?.checked_add(1).ok_or_else(exhausted)?;
         if seq > 9_007_199_254_740_991 {
@@ -188,9 +205,18 @@ pub fn next_relay_mailbox(
     peer: &JsString,
     spoke_host: Option<&JsString>,
 ) -> Result<Option<RelayMailbox>, ControlDbError> {
+    next_relay_mailbox_for_link(path, peer, spoke_host, MailboxLinkKind::Host)
+}
+
+pub fn next_relay_mailbox_for_link(
+    path: &JsString,
+    peer: &JsString,
+    spoke_host: Option<&JsString>,
+    link: MailboxLinkKind,
+) -> Result<Option<RelayMailbox>, ControlDbError> {
     control::with_control_db(path, |db| {
         control::with_immediate_transaction(db, |db| {
-            let Some(row) = read_next_relay_row(db, peer, spoke_host)? else {
+            let Some(row) = read_next_relay_row(db, peer, spoke_host, link)? else {
                 return Ok(None);
             };
             let mut data = js_json::parse_lossless(&row.raw)
@@ -201,7 +227,7 @@ pub fn next_relay_mailbox(
                     peer
                 )));
             }
-            let seq = assign_relay_sequence(db, peer, &row, &mut data)?;
+            let seq = assign_relay_sequence(db, peer, &row, &mut data, link)?;
             Ok(Some(RelayMailbox {
                 seq,
                 session_path: row.session_path,
@@ -239,6 +265,17 @@ pub fn import_relay_mailbox(
     message: &RelayMailbox,
     host: &JsString,
 ) -> Result<(), ControlDbError> {
+    import_relay_mailbox_for_link(path, peer, message, host, MailboxLinkKind::Host, true)
+}
+
+pub fn import_relay_mailbox_for_link(
+    path: &JsString,
+    peer: &JsString,
+    message: &RelayMailbox,
+    host: &JsString,
+    link: MailboxLinkKind,
+    notice_allowed: bool,
+) -> Result<(), ControlDbError> {
     let mut data = message
         .data
         .as_object()
@@ -260,7 +297,7 @@ pub fn import_relay_mailbox(
         import_user_question_answer(path, peer, message, &inbound)?;
         return Ok(());
     }
-    if !commit_inbound_relay_mailbox(path, peer, message, &inbound)? {
+    if !commit_inbound_relay_mailbox(path, peer, message, &inbound, link)? {
         return Ok(());
     }
     if inbound.inspection {
@@ -268,7 +305,10 @@ pub fn import_relay_mailbox(
         return Ok(());
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;
-    queue_not_running_notice_if_needed(path, &sender_host, host, message, &inbound)
+    if notice_allowed {
+        queue_not_running_notice_if_needed(path, &sender_host, host, message, &inbound)?;
+    }
+    Ok(())
 }
 
 fn parse_inbound_relay_mailbox(message: &RelayMailbox, data: JsValue) -> Result<InboundRelayMailbox, ControlDbError> {
@@ -351,10 +391,11 @@ fn commit_inbound_relay_mailbox(
     peer: &JsString,
     message: &RelayMailbox,
     inbound: &InboundRelayMailbox,
+    link: MailboxLinkKind,
 ) -> Result<bool, ControlDbError> {
     control::with_control_db(path, |db| {
         control::with_immediate_transaction(db, |db| {
-            commit_inbound_relay_mailbox_in_transaction(db, peer, message, inbound)
+            commit_inbound_relay_mailbox_in_transaction(db, peer, message, inbound, link)
         })
     })
 }
@@ -364,8 +405,9 @@ fn commit_inbound_relay_mailbox_in_transaction(
     peer: &JsString,
     message: &RelayMailbox,
     inbound: &InboundRelayMailbox,
+    link: MailboxLinkKind,
 ) -> Result<bool, ControlDbError> {
-    let key = js_format!("relay-in:{}", peer);
+    let key = link.counter_key("in", peer);
     if message.seq <= read_counter(db, &key)? {
         return Ok(false);
     }

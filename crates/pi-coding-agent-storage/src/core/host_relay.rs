@@ -8,7 +8,9 @@ use pi_js_compat::js_json::{JsString, JsValue, stringify_lossless};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 
-use super::federation::{FederatedAddress, federated_identity, parse_federated_address, relay_destination_host};
+use super::federation::{
+    FederatedAddress, federated_identity, is_federable_mail, parse_federated_address, relay_destination_host,
+};
 use super::host_relay_store::*;
 use super::session_control_db::ControlDbError;
 
@@ -35,6 +37,7 @@ pub struct FederationRelayOptions {
     pub local_host: JsString,
     pub peer_identity: JsString,
     pub outbound: bool,
+    pub allow: Vec<JsString>,
     pub send: RelaySend,
     pub poll_ms: Option<u64>,
     pub error_pause_ms: Option<u64>,
@@ -44,7 +47,11 @@ pub struct FederationRelayOptions {
 
 enum RelayRoute {
     Host(RelayRole),
-    Federation { local_identity: JsString, outbound: bool },
+    Federation {
+        local_identity: JsString,
+        outbound: bool,
+        allow: Vec<JsString>,
+    },
 }
 
 struct RelayOptions {
@@ -159,16 +166,7 @@ impl RelayState {
         self.channel = None;
         self.paused_until =
             pi_js_compat::date::js_now_millis() + self.options.error_pause_ms.unwrap_or(DEFAULT_ERROR_PAUSE_MS) as f64;
-        let message = js_format!("relay {}: {}", step, error.message());
-        if let Some(report) = &self.options.on_error {
-            report(message);
-        } else {
-            pi_coding_agent_base::console::console_error(js_format!(
-                "pi server relay {}: {}",
-                self.options.peer,
-                message
-            ));
-        }
+        report_relay_error(&self.options, js_format!("relay {}: {}", step, error.message()));
     }
 
     fn poll(&mut self) {
@@ -190,12 +188,13 @@ impl RelayState {
             RelayRoute::Federation {
                 ref local_identity,
                 outbound,
+                ..
             } => {
                 federation_peer(local_identity, options)?;
                 if !outbound {
                     return Ok(());
                 }
-                self.mailbox = next_relay_mailbox(&options.control_db_path, &options.peer, None)?;
+                self.mailbox = next_federable_mailbox(options)?;
             }
         }
         if let Some(mailbox) = &self.mailbox {
@@ -265,11 +264,24 @@ impl RelayState {
                 RelayRoute::Federation {
                     outbound: false,
                     local_identity,
+                    allow,
                 },
                 RelayFrame::Mailbox(message),
             ) => {
                 let message = rewrite_federation_mailbox(message, local_identity, options)?;
-                import_relay_mailbox(&options.control_db_path, &options.peer, &message, &options.host)?;
+                let notice_allowed = message
+                    .data
+                    .get("senderHost")
+                    .and_then(JsValue::as_string)
+                    .is_some_and(|origin| allow.contains(origin));
+                import_relay_mailbox_for_link(
+                    &options.control_db_path,
+                    &options.peer,
+                    &message,
+                    &options.host,
+                    MailboxLinkKind::Federation,
+                    notice_allowed,
+                )?;
                 (options.send)(RelayFrame::Ack {
                     kind: "mailbox".into(),
                     id: message.seq,
@@ -298,6 +310,34 @@ impl RelayState {
             self.channel = None;
         }
         Ok(())
+    }
+}
+
+fn report_relay_error(options: &RelayOptions, message: JsString) {
+    if let Some(report) = &options.on_error {
+        report(message);
+    } else {
+        pi_coding_agent_base::console::console_error(js_format!("pi server relay {}: {}", options.peer, message));
+    }
+}
+
+fn next_federable_mailbox(options: &RelayOptions) -> Result<Option<RelayMailbox>, ControlDbError> {
+    loop {
+        let next = next_relay_mailbox_for_link(
+            &options.control_db_path,
+            &options.peer,
+            None,
+            MailboxLinkKind::Federation,
+        )?;
+        let Some(mailbox) = next else { return Ok(None) };
+        if is_federable_mail(&mailbox.data, &mailbox.message_id) {
+            return Ok(Some(mailbox));
+        }
+        ack_relay_mailbox(&options.control_db_path, &mailbox)?;
+        report_relay_error(
+            options,
+            js_format!("Dropped non-federable outbound mailbox row {}", mailbox.message_id),
+        );
     }
 }
 
@@ -332,7 +372,11 @@ fn rewrite_federation_mailbox(
     if target != Some(local_identity) || !mailbox_sequence_matches(&message) {
         return Err(ControlDbError::new("Federation mailbox route/sequence mismatch"));
     }
-    validate_federation_message(&message)?;
+    if !is_federable_mail(&message.data, &message.message_id) {
+        return Err(ControlDbError::new(
+            "Federation accepts only ordinary messages and delivery notices with a body",
+        ));
+    }
     let origin_host = federation_origin_host(&message, &options.host)?;
     let data = message
         .data
@@ -345,6 +389,8 @@ fn rewrite_federation_mailbox(
     data.insert("recipientHost".into(), JsValue::String(options.host.clone()));
     // Unlike a same-user link, the peer can use the same session path as another user.
     message.session_path = js_format!("federation:{}:{}", options.peer, message.session_path);
+    message.message_id = js_format!("federated:{}:{}", options.peer, message.seq);
+    data.insert("id".into(), JsValue::String(message.message_id.clone()));
     Ok(message)
 }
 
@@ -370,29 +416,6 @@ fn federation_peer(local_identity: &JsString, options: &RelayOptions) -> Result<
         return Err(ControlDbError::new("Federation peer/local host mismatch"));
     }
     Ok(peer)
-}
-
-fn validate_federation_message(message: &RelayMailbox) -> Result<(), ControlDbError> {
-    let reserved_id = [
-        "supervisor_inspect",
-        "supervisor_request:",
-        "supervisor_response:",
-        "supervisor_cancel:",
-        USER_QUESTION_ANSWER_PREFIX,
-    ]
-    .iter()
-    .any(|prefix| message.message_id.starts_with(*prefix));
-    let control_kind = message
-        .data
-        .get("kind")
-        .and_then(JsValue::as_string)
-        .is_some_and(|kind| kind == "steer" || kind == "parent_request");
-    if reserved_id || control_kind || message.data.get("fromUser") == Some(&JsValue::Bool(true)) {
-        return Err(ControlDbError::new(
-            "Federation does not accept control or user-originated mail",
-        ));
-    }
-    Ok(())
 }
 
 fn check_channel_route(
@@ -456,6 +479,7 @@ pub fn start_federation_relay(options: FederationRelayOptions) -> HostRelay {
         route: RelayRoute::Federation {
             local_identity: options.local_identity,
             outbound: options.outbound,
+            allow: options.allow,
         },
         send: options.send,
         poll_ms: options.poll_ms,

@@ -2673,8 +2673,10 @@ async fn federation_tool_rejects_unlisted_and_malformed_addresses_without_queuei
 #[tokio::test]
 async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
     use pi_coding_agent::core::federation::{federated_identity, local_federation_user};
-    use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
-    use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+    use pi_coding_agent::core::host_relay_store::{MailboxLinkKind, next_relay_mailbox_for_link};
+    use pi_coding_agent::core::settings_manager::{
+        InMemorySettingsStorage, SettingsManager, SettingsManagerCreateOptions, SettingsScope,
+    };
 
     let test = test_dir();
     let store = store_with_persistence(&test);
@@ -2682,11 +2684,13 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
     let peer = if user == "allison" { "osso" } else { "allison" };
     let peer = federated_identity(&peer.into(), &"remote".into());
     let settings = json!({"server":{"federation":{"allow":[peer.clone()]}}});
-    let settings: Value = json::from_value(&settings).unwrap();
-    let settings = SettingsManager::in_memory(
-        settings.as_object().unwrap().clone(),
-        SettingsManagerCreateOptions::default(),
+    let mut settings_storage = InMemorySettingsStorage::new();
+    settings_storage.set(SettingsScope::Global, Some(json::stringify_lossless(&settings)));
+    settings_storage.set(
+        SettingsScope::Project,
+        Some(json::stringify_lossless(&json!({"server":{"federation":{"allow":[]}}}))),
     );
+    let settings = SettingsManager::from_storage(Box::new(settings_storage), SettingsManagerCreateOptions::default());
     let session_manager = Arc::new(Mutex::new(
         SessionManager::in_memory(Some(&JsString::from(&test.cwd)), None).unwrap(),
     ));
@@ -2709,6 +2713,20 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
         .unwrap();
     let ctx = runner.create_context();
     let path = JsString::from(&test.control_db_path);
+    let empty = send_agent_message(
+        &store,
+        &SendAgentMessageParams {
+            to_agent_id: "main".into(),
+            to_session_id: Some("remote-session".into()),
+            to_host: Some(peer.clone()),
+            ..Default::default()
+        },
+        Some(&ctx),
+        None,
+    )
+    .unwrap();
+    assert_eq!(empty.is_error, Some(true));
+    assert!(list_runtime_mailbox_messages(&path).unwrap().is_empty());
     for (target, expected) in [
         (peer.clone(), peer),
         (federated_identity(&user, &"own-remote".into()), "own-remote".into()),
@@ -2727,7 +2745,14 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
         )
         .unwrap();
         assert_eq!(result.is_error, None);
-        let mailbox = next_relay_mailbox(&path, &expected, None).unwrap().unwrap();
+        let link = if expected == "own-remote" {
+            MailboxLinkKind::Host
+        } else {
+            MailboxLinkKind::Federation
+        };
+        let mailbox = next_relay_mailbox_for_link(&path, &expected, None, link)
+            .unwrap()
+            .unwrap();
         assert_eq!(mailbox.data.get("recipientHost"), Some(&Value::String(expected)));
     }
 }

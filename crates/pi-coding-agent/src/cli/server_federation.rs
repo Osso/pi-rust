@@ -1,6 +1,6 @@
 //! Separate, mailbox-only Unix socket links between users on the same host.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,10 +8,10 @@ use std::time::Duration;
 use nix::unistd::{Uid, User};
 use pi_coding_agent_base::server_wire::{DecodedFrame, FrameDecoder, FrameWriteQueue, encode_frame, frame_object};
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::cli::server_daemon::bind_federation_listener;
@@ -22,6 +22,10 @@ use crate::core::host_relay::{FederationRelayOptions, HostRelay, start_federatio
 use crate::core::session_control_db::get_control_db_path;
 
 const VERSION: f64 = 1.0;
+const HELLO_MAX_BYTES: usize = 4096;
+const RELAY_MAX_BYTES: usize = 1024 * 1024;
+const MAX_PENDING_HELLOS: usize = 8;
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_MIN: Duration = Duration::from_secs(2);
 const RETRY_MAX: Duration = Duration::from_secs(30);
@@ -130,16 +134,22 @@ async fn run_federation(
 
 async fn accept_peers(federation: Arc<Federation>, listener: UnixListener, mut shutdown: watch::Receiver<bool>) {
     let mut connections = JoinSet::new();
+    let pending_hellos = Arc::new(Semaphore::new(MAX_PENDING_HELLOS));
     loop {
         tokio::select! {
             _ = wait_for_shutdown(&mut shutdown) => break,
             accepted = listener.accept() => match accepted {
                 Ok((socket, _)) => {
-                    connections.spawn(accept_peer(Arc::clone(&federation), socket, shutdown.clone()));
+                    if let Ok(permit) = Arc::clone(&pending_hellos).try_acquire_owned() {
+                        connections.spawn(accept_peer(Arc::clone(&federation), socket, shutdown.clone(), permit));
+                    }
                 }
                 Err(error) => {
                     log_error(&error.to_string().into());
-                    break;
+                    tokio::select! {
+                        _ = wait_for_shutdown(&mut shutdown) => break,
+                        _ = tokio::time::sleep(ACCEPT_RETRY) => {},
+                    }
                 }
             },
             Some(result) = connections.join_next(), if !connections.is_empty() => {
@@ -152,12 +162,18 @@ async fn accept_peers(federation: Arc<Federation>, listener: UnixListener, mut s
     while connections.join_next().await.is_some() {}
 }
 
-async fn accept_peer(federation: Arc<Federation>, socket: UnixStream, mut shutdown: watch::Receiver<bool>) {
+async fn accept_peer(
+    federation: Arc<Federation>,
+    socket: UnixStream,
+    mut shutdown: watch::Receiver<bool>,
+    permit: OwnedSemaphorePermit,
+) {
     let handshake = tokio::time::timeout(HELLO_TIMEOUT, accept_hello(&federation, socket));
     let result = tokio::select! {
         _ = wait_for_shutdown(&mut shutdown) => return,
         result = handshake => result,
     };
+    drop(permit);
     match result {
         Ok(Ok(link)) => run_link(&federation, link, false, shutdown).await,
         Ok(Err(error)) => log_error(&error),
@@ -300,44 +316,47 @@ async fn write_frame(writer: &mut OwnedWriteHalf, frame: &JsValue) -> Result<(),
 }
 
 struct FrameReader {
-    socket: OwnedReadHalf,
-    decoder: FrameDecoder,
-    pending: VecDeque<DecodedFrame>,
+    socket: BufReader<OwnedReadHalf>,
 }
 
 impl FrameReader {
     fn new(socket: OwnedReadHalf) -> Self {
         Self {
-            socket,
-            decoder: FrameDecoder::default(),
-            pending: VecDeque::new(),
+            socket: BufReader::new(socket),
         }
     }
 
-    async fn read_frame(&mut self) -> Result<Option<JsValue>, JsString> {
-        let mut buffer = [0_u8; 8192];
+    async fn read_frame(&mut self, limit: usize) -> Result<Option<JsValue>, JsString> {
         loop {
-            match self.pending.pop_front() {
-                Some(DecodedFrame::Object(frame)) => return Ok(Some(frame)),
-                Some(DecodedFrame::Invalid(_)) => return Err("Invalid federation frame".into()),
-                None => {}
+            let mut line = Vec::new();
+            let count = (&mut self.socket)
+                .take((limit + 1) as u64)
+                .read_until(b'\n', &mut line)
+                .await
+                .map_err(io_error)?;
+            if count > limit {
+                return Err(format!("Federation frame exceeds {limit} bytes").into());
             }
-            let count = self.socket.read(&mut buffer).await.map_err(io_error)?;
-            if count == 0 {
+            if count == 0 || line.last() != Some(&b'\n') {
                 return Ok(None);
             }
-            let _ = self
-                .decoder
-                .push(&buffer[..count], |frame| {
-                    self.pending.push_back(frame);
+            let mut frame = None;
+            let _ = FrameDecoder::default()
+                .push(&line, |decoded| {
+                    frame = Some(decoded);
                     std::ops::ControlFlow::Continue(())
                 })
                 .map_err(|error| JsString::from(error.to_string()))?;
+            match frame {
+                Some(DecodedFrame::Object(value)) => return Ok(Some(value)),
+                Some(DecodedFrame::Invalid(_)) => return Err("Invalid federation frame".into()),
+                None => {}
+            }
         }
     }
 
     async fn read_hello(&mut self) -> Result<JsValue, JsString> {
-        self.read_frame()
+        self.read_frame(HELLO_MAX_BYTES)
             .await?
             .ok_or_else(|| "Federation connection closed before hello".into())
     }
@@ -386,6 +405,7 @@ fn start_link_relay(
         local_host: federation.host.clone(),
         peer_identity,
         outbound,
+        allow: federation.settings.allow.clone(),
         send: Arc::new(move |frame| {
             let _ = output.enqueue(&frame_object([
                 ("type", JsValue::String("relay".into())),
@@ -409,7 +429,7 @@ async fn receive_relay_frames(
         let frame = tokio::select! {
             biased;
             Some(error) = errors.recv() => return Err(error),
-            frame = reader.read_frame() => frame?,
+            frame = reader.read_frame(RELAY_MAX_BYTES) => frame?,
         };
         let Some(frame) = frame else {
             return Ok(());
@@ -440,4 +460,27 @@ fn io_error(error: std::io::Error) -> JsString {
 
 fn log_error(error: &JsString) {
     eprintln!("pi server federation: {}", encode_node_utf8(error));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn frame_reader_enforces_per_frame_byte_limit() {
+        let (sender, receiver) = UnixStream::pair().unwrap();
+        let (_, mut writer) = sender.into_split();
+        let (reader, _) = receiver.into_split();
+        let mut reader = FrameReader::new(reader);
+        let frame = frame_object([("type", JsValue::String("federation_hello_ack".into()))]);
+        let encoded = encode_frame(&frame).unwrap();
+        writer.write_all(encoded.as_bytes()).await.unwrap();
+        writer.write_all(encoded.as_bytes()).await.unwrap();
+        assert_eq!(reader.read_frame(encoded.len()).await.unwrap(), Some(frame));
+        let error = reader.read_frame(encoded.len() - 1).await.unwrap_err();
+        assert_eq!(
+            error,
+            format!("Federation frame exceeds {} bytes", encoded.len() - 1).as_str()
+        );
+    }
 }

@@ -280,6 +280,22 @@ async fn registration_metadata_matches_the_pinned_typescript_registration() {
         .map(|command| json!({"name": command.name, "description": command.description}))
         .collect();
     let actual = json!({"commands": commands, "tools": tools});
+    let mut expected = expected;
+    // Approved Rust-only federation address syntax; all other registration fields stay frozen.
+    let send = expected["tools"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|tool| tool["name"] == json!("send_agent_message"))
+        .unwrap();
+    let description = &mut send["parameters"]["properties"]["toHost"]["description"];
+    assert_eq!(
+        *description,
+        json!("Target hostname for a session on another host; requires toSessionId. Omit for local delivery.")
+    );
+    *description = json!(
+        "Target hostname or user@host federated address for a session on another host or user; requires toSessionId. Omit for local delivery."
+    );
     let expected_tools = expected["tools"].as_array().expect("tools");
     let actual_tools = actual["tools"].as_array().expect("tools");
     assert_eq!(
