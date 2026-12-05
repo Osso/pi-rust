@@ -1,7 +1,6 @@
 //! Frozen search-only session history traversal, including compacted ancestors.
 use super::session_manager::{SessionEntry, SessionManagerError};
 use super::session_transcript::{create_session_transcript_read_stream, read_session_transcript_path};
-use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 
@@ -150,23 +149,10 @@ struct ChainLink {
     custom_type: Option<Option<JsString>>,
 }
 
-/// The fields `parse_entry` would expose, read without building the lossless value when possible.
-#[derive(serde::Deserialize)]
-struct LineSkeleton<'a> {
-    #[serde(rename = "type", borrow, default)]
-    entry_type: Option<Cow<'a, str>>,
-    #[serde(borrow, default)]
-    id: Option<Cow<'a, str>>,
-    #[serde(rename = "parentId", borrow, default)]
-    parent_id: Option<Cow<'a, str>>,
-    #[serde(rename = "customType", borrow, default)]
-    custom_type: Option<Cow<'a, str>>,
-}
-
 /// `None` for lines that are not entries. A line serde rejects (invalid UTF-8, duplicate or
 /// non-string chain fields, lone surrogates, deep nesting) takes the full lossless parse instead.
 fn chain_link(line: &[u8]) -> Option<ChainLink> {
-    let Ok(skeleton) = serde_json::from_slice::<LineSkeleton<'_>>(line) else {
+    let Some(skeleton) = super::session_manager::parse_entry_skeleton(line) else {
         let entry = parse_entry(line)?;
         return Some(ChainLink {
             id: entry.id().cloned(),

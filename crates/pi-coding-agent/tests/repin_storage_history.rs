@@ -189,6 +189,8 @@ fn write_edge_case_history(path: &std::path::Path) {
         // An escaped customType and a lone-surrogate field still decide exactly.
         r#"{"type":"custom","id":"escaped","parentId":"dup","timestamp":"t","customType":"w\u0061nted","x":"\ud800"}"#.to_owned(),
         entry("decoy", None, "\"escaped\" custom:wanted mention"),
+        // An array is not an entry; read positionally it would redirect the chain to `other`.
+        r#"["custom","escaped","other","wanted"]"#.to_owned(),
         // The compaction keeps only `kept`..`leaf` in memory, so older ancestors come from the file walk.
         entry("kept", Some("escaped"), "kept"),
         json!({"type":"compaction","id":"compaction","parentId":"kept","timestamp":"2025-01-01T00:00:00.000Z",

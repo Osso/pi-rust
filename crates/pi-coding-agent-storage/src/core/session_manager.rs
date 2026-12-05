@@ -1725,6 +1725,28 @@ pub(crate) fn parse_session_file_entry(line: impl Into<JsString>) -> Result<File
         .and_then(|value| pi_js_compat::js_json::from_value(&value).map_err(format_session_error))
 }
 
+/// The fields that classify an entry line and link it to its parent, read without building the
+/// lossless value. `None` sends the line to the full parse: not a JSON object, or serde rejects it
+/// (invalid UTF-8, duplicate or non-string fields, lone surrogates, deep nesting). A line accepted
+/// here is valid JSON, so the full parse accepts it too.
+#[derive(serde::Deserialize)]
+pub(crate) struct EntrySkeleton<'a> {
+    #[serde(rename = "type", borrow, default)]
+    pub(crate) entry_type: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    pub(crate) id: Option<Cow<'a, str>>,
+    #[serde(rename = "parentId", borrow, default)]
+    pub(crate) parent_id: Option<Cow<'a, str>>,
+    #[serde(rename = "customType", borrow, default)]
+    pub(crate) custom_type: Option<Cow<'a, str>>,
+}
+
+pub(crate) fn parse_entry_skeleton(line: &[u8]) -> Option<EntrySkeleton<'_>> {
+    // Derived struct deserializers also accept arrays positionally; only objects are entries.
+    let is_object = line.iter().find(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r')) == Some(&b'{');
+    is_object.then(|| serde_json::from_slice(line).ok()).flatten()
+}
+
 fn decode_utf8_lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -2003,6 +2025,32 @@ fn scan_session_entry_reverse(scan: &mut ReverseSessionScan, entry: SessionEntry
     scan.preceding_cwd.is_some()
 }
 
+/// Past the first kept entry the scan only follows ancestors to a `cwd_changed` entry. Decide a
+/// line from its skeleton when that is enough; `false` sends it to the full parse.
+fn skip_line_past_cutoff(scan: &mut ReverseSessionScan, line: &[u8]) -> bool {
+    if !scan.found_first_kept_entry || scan.allow_incomplete_trailing_entry {
+        return false;
+    }
+    let Some(skeleton) = parse_entry_skeleton(line) else {
+        return false;
+    };
+    let entry_type = skeleton.entry_type.as_deref();
+    if entry_type == Some("session") {
+        return true;
+    }
+    let id = JsString::from(skeleton.id.as_deref().unwrap_or_default());
+    if scan.required_parent_id.as_ref() != Some(&id) {
+        scan.has_inactive_entries = true;
+        return true;
+    }
+    if entry_type == Some("custom_message") && skeleton.custom_type.as_deref() == Some("cwd_changed") {
+        return false;
+    }
+    scan.required_parent_id = skeleton.parent_id.as_deref().map(JsString::from);
+    scan.preceding_cwd = None;
+    true
+}
+
 fn scan_complete_reverse_lines(
     scan: &mut ReverseSessionScan,
     pending: &[u8],
@@ -2010,8 +2058,9 @@ fn scan_complete_reverse_lines(
 ) -> Result<(Vec<u8>, Option<LoadedSessionEntries>), SessionManagerError> {
     let mut line_end = pending.len();
     while let Some(newline_index) = pending[..line_end].iter().rposition(|byte| *byte == b'\n') {
-        let line = decode_utf8_lossy(&pending[newline_index + 1..line_end]);
-        if let Some(entry) = parse_reverse_session_entry(scan, &line, file_path)?
+        let bytes = &pending[newline_index + 1..line_end];
+        if !skip_line_past_cutoff(scan, bytes)
+            && let Some(entry) = parse_reverse_session_entry(scan, &decode_utf8_lossy(bytes), file_path)?
             && scan_session_entry_reverse(scan, entry)
         {
             return Ok((Vec::new(), Some(scan.loaded_active_slice())));
@@ -2076,8 +2125,8 @@ fn read_current_version_session_entries(
         pending = remaining;
     }
 
-    let first_line = decode_utf8_lossy(&pending);
-    if let Some(entry) = parse_reverse_session_entry(&mut scan, &first_line, file_path)?
+    if !skip_line_past_cutoff(&mut scan, &pending)
+        && let Some(entry) = parse_reverse_session_entry(&mut scan, &decode_utf8_lossy(&pending), file_path)?
         && scan_session_entry_reverse(&mut scan, entry)
     {
         return Ok(Some(scan.loaded_active_slice()));
