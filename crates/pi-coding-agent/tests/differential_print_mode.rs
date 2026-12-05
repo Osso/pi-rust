@@ -825,6 +825,28 @@ fn print_text_skips_empty_initial_message_even_with_images() {
 }
 
 #[test]
+fn print_json_sends_initial_images_with_the_initial_message() {
+    let fixture = Fixture::new();
+    let (source, native) = fixture.run(
+        "print-json",
+        &["describe the image"],
+        json!([{
+            "text":"a pixel", "endTurn":"described", "toolId":"image-call",
+            "initialImages":[{"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=="}]
+        }]),
+    );
+    assert!(
+        native
+            .0
+            .iter()
+            .any(|line| line.contains(r#""role":"user""#) && line.contains(r#""mimeType":"image/png""#)),
+        "user message carries the initial image: {:?}",
+        native.0
+    );
+    compare_outcomes(&fixture, source, native);
+}
+
+#[test]
 fn print_text_omits_end_turn_only_messages() {
     let fixture = Fixture::new();
     compare(
