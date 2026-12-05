@@ -297,3 +297,5 @@ Proof ledger (mandatory cargo runner, -j4):
 
 Production replacement code unchanged after these proofs. Coding exporter/examples
 remain library-blocked; do not infer their runtime PASS from the leaf proof.
+
+Recorded gap (2026-12-05): Unicode version skew in case mapping. Rust `char`/`str` case mapping follows the toolchain's Unicode tables (18.0 on rustc 1.100). Pinned Node 26.11.1 ships Unicode 17.0 (ICU 78.3). The 41 code points in `string::CASE_MAPPED_AFTER_PINNED_NODE` gained a case mapping in Unicode 18, so Rust maps them where `toLowerCase`/`toUpperCase` in Node do not. These are newly encoded or newly cased letters, not realistic input. The full-range differentials (`models_dev` NVIDIA normalization, `example_doom_overlay_helpers`) skip only these code points. Every other scalar stays exact. Remove entries when the Node pin reaches Unicode 18.

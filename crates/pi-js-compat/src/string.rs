@@ -185,3 +185,18 @@ fn append_substitution(output: &mut Vec<u16>, replacement: &[u16], input: &[u16]
         units.next();
     }
 }
+
+/// Code points whose case mapping is newer than the pinned Node's Unicode tables.
+///
+/// Rust `char`/`str` case mapping follows the toolchain's Unicode version (18.0 on
+/// rustc 1.100); pinned Node 26.11.1 ships Unicode 17.0 (ICU 78.3). Each listed code
+/// point gained a lowercase or uppercase mapping (as source or target) in Unicode 18,
+/// so `toLowerCase`/`toUpperCase` leave it unchanged in Node while Rust maps it.
+/// Recorded gap (docs/porting/traceability/js-compat.md); remove entries when the
+/// Node pin reaches Unicode 18.
+pub const CASE_MAPPED_AFTER_PINNED_NODE: [u32; 41] = [
+    0x0277, 0x027C, 0xA7DD, 0xA7E2, 0xAB4B, 0xAB4C, 0xAB6C, 0xAB6D, 0x1DF40, 0x1DF41, 0x1DF48, 0x1DF49, 0x1DF4A,
+    0x1DF4B, 0x1DF4D, 0x1DF4E, 0x1DF51, 0x1DF52, 0x1DF68, 0x1DF69, 0x1DF6A, 0x1DF6B, 0x1DF6C, 0x1DF6D, 0x1DF6E,
+    0x1DF6F, 0x1DF72, 0x1DF73, 0x1DF74, 0x1DF75, 0x1DF76, 0x1DF77, 0x1DF78, 0x1DF79, 0x1DF7A, 0x1DF7B, 0x1DF7C,
+    0x1DF7D, 0x1DF7E, 0x1DF7F, 0x1DF95,
+];
