@@ -3793,68 +3793,73 @@ impl InteractiveMode {
     }
 
     async fn handle_slash_command(&self, name: &JsString, args: &JsString) -> Result<bool, CallbackError> {
-        let accepts_arguments = ["model", "export", "import", "cd", "name", "compact", "login"]
-            .iter()
-            .any(|command| name == *command);
+        // Built-in command names are ASCII; any other name is an extension command or template.
+        let Ok(command) = name.to_utf8() else {
+            return Ok(false);
+        };
+        let accepts_arguments = matches!(
+            command.as_str(),
+            "model" | "export" | "import" | "cd" | "name" | "compact" | "login"
+        );
         if !args.is_empty() && !accepts_arguments {
             return Ok(false);
         }
         // Frozen clears the editor before awaiting these long-running commands, so a draft typed meanwhile
         // survives; the remaining built-ins clear after they finish.
-        let clears_before = ["scoped-models", "model", "clone", "new", "compact", "reload"]
-            .iter()
-            .any(|command| name == *command)
-            || (name == "login" && !args.is_empty());
+        let clears_before = matches!(
+            command.as_str(),
+            "scoped-models" | "model" | "clone" | "new" | "compact" | "reload"
+        ) || (command == "login" && !args.is_empty());
         if clears_before {
             self.clear_editor()?;
         }
-        match name {
-            value if value == "hotkeys" => self.handle_hotkeys_command(),
-            value if value == "settings" => {
+        match command.as_str() {
+            "hotkeys" => self.handle_hotkeys_command(),
+            "settings" => {
                 self.show_settings_selector();
             }
-            value if value == "scoped-models" => {
+            "scoped-models" => {
                 self.show_models_selector().await?;
             }
-            value if value == "model" => {
+            "model" => {
                 let search = (!args.is_empty()).then(|| args.to_owned());
                 self.handle_model_command(search).await?;
             }
-            value if value == "export" => {
+            "export" => {
                 self.handle_export_command(js_format!("/export {}", args)).await;
             }
-            value if value == "import" => {
+            "import" => {
                 self.handle_import_command(js_format!("/import {}", args)).await?;
             }
-            value if value == "share" => {
+            "share" => {
                 self.handle_share_command().await;
             }
-            value if value == "copy" => {
+            "copy" => {
                 self.handle_copy_command().await;
             }
-            value if value == "cd" => {
+            "cd" => {
                 self.handle_cd_command(js_format!("/cd {}", args)).await;
             }
-            value if value == "name" => self.handle_name_command(args)?,
-            value if value == "unname" => self.handle_unname_command()?,
-            value if value == "session" => self.handle_session_command(),
-            value if value == "tools" => self.handle_tools_command(),
-            value if value == "extensions" => self.handle_extensions_command(),
-            value if value == "changelog" => self.handle_changelog_command()?,
-            value if value == "fork" => self.show_user_message_selector(),
-            value if value == "clone" => self.handle_clone_command().await?,
-            value if value == "tree" => self.show_tree_selector(None, None),
-            value if value == "trust" => self.show_trust_selector(),
-            value if value == "login" => {
+            "name" => self.handle_name_command(args)?,
+            "unname" => self.handle_unname_command()?,
+            "session" => self.handle_session_command(),
+            "tools" => self.handle_tools_command(),
+            "extensions" => self.handle_extensions_command(),
+            "changelog" => self.handle_changelog_command()?,
+            "fork" => self.show_user_message_selector(),
+            "clone" => self.handle_clone_command().await?,
+            "tree" => self.show_tree_selector(None, None),
+            "trust" => self.show_trust_selector(),
+            "login" => {
                 if args.is_empty() {
                     self.show_oauth_selector(false).await;
                 } else {
                     self.handle_login_command(args).await;
                 }
             }
-            value if value == "logout" => self.show_oauth_selector(true).await,
-            value if value == "new" => self.handle_clear_command().await,
-            value if value == "continue" => {
+            "logout" => self.show_oauth_selector(true).await,
+            "new" => self.handle_clear_command().await,
+            "continue" => {
                 if self.session().is_streaming() {
                     self.cancel_streaming_and_submit_queued_messages().await?;
                     return Ok(true);
@@ -3865,16 +3870,16 @@ impl InteractiveMode {
                     }
                 }
             }
-            value if value == "compact" => {
+            "compact" => {
                 let instructions = (!args.is_empty()).then(|| JsString::from(args));
                 self.handle_compact_command(instructions).await;
             }
-            value if value == "reload" => self.handle_reload_command().await,
-            value if value == "resume" => self.show_session_selector(),
-            value if value == "agents" => self.show_agent_switcher(),
-            value if value == "quit" => self.shutdown_requested.set(true),
-            value if value == "arminsayshi" => self.handle_armin_says_hi(),
-            value if value == "dementedelves" => self.handle_demented_delves(),
+            "reload" => self.handle_reload_command().await,
+            "resume" => self.show_session_selector(),
+            "agents" => self.show_agent_switcher(),
+            "quit" => self.shutdown_requested.set(true),
+            "arminsayshi" => self.handle_armin_says_hi(),
+            "dementedelves" => self.handle_demented_delves(),
             // Extension commands and templates reach `session.prompt` like ordinary text.
             _ => return Ok(false),
         }
