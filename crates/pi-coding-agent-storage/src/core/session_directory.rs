@@ -81,22 +81,29 @@ pub fn reconcile_session_runtime_bindings(
     reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options), None).map(|_| ())
 }
 
-/// Another live Pi process that holds `session_id` as its main session, after retiring dead listeners.
+/// Another live Pi process that writes `session_id`, after retiring dead main listeners. Rust-only:
+/// an in-process child agent holds its transcript under its agent ID, so those listeners count too.
 pub fn find_other_session_writer(
     control_db_path: &JsString,
     session_id: &JsString,
     options: &SessionDirectoryOptions,
 ) -> Result<Option<u32>, ControlDbError> {
-    let bindings = reconcile_current_main_session_bindings(
-        control_db_path,
-        resolve_now_ms(options),
-        &runtime_probe(options),
-        Some(session_id),
-    )?;
-    Ok(bindings
+    let probe = runtime_probe(options);
+    let bindings =
+        reconcile_current_main_session_bindings(control_db_path, resolve_now_ms(options), &probe, Some(session_id))?;
+    let own_pid = std::process::id();
+    if let Some(pid) = bindings
         .get(session_id)
         .map(|binding| binding.pid)
-        .filter(|pid| *pid != std::process::id()))
+        .filter(|pid| *pid != own_pid)
+    {
+        return Ok(Some(pid));
+    }
+    Ok(list_runtime_mailbox_listeners(control_db_path)?
+        .into_iter()
+        .filter(|listener| &listener.session_id == session_id && listener.agent_id.is_some())
+        .map(|listener| listener.pid)
+        .find(|pid| *pid != own_pid && probe(*pid)))
 }
 
 fn reconcile_current_main_session_bindings(

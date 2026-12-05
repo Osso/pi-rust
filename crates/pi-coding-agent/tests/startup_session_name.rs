@@ -269,3 +269,62 @@ fn concurrent_session_opens_leave_exactly_one_writer() {
         assert!(winner.wait().unwrap().success());
     }
 }
+
+#[test]
+fn live_in_process_child_transcript_is_refused() {
+    use pi_coding_agent::core::session_control_db::{
+        RuntimeMailboxAddress, RuntimeMailboxRegistrationOptions, read_runtime_mailbox_listener,
+        register_runtime_mailbox_listener,
+    };
+    let dirs = setup();
+    let child = dirs.session_file.display().to_string();
+    let parent_file = dirs.session_file.with_file_name("parent.jsonl");
+    let mut parent = spawn_rpc_writer(&dirs, &parent_file.display().to_string());
+    let control_db_path = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dirs.state_dir.as_os_str()));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while pi_coding_agent::core::session_control_db::list_runtime_mailbox_listeners(control_db_path.clone())
+        .unwrap()
+        .iter()
+        .all(|listener| listener.pid != parent.id())
+    {
+        assert!(std::time::Instant::now() < deadline, "parent never registered");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // An in-process child agent registers its own transcript under its agent ID, in the parent's process.
+    let child_address = RuntimeMailboxAddress {
+        agent_id: Some("child-agent".into()),
+        session_id: "startup-session".into(),
+    };
+    register_runtime_mailbox_listener(
+        control_db_path.clone(),
+        &child_address,
+        parent.id(),
+        None,
+        RuntimeMailboxRegistrationOptions {
+            runtime_instance_id: Some("child-runtime".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        read_runtime_mailbox_listener(control_db_path.clone(), &child_address)
+            .unwrap()
+            .is_some()
+    );
+    let before = std::fs::read(&dirs.session_file).unwrap();
+    let second = ["--session", &child, "--model", "missing-model", "-p", "hi"];
+
+    let refused = run_cli(&second, &dirs);
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    let message = format!(
+        "Error: Session startup-session is already open in pi process {}. Attach to it through pi server instead.",
+        parent.id()
+    );
+    assert!(refused.stderr.contains(&message), "{}", refused.stderr);
+    assert_eq!(std::fs::read(&dirs.session_file).unwrap(), before);
+
+    drop(parent.stdin.take());
+    assert!(parent.wait().unwrap().success());
+    let reopened = run_cli(&second, &dirs);
+    assert!(!reopened.stderr.contains("already open"), "{}", reopened.stderr);
+}

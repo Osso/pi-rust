@@ -8,7 +8,7 @@ Rust: `crates/pi-coding-agent-storage/src/core/session_directory.rs`.
 |---|---|---|
 | `SessionDirectoryOptions` | `SessionDirectoryOptions` (`now_ms`, `include_ended`, `include_subagents`, `is_runtime_process_alive`) | `tests/session_directory.rs`; differential scenarios; server-worker direct-ID summary comparison |
 | `reconcileSessionRuntimeBindings` | `reconcile_session_runtime_bindings` | `retires_stale_listeners_while_listing`, differential |
-| Rust-only `find_other_session_writer` (startup single-writer guard) | `find_other_session_writer` | `startup_session_name::second_writer_is_refused_while_another_process_holds_the_session` |
+| Rust-only `find_other_session_writer` (startup single-writer guard) | `find_other_session_writer` | `startup_session_name::second_writer_is_refused_while_another_process_holds_the_session`, `startup_session_name::live_in_process_child_transcript_is_refused` (Rust-only delta: agent-ID listeners count) |
 | `listSessions` | `list_sessions` | 12 behavioral tests; `session_directory_list_differential` (6 scenarios) |
 | private `resolveNow`, `healthBySessionId`, `newestMetadataBySessionId` | same private helpers | exercised through `listSessions` |
 | private `reconcileCurrentMainSessionBindings` (listener sort by `updatedAt` desc then `sessionId` localeCompare) | `reconcile_current_main_session_bindings` (`pi_js_compat::collator::locale_compare`) | duplicate-pid and duplicate-metadata differential scenarios |
