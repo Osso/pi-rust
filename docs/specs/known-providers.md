@@ -4,7 +4,7 @@ Frozen `packages/ai/src/types.ts:32–68` exports KnownProvider as an ordered st
 
 ## What it must do
 
-- [ ] Retain 33 of the 36 frozen literals in source order, including `openai-codex-team`. Omit the three direct built-ins named in the [removal decision](retired-direct-providers.md). Azure, Radius, Baseten, and Qwen have no frozen provider literals.
+- [x] Retain 33 of the 36 frozen literals in source order, including `openai-codex-team`. Omit the three direct built-ins named in the [removal decision](retired-direct-providers.md). Azure, Radius, Baseten, and Qwen have no frozen provider literals.
 - [x] Continue accepting arbitrary custom ProviderId strings; removal from KnownProvider is not an API-adapter ban.
 - [x] Remove source-absent Radius provider/config and coding-agent constant/export consumers; retain real orchestrator Radius coordination.
 
