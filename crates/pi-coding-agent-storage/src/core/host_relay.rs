@@ -37,7 +37,6 @@ pub struct FederationRelayOptions {
     pub local_host: JsString,
     pub peer_identity: JsString,
     pub outbound: bool,
-    pub allow: Vec<JsString>,
     pub send: RelaySend,
     pub poll_ms: Option<u64>,
     pub error_pause_ms: Option<u64>,
@@ -47,11 +46,7 @@ pub struct FederationRelayOptions {
 
 enum RelayRoute {
     Host(RelayRole),
-    Federation {
-        local_identity: JsString,
-        outbound: bool,
-        allow: Vec<JsString>,
-    },
+    Federation { local_identity: JsString, outbound: bool },
 }
 
 struct RelayOptions {
@@ -264,23 +259,16 @@ impl RelayState {
                 RelayRoute::Federation {
                     outbound: false,
                     local_identity,
-                    allow,
                 },
                 RelayFrame::Mailbox(message),
             ) => {
                 let message = rewrite_federation_mailbox(message, local_identity, options)?;
-                let notice_allowed = message
-                    .data
-                    .get("senderHost")
-                    .and_then(JsValue::as_string)
-                    .is_some_and(|origin| allow.contains(origin));
                 import_relay_mailbox_for_link(
                     &options.control_db_path,
                     &options.peer,
                     &message,
                     &options.host,
                     MailboxLinkKind::Federation,
-                    notice_allowed,
                 )?;
                 (options.send)(RelayFrame::Ack {
                     kind: "mailbox".into(),
@@ -374,7 +362,7 @@ fn rewrite_federation_mailbox(
     }
     if !is_federable_mail(&message.data, &message.message_id) {
         return Err(ControlDbError::new(
-            "Federation accepts only ordinary messages and delivery notices with a body",
+            "Federation accepts only ordinary messages with a body within the size limit",
         ));
     }
     let origin_host = federation_origin_host(&message, &options.host)?;
@@ -479,7 +467,6 @@ pub fn start_federation_relay(options: FederationRelayOptions) -> HostRelay {
         route: RelayRoute::Federation {
             local_identity: options.local_identity,
             outbound: options.outbound,
-            allow: options.allow,
         },
         send: options.send,
         poll_ms: options.poll_ms,

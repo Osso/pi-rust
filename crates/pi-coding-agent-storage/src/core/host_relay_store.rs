@@ -265,7 +265,7 @@ pub fn import_relay_mailbox(
     message: &RelayMailbox,
     host: &JsString,
 ) -> Result<(), ControlDbError> {
-    import_relay_mailbox_for_link(path, peer, message, host, MailboxLinkKind::Host, true)
+    import_relay_mailbox_for_link(path, peer, message, host, MailboxLinkKind::Host)
 }
 
 pub fn import_relay_mailbox_for_link(
@@ -274,7 +274,6 @@ pub fn import_relay_mailbox_for_link(
     message: &RelayMailbox,
     host: &JsString,
     link: MailboxLinkKind,
-    notice_allowed: bool,
 ) -> Result<(), ControlDbError> {
     let mut data = message
         .data
@@ -305,7 +304,8 @@ pub fn import_relay_mailbox_for_link(
         return Ok(());
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;
-    if notice_allowed {
+    // Only ordinary messages cross a user boundary, so federated mail gets no system notice.
+    if link == MailboxLinkKind::Host {
         queue_not_running_notice_if_needed(path, &sender_host, host, message, &inbound)?;
     }
     Ok(())

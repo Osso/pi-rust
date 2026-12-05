@@ -405,7 +405,6 @@ fn start_link_relay(
         local_host: federation.host.clone(),
         peer_identity,
         outbound,
-        allow: federation.settings.allow.clone(),
         send: Arc::new(move |frame| {
             let _ = output.enqueue(&frame_object([
                 ("type", JsValue::String("relay".into())),

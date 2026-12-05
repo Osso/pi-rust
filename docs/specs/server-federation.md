@@ -39,7 +39,7 @@ Federation lets two Unix users' `pi server` daemons exchange runtime-mailbox **m
 - [x] Inbound mail sets `senderHost` to `<peer user>@<origin host>`. The origin host is the incoming `senderHost` host part, or LOCAL when it is missing. The sender cannot choose the user part.
 - [x] Inbound mail whose `recipientHost` is not this daemon's identity, or whose host part is not LOCAL, is rejected. It is never forwarded.
 - [x] The dialing side sends; the accepting side receives and acknowledges. Outbound sequences, ACK, retry, expiry and replay protection use separate federation counters keyed by peer identity, independent of hub/spoke counters. Keep one dialer per allowed same-host peer, reconnect on closure with a bounded retry delay, and stop and await connection tasks on daemon shutdown; abort the relay poll timer.
-- [x] A not-running notice for federated mail goes back to the sender as system mail only if the qualified sender address is in the receiver allowlist. Ordinary messages require a nonempty string body; other mailbox kinds do not cross except delivery notices. Imported message IDs are federation-scoped. Drop and report non-federable outbound rows.
+- [x] Only `kind:"message"` mail with a nonempty string body and at most 512 KiB of serialized data crosses; the tool rejects anything else at send time. Federated mail to an offline recipient queues no not-running notice (no system mail crosses a user boundary). Imported message IDs are federation-scoped. Non-federable outbound rows are dropped and reported, so they never block later mail.
 
 ### Replies
 
@@ -60,7 +60,7 @@ Federation lets two Unix users' `pi server` daemons exchange runtime-mailbox **m
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/host_relay_protocol.rs`: address/settings validation, exact mailbox selection and ACK, sender identity and prompt header, frame rejection, replay, hub/spoke routing, and system notices.
+- `crates/pi-coding-agent/tests/host_relay_protocol.rs`: address/settings validation, exact mailbox selection and ACK, sender identity and prompt header, frame rejection, replay, hub/spoke routing, no notice for offline recipients, and oversized-mail drop.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs`: allowlist rejection, malformed addresses, allowed queueing, and same-user normalization. See [storage/tool traceability](../porting/traceability/federation.md).
 - `crates/pi-coding-agent/tests/server_federation.rs`: real same-UID daemons exchange mail and ACK it, reject a peer that is not allowlisted, and reject a channel frame or normal server command after a valid hello. Tests also check socket mode, setgid directory group inheritance, shutdown cleanup, invalid hello host/version/self, idle handshake timeout, and missing directory or absent settings without disrupting the normal server.
 - `crates/pi-coding-agent/src/cli/server_daemon/socket_tests.rs`: socket mode at creation, listen readiness, and unchanged daemon umask during successful and failed binds for both socket types.

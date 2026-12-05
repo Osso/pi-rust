@@ -12,7 +12,8 @@ User-approved 2026-12-04; no frozen TypeScript module or wire fixture exists. Co
 | Explicit store link kind and independent counters | `host_relay_protocol::hub_id_with_at_sign_relays_plain_host_mail`, `host_relay_protocol::federation_and_host_links_use_independent_sequences` |
 | Rejected frames stop the relay and invoke `on_error`; daemon must close the link | `host_relay_protocol::federation_rejects_disallowed_frame_and_stops_receive` |
 | Spoke → hub → spoke → local federation queue, origin host preserved | `host_relay_protocol::federation_cross_host_route_enters_local_federation_queue` |
-| Offline recipient notice routed back to allowlisted peer as system mail | `host_relay_protocol::federation_not_running_notice_routes_back_as_system_mail` |
+| Offline recipient: mail stored, no system notice crosses back | `host_relay_protocol::federation_offline_recipient_gets_mail_without_a_return_notice` |
+| Oversized outbound mail dropped and reported; next mail delivered | `host_relay_protocol::federation_drops_oversized_outbound_mail_and_delivers_the_next_message` |
 
 Federation reuses existing mailbox rows, 24-hour expiry, separate `fed-in:` / `fed-out:` persistent sequence counters, and the lossless mailbox/ACK frame format. Imported message IDs and store keys are namespaced by authenticated peer identity; it does not invoke inspection or question-answer imports. Protocol errors are fatal to the federation link (normal hub/spoke pause behavior is unchanged). Daemon listener, peer-credential authentication, and dialer: [server federation](server-federation.md).
 

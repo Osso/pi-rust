@@ -683,7 +683,7 @@ fn enqueue_runtime_session_message(
             || !crate::core::federation::is_federable_mail(&data, &message.id)
         {
             return Err(HandlerError::new(
-                "Federated sends accept only ordinary messages with a nonempty body.",
+                "Federated sends accept only ordinary messages with a nonempty body of at most 512 KiB.",
             ));
         }
     }

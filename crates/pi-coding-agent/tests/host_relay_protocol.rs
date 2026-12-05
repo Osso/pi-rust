@@ -214,7 +214,6 @@ fn federation_capture(path: &JsString, local: &str, peer: &str, outbound: bool) 
         local_host: "host".into(),
         peer_identity: peer.into(),
         outbound,
-        allow: vec![peer.into()],
         send: Arc::new(move |frame| sink.lock().unwrap().push(frame)),
         on_error: Some(Arc::new(move |error| reports.lock().unwrap().push(error))),
         poll_ms: None,
@@ -354,7 +353,7 @@ async fn federation_rejects_disallowed_frame_and_stops_receive() {
 }
 
 #[tokio::test]
-async fn federation_not_running_notice_routes_back_as_system_mail() {
+async fn federation_offline_recipient_gets_mail_without_a_return_notice() {
     let temp = tempfile::tempdir().unwrap();
     let path = db(&temp, "offline.sqlite");
     let capture = federation_capture(&path, "allison@host", "osso@host", false);
@@ -362,26 +361,32 @@ async fn federation_not_running_notice_routes_back_as_system_mail() {
     message["data"]["kind"] = json!("message");
     capture.relay.receive(&JsValue::from(message));
     let messages = pending(&path);
-    assert_eq!(messages.len(), 2);
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].sender_host, Some("osso@host".into()));
     assert!(
-        messages
-            .iter()
-            .any(|message| message.sender_host == Some("osso@host".into()))
+        next_relay_mailbox_for_link(&path, &"osso@host".into(), None, MailboxLinkKind::Federation)
+            .unwrap()
+            .is_none(),
+        "no system notice is queued back across the user boundary"
     );
-    let notice = next_relay_mailbox_for_link(&path, &"osso@host".into(), None, MailboxLinkKind::Federation)
-        .unwrap()
-        .unwrap();
-    assert_eq!(notice.message_id, "federated:osso@host:1-not-running");
-    assert_eq!(notice.data.get("kind"), Some(&JsValue::String("system".into())));
-    assert_eq!(
-        notice.data.get("recipientHost"),
-        Some(&JsValue::String("osso@host".into()))
-    );
-    let origin = db(&temp, "origin.sqlite");
-    let return_link = federation_capture(&origin, "osso@host", "allison@host", false);
-    return_link.relay.receive(&RelayFrame::Mailbox(notice).to_value());
-    assert_eq!(pending(&origin)[0].sender_host, Some("allison@host".into()));
-    assert_eq!(pending(&origin).len(), 1);
+    assert!(capture.errors.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn federation_drops_oversized_outbound_mail_and_delivers_the_next_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = db(&temp, "oversized.sqlite");
+    let oversized = "x".repeat(pi_coding_agent::core::federation::FEDERATION_MAX_MAIL_BYTES + 1);
+    queue(&path, "allison@host", "too-large", &oversized);
+    queue(&path, "allison@host", "small", "after the large one");
+    let capture = federation_capture(&path, "osso@host", "allison@host", true);
+    let frames = capture.frames.lock().unwrap().clone();
+    assert_eq!(frames.len(), 1);
+    let RelayFrame::Mailbox(message) = &frames[0] else {
+        panic!("expected mail")
+    };
+    assert_eq!(message.message_id, "small");
+    assert_eq!(capture.errors.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

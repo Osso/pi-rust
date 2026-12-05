@@ -87,13 +87,16 @@ pub(crate) fn relay_destination_host(value: &JsString) -> Result<JsString, JsStr
     Ok(parse_federated_address(value)?.map_or_else(|| value.clone(), |address| address.host))
 }
 
-/// Federation transports ordinary messages and generated delivery notices only.
+/// Serialized mail data limit; the receiving link caps whole relay frames at 1 MiB.
+pub const FEDERATION_MAX_MAIL_BYTES: usize = 512 * 1024;
+
+/// Federation transports ordinary messages only.
 pub fn is_federable_mail(data: &JsValue, message_id: &JsString) -> bool {
-    let kind = data.get("kind").and_then(JsValue::as_string);
-    let ordinary = kind.is_some_and(|kind| kind == "message");
-    let notice = kind.is_some_and(|kind| kind == "system")
-        && message_id.starts_with("federated:")
-        && message_id.ends_with("-not-running");
+    let ordinary = data
+        .get("kind")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == "message");
+    let within_limit = pi_js_compat::js_json::stringify_lossless(data).len() <= FEDERATION_MAX_MAIL_BYTES;
     let has_body = data
         .get("body")
         .and_then(JsValue::as_string)
@@ -107,5 +110,5 @@ pub fn is_federable_mail(data: &JsValue, message_id: &JsString) -> bool {
     ]
     .iter()
     .any(|prefix| message_id.starts_with(*prefix));
-    (ordinary || notice) && has_body && !reserved && data.get("fromUser") != Some(&JsValue::Bool(true))
+    ordinary && within_limit && has_body && !reserved && data.get("fromUser") != Some(&JsValue::Bool(true))
 }
