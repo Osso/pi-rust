@@ -11,8 +11,8 @@
 
 ### Eligibility
 - [x] Refuse a session with a running turn with `not_idle` and leave it on its source machine.
-- [ ] Refuse a session that is compacting with `not_idle` and leave it on its source machine.
-- [ ] Refuse running sub-agents, background jobs, and sessions open in an external pi process with `not_idle` and a useful reason.
+- [x] Refuse a session that is compacting with `not_idle` and leave it on its source machine.
+- [x] Refuse running sub-agents, background jobs, and sessions open in an external pi process with `not_idle` and a useful reason.
 - [x] Stop an idle server-owned worker before the move.
 - [x] Refuse an active target copy with `already_exists`.
 
@@ -51,13 +51,12 @@
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/server_remote.rs`
+- `crates/pi-coding-agent/tests/server_remote.rs` — includes `a_running_turn_is_not_moved`, `a_compacting_session_is_not_moved` and `sub_agents_background_jobs_and_external_writers_block_a_move`, each on a native and a frozen hub with exact `not_idle` reasons.
 - `crates/pi-coding-agent/tests/server_move_folder.rs`
 - `crates/pi-coding-agent/tests/server_move_tail.rs`
 
 ## Known gaps (current cycle)
 
-- [ ] Tests do not yet cover running sub-agents, background jobs, or an external terminal writer.
 - [ ] Tests do not yet assert the exact 1 MiB chunk acknowledgement boundary or incomplete-transfer cleanup.
 - [ ] The move transfers transcript files and session metadata, but it does not transfer multi-agent records or mailbox state.
 - [ ] Temporary files can remain on the target if the source stops during a transfer.

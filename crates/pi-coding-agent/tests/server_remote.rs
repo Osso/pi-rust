@@ -933,6 +933,197 @@ async fn a_running_turn_is_not_moved() {
     }
 }
 
+#[tokio::test]
+async fn a_compacting_session_is_not_moved() {
+    for hub_engine in [Engine::Native, Engine::Frozen] {
+        let mut model = Model::new().await;
+        let mut hub_machine = Machine::new(hub_engine, "hub-id", model.endpoint, None);
+        // Keep only the newest two messages, so the first turn is old enough to compact.
+        hub_machine.settings["compaction"] = json!({"keepRecentMessages":2});
+        hub_machine.write_settings();
+        let spoke_engine = match hub_engine {
+            Engine::Native => Engine::Frozen,
+            Engine::Frozen => Engine::Native,
+        };
+        let spoke_machine = Machine::new(spoke_engine, "spoke-id", model.endpoint, Some(&hub_machine));
+        let (hub, mut client) = hub_machine.start_daemon().await;
+        let (spoke, spoke_client) = spoke_machine.start_daemon().await;
+        wait_online(&mut client, "spoke-id").await;
+        let session = Session::start(&mut client, json!(hub_machine.path("work")), false).await;
+        for message in ["old question", "latest question"] {
+            session
+                .rpc_data(&mut client, json!({"type":"prompt","message":message}))
+                .await;
+            // Answer every model call of the turn (reminders can add follow-ups) until it settles.
+            loop {
+                if let Ok(request) = tokio::time::timeout(Duration::from_millis(500), model.next()).await {
+                    request
+                        .respond(Some("Noted."), "end_turn", json!({"reason":"done"}))
+                        .await;
+                    continue;
+                }
+                if session.rpc_data(&mut client, json!({"type":"get_state"})).await["isStreaming"] == false {
+                    break;
+                }
+            }
+        }
+        let mut compact_client = Client::new(
+            UnixStream::connect(hub_machine.socket_path())
+                .await
+                .expect("compact client socket"),
+        );
+        let compact_command =
+            json!({"sessionId":session.id,"runtimeInstanceId":session.runtime,"command":{"type":"compact"}});
+        let attach = json!({"sessionId":session.id,"mode":"control"});
+        client
+            .checked(
+                "detach_session",
+                json!({"sessionId":session.id,"runtimeInstanceId":session.runtime}),
+            )
+            .await;
+        compact_client.checked("attach_session", attach).await;
+        let compaction = tokio::spawn(async move { compact_client.request("session_rpc", compact_command).await });
+        let mut compaction = compaction;
+        let held_summary = tokio::select! {
+            request = model.next() => request,
+            reply = &mut compaction => panic!("compaction finished without a model call: {reply:?}"),
+        };
+
+        let refused = refused_move(&mut client, &session.id).await;
+        assert!(
+            refused.as_str().unwrap().contains("it is compacting"),
+            "{hub_engine:?} hub: {refused}"
+        );
+        assert!(spoke_machine.live_sessions().is_empty());
+        held_summary
+            .respond(
+                Some("Summary of the old question."),
+                "end_turn",
+                json!({"reason":"done"}),
+            )
+            .await;
+        // Compaction can make further summary calls; answer them until it replies.
+        let compacted = loop {
+            tokio::select! {
+                request = model.next() => {
+                    request.respond(Some("Summary."), "end_turn", json!({"reason":"done"})).await;
+                }
+                reply = &mut compaction => break reply.expect("compaction task"),
+            }
+        };
+        assert_eq!(compacted["data"]["response"]["success"], true, "{compacted}");
+        drop(spoke_client);
+        spoke.stop().await;
+        hub.stop().await;
+        model.finish().await.unwrap();
+    }
+}
+
+fn seed_active_agent(machine: &Machine, session_path: &Path, id: &str, name: &str, agent_type: &str, lifecycle: &str) {
+    let now = "2026-11-30T12:00:00.000Z";
+    let agent = json!({"id":id,"parentId":"main","displayName":name,"agentType":agent_type,"lifecycle":lifecycle,
+        "revision":1,"createdAt":now,"updatedAt":now,"cwd":path_text(&machine.path("work")),
+        "permission":{"policy":"on-request","narrowed":true},"model":{"providerId":"headless-faux","modelId":"headless-faux-1"}});
+    pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent(
+        &pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&machine.path("state"))),
+        &path_text(session_path),
+        &id.into(),
+        &(&agent).into(),
+    )
+    .expect("seed agent record");
+}
+
+async fn refused_move(client: &mut Client, id: &str) -> Value {
+    let refused = client
+        .request("move_session", json!({"sessionId":id,"toHostId":"spoke-id"}))
+        .await;
+    assert_eq!(refused["success"], false, "{refused}");
+    assert_eq!(refused["error"]["code"], "not_idle", "{refused}");
+    refused["error"]["message"].clone()
+}
+
+#[tokio::test]
+async fn sub_agents_background_jobs_and_external_writers_block_a_move() {
+    for hub_engine in [Engine::Native, Engine::Frozen] {
+        let provider = "127.0.0.1:0".parse().unwrap();
+        let hub_machine = Machine::new(hub_engine, "hub-id", provider, None);
+        let spoke_engine = match hub_engine {
+            Engine::Native => Engine::Frozen,
+            Engine::Frozen => Engine::Native,
+        };
+        let spoke_machine = Machine::new(spoke_engine, "spoke-id", provider, Some(&hub_machine));
+        let id = "123e4567-e89b-12d3-a456-426614174011";
+        let transcript = seed_movable_session(&hub_machine, id, "Busy session");
+        seed_active_agent(&hub_machine, &transcript, "agent_1", "helper", "explore", "running");
+        seed_active_agent(
+            &hub_machine,
+            &transcript,
+            "bash_1",
+            "sleep job",
+            "background",
+            "running",
+        );
+        let (hub, mut client) = hub_machine.start_daemon().await;
+        let (spoke, spoke_client) = spoke_machine.start_daemon().await;
+        wait_online(&mut client, "spoke-id").await;
+
+        assert_eq!(
+            refused_move(&mut client, id).await,
+            "Only an idle session can move: sub-agents are running: helper (running); background jobs are running: sleep job.",
+            "{hub_engine:?} hub"
+        );
+
+        // With the agents finished, a pi process outside the server still owns the transcript.
+        seed_active_agent(&hub_machine, &transcript, "agent_1", "helper", "explore", "completed");
+        seed_active_agent(
+            &hub_machine,
+            &transcript,
+            "bash_1",
+            "sleep job",
+            "background",
+            "completed",
+        );
+        let mut external = hub_machine
+            .command()
+            .args(["--mode", "rpc", "--session"])
+            .arg(&transcript)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("external pi writer");
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let sessions = client.checked("list_sessions", json!({})).await;
+                let live = sessions["sessions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|session| session["sessionId"] == id && session["status"] != "ended");
+                if live {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the server lists the external writer as live");
+        assert_eq!(
+            refused_move(&mut client, id).await,
+            "Only an idle session can move: it is open in a pi process that this server does not own (a terminal); quit it there first.",
+            "{hub_engine:?} hub"
+        );
+        external.kill().await.unwrap();
+
+        assert!(spoke_machine.live_sessions().is_empty());
+        assert!(transcript.is_file(), "a refused move leaves the transcript in place");
+        drop(spoke_client);
+        spoke.stop().await;
+        hub.stop().await;
+    }
+}
+
 fn seed_compacted_session(machine: &Machine, id: &str, old_text: &str) -> PathBuf {
     let timestamp = "2026-11-30T13:00:00.000Z";
     let session_path = machine.path(&format!("sessions/{timestamp}_{id}.jsonl"));
