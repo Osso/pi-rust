@@ -17,6 +17,8 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
+GOLDEN_BLESS_ENV = "PI_BLESS_MODE_GOLDENS"
+GOLDEN_DIRECTORY = ROOT / "crates/pi-coding-agent/tests/fixtures/modes"
 # Set for every guarded process. A guard that sees it is nested and shares its
 # parent's private TMPDIR; the outermost guard never exposes the host TMPDIR.
 NESTED_MARKER = "PI_TEST_GUARD_NESTED"
@@ -104,6 +106,7 @@ def private_environment(state, test_tools, node_directory=None):
         "CARGO_MANIFEST_DIR",
         "CARGO_TARGET_DIR",
         "LLVM_PROFILE_FILE",
+        GOLDEN_BLESS_ENV,
     ]:
         if key in os.environ:
             environment[key] = os.environ[key]
@@ -138,6 +141,8 @@ def enter(command):
     state = Path(os.environ["PI_CODING_AGENT_DIR"]).parent
     for writable in dict.fromkeys([state, Path(os.environ["TMPDIR"])]):
         bind(devices, writable, writable=True)
+    if GOLDEN_BLESS_ENV in os.environ:
+        bind(devices, GOLDEN_DIRECTORY, writable=True)
     # Drop bootstrap capabilities before the device namespace and test process.
     os.execvpe(
         "/usr/bin/setpriv",
@@ -241,6 +246,10 @@ def launch(command):
     if nested:
         bind(arguments, parent_tmp, writable=True)
     bind(arguments, state, writable=True)
+    # Blessing rewrites checked-in wire goldens; only then is their directory writable.
+    if GOLDEN_BLESS_ENV in os.environ:
+        GOLDEN_DIRECTORY.mkdir(parents=True, exist_ok=True)
+        bind(arguments, GOLDEN_DIRECTORY, writable=True)
     arguments.extend(
         ["--ro-bind", str(helper), HELPER, "--chdir", str(Path.cwd()), "--"]
     )

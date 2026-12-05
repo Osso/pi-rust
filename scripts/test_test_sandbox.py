@@ -27,6 +27,26 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
+    def test_only_blessing_makes_the_golden_directory_writable(self):
+        probe = (
+            "import pathlib, sys\n"
+            "for target in sys.argv[1:]:\n"
+            "    path = pathlib.Path(target) / '.sandbox-write-probe'\n"
+            "    try:\n"
+            "        path.write_text('x'); path.unlink(); print('writable')\n"
+            "    except OSError:\n"
+            "        print('read-only')\n"
+        )
+        targets = [str(SANDBOX.GOLDEN_DIRECTORY), str(ROOT / "scripts")]
+        environment = {k: v for k, v in os.environ.items() if k != SANDBOX.GOLDEN_BLESS_ENV}
+        plain = self.run_guard(["/usr/bin/python3", "-c", probe, *targets], env=environment)
+        self.assertEqual(plain.split(), ["read-only", "read-only"])
+        blessing = self.run_guard(
+            ["/usr/bin/python3", "-c", probe, *targets],
+            env={**environment, SANDBOX.GOLDEN_BLESS_ENV: "1"},
+        )
+        self.assertEqual(blessing.split(), ["writable", "read-only"])
+
     def test_selected_node_directory_is_first_on_guard_path(self):
         with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
             node = Path(directory) / "bin/node"

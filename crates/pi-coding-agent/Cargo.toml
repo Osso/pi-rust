@@ -738,3 +738,7 @@ harness = false
 [[test]]
 name = "differential_model_resolver"
 path = "tests/differential_model_resolver.rs"
+
+[[test]]
+name = "uuid_source_boundaries"
+path = "tests/uuid_source_boundaries.rs"

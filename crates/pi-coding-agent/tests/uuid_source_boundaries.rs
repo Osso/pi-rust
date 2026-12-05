@@ -1,6 +1,3 @@
-#[path = "support/oracle.rs"]
-mod oracle;
-
 #[path = "support/extensions.rs"]
 mod fixture;
 #[path = "../examples/extensions/titlebar_spinner.rs"]
@@ -13,7 +10,7 @@ use std::sync::{
 };
 
 #[test]
-fn native_titlebar_timer_preserves_the_proven_frozen_uncaught_boundary() {
+fn titlebar_timer_set_title_failure_reaches_the_process_uncaught_handler() {
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "uuid_timer_native_child", "--nocapture"])
         .env("PI_UUID_TIMER_CHILD", "1")

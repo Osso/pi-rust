@@ -10,6 +10,8 @@ pub mod agent_identity_paths;
 pub mod agents_core_runtime;
 #[path = "agents_core_shared_viewer.rs"]
 pub mod agents_core_shared_viewer;
+#[path = "agents_status.rs"]
+pub mod agents_status;
 #[path = "approval_reviewer.rs"]
 pub mod approval_reviewer;
 #[path = "args.rs"]
@@ -66,6 +68,8 @@ pub mod differential_bwrap;
 pub mod differential_changelog;
 
 // Shared support is compiled once per integration target.
+#[path = "support/mode_harness.rs"]
+pub mod mode_harness;
 #[path = "support/bundled.rs"]
 pub mod shared_bundled;
 #[path = "support/env_probe.rs"]
