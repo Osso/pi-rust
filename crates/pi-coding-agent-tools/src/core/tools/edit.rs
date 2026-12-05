@@ -519,9 +519,11 @@ thread_local! {
     static PREVIEW_TURN: RefCell<Option<Arc<Mutex<()>>>> = const { RefCell::new(None) };
 }
 
-/// Finish synchronous caller work before an ownerless preview can report a fatal error.
+/// Finish synchronous caller work before an ownerless preview can report a fatal error,
+/// like a Node unhandled rejection after the current turn. Ownerless callers of
+/// `render_call` wrap their synchronous turn in this gate.
 /// Nested calls belong to the outer turn; independent caller threads do not block each other.
-pub(crate) fn with_edit_preview_turn<T>(work: impl FnOnce() -> T) -> T {
+pub fn with_edit_preview_turn<T>(work: impl FnOnce() -> T) -> T {
     if PREVIEW_TURN.with_borrow(Option::is_some) {
         return work();
     }

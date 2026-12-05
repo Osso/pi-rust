@@ -62,8 +62,11 @@ fn edit_preview_rejection_child() {
         show_images: false,
         is_error: false,
     };
-    let _ = render_call(&args, &theme, &context);
-    println!("SYNC_TURN_END");
+    // Frozen Node reports the rejection only after this synchronous turn.
+    pi_coding_agent::core::tools::edit::with_edit_preview_turn(|| {
+        let _ = render_call(&args, &theme, &context);
+        println!("SYNC_TURN_END");
+    });
     if let Some(owner) = &owner {
         owner.yield_for(std::time::Duration::from_millis(700));
     } else {
