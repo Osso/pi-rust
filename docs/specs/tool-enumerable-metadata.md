@@ -21,11 +21,12 @@ Frozen AgentTool values structurally extend AI Tool. Their enumerable label and 
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/tool_metadata.rs`: actual frozen whole-tool wire, Faux53-vs48 harness regression, estimator and explicit provider mapping.
-- `crates/pi-agent-core/tests/proxy.rs`: whole-context request serialization; AgentTool population is independently owned.
+- `crates/pi-agent-core/tests/proxy.rs`: whole-context request serialization.
+- `crates/pi-agent-core/tests/differential_agent_loop/mod.rs`: recorded provider requests include `tools`, compared with `oracle/agent-loop-oracle.ts`.
 
 ## Known gaps (current cycle)
 
-- [ ] AgentTool-to-AI-Tool population belongs to the agent-core harness slice; carrier availability alone does not establish that integration.
+- [x] AgentTool-to-AI-Tool population: the agent loop's provider `context.tools` (name, label, description, parameters, executionMode) equals frozen in every `differential_agent_loop::agent_loop_scenarios_match_the_pinned_typescript_source` scenario, including `sequential_tool_mode`.
 
 ## Out of scope
 

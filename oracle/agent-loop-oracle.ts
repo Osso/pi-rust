@@ -130,6 +130,7 @@ async function executeScenario(api: any, scenario: string): Promise<any> {
 					snapshot({
 						systemPrompt: context.systemPrompt,
 						messages: context.messages,
+						tools: context.tools,
 					}),
 				),
 			);

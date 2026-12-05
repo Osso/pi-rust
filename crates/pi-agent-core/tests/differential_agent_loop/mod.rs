@@ -62,6 +62,7 @@ fn recording_stream_fn(requests: Arc<Mutex<Vec<Value>>>, scripts: Vec<Script>) -
         let request = json!({
             "systemPrompt": request_context.system_prompt,
             "messages": request_context.messages,
+            "tools": request_context.tools,
         });
         requests.lock().unwrap().push(normalized(request));
         base(model, request_context, options)
@@ -131,6 +132,8 @@ fn echo_tool() -> TestTool {
         ))
     });
     tool.parameters = value_tool_schema();
+    tool.label = "Echo".into();
+    tool.description = "Echo tool".into();
     tool
 }
 
@@ -826,6 +829,8 @@ async fn run_end_turn_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
         terminate: Some(true),
         ..text_result("Ended: Finished requested work")
     });
+    tool.label = "End Turn".into();
+    tool.description = "End the current turn".into();
     tool.parameters = json!({
         "type": "object",
         "properties": {"reason": {"type": "string"}},
@@ -1018,6 +1023,8 @@ async fn run_abort_tool_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
     let started = Arc::new(tokio::sync::Notify::new());
     let started_hook = Arc::clone(&started);
     let mut tool = TestTool::no_args("stuck_tool", || text_result("unused"));
+    tool.label = "Stuck Tool".into();
+    tool.description = "Never settles".into();
     tool.execute = Arc::new(move |_id, _params, _signal, _on_update| {
         let started_hook = Arc::clone(&started_hook);
         Box::pin(async move {
@@ -1128,6 +1135,8 @@ async fn run_agent_continue_queue_scenario(requests: Arc<Mutex<Vec<Value>>>) -> 
 
 async fn run_tool_result_cap_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
     let mut tool = TestTool::new("big", |_id, _params| text_result(""));
+    tool.label = "Big".into();
+    tool.description = "Big tool".into();
     tool.parameters = json!({
         "type": "object",
         "properties": {"mode": {"type": "string"}},
