@@ -28,4 +28,8 @@ Strict fixture no-emit typecheck passes; formatting/import checks pass with7 inh
 
 `cargo test -p pi-coding-agent --test suite_session_1 repin_storage_history::` passes 5/5, including the new frozen/native file-history case (`/tmp/pi-rust-repin2/storage6/history-module-green.log`). `search_current_session_history_tool::parent_search` passes 3/3 after parent search switches from opening a `SessionManager` to `read_session_file_history_reverse` (`/tmp/pi-rust-repin2/storage6/parent-history-tool-green.log`). The file reader preserves archive resolution, reverse chunking, malformed-line filtering and typed open/decoder errors through the existing scanner.
 
+## Ancestor prefilter (2026-12-05, `418b8c78a`)
+
+Rust-only performance change after TS retirement; results are unchanged. While a walk waits for a known parent id, `ReverseEntries::next_entry` skips a valid-UTF-8 line that does not contain the quoted id, without parsing it. Ids that need JSON escaping and non-UTF-8 lines still get the full parse. Reason: resuming a 937 MB transcript ran four full extension walks (codex-daybreak, codex-fast, effort, goal mission) before `get_state` answered, and each parsed every line. Test: `file_history_finds_escaped_ids_and_non_utf8_ancestors_past_decoy_mentions` (escaped id, raw 0xFF byte in an ancestor, decoy line containing the wanted id string).
+
 Gap: adversarial persisted shapes, exceptional filesystem/tempdir faults and runtime scheduling differences follow the current parity exclusions; no new fault carriers or scheduling emulation were introduced.
