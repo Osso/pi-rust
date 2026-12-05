@@ -23,6 +23,7 @@ Frozen `packages/coding-agent/src/core/model-catalog-cache.ts` supplies startup 
 ## Startup and CLI consumers
 
 - [x] Normal startup loads the disk/bundled catalog before constructing registries and uses the registry and disk cache for list-models.
+- [x] `pi architect` loads the disk/bundled catalog before entering its service; a catalog load error stops startup. (The standalone Supervisor startup path no longer exists.)
 - [x] Registries use the same memoized OpenRouter authority and re-read it on refresh; existing registry snapshots do not update implicitly.
 - [x] Select the cache root per call and keep the module and registry lifetime consistent, including raw names, unknown properties and model JSON key order.
 - [x] `--refresh-models` forces refresh even with a fresh cache, prints fetched/cached/bundled/merged counts and cache path, then exits. Offline mode rejects the attempted network refresh instead of serving a cached substitute (the success summary is tested with an injected fetch; the offline path runs the CLI).
@@ -38,6 +39,7 @@ Frozen `packages/coding-agent/src/core/model-catalog-cache.ts` supplies startup 
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/main_process.rs::architect_loads_the_model_catalog_before_entering_its_service`: an unusable cache root stops `pi architect` with the catalog error; a usable one reaches the service's credential check.
 - `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs`: typed cached models preserve raw names and unknown fields and reject invalid IDs and null known fields.
 - `crates/pi-coding-agent/tests/model_registry.rs::model_override_merges_nested_openrouter_routing_fields_and_request_payload`: routing merge and outgoing request field.
 - `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_startup_freshness_and_cached_counts`: absent, invalid, future, fresh, exact-boundary and stale caches.
@@ -60,7 +62,7 @@ Frozen `packages/coding-agent/src/core/model-catalog-cache.ts` supplies startup 
 
 ## Known gaps (current cycle)
 
-- [ ] Architect and Supervisor service startup load the disk/bundled catalog before entering their services; only normal CLI startup was exercised here. The current Architect service selects a fixed Codex model, so startup cache contents are not observable through its public behavior without a separate service fixture. The old standalone Supervisor startup path is not present in `main.rs`.
+None.
 
 ## Out of scope
 

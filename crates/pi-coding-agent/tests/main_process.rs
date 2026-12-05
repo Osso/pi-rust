@@ -297,6 +297,94 @@ fn native_unknown_extension_keeps_frozen_diagnostic_and_exit_one() {
     );
 }
 
+/// `pi architect` loads the OpenRouter catalog before entering the service: an unusable cache root
+/// stops startup with the catalog error, while a usable one reaches the service's credential check.
+#[test]
+fn architect_loads_the_model_catalog_before_entering_its_service() {
+    let temp = tempfile::tempdir().unwrap();
+    let run = |cache_home: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+        command
+            .arg("architect")
+            .current_dir(temp.path())
+            .env("HOME", temp.path())
+            .env("PI_CODING_AGENT_DIR", temp.path().join("agent"))
+            .env("PI_CODING_AGENT_STATE_DIR", temp.path().join("state"))
+            .env("PI_OFFLINE", "1")
+            .env("NO_COLOR", "1")
+            .env_remove("XDG_CACHE_HOME")
+            .stdin(std::process::Stdio::null());
+        if let Some(cache_home) = cache_home {
+            command.env("XDG_CACHE_HOME", cache_home);
+        }
+        let output = command.output().unwrap();
+        (output.status.code(), String::from_utf8(output.stderr).unwrap())
+    };
+    let (code, stderr) = run(Some("file://elsewhere/cache"));
+    assert_eq!(
+        (code, stderr.as_str()),
+        (
+            Some(1),
+            "Error: File URL host must be \"localhost\" or empty on linux\n"
+        )
+    );
+    let (code, stderr) = run(None);
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.starts_with("Error: No API key found for openai-codex."),
+        "{stderr}"
+    );
+}
+
+/// A model from the fresh OpenRouter catalog cache keeps its unknown top-level properties, in order,
+/// in every RPC command that returns a model.
+#[test]
+fn rpc_returns_cache_backed_models_with_their_unknown_properties() {
+    let temp = tempfile::tempdir().unwrap();
+    let models_dir = temp.path().join("cache/pi/models");
+    std::fs::create_dir_all(&models_dir).unwrap();
+    let model = r#"{"id":"fixture/cache-only","name":"Cache Only","provider":"openrouter","api":"openai-completions","baseUrl":"https://openrouter.ai/api/v1","reasoning":false,"input":["text"],"cost":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4},"contextWindow":4096,"maxTokens":512,"custom":{"preserved":true},"zLast":"kept"}"#;
+    let fetched_at = pi_js_compat::date::to_iso_string_value(pi_js_compat::date::js_now_millis()).unwrap();
+    std::fs::write(
+        models_dir.join("openrouter.json"),
+        format!(r#"{{"fetchedAt":"{fetched_at}","models":[{model}]}}"#),
+    )
+    .unwrap();
+    let commands = [
+        r#"{"id":"available","type":"get_available_models"}"#,
+        r#"{"id":"select","type":"set_model","provider":"openrouter","modelId":"fixture/cache-only"}"#,
+        r#"{"id":"state","type":"get_state"}"#,
+    ];
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(["--mode", "rpc", "--no-session", "--no-supervisor"])
+        .current_dir(temp.path())
+        .env("HOME", temp.path())
+        .env("XDG_CACHE_HOME", temp.path().join("cache"))
+        .env("PI_CODING_AGENT_DIR", temp.path().join("agent"))
+        .env("PI_CODING_AGENT_STATE_DIR", temp.path().join("state"))
+        .env("PI_OFFLINE", "1")
+        .env("OPENROUTER_API_KEY", "fixture-key")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), (commands.join("\n") + "\n").as_bytes()).unwrap();
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    for id in ["available", "select", "state"] {
+        let response = stdout
+            .lines()
+            .find(|line| line.contains(&format!(r#""id":"{id}""#)))
+            .unwrap_or_else(|| panic!("no {id} response: {stdout}"));
+        assert!(response.contains(r#""success":true"#), "{response}");
+        assert!(
+            response.contains(model),
+            "{id} must return the cached model unchanged: {response}"
+        );
+    }
+}
+
 #[test]
 fn indexed_session_without_transcript_fails_instead_of_recreating_it() {
     let fixture = fixture();
