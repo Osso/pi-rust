@@ -1353,6 +1353,142 @@ async fn remote_start_tools_and_parent_sessions_match_frozen_refusal() {
     }
 }
 
+/// One frame through the native handler on a hub-link client; returns its single response.
+async fn native_hub_link_response(frame: &Value) -> Value {
+    let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let sink = Arc::clone(&responses);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |response| sink.lock().expect("response lock").push(response)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+        via_hub_link: true,
+    }));
+    let state = ServerState {
+        workers: Arc::new(Mutex::new(IndexMap::new())),
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(None),
+        default_worker_executable: std::env::current_exe().unwrap(),
+        worker_executables: Default::default(),
+        allow_remote_execution: false,
+        hub_request: Mutex::new(None),
+    };
+    handle_command(parse_frame(frame.clone()), client, &state).await;
+    let responses = responses.lock().expect("response lock");
+    assert_eq!(responses.len(), 1, "one response for {frame}");
+    responses[0].to_serde().expect("response is scalar JSON")
+}
+
+/// Agent, state and session directories under `root`; the session directory is created.
+fn move_receive_environment(root: &std::path::Path) -> [(String, std::path::PathBuf); 3] {
+    std::fs::create_dir_all(root.join("sessions")).unwrap();
+    [
+        (pi_coding_agent::config::env_agent_dir(), root.join("agent")),
+        (pi_coding_agent::config::env_state_dir(), root.join("state")),
+        (pi_coding_agent::config::env_session_dir(), root.join("sessions")),
+    ]
+}
+
+fn session_dir_entries(root: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(root.join("sessions"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// The frozen target keeps an open transfer until commit or abort; a short commit or an
+/// abort removes the temporary files. Responses are compared with transfer IDs and
+/// session directories replaced.
+#[tokio::test]
+async fn move_receive_discards_partial_files_on_incomplete_commit_and_abort_like_frozen() {
+    let native_root = tempfile::tempdir().unwrap();
+    let source_root = tempfile::tempdir().unwrap();
+    let native_env: Vec<_> = move_receive_environment(native_root.path())
+        .into_iter()
+        .map(|(name, path)| (name, path.display().to_string()))
+        .collect();
+    let source_env_owned = move_receive_environment(source_root.path());
+    let source_env: Vec<_> = source_env_owned
+        .iter()
+        .map(|(name, path)| (name.as_str(), path.as_os_str().to_owned()))
+        .collect();
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&native_env);
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    let metadata = json!({"sessionPath":"/source/s.jsonl","id":"moved-session","cwd":"/project",
+        "createdAt":"2026-01-01T00:00:00.000Z","modifiedAt":"2026-01-01T00:00:00.000Z",
+        "messageCount":0,"firstMessage":"","updatedAt":"2026-01-01T00:00:00.000Z"});
+    let begin = json!({"id":"move-test","type":"move_session_receive","step":"begin",
+        "files":[{"sourcePath":"/source/s.jsonl","size":10,"metadata":metadata}]});
+    let mut request_id = 0;
+    let mut frozen = |frame: &Value| {
+        request_id += 1;
+        let response = source_request(
+            &mut source,
+            &json!({"id":request_id,"frame":frame,"hub":{"hostId":"target-id","viaHubLink":true}}),
+        );
+        response["result"]["responses"][0].to_serde().expect("frozen response")
+    };
+    let normalize = |response: &Value, root: &std::path::Path, transfer: Option<&str>| {
+        let mut text = response
+            .to_string()
+            .replace(&root.join("sessions").display().to_string(), "<sessions>");
+        if let Some(transfer) = transfer {
+            text = text.replace(transfer, "<transfer>");
+        }
+        text
+    };
+    for ending in ["commit", "abort"] {
+        let mut transcript = Vec::new();
+        for (engine_root, is_native) in [(native_root.path(), true), (source_root.path(), false)] {
+            let begun = if is_native {
+                native_hub_link_response(&begin).await
+            } else {
+                frozen(&begin)
+            };
+            let transfer = begun["data"]["transferId"].as_str().expect("transfer id").to_owned();
+            let steps = [
+                json!({"id":"move-test","type":"move_session_receive","step":"chunk","transferId":transfer,
+                    "index":0,"offset":0,"data":"YWJjZA=="}),
+                json!({"id":"move-test","type":"move_session_receive","step":"chunk","transferId":transfer,
+                    "index":0,"offset":0,"data":"YWJjZA=="}),
+            ];
+            let mut responses = vec![normalize(&begun, engine_root, Some(&transfer))];
+            for step in &steps {
+                let response = if is_native {
+                    native_hub_link_response(step).await
+                } else {
+                    frozen(step)
+                };
+                responses.push(normalize(&response, engine_root, Some(&transfer)));
+            }
+            assert_eq!(
+                session_dir_entries(engine_root),
+                vec![format!("s.jsonl.move-temp-{transfer}")],
+                "partial file before {ending}"
+            );
+            let end = json!({"id":"move-test","type":"move_session_receive","step":ending,"transferId":transfer});
+            for _ in 0..2 {
+                let response = if is_native {
+                    native_hub_link_response(&end).await
+                } else {
+                    frozen(&end)
+                };
+                responses.push(normalize(&response, engine_root, Some(&transfer)));
+            }
+            assert!(session_dir_entries(engine_root).is_empty(), "{ending} leaves no files");
+            transcript.push(responses);
+        }
+        assert_eq!(transcript[0], transcript[1], "{ending} responses");
+    }
+}
+
 fn source_request(source: &mut oracle::TsOracle, request: &Value) -> JsValue {
     let request = parse_lossless(request.to_string()).expect("source request parses");
     source.request(&request)
@@ -1489,6 +1625,108 @@ async fn move_unresponsive_worker_reports_server_error() {
     assert!(session_path.is_file());
 }
 
+/// A source sends each transcript in 1 MiB `chunk` frames and waits for the target's answer
+/// before reading the next one (server-move-source.ts `sendFile`).
+#[tokio::test]
+async fn move_streams_one_mebibyte_chunks_one_acknowledgement_at_a_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let _environment = EnvironmentGuard::new(&[
+        (
+            pi_coding_agent::config::env_state_dir(),
+            root.path().display().to_string(),
+        ),
+        (
+            pi_coding_agent::config::env_agent_dir(),
+            root.path().display().to_string(),
+        ),
+    ]);
+    let id = "chunked-session";
+    seed_ended_session(root.path(), id);
+    let session_path = root.path().join(format!("sessions/{id}.jsonl"));
+    let header = format!("{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\"}}\n");
+    let mut transcript = header.into_bytes();
+    transcript.resize(2 * 1_048_576 + 12_345, b'x');
+    transcript.push(b'\n');
+    std::fs::write(&session_path, &transcript).unwrap();
+
+    let frames = Arc::new(Mutex::new(Vec::<JsObject>::new()));
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let most_in_flight = Arc::new(AtomicUsize::new(0));
+    let (recorded, active, most) = (Arc::clone(&frames), Arc::clone(&in_flight), Arc::clone(&most_in_flight));
+    let target = HubRequest::new(move |frame| {
+        recorded.lock().unwrap().push(frame.clone());
+        let (active, most) = (Arc::clone(&active), Arc::clone(&most));
+        Box::pin(async move {
+            most.fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            active.fetch_sub(1, Ordering::SeqCst);
+            let data = match frame
+                .get("step")
+                .and_then(JsValue::as_string)
+                .map(JsString::to_utf8_lossy)
+            {
+                Some(step) if step == "prepare_cwd" => json!({"message":"Uses the existing folder."}),
+                Some(step) if step == "probe" => json!({"cwdExists":true,"existingSession":null}),
+                Some(step) if step == "begin" => json!({"transferId":"transfer-1","paths":["/target/s.jsonl"]}),
+                Some(step) if step == "commit" => json!({"sessionPath":"/target/s.jsonl"}),
+                _ => json!({}),
+            };
+            parse_lossless(json!({"success":true,"data":data}).to_string()).unwrap()
+        })
+    });
+
+    let response = run_move_command(
+        json!({"id":"move-test","type":"move_session","sessionId":id,"toHostId":"move-target"}),
+        None,
+        target,
+    )
+    .await;
+    assert_eq!(
+        response.get("success").and_then(JsValue::as_bool),
+        Some(true),
+        "{}",
+        stringify_lossless(&response)
+    );
+    assert_eq!(most_in_flight.load(Ordering::SeqCst), 1);
+    let frames = frames.lock().unwrap();
+    let steps: Vec<String> = frames
+        .iter()
+        .map(|frame| frame.get("step").and_then(JsValue::as_string).unwrap().to_utf8_lossy())
+        .collect();
+    assert_eq!(
+        steps,
+        ["probe", "prepare_cwd", "begin", "chunk", "chunk", "chunk", "commit"]
+    );
+    let mut received = Vec::new();
+    let mut chunk_sizes = Vec::new();
+    for frame in frames.iter().filter(|frame| {
+        frame
+            .get("step")
+            .and_then(JsValue::as_string)
+            .is_some_and(|step| step.to_utf8_lossy() == "chunk")
+    }) {
+        assert_eq!(
+            frame
+                .get("transferId")
+                .and_then(JsValue::as_string)
+                .unwrap()
+                .to_utf8_lossy(),
+            "transfer-1"
+        );
+        assert_eq!(frame.get("index"), Some(&JsValue::Number(0.0)));
+        assert_eq!(frame.get("offset"), Some(&JsValue::Number(received.len() as f64)));
+        let data = frame.get("data").and_then(JsValue::as_string).unwrap().clone();
+        let bytes = pi_js_compat::base64::buffer_from_base64(data);
+        chunk_sizes.push(bytes.len());
+        received.extend(bytes);
+    }
+    assert_eq!(chunk_sizes, [1_048_576, 1_048_576, 12_346]);
+    assert_eq!(received, transcript);
+}
+
 #[tokio::test]
 async fn move_large_uncompacted_session_rounds_megabytes_like_javascript() {
     use std::io::Write;
@@ -1537,6 +1775,15 @@ async fn move_large_uncompacted_session_rounds_megabytes_like_javascript() {
 }
 
 async fn run_refused_move(frame: Value, worker: Option<Worker>) -> JsValue {
+    run_move_command(
+        frame,
+        worker,
+        HubRequest::new(|_| panic!("refused move contacted its target")),
+    )
+    .await
+}
+
+async fn run_move_command(frame: Value, worker: Option<Worker>, hub_request: HubRequest) -> JsValue {
     let responses = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&responses);
     let client = Arc::new(Mutex::new(Client {
@@ -1559,7 +1806,7 @@ async fn run_refused_move(frame: Value, worker: Option<Worker>) -> JsValue {
         default_worker_executable: std::env::current_exe().unwrap(),
         worker_executables: Default::default(),
         allow_remote_execution: true,
-        hub_request: Mutex::new(Some(HubRequest::new(|_| panic!("refused move contacted its target")))),
+        hub_request: Mutex::new(Some(hub_request)),
     };
     handle_command(parse_frame(frame), client, &state).await;
     let mut responses = responses.lock().unwrap();
