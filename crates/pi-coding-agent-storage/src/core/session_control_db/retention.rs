@@ -195,6 +195,61 @@ mod tests {
     const NO_DEADLINE_ISO: &str = "9999-12-31T23:59:59.999Z";
 
     #[test]
+    fn gap_control_store_mailbox_cleanup_uses_exact_birth_boundary() {
+        let db = Connection::open_in_memory().unwrap();
+        super::super::schema::initialize_schema(&db, None).unwrap();
+        let boundary = "2026-02-01T00:00:00.000Z";
+        let newer = "2026-02-01T00:00:00.001Z";
+        for (id, payload) in [
+            ("exact", pi_js_compat::js_json!({"createdAt":boundary})),
+            ("fresh", pi_js_compat::js_json!({"createdAt":newer})),
+            ("missing", pi_js_compat::js_json!({})),
+            ("null", pi_js_compat::js_json!({"createdAt":null})),
+            ("numeric", pi_js_compat::js_json!({"createdAt":123})),
+            ("invalid", pi_js_compat::js_json!({"createdAt":"invalid"})),
+        ] {
+            // The insert trigger fills null and missing births. Update afterwards to model
+            // legacy or externally written rows without that protection.
+            db.execute(
+                "INSERT INTO multi_agent_mailbox_messages VALUES ('/fixture', ?, '{}', 'initial')",
+                [id],
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE multi_agent_mailbox_messages SET data = ? WHERE message_id = ?",
+                params![pi_js_compat::js_json::stringify_lossless(&payload), id],
+            )
+            .unwrap();
+        }
+        for (body, created) in [("exact", boundary), ("fresh", newer)] {
+            db.execute(
+                "INSERT INTO shared_channel_messages(sender_session_id,body,created_at) VALUES ('sender',?,?)",
+                [body, created],
+            )
+            .unwrap();
+        }
+        let now =
+            pi_js_compat::date::date_parse_utf16(&"2026-02-02T00:00:00.000Z".encode_utf16().collect::<Vec<_>>()) as i64;
+        cleanup_expired_messages_at(&db, now).unwrap();
+        let remaining = |sql: &str| {
+            db.prepare(sql)
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(
+            remaining("SELECT message_id FROM multi_agent_mailbox_messages"),
+            ["fresh"]
+        );
+        assert_eq!(remaining("SELECT body FROM shared_channel_messages"), ["fresh"]);
+        assert!(is_mailbox_message_expired(Some(&boundary.into()), now as f64));
+        assert!(!is_mailbox_message_expired(Some(&newer.into()), now as f64));
+        assert!(is_mailbox_message_expired(None, now as f64));
+    }
+
+    #[test]
     fn question_retention_includes_the_exact_three_day_cutoff() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(

@@ -74,3 +74,58 @@ fn strict_equal(left: Option<&JsValue>, right: Option<&JsValue>) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gap_control_store_raw_receipt_equality_preserves_utf16_and_js_properties() {
+        for (left, right, expected) in [
+            ("{}", "{}", true),
+            ("7", "false", true),
+            (
+                r#"{"sessionPath":"x"}"#,
+                r#"{"sessionPath":"x","messageId":null}"#,
+                false,
+            ),
+            (
+                r#"{"sessionPath":"\ud800","messageId":"\udfff","\ud800":7}"#,
+                r#"{"sessionPath":"\ud800","messageId":"\udfff"}"#,
+                true,
+            ),
+            (
+                r#"{"sessionPath":"\ud800","messageId":"a"}"#,
+                r#"{"sessionPath":"�","messageId":"a"}"#,
+                false,
+            ),
+            (
+                r#"{"sessionPath":{},"messageId":0}"#,
+                r#"{"sessionPath":{},"messageId":0}"#,
+                false,
+            ),
+            (
+                r#"{"sessionPath":"x","messageId":"1"}"#,
+                r#"{"sessionPath":"x","messageId":1}"#,
+                false,
+            ),
+        ] {
+            let left = js_json::parse_lossless(left).unwrap();
+            let right = js_json::parse_lossless(right).unwrap();
+            assert_eq!(mailbox_store_refs_equal(&left, &right).unwrap(), expected);
+        }
+        let wire = r#"{"sessionPath":"\ud800","messageId":"\udfff","\ud800":7,"\ufffd":8}"#;
+        let raw = js_json::parse_lossless(wire).unwrap();
+        assert_eq!(js_json::stringify_lossless(&raw), wire.replace("\\ufffd", "�"));
+        assert_eq!(raw["sessionPath"].as_string().unwrap().units(), [0xd800]);
+        assert_eq!(raw["messageId"].as_string().unwrap().units(), [0xdfff]);
+        assert_eq!(
+            mailbox_store_refs_equal(&JsValue::Null, &raw).unwrap_err().message(),
+            "Cannot read properties of null (reading 'sessionPath')"
+        );
+        assert_eq!(
+            mailbox_store_refs_equal(&raw, &JsValue::Null).unwrap_err().message(),
+            "Cannot read properties of null (reading 'sessionPath')"
+        );
+    }
+}

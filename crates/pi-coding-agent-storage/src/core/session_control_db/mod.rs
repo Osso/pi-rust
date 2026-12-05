@@ -1284,6 +1284,17 @@ mod tests {
         let parsed = js_json::parse(instance).expect("instance id is JSON");
         assert_eq!(parsed["pid"], serde_json::json!(identity.pid));
         assert_eq!(parsed["startTimeTicks"], serde_json::json!(identity.start_time_ticks));
+        let incarnation = parsed["incarnation"].as_str().unwrap();
+        assert_eq!(incarnation.len(), 36);
+        for (index, byte) in incarnation.bytes().enumerate() {
+            if [8, 13, 18, 23].contains(&index) {
+                assert_eq!(byte, b'-');
+            } else {
+                assert!(byte.is_ascii_hexdigit());
+            }
+        }
+        assert_eq!(&incarnation[14..15], "4");
+        assert!(matches!(&incarnation[19..20], "8" | "9" | "a" | "b"));
         assert_eq!(get_runtime_process_instance_id().unwrap(), instance);
     }
 }
