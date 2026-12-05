@@ -8,7 +8,7 @@ Preserve frozen `core/http-dispatcher.ts` behavior through one [HTTP authority](
 - [x] A global settings proxy reaches real provider requests through the process-env overlay.
 - [x] Reconfiguration replaces the installed idle timeout; zero disables it.
 - [x] Explicit per-request Fetch overrides remain independent.
-- [ ] Match EnvHttpProxyAgent lowercase/uppercase precedence, HTTPS-to-HTTP proxy selection, dynamic NO_PROXY host/subdomain/port exclusions and HTTP/1-only selection.
+- [x] Match EnvHttpProxyAgent lowercase/uppercase precedence, HTTPS-to-HTTP proxy selection, dynamic NO_PROXY host/subdomain/port exclusions and HTTP/1-only selection.
 
 ## How it works
 
@@ -24,10 +24,11 @@ Preserve frozen `core/http-dispatcher.ts` behavior through one [HTTP authority](
 
 - `crates/pi-coding-agent/tests/http_dispatcher.rs`: isolated-process real provider/proxy and reconfigured-default idle timeout; existing timeout and helper tests.
 - `crates/pi-coding-agent/tests/codex_usage_extension.rs`: the bundled `/usage` command uses the runtime idle timeout for a loopback proxy.
+- `crates/pi-ai/src/http/environment_proxy.rs` unit tests: undici 8.12.4 `??` precedence (a set lowercase value wins even when empty), HTTPS-to-HTTP fallback, and NO_PROXY host/subdomain/port semantics. `FetchClientOptions::http1_only` carries `allowH2: false`.
 
 ## Known gaps (current cycle)
 
-The unchecked proxy-selection branches are source-audited; the parent requested one loopback provider regression, not a new matrix.
+None.
 
 ## Out of scope
 

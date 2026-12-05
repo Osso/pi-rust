@@ -5,8 +5,14 @@ use pi_js_compat::process_env;
 use url::Url;
 
 fn read_proxy_url(lowercase: &str, uppercase: &str) -> Result<Option<Url>, String> {
-    process_env::get(lowercase)
-        .or_else(|| process_env::get(uppercase))
+    proxy_url(process_env::get(lowercase), process_env::get(uppercase))
+}
+
+/// Undici 8.12.4 `process.env.x_proxy ?? process.env.X_PROXY`: a set lowercase value wins even
+/// when empty, and an empty value means no proxy.
+fn proxy_url(lowercase: Option<String>, uppercase: Option<String>) -> Result<Option<Url>, String> {
+    lowercase
+        .or(uppercase)
         .filter(|value| !value.is_empty())
         .map(|value| Url::parse(&value).map_err(|error| error.to_string()))
         .transpose()
@@ -14,17 +20,22 @@ fn read_proxy_url(lowercase: &str, uppercase: &str) -> Result<Option<Url>, Strin
 
 pub(super) fn capture_environment_proxy() -> Result<reqwest::Proxy, String> {
     let http = read_proxy_url("http_proxy", "HTTP_PROXY")?;
-    let https = read_proxy_url("https_proxy", "HTTPS_PROXY")?.or_else(|| http.clone());
+    let https = read_proxy_url("https_proxy", "HTTPS_PROXY")?;
     Ok(reqwest::Proxy::custom(move |target| {
         if bypass_environment_proxy(target) {
             return None;
         }
-        if target.scheme() == "https" {
-            https.clone()
-        } else {
-            http.clone()
-        }
+        proxy_for_scheme(target, http.as_ref(), https.as_ref()).cloned()
     }))
+}
+
+/// HTTPS targets use the HTTPS proxy, falling back to the HTTP proxy; others use the HTTP proxy.
+fn proxy_for_scheme<'a>(target: &Url, http: Option<&'a Url>, https: Option<&'a Url>) -> Option<&'a Url> {
+    if target.scheme() == "https" {
+        https.or(http)
+    } else {
+        http
+    }
 }
 
 fn bypass_environment_proxy(target: &Url) -> bool {
@@ -127,8 +138,37 @@ fn parse_port(digits: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::no_proxy_bypasses;
+    use super::{no_proxy_bypasses, proxy_for_scheme, proxy_url};
     use url::Url;
+
+    fn some(value: &str) -> Option<String> {
+        Some(value.to_owned())
+    }
+
+    #[test]
+    fn lowercase_proxy_variables_win_even_when_empty() {
+        let url = |lowercase, uppercase| proxy_url(lowercase, uppercase).unwrap().map(String::from);
+        assert_eq!(
+            url(some("http://lower:1"), some("http://upper:2")),
+            Some("http://lower:1/".into())
+        );
+        assert_eq!(url(None, some("http://upper:2")), Some("http://upper:2/".into()));
+        assert_eq!(url(some(""), some("http://upper:2")), None);
+        assert_eq!(url(None, None), None);
+        assert!(proxy_url(some("not a url"), None).is_err());
+    }
+
+    #[test]
+    fn https_targets_fall_back_to_the_http_proxy() {
+        let http = Url::parse("http://http-proxy:1").unwrap();
+        let https = Url::parse("http://https-proxy:2").unwrap();
+        let secure = Url::parse("https://example.com/").unwrap();
+        let plain = Url::parse("http://example.com/").unwrap();
+        assert_eq!(proxy_for_scheme(&secure, Some(&http), Some(&https)), Some(&https));
+        assert_eq!(proxy_for_scheme(&secure, Some(&http), None), Some(&http));
+        assert_eq!(proxy_for_scheme(&plain, Some(&http), Some(&https)), Some(&http));
+        assert_eq!(proxy_for_scheme(&plain, None, Some(&https)), None);
+    }
 
     fn bypasses(no_proxy: &str, target: &str) -> bool {
         no_proxy_bypasses(no_proxy, &Url::parse(target).unwrap())
