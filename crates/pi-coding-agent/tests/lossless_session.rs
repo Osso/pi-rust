@@ -297,6 +297,9 @@ fn question_parser_and_answer_results_keep_raw_units_and_metadata() {
     let answers = parse_lossless(r#"{"\ud800":"\udfff"}"#).unwrap();
     let text = format_answers(&answers);
     let result = question_result(&params, text, answers.clone(), false);
+    let expected_text = [0x2d, 0x20, 0xd800, 0x20, 0x2192, 0x20, 0xdfff];
+    assert!(matches!(&result.content[0], TextOrImageContent::Text(content) if content.text.units() == expected_text));
+    assert_eq!(result.details.as_ref().unwrap()["questions"], params["questions"]);
     assert_eq!(result.details.as_ref().unwrap()["answers"], answers);
     assert_eq!(result.details.as_ref().unwrap()["metadata"], params["metadata"]);
 }
