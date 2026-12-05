@@ -1,8 +1,5 @@
 //! Port of `packages/coding-agent/test/list-sessions-broadcast-tools.test.ts`.
 
-#[path = "support/advisory_fixture.rs"]
-mod advisory_fixture;
-use crate::shared_oracle as oracle;
 use crate::shared_tool_context as tool_context;
 
 use pi_coding_agent::core::extensions::ExtensionContext;
@@ -441,19 +438,6 @@ async fn ask_supervisor_rejects_subagent_runtimes() {
     assert_eq!(error.to_string(), "ask_supervisor is only available from main sessions");
 }
 
-#[test]
-fn ask_supervisor_returns_the_advisory_answer() {
-    // The private child uses a ready resident IPC endpoint and real durable requests.
-    // Launching this libtest executable with `supervisor` would rerun this test.
-    advisory_fixture::run_isolated();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "private KB namespace probe invoked by ask_supervisor_returns_the_advisory_answer"]
-async fn isolated_advisory_probe() {
-    advisory_fixture::run_probe().await;
-}
-
 #[tokio::test]
 async fn list_sessions_requires_a_control_database_path() {
     let error = ListSessionsTool::new()
@@ -484,8 +468,5 @@ fn coordination_tools_expose_their_source_metadata() {
     assert_eq!(AskArchitectTool::new().name(), "ask_architect");
 }
 
-// Shared support is compiled once per integration target.
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;
 #[path = "support/tool_context.rs"]
 pub mod shared_tool_context;

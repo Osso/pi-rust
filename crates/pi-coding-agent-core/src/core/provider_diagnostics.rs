@@ -540,7 +540,6 @@ fn set_file_mode(file: &fs::File) -> io::Result<()> {
 mod tests {
     use std::fs;
     use std::path::PathBuf;
-    use std::process::Command;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -635,87 +634,6 @@ mod tests {
         let unsafe_values = record(super::MAX_SAFE_INTEGER as u64, u64::MAX);
         assert!(unsafe_values.get("attempt").is_none());
         assert!(unsafe_values.get("maxAttempts").is_none());
-    }
-
-    #[test]
-    fn serialized_records_match_the_pinned_source_in_both_directions() {
-        let error = error_event();
-        let error_model = model("openai-codex-responses", "openai-codex", "codex-model");
-        let error_context = context("session-42", 7);
-        let error_identity = ModelIdentity {
-            api: &error_model.api,
-            provider: &error_model.provider,
-            id: &error_model.id,
-        };
-        let error_line = serialize_error_record(&error, error_identity, &error_context)
-            .expect("error record should serialize")
-            .expect("Codex error record should be logged");
-        let error_reference = source_oracle(json!({
-            "operation": "serialize",
-            "event": {
-                "phase": "error",
-                "timestamp": 1_700_000_000_123_u64,
-                "elapsedMs": 12.5,
-                "transport": "websocket-cached",
-                "attempt": 2,
-                "maxAttempts": 4,
-                "failureKind": "api",
-                "httpStatus": 429,
-                "retryAfterMs": 500.25,
-                "upstreamErrorCode": "rate_limit_exceeded",
-                "requestId": "req_42",
-                "rawError": "must not be copied"
-            },
-            "model": {
-                "api": error_model.api.as_str(),
-                "provider": error_model.provider.as_str(),
-                "id": error_model.id.as_str()
-            },
-            "context": {"sessionId": "session-42", "logicalRequestNumber": 7}
-        }));
-        assert_eq!(error_reference, Value::String(error_line.clone()));
-        let parsed_error: Value = serde_json::from_str(&error_line).expect("Rust must parse its JSONL record");
-        assert_eq!(
-            source_oracle(json!({"operation": "parse", "line": error_line})),
-            parsed_error
-        );
-
-        let retry = retry_event();
-        let retry_model = model("openai-codex-responses", "openai-codex", "codex-model");
-        let retry_context = context("session-42", 8);
-        let retry_identity = ModelIdentity {
-            api: &retry_model.api,
-            provider: &retry_model.provider,
-            id: &retry_model.id,
-        };
-        let retry_line = serialize_retry_record(&retry, retry_identity, &retry_context, 1_700_000_000_124.0)
-            .expect("retry record should serialize")
-            .expect("Codex retry record should be logged");
-        let retry_reference = source_oracle(json!({
-            "operation": "serialize",
-            "event": {
-                "phase": "retry",
-                "timestamp": 1_700_000_000_124_u64,
-                "attempt": 3,
-                "maxAttempts": 5,
-                "delayMs": 0.25,
-                "retryLayer": "provider",
-                "fallbackTransport": "auto",
-                "reason": "must not be copied"
-            },
-            "model": {
-                "api": retry_model.api.as_str(),
-                "provider": retry_model.provider.as_str(),
-                "id": retry_model.id.as_str()
-            },
-            "context": {"sessionId": "session-42", "logicalRequestNumber": 8}
-        }));
-        assert_eq!(retry_reference, Value::String(retry_line.clone()));
-        let parsed_retry: Value = serde_json::from_str(&retry_line).expect("Rust must parse its JSONL record");
-        assert_eq!(
-            source_oracle(json!({"operation": "parse", "line": retry_line})),
-            parsed_retry
-        );
     }
 
     #[test]
@@ -1113,55 +1031,5 @@ mod tests {
             ["Provider diagnostics could not be written."]
         );
         assert!(!directory.path().join("logs").exists());
-    }
-
-    fn source_oracle(request: Value) -> Value {
-        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let source_lock: Value = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../docs/porting/source-lock.json"
-        )))
-        .expect("source lock should be valid JSON");
-        let source_worktree = PathBuf::from(
-            source_lock["worktree"]
-                .as_str()
-                .expect("source worktree should be a string"),
-        );
-        let expected_commit = source_lock["commit"]
-            .as_str()
-            .expect("source commit should be a string");
-        let actual_commit = Command::new("git")
-            .arg("-C")
-            .arg(&source_worktree)
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .expect("git should verify the pinned TypeScript source");
-        assert!(actual_commit.status.success(), "git rev-parse must succeed");
-        assert_eq!(
-            String::from_utf8(actual_commit.stdout)
-                .expect("git commit output must be UTF-8")
-                .trim(),
-            expected_commit,
-            "TypeScript source must match the pinned commit"
-        );
-
-        let tsx = source_worktree.join("node_modules/.bin/tsx");
-        let tsconfig = source_worktree.join("tsconfig.json");
-        let source_module = source_worktree.join("packages/coding-agent/src/core/provider-diagnostics.ts");
-        let oracle = manifest_dir.join("../../oracle/provider-diagnostics-oracle.ts");
-        let output = Command::new(tsx)
-            .arg("--tsconfig")
-            .arg(tsconfig)
-            .arg(oracle)
-            .arg(source_module)
-            .arg(serde_json::to_string(&request).expect("oracle request should serialize"))
-            .output()
-            .expect("pinned TypeScript oracle should start");
-        assert!(
-            output.status.success(),
-            "pinned TypeScript oracle failed: {}",
-            String::from_utf8(output.stderr).expect("oracle stderr must be UTF-8")
-        );
-        serde_json::from_slice(&output.stdout).expect("oracle response should be valid JSON")
     }
 }

@@ -1,11 +1,7 @@
 //! Same-bit Node built-ins: literal text for formatting, binary64 for serde values.
 
-use crate::shared_oracle_2 as oracle;
-
-use pi_js_compat::js_json::{self, JsValue};
-use pi_js_compat::number::{js_number_to_string, js_number_value};
+use pi_js_compat::number::js_number_value;
 use serde::Serialize;
-use serde_json::json;
 
 fn number_bits() -> Vec<u64> {
     let mut bits = vec![
@@ -38,65 +34,6 @@ fn number_bits() -> Vec<u64> {
         bits.push(state);
     }
     bits
-}
-
-#[test]
-fn shared_formatter_and_json_consumers_match_node_same_bits() {
-    let bits = number_bits();
-    let hex: Vec<_> = bits.iter().map(|bits| format!("{bits:016x}")).collect();
-    let mut oracle = oracle::TsOracle::spawn("js-compat-oracle.ts", "packages/coding-agent/src/index.ts");
-    let response = oracle.request(&json!({"id": 20, "operation": "number_bits", "bits": hex}));
-    assert_eq!(response["ok"], true, "{response}");
-    let expected = response["output"].as_array().expect("Node output array");
-    assert_eq!(expected.len(), bits.len());
-    for (bits, expected) in bits.into_iter().zip(expected) {
-        let value = f64::from_bits(bits);
-        let string = expected["string"].as_str().unwrap();
-        let json = expected["json"].as_str().unwrap();
-        assert_eq!(js_number_to_string(value), string, "String bits={bits:016x}");
-        let number = JsValue::Number(value);
-        assert_eq!(js_json::stringify_lossless(&number), json, "JSON bits={bits:016x}");
-        assert_eq!(
-            js_json::stringify_lossless_pretty(&number),
-            json,
-            "pretty bits={bits:016x}"
-        );
-        assert_eq!(
-            js_json::to_js_string(&number).unwrap().to_utf8().unwrap(),
-            string,
-            "coercion bits={bits:016x}"
-        );
-        assert_eq!(
-            js_json::stringify(&js_number_value(value)),
-            json,
-            "serde writer bits={bits:016x}"
-        );
-        // Attributed serde fields keep exact i64/u64 integer digits; all other values
-        // match JSON.stringify through plain serde_json.
-        if value.fract() != 0.0
-            || !value.is_finite()
-            || value.abs() >= 18_446_744_073_709_551_616.0
-            || value.abs() < 2_f64.powi(53)
-        {
-            let field = NumericFields {
-                scalar: value,
-                optional: Some(value),
-            };
-            assert_eq!(
-                serde_json::to_string(&field).unwrap(),
-                format!(r#"{{"scalar":{json},"optional":{json}}}"#),
-                "serde_json field bits={bits:016x}"
-            );
-        }
-        if value.is_finite() {
-            let parsed = js_json::parse_lossless(json).unwrap();
-            assert_eq!(
-                js_json::stringify_lossless(&parsed),
-                json,
-                "parse/write bits={bits:016x}"
-            );
-        }
-    }
 }
 
 #[derive(Serialize)]

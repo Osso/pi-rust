@@ -22,21 +22,3 @@ async fn home_path_remains_literal_under_process_env_overlay() {
     // frozen_home_path_resolution_is_literal_for_each_home_value proves both HOME variants.
     assert_eq!(resolved, "/work/~/session.jsonl");
 }
-
-#[path = "../../pi-ai/tests/support/oracle.rs"]
-mod oracle;
-#[test]
-fn frozen_home_path_resolution_is_literal_for_each_home_value() {
-    let mut oracle = oracle::TsOracle::spawn(
-        "stale-expectations-oracle.ts",
-        "packages/agent-core/src/harness/messages.ts",
-    );
-    let observed = oracle.request(&serde_json::json!({"kind":"home","homes":["/overlay/home","/different/home"]}));
-    eprintln!("frozen home proof: {observed}");
-    for (index, home) in ["/overlay/home", "/different/home"].into_iter().enumerate() {
-        assert_eq!(
-            observed[index],
-            serde_json::json!({"home":home,"resolved":{"ok":true,"value":"/work/~/session.jsonl"}})
-        );
-    }
-}

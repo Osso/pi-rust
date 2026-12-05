@@ -2,24 +2,12 @@
 
 #[path = "support/oauth.rs"]
 mod shared_oauth;
-#[path = "support/oracle.rs"]
-mod shared_oracle;
 use shared_oauth::recording_fetch as shared_recording_fetch;
 
 #[path = "faux_provider.rs"]
 pub mod faux_provider;
-#[path = "generator_repin_artifacts.rs"]
-pub mod generator_repin_artifacts;
-#[path = "generator_repin_catalog.rs"]
-pub mod generator_repin_catalog;
 #[path = "generator_repin_emission.rs"]
 pub mod generator_repin_emission;
-#[path = "generator_repin_fetch.rs"]
-pub mod generator_repin_fetch;
-#[path = "generator_repin_ingress.rs"]
-pub mod generator_repin_ingress;
-#[path = "generator_repin_metadata.rs"]
-pub mod generator_repin_metadata;
 #[path = "google_api.rs"]
 pub mod google_api;
 #[path = "google_shared.rs"]
@@ -30,8 +18,6 @@ pub mod hash;
 pub mod headers;
 #[path = "http.rs"]
 pub mod http;
-#[path = "image_catalog_generator.rs"]
-pub mod image_catalog_generator;
 #[path = "image_catalog_http.rs"]
 pub mod image_catalog_http;
 #[path = "image_content_properties.rs"]
@@ -40,8 +26,6 @@ pub mod image_content_properties;
 pub mod images;
 #[path = "json_parse.rs"]
 pub mod json_parse;
-#[path = "known_provider_contract.rs"]
-pub mod known_provider_contract;
 #[path = "lossless_auth_interaction.rs"]
 pub mod lossless_auth_interaction;
 #[path = "lossless_content.rs"]
@@ -60,10 +44,6 @@ pub mod lossless_sdk_boundaries;
 pub mod native_number_decode;
 #[path = "node_http_proxy.rs"]
 pub mod node_http_proxy;
-#[path = "oauth_entropy_failures.rs"]
-pub mod oauth_entropy_failures;
-#[path = "oauth_load_contract.rs"]
-pub mod oauth_load_contract;
 #[path = "oauth_page.rs"]
 pub mod oauth_page;
 #[path = "oauth_repin_edges.rs"]

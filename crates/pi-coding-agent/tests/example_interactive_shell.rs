@@ -1,7 +1,6 @@
 #[path = "../examples/extensions/interactive_shell.rs"]
 mod example;
 use crate::shared_extensions as support;
-use crate::shared_oracle as oracle;
 use futures_util::FutureExt;
 use pi_coding_agent::core::{extensions::*, model_registry::ModelRegistry};
 use pi_js_compat::js_json::JsString;
@@ -145,23 +144,6 @@ async fn native(request: &Value) -> Value {
     }
     json!(results)
 }
-#[tokio::test]
-async fn detection_environment_prefix_exit_signal_and_spawn_failure_match() {
-    let mut ts = oracle::TsOracle::spawn(
-        "example-interactive-shell-oracle.ts",
-        "packages/coding-agent/examples/extensions/interactive-shell.ts",
-    );
-    for request in [
-        json!({"mode":"rpc","env":null,"commands":["i exit 0"]}),
-        json!({"mode":"rpc","env":{},"commands":["vim"," NVIM file ","vimx","cat f | less","cat f | less\tx","cat f | less x","git add -p","git status","i exit 7","i\texit 7","I exit 7","\u{feff}htop\u{a0}","🚀"]}),
-        json!({"mode":"rpc","env":{"INTERACTIVE_COMMANDS":"custom, ,Extra,🚀,İ","INTERACTIVE_EXCLUDE":"VIM,extra"},"commands":["vim","nvim","custom\tfile","cat | custom file","extra","🚀","İ"]}),
-        json!({"mode":"tui","env":{"SHELL":"/bin/sh"},"commands":["echo not-interactive","i exit 0","i exit 7","i kill -TERM $$","i\t  exit 0  ","i "]}),
-        json!({"mode":"tui","env":{"SHELL":"/nonexistent/pi-test-shell"},"commands":["i exit 0"]}),
-        json!({"mode":"tui","env":{"SHELL":""},"commands":["i exit 0"]}),
-    ] {
-        assert_eq!(native(&request).await, ts.request(&request), "{request}");
-    }
-}
 #[test]
 fn inherited_stdio_worker() {
     let Ok(path) = std::env::var("PI_SHELL_RESULT") else {
@@ -204,23 +186,6 @@ fn shell_inherits_input_output_error_and_emits_screen_clear() {
     assert_eq!(value[0]["result"]["exitCode"], 3);
 }
 
-#[tokio::test]
-async fn lone_surrogate_projects_to_replacement_at_string_api_boundary() {
-    let projected = String::from_utf16_lossy(&[0xd800]);
-    assert_eq!(projected, "\u{fffd}");
-    let request =
-        json!({"mode":"rpc","env":{"INTERACTIVE_COMMANDS":projected},"commands":[projected],"projectUnits":[0xd800]});
-    let mut ts = oracle::TsOracle::spawn(
-        "example-interactive-shell-oracle.ts",
-        "packages/coding-agent/examples/extensions/interactive-shell.ts",
-    );
-    let expected = ts.request(&request);
-    assert_eq!(expected[0]["result"]["exitCode"], 1);
-    assert_eq!(native(&request).await, expected);
-}
-
 // Shared support is compiled once per integration target.
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;

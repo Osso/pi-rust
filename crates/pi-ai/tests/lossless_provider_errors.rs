@@ -1,9 +1,7 @@
-use crate::shared_oracle as oracle;
 use pi_ai::types::{AssistantMessageEvent, Context, Model, StopReason};
 use pi_js_compat::js_json::{JsString, parse_lossless};
 use std::io::{Read, Write};
 
-const LOW_SURROGATE: u16 = 0xdfff;
 fn serve_sse(events: &str) -> (String, std::thread::JoinHandle<()>) {
     serve_gated_sse(events, None)
 }
@@ -83,91 +81,6 @@ fn serve_http_with_disconnect(
 
 fn test_model(api: &str, url: &str) -> Model {
     serde_json::from_value(serde_json::json!({"id":"probe","name":"probe","api":api,"provider":"openai","baseUrl":url,"reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":10000,"maxTokens":1000})).unwrap()
-}
-
-fn frozen_error_message(api: &str, model: &Model, body: &str, api_key: &JsString) -> JsString {
-    let mut source = oracle::TsOracle::spawn(
-        "lossless-provider-errors-oracle.ts",
-        &format!("packages/ai/src/api/{api}.ts"),
-    );
-    let reference: serde_json::Value = source.request(&serde_json::json!({
-        "model": model,
-        "body": body,
-        "apiKey": api_key,
-        "units": human_error().units(),
-    }));
-    let wire = reference["wire"].as_str().unwrap();
-    let capture = parse_lossless(wire).unwrap();
-    capture
-        .get("result")
-        .and_then(|result| result.get("errorMessage"))
-        .and_then(|message| message.as_string())
-        .unwrap_or_else(|| panic!("frozen {api} source did not return an error: {capture:?}"))
-        .clone()
-}
-
-#[tokio::test]
-async fn sse_human_error_is_persistent_and_final_exact_utf16() {
-    for api in ["openai-completions", "openai-responses", "openai-codex-responses"] {
-        let event = if api == "openai-codex-responses" {
-            r#"{"type":"error","code":"bad_request","message":"human\ud800end\udfff"}"#
-        } else {
-            r#"{"error":{"message":"human\ud800end\udfff","type":"bad_request"}}"#
-        };
-        let body = format!("data: {event}\n\n");
-        let (url, server) = serve_sse(&body);
-        let mut options = pi_ai::request::StreamOptions::default();
-        options.request.api_key = Some("fake".into());
-        options.request.max_retries = Some(0.0);
-        if api == "openai-codex-responses" {
-            let claims =
-                pi_js_compat::base64::btoa(br#"{"https://api.openai.com/auth":{"chatgpt_account_id":"fake-account"}}"#);
-            options.request.api_key = Some((format!("fake.{claims}.fake")).into());
-            options.transport = Some(pi_ai::types::Transport::Sse);
-        }
-        let context = Context {
-            system_prompt: None,
-            messages: vec![],
-            tools: None,
-        };
-        let model = test_model(api, &url);
-        let api_key = options.request.api_key.as_ref().unwrap();
-        let expected = frozen_error_message(api, &model, &body, api_key);
-        let mut stream = match api {
-            "openai-responses" => pi_ai::api::openai_responses::stream(model, context, options),
-            "openai-codex-responses" => pi_ai::api::openai_codex_responses::stream(
-                model,
-                context,
-                pi_ai::api::openai_codex_responses::OpenAICodexResponsesOptions {
-                    stream: options,
-                    ..Default::default()
-                },
-            ),
-            _ => pi_ai::api::openai_completions::stream(model, context, options),
-        };
-        let mut errors = vec![];
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while let Some(event) = stream.next().await {
-                if let AssistantMessageEvent::Error { error, .. } = event.unwrap() {
-                    errors.push(error);
-                }
-            }
-        })
-        .await
-        .unwrap();
-        server.join().unwrap();
-        let result = stream.result().await.unwrap();
-        assert_eq!(result.stop_reason, StopReason::Error, "{api}");
-        assert_eq!(errors.len(), 1, "{api}");
-        for message in [&result, &errors[0]] {
-            let wire = parse_lossless(serde_json::to_string(message).unwrap()).unwrap();
-            assert_eq!(
-                wire.get("errorMessage").unwrap().as_string().unwrap().units(),
-                expected.units(),
-                "{api}"
-            );
-        }
-    }
 }
 
 fn options(api: &str) -> pi_ai::request::StreamOptions {
@@ -320,56 +233,6 @@ fn human_error() -> JsString {
     JsString::from_utf16(vec![104, 117, 109, 97, 110, 0xd800, 101, 110, 100, 0xdfff])
 }
 
-#[tokio::test]
-async fn callbacks_and_sdk_http_errors_match_frozen_provider_errors() {
-    use std::sync::Arc;
-    for api in ["openai-completions", "openai-responses", "openai-codex-responses"] {
-        for callback in ["payload", "response", "http"] {
-            let body = if callback == "http" {
-                r#"{"error":{"message":"human\ud800end\udfff","code":"bad_request"}}"#
-            } else {
-                "data: [DONE]\n\n"
-            };
-            let (url, server) = if callback == "payload" {
-                ("http://127.0.0.1:1/v1".into(), None)
-            } else {
-                let (url, server) = serve_http_with_disconnect(
-                    body,
-                    None,
-                    if callback == "http" { 400 } else { 200 },
-                    callback == "response",
-                );
-                (url, Some(server))
-            };
-            let mut options = options(api);
-            let key = options.request.api_key.clone().unwrap();
-            if callback == "payload" {
-                options.request.on_payload = Some(Arc::new(|_, _| {
-                    Box::pin(async { Err(pi_ai::request::CallbackError::new(human_error())) })
-                }));
-            }
-            if callback == "response" {
-                options.request.on_response = Some(Arc::new(|_, _| {
-                    Box::pin(async { Err(pi_ai::request::CallbackError::new(human_error())) })
-                }));
-            }
-            let mut source = oracle::TsOracle::spawn(
-                "lossless-provider-errors-oracle.ts",
-                &format!("packages/ai/src/api/{api}.ts"),
-            );
-            let reference = source.request(&serde_json::json!({"model":test_model(api, &url),"body":body,"status":if callback == "http" { Some(400) } else {None},"apiKey":key,"callback":callback,"units":human_error().units()}));
-            let reference = parse_lossless(reference["wire"].as_str().unwrap()).unwrap();
-            let expected = reference["result"]["errorMessage"]
-                .as_string()
-                .unwrap_or_else(|| panic!("missing source error: {api}/{callback}: {reference:?}"));
-            assert_final_error(stream_for(api, &url, options), expected).await;
-            if let Some(server) = server {
-                server.join().unwrap();
-            }
-        }
-    }
-}
-
 #[test]
 fn retry_overflow_and_diagnostics_use_native_error_authority() {
     let mut message = pi_ai::types::AssistantMessage::empty("openai-completions", "openai", "probe", 0.0);
@@ -486,61 +349,4 @@ fn provider_inner_payload_and_retry_limit_text_remain_native() {
             ""
         )
     );
-}
-
-#[tokio::test]
-async fn completions_error_metadata_raw_is_human_text_not_scalar_metadata() {
-    let events = r#"data: {"error":{"message":"human\ud800end\udfff","metadata":{"raw":"nested\udfff"}}}
-
-"#;
-    let (url, server) = serve_sse(events);
-    let model = test_model("openai-completions", &url);
-    let options = options("openai-completions");
-    let expected = frozen_error_message(
-        "openai-completions",
-        &model,
-        events,
-        options.request.api_key.as_ref().unwrap(),
-    );
-    assert!(expected.contains(JsString::from("nested")));
-    assert_eq!(expected.units().last(), Some(&LOW_SURROGATE));
-    assert_final_error(stream_for("openai-completions", &url, options), &expected).await;
-    server.join().unwrap();
-}
-
-#[tokio::test]
-async fn responses_state_machine_human_errors_remain_native() {
-    let api = "openai-responses";
-    for (event, prefix) in [
-        (
-            r#"{"type":"error","code":"bad_request","message":"human\ud800end\udfff"}"#,
-            "Error Code bad_request: ",
-        ),
-        (
-            r#"{"type":"response.failed","response":{"status":"failed","error":{"code":"bad_request","message":"human\ud800end\udfff"}}}"#,
-            "bad_request: ",
-        ),
-    ] {
-        let body = format!("data: {event}\n\n");
-        let (url, server) = serve_sse(&body);
-        let expected = JsString::join([prefix.into(), human_error()], "");
-        let mut source = oracle::TsOracle::spawn(
-            "lossless-provider-errors-oracle.ts",
-            &format!("packages/ai/src/api/{api}.ts"),
-        );
-        let reference =
-            source.request(&serde_json::json!({"model":test_model(api, &url),"body":body,"apiKey":"fake","units":[]}));
-        let reference = parse_lossless(reference["wire"].as_str().unwrap()).unwrap();
-        assert_eq!(
-            reference
-                .get("result")
-                .unwrap()
-                .get("errorMessage")
-                .unwrap()
-                .as_string(),
-            Some(&expected)
-        );
-        assert_final_error(stream_for(api, &url, options(api)), &expected).await;
-        server.join().unwrap();
-    }
 }

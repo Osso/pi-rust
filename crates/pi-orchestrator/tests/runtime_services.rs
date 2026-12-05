@@ -105,7 +105,8 @@ impl ServiceFixture {
                 spawn: Arc::new(move |cwd| {
                     let mut command = tokio::process::Command::new("node");
                     command.arg(
-                        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../oracle/orchestrator-rpc-fake.mjs"),
+                        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("tests/fixtures/orchestrator-rpc-fake.mjs"),
                     );
                     let process = RpcProcessInstance::spawn_command(&mut command, cwd)?;
                     *capture.lock().unwrap() = Some(process.clone());

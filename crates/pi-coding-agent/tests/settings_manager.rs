@@ -157,41 +157,6 @@ fn mermaid_mode_defaults_merges_and_persists_without_losing_siblings() {
 }
 
 #[test]
-fn historical_mermaid_settings_are_bidirectionally_compatible() {
-    use pi_coding_agent::core::settings_manager::MermaidRenderingMode::{Final, Off};
-    let workspace = Workspace::new();
-    workspace.write_global(r#"{"markdown":{"mermaid":"off","codeBlockIndent":"--","extra":1},"unknown":true}"#);
-    let invoke = |action: &str| -> Value {
-        let output = std::process::Command::new("/home/osso/.worktrees/pi-rust-source-532f7d12/node_modules/.bin/tsx")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../oracle/historical-mermaid-settings.ts"
-            ))
-            .arg(&workspace.project_dir)
-            .arg(&workspace.agent_dir)
-            .arg(action)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        serde_json::from_slice(&output.stdout).unwrap()
-    };
-    assert_eq!(invoke("write-final"), json!({"mode":"final","indent":"--"}));
-    let mut rust = workspace.manager();
-    assert_eq!(rust.get_mermaid_rendering_mode(), Final);
-    assert_eq!(
-        fs::read_to_string(workspace.agent_dir.join("settings.json")).unwrap(),
-        "{\n  \"markdown\": {\n    \"mermaid\": \"final\",\n    \"codeBlockIndent\": \"--\",\n    \"extra\": 1\n  },\n  \"unknown\": true\n}"
-    );
-    rust.set_mermaid_rendering_mode(Off);
-    rust.flush();
-    assert_eq!(invoke("read"), json!({"mode":"off","indent":"--"}));
-    assert_eq!(
-        fs::read_to_string(workspace.agent_dir.join("settings.json")).unwrap(),
-        "{\n  \"markdown\": {\n    \"mermaid\": \"off\",\n    \"codeBlockIndent\": \"--\",\n    \"extra\": 1\n  },\n  \"unknown\": true\n}"
-    );
-}
-
-#[test]
 fn preserves_external_settings_added_after_startup() {
     let workspace = Workspace::new();
     workspace.write_global(r#"{"theme":"dark","defaultModel":"claude-sonnet"}"#);

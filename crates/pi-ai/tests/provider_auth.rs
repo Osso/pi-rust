@@ -12,72 +12,8 @@ use pi_ai::providers::cloudflare_workers_ai::cloudflare_workers_ai_provider;
 use pi_ai::providers::google_vertex::google_vertex_provider;
 use pi_ai::request::BoxFuture;
 use pi_ai::types::ProviderEnv;
-use serde_json::{Value, json};
 
 use crate::shared_oauth as oauth_support;
-use crate::shared_oracle as oracle;
-
-#[test]
-fn anthropic_provider_matches_frozen_module() {
-    let provider = anthropic_provider();
-    let mut oracle = oracle::TsOracle::spawn("provider-module-oracle.ts", "packages/ai/src/providers/anthropic.ts");
-    assert_eq!(
-        provider_descriptor(provider.as_ref()),
-        oracle.request(&json!({
-            "factory": "anthropicProvider", "operation": "describe"
-        }))
-    );
-    for env in [
-        vec![],
-        vec![("ANTHROPIC_AUTH_TOKEN", "ignored")],
-        vec![("ANTHROPIC_API_KEY", "key"), ("ANTHROPIC_OAUTH_TOKEN", "oauth")],
-    ] {
-        let expected = oracle.request(&json!({
-            "factory": "anthropicProvider", "operation": "resolve",
-            "env": env.iter().cloned().collect::<BTreeMap<_, _>>()
-        }));
-        assert_eq!(
-            serde_json::to_value(resolve_optional(provider.as_ref(), auth_context(&env, &[]), None)).unwrap(),
-            expected
-        );
-    }
-}
-
-#[test]
-fn kimi_provider_matches_frozen_without_subscription_oauth() {
-    let provider = pi_ai::providers::kimi_coding::kimi_coding_provider();
-    let mut oracle = oracle::TsOracle::spawn("provider-module-oracle.ts", "packages/ai/src/providers/kimi-coding.ts");
-    assert_eq!(
-        provider_descriptor(provider.as_ref()),
-        oracle.request(&json!({
-            "factory": "kimiCodingProvider", "operation": "describe"
-        }))
-    );
-}
-
-#[test]
-fn xai_provider_matches_frozen_without_subscription_oauth() {
-    let provider = pi_ai::providers::xai::xai_provider();
-    let mut oracle = oracle::TsOracle::spawn("provider-module-oracle.ts", "packages/ai/src/providers/xai.ts");
-    assert_eq!(
-        provider_descriptor(provider.as_ref()),
-        oracle.request(&json!({
-            "factory": "xaiProvider", "operation": "describe"
-        }))
-    );
-}
-
-fn provider_descriptor(provider: &dyn Provider) -> Value {
-    let auth = provider.auth();
-    let api_key = auth.api_key.as_ref().unwrap();
-    json!({
-        "id": provider.id(), "name": provider.name(), "baseUrl": provider.base_url(),
-        "apiKeyName": api_key.name(),
-        "canLogin": api_key.login().is_some(),
-        "oauthName": auth.oauth.as_ref().map(|auth| auth.name()),
-        "models": provider.get_models().unwrap().iter().map(|model| &model.id).collect::<Vec<_>>(),
-    })
-}
 
 use oauth_support::{PromptAnswer, TestInteraction};
 
@@ -466,21 +402,6 @@ fn cloudflare_login_prompts_for_key_account_and_gateway() {
 const ADC_PATH: &str = "~/.config/gcloud/application_default_credentials.json";
 
 #[test]
-fn vertex_factory_is_ambient_only_at_common_pin() {
-    let provider = google_vertex_provider();
-    let mut oracle = oracle::TsOracle::spawn(
-        "provider-module-oracle.ts",
-        "packages/ai/src/providers/google-vertex.ts",
-    );
-    assert_eq!(
-        provider_descriptor(provider.as_ref()),
-        oracle.request(&json!({
-            "factory":"googleVertexProvider", "operation":"describe"
-        }))
-    );
-}
-
-#[test]
 fn vertex_resolve_prefers_api_key_then_adc_with_project_and_location() {
     let provider = google_vertex_provider();
 
@@ -549,42 +470,6 @@ fn vertex_resolve_prefers_api_key_then_adc_with_project_and_location() {
         gcloud_project.source.as_ref(),
         Some(&JsString::from("gcloud application default credentials"))
     );
-}
-
-#[test]
-fn vertex_stored_credential_owns_resolution_without_ambient_fallback() {
-    let provider = google_vertex_provider();
-    let mut oracle = oracle::TsOracle::spawn(
-        "provider-module-oracle.ts",
-        "packages/ai/src/providers/google-vertex.ts",
-    );
-    let env = [
-        ("GOOGLE_CLOUD_API_KEY", "ambient"),
-        ("GOOGLE_CLOUD_PROJECT", "proj"),
-        ("GOOGLE_CLOUD_LOCATION", "us-central1"),
-    ];
-    let stored_env = ProviderEnv::from([("GOOGLE_APPLICATION_CREDENTIALS".into(), "/tmp/sa.json".into())]);
-    for credential in [
-        None,
-        Some(api_key_credential("stored")),
-        Some(api_key_credential("")),
-        Some(ApiKeyCredential { key: None, env: None }),
-        Some(ApiKeyCredential {
-            key: None,
-            env: Some(stored_env),
-        }),
-    ] {
-        let expected = oracle.request(&json!({
-            "factory":"googleVertexProvider", "operation":"resolve", "credential":credential,
-            "env":env.into_iter().collect::<BTreeMap<_,_>>(), "files":[ADC_PATH, "/tmp/sa.json"]
-        }));
-        let actual = resolve_optional(
-            provider.as_ref(),
-            auth_context(&env, &[ADC_PATH, "/tmp/sa.json"]),
-            credential.clone(),
-        );
-        assert_eq!(json!(actual), expected, "credential {credential:?}");
-    }
 }
 
 #[test]

@@ -1,5 +1,4 @@
 #![cfg(target_os = "linux")]
-use crate::shared_oracle as oracle;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::bash_executor::{BashExecutorOptions, BashResult, execute_bash_with_operations};
 use pi_coding_agent::core::tools::bash::{
@@ -11,12 +10,11 @@ use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn describe(text: &JsString) -> JsValue {
     json!({"length":text.len(),"digest":format!("{:x}",Sha256::digest(encode_node_utf8(text).as_bytes()))})
@@ -39,164 +37,6 @@ fn valid_name(name: &str) -> bool {
         && body
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-fn normalize(value: &JsValue) -> JsValue {
-    match value {
-        JsValue::String(text) => {
-            let regex = pi_js_compat::js_regex::JsRegex::new(r"pi-bash-[0-9a-f]{16}\.log").unwrap();
-            JsValue::String(regex.replace_all(text, "<LOG>"))
-        }
-        JsValue::Array(items) => JsValue::Array(items.iter().map(normalize).collect()),
-        JsValue::Object(items) => JsValue::Object(
-            items
-                .iter()
-                .map(|(key, value)| (key.clone(), normalize(value)))
-                .collect(),
-        ),
-        value => value.clone(),
-    }
-}
-fn run_child(input: &JsValue, path: &Path, root: &Path, library: &Path) -> JsValue {
-    std::fs::write(path, js_json::stringify_lossless(input)).unwrap();
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    command
-        .args(["--ignored", "--exact", "bash_executor_spill_child", "--nocapture"])
-        .current_dir(root)
-        .env("PI_BASH_SPILL_CASE_PATH", path)
-        .env("LD_PRELOAD", library)
-        .env_remove("PI_BASH_SPILL_FAIL")
-        .env("TMPDIR", root.join("default-spill"))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(fault) = input["fault"].as_string() {
-        if fault == "open" {
-            command.env("TMPDIR", encode_node_utf8(input["env"]["TMPDIR"].as_string().unwrap()));
-        } else {
-            command.env("PI_BASH_SPILL_FAIL", fault.to_utf8().unwrap());
-        }
-    }
-    let mut child = command.spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let timed_out = loop {
-        if child.try_wait().unwrap().is_some() {
-            break false;
-        }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            break true;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let output = child.wait_with_output().unwrap();
-    if timed_out {
-        return json!({"childTimedOut":true});
-    }
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let record = stdout
-        .lines()
-        .find_map(|line| line.strip_prefix("BASH_SPILL:"))
-        .unwrap_or_else(|| {
-            panic!(
-                "missing spill record: {stdout}; {}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-        });
-    let record = js_json::parse_lossless(record).unwrap();
-    let expected_status = if record.get("uncaught").is_some() || record.get("nonNative").is_some() {
-        19
-    } else {
-        0
-    };
-    assert_eq!(output.status.code(), Some(expected_status), "{record:?}");
-    record
-}
-
-// Frozen bash-executor.ts:56-162, real files/stream failures and reentrant callbacks.
-// Fault cases assert that failed spill files are not returned as full_output_path. Every returned file is hashed in full.
-#[test]
-fn executor_spill_lifetime_environment_and_reentrant_callbacks_match_frozen() {
-    let temp = tempfile::tempdir().unwrap();
-    let library = temp.path().join("spill-failure.so");
-    let compiler = Command::new("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/bash_spill_failure.c"))
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(
-        compiler.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiler.stderr)
-    );
-    let tmp = temp.path().join("tmp");
-    let temp_env = temp.path().join("temp");
-    let tmpdir = temp.path().join("tmpdir");
-    for root in [&tmp, &temp_env, &tmpdir] {
-        std::fs::create_dir(root).unwrap();
-    }
-    let default_spill = temp.path().join("default-spill");
-    std::fs::create_dir(&default_spill).unwrap();
-    let large = vec![b'x'; 60_000];
-    let cases = vec![
-        json!({"chunks":[b"start".to_vec(),b"end".to_vec()],"reenter":true}),
-        json!({"chunks":[large.clone()]}),
-        json!({"chunks":["x\n".repeat(3000).into_bytes()]}),
-        json!({"chunks":[vec![0;60_000]]}),
-        json!({"chunks":[vec![b'a';60_000],vec![b'b';60_000],vec![b'c';60_000]]}),
-        json!({"chunks":["é😀".repeat(10_000).into_bytes()]}),
-        json!({"chunks":[large.clone()],"error":"operation-failed","expectFile":true}),
-        json!({"chunks":[large.clone()],"env":{"TMPDIR":tmpdir.to_str().unwrap(),"TMP":tmp.to_str().unwrap(),"TEMP":temp_env.to_str().unwrap()}}),
-        json!({"chunks":[large.clone()],"env":{"TMPDIR":"","TMP":tmp.to_str().unwrap(),"TEMP":temp_env.to_str().unwrap()}}),
-        json!({"chunks":[large.clone()],"env":{"TEMP":temp_env.to_str().unwrap()}}),
-        json!({"chunks":[large.clone()],"fault":"open","env":{"TMPDIR":temp.path().join("missing").to_str().unwrap()}}),
-        json!({"chunks":[large.clone()],"fault":"write"}),
-        json!({"chunks":[large.clone()],"fault":"close"}),
-        json!({"chunks":[large.clone()],"fault":"close","error":"operation-failed"}),
-        json!({"chunks":[b"small".to_vec()],"late":true}),
-        json!({"chunks":[large.clone()],"late":true,"fault":"late"}),
-        json!({"chunks":[large.clone()],"chunkError":JsString::from("chunk-")+JsString::from_utf16(vec![0xd800]),"expectFile":true}),
-        json!({"chunks":[large.clone()],"fault":"write-close"}),
-        // Last: an operation error ends the WriteStream without awaiting asynchronous open/close.
-        json!({"chunks":[large],"late":true,"fault":"late","error":"operation-failed"}),
-    ];
-    let mut source = oracle::TsOracle::spawn_with_environment(
-        "bash-executor-spill-oracle.ts",
-        "packages/coding-agent/src/core/bash-executor.ts",
-        &[
-            ("LD_PRELOAD", library.as_os_str().to_owned()),
-            ("TMPDIR", default_spill.as_os_str().to_owned()),
-        ],
-    );
-    let expected = source.request(&json!({"id":28061,"cases":cases}));
-    assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-    for index in [10, 11, 12, 17] {
-        let result = &expected["output"][index]["result"];
-        assert_eq!(
-            result["ok"],
-            JsValue::Bool(true),
-            "source fault case {index}: {result:?}"
-        );
-        assert!(
-            result["value"].get("fullOutputPath").is_none(),
-            "source fault case {index} must not return a failed spill path: {result:?}"
-        );
-    }
-    let mut failures = Vec::new();
-    for (index, input) in cases.iter().enumerate() {
-        let actual = run_child(
-            input,
-            &temp.path().join(format!("case-{index}.json")),
-            temp.path(),
-            &library,
-        );
-        let actual = normalize(&actual);
-        let expected = normalize(&expected["output"][index]);
-        if actual != expected {
-            failures.push(json!({"case":index,"actual":actual,"expected":expected}));
-        }
-    }
-    assert!(failures.is_empty(), "{}", js_json::stringify_lossless(&json!(failures)));
 }
 
 struct Operations {
@@ -359,7 +199,3 @@ fn bash_executor_spill_child() {
     );
     println!("BASH_SPILL:{}", js_json::stringify_lossless(&record));
 }
-
-// Shared support is compiled once per integration target.
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;

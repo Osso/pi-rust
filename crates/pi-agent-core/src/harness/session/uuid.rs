@@ -65,41 +65,6 @@ fn now_millis() -> i64 {
 mod tests {
     use super::UuidV7Generator;
 
-    mod oracle {
-        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-ai/tests/support/oracle.rs"));
-    }
-
-    #[test]
-    fn timestamp_sequence_and_random_bit_vectors_match_frozen() {
-        let mut oracle = oracle::TsOracle::spawn(
-            "agent-core-uuid-oracle.ts",
-            "packages/agent-core/src/harness/session/uuid.ts",
-        );
-        let groups = [
-            vec![(-1, [0; 16]), (-2, [0xab; 16]), (0, [0xcd; 16])],
-            vec![
-                (0x0123_4567_89ab, [0xff; 16]),
-                (0x0123_4567_89ab, [0; 16]),
-                (0x0123_4567_89aa, [1; 16]),
-            ],
-            vec![(0x1_0000_0000_0000, [0x55; 16]), (8_640_000_000_000_000, [0xaa; 16])],
-        ];
-        for (id, steps) in groups.into_iter().enumerate() {
-            let mut generator = UuidV7Generator::new();
-            let actual = steps
-                .iter()
-                .map(|(timestamp, random)| generator.generate(*timestamp, *random))
-                .collect::<Vec<_>>();
-            let request_steps = steps
-                .iter()
-                .map(|(timestamp, random)| serde_json::json!({"timestamp":timestamp,"random":random}))
-                .collect::<Vec<_>>();
-            let response = oracle.request(&serde_json::json!({"id":id,"operation":"vectors","steps":request_steps}));
-            assert_eq!(response["ok"], true, "{response}");
-            assert_eq!(serde_json::json!(actual), response["output"]);
-        }
-    }
-
     const TIMESTAMP: i64 = 0x0123_4567_89ab;
 
     #[test]

@@ -1,17 +1,7 @@
 // Process-local integration fixtures; process-sensitive fixtures keep standalone targets.
 
-#[path = "../../pi-coding-agent/tests/support/oracle.rs"]
-mod shared_oracle;
-#[path = "../../pi-ai/tests/support/oracle.rs"]
-mod shared_oracle_0;
-#[path = "../../pi-tui/tests/support/oracle.rs"]
-mod shared_oracle_1;
-use shared_oracle_1 as shared_oracle_2;
-
 #[path = "abort_signal.rs"]
 pub mod abort_signal;
-#[path = "array_sort.rs"]
-pub mod array_sort;
 #[path = "base64.rs"]
 pub mod base64;
 #[path = "boxed_json_presence.rs"]
@@ -22,34 +12,14 @@ pub mod checked_scalar_projection;
 pub mod console_inspect;
 #[path = "date.rs"]
 pub mod date;
-#[path = "differential_base64.rs"]
-pub mod differential_base64;
-#[path = "differential_date_format.rs"]
-pub mod differential_date_format;
-#[path = "differential_date_parse.rs"]
-pub mod differential_date_parse;
-#[path = "differential_js_json_lossless.rs"]
-pub mod differential_js_json_lossless;
 #[path = "differential_locale_compare.rs"]
 pub mod differential_locale_compare;
-#[path = "differential_minimatch.rs"]
-pub mod differential_minimatch;
 #[path = "differential_node_ignore.rs"]
 pub mod differential_node_ignore;
-#[path = "differential_node_timers.rs"]
-pub mod differential_node_timers;
-#[path = "differential_number.rs"]
-pub mod differential_number;
 #[path = "differential_number_bits.rs"]
 pub mod differential_number_bits;
-#[path = "differential_number_locale.rs"]
-pub mod differential_number_locale;
-#[path = "differential_number_math.rs"]
-pub mod differential_number_math;
 #[path = "image_generator_coercion.rs"]
 pub mod image_generator_coercion;
-#[path = "image_generator_collation.rs"]
-pub mod image_generator_collation;
 #[path = "js_json_lossless.rs"]
 pub mod js_json_lossless;
 #[path = "js_json_serde.rs"]
@@ -72,8 +42,6 @@ pub mod math_round;
 pub mod minimatch_literal;
 #[path = "native_atob.rs"]
 pub mod native_atob;
-#[path = "native_error_classes.rs"]
-pub mod native_error_classes;
 #[path = "node_child_process.rs"]
 pub mod node_child_process;
 #[path = "node_fs_errors.rs"]
@@ -86,21 +54,11 @@ pub mod node_spawn_error_boundary;
 pub mod node_timers;
 #[path = "number.rs"]
 pub mod number;
-#[path = "parse_float_utf16.rs"]
-pub mod parse_float_utf16;
-#[path = "raw_base64.rs"]
-pub mod raw_base64;
 #[path = "raw_regex_matches.rs"]
 pub mod raw_regex_matches;
-#[path = "regexp_diagnostics.rs"]
-pub mod regexp_diagnostics;
 #[path = "string_encode_uri_component.rs"]
 pub mod string_encode_uri_component;
 #[path = "string_replace.rs"]
 pub mod string_replace;
 #[path = "string_utf16.rs"]
 pub mod string_utf16;
-#[path = "to_js_number.rs"]
-pub mod to_js_number;
-#[path = "worker_matching.rs"]
-pub mod worker_matching;

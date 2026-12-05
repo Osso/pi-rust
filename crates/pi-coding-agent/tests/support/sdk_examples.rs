@@ -9,32 +9,9 @@ use pi_coding_agent::core::{
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use serde_json::{Value, json};
-use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Default)]
-pub struct Output(pub Arc<Mutex<Vec<u8>>>);
-impl Write for Output {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-impl Output {
-    pub fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-    }
-}
-
-pub struct Fixture {
-    pub home: tempfile::TempDir,
-    pub options: CreateAgentSessionOptions,
-    pub requests: Arc<Mutex<Vec<Value>>>,
-}
-pub async fn fixture() -> Fixture {
+pub async fn fixture() -> (tempfile::TempDir, CreateAgentSessionOptions, Arc<Mutex<Vec<Value>>>) {
     let home = tempfile::tempdir().unwrap();
     let cwd = home.path().join("project");
     let agent_dir = home.path().join("agent");
@@ -106,11 +83,7 @@ pub async fn fixture() -> Fixture {
         disable_runtime_coordination_inbound: true,
         ..Default::default()
     };
-    Fixture {
-        home,
-        options,
-        requests,
-    }
+    (home, options, requests)
 }
 
 use crate::shared_scripted_registry as scripted_registry;

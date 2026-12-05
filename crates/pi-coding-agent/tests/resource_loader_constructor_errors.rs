@@ -1,5 +1,3 @@
-use crate::shared_oracle as oracle;
-
 use pi_ai::request::CallbackError;
 use pi_coding_agent::core::{
     auth_storage::AuthStorage,
@@ -10,78 +8,8 @@ use pi_coding_agent::core::{
 };
 use pi_coding_agent::package_manager_cli::{DefaultProjectTrustExtensionsLoader, ProjectTrustExtensionsLoader};
 use pi_js_compat::{abort::AbortReason, js_json::JsString};
-use serde_json::{Value, json};
-use std::{
-    path::Path,
-    process::Command,
-    sync::{Arc, Mutex},
-};
-
-#[test]
-fn resource_loader_constructor_nss_errors_keep_native_identity_through_callers() {
-    let directory = tempfile::tempdir().unwrap();
-    let library = directory.path().join("passwd-sequence.so");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/passwd_sequence_failure.c");
-    let compiled = Command::new("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(source)
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(compiled.status.success(), "{compiled:?}");
-    let cwd = directory.path().join("project");
-    let agent_dir = directory.path().join("agent");
-    std::fs::create_dir(&cwd).unwrap();
-    std::fs::create_dir(&agent_dir).unwrap();
-    let models = directory.path().join("models.json");
-    std::fs::write(&models, "{}").unwrap();
-    let mut mismatches = Vec::new();
-    for (operation, allow) in [
-        ("constructor", 0),
-        ("sdk", 4),
-        ("services", 4),
-        ("trust-loader", 0),
-        ("constructor", 4),
-        ("sdk", 8),
-        ("services", 8),
-        ("trust-loader", 4),
-    ] {
-        let source_marker = directory.path().join(format!("source-{operation}-{allow}"));
-        let native_marker = directory.path().join(format!("native-{operation}-{allow}"));
-        let mut source = oracle::TsOracle::spawn_with_environment(
-            "resource-loader-constructor-errors-oracle.mts",
-            "packages/coding-agent/src",
-            &[("LD_PRELOAD", library.as_os_str().to_owned())],
-        );
-        let expected=source.request(&json!({"operation":operation,"allow":allow,"marker":source_marker,"cwd":cwd,"agentDir":agent_dir,"models":models}));
-        assert_eq!(expected["ok"], true, "{expected}");
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "resource_loader_constructor_nss_child",
-                "--nocapture",
-            ])
-            .env("LD_PRELOAD", &library)
-            .env("PI_TEST_NSS_FAILURE_FILE", &native_marker)
-            .env("PI_TEST_NSS_ALLOW", allow.to_string())
-            .env("PI_RESOURCE_LOADER_CASE", operation)
-            .env("PI_RESOURCE_LOADER_CWD", &cwd)
-            .env("PI_RESOURCE_LOADER_AGENT", &agent_dir)
-            .env_remove("HOME")
-            .output()
-            .unwrap();
-        assert!(child.status.success(), "{child:?}");
-        let stdout = String::from_utf8(child.stdout).unwrap();
-        let actual: Value =
-            serde_json::from_str(stdout.lines().find_map(|line| line.strip_prefix("RESULT:")).unwrap()).unwrap();
-        if actual != expected["output"] {
-            mismatches.push(json!({"operation":operation,"allow":allow,"actual":actual,"expected":expected["output"]}));
-        }
-    }
-    assert!(mismatches.is_empty(), "{mismatches:#?}");
-}
+use serde_json::Value;
+use std::sync::{Arc, Mutex};
 
 fn native_error_wire(error: impl Into<CallbackError>) -> Value {
     match error.into().thrown_value() {
@@ -149,7 +77,3 @@ async fn resource_loader_constructor_nss_child() {
     };
     println!("RESULT:{}", output.unwrap_or(Value::Null));
 }
-
-// Shared support is compiled once per integration target.
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;

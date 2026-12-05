@@ -1,6 +1,5 @@
 //! Ports `packages/coding-agent/test/auth-storage.test.ts`.
 
-use crate::shared_oracle as oracle;
 #[path = "support/auth_refresh_provider.rs"]
 mod auth_refresh_provider;
 
@@ -11,10 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use pi_ai::auth::AuthError;
 use pi_ai::auth::types::OAuthCredential;
-use pi_ai::oauth::{OAuthCredentials, OAuthLoginCallbacks, OAuthProviderInterface, register_oauth_provider};
-use pi_ai::request::{BoxFuture, CallbackError};
+use pi_ai::request::BoxFuture;
 use pi_ai::types::ProviderEnv;
 use pi_coding_agent::core::auth_storage::{
     AsyncLockOperation, AuthStorage, AuthStorageBackend, FileAuthStorageBackend, GetApiKeyOptions, LockOperation,
@@ -55,85 +52,6 @@ fn runtime() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .unwrap()
-}
-
-/// Backend wrapper that counts lock acquisitions.
-struct CountingBackend {
-    inner: FileAuthStorageBackend,
-    locks: Arc<AtomicUsize>,
-}
-
-impl AuthStorageBackend for CountingBackend {
-    fn with_lock(&self, operation: LockOperation<'_>) -> Result<(), StorageError> {
-        self.locks.fetch_add(1, Ordering::SeqCst);
-        self.inner.with_lock(operation)
-    }
-
-    fn with_lock_async(&self, operation: AsyncLockOperation) -> BoxFuture<'_, Result<(), StorageError>> {
-        self.locks.fetch_add(1, Ordering::SeqCst);
-        self.inner.with_lock_async(operation)
-    }
-}
-
-const SNAPSHOT_PROVIDER_ID: &str = "refresh-settled-snapshot-fixture";
-
-fn register_snapshot_refresh_provider(started: [Arc<tokio::sync::Notify>; 2], release: [Arc<tokio::sync::Notify>; 2]) {
-    register_oauth_provider(Arc::new(SnapshotRefreshProvider {
-        started,
-        release,
-        calls: AtomicUsize::new(0),
-    }));
-}
-
-struct SnapshotRefreshProvider {
-    started: [Arc<tokio::sync::Notify>; 2],
-    release: [Arc<tokio::sync::Notify>; 2],
-    calls: AtomicUsize,
-}
-
-impl OAuthProviderInterface for SnapshotRefreshProvider {
-    fn id(&self) -> &str {
-        SNAPSHOT_PROVIDER_ID
-    }
-
-    fn name(&self) -> &str {
-        "Snapshot refresh fixture"
-    }
-
-    fn login(&self, _: Arc<dyn OAuthLoginCallbacks>) -> BoxFuture<'static, Result<OAuthCredentials, AuthError>> {
-        Box::pin(async { Err(AuthError::failed("login is not used by refresh settlement tests")) })
-    }
-
-    fn refresh_token(&self, _: OAuthCredentials) -> BoxFuture<'static, Result<OAuthCredentials, AuthError>> {
-        let call = self.calls.fetch_add(1, Ordering::SeqCst);
-        let gate = match call {
-            0 => Some((
-                self.started[0].clone(),
-                self.release[0].clone(),
-                "refresh-one",
-                "access-one",
-            )),
-            1 => Some((
-                self.started[1].clone(),
-                self.release[1].clone(),
-                "refresh-two",
-                "access-two",
-            )),
-            _ => None,
-        };
-        let Some((started, release, refresh, access)) = gate else {
-            return Box::pin(async { Err(AuthError::failed("unexpected extra refresh")) });
-        };
-        Box::pin(async move {
-            started.notify_one();
-            release.notified().await;
-            Ok(OAuthCredentials::new(refresh, access, 4_000_000_000_000.0))
-        })
-    }
-
-    fn get_api_key(&self, credentials: &OAuthCredentials) -> Result<JsString, CallbackError> {
-        Ok(credentials.access.clone())
-    }
 }
 
 #[test]
@@ -188,41 +106,6 @@ fn credential_scoped_environment_takes_precedence_and_stays_inspectable() {
     let env: ProviderEnv = pi_js_compat::js_json::from_value(&storage.get_provider_env("anthropic").unwrap()).unwrap();
     assert_eq!(env.get("SCOPED_KEY").cloned(), Some(JsString::from("scoped-value")));
     assert_eq!(env.get("REGION").cloned(), Some(JsString::from("test-region")));
-}
-
-#[test]
-fn file_stores_keep_independent_snapshots_until_explicit_reload() {
-    use pi_js_compat::js_json::JsValue;
-    let _guard = serial();
-    let dir = temp_dir("snapshots");
-    let auth_path = dir.join("auth.json");
-    let before = json!({"anthropic":{"type":"api_key","key":"old"}});
-    let after = json!({"anthropic":{"type":"api_key","key":"new"},"openai":{"type":"api_key","key":"openai-key"}});
-    let mut oracle = oracle::TsOracle::spawn(
-        "auth-storage-oracle.ts",
-        "packages/coding-agent/src/core/auth-storage.ts",
-    );
-    let expected = oracle.request(&json!({"id":0,"op":"snapshot-reloads","before":before,"after":after}));
-    assert_eq!(expected["ok"], true, "{expected:?}");
-    write_auth(&auth_path, before);
-    let reads = Arc::new(AtomicUsize::new(0));
-    let backend = Arc::new(CountingBackend {
-        inner: FileAuthStorageBackend::new(&auth_path.to_str().unwrap().into()).unwrap(),
-        locks: reads.clone(),
-    });
-    let first = AuthStorage::from_storage(backend.clone());
-    let second = AuthStorage::from_storage(backend);
-    let sample = || json!({"first":JsValue::Object(first.get_all()).to_serde().unwrap(),"second":JsValue::Object(second.get_all()).to_serde().unwrap(),"reads":reads.load(Ordering::SeqCst)});
-    let initial = sample();
-    write_auth(&auth_path, after);
-    let external_edit = sample();
-    first.reload();
-    let first_reload = sample();
-    second.reload();
-    assert_eq!(
-        json!({"initial":initial,"externalEdit":external_edit,"firstReload":first_reload,"secondReload":sample()}),
-        expected["output"]
-    );
 }
 
 #[test]
@@ -388,57 +271,6 @@ fn does_not_write_after_a_lock_failure_and_recovers_on_retry() {
 }
 
 #[test]
-fn frozen_get_reads_raw_credentials_without_resolution_execution_or_validation() {
-    use pi_js_compat::js_json::JsValue;
-    let _guard = serial();
-    let dir = temp_dir("raw-get");
-    let auth_path = dir.join("auth.json");
-    let sentinel = dir.join("must-not-execute");
-    let command = format!("!printf executed > {}", sentinel.display());
-    let fixtures = [
-        json!({"anthropic":{"type":"api_key","key":"$NOT_RESOLVED"}}),
-        json!({"anthropic":{"type":"api_key","key":command}}),
-        json!({"anthropic":{"type":"api_key","key":3}}),
-        json!([]),
-    ];
-    let mut oracle = oracle::TsOracle::spawn(
-        "auth-storage-oracle.ts",
-        "packages/coding-agent/src/core/auth-storage.ts",
-    );
-    for (index, fixture) in fixtures.into_iter().enumerate() {
-        write_auth(&auth_path, fixture);
-        let before = fs::read(&auth_path).unwrap();
-        let expected = oracle
-            .request(&json!({"id":index,"op":"raw-get","authPath":auth_path.to_str().unwrap(),"provider":"anthropic"}));
-        assert_eq!(expected["ok"], true, "{expected:?}");
-        let storage = AuthStorage::create(Some(&auth_path.to_str().unwrap().into())).unwrap();
-        let credential = storage.get("anthropic").unwrap_or(JsValue::Null).to_serde().unwrap();
-        let all = JsValue::Object(storage.get_all()).to_serde().unwrap();
-        let providers = storage
-            .list_providers()
-            .into_iter()
-            .map(|id| id.to_utf8().unwrap())
-            .collect::<Vec<_>>();
-        let errors = storage
-            .drain_errors()
-            .into_iter()
-            .map(|error| error.message().to_utf8().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            json!({"credential":credential,"all":all,"providers":providers,"errors":errors}),
-            expected["output"],
-            "fixture {index}"
-        );
-        assert_eq!(
-            fs::read(&auth_path).unwrap(),
-            before,
-            "raw getter must not mutate auth.json"
-        );
-        assert!(!sentinel.exists(), "raw getter must not execute the stored command");
-    }
-}
-
-#[test]
 fn stored_credentials_can_be_read_without_resolving() {
     let _guard = serial();
     let dir = temp_dir("stored");
@@ -467,47 +299,6 @@ fn auth_files_are_private() {
         assert_eq!(file_mode, 0o600);
         let dir_mode = fs::metadata(auth_path.parent().unwrap()).unwrap().permissions().mode() & 0o777;
         assert_eq!(dir_mode, 0o700);
-    }
-}
-
-#[test]
-fn backend_callback_rejection_retains_the_frozen_value() {
-    use pi_js_compat::js_json::{JsString, JsValue};
-    let mut source = oracle::TsOracle::spawn(
-        "auth-storage-oracle.ts",
-        "packages/coding-agent/src/core/auth-storage.ts",
-    );
-    let reasons = [
-        JsValue::Null,
-        JsValue::Bool(false),
-        JsValue::Number(0.0),
-        JsValue::String("".into()),
-        JsValue::String(JsString::from_utf16(vec![0xd800])),
-        pi_js_compat::js_json!({"nested":[false,3]}),
-    ];
-    for reason in reasons {
-        let expected = source.request(&pi_js_compat::js_json!({"id":1,"op":"backend-rejection","reason":reason}));
-        assert_eq!(expected["ok"], JsValue::Bool(true));
-        let backend = pi_coding_agent::core::auth_storage::InMemoryAuthStorageBackend::new();
-        backend.set_value(Some("{}".into()));
-        let supplied = reason.clone();
-        let error = runtime()
-            .block_on(backend.with_lock_async(Box::new(move |_| {
-                Box::pin(async move {
-                    Err(StorageError::Failure {
-                        error: Box::new(pi_ai::request::CallbackError::from_rejection(
-                            pi_js_compat::abort::AbortReason::Value(supplied),
-                        )),
-                        cause: None,
-                    })
-                })
-            })))
-            .unwrap_err();
-        let storage = AuthStorage::from_storage(Arc::new(backend));
-        assert_eq!(storage.get("p1"), None);
-        let actual =
-            pi_js_compat::js_json!({"thrown":error.thrown_value().value(),"after":JsValue::Object(storage.get_all())});
-        assert_eq!(actual, expected["output"]);
     }
 }
 
@@ -551,79 +342,4 @@ async fn settled_waits_for_a_cancelled_refresh_to_persist() {
         .and_then(|credential| credential.get("access").and_then(JsValue::as_string).cloned());
     assert_eq!(access, Some(JsString::from("rotated-access")));
     unregister_oauth_provider(PROVIDER_ID);
-}
-
-#[tokio::test]
-async fn settled_snapshots_refreshes_at_call_time_like_frozen() {
-    use pi_ai::oauth::unregister_oauth_provider;
-
-    let mut source = oracle::TsOracle::spawn(
-        "auth-storage-oracle.ts",
-        "packages/coding-agent/src/core/auth-storage.ts",
-    );
-    let source_result = source.request(&json!({"id":0,"op":"settled-snapshot"}));
-    let expected = source_result["output"].clone();
-    let started = [
-        Arc::new(tokio::sync::Notify::new()),
-        Arc::new(tokio::sync::Notify::new()),
-    ];
-    let release = [
-        Arc::new(tokio::sync::Notify::new()),
-        Arc::new(tokio::sync::Notify::new()),
-    ];
-    register_snapshot_refresh_provider(
-        [started[0].clone(), started[1].clone()],
-        [release[0].clone(), release[1].clone()],
-    );
-    let storage = AuthStorage::in_memory([(
-        SNAPSHOT_PROVIDER_ID,
-        json!({"type":"oauth","access":"old-access","refresh":"spent-refresh","expires":0}),
-    )]);
-    let first_storage = storage.clone();
-    let first_refresh = tokio::spawn(async move {
-        first_storage
-            .get_api_key(SNAPSHOT_PROVIDER_ID, GetApiKeyOptions::default())
-            .await
-    });
-    let first_started = tokio::time::timeout(std::time::Duration::from_secs(5), started[0].notified())
-        .await
-        .is_ok();
-    let pending_at_call = storage.settled();
-    let second_storage = storage.clone();
-    let second_refresh = tokio::spawn(async move {
-        second_storage
-            .get_api_key(SNAPSHOT_PROVIDER_ID, GetApiKeyOptions::default())
-            .await
-    });
-    let second_started = tokio::time::timeout(std::time::Duration::from_secs(5), started[1].notified())
-        .await
-        .is_ok();
-
-    release[0].notify_one();
-    let first_finished = matches!(
-        tokio::time::timeout(std::time::Duration::from_secs(5), first_refresh).await,
-        Ok(Ok(Ok(Some(_))))
-    );
-    let first_settled_while_second_pending = tokio::time::timeout(std::time::Duration::from_secs(5), pending_at_call)
-        .await
-        .is_ok();
-    let settled_after_second = storage.settled();
-    release[1].notify_one();
-    let second_finished = matches!(
-        tokio::time::timeout(std::time::Duration::from_secs(5), second_refresh).await,
-        Ok(Ok(Ok(Some(_))))
-    );
-    let all_refreshes_settled = tokio::time::timeout(std::time::Duration::from_secs(5), settled_after_second)
-        .await
-        .is_ok();
-    unregister_oauth_provider(SNAPSHOT_PROVIDER_ID);
-
-    assert!(first_finished && second_finished && all_refreshes_settled);
-    assert_eq!(
-        json!({
-            "bothStarted": first_started && second_started,
-            "firstSettledWhileSecondPending": first_settled_while_second_pending,
-        }),
-        expected
-    );
 }

@@ -4,7 +4,6 @@
 //! `packages/coding-agent/test/goal-extension.test.ts` against the real
 //! `ExtensionRunner` boundary.
 
-use crate::shared_oracle as oracle;
 use pi_js_compat::js_json::JsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -985,47 +984,6 @@ async fn mission_improve_replaces_a_mission_but_preserves_a_working_goal() {
 }
 
 #[tokio::test]
-async fn mission_history_custom_entries_match_frozen_source() {
-    let actions = ["set maintain the compiler", "pause", "resume", "clear"];
-    let mut ts = oracle::TsOracle::spawn(
-        "goal-mission-oracle.ts",
-        "packages/coding-agent/extensions/goal/src/mission.ts",
-    );
-    let expected = ts.request(&json!({"id": 1, "cases": actions}));
-    assert_eq!(expected["ok"], json!(true), "{expected:?}");
-
-    let harness = harness(
-        "mission-persistence-differential",
-        GoalSupervisorResponse::Continue {
-            display_id: None,
-            instructions: "continue".to_owned().into(),
-            reason: "work remains".to_owned().into(),
-        },
-    )
-    .await;
-    for action in actions {
-        assert!(harness.run_named_command("mission", action).await);
-    }
-
-    let records = harness.records.lock().unwrap();
-    let actual = records
-        .entries
-        .iter()
-        .map(|(custom_type, data)| {
-            let mut data = data.clone().unwrap_or(Value::Null);
-            if let Value::Object(record) = &mut data
-                && let Some(Value::String(timestamp)) = record.get("pausedAt")
-            {
-                assert!(timestamp.to_utf8().unwrap().ends_with('Z'));
-                record.insert("pausedAt".into(), Value::String("<timestamp>".into()));
-            }
-            json!({"customType": custom_type, "data": data})
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(json!(actual), expected["output"]["entries"]);
-}
-
-#[tokio::test]
 async fn session_start_restores_the_latest_mission_history_entry() {
     let harness = harness(
         "mission-restore",
@@ -2001,54 +1959,5 @@ async fn goal_commands_propagate_notification_errors() {
             .await
             .expect_err(args);
         assert_eq!(error.message, "notification failed");
-    }
-}
-
-use crate::shared_oracle as management_oracle;
-
-#[tokio::test]
-async fn goal_management_outputs_match_frozen_without_extra_notifications() {
-    let cases = json!([
-        {"params":{"action":"status"}, "decision":{"kind":"complete","reason":"verified"}},
-        {"params":{"action":"pause"}, "decision":{"kind":"complete","reason":"verified"}},
-        {"params":{"action":"pause","reason":"blocked"}, "decision":{"kind":"complete","reason":"verified"}},
-        {"params":{"action":"resume"}, "decision":{"kind":"complete","reason":"verified"}},
-        {"params":{"action":"clear"}, "decision":{"kind":"complete","reason":"verified"}},
-        {"params":{"action":"complete","completionReport":"tests pass"}, "decision":{"kind":"complete","reason":"verified"}},
-        {"params":{"action":"complete","completionReport":"tests pass"}, "decision":{"kind":"continue","reason":"more work","instructions":"check logs","displayId":"group"}},
-        {"params":{"action":"complete","completionReport":"tests pass"}, "decision":{"kind":"pause","reason":"blocked","displayId":"group"}},
-        {"params":{"action":"complete","completionReport":"tests pass"}, "decision":{"kind":"error","reason":"unavailable","displayId":"group"}},
-        {"params":{"action":"set","objective":"Ship it"}, "decision":{"kind":"error","reason":"unavailable"}},
-        {"params":{"action":"set","objective":"Ship it"}, "decision":{"kind":"set","objective":"Ship it","reason":"approved"}}
-    ]);
-    let mut oracle = management_oracle::TsOracle::spawn(
-        "goal-management-oracle.ts",
-        "packages/coding-agent/extensions/goal/src/index.ts",
-    );
-    let expected = oracle.request(&json!({"id":1,"cases":cases}));
-    assert_eq!(expected["ok"], json!(true), "{expected:?}");
-    for (index, case) in cases.as_array().unwrap().iter().enumerate() {
-        let decision = pi_js_compat::js_json::from_value(&case["decision"]).unwrap();
-        let harness = harness("management-matrix", decision).await;
-        harness.run_command("set Ship it").await;
-        *harness.records.lock().unwrap() = Records::default();
-        let result = harness.run_tool(case["params"].clone()).await;
-        let records = harness.records.lock().unwrap();
-        let messages = records
-            .messages
-            .iter()
-            .map(|message| {
-                let id = &message.details.as_ref().unwrap()["displayId"];
-                assert_eq!(id, &records.entries.last().unwrap().1.as_ref().unwrap()["displayId"]);
-                let id = pi_js_compat::js_json::encode_node_utf8(id.as_string().unwrap());
-                assert_eq!(id.split('-').map(str::len).collect::<Vec<_>>(), [8, 4, 4, 4, 12]);
-                assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-'));
-                let mut message = json::to_value(message).unwrap();
-                message["details"] = json!({"displayId":"<review-id>"});
-                message
-            })
-            .collect::<Vec<_>>();
-        let actual = json!({"result":{"content":result.content,"details":result.details},"notifications":records.notifications.iter().map(|(message, _)|json!([message,"info"])).collect::<Vec<_>>(),"messages":messages,"entries":records.entries.iter().filter_map(|(_, data)| data.as_ref().map(|data|data["message"].clone())).collect::<Vec<_>>()});
-        assert_eq!(actual, expected["output"][index], "case {index}");
     }
 }

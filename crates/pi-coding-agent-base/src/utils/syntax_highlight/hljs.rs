@@ -1,7 +1,7 @@
 //! Port of the highlight.js 10.7.3 core engine that the coding agent uses.
 //!
 //! Grammars are generated from the pinned package into `grammars.json` by
-//! `oracle/hljs-grammar-gen.mjs`; this module compiles and interprets them.
+//! `scripts/hljs-grammar-gen.mjs`; this module compiles and interprets them.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;

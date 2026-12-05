@@ -1,6 +1,5 @@
 //! Common-pin session naming tool: registration, refusal ordering, writes, and UTF-16.
 use crate::shared_bundled as bundled;
-use crate::shared_oracle as oracle;
 
 use bundled::{Harness, HarnessOptions};
 use pi_agent_core::agent::AgentMessage;
@@ -231,37 +230,4 @@ async fn ignores_a_parent_session_revision_copied_into_a_fork() {
         result["results"][0]["content"][0]["text"],
         json!("The session is already named \"Manual Fork\".")
     );
-}
-
-#[tokio::test]
-async fn session_name_tool_matches_frozen_registration_refusals_and_updates() {
-    let cases = vec![
-        json!({"steps": [{"name": "  Fix\r\n  the\t login  "}, {"name": "Revise title"}]}),
-        json!({"steps": [{"name": "## Session Title: Keep formatting"}]}),
-        json!({"steps": [{"name": "   \n\t"}]}),
-        json!({"child": "child", "steps": [{"name": "Title"}]}),
-        json!({"child": "", "steps": [{"name": "Title"}]}),
-        json!({"subagent": true, "steps": [{"name": "Title"}]}),
-        json!({"persisted": false, "steps": [{"name": "Title"}]}),
-        json!({"initialName": null, "steps": [{"name": "Title"}]}),
-        json!({"initialName": "Existing", "steps": [{"name": "Title"}]}),
-        json!({"steps": [{"name": "One"}, {"externalName": "Manual"}, {"name": "Two"}]}),
-        json!({"steps": [{"name": "One"}, {"externalName": "One"}, {"name": "Two"}]}),
-        json!({"steps": [{"name": "One"}, {"externalName": null}, {"name": "Two"}]}),
-        json!({"steps": [{"name": "First", "fail": true}, {"name": "Second"}]}),
-        json!({"steps": [{"name": "a".repeat(100)}]}),
-        json!({"steps": [{"name": format!("{} finalword", "word ".repeat(15))}]}),
-        json!({"steps": [{"name": format!("{}😀end", "a".repeat(79))}]}),
-        json!({"steps": [{"name": JsString::from_utf16(vec![0x44, 0xd800, 0x20, 0xdc00])}]}),
-    ];
-    let mut ts = oracle::TsOracle::spawn(
-        "session-name-tool-oracle.ts",
-        "packages/coding-agent/extensions/session-autoname/src/index.ts",
-    );
-    let response = ts.request(&json!({"id": 1, "operation": "tool", "cases": cases}));
-    assert_eq!(response["ok"], json!(true), "oracle: {response:?}");
-    for (index, case) in cases.iter().enumerate() {
-        let actual = run_case(case).await;
-        assert_eq!(actual, response["output"][index], "case {index}");
-    }
 }

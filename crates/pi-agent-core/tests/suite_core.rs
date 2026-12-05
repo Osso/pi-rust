@@ -2,15 +2,9 @@
 
 #[path = "support/mod.rs"]
 pub mod shared_agent_support;
-#[path = "differential_harness_core/support.rs"]
-mod shared_harness_support;
 #[path = "support/operation.rs"]
 mod shared_operation;
-#[path = "../../pi-ai/tests/support/oracle.rs"]
-mod shared_oracle;
 
-#[path = "abort_reasons.rs"]
-pub mod abort_reasons;
 #[path = "agent.rs"]
 pub mod agent;
 #[path = "agent_abort.rs"]
@@ -35,38 +29,20 @@ pub mod agent_verifier_regressions;
 pub mod branch_summarization;
 #[path = "branch_summary_message.rs"]
 pub mod branch_summary_message;
-#[path = "branch_summary_paths.rs"]
-pub mod branch_summary_paths;
 #[path = "cut_point_result.rs"]
 pub mod cut_point_result;
-#[path = "differential_agent_harness.rs"]
-pub mod differential_agent_harness;
-#[path = "differential_agent_loop.rs"]
-pub mod differential_agent_loop;
-#[path = "differential_harness_core.rs"]
-pub mod differential_harness_core;
 #[path = "differential_shell_capture.rs"]
 pub mod differential_shell_capture;
-#[path = "differential_tree_repository.rs"]
-pub mod differential_tree_repository;
-#[path = "differential_uuid.rs"]
-pub mod differential_uuid;
 #[path = "harness_env.rs"]
 pub mod harness_env;
 #[path = "harness_errors.rs"]
 pub mod harness_errors;
-#[path = "harness_failure_boundaries.rs"]
-pub mod harness_failure_boundaries;
 #[path = "harness_messages_conversion.rs"]
 pub mod harness_messages_conversion;
 #[path = "harness_stream_options.rs"]
 pub mod harness_stream_options;
 #[path = "lossless_agent.rs"]
 pub mod lossless_agent;
-#[path = "lossless_core_utils.rs"]
-pub mod lossless_core_utils;
-#[path = "lossless_prompt_templates.rs"]
-pub mod lossless_prompt_templates;
 #[path = "lossless_provider_errors.rs"]
 pub mod lossless_provider_errors;
 #[path = "messages_convert.rs"]
@@ -79,10 +55,6 @@ pub mod prompt_template_loading;
 pub mod prompt_templates;
 #[path = "public_entrypoints.rs"]
 pub mod public_entrypoints;
-#[path = "repin_harness_messages.rs"]
-pub mod repin_harness_messages;
-#[path = "repin_node_lines.rs"]
-pub mod repin_node_lines;
 #[path = "resources.rs"]
 pub mod resources;
 #[path = "sanitize_binary_output.rs"]

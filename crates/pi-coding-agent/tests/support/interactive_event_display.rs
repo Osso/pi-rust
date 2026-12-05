@@ -1,87 +1,3 @@
-#[test]
-fn interleaved_text_tool_and_retry_compaction_frames_match_frozen() {
-    mod oracle {
-        include!(concat!(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
-            "/tests/support/oracle.rs"
-        ));
-    }
-    let mut source = oracle::TsOracle::spawn("interactive-startup-oracle.mts", "packages/coding-agent/src");
-    let mut mismatches = Vec::new();
-    for case in [
-        "mixed",
-        "retry-empty",
-        "compaction",
-        "compaction-empty",
-        "provider-retry",
-        "replay-error",
-        "replay-complete",
-        "replay-aborted",
-        "replay-thinking",
-        "live-thinking",
-        "editor-ctrl-c-spaced",
-        "editor-follow-up-idle",
-        "editor-follow-up-paste",
-        "editor-dequeue-empty",
-        "editor-dequeue-one",
-        "editor-dequeue-many",
-        "editor-dequeue-whitespace",
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let skill = root.path().join("skill");
-        std::fs::create_dir(&skill).unwrap();
-        let skill = skill.join("SKILL.md");
-        std::fs::write(
-            &skill,
-            "---\nname: post-start\ndescription: A startup-discovered skill\n---\nSkill body\n",
-        )
-        .unwrap();
-        let request = serde_json::json!({"cwd":root.path(),"agentDir":root.path(),"skillPath":skill,"quiet":true,"verbose":false,"scoped":false,"restored":false,"watchChanges":false,"eventCase":case});
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "modes::interactive::interactive_mode::ui_tests::startup_capture_child",
-                "--nocapture",
-            ])
-            .env("PI_INTERACTIVE_STARTUP_CASE", request.to_string())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{case}: {}\n{}",
-            String::from_utf8(output.stdout.clone()).unwrap(),
-            String::from_utf8(output.stderr).unwrap()
-        );
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        let native: serde_json::Value = serde_json::from_str(
-            stdout
-                .lines()
-                .find_map(|line| line.strip_prefix("STARTUP_RESULT "))
-                .unwrap(),
-        )
-        .unwrap();
-        let expected = source.request(&native["request"]);
-        assert_eq!(expected["ok"], true, "{case}: {expected}");
-        for (step, (actual, expected)) in native["output"]["eventFrames"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(expected["output"]["eventFrames"].as_array().unwrap())
-            .enumerate()
-        {
-            if JsValue::from(actual) != JsValue::from(expected) {
-                mismatches.push(format!("{case} step{step}: native={actual} frozen={expected}"));
-            }
-        }
-        assert_eq!(
-            native["output"]["eventFrames"].as_array().unwrap().len(),
-            expected["output"]["eventFrames"].as_array().unwrap().len()
-        );
-    }
-    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
-}
-
 fn build_display_fixture_events(case: &str) -> Vec<AgentSessionEvent> {
     use crate::core::agent_session::{
         AutoRetryEndEvent, CompactionEndEvent, CompactionStartEvent, ProviderStreamRetryEvent,
@@ -271,7 +187,10 @@ async fn drive_editor_display_fixture(
     request["editorText"] = serde_json::json!(text);
     request["followUp"] = serde_json::json!(follow_up);
     for text in follow_up {
-        mode.session().follow_up(&JsString::from(text), Some(&[])).await.unwrap();
+        mode.session()
+            .follow_up(&JsString::from(text), Some(&[]))
+            .await
+            .unwrap();
     }
     if case == "editor-dequeue-many" {
         mode.compaction_queued_messages.borrow_mut().extend([

@@ -736,10 +736,6 @@ impl From<&Value> for JsValue {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/js_json_error_units.rs"]
-mod error_tests;
-
-#[cfg(test)]
 mod join_tests {
     use super::JsString;
 

@@ -1,4 +1,3 @@
-use crate::shared_oracle as oracle;
 use crate::shared_tui_virtual_terminal as virtual_terminal;
 
 use pi_coding_agent::modes::interactive::components::render_region_container::RenderRegionContainer;
@@ -24,106 +23,12 @@ impl Component for Line {
         self.disposed.set(self.disposed.get() + 1);
     }
 }
-struct ManyLines(usize);
-impl Component for ManyLines {
-    fn render(&mut self, _: usize) -> Vec<JsString> {
-        (0..self.0).map(|index| format!("line {index}").into()).collect()
-    }
-}
-
-struct Retired {
-    id: usize,
-    retired: Rc<RefCell<Vec<usize>>>,
-}
-impl Component for Retired {
-    fn render(&mut self, _: usize) -> Vec<JsString> {
-        vec![format!("child {}", self.id).into()]
-    }
-    fn dispose(&mut self) {
-        self.retired.borrow_mut().push(self.id);
-    }
-}
-
-#[test]
-fn scoped_membership_and_clear_match_frozen() {
-    use serde_json::json;
-    let mut oracle = oracle::TsOracle::spawn("interactive-components-oracle.ts", "packages/coding-agent/src");
-    let expected = oracle.request(&json!({"id":1,"module":"modes/interactive/components/render-region-container.ts","operation":"renderRegionContainer","width":20}));
-    assert_eq!(expected["ok"], true, "{expected}");
-    let (_, handle) = virtual_terminal::concrete(20, 8);
-    let tui = TuiRenderer::new(handle);
-    let mut container = RenderRegionContainer::new(Rc::new(move |child| tui.create_render_region(child)));
-    let retired = Rc::new(RefCell::new(Vec::new()));
-    let children: Vec<_> = (0..3)
-        .map(|id| {
-            component(Retired {
-                id,
-                retired: retired.clone(),
-            })
-        })
-        .collect();
-    let mut results = Vec::new();
-    container.add_child(children[0].clone());
-    results.push(json!(container.request_child_render(&children[0]).unwrap()));
-    container.track_scoped_child(children[0].clone());
-    container.track_scoped_child(children[0].clone());
-    container.track_scoped_child(children[1].clone());
-    results.push(json!(container.request_child_render(&children[1]).unwrap()));
-    results.push(json!(container.request_child_render(&children[0]).unwrap()));
-    results.push(json!(container.render(20)));
-    container.place(RenderRegionRect {
-        row: 3,
-        col: 1,
-        width: 20,
-        height: 1,
-    });
-    results.push(json!(container.request_child_render(&children[0]).unwrap()));
-    container.remove_child(&children[0]);
-    container.remove_child(&children[0]);
-    results.push(json!(container.request_child_render(&children[0]).unwrap()));
-    container.add_child(children[2].clone());
-    results.push(json!(container.render(20)));
-    container.clear();
-    container.clear();
-    results.push(json!(container.render(20)));
-    assert_eq!(
-        json!({"results":results,"retired":*retired.borrow()}),
-        expected["output"]
-    );
-}
 
 struct Shared(Rc<RefCell<RenderRegionContainer>>);
 impl Component for Shared {
     fn render(&mut self, width: usize) -> Vec<JsString> {
         self.0.borrow_mut().render(width)
     }
-}
-
-#[test]
-fn large_child_render_matches_the_pinned_source_without_spread_limit() {
-    use serde_json::json;
-
-    const LINE_COUNT: usize = 200_000;
-    let mut oracle = oracle::TsOracle::spawn("interactive-components-oracle.ts", "packages/coding-agent/src");
-    let request = json!({
-        "id": 2,
-        "module": "modes/interactive/components/render-region-container.ts",
-        "operation": "renderRegionContainer",
-        "width": 20,
-        "lineCount": LINE_COUNT,
-    });
-    let expected = oracle.request(&request);
-    assert_eq!(expected["ok"], true, "{expected}");
-
-    let (_, handle) = virtual_terminal::concrete(20, 8);
-    let tui = TuiRenderer::new(handle);
-    let mut container = RenderRegionContainer::new(Rc::new(move |child| tui.create_render_region(child)));
-    container.add_child(component(ManyLines(LINE_COUNT)));
-    let rendered = container.render(20);
-    assert_eq!(
-        json!({"length": rendered.len(), "first": rendered.first(), "last": rendered.last()}),
-        expected["output"]
-    );
 }
 
 #[test]

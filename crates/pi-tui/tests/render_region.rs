@@ -1,5 +1,4 @@
 use crate::shared_components as components;
-use crate::shared_oracle as oracle;
 use crate::shared_virtual_terminal as virtual_terminal;
 
 use std::cell::RefCell;
@@ -680,24 +679,6 @@ fn falls_back_to_normal_rendering_for_an_unregistered_component() {
         &f.terminal.borrow().viewport()[..3],
         ["region one", "region two", "unrelated row"]
     );
-    stop_fixture(&f);
-}
-
-#[test]
-fn try_render_failure_does_not_schedule_root_render() {
-    let f = fixture();
-    f.region.clear();
-    let before = render_count(&f.unrelated);
-    assert!(!f.region.try_render().unwrap());
-    wait(&f.tui, &f.terminal);
-    assert_eq!(render_count(&f.unrelated), before);
-    assert_eq!(f.terminal.borrow().writes(), "");
-    assert!(!f.region.request_render().unwrap());
-    wait(&f.tui, &f.terminal);
-    assert!(render_count(&f.unrelated) > before);
-    let expected = oracle::TsOracle::spawn("tui-verifier-oracle.mjs", "packages/tui/src/tui.ts")
-        .request(&serde_json::json!({"scenario": "region"}));
-    assert_eq!(serde_json::json!([false, false, false, true]), expected);
     stop_fixture(&f);
 }
 

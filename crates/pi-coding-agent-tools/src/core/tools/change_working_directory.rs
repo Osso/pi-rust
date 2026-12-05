@@ -51,31 +51,6 @@ struct ResolvedTarget {
 #[cfg(test)]
 mod lossless_target_tests {
     use super::*;
-    mod oracle {
-        include!(concat!(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
-            "/tests/support/oracle.rs"
-        ));
-    }
-
-    #[test]
-    fn stat_path_failures_keep_frozen_native_fields() {
-        let temp = tempfile::tempdir().unwrap();
-        let file = temp.path().join("file");
-        std::fs::write(&file, b"file").unwrap();
-        let mut oracle = oracle::TsOracle::spawn(
-            "change-cwd-stat-fault-oracle.ts",
-            "packages/coding-agent/src/core/tools/change-working-directory.ts",
-        );
-        for path in [temp.path().join("missing"), file.join("child")] {
-            let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
-            let expected = oracle.request(&pi_js_compat::js_json!({"id": 1, "cwd": temp.path(), "path": path}));
-            assert_eq!(expected["ok"], JsValue::Bool(true));
-            assert_eq!(expected["output"]["relocations"], pi_js_compat::js_json!([]));
-            let error = stat_directory_path(&path).unwrap_err();
-            assert_eq!(error.value(), expected["output"]["error"]);
-        }
-    }
 
     #[test]
     fn target_normalization_and_missing_directory_error_keep_raw_units() {

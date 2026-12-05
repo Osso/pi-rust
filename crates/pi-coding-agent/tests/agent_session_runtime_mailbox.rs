@@ -1345,8 +1345,5 @@ async fn polling_silently_retries_a_contended_mailbox_claim() {
 
 use crate::shared_scripted_registry as scripted_registry;
 
-// Shared support is compiled once per integration target.
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;
 #[path = "support/scripted_registry.rs"]
 pub mod shared_scripted_registry;

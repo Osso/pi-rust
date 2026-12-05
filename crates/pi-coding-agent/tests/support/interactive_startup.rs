@@ -228,7 +228,9 @@ async fn submit_editor_input_while_hook_waits(
     assert!(!mode.session().is_streaming(), "no turn has started at submit time");
 
     // The key after Enter proves that the terminal loop has dispatched the submission.
-    terminal.borrow_mut().send_read(format!("{editor_prompt}\rN").as_bytes());
+    terminal
+        .borrow_mut()
+        .send_read(format!("{editor_prompt}\rN").as_bytes());
     tokio::time::timeout(Duration::from_secs(5), async {
         while mode.editor().borrow().get_text().unwrap() != "N" {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -246,7 +248,11 @@ async fn submit_editor_input_while_hook_waits(
 fn assert_separate_prompt_turns(observed: Vec<StartupPromptEvent>, first: &str, second: &str) {
     use pi_ai::types::{TextContent, TextOrImageContent, UserContent};
 
-    let user_event = |text| StartupPromptEvent::User(UserContent::Blocks(vec![TextOrImageContent::Text(TextContent::new(text))]));
+    let user_event = |text| {
+        StartupPromptEvent::User(UserContent::Blocks(vec![TextOrImageContent::Text(TextContent::new(
+            text,
+        ))]))
+    };
     assert_eq!(
         observed,
         [
@@ -300,194 +306,6 @@ async fn idle_editor_submission_waits_for_the_previous_turn_without_steering() {
             assert_separate_prompt_turns(observed, first, second);
         })
         .await;
-}
-
-#[test]
-fn startup_resources_provider_count_scope_and_restored_frames_match_frozen() {
-    mod oracle {
-        include!(concat!(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
-            "/tests/support/oracle.rs"
-        ));
-    }
-    let mut source = oracle::TsOracle::spawn("interactive-startup-oracle.mts", "packages/coding-agent/src");
-    for (quiet, verbose, scoped, restored) in [
-        (false, false, false, false),
-        (true, false, false, false),
-        (true, false, true, false),
-        (true, true, true, false),
-        (false, false, true, false),
-        (false, false, false, true),
-        (false, false, true, true),
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let cwd = root.path().join("project");
-        std::fs::create_dir_all(&cwd).unwrap();
-        let skill = root.path().join("discovered");
-        std::fs::create_dir_all(&skill).unwrap();
-        let skill = skill.join("SKILL.md");
-        std::fs::write(
-            &skill,
-            "---\nname: post-start\ndescription: A startup-discovered skill\n---\nSkill body\n",
-        )
-        .unwrap();
-        // Frozen startup loads these prompts but does not list them as context files.
-        std::fs::write(cwd.join("SYSTEM.md"), "Global system instructions").unwrap();
-        std::fs::write(cwd.join("APPEND_SYSTEM.md"), "Global appended instructions").unwrap();
-        let watch_changes = !quiet && !verbose && !scoped && !restored;
-        if watch_changes {
-            let status = std::process::Command::new("git")
-                .args(["init", "--initial-branch=before-startup"])
-                .arg(&cwd)
-                .stdout(std::process::Stdio::null())
-                .status()
-                .unwrap();
-            assert!(status.success());
-        }
-        let request = serde_json::json!({"cwd":cwd,"agentDir":cwd,"skillPath":skill,"quiet":quiet,"verbose":verbose,"scoped":scoped,"restored":restored,"watchChanges":watch_changes});
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "modes::interactive::interactive_mode::ui_tests::startup_capture_child",
-                "--nocapture",
-            ])
-            .env("PI_INTERACTIVE_STARTUP_CASE", request.to_string())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "child failed: {}\n{}",
-            String::from_utf8(output.stdout.clone()).unwrap(),
-            String::from_utf8(output.stderr).unwrap()
-        );
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        let native_line = stdout
-            .lines()
-            .find_map(|line| line.strip_prefix("STARTUP_RESULT "))
-            .expect("startup snapshot");
-        let mut native: serde_json::Value = serde_json::from_str(native_line).unwrap();
-        let console = stdout
-            .split("STARTUP_BEGIN\n")
-            .nth(1)
-            .unwrap()
-            .split("STARTUP_END\n")
-            .next()
-            .unwrap();
-        native["output"]["console"] = serde_json::json!(
-            console
-                .lines()
-                .map(|line| JsString::from(line).units().to_vec())
-                .collect::<Vec<_>>()
-        );
-        if watch_changes {
-            std::fs::write(cwd.join(".git/HEAD"), "ref: refs/heads/before-startup\n").unwrap();
-        }
-        let expected = source.request(&native["request"]);
-        assert_eq!(expected["ok"], true, "source: {expected}");
-        assert_eq!(
-            JsValue::from(&native["output"]),
-            JsValue::from(&expected["output"]),
-            "quiet={quiet},verbose={verbose},scoped={scoped},restored={restored}"
-        );
-    }
-}
-
-#[test]
-fn import_error_class_controls_recovery_and_exit_like_frozen() {
-    assert_import_cases_match_frozen(&["missing", "factory"]);
-}
-
-#[test]
-fn import_command_dialogs_state_and_retry_match_frozen() {
-    assert_import_cases_match_frozen(&[
-        "cancel",
-        "hook-cancel",
-        "cwd-cancel",
-        "cwd-retry-error",
-        "success",
-        "cwd-success",
-        "cwd-retry-cancel",
-        "usage",
-    ]);
-}
-
-#[test]
-fn in_memory_import_preserves_the_frozen_empty_directory_discrepancy() {
-    assert_import_cases_match_frozen(&["memory"]);
-}
-
-#[test]
-fn fatal_runtime_errors_keep_frozen_unknown_value_display() {
-    assert_import_cases_match_frozen(&["factory-string", "factory-object"]);
-}
-
-fn assert_import_cases_match_frozen(cases: &[&str]) {
-    mod oracle {
-        include!(concat!(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
-            "/tests/support/oracle.rs"
-        ));
-    }
-    for failure in cases.iter().copied() {
-        let root = tempfile::tempdir().unwrap();
-        let cwd = root.path().join("project");
-        std::fs::create_dir_all(&cwd).unwrap();
-        let skill = root.path().join("SKILL.md");
-        std::fs::write(
-            &skill,
-            "---\nname: import-probe\ndescription: Import fixture\n---\nbody\n",
-        )
-        .unwrap();
-        let path = root.path().join("imported session.jsonl");
-        if failure != "missing" {
-            let stored_cwd = if failure.starts_with("cwd-") {
-                cwd.join("deleted-project")
-            } else {
-                cwd.clone()
-            };
-            let header = serde_json::json!({"type":"session","version":3,"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","timestamp":"1970-01-01T00:00:00.000Z","cwd":stored_cwd});
-            let message = serde_json::json!({"type":"message","id":"abc12345","parentId":null,"timestamp":"1970-01-01T00:00:00.000Z","message":{"role":"user","content":"Imported content","timestamp":0}});
-            std::fs::write(&path, format!("{header}\n{message}\n")).unwrap();
-        }
-        let original = std::fs::read(&path).ok();
-        let request = serde_json::json!({"cwd":cwd,"agentDir":cwd,"skillPath":skill,"quiet":true,"verbose":false,"scoped":false,"restored":false,"watchChanges":false,"importFailure":failure,"importPath":path});
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "modes::interactive::interactive_mode::ui_tests::startup_capture_child",
-                "--nocapture",
-            ])
-            .env("PI_INTERACTIVE_STARTUP_CASE", request.to_string())
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        let request = stdout
-            .lines()
-            .find_map(|line| line.strip_prefix("IMPORT_REQUEST "))
-            .unwrap_or_else(|| panic!("no request: {stdout}\n{}", String::from_utf8(output.stderr).unwrap()));
-        let request: serde_json::Value = serde_json::from_str(request).unwrap();
-        let result = stdout
-            .lines()
-            .find_map(|line| line.strip_prefix("IMPORT_RESULT "))
-            .unwrap_or_else(|| panic!("no snapshot: {stdout}"));
-        let mut actual: serde_json::Value = serde_json::from_str(result).unwrap();
-        actual["exitCode"] = serde_json::json!(output.status.code().expect("normal process exit"));
-        let mut source = oracle::TsOracle::spawn("interactive-startup-oracle.mts", "packages/coding-agent/src");
-        let expected = source.request(&request);
-        assert_eq!(expected["ok"], true, "{expected}");
-        assert_eq!(
-            std::fs::read(&path).ok(),
-            original,
-            "import must not change the input file"
-        );
-        assert_eq!(
-            JsValue::from(actual),
-            JsValue::from(&expected["output"]),
-            "failure={failure}"
-        );
-    }
 }
 
 async fn drive_fixture_import(

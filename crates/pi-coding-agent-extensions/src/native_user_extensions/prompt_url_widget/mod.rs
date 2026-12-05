@@ -168,6 +168,4 @@ pub fn extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
 }
 
 #[cfg(test)]
-mod parity;
-#[cfg(test)]
 mod tests;

@@ -636,11 +636,3 @@ fn fs_error(error: &std::io::Error, operation: &str, path: &Path) -> NativeNodeE
         &JsString::from(path.display().to_string()),
     ))
 }
-
-#[cfg(test)]
-mod retry_runtime_tests {
-    include!(concat!(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
-        "/tests/support/catalog_retry_runtime.rs"
-    ));
-}

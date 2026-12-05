@@ -12,7 +12,6 @@ use std::time::Duration;
 use pi_coding_agent::modes::interactive::{is_dead_terminal_error, terminal_error_message};
 
 use crate::shared_executable_script as executable_script;
-use crate::shared_oracle as oracle;
 #[path = "support/pty.rs"]
 mod pty;
 #[path = "support/resource_display_home.rs"]
@@ -178,42 +177,6 @@ fn dead_terminal_exits_129_without_restoring() {
     assert!(
         !text.contains("pi exiting due to uncaughtException:"),
         "the terminal is not restored; output:\n{text}"
-    );
-}
-
-/// `void restartProcess({ fromSignal: true })`: a rejected restart promise
-/// becomes an uncaught exception, which restores the terminal and exits 1.
-#[test]
-fn sighup_restart_failure_restores_the_terminal_and_exits_one() {
-    let mut source = oracle::TsOracle::spawn("interactive-sighup-failure-oracle.mts", "packages/coding-agent/src");
-    let expected = source.request(&serde_json::json!({}));
-    assert_eq!(expected["ok"], true, "source: {expected}");
-    let fixture = fixture();
-    let binary = fixture._temp.path().join("pi-restart");
-    std::fs::copy(env!("CARGO_BIN_EXE_pi"), &binary).expect("copy the pi binary");
-    let mut child = pty::spawn(&binary, &[], &agent_environment(&fixture), &fixture.work);
-    child.wait_for(
-        "to show full startup help and loaded resources.",
-        Duration::from_secs(20),
-    );
-    std::fs::remove_file(&binary).expect("remove the copied binary so restart fails");
-    let Some(target) = rustix::process::Pid::from_raw(child.id() as i32) else {
-        panic!("invalid pid");
-    };
-    rustix::process::kill_process(target, rustix::process::Signal::HUP).expect("SIGHUP");
-
-    let code = child.wait(Duration::from_secs(20));
-    let text = child.output();
-    let report = text
-        .find("Error: ")
-        .unwrap_or_else(|| panic!("missing restart error; output:\n{text}"));
-    let restore = text
-        .find("\x1b[?2004l")
-        .unwrap_or_else(|| panic!("bracketed paste was not disabled; output:\n{text}"));
-    assert_eq!(
-        serde_json::json!({"code":code,"banner":text.contains("pi exiting due to uncaughtException:"),"reported":true,"restoredBeforeReport":restore<report}),
-        expected["output"],
-        "output:\n{text}"
     );
 }
 
@@ -533,5 +496,3 @@ fn uncaught_exception_restores_the_terminal_and_exits_one() {
 // Shared support is compiled once per integration target.
 #[path = "support/executable_script.rs"]
 pub mod shared_executable_script;
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;

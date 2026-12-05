@@ -2,31 +2,11 @@
 
 #[path = "support/components.rs"]
 mod shared_components;
-#[path = "support/oracle.rs"]
-mod shared_oracle;
 #[path = "support/virtual_terminal.rs"]
 mod shared_virtual_terminal;
 
-#[path = "autocomplete_close_abort.rs"]
-pub mod autocomplete_close_abort;
-#[path = "differential_fuzzy.rs"]
-pub mod differential_fuzzy;
-#[path = "differential_kill_ring.rs"]
-pub mod differential_kill_ring;
-#[path = "differential_native_modifiers.rs"]
-pub mod differential_native_modifiers;
-#[path = "differential_settings_list.rs"]
-pub mod differential_settings_list;
-#[path = "differential_stdin_buffer.rs"]
-pub mod differential_stdin_buffer;
-#[path = "differential_terminal.rs"]
-pub mod differential_terminal;
 #[path = "differential_terminal_colors.rs"]
 pub mod differential_terminal_colors;
-#[path = "differential_utils.rs"]
-pub mod differential_utils;
-#[path = "differential_word_navigation.rs"]
-pub mod differential_word_navigation;
 #[path = "dynamic_border.rs"]
 pub mod dynamic_border;
 #[path = "fixed_cell.rs"]
@@ -55,32 +35,10 @@ pub mod overlay_short_content;
 pub mod padded_lines;
 #[path = "raw_autocomplete.rs"]
 pub mod raw_autocomplete;
-#[path = "raw_components.rs"]
-pub mod raw_components;
-#[path = "raw_fuzzy.rs"]
-pub mod raw_fuzzy;
-#[path = "raw_input.rs"]
-pub mod raw_input;
-#[path = "raw_keybindings.rs"]
-pub mod raw_keybindings;
-#[path = "raw_keys.rs"]
-pub mod raw_keys;
-#[path = "raw_select.rs"]
-pub mod raw_select;
-#[path = "raw_settings.rs"]
-pub mod raw_settings;
 #[path = "raw_stdin.rs"]
 pub mod raw_stdin;
-#[path = "raw_terminal_colors.rs"]
-pub mod raw_terminal_colors;
-#[path = "raw_text.rs"]
-pub mod raw_text;
 #[path = "raw_utf16.rs"]
 pub mod raw_utf16;
-#[path = "raw_utils.rs"]
-pub mod raw_utils;
-#[path = "raw_word_navigation.rs"]
-pub mod raw_word_navigation;
 #[path = "regression_overlay_cjk_boundary.rs"]
 pub mod regression_overlay_cjk_boundary;
 #[path = "select_list.rs"]

@@ -528,10 +528,7 @@ async fn start_mode_through_notices(
     run
 }
 
-async fn stop_startup_notice_mode(
-    mode: &InteractiveMode,
-    run: tokio::task::JoinHandle<Result<(), CallbackError>>,
-) {
+async fn stop_startup_notice_mode(mode: &InteractiveMode, run: tokio::task::JoinHandle<Result<(), CallbackError>>) {
     mode.shutdown_requested.set(true);
     tokio::time::timeout(Duration::from_secs(5), run)
         .await
@@ -671,7 +668,10 @@ async fn native_audit_keybindings_file_errors_show_on_startup_and_reload() {
             let assistant = faux_assistant_message("Restored answer", Default::default()).into();
             let messages = vec![user, assistant];
             for message in &messages {
-                mode.session().session_manager().append_message(message.clone()).unwrap();
+                mode.session()
+                    .session_manager()
+                    .append_message(message.clone())
+                    .unwrap();
             }
             mode.session().agent().set_messages(messages);
 
@@ -703,9 +703,14 @@ async fn native_audit_keybindings_file_errors_show_on_startup_and_reload() {
 
             let history = startup.find("Restored startup history").expect("restored history");
             let migration = startup.find(STARTUP_MIGRATION_WARNING).expect("migration warning");
-            let keybindings_error = startup.find("Error: keybindings.json error:").expect("keybindings error");
+            let keybindings_error = startup
+                .find("Error: keybindings.json error:")
+                .expect("keybindings error");
             let fallback = startup.find(STARTUP_FALLBACK_WARNING).expect("fallback warning");
-            assert!(history < migration && migration < keybindings_error && keybindings_error < fallback, "{startup:?}");
+            assert!(
+                history < migration && migration < keybindings_error && keybindings_error < fallback,
+                "{startup:?}"
+            );
         })
         .await;
 }
@@ -913,8 +918,10 @@ async fn compaction_queue_delivery_preserves_absent_images_in_input_hooks() {
         .run_until(async {
             let (mode, _, _, _temp) = build_mode_with_loader(loader, None).await;
             let _events = start_ui(&mode).await;
-            mode.queue_compaction_message("Review the diff".into(), "steer").unwrap();
-            mode.queue_compaction_message("Update the summary".into(), "followUp").unwrap();
+            mode.queue_compaction_message("Review the diff".into(), "steer")
+                .unwrap();
+            mode.queue_compaction_message("Update the summary".into(), "followUp")
+                .unwrap();
             mode.flush_compaction_queue(true).await;
 
             assert_eq!(

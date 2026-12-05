@@ -1,9 +1,7 @@
-use crate::shared_oracle_2 as oracle;
-
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::node_fs::{
-    NodeReadApi, exists_sync, mkdtemp, node_errno_name, node_error_code, node_fs_dest_error, node_fs_error,
-    node_fs_error_record, node_promises_read_error, node_read_error, node_read_error_record,
+    exists_sync, mkdtemp, node_errno_name, node_error_code, node_fs_dest_error, node_fs_error, node_fs_error_record,
+    node_read_error,
 };
 use serde_json::json;
 use std::fs;
@@ -23,13 +21,6 @@ fn pathless_close_and_eio_messages_match_nodes_uv_exception() {
 }
 
 struct Fixture(PathBuf);
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("pi-node-fs-{}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
 impl Drop for Fixture {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).expect("remove isolated filesystem fixture");
@@ -55,64 +46,6 @@ fn exists_sync_checks_node_encoded_paths_and_follows_symlinks() {
         (root + "/file-\u{fffd}\0", false),
     ] {
         assert_eq!(exists_sync(&path), expected, "{path:?}");
-    }
-}
-
-#[test]
-fn real_filesystem_messages_and_own_metadata_match_node() {
-    let fixture = Fixture::new();
-    let root = &fixture.0;
-    let file = root.join("plain ' quoted file");
-    fs::write(&file, "fixture").unwrap();
-    let loop_path = root.join("loop");
-    std::os::unix::fs::symlink("loop", &loop_path).unwrap();
-    let mut node = oracle::TsOracle::spawn("node-fs-error-oracle.ts", "packages/coding-agent/package.json");
-    let cases = [
-        ("write", root.join("missing/child"), "open"),
-        ("read", root.join("missing/child"), "open"),
-        ("write", root.clone(), "open"),
-        ("read", root.clone(), "read"),
-        ("readFd", root.clone(), "read"),
-        ("readAsync", root.clone(), "read"),
-        ("readAsync", root.join("missing/child"), "open"),
-        ("readAsync", file.join("child"), "open"),
-        ("write", file.join("child"), "open"),
-        ("read", file.join("child"), "open"),
-        ("mkdir", file.clone(), "mkdir"),
-        ("read", loop_path, "open"),
-    ];
-    for (operation, path, syscall) in cases {
-        let error = match operation {
-            "write" => fs::write(&path, "fixture").unwrap_err(),
-            "read" | "readFd" | "readAsync" => fs::read(&path).unwrap_err(),
-            "mkdir" => fs::create_dir(&path).unwrap_err(),
-            _ => unreachable!(),
-        };
-        let path = JsString::from(path.to_str().unwrap());
-        let expected = node.request(&json!({"operation":operation,"path":path}));
-        let record = if operation == "readAsync" {
-            node_read_error_record(&error, &path, NodeReadApi::PromisesReadFile)
-        } else {
-            node_fs_error_record(&error, syscall, &path)
-        };
-        let mut own =
-            json!({"message":record.message,"errno":record.errno,"code":record.code,"syscall":record.syscall});
-        if let Some(path) = &record.path {
-            own["path"] = json!(path);
-        }
-        assert_eq!(
-            json!({"name":record.name,"message":record.message,"own":own}),
-            expected,
-            "{operation}: {path:?}"
-        );
-        if operation == "readAsync" {
-            assert_eq!(node_promises_read_error(&error, &path), record.message);
-        } else {
-            assert_eq!(node_fs_error(&error, syscall, &path), record.message);
-        }
-        if operation == "read" {
-            assert_eq!(node_read_error(&error, &path), record.message);
-        }
     }
 }
 

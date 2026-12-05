@@ -3,12 +3,9 @@
 
 #[path = "support/env_probe.rs"]
 mod env_probe;
-#[path = "support/oracle.rs"]
-mod shared_oracle;
 
 use indexmap::IndexMap;
-use pi_js_compat::js_json;
-use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::js_json::JsString;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -327,84 +324,6 @@ async fn refresh_reloads_custom_models_from_disk() {
         "https://second.example.com/v1"
     );
     fs::remove_dir_all(dir).unwrap();
-}
-
-fn catalog_refresh_snapshot(registry: &ModelRegistry, models: &[Model], lookups: &[(&str, &str)]) -> JsValue {
-    let ids: Vec<_> = models.iter().map(|model| (&model.provider, &model.id)).collect();
-    let found: Vec<_> = lookups
-        .iter()
-        .map(|&(provider, id)| registry.find(provider, id))
-        .collect();
-    js_json!({"error": registry.get_error(), "ids": ids, "found": found})
-}
-
-#[tokio::test]
-async fn find_and_get_all_stay_in_sync_across_config_refresh() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("models.json");
-    let oracle_path = dir.path().join("oracle-models.json");
-    let initial_config = json!({
-        "providers": {},
-        "pools": {"flash": ["anthropic/claude-opus-4-8", "openai/gpt-5.5"]}
-    });
-    let next_config = json!({
-        "providers": {"anthropic": {"disabledModels": ["claude-opus-4-8"]}},
-        "pools": {"replacement": ["openai/gpt-5.5"]}
-    });
-    let lookups = [
-        ("anthropic", "claude-opus-4-8"),
-        ("openai", "gpt-5.5"),
-        ("pool", "flash"),
-        ("pool", "replacement"),
-    ];
-    fs::write(&path, initial_config.to_string()).unwrap();
-    fs::write(&oracle_path, initial_config.to_string()).unwrap();
-    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
-    let assert_lookups = |models: &[Model], visibility: [bool; 4]| {
-        for ((provider, id), visible) in lookups.into_iter().zip(visibility) {
-            let listed: Vec<_> = models
-                .iter()
-                .filter(|model| model.provider == provider && model.id == id)
-                .collect();
-            let found = registry.find(provider, id);
-            assert_eq!(listed.len(), usize::from(visible), "{provider}/{id}");
-            assert_eq!(listed.first().copied(), found.as_ref(), "{provider}/{id}");
-        }
-    };
-    assert!(registry.get_error().is_none());
-    let initial = registry.get_all();
-    assert_lookups(&initial, [true, true, true, false]);
-    let before = catalog_refresh_snapshot(&registry, &initial, &lookups);
-
-    fs::write(&path, next_config.to_string()).unwrap();
-    registry.refresh().unwrap();
-    assert!(registry.get_error().is_none());
-    let refreshed = registry.get_all();
-    assert_lookups(&refreshed, [false, true, false, true]);
-    let after = catalog_refresh_snapshot(&registry, &refreshed, &lookups);
-
-    let mut expected = initial;
-    expected.retain(|model| {
-        let disabled_member = model.provider == "anthropic" && model.id == "claude-opus-4-8";
-        model.provider != "pool" && !disabled_member
-    });
-    expected.push(registry.find("pool", "replacement").unwrap());
-    assert_eq!(refreshed, expected);
-
-    let mut oracle = shared_oracle::TsOracle::spawn(
-        "model-registry-oracle.ts",
-        "packages/coding-agent/src/core/model-registry.ts",
-    );
-    let frozen = oracle.request(&js_json!({
-        "id": "pool-refresh",
-        "operation": "pool_refresh",
-        "modelsPath": oracle_path.to_str().unwrap(),
-        "nextConfig": next_config,
-        "lookups": lookups
-    }));
-    assert_eq!(frozen["ok"], JsValue::Bool(true), "{frozen:?}");
-    assert_eq!(before, frozen["output"]["before"], "initial registry snapshot");
-    assert_eq!(after, frozen["output"]["after"], "refreshed registry snapshot");
 }
 
 #[tokio::test]

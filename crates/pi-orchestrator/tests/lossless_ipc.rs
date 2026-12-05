@@ -51,7 +51,7 @@ async fn lone_surrogate_cwd_label_and_id_survive_spawn_persist_list_over_real_ip
                 *spawn_cwd.lock().expect("observed cwd lock") = Some(cwd.clone());
                 let mut command = tokio::process::Command::new("node");
                 command.arg(
-                    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../oracle/orchestrator-rpc-fake.mjs"),
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/orchestrator-rpc-fake.mjs"),
                 );
                 RpcProcessInstance::spawn_command(&mut command, cwd)
             }),

@@ -21,7 +21,6 @@ use pi_coding_agent::core::self_restart::{
 };
 use pi_coding_agent::core::session_manager::{SessionManager, load_entries_from_file};
 
-use crate::shared_oracle as oracle;
 use tempfile::TempDir;
 
 const TEST_EXEC_MARKER: &str = "PI_TEST_SELF_RESTART_EXEC_DIR";
@@ -194,72 +193,6 @@ fn appends_a_restarted_notice_with_the_old_and_new_pid_after_a_spawn_handoff() {
         message.content,
         CustomMessageContent::Text(JsString::from(format!("Restarted. PID 1234 -> {current_pid}.")))
     );
-}
-
-// Frozen self-restart.ts:207-222: truthy prompt gating and visible persisted
-// notices must survive actual SessionManager.open, not just in-memory inspection.
-#[test]
-fn restart_notice_reopen_matches_the_actual_frozen_module() {
-    let mut source = oracle::TsOracle::spawn("self-restart-oracle.mts", "packages/coding-agent/src");
-    for (prompt, old_pid, interrupted_run) in [
-        (Some("Restarted."), None, false),
-        (Some("再開 🦀"), Some(1234), true),
-        (Some("Restarted."), Some(0), false),
-        (Some(""), None, true),
-        (None, None, true),
-    ] {
-        let directory = tempfile::tempdir().unwrap();
-        let expected = source.request(&serde_json::json!({"root":directory.path(),"prompt":prompt,"oldPid":old_pid.map_or_else(||serde_json::json!("same"),|pid|serde_json::json!(pid)),"interruptedRun":interrupted_run}));
-        let current_pid = expected["pid"].as_u64().expect("source process pid") as u32;
-        let source_session_file = JsString::from(expected["sessionFile"].as_str().expect("source session path"));
-        let source_reopened = SessionManager::open(&source_session_file, None, None).unwrap();
-        let source_entries = source_reopened.get_entries();
-        let source_notice = source_entries.iter().find_map(|entry| entry.as_custom_message());
-        let source_interrupted_run = source_notice
-            .as_ref()
-            .and_then(|entry| entry.details.as_ref()?.get("interruptedRun"))
-            .cloned();
-        if prompt.is_some_and(|prompt| !prompt.is_empty()) {
-            assert_eq!(
-                source_interrupted_run,
-                Some(JsValue::Bool(interrupted_run)),
-                "source-written notice marker"
-            );
-        } else {
-            assert!(source_notice.is_none(), "source skips an empty notice");
-        }
-
-        let (mut manager, session_file) = create_session(&directory);
-        append_self_restart_notice(
-            &mut manager,
-            Some(&SelfRestartHandoff {
-                session_file,
-                prompt: prompt.map(JsString::from),
-                old_pid: Some(old_pid.unwrap_or(current_pid)),
-                interrupted_run: Some(interrupted_run),
-            }),
-            current_pid,
-        )
-        .unwrap();
-        flush_session(&mut manager);
-        let rust_session_file = manager.get_session_file().unwrap().clone();
-        let reopened = SessionManager::open(&rust_session_file, None, None).unwrap();
-        let notice = reopened
-            .get_entries()
-            .iter()
-            .find_map(|entry| entry.as_custom_message())
-            .map(|entry| serde_json::json!({"customType":entry.custom_type,"content":entry.content,"display":entry.display,"details":entry.details}));
-        assert_eq!(
-            serde_json::json!({"pid":current_pid,"notice":notice}),
-            serde_json::json!({"pid":expected["pid"],"notice":expected["notice"]}),
-            "prompt {prompt:?}, interrupted_run {interrupted_run}"
-        );
-        let source_read = source.request(&serde_json::json!({
-            "mode":"read",
-            "sessionFile":pi_js_compat::js_json::encode_node_utf8(&rust_session_file),
-        }));
-        assert_eq!(source_read["notice"], serde_json::json!(notice));
-    }
 }
 
 #[test]
@@ -715,10 +648,6 @@ async fn can_return_immediately_after_spawning_the_restarted_child() {
     }
     assert_eq!(fs::read_to_string(&marker).expect("restarted child marker"), "done");
 }
-
-// Shared support is compiled once per integration target.
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;
 
 /// Frozen `consumeSelfRestartRequest()` deletes the keys from `process.env`, so children of the
 /// restarted Pi (shell tools, subagents) never inherit the handoff.

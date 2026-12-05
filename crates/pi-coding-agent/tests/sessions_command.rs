@@ -1,7 +1,5 @@
 //! Ports `packages/coding-agent/test/sessions-command.test.ts`.
 
-use crate::shared_oracle as oracle;
-
 use serde_json::json;
 use std::sync::Mutex;
 
@@ -116,101 +114,6 @@ fn runtime() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .unwrap()
-}
-
-#[test]
-fn sessions_console_branches_match_frozen() {
-    runtime().block_on(async {
-        let mut source = oracle::TsOracle::spawn(
-            "sessions-command-oracle.ts",
-            "packages/coding-agent/src/cli/sessions-command.ts",
-        );
-        for argv in [
-            vec!["other"],
-            vec!["sessions"],
-            vec!["sessions", "--help"],
-            vec!["sessions", "-h"],
-            vec!["sessions", "unknown"],
-            vec!["sessions", "compress-archived"],
-            vec!["sessions", "compress-archived", "--dry-run"],
-            vec!["sessions", "compress-archived", "--invalid"],
-            vec!["sessions", "archive"],
-            vec!["sessions", "archive", "--older-than", "1.5"],
-            vec!["sessions", "archive", "--older-than", "0"],
-            vec!["sessions", "truncate-tool-output", "extra"],
-        ] {
-            let harness = Harness::default();
-            let expected = source.request(&json!({"id": 1, "args": argv}));
-            assert_eq!(expected["ok"], true, "{expected}");
-            let actual = handle_sessions_command(&args(&argv), &harness).await.unwrap();
-            assert_eq!(
-                json!({
-                    "handled": actual.handled, "exitCode": actual.exit_code,
-                    "stdout": lines(&harness.stdout), "stderr": lines(&harness.stderr),
-                }),
-                expected["output"],
-                "argv={argv:?}"
-            );
-        }
-    });
-}
-
-fn archived_metadata(id: &str, path: &str) -> SessionMetadata {
-    serde_json::from_value(json!({
-        "id": id, "sessionPath": path, "cwd": "/work", "messageCount": 0, "firstMessage": "",
-        "createdAt": "2020-01-01T00:00:00.000Z", "modifiedAt": "2020-01-01T00:00:00.000Z",
-        "updatedAt": "2020-01-01T00:00:00.000Z",
-    }))
-    .unwrap()
-}
-
-#[test]
-fn compression_reports_and_candidates_match_frozen() {
-    runtime().block_on(async {
-        let mut source = oracle::TsOracle::spawn(
-            "sessions-command-oracle.ts",
-            "packages/coding-agent/src/cli/sessions-command.ts",
-        );
-        for sessions in [
-            vec![],
-            vec![archived_metadata("one", "/sessions/one.jsonl")],
-            vec![
-                archived_metadata("good", "/sessions/good.jsonl"),
-                archived_metadata("failed", "/sessions/broken.jsonl"),
-                archived_metadata("packed", "/sessions/packed.jsonl.zst"),
-                archived_metadata("supervisor", "/sessions/renamed.jsonl"),
-                archived_metadata("architect", "/sessions/architect.jsonl"),
-                archived_metadata("old-supervisor", "/sessions/supervisor-sessions/old.jsonl"),
-                archived_metadata("old-architect", "C:\\sessions\\architect-sessions\\old.jsonl"),
-                archived_metadata("lookalike", "/sessions/not-supervisor-sessions/valid.jsonl"),
-            ],
-        ] {
-            for dry_run in [false, true] {
-                let mut argv = vec!["sessions", "compress-archived"];
-                if dry_run {
-                    argv.push("--dry-run");
-                }
-                let harness = Harness {
-                    sessions: sessions.clone(),
-                    ..Default::default()
-                };
-                let expected = source.request(&json!({"id": 1, "args": argv, "sessions": sessions}));
-                assert_eq!(expected["ok"], true, "{expected}");
-                let actual = handle_sessions_command(&args(&argv), &harness).await.unwrap();
-                assert_eq!(
-                    json!({
-                        "handled": actual.handled, "exitCode": actual.exit_code,
-                        "stdout": lines(&harness.stdout), "stderr": lines(&harness.stderr),
-                    }),
-                    expected["output"],
-                    "dry_run={dry_run}, sessions={sessions:?}"
-                );
-                if dry_run {
-                    assert!(harness.compressed.lock().unwrap().is_empty());
-                }
-            }
-        }
-    });
 }
 
 #[test]

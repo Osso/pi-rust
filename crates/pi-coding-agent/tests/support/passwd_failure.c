@@ -6,7 +6,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Force only the exercised lookup; Node/tsx imports initialize with HOME set. */
+/* Force only the exercised lookup. */
 int getpwuid_r(uid_t uid, struct passwd *pwd, char *buffer, size_t size, struct passwd **result) {
     const char *fail = getenv("PI_TEST_FAIL_PASSWD");
     const char *marker = getenv("PI_TEST_PASSWD_FAILURE_FILE");

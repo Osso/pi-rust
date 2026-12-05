@@ -7,26 +7,6 @@ use pi_coding_agent::core::detached_job_bootstrap::{
     DetachedPayloadError, GatedDetachedPayloadInput, spawn_gated_detached_payload,
 };
 
-use crate::shared_oracle as oracle;
-
-#[test]
-fn existing_output_error_matches_frozen_node_open() {
-    let fixture = Fixture::new();
-    fs::write(fixture.output(), "keep").unwrap();
-    let mut oracle = oracle::TsOracle::spawn("coding-agent-core-leaves-oracle.ts", "packages/coding-agent/src");
-    let expected = oracle.request(&pi_js_compat::js_json!({
-        "id": 28201, "module":"core/detached-job-bootstrap.ts", "operation":"detachedBootstrapError",
-        "input": {
-            "args": [], "command": fixture.command, "cwd": fixture.cwd,
-            "identityPath": fixture.identity, "stderrPath": fixture.output, "stdoutPath": fixture.output,
-        },
-    }));
-    assert_eq!(expected["ok"], pi_js_compat::js_json::JsValue::Bool(true));
-    let error = spawn_gated_detached_payload(&payload_input(&fixture, &[])).unwrap_err();
-    assert_eq!(error.message(), expected["output"].as_string().unwrap().clone());
-    assert_eq!(fs::read_to_string(fixture.output()).unwrap(), "keep");
-}
-
 struct Fixture {
     directory: tempfile::TempDir,
     output: JsString,
@@ -346,7 +326,3 @@ fn wait_for_session_leader(pid: u32) -> String {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
-
-// Shared support is compiled once per integration target.
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;

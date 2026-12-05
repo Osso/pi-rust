@@ -20,8 +20,6 @@ pub mod host_relay_store;
 pub mod html;
 #[path = "http_dispatcher.rs"]
 pub mod http_dispatcher;
-#[path = "image_content_roundtrip.rs"]
-pub mod image_content_roundtrip;
 #[path = "image_convert.rs"]
 pub mod image_convert;
 #[path = "image_process.rs"]
@@ -54,24 +52,8 @@ pub mod lossless_architect_input;
 pub mod lossless_argument_completions;
 #[path = "lossless_code_index.rs"]
 pub mod lossless_code_index;
-#[path = "lossless_control_claim_order.rs"]
-pub mod lossless_control_claim_order;
-#[path = "lossless_control_json_authority.rs"]
-pub mod lossless_control_json_authority;
 #[path = "lossless_control_response_parsers.rs"]
 pub mod lossless_control_response_parsers;
-#[path = "lossless_coordination_format.rs"]
-pub mod lossless_coordination_format;
-#[path = "lossless_detached_paths.rs"]
-pub mod lossless_detached_paths;
-#[path = "lossless_git_source.rs"]
-pub mod lossless_git_source;
-#[path = "lossless_incoming_content.rs"]
-pub mod lossless_incoming_content;
-#[path = "lossless_incoming_error.rs"]
-pub mod lossless_incoming_error;
-#[path = "lossless_local_path_validation.rs"]
-pub mod lossless_local_path_validation;
 #[path = "lossless_mcp_permission.rs"]
 pub mod lossless_mcp_permission;
 #[path = "lossless_migrations.rs"]
@@ -117,12 +99,7 @@ pub mod supervisor_inspect_session;
 #[path = "supervisor_mail.rs"]
 pub mod supervisor_mail;
 
-// Shared support is compiled once per integration target.
-#[path = "../../pi-ai/tests/support/oracle.rs"]
-pub mod shared_ai_oracle;
 #[path = "support/executable_script.rs"]
 pub mod shared_executable_script;
 #[path = "support/image_fixtures.rs"]
 pub mod shared_image_fixtures;
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;

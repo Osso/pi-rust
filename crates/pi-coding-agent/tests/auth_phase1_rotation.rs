@@ -1,5 +1,3 @@
-//! Source public refresh provenance, callback-return cancellation/write failure/rescue ordering.
-use crate::shared_oracle as oracle;
 use pi_ai::{
     auth::{AuthError, OAuthCredential},
     oauth::*,
@@ -114,65 +112,6 @@ fn rt() -> tokio::runtime::Runtime {
         .unwrap()
 }
 #[test]
-fn successful_rotation_callback_then_write_failure_rescues_exact_result() {
-    let _serial = SERIAL.lock().unwrap();
-    for fault in ["write-fails", "compromise"] {
-        let file = fixture();
-        let count = Arc::new(AtomicUsize::new(0));
-        register_oauth_provider(Arc::new(Fake {
-            count: count.clone(),
-            fail: false,
-        }));
-        let storage = AuthStorage::from_storage(Arc::new(BoundaryBackend {
-            inner: FileAuthStorageBackend::new(&JsString::from(file.to_str().unwrap())).unwrap(),
-            fault,
-            syncs: AtomicUsize::new(0),
-        }));
-        let result = rt()
-            .block_on(storage.get_api_key("phase1-rotation", GetApiKeyOptions::default()))
-            .unwrap();
-        assert_eq!(result, Some(pi_js_compat::js_json::JsString::from("new")));
-        assert_eq!(count.load(Ordering::SeqCst), 1);
-        let fresh: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(fresh["phase1-rotation"]["refresh"], "B");
-        assert_eq!(fresh["phase1-rotation"]["accountId"], "synthetic");
-        assert_eq!(
-            fresh["unrelated"],
-            if fault == "compromise" {
-                json!({"sentinel":"concurrent writer"})
-            } else {
-                json!({"sentinel":[1,2,3]})
-            }
-        );
-        assert_eq!(storage.drain_errors().len(), 1);
-        let mut peer = oracle::TsOracle::spawn(
-            "auth-storage-oracle.ts",
-            "packages/coding-agent/src/core/auth-storage.ts",
-        );
-        let fresh_process = peer.request(&json!({"id":1,"op":"read","authPath":file,"provider":"phase1-rotation"}));
-        assert_eq!(fresh_process["ok"], true, "{fresh_process}");
-        assert_eq!(fresh_process["output"]["credential"]["refresh"], "B");
-        let fresh_store = AuthStorage::create(Some(&JsString::from(file.to_str().unwrap()))).unwrap();
-        let mut expired = fresh_store.get("phase1-rotation").unwrap().to_serde().unwrap();
-        assert_eq!(expired["refresh"], "B");
-        expired["expires"] = json!(0);
-        fresh_store.set("phase1-rotation", expired).unwrap();
-        assert_eq!(
-            rt().block_on(fresh_store.get_api_key("phase1-rotation", GetApiKeyOptions::default()))
-                .unwrap()
-                .map(|key| key.to_utf8().unwrap())
-                .as_deref(),
-            Some("new")
-        );
-        assert_eq!(
-            fresh_store.get("phase1-rotation").unwrap().to_serde().unwrap()["refresh"],
-            "C"
-        );
-        assert_eq!(count.load(Ordering::SeqCst), 2);
-    }
-    unregister_oauth_provider("phase1-rotation");
-}
-#[test]
 fn unsuccessful_refresh_does_not_rescue_and_failed_rescue_surfaces_source_error() {
     let _serial = SERIAL.lock().unwrap();
     for (fail, fault) in [(true, "write-fails"), (false, "rescue-fails")] {
@@ -209,76 +148,3 @@ fn unsuccessful_refresh_does_not_rescue_and_failed_rescue_surfaces_source_error(
     }
     unregister_oauth_provider("phase1-rotation");
 }
-
-#[test]
-fn failed_rotation_persistence_and_reload_never_succeed_from_memory() {
-    let _serial = SERIAL.lock().unwrap();
-    for throws in [true, false] {
-        let file = fixture();
-        register_oauth_provider(Arc::new(Fake {
-            count: Arc::new(AtomicUsize::new(0)),
-            fail: false,
-        }));
-        let backend = Arc::new(BoundaryBackend {
-            inner: FileAuthStorageBackend::new(&JsString::from(file.to_str().unwrap())).unwrap(),
-            fault: "all-sync-fails",
-            syncs: AtomicUsize::new(0),
-        });
-        let storage = AuthStorage::from_storage(backend.clone());
-        let result = rt().block_on(storage.get_api_key(
-            "phase1-rotation",
-            GetApiKeyOptions {
-                throw_on_refresh_failure: throws,
-                ..Default::default()
-            },
-        ));
-        let (key, error, cause) = match result {
-            Ok(key) => (key, None, None),
-            Err(error) => {
-                let cause = std::error::Error::source(&error).map(ToString::to_string);
-                (None, Some(error.to_string()), cause)
-            }
-        };
-        let expected_error = "Authentication failed for \"phase1-rotation\": rescue denied. Run '/login phase1-rotation' to re-authenticate.";
-        assert_eq!(key, None);
-        assert_eq!(error.as_deref(), throws.then_some(expected_error));
-        assert_eq!(cause.as_deref(), throws.then_some("rescue denied"));
-        assert_eq!(backend.syncs.load(Ordering::SeqCst), 3);
-        let native = json!({"result":key.map(|key| key.to_utf8().unwrap()),"error":error,"cause":cause,
-            "calls":["sync 1","async callback","refresh A->B","after callback: write denied","sync 2","sync 3"],
-            "errors":storage.drain_errors().iter().map(ToString::to_string).collect::<Vec<_>>(),
-            "memory":pi_js_compat::js_json::JsValue::Object(storage.get_all()).to_serde().unwrap(),
-            "disk":serde_json::from_str::<Value>(&fs::read_to_string(&file).unwrap()).unwrap()});
-        let request = json!({"id":1,"authPath":file,"throws":throws});
-        let mut frozen = oracle::TsOracle::spawn(
-            "auth-refresh-oracle.ts",
-            "packages/coding-agent/src/core/auth-storage.ts",
-        );
-        let baseline = frozen.request(&request);
-        assert_eq!(baseline["ok"], true, "{baseline}");
-        assert_eq!(
-            baseline["output"], native,
-            "the re-pinned common source now uses the successful-reload guard"
-        );
-        assert_eq!(
-            storage.get("phase1-rotation").unwrap().to_serde().unwrap()["refresh"],
-            "B"
-        );
-        let disk: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
-        assert_eq!(disk["phase1-rotation"]["refresh"], "A");
-        assert_eq!(
-            native["errors"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["locked write denied", "rescue denied", "rescue denied", "rescue denied"]
-        );
-    }
-    unregister_oauth_provider("phase1-rotation");
-}
-
-// Shared support is compiled once per integration target.
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;

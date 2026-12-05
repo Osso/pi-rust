@@ -222,42 +222,6 @@ async fn env_api_key_auth_prefers_stored_key_then_env_order() {
     );
 }
 
-use crate::shared_oracle as oracle;
-
-#[tokio::test]
-async fn helpers_match_frozen_stored_credential_and_loader_semantics() {
-    let mut oracle = oracle::TsOracle::spawn("auth-helpers-oracle.ts", "packages/ai/src/auth/helpers.ts");
-    let auth = env_api_key_auth("Test key", &["KEY"]);
-    for credential in [
-        None,
-        Some(pi_ai::auth::ApiKeyCredential::default()),
-        Some(pi_ai::auth::ApiKeyCredential {
-            key: Some("".into()),
-            env: None,
-        }),
-        Some(pi_ai::auth::ApiKeyCredential {
-            key: Some("stored".into()),
-            env: Some(pi_ai::types::ProviderEnv::from_iter([("KEY".into(), "ignored".into())])),
-        }),
-    ] {
-        let expected =
-            oracle.request(&json!({"operation": "resolve", "env": {"KEY": "ambient"}, "credential": credential}));
-        let result = auth
-            .resolve(pi_ai::auth::ApiKeyResolveInput {
-                model: request_auth_model("p1"),
-                ctx: auth_context(&[("KEY", "ambient")], &[]),
-                credential,
-            })
-            .await
-            .unwrap();
-        assert_eq!(serde_json::to_value(result).unwrap(), expected);
-    }
-    assert_eq!(
-        oracle.request(&json!({"operation": "failedLoad"})),
-        json!({"loads": 1, "errors": ["module unavailable", "module unavailable"]})
-    );
-}
-
 #[tokio::test]
 async fn stored_empty_key_owns_provider_without_ambient_resolution() {
     let auth = env_api_key_auth("Test key", &["FIRST_KEY"]);

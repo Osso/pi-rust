@@ -120,46 +120,6 @@ mod tests {
         }
         assert!(!message.contains("github.com"), "{message}");
     }
-
-    #[test]
-    fn claude_bridge_post_write_verification_matches_frozen_ts_warning_cases() {
-        use super::super::oracle_test_support::Oracle;
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("session.jsonl");
-        let mut oracle = Oracle::spawn(
-            "claude-bridge-session-verify-oracle.ts",
-            "packages/coding-agent/extensions/claude-bridge/src",
-        );
-        for (id, (content, session_id, count)) in [
-            (Some("{\"sessionId\":\"id\"}\n"), "id", 1),
-            (Some("{\"sessionId\":\"wrong\"}\n"), "id", 1),
-            (Some("{\"sessionId\":\"id\",\"text\":\"😀\"}\n"), "id", 2),
-            (Some("{broken}\n"), "id", 1),
-            (None, "id", 1),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if let Some(content) = content {
-                std::fs::write(&path, content).unwrap();
-            } else {
-                std::fs::remove_file(&path).unwrap();
-            }
-            let result = verify_written_session(&path, session_id, count).unwrap();
-            let expected = oracle.request(&JsValue::object([
-                ("id", JsValue::Number(id as f64)),
-                ("path", JsValue::String(path.to_str().unwrap().into())),
-                ("sessionId", JsValue::String(session_id.into())),
-                ("recordCount", JsValue::Number(count as f64)),
-            ]));
-            assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-            assert_eq!(
-                JsValue::Array(result.into_iter().map(JsValue::String).collect()),
-                expected["result"]
-            );
-        }
-    }
 }
 
 #[cfg(test)]

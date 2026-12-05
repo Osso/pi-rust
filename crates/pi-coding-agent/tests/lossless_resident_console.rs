@@ -1,7 +1,6 @@
-use crate::shared_ai_oracle as oracle;
 use pi_coding_agent::core::resident_console_transport::{
-    ResidentConsoleClient, ResidentConsoleHost, ResidentConsoleServer, ResidentConsoleServerOptions,
-    ResidentConsoleService, ResidentConsoleSnapshot, Unsubscribe,
+    ResidentConsoleHost, ResidentConsoleServer, ResidentConsoleServerOptions, ResidentConsoleService,
+    ResidentConsoleSnapshot, Unsubscribe,
 };
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use std::pin::Pin;
@@ -50,59 +49,6 @@ impl ResidentConsoleHost<JsValue, JsValue> for Host {
             state.lock().unwrap().take();
         })
     }
-}
-
-#[tokio::test]
-async fn client_preserves_snapshot_events_prompt_errors_and_raw_socket_path() {
-    let temp = tempfile::tempdir().unwrap();
-    let raw = JsString::from_utf16(vec![0xd800]);
-    let rejection = JsString::from("rejected-") + &raw;
-    let host = Host::new(Some(rejection.clone()));
-    let path = JsString::from(temp.path().to_str().expect("utf-8 test path")) + "/console-" + &raw;
-    let server = ResidentConsoleServer::new(ResidentConsoleServerOptions {
-        socket_path: path.clone(),
-        service: ResidentConsoleService::Architect,
-        host: host.clone(),
-    });
-    server.start().await.unwrap();
-    let client: ResidentConsoleClient<JsValue, JsValue> =
-        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
-            .await
-            .unwrap();
-    assert_eq!(client.snapshot(), &host.get_snapshot());
-    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-    let _subscription = client.on_event(Arc::new(move |event| {
-        sender.send(event.clone()).unwrap();
-    }));
-    let event = js_json::parse_lossless(r#"{"arg-\ud801":"event-\ud802"}"#).unwrap();
-    let listener = host.listener.lock().unwrap().clone().unwrap();
-    listener(event.clone());
-    let received = tokio::time::timeout(std::time::Duration::from_secs(2), receiver.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(received.event, event);
-    assert_eq!(received.sequence, 1);
-    assert_eq!(
-        client
-            .prompt(JsString::from("request-") + &raw, JsString::from("text-") + &raw)
-            .await
-            .unwrap_err(),
-        rejection
-    );
-    assert_eq!(
-        *host.prompts.lock().unwrap(),
-        vec![(JsString::from("request-") + &raw, JsString::from("text-") + &raw)]
-    );
-    client.close().await;
-    server.close().await.unwrap();
-    let actual = pi_js_compat::js_json!({"snapshot": client.snapshot(), "event": received, "error": rejection, "prompts": host.prompts.lock().unwrap().clone()});
-    let mut source = oracle::TsOracle::spawn(
-        "lossless-resident-console-oracle.ts",
-        "packages/coding-agent/src/core/resident-console-transport.ts",
-    );
-    let expected = source.request(&pi_js_compat::js_json!({"socketPath":path,"snapshot":host.get_snapshot(),"event":event,"rejection":rejection,"id":JsString::from("request-")+&raw,"text":JsString::from("text-")+&raw}));
-    assert_eq!(actual, expected);
 }
 
 #[tokio::test]

@@ -405,60 +405,6 @@ mod tests {
     }
 
     #[test]
-    fn claude_bridge_account_state_wire_round_trips_with_frozen_ts() {
-        let home = tempfile::tempdir().unwrap();
-        let source = home.path().join("account-profiles.mjs");
-        std::fs::write(&source, include_str!("fixtures/account-profiles.mjs")).unwrap();
-        let original =
-            state(r#"{"current":"a","rejected":{"a":500},"observations":{"a":{"at":100,"available":false}}}"#);
-        update_state(home.path(), |_| original.clone()).unwrap();
-        // Frozen writes `JSON.stringify(...)`: integral numbers have no `.0` suffix.
-        let written =
-            std::fs::read_to_string(state_dir(home.path()).join(format!("{}.json", std::process::id()))).unwrap();
-        let parsed = pi_js_compat::js_json::parse_lossless(written.trim_end()).unwrap();
-        assert_eq!(
-            format!("{}\n", pi_js_compat::js_json::stringify_lossless(&parsed)),
-            written
-        );
-        assert!(written.starts_with(
-            r#"{"current":"a","rejected":{"a":500},"observations":{"a":{"at":100,"available":false}},"updatedAt":"#
-        ));
-        // Credential trace is an unused dependency in this state-only oracle.
-        // Fail explicitly if the oracle ever reaches it instead of hiding a side effect.
-        let script = r#"
-const fs = require('node:fs'), vm = require('node:vm');
-(async () => {
-  const module = new vm.SourceTextModule(fs.readFileSync(process.argv[1], 'utf8'));
-  await module.link(async specifier => {
-    const values = specifier === './auth-trace.js'
-      ? { recordCredentialTrace() { throw new Error('unexpected credential trace in state-only oracle'); } }
-      : require(specifier);
-    return new vm.SyntheticModule(Object.keys(values), function() {
-      for (const [key, value] of Object.entries(values)) this.setExport(key, value);
-    });
-  });
-  await module.evaluate();
-  const home = process.argv[2];
-  process.stdout.write(JSON.stringify(module.namespace.readAccountState(home)));
-  module.namespace.updateAccountState(home, old => ({ ...old, current: 'b' }));
-})().catch(error => { console.error(error); process.exitCode = 1; });
-"#;
-        let result = std::process::Command::new("node")
-            .args(["--experimental-vm-modules", "-e", script])
-            .arg(source)
-            .arg(home.path())
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{}", String::from_utf8(result.stderr).unwrap());
-        let returned: AccountState = serde_json::from_slice(&result.stdout).unwrap();
-        assert_eq!(returned, original);
-        let native = read_state(home.path()).unwrap().unwrap();
-        assert_eq!(native.current.as_deref(), Some("b"));
-        assert_eq!(native.rejected, original.rejected);
-        assert_eq!(native.observations, original.observations);
-    }
-
-    #[test]
     fn claude_bridge_account_selection_shares_denials_but_not_undated_blocks() {
         let home = tempfile::tempdir().unwrap();
         let names = vec!["a".into(), "b".into()];

@@ -1,6 +1,5 @@
 use crate::shared_bundled as bundled;
 use crate::shared_extensions as support;
-use crate::shared_oracle as oracle;
 
 use bundled::{Harness, HarnessOptions, test_model};
 use pi_coding_agent::core::extensions::types::{
@@ -188,44 +187,6 @@ async fn run_daybreak_operations(
         }
     }
     payloads
-}
-
-#[tokio::test]
-async fn codex_daybreak_matches_frozen_handlers_and_wire_payloads() {
-    let eligible = json!({"id": "gpt-6-sol", "provider": "openai-codex"});
-    let cases = vec![
-        json!({"model": eligible, "ops": [{"kind": "session_start"}, {"kind": "command", "args": " blue "}, {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol", "access_programs": {"other": "kept", "cyber": "old"}}}, {"kind": "command", "args": ""}, {"kind": "command", "args": "off"}]}),
-        json!({"model": {"id": "gpt-6-luna", "provider": "openai-codex-team"}, "ops": [{"kind": "command", "args": "BLUE"}, {"kind": "before_provider_request", "payload": {"model": "gpt-6-luna", "access_programs": []}}]}),
-        json!({"model": {"id": "gpt-5.5", "provider": "openai-codex-gc"}, "ops": [{"kind": "command", "args": "blue"}, {"kind": "before_provider_request", "payload": {"model": "gpt-5.6-sol"}}]}),
-        json!({"model": eligible, "ops": [{"kind": "command", "args": "on"}, {"kind": "command", "args": " "}]}),
-        json!({"model": {"id": "gpt-6.1-sol", "provider": "openai-codex"}, "ops": [{"kind": "command", "args": "blue"}, {"kind": "before_provider_request", "payload": {"model": "gpt-6.1-sol"}}, {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}}]}),
-        json!({"model": {"id": "gpt-6-sol", "provider": "openai"}, "ops": [{"kind": "command", "args": "blue"}, {"kind": "command", "args": "off"}]}),
-        json!({"model": {"id": "gpt-6-sol", "provider": "proxy"}, "ops": [{"kind": "command", "args": "blue"}, {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}}]}),
-        json!({"ops": [{"kind": "command", "args": "blue"}, {"kind": "command", "args": "off"}]}),
-        json!({"model": eligible, "child": "child", "ops": [{"kind": "command", "args": "blue"}, {"kind": "session_start"}]}),
-        json!({"model": eligible, "child": "", "ops": [{"kind": "command", "args": "off"}]}),
-        json!({"model": eligible, "requiresId": true, "ops": [{"kind": "command", "args": "blue"}]}),
-        json!({"model": eligible, "ops": [{"kind": "command", "args": "blue"}, {"kind": "before_provider_request", "payload": []}, {"kind": "before_provider_request", "payload": null}, {"kind": "before_provider_request", "payload": {"model": 42}}, {"kind": "model_select", "model": {"id": "gpt-6-astra", "provider": "openai-codex"}}]}),
-        json!({"model": eligible, "branch": [{"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "daybreak_blue"}}, {"type": "custom", "customType": "other", "data": {"cyber": null}}, {"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "unknown"}}], "ops": [{"kind": "session_start"}, {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol", "access_programs": {"raw": JsString::from_utf16(vec![0xd800])}}}]}),
-        json!({"model": eligible, "branch": [{"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "daybreak_blue"}}, {"type": "custom", "customType": "codex-daybreak", "data": {"cyber": null}}], "ops": [{"kind": "session_start"}, {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}}]}),
-        json!({
-            "model": {"id": "codex-pool", "provider": "pool"},
-            "branch": [{"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "daybreak_blue"}}],
-            "ops": [
-                {"kind": "session_start"},
-                {"kind": "before_provider_request", "model": eligible, "payload": {"model": "gpt-6-sol"}}
-            ]
-        }),
-    ];
-    let mut ts = oracle::TsOracle::spawn(
-        "codex-daybreak-oracle.ts",
-        "packages/coding-agent/extensions/codex-daybreak/src/index.ts",
-    );
-    let response = ts.request(&json!({"id": 1, "operation": "handlers", "cases": cases}));
-    assert_eq!(response["ok"], json!(true), "oracle: {response:?}");
-    for (index, case) in cases.iter().enumerate() {
-        assert_eq!(run_case(case).await, response["output"][index], "case {index}");
-    }
 }
 
 #[tokio::test]

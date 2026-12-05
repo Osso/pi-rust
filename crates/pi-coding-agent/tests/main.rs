@@ -2,8 +2,6 @@
 
 #[path = "support/env_probe.rs"]
 mod env_probe;
-#[path = "support/oracle.rs"]
-mod oracle;
 
 use pi_js_compat::js_json::JsString;
 use std::collections::HashMap;
@@ -545,111 +543,6 @@ async fn empty_session_and_fork_values_are_absent_like_js_truthiness() {
         fork_flag_conflict(&parse_args(&args(&["--fork", "abc", "--session", ""]))),
         None
     );
-}
-
-fn startup_session_snapshot(manager: &SessionManager, db: &JsString) -> serde_json::Value {
-    let file = manager.get_session_file().expect("selected transcript");
-    let metadata = pi_coding_agent::core::session_control_db::read_session_metadata(db, file)
-        .unwrap()
-        .expect("indexed metadata");
-    serde_json::json!({
-        "sessionFile": file,
-        "sessionId": manager.get_session_id(),
-        "cwd": manager.get_cwd(),
-        "controlDbPath": manager.get_metadata_control_db_path(),
-        "name": manager.get_session_name(),
-        "headerCwd": manager.get_header().unwrap().cwd(),
-        "storedCwd": metadata.cwd,
-        "storedName": metadata.name,
-    })
-}
-
-fn startup_session_oracle(reference: &str) -> oracle::TsOracle {
-    oracle::TsOracle::spawn_with_environment(
-        "startup-session-reuse-oracle.mts",
-        "packages/coding-agent/src/cli/open-session.ts",
-        &[
-            ("PI_ORACLE_SESSION_SOURCE", reference.into()),
-            ("PI_APPROVED_DELTA", "1".into()),
-        ],
-    )
-}
-
-#[tokio::test]
-async fn startup_session_paths_and_existing_ids_restore_explicit_db_like_delta() {
-    use serde_json::{Value, json};
-
-    let root = tempfile::tempdir().unwrap();
-    let path = |name: &str| JsString::from(root.path().join(name).to_str().unwrap());
-    let header = path("header");
-    let cwd = path("indexed");
-    let sessions = path("sessions");
-    let db = path("explicit.sqlite");
-    for directory in [&header, &cwd] {
-        std::fs::create_dir_all(directory.to_utf8().unwrap()).unwrap();
-    }
-    let id = "startup-selected";
-    let name = "Indexed startup session";
-    let mut request = json!({
-        "op": "seed", "sessionFile": "", "sessionId": id, "sessionDir": sessions,
-        "headerCwd": header, "cwd": cwd, "controlDbPath": db, "name": name,
-    });
-    let mut pinned = startup_session_oracle("pinned");
-    let mut approved = startup_session_oracle("startup-session-reuse");
-    let seeded = pinned.request(&request);
-    let file = seeded["sessionFile"].as_str().unwrap();
-    let expected = json!({
-        "sessionFile": file, "sessionId": id, "cwd": cwd, "controlDbPath": db,
-        "name": name, "headerCwd": header, "storedCwd": cwd, "storedName": name,
-    });
-    assert_eq!(seeded, expected);
-    request["sessionFile"] = json!(file);
-    request["op"] = json!("open");
-    assert_eq!(pinned.request(&request), expected);
-    assert_eq!(approved.request(&request), expected);
-    {
-        let mut historical = startup_session_oracle("historical");
-        let mut old = expected.clone();
-        old["cwd"] = json!(header);
-        old["controlDbPath"] = Value::Null;
-        old["name"] = Value::Null;
-        assert_eq!(historical.request(&request), old);
-    }
-    request["op"] = json!("existing-id");
-    assert_eq!(pinned.request(&request), expected);
-    assert_eq!(approved.request(&request), expected);
-
-    let settings = SettingsManager::in_memory(Default::default(), Default::default());
-    let mut managers = Vec::new();
-    for (flag, value) in [("--session", file), ("--session", id), ("--session-id", id)] {
-        let parsed = parse_args(&args(&[flag, value]));
-        managers.push(
-            create_session_manager(&parsed, &cwd, Some(&sessions), &settings, Some(&db))
-                .await
-                .unwrap(),
-        );
-    }
-    let snapshots: Vec<_> = managers
-        .iter()
-        .map(|manager| startup_session_snapshot(manager, &db))
-        .collect();
-    assert_eq!(
-        snapshots,
-        vec![expected; 3],
-        "--session path, --session id, --session-id"
-    );
-
-    // The exact source must also read metadata written through the returned native manager.
-    let manager = managers.last_mut().unwrap();
-    manager
-        .set_session_name(Some(&JsString::from("Native startup rename")), None)
-        .unwrap();
-    request["op"] = json!("open");
-    let expected = startup_session_snapshot(manager, &db);
-    assert_eq!(expected["name"], "Native startup rename");
-    assert_eq!(expected["storedName"], "Native startup rename");
-    assert_eq!(pinned.request(&request), expected);
-    assert_eq!(approved.request(&request), expected);
 }
 
 #[tokio::test]

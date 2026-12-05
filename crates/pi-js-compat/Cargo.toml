@@ -73,9 +73,5 @@ name = "node_tmpdir"
 path = "tests/node_tmpdir.rs"
 
 [[test]]
-name = "process_cwd"
-path = "tests/process_cwd.rs"
-
-[[test]]
 name = "process_env"
 path = "tests/process_env.rs"

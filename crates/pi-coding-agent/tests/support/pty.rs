@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 pub struct PtyChild {
     master: Option<File>,
     initial_termios: rustix::termios::Termios,
-    child: Child,
+    pub(super) child: Child,
     output: Arc<Mutex<String>>,
     reader_stop: Arc<AtomicBool>,
     reader: Option<std::thread::JoinHandle<()>>,
@@ -115,10 +115,6 @@ impl PtyChild {
         let termios =
             rustix::termios::tcgetattr(self.master.as_ref().expect("pty master is open")).expect("pty termios");
         format!("{termios:?}")
-    }
-
-    pub fn id(&self) -> u32 {
-        self.child.id()
     }
 
     pub fn output(&self) -> String {

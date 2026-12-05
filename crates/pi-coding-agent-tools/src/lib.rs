@@ -19,7 +19,3 @@ pub mod supervisor {
     pub mod response_tool;
     pub mod service;
 }
-
-#[cfg(test)]
-#[path = "../../pi-coding-agent/tests/support/oracle.rs"]
-pub(crate) mod test_oracle;

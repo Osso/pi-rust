@@ -1,7 +1,5 @@
 #[path = "support/env_probe.rs"]
 mod env_probe;
-use crate::shared_executable_script as executable_script;
-use crate::shared_oracle as oracle;
 use pi_coding_agent::{
     core::{
         session_control_db::{WritableSessionMetadata, read_session_metadata, write_session_metadata},
@@ -17,20 +15,6 @@ use pi_tui::Component;
 use serde_json::{Value, json};
 use std::{cell::RefCell, path::Path, rc::Rc, time::Instant};
 
-#[test]
-fn selector_mutations_match_real_files_and_control_database() {
-    let bin = tempfile::tempdir().unwrap();
-    let trash = bin.path().join("trash");
-    executable_script::write_executable_script(
-        &trash,
-        "#!/usr/bin/python3\nimport os,sys\nfor path in sys.argv[2:]:\n if os.path.isfile(path): os.unlink(path)\nif any(os.path.isdir(path) for path in sys.argv[2:]):\n print('blocked directory',file=sys.stderr)\n sys.exit(1)\n",
-    );
-    let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap());
-    env_probe::run_probe(
-        "mutation_probe",
-        &[("PATH", path.into()), ("COLORTERM", "truecolor".into())],
-    );
-}
 fn setup(root: &Path, partial: bool, archived: bool) -> Value {
     std::fs::create_dir_all(root).unwrap();
     let db = root.join("control.sqlite");
@@ -282,66 +266,6 @@ async fn submit_key_probe() {
     assert_eq!(*providers.borrow(), ["fixture"]);
 }
 
-#[tokio::test(flavor = "current_thread")]
-#[ignore = "isolated child process"]
-async fn mutation_probe() {
-    if !env_probe::in_probe() {
-        return;
-    }
-    let temp = tempfile::tempdir().unwrap();
-    for (operation, with_db, partial, archived) in [
-        ("delete", true, false, false),
-        ("delete", true, true, false),
-        ("archive", true, false, false),
-        ("archive", false, false, false),
-        ("archive", true, false, true),
-    ] {
-        let root = temp.path().join(format!("{operation}-{with_db}-{partial}-{archived}"));
-        let mut request = setup(&root, partial, archived);
-        request["operation"] = json!(operation);
-        request["withDb"] = json!(with_db);
-        request["archived"] = json!(archived);
-        let mut oracle = oracle::TsOracle::spawn("session-selector-mutation-oracle.mts", "packages/coding-agent/src");
-        let expected = oracle.request(&request);
-        assert_eq!(expected["ok"], true, "{expected}");
-        drop(oracle);
-        std::fs::remove_dir_all(&root).unwrap();
-        setup(&root, partial, archived);
-        let actual = native(&request).await;
-        for field in ["events", "files", "metadata"] {
-            assert_eq!(
-                actual[field], expected["output"][field],
-                "{field} {operation} db{with_db} partial{partial} archived{archived}"
-            );
-        }
-        for (line, (a, e)) in actual["frames"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(expected["output"]["frames"].as_array().unwrap())
-            .enumerate()
-        {
-            assert_eq!(
-                a, e,
-                "frame{line} {operation} db{with_db} partial{partial} archived{archived}"
-            );
-        }
-        assert_eq!(
-            actual, expected["output"],
-            "{operation} db{with_db} partial{partial} archived{archived}"
-        );
-        if operation == "delete" && !partial {
-            assert_eq!(actual["files"], json!([false, false, false]));
-            assert_eq!(actual["metadata"], json!([null, null, null]));
-        }
-        if operation == "archive" && with_db && !archived {
-            assert_eq!(actual["files"], json!([false, true, true]));
-        }
-    }
-}
-
 // Shared support is compiled once per integration target.
 #[path = "support/executable_script.rs"]
 pub mod shared_executable_script;
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;

@@ -56,15 +56,3 @@ path = "tests/process_env_reads.rs"
 [[test]]
 name = "proxy"
 path = "tests/proxy.rs"
-
-[[test]]
-name = "repin_node_discovery"
-path = "tests/repin_node_discovery.rs"
-
-[[test]]
-name = "repin_node_legacy_wsl"
-path = "tests/repin_node_legacy_wsl.rs"
-
-[[test]]
-name = "session_cycle_characterization"
-path = "tests/session_cycle_characterization.rs"

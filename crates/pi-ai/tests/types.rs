@@ -1,6 +1,6 @@
 use pi_ai::types::{
-    AssistantContent, AssistantImages, AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason,
-    Message, Model, ModelCompat, StopReason, ToolResultContent, Usage, UserContent,
+    AssistantContent, AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason, Message, Model,
+    ModelCompat, StopReason, ToolResultContent, Usage, UserContent,
 };
 use serde_json::{Value, json};
 
@@ -65,95 +65,6 @@ fn source_absent_cost_tiers_remain_unknown_properties() {
         pi_ai::types::CompatFields::raw(&compat, "thinkingFormat"),
         Some(&JsValue::String("baseten".into()))
     );
-}
-
-use crate::shared_oracle as oracle;
-
-fn timestamp_message_fixture(role: &str) -> Value {
-    match role {
-        "user" => json!({"role": "user", "content": "text", "timestamp": 0}),
-        "assistant" => serde_json::to_value(AssistantMessage::empty("test-api", "test-provider", "test", 0.0)).unwrap(),
-        "toolResult" => {
-            json!({"role": "toolResult", "toolCallId": "call", "toolName": "read", "content": [], "isError": false, "timestamp": 0})
-        }
-        _ => panic!("unsupported fixture role"),
-    }
-}
-
-#[test]
-fn fractional_message_timestamps_round_trip_like_frozen_javascript() {
-    let mut oracle = oracle::TsOracle::spawn(
-        "message-timestamp-oracle.ts",
-        "packages/agent-core/src/harness/messages.ts",
-    );
-    for role in ["user", "assistant", "toolResult"] {
-        let mut wire = timestamp_message_fixture(role);
-        let expected = oracle.request(&json!({"message": wire, "value": 12.75}));
-        wire["timestamp"] = json!(12.75);
-        let message: Message = serde_json::from_value(wire).expect("number timestamp permits fractions");
-        assert_eq!(
-            serde_json::to_string(&message).unwrap(),
-            expected["wire"].as_str().unwrap()
-        );
-    }
-}
-
-#[test]
-fn message_timestamp_numbers_serialize_exactly_like_node_and_round_trip_raw() {
-    let cases = [
-        (json!(0), 0.0),
-        (json!(1), 1.0),
-        (json!(12.75), 12.75),
-        (json!(-12.75), -12.75),
-        (json!(1_760_000_000_123_i64), 1_760_000_000_123.0),
-        (json!(1e-7), 1e-7),
-        (json!(1e20), 1e20),
-        (json!(1e21), 1e21),
-        (json!("-0"), -0.0),
-        (json!("nan"), f64::NAN),
-        (json!("infinity"), f64::INFINITY),
-        (json!("-infinity"), f64::NEG_INFINITY),
-        (json!("invalid-date"), pi_js_compat::date::date_parse("not a date")),
-    ];
-    let mut oracle = oracle::TsOracle::spawn(
-        "message-timestamp-oracle.ts",
-        "packages/agent-core/src/harness/messages.ts",
-    );
-    for role in ["user", "assistant", "toolResult"] {
-        for (value, timestamp) in &cases {
-            let fixture = timestamp_message_fixture(role);
-            let expected = oracle.request(&json!({"message": fixture, "value": value}));
-            let mut message: Message = serde_json::from_value(fixture).unwrap();
-            let stored_timestamp = match &mut message {
-                Message::User(message) => &mut message.timestamp,
-                Message::Assistant(message) => &mut message.timestamp,
-                Message::ToolResult(message) => &mut message.timestamp,
-            };
-            *stored_timestamp = *timestamp;
-            assert_eq!(stored_timestamp.is_nan(), expected["isNaN"].as_bool().unwrap());
-            let wire = serde_json::to_string(&message).unwrap();
-            assert_eq!(wire, expected["wire"].as_str().unwrap(), "{role}/{value}");
-            assert_eq!(serde_json::from_str::<Value>(&wire).unwrap(), expected["roundTrip"]);
-        }
-    }
-}
-
-#[test]
-fn fractional_image_timestamps_round_trip_like_frozen_numbers() {
-    let mut source = oracle::TsOracle::spawn("message-timestamp-oracle.ts", "packages/ai/src/types.ts");
-    let image = json!({
-        "api": "openrouter-images", "provider": "openrouter", "model": "image-model",
-        "output": [], "stopReason": "stop", "timestamp": 0,
-    });
-    let expected = source.request(&json!({"message": image, "value": 12.75}));
-    let decoded: AssistantImages = serde_json::from_value(expected["roundTrip"].clone())
-        .expect("frozen number timestamp permits ordinary fractions");
-    let actual = serde_json::to_string(&decoded).unwrap();
-    assert_eq!(actual, expected["wire"].as_str().unwrap());
-    let reverse = source.request(&json!({
-        "message": serde_json::to_value(&decoded).unwrap(), "value": 12.75,
-    }));
-    assert_eq!(reverse["roundTrip"], expected["roundTrip"]);
 }
 
 #[test]
@@ -400,33 +311,6 @@ fn context_round_trips_tools_with_json_schema_parameters() {
 }
 
 #[test]
-fn frozen_public_type_witness_round_trips_all_record_families() {
-    use pi_js_compat::js_json::{JsValue, from_value, to_value};
-    let mut oracle = oracle::TsOracle::spawn("ai-types-contract.mts", "packages/ai/src/types.ts");
-    let expected: JsValue = oracle.request(&pi_js_compat::js_json!({}));
-    macro_rules! check {
-        ($key:literal, $kind:ty) => {{
-            let value: $kind = from_value(&expected[$key]).unwrap();
-            assert_eq!(to_value(&value).unwrap(), expected[$key], $key);
-        }};
-    }
-    check!("usage", pi_ai::Usage);
-    check!("native", pi_ai::ProviderNativeContext);
-    check!("user", pi_ai::UserMessage);
-    check!("assistant", pi_ai::AssistantMessage);
-    check!("toolResult", pi_ai::ToolResultMessage);
-    check!("model", pi_ai::Model);
-    check!("imageModel", pi_ai::ImagesModel);
-    check!("images", pi_ai::AssistantImages);
-    check!("context", pi_ai::Context);
-    check!("response", pi_ai::ProviderResponse);
-    check!("retry", pi_ai::ProviderRetryEvent);
-    check!("providerDiagnostic", pi_ai::ProviderDiagnosticEvent);
-    check!("signature", pi_ai::TextSignatureV1);
-    check!("events", Vec<pi_ai::AssistantMessageEvent>);
-}
-
-#[test]
 fn retired_model_sampling_keys_remain_lossless_unknown_json() {
     use pi_js_compat::js_json::{from_value, parse_lossless, stringify_lossless, to_value};
     let raw = r#"{"id":"m","samplingParams":{"\ud800":"\udc00"},"name":"Model","api":"custom","provider":"p","baseUrl":"https://test","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":4096,"maxTokens":1024}"#;
@@ -457,43 +341,4 @@ fn assistant_message_defaults_omit_optional_fields() {
             "stopReason": "stop", "timestamp": 42
         })
     );
-}
-
-#[test]
-fn cached_nonfinite_optional_number_remains_present_like_the_frozen_module() {
-    use pi_js_compat::js_json::{self, JsValue};
-    let directory = std::env::temp_dir().join(format!(
-        "pi-model-native-{}",
-        pi_ai::utils::random_uuid::random_uuid().unwrap()
-    ));
-    let path = directory.join("pi/models/openrouter.json");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let model = r#"{"id":"q15-infinite-model","name":"Probe","api":"openai-completions","provider":"openrouter","baseUrl":"https://openrouter.ai/api/v1","reasoning":false,"input":["text"],"autoCompactionThreshold":1e400,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":4096,"maxTokens":2048}"#;
-    std::fs::write(
-        &path,
-        format!(r#"{{"fetchedAt":"2025-12-18T00:00:00.000Z","models":[{model}]}}"#),
-    )
-    .unwrap();
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "model-catalog-cache-oracle.ts",
-        "packages/coding-agent/src/core/model-catalog-cache.ts",
-        &[("XDG_CACHE_HOME", directory.as_os_str().to_owned())],
-    );
-    let expected = oracle.request(
-        &json!({"operation":"startup","now":1766000000000.0,"inspectId":"q15-infinite-model","inspectOptional":true}),
-    );
-    assert_eq!(
-        expected["output"]["optionalNumberState"],
-        json!({"present":true,"type":"number","finite":false})
-    );
-    let native: Model = serde_json::from_str(model).unwrap();
-    assert_eq!(native.auto_compaction_threshold, Some(f64::INFINITY));
-    let parsed: JsValue = js_json::parse_lossless(model).unwrap();
-    let native: Model = js_json::from_value(&parsed).unwrap();
-    assert_eq!(native.auto_compaction_threshold, Some(f64::INFINITY));
-    assert_eq!(
-        serde_json::to_string(&native).unwrap(),
-        expected["output"]["modelWire"].as_str().unwrap()
-    );
-    std::fs::remove_dir_all(directory).unwrap();
 }

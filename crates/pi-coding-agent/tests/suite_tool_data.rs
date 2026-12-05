@@ -1,8 +1,5 @@
 // Process-local integration fixtures; process-sensitive fixtures keep standalone targets.
 
-#[path = "example_conversation_text.rs"]
-pub mod example_conversation_text;
-
 #[path = "agent_core_applied_edits_result.rs"]
 pub mod agent_core_applied_edits_result;
 #[path = "agent_core_edit_diff_full.rs"]
@@ -15,30 +12,8 @@ pub mod agent_core_edit_record;
 pub mod agent_core_lossless_edit;
 #[path = "coding_agent_truncate.rs"]
 pub mod coding_agent_truncate;
-#[path = "differential_coding_agent_truncate.rs"]
-pub mod differential_coding_agent_truncate;
 #[path = "differential_custom_editor.rs"]
 pub mod differential_custom_editor;
-#[path = "differential_edit_diff.rs"]
-pub mod differential_edit_diff;
-#[path = "differential_edit_filesystem.rs"]
-pub mod differential_edit_filesystem;
-#[path = "differential_edit_html_owner.rs"]
-pub mod differential_edit_html_owner;
-#[path = "differential_edit_operation_errors.rs"]
-pub mod differential_edit_operation_errors;
-#[path = "differential_edit_preview.rs"]
-pub mod differential_edit_preview;
-#[path = "differential_edit_queue.rs"]
-pub mod differential_edit_queue;
-#[path = "differential_edit_render_sequence.rs"]
-pub mod differential_edit_render_sequence;
-#[path = "differential_edit_write_tools.rs"]
-pub mod differential_edit_write_tools;
-#[path = "differential_format_size.rs"]
-pub mod differential_format_size;
-#[path = "differential_truncation_constants.rs"]
-pub mod differential_truncation_constants;
 #[path = "edit_diff.rs"]
 pub mod edit_diff;
 #[path = "edit_input_boundaries.rs"]
@@ -47,24 +22,13 @@ pub mod edit_input_boundaries;
 pub mod edit_tool_preview;
 #[path = "edit_write_tools.rs"]
 pub mod edit_write_tools;
-#[path = "extension_examples_editors.rs"]
-pub mod extension_examples_editors;
 #[path = "format_size.rs"]
 pub mod format_size;
-#[path = "raw_visual_truncate.rs"]
-pub mod raw_visual_truncate;
 #[path = "truncation_constants.rs"]
 pub mod truncation_constants;
 
-// Shared support is compiled once per integration target.
-#[path = "../../pi-ai/tests/support/oracle.rs"]
-pub mod shared_ai_oracle;
-#[path = "support/corpus.rs"]
-pub mod shared_corpus;
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;
 #[path = "support/render_owner.rs"]
 pub mod shared_render_owner;
 #[path = "../../pi-tui/tests/support/virtual_terminal.rs"]

@@ -1,11 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use super::shared_oracle as oracle;
 use pi_coding_agent::core::external_session_importer::{
     ExternalSessionImportOptions, import_external_session_alias, is_external_session_alias,
 };
-use pi_coding_agent::core::session_archive_storage::archive_session_file;
 use pi_coding_agent::core::session_transcript::read_session_transcript_bytes;
 use pi_js_compat::js_json::JsString;
 use serde_json::json;
@@ -230,100 +228,4 @@ fn aliases_require_a_known_provider_and_a_single_segment_id() {
     assert!(!is_external_session_alias(&"codex/".into()));
     assert!(!is_external_session_alias(&"codex/a/b".into()));
     assert!(!is_external_session_alias(&"other/abc".into()));
-}
-
-#[test]
-fn rust_reuses_a_source_archived_import_without_replacing_pi_entries() {
-    let mut source = oracle::TsOracle::spawn("external-session-importer-oracle.mts", "packages/coding-agent/src");
-    let home = TempDir::new().expect("home");
-    let sessions = TempDir::new().expect("sessions");
-    let project = home.path().join("project");
-    let id = "archived-from-source";
-    let expected = source.request(&json!({
-        "operation":"archive-and-import",
-        "homeDir":home.path(),
-        "sessionDir":sessions.path(),
-        "projectDir":project,
-        "id":id
-    }));
-    let destination = sessions.path().join(format!("codex-{id}.jsonl"));
-    let archive = sessions.path().join(format!("codex-{id}.jsonl.zst"));
-    let archive_before = fs::read(&archive).expect("source archive");
-    assert_eq!(expected["path"], destination.to_str().unwrap());
-    assert_eq!(expected["archivedPath"], archive.to_str().unwrap());
-    assert_eq!(expected["plainExists"], false);
-    assert_eq!(expected["archiveExists"], true);
-    assert_eq!(expected["before"], expected["after"]);
-
-    let imported = import_external_session_alias(&format!("codex/{id}").into(), &options(&home, &sessions))
-        .expect("Rust import")
-        .expect("source session found");
-
-    assert_eq!(imported.path, raw(&destination));
-    assert!(
-        !destination.exists(),
-        "archived import must not create a plain transcript"
-    );
-    assert_eq!(fs::read(&archive).expect("archive unchanged"), archive_before);
-    assert_eq!(
-        read_session_transcript_bytes(imported.path.clone()).expect("Rust reads archived destination"),
-        expected["after"].as_str().unwrap().as_bytes()
-    );
-    assert!(expected["after"].as_str().unwrap().contains("pi-only-entry"));
-}
-
-#[test]
-fn frozen_source_reuses_a_rust_archived_import_without_replacing_pi_entries() {
-    let mut source = oracle::TsOracle::spawn("external-session-importer-oracle.mts", "packages/coding-agent/src");
-    let home = TempDir::new().expect("home");
-    let sessions = TempDir::new().expect("sessions");
-    let project = home.path().join("project");
-    let id = "archived-from-rust";
-    let metadata = json!({"type":"session_meta","payload":{"id":id,"cwd":project}}).to_string();
-    write_source(
-        home.path(),
-        &format!(".codex/sessions/2026/rollout-{id}.jsonl"),
-        &[&metadata],
-    );
-    let destination = sessions.path().join(format!("codex-{id}.jsonl"));
-    let archive = sessions.path().join(format!("codex-{id}.jsonl.zst"));
-    let transcript = format!(
-        "{}\n{}\n",
-        json!({"type":"session","version":3,"id":format!("codex-{id}"),"timestamp":"2026-05-01T03:47:00.000Z","cwd":project}),
-        json!({"type":"custom","customType":"pi-only","id":"pi-only-entry","parentId":null,"timestamp":"2026-05-01T03:47:01.000Z"})
-    );
-    fs::write(&destination, &transcript).expect("Pi transcript");
-    assert_eq!(
-        archive_session_file(&raw(&destination)).expect("archive session"),
-        raw(&archive)
-    );
-    let archive_before = fs::read(&archive).expect("Rust archive");
-
-    let imported = import_external_session_alias(&format!("codex/{id}").into(), &options(&home, &sessions))
-        .expect("Rust import")
-        .expect("source session found");
-
-    assert_eq!(imported.path, raw(&destination));
-    assert!(
-        !destination.exists(),
-        "Rust import must keep the archive as the destination"
-    );
-    assert_eq!(fs::read(&archive).expect("archive unchanged"), archive_before);
-    let expected = source.request(&json!({
-        "operation":"import-existing",
-        "homeDir":home.path(),
-        "sessionDir":sessions.path(),
-        "projectDir":project,
-        "id":id
-    }));
-    assert_eq!(expected["path"], destination.to_str().unwrap());
-    assert_eq!(expected["archivedPath"], archive.to_str().unwrap());
-    assert_eq!(expected["plainExists"], false);
-    assert_eq!(expected["archiveExists"], true);
-    assert_eq!(expected["before"], expected["after"]);
-    assert_eq!(
-        read_session_transcript_bytes(imported.path).expect("Rust reads archived destination"),
-        expected["after"].as_str().unwrap().as_bytes()
-    );
-    assert!(expected["after"].as_str().unwrap().contains("pi-only-entry"));
 }

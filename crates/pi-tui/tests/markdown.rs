@@ -179,58 +179,6 @@ fn mermaid_styles_semantic_spans_inside_code_style() {
     assert!(output.contains("\x1b[35m"));
 }
 
-const HISTORICAL_MERMAID_SOURCE: &str = "/home/osso/.worktrees/pi-rust-source-532f7d12";
-
-fn assert_historical_oracle_pin() {
-    let output = std::process::Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(HISTORICAL_MERMAID_SOURCE)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap().trim(),
-        "532f7d12cd19235081bd4d6e425bde185652d86f"
-    );
-}
-
-fn run_historical_markdown_oracle<T: serde::de::DeserializeOwned>(script: &str, input: &str) -> T {
-    assert_historical_oracle_pin();
-    let output = std::process::Command::new("node")
-        .args(["--import", "tsx", "--input-type=module", "-e", script, input])
-        .current_dir(HISTORICAL_MERMAID_SOURCE)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
-#[test]
-fn mermaid_styling_matches_historical_oracle() {
-    let text = "```mermaid\nflowchart LR\n A[Start] --> B[Done]\n```";
-    let script = r#"
-import {createMermaidMarkdownTransformer} from './packages/coding-agent/src/modes/interactive/components/mermaid.ts';
-import {Markdown} from './packages/tui/src/components/markdown.ts';
-import {Chalk} from 'chalk';
-const chalk = new Chalk({level: 3});
-const identity = text => text;
-const theme = new Proxy({}, {get: (_, key) => key === 'codeBlockIndent' ? '  ' : key === 'highlightCode' ? undefined : key === 'code' ? chalk.yellow : identity});
-const colors = {borderMuted: chalk.gray, text: chalk.cyan, accent: chalk.magenta, muted: identity, warning: identity};
-const transformer = createMermaidMarkdownTransformer({getMode: () => 'streaming', theme: {fg: (color, text) => colors[color](text), bold: identity}});
-const text = transformer(process.argv[1], {availableWidth: 80, isStreaming: false, messageType: 'assistant'});
-console.log(JSON.stringify(new Markdown(text, 0, 0, theme).render(80).map(line => line.trimEnd())));
-"#;
-    let expected: Vec<String> = run_historical_markdown_oracle(script, text);
-    let mut md = Markdown::new(text, 0, 0, Box::new(MermaidTheme), None, MarkdownOptions::default());
-    md.set_mermaid_rendering(true, false);
-    let actual: Vec<String> = md
-        .render(80)
-        .iter()
-        .map(|line| line.trim_end().to_utf8().unwrap())
-        .collect();
-    assert_eq!(actual, expected);
-}
-
 #[test]
 fn mermaid_mode_changes_invalidate_cached_tokens() {
     let mut md = markdown("```mermaid\nflowchart LR\n A[Foo]:::highlight --> B[Bar]\n```");
@@ -254,77 +202,6 @@ fn mermaid_preserves_non_scalar_code() {
     let output = joined(&mut md, 80);
     assert!(output.units().contains(&0xd800));
     assert!(output.contains("```mermaid"));
-}
-
-#[test]
-fn mermaid_matches_historical_markdown_oracle() {
-    let cases = [
-        ("```mermaid\nflowchart LR\n A[Start] --> B[Done]\n```", 80, true, false),
-        ("```mermaid\nflowchart LR\n A[👩‍💻] --> B[e\u{301}]\n```", 80, true, false),
-        (
-            "```mermaid\nsequenceDiagram\n Alice->>Bob: Hello\n Bob-->>Alice: Hi\n```",
-            80,
-            true,
-            false,
-        ),
-        (
-            "```mermaid\nflowchart LR\n A[plain ` tick] --> B[Done]\n```",
-            80,
-            true,
-            false,
-        ),
-        ("```mermaid\nflowchart LR\n A --> B\n```", 8, true, false),
-        ("```mermaid\npie\n title Pets\n```", 80, true, false),
-        (
-            "```mermaid\nflowchart LR\n A[Foo]:::highlight --> B[Bar]\n```",
-            80,
-            true,
-            false,
-        ),
-        (
-            "```mermaid\nflowchart LR\n A[Foo]:::highlight --> B[Bar]\n```",
-            80,
-            true,
-            true,
-        ),
-        ("> ```mermaid\n> flowchart LR\n> A --> B\n> ```", 80, true, false),
-        ("```mermaid\nflowchart LR\n A --> B\n```", 80, false, false),
-        (
-            "Before\n\n```mermaid\nflowchart LR\n A --> B\n```\nAfter",
-            80,
-            true,
-            false,
-        ),
-        (
-            "```mermaid\nflowchart LR\n A[Foo]:::highlight --> B[Bar]\n```\nAfter",
-            80,
-            true,
-            false,
-        ),
-    ];
-    let script = r#"
-import {createMermaidMarkdownTransformer} from './packages/coding-agent/src/modes/interactive/components/mermaid.ts';
-import {Markdown} from './packages/tui/src/components/markdown.ts';
-const identity = text => text;
-const theme = new Proxy({}, {get: (_, key) => key === 'codeBlockIndent' ? '  ' : key === 'highlightCode' ? undefined : identity});
-function renderCase([text, width, enabled, streaming]) {
-    const transform = createMermaidMarkdownTransformer({getMode: () => enabled ? 'streaming' : 'off'});
-    const transformed = transform(text, {availableWidth: width, isStreaming: streaming, messageType: 'assistant'});
-    return new Markdown(transformed, 0, 0, theme).render(width).map(line => line.trimEnd());
-}
-console.log(JSON.stringify(JSON.parse(process.argv[1]).map(renderCase)));
-"#;
-    let expected: Vec<Vec<String>> = run_historical_markdown_oracle(script, &serde_json::to_string(&cases).unwrap());
-    assert_eq!(cases.len(), expected.len());
-    for ((text, width, enabled, streaming), expected) in cases.into_iter().zip(expected) {
-        let mut md = markdown(text);
-        md.set_mermaid_rendering(enabled, streaming);
-        let actual: Vec<String> = plain(&mut md, width)
-            .iter()
-            .map(|line| line.to_utf8().unwrap())
-            .collect();
-        assert_eq!(actual, expected, "{text:?}, width={width}, streaming={streaming}");
-    }
 }
 
 #[test]

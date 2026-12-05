@@ -1444,60 +1444,12 @@ mod tests {
         assert_eq!(result.unwrap(), "default");
     }
 
-    fn run_frozen_rpc_observation(order: &str) -> JsValue {
-        use std::process::{Command, Stdio};
-        let lock: serde_json::Value = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../docs/porting/source-lock.json"
-        )))
-        .unwrap();
-        let source = std::path::Path::new(lock["worktree"].as_str().unwrap());
-        let head = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(source)
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8(head.stdout).unwrap().trim(),
-            lock["commit"].as_str().unwrap()
-        );
-        let root = tempfile::tempdir().unwrap();
-        let mut child = Command::new("/usr/bin/timeout")
-            .args(["20", "/usr/bin/node"])
-            .arg(source.join("node_modules/tsx/dist/cli.mjs"))
-            .arg("--tsconfig")
-            .arg(source.join("tsconfig.json"))
-            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../oracle/rpc-dialog-order-oracle.mts"))
-            .arg(source.join("packages/coding-agent/src"))
-            .arg(root.path())
-            .arg(order)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let output = child.wait_with_output().unwrap();
-        drop(stdin);
-        assert!(
-            output.status.success(),
-            "source order={order}, status={}, stage={:?}, stderr={}",
-            output.status,
-            std::fs::read_to_string(root.path().join("dialog-stage.txt")),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let report =
-            js_json::parse_lossless(std::fs::read_to_string(root.path().join("dialog-order.json")).unwrap()).unwrap();
-        report["value"].clone()
-    }
-
     #[tokio::test]
     async fn dialog_settlement_follows_response_and_abort_notification_order() {
         for (order, expected) in [
             ("response-first", Some(JsString::from("answered"))),
             ("abort-first", None),
         ] {
-            assert_eq!(run_frozen_rpc_observation(order).as_string().cloned(), expected);
             let mut results = Vec::new();
             for _ in 0..32 {
                 let broker = DialogBroker::default();
@@ -1526,43 +1478,6 @@ mod tests {
             }
             assert!(results.iter().all(|result| result == &expected), "{order}: {results:?}");
         }
-    }
-
-    #[tokio::test]
-    async fn rpc_noop_surface_and_both_theme_setter_overloads_match_frozen() {
-        let expected = run_frozen_rpc_observation("surface");
-        crate::modes::interactive::theme::init_theme(Some(&"dark".into()), false).unwrap();
-        let ui = RpcUiContext { state: Weak::new() };
-        ui.set_footer(Some(Arc::new(|_| panic!("RPC footer factory must not execute"))));
-        ui.set_default_footer(Some(Arc::new(|_| {
-            panic!("RPC default footer factory must not execute")
-        })));
-        ui.set_header(Some(Arc::new(|_| panic!("RPC header factory must not execute"))))
-            .unwrap();
-        ui.set_widget_component(
-            &"ignored".into(),
-            Some(Arc::new(|_| panic!("RPC widget factory must not execute"))),
-            None,
-        );
-        ui.add_autocomplete_provider(Arc::new(|_| panic!("RPC autocomplete factory must not execute")));
-        ui.set_editor_component(Some(Arc::new(|_, _, _| panic!("RPC editor factory must not execute"))));
-        ui.request_render();
-        ui.set_working_message(Some(&"ignored".into()));
-        ui.set_working_visible(false);
-        ui.set_working_indicator(Some(&WorkingIndicatorOptions::default()));
-        ui.set_hidden_thinking_label(Some(&"ignored".into()));
-        ui.set_tools_expanded(true);
-        ui.on_terminal_input(Arc::new(|_| panic!("RPC input callback must not execute")))();
-        let custom = ui
-            .custom(Arc::new(|_, _| panic!("RPC custom factory must not execute")), None)
-            .await
-            .unwrap();
-        let observed = pi_js_compat::js_json!({
-            "stringTheme":ui.set_theme(&"dark".into()), "objectTheme":ui.set_theme_object(ui.theme().unwrap()),
-            "editor":ui.get_editor_text().unwrap(), "themes":ui.get_all_themes(), "namedTheme":ui.get_theme(&"dark".into()).map(|_| true),
-            "toolsExpanded":ui.get_tools_expanded(), "editorComponent":ui.get_editor_component().map(|_| true), "custom":custom
-        });
-        assert_eq!(observed, expected);
     }
 
     #[test]

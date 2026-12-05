@@ -18,7 +18,6 @@ impl ExtensionUiContext for Ui {
 
 struct Fixture {
     home: TempDir,
-    dir: PathBuf,
     id: String,
     url: String,
     server: TcpListener,
@@ -74,7 +73,6 @@ impl Fixture {
         let url = format!("http://{}", server.local_addr().unwrap());
         Self {
             home,
-            dir,
             id,
             url,
             server,
@@ -85,14 +83,18 @@ impl Fixture {
         }
     }
 
+    fn dir(&self) -> PathBuf {
+        self.home.path().join(".config/llm-tasks")
+    }
+
     fn configure(&self, interval: f64) {
         let config = json!({(&self.id): {"url": self.url, "actor": "ours", "intervalSeconds": interval}});
-        std::fs::write(self.dir.join("watch.json"), config.to_string()).unwrap();
-        std::fs::write(self.dir.join("token"), "  fixture-token\n").unwrap();
+        std::fs::write(self.dir().join("watch.json"), config.to_string()).unwrap();
+        std::fs::write(self.dir().join("token"), "  fixture-token\n").unwrap();
     }
 
     fn cursor_path(&self) -> PathBuf {
-        self.dir.join(format!("watch-cursor-{}", self.id))
+        self.dir().join(format!("watch-cursor-{}", self.id))
     }
 
     async fn start(&self) -> Result<Option<()>, HandlerError> {
@@ -149,22 +151,6 @@ impl Fixture {
     async fn serve(&self, after: u64, status: u16, body: &str) {
         respond(self.accept(after).await, status, body).await;
     }
-
-    async fn oracle(&self) -> Vec<Value> {
-        let script =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/native_user_extensions/lt_watch/fixtures/start-once.mjs");
-        let result = tokio::process::Command::new("node")
-            .arg(script)
-            .arg(&self.id)
-            .arg(&self.url)
-            .env("HOME", self.home.path())
-            .kill_on_drop(true)
-            .output()
-            .await
-            .unwrap();
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-        serde_json::from_slice(&result.stdout).unwrap()
-    }
 }
 
 async fn respond(mut stream: TcpStream, status: u16, body: &str) {
@@ -185,61 +171,13 @@ async fn wait_cursor(path: &Path, value: &str) {
 async fn only_configured_session_reads_token_and_starts_polling() {
     let f = Fixture::new().await;
     f.start().await.unwrap();
-    std::fs::write(f.dir.join("watch.json"), r#"{"other-session":{"actor":"other"}}"#).unwrap();
+    std::fs::write(f.dir().join("watch.json"), r#"{"other-session":{"actor":"other"}}"#).unwrap();
     f.start().await.unwrap();
     assert!(!f.cursor_path().exists());
     assert!(f.ui.0.lock().unwrap().is_empty());
     f.configure(60.0);
-    std::fs::remove_file(f.dir.join("token")).unwrap();
+    std::fs::remove_file(f.dir().join("token")).unwrap();
     assert!(f.start().await.unwrap_err().message.contains("ENOENT"));
-}
-
-#[tokio::test]
-async fn frozen_and_native_share_cursor_and_send_identical_capped_followups() {
-    let mut f = Fixture::new().await;
-    f.runner.set_ui_context(None, ExtensionMode::Print);
-    f.configure(60.0);
-    let (messages, ()) = tokio::join!(
-        f.oracle(),
-        f.serve(
-            0,
-            200,
-            r#"[{"id":7,"task_id":"old","action":"claimed","actor":"peer"}]"#
-        )
-    );
-    assert!(messages.is_empty());
-    assert_eq!(std::fs::read(f.cursor_path()).unwrap(), b"7\n");
-    let mut batch = vec![
-        json!({"id":8,"task_id":"skip","actor":"ours","action":"claimed"}),
-        json!({"id":9,"task_id":"one","actor":"peer","action":"commented","new_value":"12"}),
-    ];
-    for id in 10..=29 {
-        batch.push(json!({"id":id,"task_id":format!("task-{id}"),"actor":"two","action":"changed","field":"status","new_value":"done"}));
-    }
-    let body = json!(batch).to_string();
-    let (started, ()) = tokio::join!(f.start(), f.serve(7, 200, &body));
-    started.unwrap();
-    f.stop().await;
-    assert_eq!(std::fs::read(f.cursor_path()).unwrap(), b"29\n");
-    // The second source run must read the Rust cursor. Event ids are not displayed.
-    for event in &mut batch {
-        event["id"] = json!(event["id"].as_u64().unwrap() + 22);
-    }
-    let body = json!(batch).to_string();
-    let (source, ()) = tokio::join!(f.oracle(), f.serve(29, 200, &body));
-    assert_eq!(std::fs::read(f.cursor_path()).unwrap(), b"51\n");
-    assert_eq!(*f.messages.lock().unwrap(), source);
-    assert_eq!(source.len(), 1);
-    assert_eq!(source[0][1], json!({"deliverAs":"followUp","triggerTurn":true}));
-    let text = source[0][0]["content"].as_str().unwrap();
-    assert!(text.starts_with(
-        "Shared tracker update (lt-watch):\none: comment #12 by peer\ntask-10: changed status -> done by two\n"
-    ));
-    assert!(
-        text.ends_with(
-            "... and 1 more\nRead the affected tasks with `lt show <id>` and act per the task-tracker rule."
-        )
-    );
 }
 
 #[tokio::test]

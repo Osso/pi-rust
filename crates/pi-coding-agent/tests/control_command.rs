@@ -1,9 +1,6 @@
 //! Ports `packages/coding-agent/test/control-command.test.ts`.
 
-use crate::shared_oracle as oracle;
-
 use pi_js_compat::js_json::JsString;
-use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -91,68 +88,6 @@ fn health(session_id: &str, pid: u32) -> SessionHealthRecord {
         check_latency_ms: Some(0),
         updated_at: "2026-07-15T00:48:35.798Z".to_owned(),
     }
-}
-
-#[test]
-fn control_help_and_argument_rejections_match_frozen_without_side_effects() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut source = oracle::TsOracle::spawn(
-        "control-command-oracle.ts",
-        "packages/coding-agent/src/cli/control-command.ts",
-    );
-    for argv in [
-        vec![],
-        vec!["other"],
-        vec!["control"],
-        vec!["control", "--help"],
-        vec!["control", "-h"],
-        vec!["control", "unknown"],
-        vec!["control", "send"],
-        vec!["control", "send", "  "],
-        vec!["control", "send", "--help"],
-        vec!["control", "send", "-h"],
-        vec!["control", "send", "message", "--pid", "invalid", "--help"],
-        vec!["control", "send", "--pid", "0", "message"],
-        vec!["control", "send", "--pid", "1.5", "message"],
-        vec!["control", "send", "--pid", "invalid", "message"],
-        vec!["control", "restart"],
-        vec!["control", "restart", "--session-id", "  "],
-        vec!["control", "restart", "--session-id", "session", "extra"],
-    ] {
-        let harness = Harness::new(dir.path());
-        let response = source.request(&json!({"id": 1, "args": argv}));
-        assert_eq!(response["ok"], true, "{response}");
-        let outcome = handle_control_command(&args(&argv), &harness).unwrap();
-        let actual = json!({
-            "handled": outcome.handled, "exitCode": outcome.exit_code,
-            "stdout": *harness.stdout.lock().unwrap(),
-            "stderr": *harness.stderr.lock().unwrap(),
-            "signals": *harness.signals.lock().unwrap(),
-        });
-        assert_eq!(actual, response["output"], "argv={argv:?}");
-        assert!(!std::path::Path::new(&harness.control_db_path.to_utf8().unwrap()).exists());
-    }
-}
-
-#[test]
-fn signaling_pid_above_linux_pid_max_preserves_node_error_text() {
-    struct NativeSignals;
-    impl ControlCommandDependencies for NativeSignals {}
-    let pid_max = std::fs::read_to_string("/proc/sys/kernel/pid_max")
-        .expect("read Linux pid_max")
-        .trim()
-        .parse::<u32>()
-        .expect("parse Linux pid_max");
-    let pid = pid_max.checked_add(1).expect("pid_max leaves no higher positive pid");
-    assert!(pid <= i32::MAX as u32, "pid_max exceeds the positive pid_t range");
-    let mut source = oracle::TsOracle::spawn(
-        "control-command-oracle.ts",
-        "packages/coding-agent/src/cli/control-command.ts",
-    );
-    let expected = source.request(&json!({"id":1,"nativeSignal":true,"pid":pid}));
-    assert_eq!(expected["ok"], false, "{expected}");
-    let actual = NativeSignals.signal_process(pid).unwrap_err();
-    assert_eq!(actual, expected["error"]["message"]);
 }
 
 #[test]

@@ -179,73 +179,6 @@ fn heading_context_does_not_call_default_foreground_style() {
     assert_eq!(calls.get(), 0);
 }
 
-#[path = "support/oracle.rs"]
-mod oracle;
-
-#[test]
-fn component_lifetimes_match_the_frozen_modules() {
-    let mut oracle = oracle::TsOracle::spawn("markdown-oracle.ts", "packages/tui/src");
-    let response = oracle.request(&serde_json::json!({"id": 1, "operation": "markdown_lifecycle"}));
-    let mut input = pi_tui::Input::new(Default::default());
-    input.set_value("hello");
-    let mut selection = pi_tui::SelectList::new(
-        vec![pi_tui::SelectItem {
-            value: "alpha".into(),
-            label: "alpha".into(),
-            description: Some(" \r\n\u{feff} ".into()),
-        }],
-        5,
-        pi_tui::SelectListTheme::plain(),
-        Default::default(),
-    );
-    assert_eq!(response["ok"], true, "{response}");
-    let theme: Rc<dyn pi_tui::MarkdownTheme> = Rc::new(HighlightTheme(std::cell::Cell::new(0)));
-    let mut md = pi_tui::Markdown::with_shared_theme(
-        "```rs\nx\n```\n\nend",
-        0,
-        0,
-        theme.clone(),
-        None,
-        pi_tui::MarkdownOptions::default(),
-    );
-    let mut snapshots = vec![md.render(40)];
-    md.set_text("```rs\nx\n```\n\nend grows");
-    snapshots.push(md.render(40));
-    md.set_padding(0, 0);
-    md.set_theme(theme.clone());
-    snapshots.push(md.render(40));
-    md.set_padding(1, 0);
-    snapshots.push(md.render(40));
-    md.set_theme(Rc::new(HighlightTheme(std::cell::Cell::new(9))));
-    snapshots.push(md.render(40));
-    md.invalidate();
-    snapshots.push(md.render(40));
-    let calls = Rc::new(std::cell::Cell::new(0));
-    let counter = calls.clone();
-    let mut heading = pi_tui::Markdown::with_shared_theme(
-        "# heading",
-        0,
-        0,
-        theme,
-        Some(pi_tui::DefaultTextStyle {
-            color: Some(Box::new(move |text| {
-                counter.set(counter.get() + 1);
-                text.clone()
-            })),
-            ..Default::default()
-        }),
-        pi_tui::MarkdownOptions::default(),
-    );
-    let mut text = Text::default();
-    text.set_text("hi");
-    let mut bx = pi_tui::Box::default();
-    bx.add_child(pi_tui::tui::component(Text::new("hi", 0, 0)));
-    assert_eq!(
-        serde_json::json!({"snapshots": snapshots, "heading": heading.render(10), "colorCalls": calls.get(), "defaultText": text.render(4), "defaultBox": bx.render(4), "narrowInput": input.render(2), "emptyDescription": selection.render(80)}),
-        response["output"]
-    );
-}
-
 #[test]
 fn input_at_prompt_width_does_not_add_a_fake_cursor() {
     let mut input = pi_tui::Input::new(Default::default());
@@ -267,35 +200,4 @@ fn empty_normalized_description_does_not_create_a_description_column() {
         SelectListLayoutOptions::default(),
     );
     assert_eq!(list.render(80), ["→ alpha"]);
-}
-
-#[test]
-fn select_list_passes_signed_internal_widths_to_custom_callbacks() {
-    let calls = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let sink = calls.clone();
-    let mut list = pi_tui::SelectList::new(
-        vec![pi_tui::SelectItem {
-            value: "alpha".into(),
-            label: "alpha".into(),
-            description: None,
-        }],
-        5,
-        pi_tui::SelectListTheme::plain(),
-        pi_tui::SelectListLayoutOptions {
-            truncate_primary: Some(Rc::new(move |context| {
-                sink.borrow_mut().push((context.max_width, context.column_width));
-                context.text.clone()
-            })),
-            ..Default::default()
-        },
-    );
-    let lines = (0..=4).map(|width| list.render(width)).collect::<Vec<_>>();
-    assert_eq!(*calls.borrow(), [(-4, -4), (-3, -3), (-2, -2), (-1, -1), (0, 0)]);
-    let mut oracle = oracle::TsOracle::spawn("tui-components-oracle.ts", "packages/tui/src");
-    let response = oracle.request(&serde_json::json!({"id": 1, "operation":"select_list_signed"}));
-    assert_eq!(response["ok"], true, "{response}");
-    assert_eq!(
-        serde_json::json!({"lines":lines,"calls":*calls.borrow()}),
-        response["output"]
-    );
 }

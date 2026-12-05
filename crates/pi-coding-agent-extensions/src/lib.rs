@@ -8,7 +8,4 @@ pub mod tps;
 #[cfg(test)]
 #[path = "test_support/executable_script.rs"]
 pub(crate) mod executable_script;
-#[cfg(test)]
-#[path = "../../pi-tui/tests/support/oracle.rs"]
-mod test_oracle;
 pub use pi_coding_agent_core::{config, core, internal_runner, modes, supervisor, utils};

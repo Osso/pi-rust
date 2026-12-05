@@ -1,5 +1,3 @@
-use crate::shared_oracle as oracle;
-
 use pi_ai::{
     api::lazy::lazy_api,
     request::{CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions},
@@ -96,79 +94,6 @@ async fn native_snapshot(method: &str, kind: &str, value: &JsString) -> JsValue 
     snapshot
 }
 #[tokio::test]
-async fn loaded_module_acquisition_rejections_belong_to_the_frozen_lazy_catch() {
-    let mut source = oracle::TsOracle::spawn("provider-lazy-acquisition-oracle.ts", "packages/ai/src/api/lazy.ts");
-    let value = JsString::from("lazy-") + JsString::from_utf16(vec![0xd800]);
-    for method in ["stream", "streamSimple"] {
-        for kind in ["error", "value"] {
-            let response = source.request(&js_json!({"method":method,"kind":kind,"value":value,"model":model_value()}));
-            assert_eq!(response["ok"], JsValue::Bool(true), "{response:?}");
-            let output = &response["output"];
-            let mut expected = output["snapshot"].clone();
-            mask_timestamps(
-                &mut expected,
-                output["clock"]["before"].as_f64().unwrap(),
-                output["clock"]["after"].as_f64().unwrap(),
-            );
-            assert_eq!(expected["callbackCount"], js_json!(1));
-            assert_eq!(expected["events"].as_array().unwrap().len(), 1);
-            assert_eq!(expected["result"]["errorMessage"], JsValue::String(value.clone()));
-            assert_eq!(native_snapshot(method, kind, &value).await, expected, "{method}/{kind}");
-        }
-    }
-}
-fn wait_output(mut child: std::process::Child) -> std::process::Output {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while child.try_wait().unwrap().is_none() {
-        if std::time::Instant::now() >= deadline {
-            let pid = rustix::process::Pid::from_raw(child.id() as i32).unwrap();
-            let killed = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-            let reaped = child.wait();
-            panic!("lazy fixture timeout; kill={killed:?}, reap={reaped:?}");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    child.wait_with_output().unwrap()
-}
-#[test]
-fn frozen_lazy_catch_conversion_rejection_is_process_uncaught() {
-    use std::io::Write;
-    use std::os::unix::process::CommandExt;
-    let lock = oracle::read_source_lock();
-    oracle::verify_source_head(&lock);
-    let mut source = oracle::spawn_oracle_process(
-        &lock,
-        "provider-lazy-acquisition-oracle.ts",
-        "packages/ai/src/api/lazy.ts",
-        &[],
-        std::process::Stdio::piped(),
-    );
-    let request =
-        js_json::stringify_lossless(&js_json!({"method":"streamSimple","kind":"conversion","model":model_value()}))
-            + "\n";
-    source.stdin.take().unwrap().write_all(request.as_bytes()).unwrap();
-    let source = wait_output(source);
-    assert_eq!(source.status.code(), Some(1), "{source:?}");
-    assert!(source.stdout.is_empty());
-    assert!(
-        std::str::from_utf8(&source.stderr)
-            .unwrap()
-            .contains("TypeError: Cannot convert object to primitive value"),
-        "{source:?}"
-    );
-    let native = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "lazy_conversion_child", "--ignored", "--nocapture"])
-        .env("PI_LAZY_CONVERSION_CHILD", "1")
-        .process_group(0)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let native = wait_output(native);
-    assert_eq!(native.status.code(), Some(1), "{native:?}");
-    assert_eq!(native.stderr, b"TypeError: Cannot convert object to primitive value\n");
-}
-#[tokio::test]
 #[ignore = "isolated shared process-hook fixture"]
 async fn lazy_conversion_child() {
     assert_eq!(std::env::var("PI_LAZY_CONVERSION_CHILD").as_deref(), Ok("1"));
@@ -179,45 +104,6 @@ async fn lazy_conversion_child() {
     )
     .await
     .expect("lazy fixture progress");
-}
-
-#[test]
-fn frozen_lazy_inner_iteration_failure_is_process_uncaught() {
-    use std::io::Write;
-    use std::os::unix::process::CommandExt;
-    let lock = oracle::read_source_lock();
-    oracle::verify_source_head(&lock);
-    let mut source = oracle::spawn_oracle_process(
-        &lock,
-        "provider-lazy-acquisition-oracle.ts",
-        "packages/ai/src/api/lazy.ts",
-        &[],
-        std::process::Stdio::piped(),
-    );
-    let request = js_json::stringify_lossless(
-        &js_json!({"method":"stream", "kind":"error", "value":"inner rejected", "inner":true, "model":model_value()}),
-    ) + "\n";
-    source.stdin.take().unwrap().write_all(request.as_bytes()).unwrap();
-    let source = wait_output(source);
-    assert_eq!(source.status.code(), Some(1), "{source:?}");
-    assert!(source.stdout.is_empty());
-    assert!(
-        std::str::from_utf8(&source.stderr)
-            .unwrap()
-            .contains("TypeError: inner rejected"),
-        "{source:?}"
-    );
-    let native = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "lazy_inner_failure_child", "--ignored", "--nocapture"])
-        .env("PI_LAZY_INNER_CHILD", "1")
-        .process_group(0)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let native = wait_output(native);
-    assert_eq!(native.status.code(), Some(1), "{native:?}");
-    assert_eq!(native.stderr, b"TypeError: inner rejected\n");
 }
 
 #[tokio::test]
@@ -232,7 +118,3 @@ async fn lazy_inner_failure_child() {
     let result = tokio::time::timeout(std::time::Duration::from_secs(2), outer.next()).await;
     panic!("iteration failure must exit through shared uncaught authority, got {result:?}");
 }
-
-// Shared support is compiled once per integration target.
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;

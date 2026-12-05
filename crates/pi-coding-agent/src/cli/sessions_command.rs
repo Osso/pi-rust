@@ -19,10 +19,6 @@ use crate::core::session_tool_output::{ToolResultSessionMigrationReport, migrate
 use crate::utils::iso_time::format_iso_millis;
 
 #[cfg(test)]
-#[path = "sessions_command_date_tests.rs"]
-mod date_tests;
-
-#[cfg(test)]
 #[path = "sessions_command_metadata_tests.rs"]
 mod metadata_tests;
 

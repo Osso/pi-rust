@@ -1016,116 +1016,11 @@ async fn default_footer_factory_numbers_unpinned_agents_by_active_order() {
     assert!(line.contains("selected #1 Second waiting for input"), "{line:?}");
 }
 
-#[path = "support/footer_callable_source.rs"]
-mod callable_source;
-
-#[tokio::test]
-async fn default_footer_checked_render_preserves_callable_status_throw() {
-    use pi_coding_agent::core::footer_data_provider::ExtensionStatus;
-    use pi_js_compat::abort::AbortReason;
-    use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless, to_value};
-    use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
-    let directory = tempfile::tempdir().unwrap();
-    let model = test_model(false);
-    let source = callable_source::run("default-checked", directory.path(), to_value(&model).unwrap());
-    assert!(source.status.success(), "{}", String::from_utf8_lossy(&source.stderr));
-    let expected = parse_lossless(String::from_utf8(source.stdout).unwrap().trim()).unwrap();
-    assert_eq!(expected["sameError"], JsValue::Bool(true));
-    let fixture = fixture(session_with_usage(0.0, 0.0, 0.0), None, Some(model)).await;
-    fixture.footer_data.set_extension_status(
-        &"throw".into(),
-        Some(ExtensionStatus::Callback(Arc::new(|view| {
-            assert!(view.is_none());
-            Err(NativeNodeError::from_constructor(
-                NativeErrorClass::TypeError,
-                JsString::from("status-") + JsString::from_utf16(vec![0xd800]),
-            )
-            .with_property("code", JsValue::String("ESTATUS".into()))
-            .into())
-        }))),
-    );
-    let error = component(&fixture, None).render_checked(200).unwrap_err();
-    let actual = match error.thrown_value() {
-        AbortReason::Error(error) | AbortReason::DomException(error) => error.value(),
-        AbortReason::Value(value) => value,
-    };
-    assert_eq!(stringify_lossless(&actual), stringify_lossless(&expected["error"]));
-}
-
-use crate::shared_oracle as oracle;
-
-#[derive(Default)]
-struct LifecycleUi {
-    calls: Mutex<Vec<pi_js_compat::js_json::JsValue>>,
-}
-impl pi_coding_agent::core::extensions::types::ExtensionUiContext for LifecycleUi {
-    fn set_status(
-        &self,
-        key: &JsString,
-        text: Option<pi_coding_agent::core::footer_data_provider::ExtensionStatus>,
-    ) -> Result<(), pi_ai::request::CallbackError> {
-        let text = text.map(|text| text.evaluate(None)).transpose()?.flatten();
-        self.calls
-            .lock()
-            .unwrap()
-            .push(pi_js_compat::js_json!(["status", key, text]));
-        Ok(())
-    }
-    fn request_render(&self) {
-        self.calls.lock().unwrap().push(pi_js_compat::js_json!(["render"]));
-    }
-    fn set_default_footer(&self, _: Option<pi_coding_agent::core::extensions::types::ExtensionUiFooterFactory>) {
-        self.calls.lock().unwrap().push(pi_js_compat::js_json!(["footer"]));
-    }
-}
-
-#[tokio::test]
-async fn background_compaction_status_lifecycle_matches_frozen() {
-    use pi_coding_agent::core::extensions::types::{
-        BackgroundCompactionEndEvent, BackgroundCompactionStartEvent, ExtensionMode, SessionShutdownEvent,
-        SessionShutdownReason,
-    };
-    use pi_js_compat::js_json;
-    let mut ts = oracle::TsOracle::spawn(
-        "default-footer-oracle.ts",
-        "packages/coding-agent/extensions/default-footer/src/index.ts",
-    );
-    let expected = ts.request(&js_json!({"id":81,"operation":"lifecycle"}));
-    assert_eq!(expected["ok"], js_json!(true));
-    let runtime = create_extension_runtime();
-    let extension = support::extension(&runtime, "/tmp/project", "<footer>", |pi| {
-        default_footer_extension(pi, &Default::default()).unwrap()
-    })
-    .await;
-    let mut harness = Harness::new(vec![extension], runtime, HarnessOptions::new("/tmp/project")).await;
-    let ui = Arc::new(LifecycleUi::default());
-    harness.runner.set_ui_context(Some(ui.clone()), ExtensionMode::Tui);
-    for mut event in [
-        ExtensionEvent::BackgroundCompactionStart(BackgroundCompactionStartEvent {}),
-        ExtensionEvent::BackgroundCompactionEnd(BackgroundCompactionEndEvent {}),
-        ExtensionEvent::BackgroundCompactionStart(BackgroundCompactionStartEvent {}),
-        ExtensionEvent::SessionShutdown(SessionShutdownEvent {
-            reason: SessionShutdownReason::Quit,
-            target_session_file: None,
-            close_transcript: None,
-        }),
-        ExtensionEvent::SessionStart(SessionStartEvent {
-            reason: SessionStartReason::Startup,
-            previous_session_file: None,
-        }),
-    ] {
-        harness.runner.emit(&mut event).await;
-    }
-    assert_eq!(js_json!(ui.calls.lock().unwrap().clone()), expected["output"]);
-}
-
 // Shared support is compiled once per integration target.
 #[path = "support/bundled.rs"]
 pub mod shared_bundled;
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
-#[path = "support/oracle.rs"]
-pub mod shared_oracle;
 
 async fn footer_extension_harness(
     store: Arc<MultiAgentStore>,

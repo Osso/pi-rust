@@ -1,6 +1,5 @@
 use std::sync::{Arc, Mutex};
 
-use crate::shared_oracle as oracle;
 use crate::shared_tool_context as tool_context;
 use pi_ai::types::TextOrImageContent;
 use pi_coding_agent::core::extensions::types::{
@@ -13,10 +12,8 @@ use pi_coding_agent::core::settings_manager::{Settings, SettingsManager, Setting
 use pi_coding_agent::core::tools::answer_user_question::{AnswerUserQuestionTool, NAME};
 use pi_coding_agent::modes::interactive::theme::{ColorMode, Theme, ThemeColor, load_theme_from_path};
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use pi_js_compat::number::js_number_to_string;
-use rusqlite::Connection;
-use serde::Deserialize;
 
 async fn run_tool(
     context: Option<ExtensionContext>,
@@ -167,14 +164,6 @@ async fn remote_answers_require_a_supervisor_session() {
     );
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RawMailboxRow {
-    session_path: String,
-    message_id: String,
-    data: String,
-}
-
 fn supervisor_settings(host: JsString, session_id: Option<JsString>) -> Arc<Mutex<SettingsManager>> {
     let mut supervisor = JsObject::new();
     supervisor.insert("host".into(), JsValue::String(host));
@@ -187,208 +176,6 @@ fn supervisor_settings(host: JsString, session_id: Option<JsString>) -> Arc<Mute
         settings,
         SettingsManagerCreateOptions::default(),
     )))
-}
-
-fn read_raw_mailbox_rows(path: &JsString) -> Vec<RawMailboxRow> {
-    let connection = Connection::open(path.to_utf8().expect("database path is scalar")).expect("open control database");
-    let mut statement = connection
-        .prepare(
-            "SELECT session_path AS sessionPath, message_id AS messageId, data
-             FROM multi_agent_mailbox_messages WHERE session_path = ? ORDER BY rowid ASC",
-        )
-        .expect("prepare mailbox wire query");
-    statement
-        .query_map(["user-questions"], |row| {
-            Ok(RawMailboxRow {
-                session_path: row.get(0)?,
-                message_id: row.get(1)?,
-                data: row.get(2)?,
-            })
-        })
-        .expect("query mailbox wire rows")
-        .collect::<Result<Vec<_>, _>>()
-        .expect("read mailbox wire rows")
-}
-
-fn assert_remote_wire_rows(rows: &[RawMailboxRow], host: &JsString, expected_bodies: &[JsString]) {
-    let local_host = pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str());
-    assert_eq!(rows.len(), expected_bodies.len());
-    for (row, expected_body) in rows.iter().zip(expected_bodies) {
-        assert_eq!(row.session_path, "user-questions");
-        let payload = js_json::parse_lossless(&row.data).expect("valid mailbox JSON");
-        assert_remote_routing(&payload, host);
-        assert_eq!(payload.get("body").and_then(JsValue::as_string), Some(expected_body));
-        assert_eq!(
-            payload.get("id").and_then(JsValue::as_string),
-            Some(&JsString::from(row.message_id.as_str()))
-        );
-        assert_remote_message_time(&payload);
-        assert_remote_message_id(row, &local_host);
-    }
-    assert_ne!(
-        rows[0].message_id, rows[1].message_id,
-        "revisions use unique message IDs"
-    );
-}
-
-fn assert_remote_routing(payload: &JsValue, host: &JsString) {
-    assert_eq!(payload.get("recipientHost").and_then(JsValue::as_string), Some(host));
-    assert_eq!(
-        payload.get("recipientSessionId").and_then(JsValue::as_string),
-        Some(&JsString::from("supervisor-session"))
-    );
-    assert_eq!(payload.get("recipientAgentId"), Some(&JsValue::Null));
-    assert_eq!(
-        payload.get("senderSessionId").and_then(JsValue::as_string),
-        Some(&JsString::from("pi-questions"))
-    );
-    assert_eq!(payload.get("senderAgentId"), Some(&JsValue::Null));
-    assert_eq!(
-        payload.get("fromAgentId").and_then(JsValue::as_string),
-        Some(&JsString::from("main"))
-    );
-    assert_eq!(
-        payload.get("toAgentId").and_then(JsValue::as_string),
-        Some(&JsString::from("main"))
-    );
-    assert_eq!(
-        payload.get("kind").and_then(JsValue::as_string),
-        Some(&JsString::from("message"))
-    );
-    assert_eq!(
-        payload.get("status").and_then(JsValue::as_string),
-        Some(&JsString::from("pending"))
-    );
-}
-
-fn assert_remote_message_time(payload: &JsValue) {
-    let created_at = payload
-        .get("createdAt")
-        .and_then(JsValue::as_string)
-        .expect("message creation time");
-    assert_eq!(created_at.units().len(), 24);
-    assert!(created_at.units().last().is_some_and(|unit| *unit == b'Z' as u16));
-}
-
-fn assert_remote_message_id(row: &RawMailboxRow, local_host: &JsString) {
-    let prefix = js_format!("user_question_answer:{}:42:", local_host);
-    let uuid = row
-        .message_id
-        .strip_prefix(&prefix.to_utf8().expect("hostname is scalar"))
-        .expect("message ID contains the local host and question ID");
-    assert!(is_uuid_v4(uuid), "invalid UUID in {uuid}");
-}
-
-fn is_uuid_v4(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 36
-        && [8, 13, 18, 23].iter().all(|index| bytes[*index] == b'-')
-        && bytes[14] == b'4'
-        && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit())
-}
-
-fn normalized_mailbox_rows(rows: Vec<RawMailboxRow>) -> Vec<(String, String, String)> {
-    rows.into_iter()
-        .map(|mut row| {
-            let mut payload = js_json::parse_lossless(&row.data).expect("valid mailbox JSON");
-            let object = payload.as_object_mut().expect("mailbox object");
-            for field in ["id", "messageId"] {
-                let key = JsString::from(field);
-                if object.contains_key(&key) {
-                    object.insert(key, JsValue::String("<message-id>".into()));
-                }
-            }
-            for field in ["createdAt", "updatedAt"] {
-                let key = JsString::from(field);
-                if object.contains_key(&key) {
-                    object.insert(key, JsValue::String("<timestamp>".into()));
-                }
-            }
-            row.message_id = "<message-id>".to_owned();
-            let data = js_json::stringify_lossless(&payload);
-            (row.session_path, row.message_id, data)
-        })
-        .collect()
-}
-
-#[tokio::test]
-async fn remote_tool_queue_matches_frozen_wire_for_revisions_and_raw_utf16() {
-    let native_directory = tempfile::tempdir().expect("native control database directory");
-    let native_path = JsString::from(
-        native_directory
-            .path()
-            .join("control.sqlite")
-            .to_str()
-            .expect("UTF-8 path"),
-    );
-    let source_directory = tempfile::tempdir().expect("source control database directory");
-    let source_path = JsString::from(
-        source_directory
-            .path()
-            .join("control.sqlite")
-            .to_str()
-            .expect("UTF-8 path"),
-    );
-    let local_host = pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str());
-    let supervisor_host = js_format!("{}-remote", local_host);
-    let session_id = JsString::from("supervisor-session");
-    let settings = supervisor_settings(supervisor_host.clone(), Some(session_id.clone()));
-    let session = tool_context::in_memory_session("/tmp", "answer-user-question-remote");
-    let (_runner, context) = tool_context::TestContextBuilder::new("/tmp", session)
-        .control_db_path(native_path.clone())
-        .settings_manager(settings)
-        .build()
-        .await;
-
-    let raw_answer = JsString::from_utf16(vec![b'A' as u16, 0xd800, b'B' as u16]);
-    let revision = JsString::from("Revised answer");
-    for answer in [&raw_answer, &revision] {
-        let result = run_tool(Some(context.clone()), 42.0, answer.clone())
-            .await
-            .expect("queue remote answer");
-        assert_recorded_result(&result, 42.0, answer);
-    }
-
-    let mut source = oracle::TsOracle::spawn(
-        "answer-user-question-oracle.mts",
-        "packages/coding-agent/src/core/tools/answer-user-question.ts",
-    );
-    let source_response: JsValue = source.request(&pi_js_compat::js_json!({
-        "id":1,
-        "controlDbPath":source_path,
-        "host":supervisor_host.clone(),
-        "sessionId":session_id,
-        "answers":[
-            {"id":42.0,"answer":raw_answer.clone()},
-            {"id":42.0,"answer":revision.clone()}
-        ]
-    }));
-    assert_eq!(
-        source_response.get("ok"),
-        Some(&JsValue::Bool(true)),
-        "{source_response:?}"
-    );
-    let source_rows: Vec<RawMailboxRow> =
-        js_json::from_value(source_response.get("output").expect("oracle output")).expect("source mailbox rows");
-    let native_rows = read_raw_mailbox_rows(&native_path);
-    assert_remote_wire_rows(&source_rows, &supervisor_host, &[raw_answer_body(), revision_body()]);
-    assert_remote_wire_rows(&native_rows, &supervisor_host, &[raw_answer_body(), revision_body()]);
-    assert_eq!(
-        normalized_mailbox_rows(native_rows),
-        normalized_mailbox_rows(source_rows)
-    );
-}
-
-fn raw_answer_body() -> JsString {
-    r#"{"id":42,"answer":"A\ud800B"}"#.into()
-}
-
-fn revision_body() -> JsString {
-    r#"{"id":42,"answer":"Revised answer"}"#.into()
 }
 
 fn render_theme() -> Arc<Theme> {

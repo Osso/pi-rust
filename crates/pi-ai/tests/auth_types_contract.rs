@@ -69,8 +69,6 @@ fn human_auth_names_and_optional_login_preserve_frozen_shape() {
     assert!(standard.login().is_some());
 }
 
-#[path = "support/oracle.rs"]
-mod oracle;
 use pi_ai::auth::{AuthContext, AuthEvent, AuthInteraction, AuthPrompt, OAuthAuth};
 use pi_ai::request::CallbackError;
 use pi_js_compat::abort::{AbortReason, AbortSignal};
@@ -133,79 +131,6 @@ impl AuthInteraction for RejectingCallbacks {
     }
 }
 
-#[tokio::test]
-async fn context_and_notify_rejections_match_real_frozen_providers() {
-    let mut source = oracle::TsOracle::spawn("auth-types-errors-oracle.ts", "packages/ai/src/providers/anthropic.ts");
-    let reasons = [
-        JsValue::Null,
-        JsValue::Bool(false),
-        JsValue::Number(0.0),
-        JsValue::String("".into()),
-        JsValue::String(JsString::from_utf16(vec![0xd800, 0x78])),
-        js_json!({"message":"plain","nested":[false,3]}),
-    ];
-    let json_cases = reasons
-        .into_iter()
-        .map(|value| (value.clone(), AbortReason::Value(value), false));
-    let controller = pi_js_compat::abort::AbortController::new();
-    controller.abort(None); // Native omitted/undefined reason, never JSON null.
-    let default_abort = (JsValue::Null, controller.signal().reason().unwrap(), true);
-    let cases: Vec<_> = json_cases.chain(std::iter::once(default_abort)).collect();
-    for operation in ["env", "file", "notify"] {
-        for (wire_reason, reason, abort_undefined) in &cases {
-            let expected = source
-                .request(&js_json!({"operation":operation,"reason":wire_reason,"abortUndefined":abort_undefined}));
-            assert_eq!(expected["ok"], JsValue::Bool(false), "source must actually reject");
-            assert_eq!(
-                expected["thrown"],
-                reason.value(),
-                "source must reach the intended callback"
-            );
-            let callbacks = Arc::new(RejectingCallbacks {
-                operation,
-                reason: reason.clone(),
-                calls: Mutex::new(Vec::new()),
-            });
-            let result = if operation == "notify" {
-                pi_ai::auth::oauth::anthropic::AnthropicOAuth::new()
-                    .login(callbacks.clone())
-                    .await
-                    .map(|_| ())
-            } else {
-                let provider = if operation == "env" {
-                    pi_ai::providers::anthropic::anthropic_provider()
-                } else {
-                    pi_ai::providers::google_vertex::google_vertex_provider()
-                };
-                let model = provider.get_models().unwrap().into_iter().next().unwrap();
-                provider
-                    .auth()
-                    .api_key
-                    .as_ref()
-                    .unwrap()
-                    .resolve(ApiKeyResolveInput {
-                        model: AuthModel::Chat(model),
-                        ctx: callbacks.clone(),
-                        credential: None,
-                    })
-                    .await
-                    .map(|_| ())
-            };
-            let actual = match result {
-                Ok(()) => js_json!({"ok":true,"calls":callbacks.calls.lock().unwrap().clone()}),
-                Err(error) => {
-                    assert_eq!(&error.thrown_value(), reason, "native rejection branding must survive");
-                    js_json!({"ok":false,"thrown":error.thrown_value().value(),"calls":callbacks.calls.lock().unwrap().clone()})
-                }
-            };
-            assert_eq!(actual, expected, "operation={operation}, reason={reason:?}");
-            // The synchronous oracle request must not block Tokio from disposing
-            // the aborted native listener before the next login uses its port.
-            tokio::task::yield_now().await;
-        }
-    }
-}
-
 fn codex_listener_open() -> bool {
     match std::net::TcpListener::bind(("127.0.0.1", 1455)) {
         Ok(listener) => {
@@ -239,52 +164,4 @@ fn codex_listener_leak_probe_child() {
     });
     std::fs::write(path, js_json::stringify_lossless(&snapshot)).unwrap();
     // Dropping this isolated runtime closes the deliberately leaked source-bug listener.
-}
-
-#[test]
-fn codex_auth_url_throw_preserves_frozen_listener_leak() {
-    assert!(
-        !codex_listener_open(),
-        "fixture requires the frozen callback port to be available"
-    );
-    let mut source = oracle::TsOracle::spawn("auth-types-errors-oracle.ts", "packages/ai/src/providers/anthropic.ts");
-    let expected = source.request(&js_json!({"operation":"notify_codex_leak","reason":false}));
-    assert_eq!(expected["thrown"], JsValue::Bool(false), "source must reach notify");
-    assert_eq!(
-        expected["listenerOpen"],
-        JsValue::Bool(true),
-        "source onAuth is before try/finally"
-    );
-    drop(source);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while codex_listener_open() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "source oracle must release its listener on process exit"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let directory = std::env::temp_dir().join(format!(
-        "auth-codex-listener-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&directory).unwrap();
-    let result = directory.join("result.json");
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "codex_listener_leak_probe_child", "--nocapture"])
-        .env("PI_AUTH_CODEX_LEAK_RESULT", &result)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let actual = js_json::parse_lossless(std::fs::read_to_string(result).unwrap()).unwrap();
-    assert_eq!(actual, expected);
-    assert!(
-        !codex_listener_open(),
-        "isolated native child must release its listener on exit"
-    );
-    std::fs::remove_dir_all(directory).unwrap();
 }

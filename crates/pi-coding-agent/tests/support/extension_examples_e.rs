@@ -1,7 +1,6 @@
 //! Batch E extends the shared real-runner/oracle fixtures with trust, resources,
 //! compaction callbacks and private filesystem/git scenarios.
 use crate::shared_extensions as support;
-use crate::shared_oracle as oracle;
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::extensions::*;
 use pi_coding_agent::core::model_registry::ModelRegistry;
@@ -52,34 +51,6 @@ pub fn factory(register: fn(&ExtensionApi) -> Result<(), HandlerError>) -> Exten
         let result = register(api);
         Box::pin(async move { result })
     })
-}
-
-pub async fn compare(name: &str, factory: ExtensionFactory, request: Value) -> Value {
-    compare_with_oracle(&mut spawn_oracle(name), name, factory, request).await
-}
-
-pub(crate) fn spawn_oracle(name: &str) -> oracle::TsOracle {
-    oracle::TsOracle::spawn_with_environment(
-        "extension-examples-e-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}"),
-        &[
-            ("GIT_CONFIG_NOSYSTEM", "1".into()),
-            ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
-            ("GIT_CONFIG_SYSTEM", "/dev/null".into()),
-        ],
-    )
-}
-
-pub(crate) async fn compare_with_oracle(
-    oracle: &mut oracle::TsOracle,
-    name: &str,
-    factory: ExtensionFactory,
-    request: Value,
-) -> Value {
-    let temp = tempfile::tempdir().unwrap();
-    let cwd = temp.path().to_str().unwrap();
-    let actual = run(name, factory, &request, cwd).await;
-    compare_fixture_output(oracle, name, cwd, &request, actual)
 }
 
 pub async fn run(name: &str, factory: ExtensionFactory, request: &Value, cwd: &str) -> Value {
@@ -148,32 +119,6 @@ pub async fn run(name: &str, factory: ExtensionFactory, request: &Value, cwd: &s
         .map(|command| json!([command.name, command.description]))
         .collect::<Vec<_>>();
     json!({"commands":commands,"cases":cases,"errors":errors.lock().unwrap().clone()})
-}
-
-fn compare_fixture_output(
-    oracle: &mut oracle::TsOracle,
-    name: &str,
-    cwd: &str,
-    request: &Value,
-    actual: Value,
-) -> Value {
-    let actual = support::normalize_with_token(
-        &actual,
-        &format!("{}/examples/extensions/dynamic-resources", env!("CARGO_MANIFEST_DIR")),
-        "<module>",
-    );
-    let actual = support::normalize_with_token(
-        &actual,
-        cwd,
-        if name == "dynamic-resources/index.ts" {
-            "<cwd>"
-        } else {
-            "<tmp>"
-        },
-    );
-    let expected = oracle.request(request);
-    assert_eq!(actual, expected, "example {name}: {request}");
-    actual
 }
 
 async fn trust_fixture_step(
