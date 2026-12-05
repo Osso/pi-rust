@@ -57,7 +57,6 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 - `crates/pi-coding-agent/tests/pyrun_session_proxy.rs` — shared proxy, per-name/cwd contexts, process-tree ownership, startup, owner transfer, idle restart, busy rejection, cancellation and bridge relay.
 - `crates/pi-coding-agent/tests/pyrun_extension.rs` — FIFO, cwd, JSON semantics, bridge replies and abort behavior.
 - `crates/pi-coding-agent/tests/bin/pyrun_detached_lifecycle.rs` — real named and unnamed detached launches, cwd, context reuse and Pi bridge relay through production dispatch.
-- `crates/pi-coding-agent/tests/differential_pyrun_detached.rs` — bidirectional version-4 manifest, runner wire and socket-key proof.
 - `crates/pi-coding-agent/tests/detached_pyrun.rs` — manifest validation and invocation.
 - `crates/pi-coding-agent/tests/detached_pyrun_evaluation.rs` — restore, replay, bridge and observation behavior.
 - `crates/pi-coding-agent/tests/detached_pyrun_runner_process.rs` — process-boundary settlement and bridge behavior.

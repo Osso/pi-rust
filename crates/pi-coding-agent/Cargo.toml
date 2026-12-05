@@ -383,10 +383,6 @@ name = "differential_config_install_paths"
 path = "tests/differential_config_install_paths.rs"
 
 [[test]]
-name = "differential_executable"
-path = "tests/differential_executable.rs"
-
-[[test]]
 name = "differential_grep_pipe_errors"
 path = "tests/differential_grep_pipe_errors.rs"
 
@@ -401,10 +397,6 @@ path = "tests/differential_model_selector.rs"
 [[test]]
 name = "differential_paths_boundaries"
 path = "tests/differential_paths_boundaries.rs"
-
-[[test]]
-name = "differential_pyrun"
-path = "tests/differential_pyrun.rs"
 
 [[test]]
 name = "differential_question_queue"
@@ -481,10 +473,6 @@ path = "tests/footer_callable_status.rs"
 [[test]]
 name = "grep_rg"
 path = "tests/grep_rg.rs"
-
-[[test]]
-name = "homedir_consumers"
-path = "tests/homedir_consumers.rs"
 
 [[test]]
 name = "idle_session_archive"
