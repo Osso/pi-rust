@@ -123,35 +123,33 @@ fn project_known_entry(raw: &JsObject) -> Option<KnownSessionEntry> {
         timestamp: text("timestamp")?,
     };
     let kind = text("type")?;
-    Some(if kind == "message" {
-        KnownSessionEntry::Message {
+    Some(match kind.to_utf8().as_deref() {
+        Ok("message") => KnownSessionEntry::Message {
             base,
             message: from_value(raw.get("message")?).ok()?,
-        }
-    } else if kind == "thinking_level_change" {
-        KnownSessionEntry::ThinkingLevelChange {
+        },
+        Ok("thinking_level_change") => KnownSessionEntry::ThinkingLevelChange {
             base,
             thinking_level: text("thinkingLevel")?,
-        }
-    } else if kind == "model_change" {
-        KnownSessionEntry::ModelChange {
+        },
+        Ok("model_change") => KnownSessionEntry::ModelChange {
             base,
             provider: text("provider")?,
             model_id: text("modelId")?,
+        },
+        Ok("active_tools_change") => {
+            let active_tool_names = raw
+                .get("activeToolNames")?
+                .as_array()?
+                .iter()
+                .map(|name| name.as_string().cloned())
+                .collect::<Option<Vec<_>>>()?;
+            KnownSessionEntry::ActiveToolsChange {
+                base,
+                active_tool_names,
+            }
         }
-    } else if kind == "active_tools_change" {
-        let active_tool_names = raw
-            .get("activeToolNames")?
-            .as_array()?
-            .iter()
-            .map(|name| name.as_string().cloned())
-            .collect::<Option<Vec<_>>>()?;
-        KnownSessionEntry::ActiveToolsChange {
-            base,
-            active_tool_names,
-        }
-    } else if kind == "compaction" {
-        KnownSessionEntry::Compaction {
+        Ok("compaction") => KnownSessionEntry::Compaction {
             base,
             summary: text("summary")?,
             first_kept_entry_id: text("firstKeptEntryId")?,
@@ -159,47 +157,40 @@ fn project_known_entry(raw: &JsObject) -> Option<KnownSessionEntry> {
             duration_ms: raw.get("durationMs").and_then(JsValue::as_f64),
             details: raw.get("details").cloned(),
             from_hook: raw.get("fromHook").and_then(JsValue::as_bool),
-        }
-    } else if kind == "branch_summary" {
-        KnownSessionEntry::BranchSummary {
+        },
+        Ok("branch_summary") => KnownSessionEntry::BranchSummary {
             base,
             from_id: text("fromId")?,
             summary: text("summary")?,
             details: raw.get("details").cloned(),
             from_hook: raw.get("fromHook").and_then(JsValue::as_bool),
-        }
-    } else if kind == "custom" {
-        KnownSessionEntry::Custom {
+        },
+        Ok("custom") => KnownSessionEntry::Custom {
             base,
             custom_type: text("customType")?,
             data: raw.get("data").cloned(),
-        }
-    } else if kind == "custom_message" {
-        KnownSessionEntry::CustomMessage {
+        },
+        Ok("custom_message") => KnownSessionEntry::CustomMessage {
             base,
             custom_type: text("customType")?,
             content: from_value(raw.get("content")?).ok()?,
             display: raw.get("display")?.as_bool()?,
             details: raw.get("details").cloned(),
-        }
-    } else if kind == "label" {
-        KnownSessionEntry::Label {
+        },
+        Ok("label") => KnownSessionEntry::Label {
             base,
             target_id: text("targetId")?,
             label: text("label"),
-        }
-    } else if kind == "session_info" {
-        KnownSessionEntry::SessionInfo {
+        },
+        Ok("session_info") => KnownSessionEntry::SessionInfo {
             base,
             name: text("name"),
-        }
-    } else if kind == "leaf" {
-        KnownSessionEntry::Leaf {
+        },
+        Ok("leaf") => KnownSessionEntry::Leaf {
             base,
             target_id: text("targetId"),
-        }
-    } else {
-        return None;
+        },
+        _ => return None,
     })
 }
 

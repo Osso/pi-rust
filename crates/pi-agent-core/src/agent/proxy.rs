@@ -115,47 +115,47 @@ fn decode_proxy_event(value: &JsValue) -> Result<ProxyAssistantMessageEvent, ser
     let index = || decode_content_index(value.get("contentIndex"));
     let delta = || proxy_field(value, "delta");
     let signature = || optional_proxy_field(value, "contentSignature");
-    Ok(match kind {
-        kind if kind == "start" => Event::Start,
-        kind if kind == "text_start" => Event::TextStart {
+    Ok(match kind.to_utf8().as_deref() {
+        Ok("start") => Event::Start,
+        Ok("text_start") => Event::TextStart {
             content_index: index()?,
         },
-        kind if kind == "text_delta" => Event::TextDelta {
-            content_index: index()?,
-            delta: delta()?,
-        },
-        kind if kind == "text_end" => Event::TextEnd {
-            content_index: index()?,
-            content_signature: signature()?,
-        },
-        kind if kind == "thinking_start" => Event::ThinkingStart {
-            content_index: index()?,
-        },
-        kind if kind == "thinking_delta" => Event::ThinkingDelta {
+        Ok("text_delta") => Event::TextDelta {
             content_index: index()?,
             delta: delta()?,
         },
-        kind if kind == "thinking_end" => Event::ThinkingEnd {
+        Ok("text_end") => Event::TextEnd {
             content_index: index()?,
             content_signature: signature()?,
         },
-        kind if kind == "toolcall_start" => Event::ToolcallStart {
+        Ok("thinking_start") => Event::ThinkingStart {
+            content_index: index()?,
+        },
+        Ok("thinking_delta") => Event::ThinkingDelta {
+            content_index: index()?,
+            delta: delta()?,
+        },
+        Ok("thinking_end") => Event::ThinkingEnd {
+            content_index: index()?,
+            content_signature: signature()?,
+        },
+        Ok("toolcall_start") => Event::ToolcallStart {
             content_index: index()?,
             id: proxy_field(value, "id")?,
             tool_name: proxy_field(value, "toolName")?,
         },
-        kind if kind == "toolcall_delta" => Event::ToolcallDelta {
+        Ok("toolcall_delta") => Event::ToolcallDelta {
             content_index: index()?,
             delta: delta()?,
         },
-        kind if kind == "toolcall_end" => Event::ToolcallEnd {
+        Ok("toolcall_end") => Event::ToolcallEnd {
             content_index: index()?,
         },
-        kind if kind == "done" => Event::Done {
+        Ok("done") => Event::Done {
             reason: proxy_field(value, "reason")?,
             usage: proxy_field(value, "usage")?,
         },
-        kind if kind == "error" => Event::Error {
+        Ok("error") => Event::Error {
             reason: proxy_field(value, "reason")?,
             error_message: optional_proxy_field(value, "errorMessage")?,
             usage: proxy_field(value, "usage")?,
