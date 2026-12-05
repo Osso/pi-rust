@@ -32,7 +32,7 @@ Match frozen `coding-agent/src/core/tools/write.ts` at `4f9e6f8a4`: queued whole
 ## Current-pin proof
 - [x] Current-pin default filesystem/failure matrix and gated operation/abort ordering.
 - [x] Current-pin stateful render sequence proof and consumer reuse audit.
-- [ ] The actual interactive result-boundary differential awaits the interactive lane's `ToolExecutionComponent` vertical-padding re-pin (1→0); see [traceability](../porting/traceability/write.md).
+- [x] The interactive result-boundary differential `differential_write_result_boundary::write_result_kind_changes_reach_frozen_interactive_catch_and_reset` passes after the `ToolExecutionComponent` vertical padding moved from 1 to 0; see [traceability](../porting/traceability/write.md).
 
 ## Out of scope
 - Invalid execution input types excluded by typed WriteToolInput; renderer-invalid arguments remain in scope.
