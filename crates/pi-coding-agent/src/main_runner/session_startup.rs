@@ -180,7 +180,7 @@ pub async fn create_session_manager(
         return SessionManager::in_memory(Some(cwd), options).map_err(|error| report_session_error(&error));
     }
 
-    if let Some(fork) = non_empty(&parsed.fork).map(JsString::from) {
+    if let Some(fork) = non_empty(parsed.fork.as_ref()).map(JsString::from) {
         if let Some(session_id) = &session_id
             && let Ok(Some(ResolvedSession::Local(_))) =
                 find_local_session_by_exact_id(session_id, cwd, session_dir, control_db_path)
@@ -362,7 +362,7 @@ pub fn build_session_options(
     if let Some(exclude_tools) = &parsed.exclude_tools {
         options.exclude_tools = Some(exclude_tools.clone());
     }
-    if let Some(permission_prompt_tool) = non_empty(&parsed.permission_prompt_tool) {
+    if let Some(permission_prompt_tool) = non_empty(parsed.permission_prompt_tool.as_ref()) {
         options.permission_prompt_tool = Some(permission_prompt_tool.to_owned());
     }
 

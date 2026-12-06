@@ -520,7 +520,7 @@ fn resolve_runtime_session_options(
     };
     diagnostics.extend(option_diagnostics);
 
-    if let Some(api_key) = non_empty(&parsed.api_key) {
+    if let Some(api_key) = non_empty(parsed.api_key.as_ref()) {
         match session_options.model.as_ref() {
             None => diagnostics.push(AgentSessionRuntimeDiagnostic {
                 diagnostic_type: "error".to_owned(),

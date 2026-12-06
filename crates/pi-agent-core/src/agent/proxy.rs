@@ -268,17 +268,24 @@ async fn proxy_events(
         response.status,
         &response.status_text,
         response.body.as_mut(),
-        &options.signal,
+        options.signal.as_ref(),
     )
     .await?;
-    read_proxy_stream(response.status, response.body.as_mut(), &options.signal, sender, state).await
+    read_proxy_stream(
+        response.status,
+        response.body.as_mut(),
+        options.signal.as_ref(),
+        sender,
+        state,
+    )
+    .await
 }
 
 async fn read_proxy_error_body(
     status: u16,
     status_text: &str,
     body: &mut dyn HttpBody,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
 ) -> Result<(), JsString> {
     if (200..300).contains(&status) {
         return Ok(());
@@ -302,7 +309,7 @@ async fn read_proxy_error_body(
 async fn read_proxy_stream(
     status: u16,
     body: &mut dyn HttpBody,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     sender: &AssistantMessageEventSender,
     state: &mut PartialState,
 ) -> Result<(), JsString> {
@@ -314,7 +321,7 @@ async fn read_proxy_stream(
     let mut buffer = Vec::new();
     let mut saw_terminal_event = false;
     while let Some(chunk) = read_proxy_chunk(body, signal).await {
-        if signal.as_ref().is_some_and(AbortSignal::aborted) {
+        if signal.is_some_and(AbortSignal::aborted) {
             return Err("Request aborted by user".into());
         }
         buffer.extend(chunk.map_err(|error| error.message)?);
@@ -325,7 +332,7 @@ async fn read_proxy_stream(
     if !pi_js_compat::string::js_trim(&trailing_line).is_empty() {
         process_proxy_line(&buffer, sender, state, &mut saw_terminal_event)?;
     }
-    if signal.as_ref().is_some_and(AbortSignal::aborted) {
+    if signal.is_some_and(AbortSignal::aborted) {
         return Err("Request aborted by user".into());
     }
     if !saw_terminal_event {
@@ -336,7 +343,7 @@ async fn read_proxy_stream(
 
 async fn read_proxy_chunk(
     body: &mut dyn HttpBody,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
 ) -> Option<Result<Vec<u8>, CallbackError>> {
     let Some(signal) = signal else {
         return body.next_chunk().await;

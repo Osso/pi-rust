@@ -936,7 +936,7 @@ async fn handle_parsed_main_commands(
         return Ok(Some(0));
     }
 
-    if let Some(export_path) = non_empty(&parsed.export) {
+    if let Some(export_path) = non_empty(parsed.export.as_ref()) {
         let output_path = parsed.messages.first().cloned();
         let options = output_path.map(ExportOptions::from_output_path);
         let result = export_from_file(&export_path.into(), options)

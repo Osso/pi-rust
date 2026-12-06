@@ -42,8 +42,8 @@ pub fn session_belongs_to_project(session_cwd: &JsString, cwd: &JsString) -> boo
 }
 
 /// JS truthiness of an optional string flag: an empty value counts as absent.
-pub(super) fn non_empty(value: &Option<String>) -> Option<&str> {
-    value.as_deref().filter(|value| !value.is_empty())
+pub(super) fn non_empty(value: Option<&String>) -> Option<&str> {
+    value.map(String::as_str).filter(|value| !value.is_empty())
 }
 
 fn find_session_match<'a>(sessions: &'a [SessionInfo], session_arg: &JsString) -> Option<&'a SessionInfo> {
@@ -120,7 +120,7 @@ pub fn resolve_session_path(
 
 /// `validateForkFlags` error text (`None` when the flags do not conflict).
 pub fn fork_flag_conflict(parsed: &Args) -> Option<String> {
-    non_empty(&parsed.fork)?;
+    non_empty(parsed.fork.as_ref())?;
     let conflicting_flags = [
         parsed
             .session

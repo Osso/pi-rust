@@ -405,7 +405,7 @@ impl InteractiveMode {
         let control_db_path = self.options.control_db_path.clone();
         let mode_id = self.ui_id.get();
         let (current_loader, all_loader, archived_loader) =
-            Self::session_list_loaders(&session, &cwd, &session_dir, &control_db_path);
+            Self::session_list_loaders(&session, &cwd, &session_dir, control_db_path.as_ref());
 
         let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |path: JsString| {
             with_mode(mode_id, |mode| {
@@ -475,7 +475,7 @@ impl InteractiveMode {
         session: &AgentSession,
         cwd: &JsString,
         session_dir: &JsString,
-        control_db_path: &Option<JsString>,
+        control_db_path: Option<&JsString>,
     ) -> (SessionListLoader, SessionListLoader, SessionListLoader) {
         let apply = Rc::new(sort_named_sessions_first);
 
@@ -483,7 +483,7 @@ impl InteractiveMode {
             let apply = Rc::clone(&apply);
             let cwd = cwd.clone();
             let session_dir = session_dir.clone();
-            let control_db_path = control_db_path.clone();
+            let control_db_path = control_db_path.cloned();
             Rc::new(move |progress: Option<ProgressCallback>| {
                 let mut progress_fn =
                     progress.map(|callback| move |loaded: usize, total: usize| callback(loaded as f64, total as f64));
@@ -504,7 +504,7 @@ impl InteractiveMode {
             let session = session.clone();
             let apply = Rc::clone(&apply);
             let session_dir = session_dir.clone();
-            let control_db_path = control_db_path.clone();
+            let control_db_path = control_db_path.cloned();
             Rc::new(move |progress: Option<ProgressCallback>| {
                 let mut progress_fn =
                     progress.map(|callback| move |loaded: usize, total: usize| callback(loaded as f64, total as f64));
@@ -530,7 +530,7 @@ impl InteractiveMode {
         let archived_loader: SessionListLoader = {
             let session = session.clone();
             let session_dir = session_dir.clone();
-            let control_db_path = control_db_path.clone();
+            let control_db_path = control_db_path.cloned();
             Rc::new(move |_progress: Option<ProgressCallback>| {
                 let result = session
                     .session_manager()

@@ -11,35 +11,35 @@ impl AgentHarnessStreamOptions {
             return self.clone();
         };
         Self {
-            transport: patch_scalar(&self.transport, &patch.transport),
-            timeout_ms: patch_scalar(&self.timeout_ms, &patch.timeout_ms),
-            max_retries: patch_scalar(&self.max_retries, &patch.max_retries),
-            max_retry_delay_ms: patch_scalar(&self.max_retry_delay_ms, &patch.max_retry_delay_ms),
-            cache_retention: patch_scalar(&self.cache_retention, &patch.cache_retention),
-            headers: patch_map(&self.headers, &patch.headers),
-            metadata: patch_map(&self.metadata, &patch.metadata),
+            transport: patch_scalar(self.transport.as_ref(), &patch.transport),
+            timeout_ms: patch_scalar(self.timeout_ms.as_ref(), &patch.timeout_ms),
+            max_retries: patch_scalar(self.max_retries.as_ref(), &patch.max_retries),
+            max_retry_delay_ms: patch_scalar(self.max_retry_delay_ms.as_ref(), &patch.max_retry_delay_ms),
+            cache_retention: patch_scalar(self.cache_retention.as_ref(), &patch.cache_retention),
+            headers: patch_map(self.headers.as_ref(), &patch.headers),
+            metadata: patch_map(self.metadata.as_ref(), &patch.metadata),
         }
     }
 }
 
-fn patch_scalar<T: Clone>(base: &Option<T>, patch: &OptionalPatch<T>) -> Option<T> {
+fn patch_scalar<T: Clone>(base: Option<&T>, patch: &OptionalPatch<T>) -> Option<T> {
     match patch {
-        OptionalPatch::Unchanged => base.clone(),
+        OptionalPatch::Unchanged => base.cloned(),
         OptionalPatch::Clear => None,
         OptionalPatch::Set(value) => Some(value.clone()),
     }
 }
 
 fn patch_map<T: Clone>(
-    base: &Option<IndexMap<JsString, T>>,
+    base: Option<&IndexMap<JsString, T>>,
     patch: &OptionalPatch<IndexMap<JsString, Option<T>>>,
 ) -> Option<IndexMap<JsString, T>> {
     let entries = match patch {
-        OptionalPatch::Unchanged => return base.clone(),
+        OptionalPatch::Unchanged => return base.cloned(),
         OptionalPatch::Clear => return None,
         OptionalPatch::Set(entries) => entries,
     };
-    let mut result = base.clone().unwrap_or_default();
+    let mut result = base.cloned().unwrap_or_default();
     for (key, value) in entries {
         match value {
             Some(value) => {

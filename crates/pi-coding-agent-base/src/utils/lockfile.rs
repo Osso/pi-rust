@@ -397,7 +397,7 @@ fn spawn_refresh(
         let mut delay = interval;
         loop {
             tokio::time::sleep(delay).await;
-            match refresh_once(&state, &on_compromised) {
+            match refresh_once(&state, on_compromised.as_ref()) {
                 RefreshOutcome::Finished => return,
                 RefreshOutcome::Updated => delay = interval,
                 RefreshOutcome::Retry => delay = Duration::from_secs(1),
@@ -413,7 +413,7 @@ enum RefreshOutcome {
 }
 
 /// One refresh attempt; transient filesystem errors retry after one second.
-fn refresh_once(state: &Arc<Mutex<LockState>>, on_compromised: &Option<CompromisedCallback>) -> RefreshOutcome {
+fn refresh_once(state: &Arc<Mutex<LockState>>, on_compromised: Option<&CompromisedCallback>) -> RefreshOutcome {
     let (path, expected_mtime, precision, stale_ms, last_update_ms) = {
         let state = lock(state);
         if state.released {
@@ -483,7 +483,7 @@ fn refresh_once(state: &Arc<Mutex<LockState>>, on_compromised: &Option<Compromis
     RefreshOutcome::Updated
 }
 
-fn compromise(state: &Arc<Mutex<LockState>>, on_compromised: &Option<CompromisedCallback>, error: LockError) {
+fn compromise(state: &Arc<Mutex<LockState>>, on_compromised: Option<&CompromisedCallback>, error: LockError) {
     {
         let mut state = lock(state);
         if state.released {

@@ -1211,7 +1211,8 @@ async fn tool_owner_timer(
             .filter(|(_, owner)| read_process_identity_liveness(&owner.process) == Some(false))
             .map(|(worker, _)| worker)
             .collect();
-        dead_workers.extend(find_dead_remote_owners(&mut connection, hub_host.as_ref(), &hub_command, remote).await);
+        dead_workers
+            .extend(find_dead_remote_owners(&mut connection, hub_host.as_ref(), hub_command.as_ref(), remote).await);
         for worker in dead_workers {
             spawn_tool_owner_stop(&mut stops, &state, worker);
         }
@@ -1225,7 +1226,7 @@ async fn tool_owner_timer(
 async fn find_dead_remote_owners(
     connection: &mut Option<HubConnection>,
     hub_host: Option<&JsString>,
-    hub_command: &Option<Vec<JsString>>,
+    hub_command: Option<&Vec<JsString>>,
     remote: Vec<(SharedWorker, ToolOwner)>,
 ) -> Vec<SharedWorker> {
     if remote.is_empty() {
@@ -1274,13 +1275,13 @@ fn close_owner_probe_connection(connection: &mut Option<HubConnection>) {
 async fn open_owner_probe_connection<'a>(
     connection: &'a mut Option<HubConnection>,
     host: &JsString,
-    command: &Option<Vec<JsString>>,
+    command: Option<&Vec<JsString>>,
 ) -> Option<&'a HubConnection> {
     if connection.as_ref().is_none_or(HubConnection::is_closed) {
         close_owner_probe_connection(connection);
         *connection = tokio::time::timeout(
             OWNER_PROBE_TIMEOUT,
-            HubConnection::open_configured(host.clone(), command.clone()),
+            HubConnection::open_configured(host.clone(), command.cloned()),
         )
         .await
         .ok()

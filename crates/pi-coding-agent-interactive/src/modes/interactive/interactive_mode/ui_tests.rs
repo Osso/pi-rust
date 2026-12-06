@@ -2834,7 +2834,7 @@ async fn archived_resume_list_keeps_recent_order_without_promoting_names_like_fr
                 crate::core::session_control_db::write_session_metadata(&control_db, &metadata).unwrap();
             }
             let (_current, _all, archived) =
-                InteractiveMode::session_list_loaders(&mode.session(), &"/work".into(), &dir, &Some(control_db));
+                InteractiveMode::session_list_loaders(&mode.session(), &"/work".into(), &dir, Some(&control_db));
             let ids: Vec<_> = archived(None).await.unwrap().into_iter().map(|info| info.id).collect();
             assert_eq!(ids, [JsString::from("newer-unnamed"), JsString::from("older-named")]);
         })
