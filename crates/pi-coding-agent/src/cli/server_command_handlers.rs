@@ -8,8 +8,8 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless, to_js_string};
 
 use crate::cli::server_command::{
-    Attachment, AttachmentMode, Client, CommandContext, PROTOCOL_VERSION, ServerSessionSummary, ServerState,
-    SharedClient, SharedWorker, Subscription, Worker,
+    Attachment, AttachmentMode, Client, CommandContext, CrashedSession, PROTOCOL_VERSION, ServerSessionSummary,
+    ServerState, SharedClient, SharedWorker, Subscription, Worker,
 };
 use crate::cli::server_hub::ServerHub;
 use crate::cli::server_move_folder::is_directory;
@@ -36,6 +36,12 @@ use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
 use pi_coding_agent_base::server_wire::server_host_id;
 
 const OWNED_SESSION_RESTORE_CONCURRENCY: usize = 4;
+/// Waits before restarting a crashed session, by crash number within the window; one more crash gives up.
+const CRASH_RESTART_DELAYS: [std::time::Duration; 2] =
+    [std::time::Duration::from_secs(1), std::time::Duration::from_secs(4)];
+const CRASH_RESTART_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+/// Bytes of a crashed worker's stderr written to the daemon log.
+const WORKER_CRASH_STDERR_TAIL: usize = 4096;
 
 /// Dispatches a received frame before the transport processes the next frame or closes the client.
 pub(super) fn dispatch_command(frame: JsObject, client: SharedClient, state: &Arc<ServerState>) {
@@ -770,7 +776,7 @@ fn install_started_worker(
     if !tool_session {
         remember_owned_session(&owned_sessions_path()?, session_id, &cwd)?;
     }
-    spawn_worker_ownership_cleanup(Arc::clone(&state.workers), session_id.clone(), worker);
+    spawn_worker_ownership_cleanup(state, session_id.clone(), worker);
     Ok(())
 }
 
@@ -821,11 +827,9 @@ fn validate_resumed_session_id(session_id: &JsString, expected: Option<&JsString
     Ok(())
 }
 
-fn spawn_worker_ownership_cleanup(
-    workers: Arc<std::sync::Mutex<IndexMap<JsString, SharedWorker>>>,
-    session_id: JsString,
-    worker: SharedWorker,
-) {
+fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: JsString, worker: SharedWorker) {
+    let workers = Arc::clone(&state.workers);
+    let crashed_sessions = state.crashed_sessions.clone();
     let process = worker.lock().expect("worker state lock").child.clone();
     tokio::spawn(async move {
         let status = match process {
@@ -833,13 +837,103 @@ fn spawn_worker_ownership_cleanup(
             None => None,
         };
         let mut workers = workers.lock().expect("server worker map lock");
+        let owned = workers
+            .get(&session_id)
+            .is_some_and(|owned| Arc::ptr_eq(owned, &worker));
         remove_owned_worker(&mut workers, &session_id, &worker);
+        drop(workers);
         if status.is_some_and(|status| status.code() == Some(0)) {
             owned_sessions_path()
                 .and_then(|path| forget_owned_session(&path, &session_id))
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught("Error", error));
+            return;
+        }
+        // A stopped session leaves the map before its exit; one still owned here crashed.
+        if owned && let Some(crashed_sessions) = crashed_sessions.filter(|sender| !sender.is_closed()) {
+            let (cwd, tool_session) = report_worker_crash(&session_id, &worker, status);
+            if !tool_session {
+                let _ = crashed_sessions.send(CrashedSession { session_id, cwd });
+            }
         }
     });
+}
+
+/// Logs a crashed worker's exit status and stderr tail, and returns its cwd and whether it was a tool session.
+fn report_worker_crash(
+    session_id: &JsString,
+    worker: &SharedWorker,
+    status: Option<std::process::ExitStatus>,
+) -> (JsString, bool) {
+    let worker = worker.lock().expect("worker state lock");
+    let pid = worker.pid.map_or_else(|| "unknown".to_owned(), |pid| pid.to_string());
+    let status = status.map_or_else(|| "unknown status".to_owned(), |status| status.to_string());
+    let stderr = worker.stderr.to_utf8_lossy();
+    let tail_start = stderr.len().saturating_sub(WORKER_CRASH_STDERR_TAIL);
+    let tail_start = (tail_start..stderr.len())
+        .find(|index| stderr.is_char_boundary(*index))
+        .unwrap_or(stderr.len());
+    let tail = stderr[tail_start..].trim();
+    let stderr = if tail.is_empty() { "(no stderr)" } else { tail };
+    eprintln!(
+        "pi server: session {} worker (pid {pid}) exited unexpectedly: {status}; stderr:\n{stderr}",
+        encode_node_utf8(session_id)
+    );
+    (worker.cwd.clone(), worker.tool_session)
+}
+
+/// Restarts crashed owned sessions with backoff; a session that keeps crashing is forgotten instead.
+pub async fn restart_crashed_sessions(
+    state: Arc<ServerState>,
+    mut crashed_sessions: tokio::sync::mpsc::UnboundedReceiver<CrashedSession>,
+) {
+    let mut crashes: IndexMap<JsString, Vec<std::time::Instant>> = IndexMap::new();
+    while let Some(crashed) = crashed_sessions.recv().await {
+        let now = std::time::Instant::now();
+        let history = crashes.entry(crashed.session_id.clone()).or_default();
+        history.retain(|crash| now.duration_since(*crash) < CRASH_RESTART_WINDOW);
+        history.push(now);
+        let Some(delay) = CRASH_RESTART_DELAYS.get(history.len() - 1).copied() else {
+            crashes.shift_remove(&crashed.session_id);
+            give_up_crashed_session(&crashed.session_id);
+            continue;
+        };
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            restart_crashed_session(&state, &crashed).await;
+        });
+    }
+}
+
+async fn restart_crashed_session(state: &ServerState, crashed: &CrashedSession) {
+    if find_worker(state, &crashed.session_id).is_some() {
+        return;
+    }
+    let session_id = encode_node_utf8(&crashed.session_id);
+    match reopen_owned_session(state, &crashed.session_id, &crashed.cwd).await {
+        Ok(()) => {
+            eprintln!("pi server: restarted crashed session {session_id}");
+            (state.publish_updates)();
+        }
+        Err(error) => eprintln!(
+            "pi server: restarting crashed session {session_id} failed: {}",
+            encode_node_utf8(&error)
+        ),
+    }
+}
+
+fn give_up_crashed_session(session_id: &JsString) {
+    let forgotten = owned_sessions_path().and_then(|path| forget_owned_session(&path, session_id));
+    let note = forgotten.map_or_else(
+        |error| format!("; forgetting it failed: {}", encode_node_utf8(&error)),
+        |()| String::new(),
+    );
+    eprintln!(
+        "pi server: session {} crashed {} times within {} minutes; not restarting it{note}",
+        encode_node_utf8(session_id),
+        CRASH_RESTART_DELAYS.len() + 1,
+        CRASH_RESTART_WINDOW.as_secs() / 60
+    );
 }
 
 fn remove_owned_worker(workers: &mut IndexMap<JsString, SharedWorker>, session_id: &JsString, worker: &SharedWorker) {

@@ -200,6 +200,100 @@ async fn start_daemon_session(
         .clone()
 }
 
+/// The daemon's child process that runs `session_id`, once it is running.
+async fn session_worker_pid(server: &tokio::process::Child, session_id: &str) -> i32 {
+    let daemon = server.id().expect("daemon pid");
+    let children = format!("/proc/{daemon}/task/{daemon}/children");
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let pids = std::fs::read_to_string(&children).unwrap_or_default();
+            let worker = pids.split_whitespace().find(|pid| {
+                std::fs::read(format!("/proc/{pid}/cmdline"))
+                    .is_ok_and(|cmdline| String::from_utf8_lossy(&cmdline).contains(session_id))
+            });
+            if let Some(pid) = worker {
+                return pid.parse().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("session worker is running")
+}
+
+/// Waits until the daemon log contains `text` at least `count` times.
+async fn wait_for_daemon_log(fixture: &RealDaemonFixture, text: &str, count: usize) -> String {
+    let read_log = || std::fs::read_to_string(fixture.path("daemon.log")).unwrap_or_default();
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let log = read_log();
+            if log.matches(text).count() >= count {
+                return log;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("daemon log never contained {text:?} {count} times:\n{}", read_log()))
+}
+
+#[tokio::test]
+async fn crashed_session_workers_are_logged_restarted_and_then_given_up() {
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("crash-session");
+    let owned = serde_json::json!([{"sessionId":"crash-session","cwd":fixture.path("work")}]);
+    std::fs::write(fixture.path("agent/server-sessions.json"), owned.to_string()).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let sessions =
+        daemon_data(daemon_request(&mut client, serde_json::json!({"id":"list","type":"list_sessions"})).await);
+    let session = sessions["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["sessionId"] == "crash-session")
+        .cloned()
+        .expect("restored session is listed");
+    // Answering after the startup get_state means the restore finished; killing it earlier fails the restore.
+    let attach =
+        serde_json::json!({"id":"attach","type":"attach_session","sessionId":"crash-session","mode":"control"});
+    daemon_data(daemon_request(&mut client, attach).await);
+    daemon_rpc(&mut client, &session, serde_json::json!({"type":"get_state"})).await;
+    let crash = "pi server: session crash-session worker (pid";
+    let mut worker = session_worker_pid(&server, "crash-session").await;
+    for restart in 1..=2 {
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(worker).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        let log = wait_for_daemon_log(
+            &fixture,
+            "pi server: restarted crashed session crash-session\n",
+            restart,
+        )
+        .await;
+        assert_eq!(log.matches(crash).count(), restart, "{log}");
+        assert!(log.contains("exited unexpectedly: signal: 9 (SIGKILL)"), "{log}");
+        let restarted = session_worker_pid(&server, "crash-session").await;
+        assert_ne!(restarted, worker);
+        worker = restarted;
+    }
+    rustix::process::kill_process(
+        rustix::process::Pid::from_raw(worker).unwrap(),
+        rustix::process::Signal::KILL,
+    )
+    .unwrap();
+    wait_for_daemon_log(
+        &fixture,
+        "pi server: session crash-session crashed 3 times within 10 minutes; not restarting it\n",
+        1,
+    )
+    .await;
+    let owned = std::fs::read_to_string(fixture.path("agent/server-sessions.json")).unwrap();
+    assert!(!owned.contains("crash-session"), "{owned}");
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn server_fork_and_clone_preserve_running_source() {
     use serde_json::json;

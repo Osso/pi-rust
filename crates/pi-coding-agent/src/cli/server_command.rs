@@ -94,6 +94,15 @@ pub struct ServerState {
     pub default_worker_executable: std::path::PathBuf,
     pub worker_executables: IndexMap<JsString, std::path::PathBuf>,
     pub hub_request: Mutex<Option<HubRequest>>,
+    /// Receives owned sessions whose worker crashed so the daemon can restart them; `None` disables restarts.
+    pub crashed_sessions: Option<tokio::sync::mpsc::UnboundedSender<CrashedSession>>,
+}
+
+/// An owned session whose worker exited with a failure status while the server still owned it.
+#[derive(Debug, Clone)]
+pub struct CrashedSession {
+    pub session_id: JsString,
+    pub cwd: JsString,
 }
 
 pub struct CommandContext<'a> {

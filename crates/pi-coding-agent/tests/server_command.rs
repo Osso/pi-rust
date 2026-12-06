@@ -62,6 +62,7 @@ async fn restore_keeps_a_session_already_reserved_by_a_client() {
         worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
+        crashed_sessions: None,
     };
     restore_owned_sessions(&state).await.unwrap();
     assert!(Arc::ptr_eq(state.workers.lock().unwrap().get("s1").unwrap(), &worker));
@@ -197,6 +198,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
+        crashed_sessions: None,
     };
 
     handle_command(
@@ -556,6 +558,7 @@ async fn run_move_command(frame: Value, worker: Option<Worker>, hub_request: Hub
         worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(Some(hub_request)),
+        crashed_sessions: None,
     };
     handle_command(parse_frame(frame), client, &state).await;
     let mut responses = responses.lock().unwrap();
@@ -625,6 +628,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
         worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
+        crashed_sessions: None,
     };
     handle_command(frame, client, &state).await;
     let responses = output.lock().expect("output lock").clone();
@@ -746,6 +750,7 @@ async fn native_hub_link_response(frame: &Value) -> Value {
         worker_executables: Default::default(),
         allow_remote_execution: false,
         hub_request: Mutex::new(None),
+        crashed_sessions: None,
     };
     handle_command(parse_frame(frame.clone()), client, &state).await;
     let responses = responses.lock().expect("response lock");

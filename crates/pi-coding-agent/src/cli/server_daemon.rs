@@ -27,10 +27,12 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::cli::server_command::{
-    Client, ClientSend, PROTOCOL_VERSION, RevisionCounters, ServerClients, ServerState, SharedClient, SharedWorker,
-    Subscription,
+    Client, ClientSend, CrashedSession, PROTOCOL_VERSION, RevisionCounters, ServerClients, ServerState, SharedClient,
+    SharedWorker, Subscription,
 };
-use crate::cli::server_command_handlers::{dispatch_command, release_client, restore_owned_sessions};
+use crate::cli::server_command_handlers::{
+    dispatch_command, release_client, restart_crashed_sessions, restore_owned_sessions,
+};
 #[cfg(unix)]
 use crate::cli::server_federation::launch_configured_federation;
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
@@ -272,7 +274,8 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let settings = load_server_settings()?;
     let host_id = server_host_id();
     let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
-    let state = initialize_server_state(&settings, &host_id, &clients, default_worker_executable)?;
+    let (crashed_sender, crashed_receiver) = tokio::sync::mpsc::unbounded_channel();
+    let state = initialize_server_state(&settings, &host_id, &clients, default_worker_executable, crashed_sender)?;
     let (listener, bind_worker) = bind_server_listener(&path, find_bind_worker).await?;
     let (shutdown_sender, shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
@@ -285,6 +288,7 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     ));
     let load_task = tokio::spawn(load_timer(Arc::clone(&state)));
     let restore_task = tokio::spawn(reopen_server_sessions(Arc::clone(&state)));
+    let crash_restart_task = tokio::spawn(restart_crashed_sessions(Arc::clone(&state), crashed_receiver));
     let spoke_link = launch_configured_spoke(&settings, &host_id, &state, &clients)?;
     let federation =
         launch_configured_federation(settings.federation, host_id, &bind_worker, shutdown_sender.subscribe()).await;
@@ -303,6 +307,9 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     load_task.abort();
     restore_task.abort();
     let _ = restore_task.await;
+    // Stop restarting first, so the workers terminated below are not taken for crashes.
+    crash_restart_task.abort();
+    let _ = crash_restart_task.await;
     terminate_workers(&state.workers).await;
     let _ = std::fs::remove_file(&path);
     result
@@ -324,6 +331,7 @@ fn initialize_server_state(
     host_id: &JsString,
     clients: &ServerClients,
     default_worker_executable: PathBuf,
+    crashed_sessions: tokio::sync::mpsc::UnboundedSender<CrashedSession>,
 ) -> Result<Arc<ServerState>, JsString> {
     let mut hub = (settings.hub.as_ref() == Some(host_id)).then(|| ServerHub::new(host_id.clone()));
     let workers = Arc::new(Mutex::new(IndexMap::new()));
@@ -351,6 +359,7 @@ fn initialize_server_state(
         worker_executables: settings.worker_executables.clone(),
         allow_remote_execution: settings.allow_remote_execution,
         hub_request: Mutex::new(None),
+        crashed_sessions: Some(crashed_sessions),
     });
     let local_request = create_local_hub_request(&state);
     *state.hub_request.lock().expect("hub request lock") = local_request;
