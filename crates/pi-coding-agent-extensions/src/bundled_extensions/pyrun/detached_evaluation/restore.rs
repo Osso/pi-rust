@@ -1,0 +1,253 @@
+//! Restoring Pyrun evaluations from their artifacts after a restart, including cancelled jobs.
+
+use super::*;
+
+pub(super) struct PyrunManifestCandidate {
+    directory: JsString,
+    manifest: DetachedPyrunLaunchManifest,
+    manifest_path: JsString,
+}
+
+pub(super) fn read_pyrun_manifest_candidate(
+    directory: &JsString,
+) -> Result<Option<PyrunManifestCandidate>, HandlerError> {
+    let manifest_path = node_join(directory, "launch.json");
+    if !exists_sync(&manifest_path) {
+        return Ok(None);
+    }
+    let manifest = read_detached_pyrun_launch_manifest(&manifest_path).map_err(HandlerError::new)?;
+    Ok(Some(PyrunManifestCandidate {
+        directory: directory.to_owned(),
+        manifest,
+        manifest_path,
+    }))
+}
+
+pub(super) fn read_complete_artifact_records(path: &JsString) -> Result<Vec<Value>, JsString> {
+    if !exists_sync(path) {
+        return Ok(Vec::new());
+    }
+    // readFileSync(path, "utf8")
+    let bytes = std::fs::read(js_json::encode_node_utf8(path)).map_err(|error| error.to_string())?;
+    let text = String::from_utf8_lossy(&bytes);
+    let Some(last_newline) = text.rfind('\n') else {
+        return Ok(Vec::new());
+    };
+    let mut records = Vec::new();
+    for line in text[..last_newline].split('\n').filter(|line| !line.is_empty()) {
+        records.push(js_json::parse_lossless(line).map_err(pi_js_compat::js_json::JsonParseError::into_message)?);
+    }
+    Ok(records)
+}
+
+fn restore_terminal_pyrun_result(records: &[Value]) -> Result<Option<CanonicalPyrunEvalResult>, JsString> {
+    let mut terminal = None;
+    for record in records {
+        if record
+            .get("kind")
+            .and_then(Value::as_string)
+            .is_some_and(|kind| kind == "progress" || kind == "truncation")
+        {
+            continue;
+        }
+        if terminal.is_some() {
+            return Err("Pyrun output artifact contains multiple terminal records".into());
+        }
+        terminal = Some(match record.get("kind").and_then(Value::as_string) {
+            Some(kind) if kind == "result" => {
+                js_json::from_value(&record.get("result").cloned().unwrap_or(Value::Null))
+                    .map_err(|error| error.to_string())?
+            }
+            _ => CanonicalPyrunEvalResult {
+                approval: None,
+                console: None,
+                error: record.get("error").and_then(Value::as_string).cloned(),
+                executed: None,
+                result_type: "error".into(),
+                value: None,
+                raw: None,
+            },
+        });
+    }
+    Ok(terminal)
+}
+
+pub(super) enum RestoredRunner {
+    Aborted(Box<AgentNode>),
+    Terminal {
+        records: Vec<Value>,
+        result: Box<CanonicalPyrunEvalResult>,
+    },
+    Lost(Vec<Value>, JsString),
+    Resume(Box<LaunchedRunner>),
+}
+
+async fn settle_cancelling_pyrun_job(
+    persistence: &PersistenceTarget,
+    manifest: &DetachedPyrunLaunchManifest,
+    persisted: AgentNode,
+) -> Result<AgentNode, HandlerError> {
+    if is_process_identity_alive(&manifest.data.runner_process_identity) {
+        terminate_foreground_runner(manifest.data.runner_process_identity.pid, rustix::process::Signal::KILL)
+            .map_err(HandlerError::new)?;
+    }
+    let Some(identity) = read_detached_pyrun_activation(&manifest.data.activation_path).map_err(HandlerError::new)?
+    else {
+        return Ok(persisted);
+    };
+    // The runner may have died before writing any output; the terminal input
+    // hashes the output file, so ensure it exists before building the transition.
+    ensure_pyrun_output_file(&manifest.data.artifacts.output_path)?;
+    let terminal_at = now_millis();
+    let terminal_at_iso = JsString::from(crate::utils::iso_time::format_iso_millis(terminal_at));
+    let terminal = create_detached_job_terminal_input(
+        &manifest.data.artifacts,
+        &identity,
+        crate::core::detached_job_runner::DetachedJobOutcome::Aborted {
+            reason: Some("Cancelled before session resume".into()),
+        },
+        &terminal_at_iso,
+        Some((terminal_at - manifest.data.started_at as i64).max(0)),
+        manifest.data.tool_call_id.as_ref(),
+    )
+    .map_err(|error| HandlerError::new(error.message()))?;
+    let control_db_path = persistence.control_db_path.clone();
+    let session_path = persistence.session_path.clone();
+    let finalized = finalize_detached_job_with_retry(&terminal, move |terminal| {
+        finalize_detached_job(
+            &control_db_path,
+            &FinalizeDetachedJobInput {
+                session_path: session_path.clone(),
+                terminal: terminal.clone(),
+            },
+        )
+    })
+    .await;
+    if let Ok(FinalizeDetachedJobResult::Ok { terminal_agent, .. }) = finalized {
+        return Ok(*terminal_agent);
+    }
+    Ok(
+        read_multi_agent_agent(&persistence.control_db_path, &persistence.session_path, &persisted.id)
+            .map_err(|error| HandlerError::new(error.message()))?
+            .unwrap_or(persisted),
+    )
+}
+
+async fn settle_cancelled_pyrun_candidate(
+    persistence: &PersistenceTarget,
+    candidate: &PyrunManifestCandidate,
+    tool_call_id: &JsString,
+    job_id: &JsString,
+) -> Result<Option<AgentNode>, HandlerError> {
+    let correlated = candidate.manifest.data.tool_call_id.is_none()
+        || candidate.manifest.data.tool_call_id.as_ref() == Some(tool_call_id);
+    if !correlated {
+        return Ok(None);
+    }
+    let persisted = read_multi_agent_agent(&persistence.control_db_path, &persistence.session_path, job_id)
+        .map_err(|error| HandlerError::new(error.message()))?;
+    let Some(persisted) = persisted else {
+        return Ok(None);
+    };
+    if persisted.lifecycle != AgentLifecycle::Cancelling {
+        return Ok(None);
+    }
+    Ok(Some(
+        settle_cancelling_pyrun_job(persistence, &candidate.manifest, persisted).await?,
+    ))
+}
+
+pub(super) fn restore_pyrun_candidate(
+    candidate: PyrunManifestCandidate,
+    expected_params: &super::super::runner::CanonicalPyrunEvalParams,
+    tool_call_id: &JsString,
+    job_id: &JsString,
+) -> Result<RestoredRunner, HandlerError> {
+    let manifest = candidate.manifest;
+    let manifest_params = pyrun_call_identity(&manifest.data.params)?;
+    let expected_params = pyrun_call_identity(expected_params)?;
+    if manifest_params != expected_params {
+        return Err(HandlerError::new(js_format!(
+            "Pyrun tool-call artifact collision for {}",
+            tool_call_id
+        )));
+    }
+    let records = read_complete_artifact_records(&manifest.data.artifacts.output_path).map_err(HandlerError::new)?;
+    if let Some(terminal) = restore_terminal_pyrun_result(&records).map_err(HandlerError::new)? {
+        return Ok(RestoredRunner::Terminal {
+            records,
+            result: Box::new(terminal),
+        });
+    }
+    if let Some(error) = read_foreground_pyrun_runner_error(&candidate.manifest_path, &manifest.data.activation_path)? {
+        fail_foreground_pyrun_runner(
+            error,
+            &manifest.data.foreground_completion_path,
+            &manifest.data.runner_process_identity,
+        )?;
+    }
+    if !is_process_identity_alive(&manifest.data.runner_process_identity) {
+        return Ok(RestoredRunner::Lost(records, manifest.data.artifacts.output_path));
+    }
+    let script_path = node_join(&candidate.directory, "script.py");
+    if !exists_sync(&script_path) {
+        return Err(HandlerError::new(js_format!(
+            "Pyrun script artifact is missing: {}",
+            script_path
+        )));
+    }
+    Ok(RestoredRunner::Resume(Box::new(LaunchedRunner {
+        manifest_path: candidate.manifest_path,
+        activation_path: manifest.data.activation_path,
+        artifacts: manifest.data.artifacts,
+        bridge_request_path: manifest.data.bridge_request_path,
+        bridge_response_path: manifest.data.bridge_response_path,
+        foreground_completion_path: manifest.data.foreground_completion_path,
+        job_id: job_id.to_owned(),
+        process_identity: manifest.data.runner_process_identity.clone(),
+        runner_pid: manifest.data.runner_process_identity.pid,
+        script_path,
+    })))
+}
+
+pub(super) async fn restore_foreground_pyrun_runner(
+    input: &DurablePyrunEvaluationInput,
+    persistence: &PersistenceTarget,
+) -> Result<Option<RestoredRunner>, HandlerError> {
+    let agent_id = input
+        .agent_id
+        .clone()
+        .ok_or_else(|| HandlerError::new("Detached Pyrun requires a persisted tool execution agent ID"))?;
+    let root = pyrun_artifact_root(&persistence.session_path).map_err(HandlerError::new)?;
+    let directory = node_join(&root, &agent_id);
+    let Some(candidate) = read_pyrun_manifest_candidate(&directory)? else {
+        return Ok(None);
+    };
+    if !candidate
+        .manifest
+        .data
+        .runner_address
+        .agent_id
+        .as_ref()
+        .is_some_and(|id| id == &agent_id)
+    {
+        return Err(HandlerError::new(js_format!(
+            "Pyrun launch manifest agent ID mismatch: {}",
+            candidate.manifest_path
+        )));
+    }
+    // Render a missing tool call id as `undefined` in the collision message.
+    let tool_call_id = input.tool_call_id.clone().unwrap_or_else(|| "undefined".into());
+    if let Some(agent) = settle_cancelled_pyrun_candidate(persistence, &candidate, &tool_call_id, &agent_id).await? {
+        return Ok(Some(RestoredRunner::Aborted(Box::new(agent))));
+    }
+    if candidate.manifest.data.tool_call_id != input.tool_call_id {
+        return Err(HandlerError::new(js_format!(
+            "Pyrun tool-call artifact collision for {}",
+            tool_call_id
+        )));
+    }
+    let eval_context = eval_context(&input.ctx)?;
+    let expected_params = create_canonical_pyrun_eval_params(&input.params, &eval_context, input.pi_bridge_enabled)?;
+    restore_pyrun_candidate(candidate, &expected_params, &tool_call_id, &agent_id).map(Some)
+}
