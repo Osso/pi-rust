@@ -221,7 +221,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         )
         .await;
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(extensions.len(), 27);
+    assert_eq!(extensions.len(), expected.len());
     assert_small_extension_tools_and_commands(&extensions);
 }
 
