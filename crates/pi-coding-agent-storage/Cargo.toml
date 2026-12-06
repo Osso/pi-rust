@@ -19,9 +19,7 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 gethostname = "=1.1.0"
 getrandom = "=0.4.3"
-url = "=2.5.8"
 tokio = { version = "=1.53.3", features = ["rt", "macros", "time", "sync", "process", "io-util", "io-std", "fs", "signal"] }
-notify = "=8.2.0"
 rustix = { version = "=1.1.5", features = ["fs", "process"] }
 sha2 = "=0.10.9"
 zstd = "=0.14.3"

@@ -2319,7 +2319,6 @@ version = "0.0.0"
 dependencies = [
  "futures-util",
  "indexmap",
- "notify",
  "pi-agent-core",
  "pi-ai",
  "pi-coding-agent-tools",
@@ -2330,7 +2329,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "url",
 ]
 
 [[package]]
@@ -2339,7 +2337,6 @@ version = "0.0.0"
 dependencies = [
  "futures-util",
  "indexmap",
- "notify",
  "pi-agent-core",
  "pi-ai",
  "pi-coding-agent-base",
@@ -2378,7 +2375,6 @@ dependencies = [
 name = "pi-coding-agent-interactive"
 version = "0.0.0"
 dependencies = [
- "image 0.24.9",
  "indexmap",
  "notify",
  "pi-agent-core",
@@ -2406,12 +2402,10 @@ dependencies = [
  "pi-coding-agent-base",
  "pi-coding-agent-data",
  "pi-js-compat",
- "rustix 1.1.5",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
- "url",
 ]
 
 [[package]]
@@ -2454,7 +2448,6 @@ dependencies = [
  "getrandom 0.4.3",
  "indexmap",
  "nix",
- "notify",
  "parking_lot",
  "pi-agent-core",
  "pi-ai",
@@ -2468,7 +2461,6 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
- "url",
  "zstd",
 ]
 
@@ -2488,7 +2480,6 @@ dependencies = [
  "pi-coding-agent-packages",
  "pi-js-compat",
  "pi-tui",
- "regex",
  "serde",
  "tokio",
 ]

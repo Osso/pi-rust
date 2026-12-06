@@ -17,7 +17,6 @@ indexmap = { version = "=2.14.2", features = ["serde"] }
 pi-tui = { version = "=0.0.0", path = "../pi-tui" }
 serde = { version = "=1.0.229", features = ["derive"] }
 tokio = { version = "=1.53.3", features = ["rt", "macros", "time", "sync", "process", "io-util", "io-std", "fs", "signal"] }
-notify = "=8.2.0"
 rustix = { version = "=1.1.5", features = ["fs", "process"] }
 futures-util = "=0.3.34"
 pi-coding-agent-base = { version = "=0.0.0", path = "../pi-coding-agent-base" }
