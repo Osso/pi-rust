@@ -69,6 +69,30 @@ async fn model_command_distinguishes_exact_refs_from_selector_search() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn model_selector_applies_query_typed_before_models_load() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, terminal, _, _temp) = build_mode().await;
+            let _events = start(&mode).await;
+            // Synchronous open: the model list loads on a spawned task, so these keys arrive first.
+            mode.show_model_selector(None).unwrap();
+            terminal.borrow_mut().send_input("missing");
+            mode.ui.process_events();
+            // Let the spawned load task publish the models.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            mode.ui.process_events();
+            let frame = selector_frame(&mode);
+            assert!(frame.contains("No matching models"), "{frame:?}");
+            assert!(!frame.contains("→ faux-"), "{frame:?}");
+            terminal.borrow_mut().send_input("\r");
+            mode.ui.process_events();
+            assert_eq!(mode.session().model().id, "faux-1");
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn model_cycle_routes_to_live_target_and_reports_unavailable_child() {
     tokio::task::LocalSet::new()
         .run_until(async {

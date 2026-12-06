@@ -117,7 +117,6 @@ impl ModelSelectorComponent {
         });
         let selector = Rc::new(RefCell::new(selector));
         let pending = selector.clone();
-        let initial = initial_search_input.cloned();
         tokio::task::spawn_local(async move {
             tokio::task::yield_now().await;
             let models = match models {
@@ -129,10 +128,12 @@ impl ModelSelectorComponent {
                 match models {
                     Ok(models) => {
                         selector.publish_models(models);
-                        if let Some(initial) = initial.filter(|value| !value.is_empty()) {
-                            selector.filter_models(&initial);
-                        } else {
+                        // The query may have changed while the models loaded.
+                        let query = selector.search_input.borrow().get_value().clone();
+                        if query.is_empty() {
                             selector.update_list();
+                        } else {
+                            selector.filter_models(&query);
                         }
                     }
                     Err(error) => {

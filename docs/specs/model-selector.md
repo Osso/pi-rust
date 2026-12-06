@@ -9,6 +9,7 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 - [x] Retain selected index under filtering with source min-clamping; rank exact trimmed, case-insensitive provider/id queries ahead of fuzzy ties; support all/scoped toggles, wrapping arrows, empty-list guards and callback-only selection/cancel.
 - [x] Render the exact ten-row window, scroll count, current checkmark, error/no-match/model-name branches and raw UTF-16 display names.
 - [x] Preserve actual inherited Container children and live focused Input, including direct submit and clear-before-load lifecycle.
+- [x] When the models finish loading, filter by the search input's current value, so text typed before the load completes still filters the list (`ui_tests_models::model_selector_applies_query_typed_before_models_load`).
 - [x] Catch actual registry getAvailable failures from the Vertex ADC home lookup and show their original message without clearing unrelated configuration.
 - [x] `/model` auto-selects only an exact model reference; other text opens this actual selector with the captured search input, not a generic list.
 - [x] Host Enter selects the highlighted model, displays `Model: <id>` and restores the draft editor text. Escape restores the draft without changing the model or displaying a selection status.
