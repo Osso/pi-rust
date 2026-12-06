@@ -19,7 +19,11 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 #[path = "server_remote/turn_activity.rs"]
 mod turn_activity;
 
+#[path = "server_remote/move_eligibility.rs"]
+mod move_eligibility;
+
 struct ModelRequest {
+    stream: TcpStream,
     body: Value,
 }
 
@@ -51,8 +55,33 @@ async fn read_model_request(stream: TcpStream) -> Option<ModelRequest> {
         .await
         .expect("read complete model request body");
     Some(ModelRequest {
+        stream: reader.into_inner(),
         body: serde_json::from_slice(&bytes).unwrap(),
     })
+}
+
+impl ModelRequest {
+    async fn respond(mut self, text: Option<&str>, tool: &str, arguments: Value) {
+        let delta = |delta: Value, reason: Value| json!({"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":0,"model":"remote-model","choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
+        let mut chunks = vec![delta(json!({"role":"assistant"}), Value::Null)];
+        if let Some(text) = text {
+            chunks.push(delta(json!({"content":text}), Value::Null));
+        }
+        chunks.push(delta(json!({"tool_calls":[{"index":0,"id":"call-fixture","type":"function","function":{"name":tool,"arguments":arguments.to_string()}}]}), Value::Null));
+        chunks.push(delta(json!({}), json!("tool_calls")));
+        let mut body = chunks
+            .into_iter()
+            .map(|chunk| format!("data: {chunk}\n\n"))
+            .collect::<String>();
+        body.push_str("data: [DONE]\n\n");
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        self.stream.write_all(response.as_bytes()).await.unwrap();
+        self.stream.shutdown().await.unwrap();
+    }
 }
 
 struct Model {

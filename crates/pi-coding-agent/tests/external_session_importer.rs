@@ -229,3 +229,51 @@ fn aliases_require_a_known_provider_and_a_single_segment_id() {
     assert!(!is_external_session_alias(&"codex/a/b".into()));
     assert!(!is_external_session_alias(&"other/abc".into()));
 }
+
+#[test]
+fn reimport_preserves_archived_and_plain_pi_entries() {
+    let home = TempDir::new().expect("home");
+    let sessions = TempDir::new().expect("sessions");
+    let project = home.path().join("project");
+    let id = "archived-from-rust";
+    let metadata = json!({"type":"session_meta","payload":{"id":id,"cwd":project}}).to_string();
+    write_source(
+        home.path(),
+        &format!(".codex/sessions/2026/rollout-{id}.jsonl"),
+        &[&metadata],
+    );
+    let destination = sessions.path().join(format!("codex-{id}.jsonl"));
+    let archive = sessions.path().join(format!("codex-{id}.jsonl.zst"));
+    let transcript = format!(
+        "{}\n{}\n",
+        json!({"type":"session","version":3,"id":format!("codex-{id}"),"timestamp":"2026-05-01T03:47:00.000Z","cwd":project}),
+        json!({"type":"custom","customType":"pi-only","id":"pi-only-entry","parentId":null,"timestamp":"2026-05-01T03:47:01.000Z"})
+    );
+    fs::write(&destination, &transcript).expect("Pi transcript");
+    let imported = import_external_session_alias(&format!("codex/{id}").into(), &options(&home, &sessions))
+        .unwrap()
+        .unwrap();
+    assert_eq!(imported.path, raw(&destination));
+    assert_eq!(fs::read(&destination).unwrap(), transcript.as_bytes());
+    assert_eq!(
+        pi_coding_agent::core::session_archive_storage::archive_session_file(&raw(&destination))
+            .expect("archive session"),
+        raw(&archive)
+    );
+    let archive_before = fs::read(&archive).expect("Rust archive");
+
+    let imported = import_external_session_alias(&format!("codex/{id}").into(), &options(&home, &sessions))
+        .expect("Rust import")
+        .expect("source session found");
+
+    assert_eq!(imported.path, raw(&destination));
+    assert!(
+        !destination.exists(),
+        "Rust import must keep the archive as the destination"
+    );
+    assert_eq!(fs::read(&archive).expect("archive unchanged"), archive_before);
+    assert_eq!(
+        read_session_transcript_bytes(imported.path).unwrap(),
+        transcript.as_bytes()
+    );
+}

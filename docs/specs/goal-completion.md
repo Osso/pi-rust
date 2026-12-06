@@ -19,8 +19,8 @@ The goal completion scheduler in `packages/coding-agent/extensions/goal/src/comp
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/goal_extension.rs::completion_wait_keeps_report_visible_and_prevents_idle_review_replacement`
-- `crates/pi-coding-agent/tests/goal_scheduling.rs::goal_completion_scheduling_decision_matrix_matches_frozen`
+- `crates/pi-coding-agent/tests/goal_extension.rs::completion_wait_keeps_report_visible_and_prevents_idle_review_replacement` — verifies the initial and repeated wait status entries retain the submitted report and review time.
+- `crates/pi-coding-agent/tests/goal_scheduling.rs::goal_completion_scheduling_decision_matrix` — verifies the scheduled review outcomes for complete, continue, wait, pause, error, and unexpected set decisions.
 
 ## Known gaps (current cycle)
 

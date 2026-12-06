@@ -724,3 +724,108 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         pid: None,
     }
 }
+
+/// One frame through the native handler on a hub-link client; returns its single response.
+async fn native_hub_link_response(frame: &Value) -> Value {
+    let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let sink = Arc::clone(&responses);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |response| sink.lock().expect("response lock").push(response)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+        via_hub_link: true,
+    }));
+    let state = ServerState {
+        workers: Arc::new(Mutex::new(IndexMap::new())),
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(None),
+        default_worker_executable: std::env::current_exe().unwrap(),
+        worker_executables: Default::default(),
+        allow_remote_execution: false,
+        hub_request: Mutex::new(None),
+    };
+    handle_command(parse_frame(frame.clone()), client, &state).await;
+    let responses = responses.lock().expect("response lock");
+    assert_eq!(responses.len(), 1, "one response for {frame}");
+    responses[0].to_serde().expect("response is scalar JSON")
+}
+
+/// Agent, state and session directories under `root`; the session directory is created.
+fn move_receive_environment(root: &std::path::Path) -> [(String, std::path::PathBuf); 3] {
+    std::fs::create_dir_all(root.join("sessions")).unwrap();
+    [
+        (pi_coding_agent::config::env_agent_dir(), root.join("agent")),
+        (pi_coding_agent::config::env_state_dir(), root.join("state")),
+        (pi_coding_agent::config::env_session_dir(), root.join("sessions")),
+    ]
+}
+
+fn session_dir_entries(root: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(root.join("sessions"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn move_receive_discards_partial_files_on_incomplete_commit_and_abort() {
+    let root = tempfile::tempdir().unwrap();
+    let env: Vec<_> = move_receive_environment(root.path())
+        .into_iter()
+        .map(|(name, path)| (name, path.display().to_string()))
+        .collect();
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&env);
+    let metadata = json!({"sessionPath":"/source/s.jsonl","id":"moved-session","cwd":"/project",
+        "createdAt":"2026-01-01T00:00:00.000Z","modifiedAt":"2026-01-01T00:00:00.000Z",
+        "messageCount":0,"firstMessage":"","updatedAt":"2026-01-01T00:00:00.000Z"});
+    let begin = json!({"id":"move-test","type":"move_session_receive","step":"begin",
+        "files":[{"sourcePath":"/source/s.jsonl","size":10,"metadata":metadata}]});
+    for ending in ["commit", "abort"] {
+        let begun = native_hub_link_response(&begin).await;
+        assert_eq!(begun["success"], true, "{begun}");
+        let transfer = begun["data"]["transferId"].as_str().unwrap();
+        assert_eq!(begun["data"]["paths"], json!([root.path().join("sessions/s.jsonl")]));
+        let chunk = json!({"id":"move-test","type":"move_session_receive","step":"chunk","transferId":transfer,
+                    "index":0,"offset":0,"data":"YWJjZA=="});
+        let accepted = native_hub_link_response(&chunk).await;
+        assert_eq!(accepted["success"], true, "{accepted}");
+        assert_eq!(accepted["data"], json!({"written":4}));
+        let repeated = native_hub_link_response(&chunk).await;
+        assert_eq!(repeated["success"], false);
+        assert_eq!(
+            repeated["error"],
+            json!({"code":"invalid_request","message":"Expected offset 4, got 0"})
+        );
+        let filename = format!("s.jsonl.move-temp-{transfer}");
+        assert_eq!(session_dir_entries(root.path()), vec![filename.clone()]);
+        assert_eq!(
+            std::fs::read(root.path().join("sessions").join(filename)).unwrap(),
+            b"abcd"
+        );
+        let end = json!({"id":"move-test","type":"move_session_receive","step":ending,"transferId":transfer});
+        let ended = native_hub_link_response(&end).await;
+        let again = native_hub_link_response(&end).await;
+        if ending == "commit" {
+            assert_eq!(ended["success"], false);
+            assert_eq!(
+                ended["error"],
+                json!({"code":"incomplete","message":"Received 4 of 10 bytes of /source/s.jsonl"})
+            );
+            assert_eq!(again["success"], false);
+            assert_eq!(
+                again["error"],
+                json!({"code":"not_found","message":"No transfer with this transferId is open here"})
+            );
+        } else {
+            assert_eq!(ended["success"], true);
+            assert_eq!(ended["data"], json!({"aborted":true}));
+            assert_eq!(again["success"], true);
+            assert_eq!(again["data"], json!({"aborted":false}));
+        }
+        assert!(session_dir_entries(root.path()).is_empty(), "{ending} leaves no files");
+    }
+}

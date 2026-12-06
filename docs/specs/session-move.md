@@ -8,6 +8,7 @@
 - [x] Run on the session's machine and send transcripts to the target through the hub link.
 - [x] Accept target receive steps only through the hub-link request path.
 - [x] Transfer large files in 1 MiB chunks, with an acknowledgement before the next chunk.
+- [x] Reject a chunk with a wrong offset without changing its partial file. An incomplete commit and an abort discard the partial files and close the transfer.
 
 ### Eligibility
 - [x] Refuse a session with a running turn with `not_idle` and leave it on its source machine.
@@ -51,8 +52,8 @@
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/server_remote.rs` — includes `a_running_turn_is_not_moved`, `a_compacting_session_is_not_moved` and `sub_agents_background_jobs_and_external_writers_block_a_move`, each on a native and a frozen hub with exact `not_idle` reasons.
-- `crates/pi-coding-agent/tests/server_command.rs` — `move_streams_one_mebibyte_chunks_one_acknowledgement_at_a_time` records the source frames (chunks of 1 048 576, 1 048 576 and 12 346 bytes at contiguous offsets, never two target requests in flight); `move_receive_discards_partial_files_on_incomplete_commit_and_abort_like_frozen` compares native and frozen target responses for a short commit, a wrong offset and an abort, and checks that no temporary file remains.
+- `crates/pi-coding-agent/tests/server_remote/move_eligibility.rs` — `a_running_turn_is_not_moved`, `a_compacting_session_is_not_moved` and `sub_agents_background_jobs_and_external_writers_block_a_move` exercise real hub and spoke daemons, verify `not_idle` reasons, and check the source transcript remains and the target has no session.
+- `crates/pi-coding-agent/tests/server_command.rs` — `move_streams_one_mebibyte_chunks_one_acknowledgement_at_a_time` records the source frames (chunks of 1 048 576, 1 048 576 and 12 346 bytes at contiguous offsets, never two target requests in flight); `move_receive_discards_partial_files_on_incomplete_commit_and_abort` asserts native protocol results and partial-file contents and cleanup.
 - `crates/pi-coding-agent/tests/server_move_folder.rs`
 - `crates/pi-coding-agent/tests/server_move_tail.rs`
 

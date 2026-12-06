@@ -22,8 +22,7 @@ Import Codex and Claude transcripts through `codex/<id>` and `claude/<id>` alias
 
 - `crates/pi-coding-agent/tests/external_session_importer.rs::claude_import_omits_sidechain_records`
 - `crates/pi-coding-agent/tests/external_session_importer.rs::codex_rollout_filename_prefers_its_trailing_uuid_without_metadata_id`
-- `crates/pi-coding-agent/tests/external_session_importer.rs::rust_reuses_a_source_archived_import_without_replacing_pi_entries`
-- `crates/pi-coding-agent/tests/external_session_importer.rs::frozen_source_reuses_a_rust_archived_import_without_replacing_pi_entries`
+- `crates/pi-coding-agent/tests/external_session_importer.rs::reimport_preserves_archived_and_plain_pi_entries` — repeated import returns the existing path and preserves the exact transcript and archive bytes.
 
 ## Known gaps (current cycle)
 

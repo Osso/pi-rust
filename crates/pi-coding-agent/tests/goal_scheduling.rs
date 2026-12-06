@@ -218,3 +218,169 @@ async fn goal_scheduling_agent_wake_defers_review_until_turn_is_idle() {
     assert!(events.lock().unwrap().ends_with(&["review".into(), "apply".into()]));
     scheduler.clear_all();
 }
+
+#[tokio::test(start_paused = true)]
+async fn goal_completion_scheduling_decision_matrix() {
+    use pi_coding_agent::bundled_extensions::goal::completion_scheduling::create_completion_wait_scheduler;
+    let decisions = json!([
+        {"kind":"complete","reason":"ok","displayId":"group"},
+        {"kind":"continue","reason":"more","instructions":"check logs","displayId":"group"},
+        {"kind":"wait","reason":"workers","displayId":"group"},
+        {"kind":"pause","reason":"blocked","displayId":"group"},
+        {"kind":"error","reason":"failed","displayId":"group"},
+        {"kind":"set","reason":"unexpected","objective":"new goal","displayId":"group"}
+    ]);
+    for decision in decisions.as_array().unwrap() {
+        let directory = tempfile::tempdir().unwrap();
+        let cwd = directory.path().to_str().unwrap();
+        let (mut runner, api) = scheduler_runner(cwd, "completion").await;
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let tools = events.clone();
+        let mut actions = support::actions();
+        actions.call_tool = Arc::new(move |_, _, _, _| {
+            tools.lock().unwrap().push(json!("list"));
+            Box::pin(async {
+                Ok(AgentToolResult {
+                    content: Vec::new(),
+                    details: Some(json!({"activeCount":0})),
+                    is_error: None,
+                    terminate: None,
+                })
+            })
+        });
+        runner.bind_core(actions, support::context_actions(), None).unwrap();
+        let scheduler = create_completion_wait_scheduler(completion_options(&api, &events, decision));
+        let ctx = runner.create_context();
+        let session_id = ctx.session_manager().unwrap().get_session_id();
+        let guard = scheduler.create_review_guard(&ctx).unwrap();
+        assert!(guard().unwrap());
+        let goal =
+            pi_js_compat::js_json::from_value(&json!({"objective":"Ship it","branch":"main","createdAt":"2026-01-01"}))
+                .unwrap();
+        scheduler
+            .wait(
+                goal,
+                ctx,
+                &"tests pass".into(),
+                &"first wait".into(),
+                Some(&"initial".into()),
+            )
+            .await
+            .unwrap();
+        tokio::task::yield_now().await;
+        tokio::time::advance(std::time::Duration::from_secs(3300)).await;
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!guard().unwrap());
+        assert_completion_decision(decision, &events.lock().unwrap());
+        assert_eq!(scheduler.is_waiting(&session_id), decision["kind"] == json!("wait"));
+        scheduler.clear_all();
+    }
+}
+
+fn assert_completion_decision(decision: &json::JsValue, events: &[json::JsValue]) {
+    assert!(
+        events.contains(&json!([
+            "status",
+            "Waiting: first wait\n\nSubmitted report:\ntests pass",
+            true,
+            "initial"
+        ])),
+        "{events:?}"
+    );
+    assert!(
+        events.contains(&json!(["review", {"objective":"Ship it","completionReport":"tests pass"}])),
+        "{events:?}"
+    );
+    let (expected, consumes) = match decision["kind"].as_string().unwrap().to_utf8().unwrap().as_str() {
+        "complete" => (json!("complete"), true),
+        "continue" => (json!(["continue", "check logs", "group"]), true),
+        "wait" => (
+            json!([
+                "status",
+                "Waiting: workers\n\nSubmitted report:\ntests pass",
+                true,
+                "group"
+            ]),
+            true,
+        ),
+        "pause" => (json!(["status", "Goal waiting: blocked", false, "group"]), true),
+        "error" => (json!(["status", "Goal review failed: failed", false, "group"]), false),
+        "set" => (
+            json!([
+                "status",
+                "Goal review failed: unexpected set decision: unexpected",
+                false,
+                "group"
+            ]),
+            false,
+        ),
+        kind => panic!("unexpected decision {kind}"),
+    };
+    assert!(events.contains(&expected), "{decision:?}: {events:?}");
+    assert_eq!(events.contains(&json!(["consume", 3])), consumes, "{events:?}");
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.as_array().and_then(|items| items.first()) == Some(&json!("error"))),
+        "{events:?}"
+    );
+}
+
+fn completion_options(
+    api: &CapturedApi,
+    events: &Arc<Mutex<Vec<pi_js_compat::js_json::JsValue>>>,
+    decision: &pi_js_compat::js_json::JsValue,
+) -> pi_coding_agent::bundled_extensions::goal::completion_scheduling::CompletionSchedulingOptions {
+    use pi_coding_agent::bundled_extensions::goal::{
+        completion_scheduling::CompletionSchedulingOptions,
+        goal_types::{GoalSupervisorResponse, ReviewedGoalResponse},
+    };
+    let review = events.clone();
+    let consume = events.clone();
+    let complete = events.clone();
+    let continued = events.clone();
+    let status = events.clone();
+    let clear = events.clone();
+    let error = events.clone();
+    let response: GoalSupervisorResponse = pi_js_compat::js_json::from_value(decision).unwrap();
+    CompletionSchedulingOptions {
+        pi: api.lock().unwrap().take().unwrap(),
+        review_goal: Arc::new(move |input| {
+            review
+                .lock()
+                .unwrap()
+                .push(json!(["review", pi_js_compat::js_json::JsValue::Object(input.payload)]));
+            let decision = response.clone();
+            Box::pin(async move {
+                Ok(ReviewedGoalResponse {
+                    decision,
+                    evidence_count: 3,
+                })
+            })
+        }),
+        consume_review_evidence: Arc::new(move |_, _, count| {
+            consume.lock().unwrap().push(json!(["consume", count]));
+            Ok(())
+        }),
+        is_same_goal: Arc::new(|_, _| Ok(true)),
+        on_complete: Arc::new(move |_, _| {
+            complete.lock().unwrap().push(json!("complete"));
+            Ok(())
+        }),
+        on_continue: Arc::new(move |_, instructions, id| {
+            continued.lock().unwrap().push(json!(["continue", instructions, id]));
+            Ok(())
+        }),
+        on_status: Arc::new(move |_, message, at, id| {
+            status
+                .lock()
+                .unwrap()
+                .push(json!(["status", message, at.is_some(), id]));
+            Ok(())
+        }),
+        on_clear_status: Arc::new(move |_| clear.lock().unwrap().push(json!("clear"))),
+        on_error: Arc::new(move |err, _| error.lock().unwrap().push(json!(["error", err.message]))),
+    }
+}

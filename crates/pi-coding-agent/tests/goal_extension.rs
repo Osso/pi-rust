@@ -1330,7 +1330,7 @@ async fn restored_mission_does_not_replace_a_running_working_goal() {
     assert_eq!(goal.mission, None);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn completion_wait_keeps_report_visible_and_prevents_idle_review_replacement() {
     let harness = harness(
         "completion-wait-agent-end",
@@ -1364,6 +1364,7 @@ async fn completion_wait_keeps_report_visible_and_prevents_idle_review_replaceme
         assert!(status["reviewAt"].is_string());
     }
 
+    harness.idle.store(true, Ordering::SeqCst);
     harness
         .run_agent_end(vec![assistant_message("done for now", "stop")])
         .await;
@@ -1373,6 +1374,30 @@ async fn completion_wait_keeps_report_visible_and_prevents_idle_review_replaceme
         1,
         "agent_end must leave the scheduled completion review in place"
     );
+
+    *harness.review_decision.lock().unwrap() = GoalSupervisorResponse::Wait {
+        display_id: None,
+        reason: "the smoke test is still running".into(),
+    };
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(55 * 60)).await;
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), 2);
+    let records = harness.records.lock().unwrap();
+    let (_, status) = records
+        .entries
+        .iter()
+        .rev()
+        .find(|(kind, _)| kind == "supervisor-status")
+        .expect("renewed completion wait status");
+    let status = status.as_ref().unwrap();
+    assert_eq!(
+        status["message"],
+        json!("Waiting: the smoke test is still running\n\nSubmitted report:\nParser shipped and tested.")
+    );
+    assert!(status["reviewAt"].is_string());
 }
 
 #[tokio::test]

@@ -1015,3 +1015,85 @@ fn install_persists_the_package_before_exit() {
         assert_eq!(settings["packages"], serde_json::json!(["../pkg"]), "attempt {attempt}");
     }
 }
+
+#[test]
+fn provider_without_model_reports_error_before_print_dispatch() {
+    let fixture = fixture();
+    let output = run_rust(
+        &fixture,
+        &[
+            "--offline",
+            "--no-supervisor",
+            "--no-session",
+            "-ne",
+            "--provider",
+            "faux",
+            "--print",
+            "hello",
+        ],
+    );
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    assert!(output.stdout.is_empty(), "{}", output.stdout);
+    assert_eq!(
+        output
+            .stderr
+            .matches("Error: --provider requires --model (for example: --provider faux --model <pattern>)")
+            .count(),
+        1,
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn startup_reports_runtime_diagnostics_once_for_list_and_print() {
+    let fixture = fixture();
+    std::fs::write(fixture.agent_dir.join("models.json"), "{").unwrap();
+    let diagnostic = "Warning: models.json error: Failed to parse models.json:";
+    for (command, marker) in [
+        ("--list-models", "No models matching"),
+        ("tools", "Available tools"),
+        ("extensions", "Loaded extensions"),
+    ] {
+        let output_file = tempfile::NamedTempFile::new().unwrap();
+        let mut process = Command::new(env!("CARGO_BIN_EXE_pi"));
+        process.arg(command);
+        if command == "--list-models" {
+            process.arg("not-a-real-model-4b17");
+        }
+        let status = process
+            .args(["--offline", "--no-supervisor", "--no-session"])
+            .current_dir(&fixture.work)
+            .envs(environment(&fixture, &fixture.package_dir))
+            .env("OPENAI_API_KEY", "fixture-only")
+            .stdin(Stdio::null())
+            .stdout(output_file.as_file().try_clone().unwrap())
+            .stderr(output_file.as_file().try_clone().unwrap())
+            .status()
+            .expect("run list command");
+        let output = std::fs::read_to_string(output_file.path()).unwrap();
+        assert!(status.success(), "{command}: {output}");
+        assert_eq!(output.matches(diagnostic).count(), 1, "{command}: {output}");
+        let warning = output.find(diagnostic).unwrap();
+        let listing = output.find(marker).expect("list output");
+        assert!(warning < listing, "{command}: {output}");
+    }
+    let output = run_rust(
+        &fixture,
+        &[
+            "--offline",
+            "--no-supervisor",
+            "--no-session",
+            "--provider",
+            "faux",
+            "--print",
+            "hello",
+        ],
+    );
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    assert!(output.stdout.is_empty(), "{}", output.stdout);
+    assert_eq!(output.stderr.matches(diagnostic).count(), 1, "{}", output.stderr);
+    let warning = output.stderr.find(diagnostic).unwrap();
+    let error = output.stderr.find("Error: --provider requires --model").unwrap();
+    assert!(warning < error, "{}", output.stderr);
+}
