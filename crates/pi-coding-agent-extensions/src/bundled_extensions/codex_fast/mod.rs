@@ -326,7 +326,6 @@ pub fn codex_fast_extension(pi: &ExtensionApi, options: &CodexFastOptions) -> Re
     .map_err(HandlerError::new)?;
 
     pi.on_before_provider_request({
-        let authority = authority.clone();
         move |event: BeforeProviderRequestEvent,
               ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<JsValue>, HandlerError>> {

@@ -231,7 +231,7 @@ impl DefaultPackageManager {
 
     pub fn parse_source(&self, source: &JsString) -> ParsedSource {
         if let Some(rest) = source.strip_prefix("npm:") {
-            let spec = rest.trim().to_owned();
+            let spec = rest.trim();
             let (name, version) = parse_npm_spec(&spec);
             return ParsedSource::Npm(NpmSource {
                 spec,

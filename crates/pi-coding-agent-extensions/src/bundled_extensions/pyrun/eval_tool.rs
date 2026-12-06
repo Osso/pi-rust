@@ -305,7 +305,7 @@ pub fn eval_context(ctx: &ExtensionContext) -> Result<PyrunEvalContext, HandlerE
     let session = ctx.session_manager()?;
     let (cwd, session_name) = {
         let manager = session;
-        (manager.get_cwd().to_owned(), manager.get_session_name())
+        (manager.get_cwd(), manager.get_session_name())
     };
     Ok(PyrunEvalContext {
         footer_data: ctx.footer_data()?,
@@ -495,7 +495,7 @@ pub fn create_pyrun_eval_executor(
                 let active_tool_call_id = active_tool_call_id.clone();
                 Some(Arc::new(move |request: PiRequest| {
                     let Some(dispatch) = dispatch_pi_request.clone() else {
-                        let method = request.method.clone();
+                        let method = request.method;
                         return Box::pin(async move {
                             Err(HandlerError::new(pi_js_compat::js_format!(
                                 "Pi capability is unavailable: {}",

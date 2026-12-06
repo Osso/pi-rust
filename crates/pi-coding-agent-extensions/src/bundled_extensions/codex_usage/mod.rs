@@ -239,7 +239,6 @@ fn map_additional_rate_limits(payloads: Option<&Value>) -> Vec<CodexRateLimit> {
                     let metered_feature = truthy_string(payload.get("metered_feature"));
                     let limit_name_value = nullable_string(payload.get("limit_name"));
                     let limit_id = metered_feature
-                        .clone()
                         .or_else(|| limit_name_value.clone().filter(|name| !name.is_empty()))
                         .unwrap_or_else(|| "codex_other".into());
                     map_codex_rate_limit(

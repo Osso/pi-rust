@@ -471,7 +471,7 @@ fn parse_key_id(key_id: &str) -> Option<ParsedKeyId> {
         return None;
     }
     Some(ParsedKeyId {
-        key: key.to_string(),
+        key,
         ctrl: parts.iter().any(|part| part == "ctrl"),
         shift: parts.iter().any(|part| part == "shift"),
         alt: parts.iter().any(|part| part == "alt"),

@@ -551,7 +551,7 @@ fn format_fs_error_record(error: &io::Error, syscall: &str, path: Option<&JsStri
         errno: error.raw_os_error().and_then(i32::checked_neg),
         code,
         syscall: syscall.into(),
-        path: if omit_path { None } else { Some(path.to_owned()) },
+        path: if omit_path { None } else { Some(path) },
         message,
     }
 }

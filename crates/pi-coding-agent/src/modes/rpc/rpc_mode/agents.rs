@@ -108,7 +108,7 @@ fn detach_agent_tool(command: &JsValue, controls: &RpcAgentControls) -> Result<J
 async fn steer_agent(command: &JsValue, controls: &RpcAgentControls, session_id: &JsString) -> JsValue {
     let agent_id: JsString = match super::input::core_field(command, "agentId", "steer_agent.agentId", "a string") {
         Ok(agent_id) => agent_id,
-        Err(error) => return error_response(command, error.message.clone()),
+        Err(error) => return error_response(command, error.message),
     };
     let message = match command.get("message") {
         Some(JsValue::String(message)) if !message.trim().is_empty() => message,

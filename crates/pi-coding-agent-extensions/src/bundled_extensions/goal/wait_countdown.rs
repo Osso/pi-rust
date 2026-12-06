@@ -92,7 +92,7 @@ impl WaitCountdownRefresher {
     }
 
     pub fn start(&self, ctx: ExtensionContext, review_at: &JsString) -> Result<(), HandlerError> {
-        let session_id = ctx.session_manager()?.get_session_id().clone();
+        let session_id = ctx.session_manager()?.get_session_id();
         self.start_session(session_id, review_at.clone());
         Ok(())
     }

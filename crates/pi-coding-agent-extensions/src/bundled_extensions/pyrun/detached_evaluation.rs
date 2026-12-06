@@ -105,7 +105,7 @@ fn create_lifecycle_controller(
             owner_agent_id: input.ctx.multi_agent_agent_id().ok().flatten(),
             owner_session_id: {
                 let session = input.ctx.session_manager().map_err(|error| error.message)?;
-                session.get_session_id().to_owned()
+                session.get_session_id()
             },
             session_path: persistence.session_path.clone(),
             store: Arc::clone(&input.store),
@@ -204,7 +204,7 @@ fn launch_foreground_pyrun_runner(
             params: create_canonical_pyrun_eval_params(&input.params, &eval_context, input.pi_bridge_enabled)?,
             runner_address: crate::core::session_control_db::RuntimeMailboxAddress {
                 agent_id: Some(job_id.clone()),
-                session_id: session.get_session_id().to_owned(),
+                session_id: session.get_session_id(),
             },
             runner_options,
             runner_process_identity: process_identity.clone(),

@@ -536,7 +536,7 @@ impl Editor {
 
     fn get_prompt_text(&self) -> JsString {
         if self.working {
-            self.get_working_prompt_frame().clone()
+            self.get_working_prompt_frame()
         } else {
             self.prompt_prefix.clone()
         }
@@ -641,10 +641,10 @@ impl Editor {
                     .unwrap_or_default();
                 let rest = after.slice(first.len(), after.len());
                 let cursor = JsString::from("\x1b[7m") + &first + "\x1b[0m";
-                display_text = before.clone() + marker + cursor + &rest;
+                display_text = before + marker + cursor + &rest;
             } else {
                 let cursor = "\x1b[7m \x1b[0m";
-                display_text = before.clone() + marker + cursor;
+                display_text = before + marker + cursor;
                 line_visible_width += 1;
                 if line_visible_width > editor_content_width && padding_x > 0 {
                     cursor_in_padding = true;
@@ -786,12 +786,12 @@ impl Component for Editor {
         if self.is_in_paste {
             self.paste_buffer.push_str(&data);
             if let Some(end_index) = self.paste_buffer.find("\x1b[201~") {
-                let paste_content = self.paste_buffer.slice(0, end_index).clone();
+                let paste_content = self.paste_buffer.slice(0, end_index);
                 if !paste_content.is_empty() {
                     self.handle_paste(&paste_content);
                 }
                 self.is_in_paste = false;
-                let remaining = self.paste_buffer.slice(end_index + 6, self.paste_buffer.len()).clone();
+                let remaining = self.paste_buffer.slice(end_index + 6, self.paste_buffer.len());
                 clear(&mut self.paste_buffer);
                 if !remaining.is_empty() {
                     self.handle_input(&remaining);
@@ -949,7 +949,7 @@ fn merge_paste_markers(text: &JsString, base: Vec<TextSegment>, pastes: &BTreeMa
         {
             if segment.index == start {
                 result.push(TextSegment {
-                    text: text.slice(start, end).clone(),
+                    text: text.slice(start, end),
                     index: start,
                 });
             }
@@ -988,7 +988,7 @@ fn merge_word_paste_markers(
         {
             if start == marker_start {
                 result.push(WordSegment {
-                    segment: text.slice(marker_start, marker_end).clone(),
+                    segment: text.slice(marker_start, marker_end),
                     is_word_like: false,
                 });
             }

@@ -110,7 +110,7 @@ impl PrintState {
 
 /// Runs print mode and returns the process exit code.
 pub async fn run_print_mode(runtime: AgentSessionRuntime, options: PrintModeOptions) -> Result<i32, CallbackError> {
-    let session = runtime.clone().session().clone();
+    let session = runtime.clone().session();
     let (shutdown_complete, _) = tokio::sync::watch::channel(false);
     let state = Arc::new(PrintState {
         mode: options.mode,

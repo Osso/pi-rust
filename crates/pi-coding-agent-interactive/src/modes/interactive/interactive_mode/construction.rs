@@ -8,7 +8,7 @@ impl InteractiveMode {
         options: InteractiveModeOptions,
         terminal: Option<Rc<RefCell<dyn Terminal>>>,
     ) -> Result<Rc<Self>, CallbackError> {
-        let session = runtime.clone().session().clone();
+        let session = runtime.session();
         let settings_handle = session.settings_manager_handle();
         let settings = session.settings_manager();
         let show_hardware_cursor = settings.get_show_hardware_cursor();

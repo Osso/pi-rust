@@ -167,7 +167,7 @@ fn split_scp_like_ref(url: &JsString) -> Option<SplitRef> {
     let (repo_path, reference) = split_reference(&path_with_maybe_ref)?;
     Some(SplitRef {
         repo: js_format!("git@{}:{}", host, repo_path),
-        reference: Some(reference.to_owned()),
+        reference: Some(reference),
     })
 }
 
@@ -198,7 +198,7 @@ fn split_host_path_ref(url: &JsString) -> SplitRef {
     };
     SplitRef {
         repo: js_format!("{}/{}", host, repo_path),
-        reference: Some(reference.to_owned()),
+        reference: Some(reference),
     }
 }
 

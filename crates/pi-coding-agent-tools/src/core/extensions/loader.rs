@@ -141,11 +141,7 @@ fn extension_source(extension_path: &JsString) -> JsString {
     if extension_path.starts_with('<') && extension_path.ends_with('>') {
         let inner = extension_path.slice(1, extension_path.len() - 1);
         let name = inner.split(':').next().unwrap_or_default();
-        if name.is_empty() {
-            "temporary".into()
-        } else {
-            name.to_owned()
-        }
+        if name.is_empty() { "temporary".into() } else { name }
     } else {
         "local".into()
     }
@@ -292,7 +288,7 @@ fn discover_extensions_in_dir(dir: &JsString) -> Vec<JsString> {
         };
         let is_symlink = file_type.is_symlink();
         if (file_type.is_file() || is_symlink) && is_extension_file(&entry_name) {
-            discovered.push(entry_path.clone());
+            discovered.push(entry_path);
             continue;
         }
         if (file_type.is_dir() || is_symlink)
@@ -354,7 +350,7 @@ pub fn discover_extension_paths(
 fn first_party_extension_name(extension_path: &JsString) -> Option<JsString> {
     let prefix = "<first-party:";
     if extension_path.starts_with(prefix) && extension_path.ends_with('>') {
-        return Some(extension_path.slice(prefix.len(), extension_path.len() - 1).to_owned());
+        return Some(extension_path.slice(prefix.len(), extension_path.len() - 1));
     }
     None
 }
@@ -365,7 +361,7 @@ pub fn inline_extension_name(extension_path: &JsString) -> Option<JsString> {
         return Some(name);
     }
     if extension_path.starts_with('<') && extension_path.ends_with('>') {
-        return Some(extension_path.slice(1, extension_path.len() - 1).to_owned());
+        return Some(extension_path.slice(1, extension_path.len() - 1));
     }
     None
 }
@@ -373,7 +369,7 @@ pub fn inline_extension_name(extension_path: &JsString) -> Option<JsString> {
 fn disabled_names(disabled_extensions: &[JsString]) -> Vec<JsString> {
     disabled_extensions
         .iter()
-        .map(|name| name.trim().to_owned())
+        .map(|name| name.trim())
         .filter(|name| !name.is_empty())
         .collect()
 }

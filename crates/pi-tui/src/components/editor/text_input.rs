@@ -88,12 +88,12 @@ impl Editor {
         let before = current_line.slice(0, self.state.cursor_col);
         let after = current_line.slice(self.state.cursor_col, current_line.len());
         if inserted_lines.len() == 1 {
-            self.state.lines[self.state.cursor_line] = before.clone() + &normalized + &after;
+            self.state.lines[self.state.cursor_line] = before + &normalized + &after;
             let col = self.state.cursor_col + normalized.len();
             self.set_cursor_col(col);
         } else {
             let mut lines: Vec<JsString> = self.state.lines[..self.state.cursor_line].to_vec();
-            lines.push(before.clone() + &inserted_lines[0]);
+            lines.push(before + &inserted_lines[0]);
             lines.extend(
                 inserted_lines[1..inserted_lines.len() - 1]
                     .iter()
@@ -120,7 +120,7 @@ impl Editor {
         let line = self.state.lines[self.state.cursor_line].clone();
         let before = line.slice(0, self.state.cursor_col);
         let after = line.slice(self.state.cursor_col, line.len());
-        self.state.lines[self.state.cursor_line] = before.clone() + character + &after;
+        self.state.lines[self.state.cursor_line] = before + character + &after;
         let col = self.state.cursor_col + character.len();
         self.set_cursor_col(col);
         self.emit_change();
@@ -208,8 +208,8 @@ impl Editor {
         self.last_action = None;
         self.push_undo_snapshot();
         let current_line = self.state.lines[self.state.cursor_line].clone();
-        let before = current_line.slice(0, self.state.cursor_col).clone();
-        let after = current_line.slice(self.state.cursor_col, current_line.len()).clone();
+        let before = current_line.slice(0, self.state.cursor_col);
+        let after = current_line.slice(self.state.cursor_col, current_line.len());
         self.state.lines[self.state.cursor_line] = before;
         self.state.lines.insert(self.state.cursor_line + 1, after);
         self.state.cursor_line += 1;
@@ -239,8 +239,7 @@ impl Editor {
         self.cancel_autocomplete();
         let result = self
             .expand_paste_markers(&JsString::join(self.state.lines.iter(), "\n"))
-            .trim()
-            .clone();
+            .trim();
         let pastes = &self.pastes;
         self.kill_ring
             .map(|entry| expand_registered_paste_markers(entry, pastes));

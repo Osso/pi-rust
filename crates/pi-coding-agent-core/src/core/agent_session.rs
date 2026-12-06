@@ -377,7 +377,7 @@ fn collect_extension_tool_entries(
                 ToolDefinitionEntry {
                     definition,
                     html_definition: tool.definition.clone(),
-                    source_info: tool.source_info.clone(),
+                    source_info: tool.source_info,
                 },
             )
         })
@@ -1691,7 +1691,7 @@ impl AgentSession {
             crate::core::extensions::extension_runtime::create_extension_runtime(),
             config.cwd.clone(),
             Arc::clone(&config.session_manager),
-            Arc::new(model_registry.clone()),
+            Arc::new(model_registry),
             Some(Arc::clone(&config.settings_manager)),
         );
 

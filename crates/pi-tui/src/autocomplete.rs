@@ -212,7 +212,7 @@ impl CombinedAutocompleteProvider {
                     }
                     return Some(AutocompleteSuggestions {
                         items: argument_suggestions.unwrap_or_default(),
-                        prefix: argument_text.clone(),
+                        prefix: argument_text,
                     });
                 }
                 if !options.force {
@@ -390,9 +390,9 @@ impl CombinedAutocompleteProvider {
 
         let (search_dir, search_prefix) = if is_root_prefix || parsed.raw_prefix.ends_with("/") {
             let dir = if parsed.raw_prefix.starts_with("~") || expanded_prefix.starts_with("/") {
-                expanded_prefix.clone()
+                expanded_prefix
             } else {
-                posix_join(&[self.base_path.clone(), expanded_prefix.clone()])
+                posix_join(&[self.base_path.clone(), expanded_prefix])
             };
             (dir, JsString::default())
         } else {
@@ -401,7 +401,7 @@ impl CombinedAutocompleteProvider {
             let search_dir = if parsed.raw_prefix.starts_with("~") || expanded_prefix.starts_with("/") {
                 dir
             } else {
-                posix_join(&[self.base_path.clone(), dir.clone()])
+                posix_join(&[self.base_path.clone(), dir])
             };
             (search_dir, file)
         };
@@ -427,14 +427,14 @@ impl CombinedAutocompleteProvider {
             let relative_path = relative_completion_path(&parsed.raw_prefix, &name);
             let relative_path = to_display_path(&relative_path);
             let path_value = if is_directory {
-                relative_path.clone() + "/"
+                relative_path + "/"
             } else {
                 relative_path
             };
             let value = build_completion_value(&path_value, parsed.is_at_prefix, parsed.is_quoted_prefix);
             suggestions.push(AutocompleteItem {
                 value,
-                label: if is_directory { name.clone() + "/" } else { name },
+                label: if is_directory { name + "/" } else { name },
                 description: None,
             });
         }
@@ -528,7 +528,7 @@ impl CombinedAutocompleteProvider {
                 AutocompleteItem {
                     value,
                     label: if entry.is_directory {
-                        entry_name.clone() + "/"
+                        entry_name + "/"
                     } else {
                         entry_name
                     },
@@ -618,21 +618,21 @@ struct PathPrefix {
 fn parse_path_prefix(prefix: &JsString) -> PathPrefix {
     if let Some(raw_prefix) = prefix.strip_prefix("@\"") {
         return PathPrefix {
-            raw_prefix: raw_prefix.clone(),
+            raw_prefix,
             is_at_prefix: true,
             is_quoted_prefix: true,
         };
     }
     if let Some(raw_prefix) = prefix.strip_prefix("\"") {
         return PathPrefix {
-            raw_prefix: raw_prefix.clone(),
+            raw_prefix,
             is_at_prefix: false,
             is_quoted_prefix: true,
         };
     }
     if let Some(raw_prefix) = prefix.strip_prefix("@") {
         return PathPrefix {
-            raw_prefix: raw_prefix.clone(),
+            raw_prefix,
             is_at_prefix: true,
             is_quoted_prefix: false,
         };
@@ -837,7 +837,7 @@ fn strip_leading_wrappers(token: &JsString) -> JsString {
         if result.units().iter().skip(1).any(|unit| *unit == closer) {
             return result;
         }
-        result = result.slice(1, result.len()).clone();
+        result = result.slice(1, result.len());
     }
 }
 
@@ -913,10 +913,10 @@ fn extract_path_prefix(text: &JsString, force_extract: bool) -> Option<JsString>
     let path_prefix = strip_leading_wrappers(&path_prefix);
 
     if force_extract {
-        return Some(path_prefix.clone());
+        return Some(path_prefix);
     }
     if path_prefix.contains("/") || path_prefix.starts_with(".") || path_prefix.starts_with("~/") {
-        return Some(path_prefix.clone());
+        return Some(path_prefix);
     }
     if path_prefix.is_empty() && !text.is_empty() && ends_at_token_start(text) {
         return Some(path_prefix);
@@ -934,7 +934,7 @@ fn relative_completion_path(display_prefix: &JsString, name: &JsString) -> JsStr
             return if dir == "." {
                 JsString::from("~/") + name
             } else {
-                JsString::from("~/") + posix_join(&[dir.clone(), name.clone()])
+                JsString::from("~/") + posix_join(&[dir, name.clone()])
             };
         }
         if display_prefix.starts_with("/") {

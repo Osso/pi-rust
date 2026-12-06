@@ -109,7 +109,7 @@ fn read_non_empty_string(record: &Map, key: &str) -> Result<Option<JsString>, To
             "resume_session {key} must be a non-empty string"
         )));
     }
-    Ok(Some(text.trim().to_owned()))
+    Ok(Some(text.trim()))
 }
 
 fn normalize_resume_session_params(params: &JsValue) -> Result<ResumeSessionParams, ToolError> {

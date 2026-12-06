@@ -729,8 +729,7 @@ fn spawn_runner_exit_observer(
         let stderr = stderr_for_exit
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .trim()
-            .to_owned();
+            .trim();
         let reason = match status {
             Ok(status) => match status.code() {
                 Some(code) => format!("exit code {code}"),

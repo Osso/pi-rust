@@ -357,7 +357,7 @@ pub fn steer_agent(
     let Some(sender_id) = sender_id else {
         return Ok(steering_identity_unavailable(params));
     };
-    let session_id = ctx.session_manager()?.get_session_id().to_owned();
+    let session_id = ctx.session_manager()?.get_session_id();
     let steered = request_agent_steering(
         store,
         &AgentSteeringRequest {

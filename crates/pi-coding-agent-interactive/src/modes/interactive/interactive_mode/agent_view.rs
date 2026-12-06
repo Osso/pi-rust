@@ -891,7 +891,7 @@ impl InteractiveMode {
             return true;
         };
         self.show_status(JsString::from("Requesting cancellation for ") + &agent.display_name + "...");
-        let display_name = agent.display_name.clone();
+        let display_name = agent.display_name;
         let id = self.ui_id.get();
         tokio::task::spawn_local(async move {
             let cancelled = cancel(agent_id).await;

@@ -95,7 +95,7 @@ impl InteractiveMode {
             let mut slash = SlashCommand::new(&template.name);
             slash.description =
                 self.prefix_autocomplete_description(Some(&template.description), Some(&template.source_info));
-            slash.argument_hint = template.argument_hint.clone();
+            slash.argument_hint = template.argument_hint;
             commands.push(CommandEntry::Command(slash));
         }
 

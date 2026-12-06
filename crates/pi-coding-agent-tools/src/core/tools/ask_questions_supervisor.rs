@@ -241,8 +241,7 @@ fn find_main_session_id(context: &ExtensionContext) -> Result<Option<JsString>, 
     let session_id = context
         .session_manager()
         .map_err(|error| CallbackError::new(error.message))?
-        .get_session_id()
-        .clone();
+        .get_session_id();
     Ok(Some(session_id))
 }
 

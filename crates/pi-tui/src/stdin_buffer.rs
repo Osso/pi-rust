@@ -525,7 +525,7 @@ fn extract_complete_sequences(buffer: &JsString) -> (Vec<JsString>, JsString) {
             }
 
             if !emitted {
-                return (sequences, remaining.clone());
+                return (sequences, remaining);
             }
         } else {
             let length = first_code_point_length(&remaining);

@@ -638,7 +638,7 @@ fn capture_inbox(context: &ExtensionContext) -> Result<InboxTarget, ToolError> {
     };
     Ok(InboxTarget {
         db,
-        path: path.to_owned(),
+        path,
         recipient: RuntimeMailboxAddress {
             session_id: manager.get_session_id(),
             agent_id: context

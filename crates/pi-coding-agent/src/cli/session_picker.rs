@@ -168,7 +168,6 @@ pub async fn select_session<T: 'static>(
         })
     };
     let on_exit = {
-        let sender = sender.clone();
         Rc::new(move || {
             let _ = sender.send(SelectEvent::Exited);
         })
@@ -190,7 +189,7 @@ pub async fn select_session<T: 'static>(
             rename_session: None,
             show_rename_hint: Some(false),
             keybindings: Some(keybindings),
-            control_db_path: control_db_path.clone(),
+            control_db_path,
             archived_sessions_loader: options
                 .archived_sessions_loader
                 .map(|loader| session_list_loader(loader, true)),

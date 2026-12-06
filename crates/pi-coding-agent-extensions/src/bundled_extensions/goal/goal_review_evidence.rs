@@ -283,7 +283,7 @@ pub fn create_goal_review_evidence_controller(
 impl GoalReviewEvidenceController {
     pub fn append_input(&self, event: &InputEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         if event.source != InputSource::Extension && !event.text.is_empty() {
-            let session_id = ctx.session_manager()?.get_session_id().clone();
+            let session_id = ctx.session_manager()?.get_session_id();
             self.record_user_message(session_id, event.text.clone());
         }
         append_input_evidence(event, ctx)
@@ -291,7 +291,7 @@ impl GoalReviewEvidenceController {
 
     pub fn append_tool_result(&self, event: &ToolResultEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         append_end_turn_evidence(event, ctx)?;
-        let session_id = ctx.session_manager()?.get_session_id().clone();
+        let session_id = ctx.session_manager()?.get_session_id();
         if let Some(request) = queued_question_request(event) {
             self.sessions
                 .lock()
@@ -313,7 +313,7 @@ impl GoalReviewEvidenceController {
         event: &RuntimeMailboxEvent,
         ctx: &ExtensionContext,
     ) -> Result<(), HandlerError> {
-        let session_id = ctx.session_manager()?.get_session_id().clone();
+        let session_id = ctx.session_manager()?.get_session_id();
         if let Some(request_id) = read_queued_question_request_id(&event.message, &session_id) {
             let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(session) = sessions.get_mut(&session_id) {

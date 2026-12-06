@@ -293,12 +293,8 @@ pub fn create_tool_definition(name: ToolName, cwd: &JsString, options: ToolsOpti
         ToolName::Grep => grep::create_grep_tool_definition(cwd, options.grep.unwrap_or_default()),
         ToolName::Find => find::create_find_tool_definition(cwd, options.find.unwrap_or_default()),
         ToolName::Ls => ls::create_ls_tool_definition(cwd, options.ls.unwrap_or_default()),
-        ToolName::Outline => {
-            code_index::create_outline_tool_definition(cwd, options.code_index.clone().unwrap_or_default())
-        }
-        ToolName::Symbol => {
-            code_index::create_symbol_tool_definition(cwd, options.code_index.clone().unwrap_or_default())
-        }
+        ToolName::Outline => code_index::create_outline_tool_definition(cwd, options.code_index.unwrap_or_default()),
+        ToolName::Symbol => code_index::create_symbol_tool_definition(cwd, options.code_index.unwrap_or_default()),
         ToolName::References => {
             code_index::create_references_tool_definition(cwd, options.code_index.unwrap_or_default())
         }
@@ -328,8 +324,8 @@ pub fn create_tool(name: ToolName, cwd: &JsString, options: ToolsOptions) -> Arc
         ToolName::Grep => grep::create_grep_tool(cwd, options.grep.unwrap_or_default()),
         ToolName::Find => find::create_find_tool(cwd, options.find.unwrap_or_default()),
         ToolName::Ls => ls::create_ls_tool(cwd, options.ls.unwrap_or_default()),
-        ToolName::Outline => code_index::create_outline_tool(cwd, options.code_index.clone().unwrap_or_default()),
-        ToolName::Symbol => code_index::create_symbol_tool(cwd, options.code_index.clone().unwrap_or_default()),
+        ToolName::Outline => code_index::create_outline_tool(cwd, options.code_index.unwrap_or_default()),
+        ToolName::Symbol => code_index::create_symbol_tool(cwd, options.code_index.unwrap_or_default()),
         ToolName::References => code_index::create_references_tool(cwd, options.code_index.unwrap_or_default()),
         ToolName::EndTurn
         | ToolName::ChangeWorkingDirectory

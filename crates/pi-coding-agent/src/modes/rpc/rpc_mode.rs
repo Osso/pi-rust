@@ -192,7 +192,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
     take_over_stdout();
     let (session, agent_dir) = {
         let runtime = runtime.clone();
-        (runtime.session().clone(), Some(runtime.services().agent_dir.clone()))
+        (runtime.session(), Some(runtime.services().agent_dir))
     };
     let state = Arc::new(RpcState {
         session: Mutex::new(session),

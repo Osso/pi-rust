@@ -531,7 +531,7 @@ fn extension_flags_from_loader(resource_loader: &Arc<dyn ResourceLoader>) -> Vec
                 crate::core::extensions::types::FlagValue::Boolean(value) => ExtensionFlagDefault::Boolean(*value),
                 crate::core::extensions::types::FlagValue::String(value) => ExtensionFlagDefault::String(value.clone()),
             }),
-            extension_path: flag.extension_path.clone(),
+            extension_path: flag.extension_path,
         })
         .collect()
 }
@@ -792,7 +792,7 @@ fn bootstrap_main(args: &[String], options: &MainOptions) -> Result<MainBootstra
             terminal: Rc::new(RefCell::new(pi_tui::terminal::ProcessTerminal::new())),
         }),
         fetch: Arc::clone(&fetch),
-        extension_factories: package_command_extension_factories.clone(),
+        extension_factories: package_command_extension_factories,
     };
 
     Ok(MainBootstrap {
@@ -1291,8 +1291,8 @@ async fn run_started_main(
     let (services, session, model_fallback_message, diagnostics) = {
         let runtime = runtime.clone();
         (
-            runtime.services().clone(),
-            runtime.session().clone(),
+            runtime.services(),
+            runtime.session(),
             runtime.model_fallback_message(),
             runtime.diagnostics().to_vec(),
         )

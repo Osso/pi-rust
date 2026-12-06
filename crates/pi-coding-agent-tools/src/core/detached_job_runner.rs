@@ -448,7 +448,7 @@ fn launch_detached_bash_job(
     let runner_pid = crate::core::detached_bash_runner::launch_detached_bash_runner(&manifest_path, None)
         .map_err(|error| DetachedJobError::Launch(error.message().clone()))?;
     let process_identity =
-        read_process_identity(runner_pid).map_err(|error| DetachedJobError::Launch(error.message.clone()))?;
+        read_process_identity(runner_pid).map_err(|error| DetachedJobError::Launch(error.message))?;
     let manifest = DetachedBashLaunchManifestData {
         activation_path: activation_path.clone(),
         args: input.args.clone(),

@@ -49,7 +49,7 @@ pub fn rename_agent(ctx: &ExtensionContext, params: RenameAgentParams) -> Result
         }
     };
     let agent_id = agent.id.clone();
-    let display_name = agent.display_name.clone();
+    let display_name = agent.display_name;
     let display_name_json = pi_js_compat::js_json::stringify_lossless(&JsValue::String(display_name.clone()));
     let text = js_format!("Renamed {} to {}.", agent_id, display_name_json);
     let details = JsValue::object([

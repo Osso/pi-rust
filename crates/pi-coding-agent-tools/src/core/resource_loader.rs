@@ -346,7 +346,7 @@ pub fn load_project_context_files(cwd: &JsString, agent_dir: &JsString) -> Resul
     let global_project_memory_real_path =
         canonicalize_path(node_join(&resolved_agent_dir, PROJECT_MEMORY_RELATIVE_PATH.join("/")));
     let ancestor_dirs = list_ancestor_dirs(&resolved_cwd);
-    let mut instruction_dirs = vec![resolved_agent_dir.clone()];
+    let mut instruction_dirs = vec![resolved_agent_dir];
     instruction_dirs.extend(ancestor_dirs.iter().cloned());
     let (_, files_by_dir) = load_instruction_context_files_from_dirs(&instruction_dirs);
     let mut context_files = Vec::new();
@@ -836,7 +836,7 @@ impl DefaultResourceLoader {
         self.settings()
             .get_disabled_extensions()
             .into_iter()
-            .map(|name| name.trim().to_owned())
+            .map(|name| name.trim())
             .filter(|name| !name.is_empty())
             .collect()
     }
@@ -1294,7 +1294,7 @@ impl DefaultResourceLoader {
         crate::core::extensions::apply_flag_defaults_in_order(&ordered_extensions, &pre_trust.runtime);
 
         let mut errors = pre_trust.errors.clone();
-        errors.extend(remaining_extensions.errors.clone());
+        errors.extend(remaining_extensions.errors);
         let mut extensions_result = LoadExtensionsResult {
             extensions: ordered_extensions,
             errors,
@@ -1528,11 +1528,7 @@ impl DefaultResourceLoader {
             return Ok(create_synthetic_source_info(
                 file_path,
                 &crate::core::source_info::SyntheticSourceInfoOptions {
-                    source: if source.is_empty() {
-                        "temporary".into()
-                    } else {
-                        source.to_owned()
-                    },
+                    source: if source.is_empty() { "temporary".into() } else { source },
                     scope: Some(SourceScope::Temporary),
                     origin: Some(SourceOrigin::TopLevel),
                     base_dir: None,
@@ -1582,7 +1578,7 @@ impl DefaultResourceLoader {
         let metadata =
             fs::metadata(encode_node_utf8(&normalized_path)).map_err(|error| JsString::from(error.to_string()))?;
         let base_dir = if metadata.is_dir() {
-            normalized_path.clone()
+            normalized_path
         } else {
             node_dirname(&normalized_path)
         };
@@ -1961,7 +1957,7 @@ fn map_skill_path(resource: &ResolvedResource, metadata_by_path: &mut IndexMap<J
         metadata_by_path
             .entry(skill_file.clone())
             .or_insert_with(|| resource.metadata.clone());
-        return skill_file.clone();
+        return skill_file;
     }
     resource.path.clone()
 }
@@ -2013,7 +2009,7 @@ fn dedupe_themes(themes: Vec<Theme>) -> LoadedThemes {
             diagnostics.push(ResourceDiagnostic {
                 diagnostic_type: ResourceDiagnosticType::Collision,
                 message: js_format!("name \"{}\" collision", name),
-                path: theme.source_path.clone(),
+                path: theme.source_path,
                 collision: Some(ResourceCollision {
                     resource_type: ResourceType::Theme,
                     name,

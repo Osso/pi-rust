@@ -146,7 +146,7 @@ pub fn strip_bom(content: impl Into<JsString>) -> StripBomResult {
     match content.strip_prefix('\u{feff}') {
         Some(text) => StripBomResult {
             bom: "\u{feff}".into(),
-            text: text.to_owned(),
+            text,
         },
         None => StripBomResult {
             bom: JsString::default(),

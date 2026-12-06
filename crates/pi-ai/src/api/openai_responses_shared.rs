@@ -1318,7 +1318,7 @@ fn append_responses_reasoning_delta(
     }
     sender.push(AssistantMessageEvent::ThinkingDelta {
         content_index,
-        delta: delta.to_owned(),
+        delta,
         partial: output.clone(),
     });
 }

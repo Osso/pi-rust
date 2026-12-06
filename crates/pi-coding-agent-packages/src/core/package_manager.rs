@@ -782,7 +782,7 @@ impl DefaultPackageManager {
             .await?;
 
         let global_base_dir = self.agent_dir.clone();
-        let project_base_dir = node_join(&self.cwd, &config::package_config().config_dir_name).clone();
+        let project_base_dir = node_join(&self.cwd, &config::package_config().config_dir_name);
 
         for resource_type in ResourceType::ALL {
             self.resolve_local_entries(
@@ -1065,7 +1065,7 @@ fn package_manager_basename(command: &JsString) -> JsString {
     if lower.ends_with(".exe") {
         return basename.slice(0, basename.len() - 4);
     }
-    basename.to_owned()
+    basename
 }
 
 fn parse_npm_spec(spec: &JsString) -> (JsString, Option<JsString>) {

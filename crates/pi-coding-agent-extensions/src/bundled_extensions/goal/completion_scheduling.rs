@@ -223,8 +223,8 @@ pub fn create_goal_completion_scheduler(
 ) -> CompletionWaitScheduler {
     let append_status = status.append_callback();
     let errors = append_status.clone();
-    let mission_on_complete = mission.clone();
-    let work_on_complete = goal_work.clone();
+    let mission_on_complete = mission;
+    let work_on_complete = goal_work;
     let pi_on_continue = pi.clone();
     create_completion_wait_scheduler(CompletionSchedulingOptions {
         pi,

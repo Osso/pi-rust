@@ -425,7 +425,7 @@ impl Component for Input {
         let total_width = visible_width(&display_value);
 
         let (visible_text, cursor_display) = if total_width < available_width {
-            (display_value.clone(), initial_cursor)
+            (display_value, initial_cursor)
         } else {
             let scroll_width = if self.cursor == self.value.len() {
                 available_width.saturating_sub(1)

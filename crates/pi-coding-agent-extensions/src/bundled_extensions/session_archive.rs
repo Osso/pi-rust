@@ -104,7 +104,7 @@ async fn confirm_delete(ctx: &ExtensionCommandContext, running: usize) -> Result
 }
 
 async fn close_running_children(pi: &ExtensionApi, ctx: &ExtensionCommandContext) -> Result<bool, HandlerError> {
-    let owner_session_id = ctx.session_manager()?.get_session_id().to_owned();
+    let owner_session_id = ctx.session_manager()?.get_session_id();
     let mut request = EventRequest::new(JsValue::object([
         ("ownerSessionId", JsValue::String(owner_session_id)),
         ("reason", JsValue::String("closed by /delete".into())),

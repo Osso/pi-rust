@@ -966,7 +966,7 @@ async fn load_attach_session_target(
         ));
     }
     let session_manager = ctx.session_manager()?;
-    let session_dir = session_manager.get_session_dir().to_owned();
+    let session_dir = session_manager.get_session_dir();
     if let Some(path) = selectors.1 {
         let control_db_path = ctx.control_db_path()?;
         let restored_path = match control_db_path.as_ref() {
@@ -1197,7 +1197,7 @@ fn recover_and_publish_dead_agent(input: &RecoverAgentsInput, agent: &AgentSnaps
     let Some(dead_ownership) = dead_ownership else {
         return Ok(());
     };
-    let owner_session_id = input.ctx.session_manager()?.get_session_id().to_owned();
+    let owner_session_id = input.ctx.session_manager()?.get_session_id();
     let recovered = coordinator
         .recover_dead_child(&crate::core::lifecycle_coordinator::RecoverDeadChildCommandInput {
             agent: agent.clone(),

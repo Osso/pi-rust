@@ -261,7 +261,7 @@ fn parse_release_payload(body: &JsString) -> Result<Option<LatestPiRelease>, Cal
     let Some(version) = data.get("version").and_then(JsValue::as_string) else {
         return Ok(None);
     };
-    let version = version.trim().to_owned();
+    let version = version.trim();
     if version.is_empty() {
         return Ok(None);
     }

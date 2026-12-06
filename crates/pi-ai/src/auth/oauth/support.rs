@@ -303,7 +303,7 @@ pub fn parse_authorization_input(input: &pi_js_compat::js_json::JsString) -> Aut
     }
 
     AuthorizationInput {
-        code: Some(value.to_owned()),
+        code: Some(value),
         state: None,
     }
 }

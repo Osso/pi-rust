@@ -3696,7 +3696,7 @@ impl ExtensionApi {
         extension.commands.insert(
             name.to_owned(),
             RegisteredCommand {
-                name: name.to_owned(),
+                name,
                 source_info,
                 description,
                 get_argument_completions,

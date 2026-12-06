@@ -424,7 +424,7 @@ impl FixedCell {
             if state.disposed {
                 return false;
             }
-            state.value = value.clone();
+            state.value = value;
         }
         match &self.writer {
             FixedCellWriter::Immediate(renderer) => match renderer.upgrade() {

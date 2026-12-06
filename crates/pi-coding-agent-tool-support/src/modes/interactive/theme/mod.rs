@@ -786,7 +786,7 @@ fn get_custom_theme_infos() -> Result<Vec<ThemeInfo>, ThemeError> {
         }
         let theme_path = js_format!("{}/{}", directory, file);
         if let Ok(custom_theme) = load_theme_from_path(&theme_path, None)
-            && let Some(name) = custom_theme.name.clone().filter(|name| !name.is_empty())
+            && let Some(name) = custom_theme.name.filter(|name| !name.is_empty())
         {
             result.push(ThemeInfo {
                 name,

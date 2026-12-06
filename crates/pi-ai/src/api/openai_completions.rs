@@ -1287,7 +1287,7 @@ fn ensure_tool_call_block(
         apply_pending_reasoning_detail(tool_call_block, &id, pending);
     }
     if tool_call_block.name.is_empty() && !name.is_empty() {
-        tool_call_block.name = name.to_owned();
+        tool_call_block.name = name;
     }
     (index, created)
 }
@@ -1441,7 +1441,7 @@ fn append_chat_text_deltas(
         }
         sender.push(AssistantMessageEvent::ThinkingDelta {
             content_index: index,
-            delta: delta_text.to_owned(),
+            delta: delta_text,
             partial: output.clone(),
         });
     }
@@ -1539,7 +1539,7 @@ fn append_chat_tool_deltas(
                         block.thought_signature = Some(serialized);
                     }
                 } else {
-                    pending_reasoning_details.insert(id.to_owned(), serialized);
+                    pending_reasoning_details.insert(id, serialized);
                 }
             }
         }

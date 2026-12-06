@@ -73,7 +73,7 @@ impl ErrorStatusScheduler {
 
     pub fn schedule(&self, ctx: ExtensionContext, message: &JsString) -> Result<(), HandlerError> {
         let session = ctx.session_manager()?;
-        let session_id = session.get_session_id().clone();
+        let session_id = session.get_session_id();
         self.clear_session(&session_id);
         let settings = ctx.settings_manager()?;
         let retry_delay_ms = match settings {

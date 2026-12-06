@@ -303,7 +303,7 @@ pub async fn show_startup_selector<T: Clone + 'static>(
     let labels: Vec<JsString> = options.iter().map(|(label, _)| label.clone()).collect();
     let (sender, receiver) = channel::<Option<JsString>>();
     let select_sender = sender.clone();
-    let cancel_sender = sender.clone();
+    let cancel_sender = sender;
     let request_render = {
         let ui = Rc::clone(&ui);
         Rc::new(move || ui.request_render(false)) as Rc<dyn Fn()>

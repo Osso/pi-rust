@@ -560,15 +560,11 @@ pub fn prefix_ignore_pattern(line: impl Into<JsString>, prefix: &JsString) -> Op
         return None;
     }
     if prefix.is_empty() {
-        return Some(line.clone());
+        return Some(line);
     }
 
     let negated = line.starts_with('!');
-    let pattern = if negated {
-        line.slice(1, line.len())
-    } else {
-        line.clone()
-    };
+    let pattern = if negated { line.slice(1, line.len()) } else { line };
     let without_trailing_slash = pattern.strip_suffix("/").unwrap_or(pattern.clone());
     let anchored = pattern.starts_with("/") || without_trailing_slash.contains('/');
     let relative_pattern = pattern.strip_prefix("/").unwrap_or(pattern);

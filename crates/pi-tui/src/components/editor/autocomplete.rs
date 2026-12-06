@@ -367,7 +367,7 @@ impl Editor {
         let item = AutocompleteItem {
             value: selected.value.clone(),
             label: selected.label.clone(),
-            description: selected.description.clone(),
+            description: selected.description,
         };
         self.push_undo_snapshot();
         self.last_action = None;

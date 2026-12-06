@@ -166,10 +166,7 @@ fn icu_segments(text: &JsString) -> Vec<WordSegment> {
             {
                 previous.segment.push_str(&segment);
             } else {
-                segments.push(WordSegment {
-                    segment: segment.clone(),
-                    is_word_like,
-                });
+                segments.push(WordSegment { segment, is_word_like });
             }
         }
         start = end;

@@ -575,7 +575,7 @@ fn apply_detached_pyrun_runtime_commands(
                         control_db_path: manifest.data.control_db_path.clone(),
                         identity: identity.clone(),
                         reply_to: status.reply_to.clone(),
-                        request_id: status.request_id.clone(),
+                        request_id: status.request_id,
                         runner_address: manifest.data.runner_address.clone(),
                         session_path: manifest.data.session_path.clone(),
                         status: pi_js_compat::js_json!({
@@ -591,7 +591,7 @@ fn apply_detached_pyrun_runtime_commands(
                 let mut control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if control.cancel.is_none() {
                     control.cancel = Some(cancel.clone());
-                    control.identity = Some(cancel.identity.clone());
+                    control.identity = Some(cancel.identity);
                     abort.abort(None);
                 }
             }

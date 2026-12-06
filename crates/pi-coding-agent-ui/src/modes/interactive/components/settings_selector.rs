@@ -785,7 +785,7 @@ impl SettingsSelectorComponent {
         let follow_up_key = key_display_text("app.message.followUp");
         let current_warnings = Rc::new(RefCell::new(config.warnings.clone()));
 
-        let mut items = base_items(&config, &callbacks, &follow_up_key, current_warnings.clone());
+        let mut items = base_items(&config, &callbacks, &follow_up_key, current_warnings);
 
         insert_image_settings(&mut items, &config, supports_images);
         insert_editor_and_terminal_settings(&mut items, &config);
@@ -918,7 +918,7 @@ fn base_items(
             id: "theme".into(),
             label: "Theme".into(),
             description: Some("Color theme for the interface".into()),
-            current_value: current_theme.clone(),
+            current_value: current_theme,
             values: None,
             submenu: Some(Rc::new(move |current_value: &JsString, done: SubmenuDone| {
                 let callbacks = callbacks_for_theme.clone();

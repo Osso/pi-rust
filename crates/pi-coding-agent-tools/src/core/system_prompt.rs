@@ -83,7 +83,7 @@ fn build_tool_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> 
     let mut guidelines_set: HashSet<JsString> = HashSet::new();
     let mut add_guideline = |guideline: JsString| {
         if guidelines_set.insert(guideline.to_owned()) {
-            guidelines_list.push(guideline.to_owned());
+            guidelines_list.push(guideline);
         }
     };
 

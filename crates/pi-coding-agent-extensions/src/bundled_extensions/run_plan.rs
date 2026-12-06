@@ -195,10 +195,7 @@ fn resolve_plan_file(cwd: &JsString, args: &JsString) -> Result<ActivePlan, Hand
         trimmed
     };
     let path = node_resolve(cwd, &file).map_err(|error| HandlerError::new(error.message().clone()))?;
-    Ok(ActivePlan {
-        file: file.to_owned(),
-        path,
-    })
+    Ok(ActivePlan { file, path })
 }
 
 fn build_plan_prompt(item: &JsString, plan_file: &JsString) -> JsString {

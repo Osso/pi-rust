@@ -269,7 +269,6 @@ fn spawn_external_editor(command: &JsString, file: &Path) -> Result<(tokio::proc
     let Some(executable) = parts.next() else {
         return Err(editor_failure("Missing external editor command"));
     };
-    let executable = executable.to_owned();
     let arguments: Vec<_> = parts.collect();
     validate_external_editor_arguments(&executable, &arguments)?;
     let mut process = if cfg!(target_os = "windows") {

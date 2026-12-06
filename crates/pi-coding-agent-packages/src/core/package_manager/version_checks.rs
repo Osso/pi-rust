@@ -222,8 +222,7 @@ impl DefaultPackageManager {
         let branch = origin_head_ref
             .trim()
             .strip_prefix("refs/remotes/origin/")
-            .unwrap_or_default()
-            .to_owned();
+            .unwrap_or_default();
         if branch.is_empty() {
             let _ = head;
             return Ok(GitUpdateTargetSpec {

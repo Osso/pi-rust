@@ -514,7 +514,7 @@ static REMOTE_TOOL_SESSIONS: LazyLock<Mutex<HashMap<CacheKey, CacheEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn remote_tool_session_key(ctx: &ExtensionContext, host: JsString, cwd: JsString) -> Result<CacheKey, HandlerError> {
-    let session_id = ctx.session_manager()?.get_session_id().to_owned();
+    let session_id = ctx.session_manager()?.get_session_id();
     // Tool execution IDs are per-call, not the identity of the requesting agent.
     let agent_id = ctx.multi_agent_agent_id()?.unwrap_or_else(|| "main".into());
     Ok(CacheKey {

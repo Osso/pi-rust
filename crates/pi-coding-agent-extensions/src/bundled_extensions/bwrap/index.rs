@@ -284,7 +284,7 @@ async fn run_json_in_sandbox(
                     .unwrap_or_else(|| "null".to_owned())
             )
         } else {
-            trimmed.to_owned()
+            trimmed
         });
     }
     js_json::parse_lossless(&stdout_text).map_err(|error| error.into_message())

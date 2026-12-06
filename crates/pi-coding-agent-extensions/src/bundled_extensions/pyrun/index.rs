@@ -149,7 +149,7 @@ fn create_executor_state(
         let runner_options = PyrunRunnerOptions {
             command: Some(resolved.command),
             args: Some(resolved.args),
-            cwd: Some(cwd.clone()),
+            cwd: Some(cwd),
             env: Some(resolved.env.into_iter().collect()),
             ..Default::default()
         };
@@ -460,7 +460,7 @@ fn list_resolvable_sessions(ctx: &ExtensionContext) -> Result<Vec<SessionInfo>, 
     let session = ctx.session_manager()?;
     let (cwd, session_dir) = {
         let manager = session;
-        (manager.get_cwd().to_owned(), manager.get_session_dir().to_owned())
+        (manager.get_cwd(), manager.get_session_dir())
     };
     let control_db_path = ctx.control_db_path()?;
     let local = SessionManager::list(&cwd, Some(&session_dir), None, control_db_path.as_ref())

@@ -43,7 +43,7 @@ pub fn select_config(
     terminal: Rc<RefCell<dyn Terminal>>,
 ) -> Result<SelectConfigOutcome, pi_ai::request::CallbackError> {
     let theme = options.settings_manager.borrow().get_theme_setting().cloned();
-    init_theme(theme.as_ref(), true).map_err(|error| error.message().clone())?;
+    init_theme(theme.as_ref(), true).map_err(|error| error.message())?;
     crate::core::keybindings::KeybindingsManager::create(Some(&options.agent_dir))
         .map_err(pi_ai::request::CallbackError::from)?
         .install();
@@ -52,7 +52,7 @@ pub fn select_config(
     let ui = TUI::with_options(terminal, None, Some(PathBuf::from(encode_node_utf8(&agent_dir))));
     let (sender, receiver) = channel::<SelectConfigOutcome>();
     let close_sender = sender.clone();
-    let exit_sender = sender.clone();
+    let exit_sender = sender;
     let request_render = {
         let ui = Rc::clone(&ui);
         Rc::new(move || ui.request_render(false)) as Rc<dyn Fn()>

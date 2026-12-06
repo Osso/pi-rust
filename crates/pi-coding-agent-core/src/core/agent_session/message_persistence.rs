@@ -97,7 +97,7 @@ impl AgentSession {
     }
 
     pub(super) fn write_last_assistant_control_message(&self, message: &AssistantMessage) {
-        let content = get_assistant_message_text(message).trim().to_owned();
+        let content = get_assistant_message_text(message).trim();
         if content.is_empty() {
             return;
         }

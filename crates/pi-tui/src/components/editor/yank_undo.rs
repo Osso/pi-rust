@@ -30,14 +30,14 @@ impl Editor {
             let current_line = self.state.lines[self.state.cursor_line].clone();
             let before = current_line.slice(0, self.state.cursor_col);
             let after = current_line.slice(self.state.cursor_col, current_line.len());
-            self.state.lines[self.state.cursor_line] = before.clone() + text + &after;
+            self.state.lines[self.state.cursor_line] = before + text + &after;
             self.yank_end_col = self.state.cursor_col + text.len();
             self.set_cursor_col(self.yank_end_col);
         } else {
             let current_line = self.state.lines[self.state.cursor_line].clone();
             let before = current_line.slice(0, self.state.cursor_col);
             let after = current_line.slice(self.state.cursor_col, current_line.len());
-            self.state.lines[self.state.cursor_line] = before.clone() + &lines[0];
+            self.state.lines[self.state.cursor_line] = before + &lines[0];
             for (offset, line) in lines[1..lines.len() - 1].iter().enumerate() {
                 self.state
                     .lines
@@ -71,10 +71,9 @@ impl Editor {
             let after_cursor = self.state.lines[self.state.cursor_line]
                 .slice(self.yank_end_col, self.state.lines[self.state.cursor_line].len());
             let before_yank = self.state.lines[start_line].slice(0, start_col);
-            self.state.lines.splice(
-                start_line..start_line + yank_lines.len(),
-                [before_yank.clone() + &after_cursor],
-            );
+            self.state
+                .lines
+                .splice(start_line..start_line + yank_lines.len(), [before_yank + &after_cursor]);
             self.state.cursor_line = start_line;
             self.set_cursor_col(start_col);
         }

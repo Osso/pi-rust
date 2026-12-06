@@ -455,7 +455,6 @@ pub fn effort_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         Some("Set model effort level (depends on selected model)".into()),
         None,
         {
-            let state = state.clone();
             let pi = pi.clone();
             Arc::new(move |args, ctx| {
                 let state = state.clone();
@@ -529,7 +528,6 @@ fn register_delegation_control(pi: &ExtensionApi, state: DelegationState) -> Res
     .map_err(HandlerError::new)?;
 
     pi.on_before_agent_start({
-        let state = state.clone();
         move |event: BeforeAgentStartEvent,
               ctx|
               -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {

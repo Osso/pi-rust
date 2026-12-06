@@ -797,7 +797,7 @@ fn build_search_entry(
     SessionHistorySearchEntry {
         id: entry_id,
         timestamp: searchable.entry.timestamp().cloned().unwrap_or_default(),
-        entry_type: searchable.entry.entry_type().to_owned(),
+        entry_type: searchable.entry.entry_type(),
         role: searchable.role,
         content: searchable.content,
         matched,

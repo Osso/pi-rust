@@ -373,7 +373,7 @@ impl InteractiveMode {
             tool.update_result(
                 ToolExecutionResult {
                     content: partial_result.content.clone(),
-                    details: partial_result.details.clone(),
+                    details: partial_result.details,
                     is_error: false,
                 },
                 true,
@@ -403,7 +403,7 @@ impl InteractiveMode {
             tool.update_result(
                 ToolExecutionResult {
                     content: result.content.clone(),
-                    details: result.details.clone(),
+                    details: result.details,
                     is_error,
                 },
                 false,

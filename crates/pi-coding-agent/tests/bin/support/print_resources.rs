@@ -162,7 +162,7 @@ fn register_print_session_entries(
     }
     if shutdown_entry {
         let append = api.clone();
-        let trace_root = lifecycle_root.clone();
+        let trace_root = lifecycle_root;
         api.on_session_shutdown(
             move |_event: pi_coding_agent::core::extensions::types::SessionShutdownEvent,
                   _context: pi_coding_agent::core::extensions::ExtensionContext| {

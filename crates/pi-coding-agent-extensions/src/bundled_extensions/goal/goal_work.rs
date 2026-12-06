@@ -59,7 +59,7 @@ impl GoalWorkStarter {
     }
 
     pub fn start(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
-        let session_id = ctx.session_manager()?.get_session_id().clone();
+        let session_id = ctx.session_manager()?.get_session_id();
         if !self.claim_start(&session_id, ctx)? {
             return Ok(());
         }
@@ -75,7 +75,7 @@ impl GoalWorkStarter {
     }
 
     pub fn run_started(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
-        let session_id = ctx.session_manager()?.get_session_id().clone();
+        let session_id = ctx.session_manager()?.get_session_id();
         self.lock_state().pending_starts.remove(&session_id);
         Ok(())
     }

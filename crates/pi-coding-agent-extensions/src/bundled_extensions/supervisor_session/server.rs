@@ -282,7 +282,7 @@ impl SupervisorSessionServer {
         lock(&self.open_escalations).insert(request_id, controller);
         let ui = context.ui()?;
         let notification_session = desktop_notification_session(&context)?;
-        let supervisor_session_id = notification_session.session_id.clone();
+        let supervisor_session_id = notification_session.session_id;
         let server = Arc::clone(self);
         tokio::spawn(async move {
             let result = ask_questions_in_ui(context, questions, Some(signal)).await;

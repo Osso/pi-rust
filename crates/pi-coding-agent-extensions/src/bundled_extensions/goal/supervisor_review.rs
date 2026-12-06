@@ -111,7 +111,7 @@ pub fn review_goal_with_resident_supervisor(
             let control_db_path = get_control_db_path(&get_user_state_root().map_err(HandlerError::from)?);
             let cwd = input.ctx.cwd()?;
             let session = input.ctx.session_manager()?;
-            let sender_session_id = session.get_session_id().clone();
+            let sender_session_id = session.get_session_id();
             let project_id = resolve_supervisor_project_for_cwd(&cwd, &kb_dir).map_err(HandlerError::new)?;
             let response = request_supervisor_decision(&RequestSupervisorDecisionInput {
                 control_db_path,

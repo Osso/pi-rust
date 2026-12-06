@@ -1392,7 +1392,7 @@ impl SessionSelectorComponent {
             self.exit_rename_mode();
             return;
         };
-        let next = value.trim().to_owned();
+        let next = value.trim();
         let future = rename(path, (!next.is_empty()).then_some(next));
         self.queue_task(Box::pin(async move { SelectorCompletion::Rename(future.await) }));
     }

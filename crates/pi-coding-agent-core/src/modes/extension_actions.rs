@@ -28,7 +28,7 @@ pub fn command_context_actions(session: SharedSession, runtime: SharedRuntime) -
     let navigate_tree_session = Arc::clone(&session);
     let switch_session_runtime = runtime.clone();
     let reload_runtime = runtime.clone();
-    let restart_runtime = runtime.clone();
+    let restart_runtime = runtime;
     ExtensionCommandContextActions {
         show_approval_selector: Arc::new(|| Ok(())),
         show_sandbox_selector: Arc::new(|| Ok(())),

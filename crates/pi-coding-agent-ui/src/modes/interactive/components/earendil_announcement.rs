@@ -57,7 +57,7 @@ impl EarendilAnnouncementComponent {
         container.add_child(component(Spacer::new(1)));
 
         if let Some(image_base64) = load_image_base64() {
-            let fallback_theme = theme.clone();
+            let fallback_theme = theme;
             let image_theme = Rc::new(ImageTheme {
                 fallback_color: Rc::new(move |text: &JsString| fallback_theme.fg(ThemeColor::Muted, text)),
             });

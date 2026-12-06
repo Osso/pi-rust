@@ -359,7 +359,7 @@ fn parse_osc8_hyperlink(ansi_code: &JsString) -> Option<Option<ActiveHyperlink>>
     }
     Some(Some(ActiveHyperlink {
         params: params.clone(),
-        url: url.clone(),
+        url,
         terminator,
     }))
 }

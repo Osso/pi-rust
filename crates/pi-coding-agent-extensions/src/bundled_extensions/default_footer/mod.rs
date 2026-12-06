@@ -516,7 +516,7 @@ fn build_footer_factory(
             );
             component.add_branch_change_subscription(unsubscribe);
             if let Some(store) = store.as_ref() {
-                component.set_agent_subscription(subscribe_agent_count_redraws(store, footer.tui.clone()));
+                component.set_agent_subscription(subscribe_agent_count_redraws(store, footer.tui));
             }
             pull_request_status.start();
             Box::new(component)

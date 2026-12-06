@@ -191,7 +191,7 @@ fn wait_wake_evidence(result: &AgentToolResult) -> Result<Value, HandlerError> {
 
 fn session_id(ctx: &ExtensionContext) -> Result<JsString, HandlerError> {
     let session = ctx.session_manager()?;
-    Ok(session.get_session_id().clone())
+    Ok(session.get_session_id())
 }
 
 fn report<TGoal, TDecision>(

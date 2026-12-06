@@ -74,7 +74,7 @@ pub fn minimatch(path: impl Into<JsString>, pattern: impl Into<JsString>, option
 pub fn brace_expand(pattern: impl Into<JsString>, options: &MinimatchOptions) -> Vec<JsString> {
     let pattern = pattern.into();
     if options.nobrace {
-        return vec![pattern.to_owned()];
+        return vec![pattern];
     }
     brace::brace_expand(&pattern, options.brace_expand_max)
 }
@@ -187,7 +187,7 @@ fn fast_test(pattern: &JsString, options: &MinimatchOptions) -> Option<FastTest>
             )
         }) {
             return Some(FastTest::StarDotExt {
-                ext: suffix.to_owned(),
+                ext: suffix,
                 dot: options.dot,
                 nocase: options.nocase,
             });
@@ -209,7 +209,7 @@ fn fast_test(pattern: &JsString, options: &MinimatchOptions) -> Option<FastTest>
         }) {
             return Some(FastTest::Qmarks {
                 length: pattern.len(),
-                ext: suffix.to_owned(),
+                ext: suffix,
                 dot: options.dot,
                 nocase: options.nocase,
             });
@@ -245,7 +245,7 @@ impl Minimatch {
         let pattern = pattern.into();
         let mut minimatch = Self {
             options,
-            pattern: pattern.to_owned(),
+            pattern,
             negate: false,
             comment: false,
             empty: false,

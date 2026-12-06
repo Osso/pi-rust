@@ -404,7 +404,7 @@ impl AgentSession {
         store.publish_lifecycle_coordinator_snapshot(&agent)?;
         let mut steering = lock(&self.inner.runtime_mailbox.steering_agent_ids);
         if !steering.iter().any(|tracked| tracked == &agent.id) {
-            steering.push(agent.id.clone());
+            steering.push(agent.id);
         }
         Ok(())
     }
@@ -566,7 +566,7 @@ impl AgentSession {
                 }),
                 now: Arc::new(crate::utils::iso_time::now_iso_string),
                 process_identity: crate::core::runtime_process_identity::runtime_process_identity().clone(),
-                session_path: persistence.session_path.clone(),
+                session_path: persistence.session_path,
             },
         );
         let finalized = coordinator.finalize_child(&FinalizeChildCommandInput {
@@ -603,7 +603,7 @@ impl AgentSession {
         *lock(&self.inner.runtime_mailbox.control_db_release) = Some(release);
         let controller_token = AbortController::new();
         let token = controller_token.signal();
-        *lock(&self.inner.runtime_mailbox.poll_token) = Some(controller_token.clone());
+        *lock(&self.inner.runtime_mailbox.poll_token) = Some(controller_token);
         let weak = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
             let mut interval = tokio::time::interval_at(
@@ -695,7 +695,7 @@ impl AgentSession {
         }
         let controller_token = AbortController::new();
         let token = controller_token.signal();
-        *lock(&self.inner.runtime_mailbox.heartbeat_token) = Some(controller_token.clone());
+        *lock(&self.inner.runtime_mailbox.heartbeat_token) = Some(controller_token);
         let agent_id = self.inner.multi_agent_agent_id.clone();
         let weak = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
@@ -767,7 +767,7 @@ impl AgentSession {
             crate::core::session_control_db::mark_runtime_mailbox_signal_keepalive_installed();
             let controller_token = AbortController::new();
             let token = controller_token.signal();
-            *lock(&self.inner.runtime_mailbox.signal_token) = Some(controller_token.clone());
+            *lock(&self.inner.runtime_mailbox.signal_token) = Some(controller_token);
             let weak = Arc::downgrade(&self.inner);
             tokio::spawn(async move {
                 loop {

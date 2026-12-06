@@ -172,9 +172,9 @@ fn execute_code_index(
         }
         if result.exit_code != Some(0) {
             let message = if !result.stderr.trim().is_empty() {
-                result.stderr.trim().to_owned()
+                result.stderr.trim()
             } else if !result.stdout.trim().is_empty() {
-                result.stdout.trim().to_owned()
+                result.stdout.trim()
             } else {
                 JsString::from(format!(
                     "code-index exited with code {}",
@@ -188,7 +188,7 @@ fn execute_code_index(
         let output = if raw_output.is_empty() {
             JsString::from("No results found")
         } else {
-            raw_output.to_owned()
+            raw_output
         };
         let truncation = truncate_head(
             &output,
@@ -483,7 +483,7 @@ fn format_code_index_result(
     theme: &Theme,
     show_images: bool,
 ) -> JsString {
-    let output = get_text_output(Some(result), show_images).trim().to_owned();
+    let output = get_text_output(Some(result), show_images).trim();
     let mut text = JsString::default();
     if !output.is_empty() {
         let lines = output.split('\n').collect::<Vec<_>>();

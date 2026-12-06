@@ -34,7 +34,7 @@ pub fn extension(api: &ExtensionApi) -> Result<(), HandlerError> {
     let base = match pi_js_compat::process_env::get_native("XDG_CONFIG_HOME") {
         Some(base) => base,
         None => crate::utils::paths::node_join(
-            pi_js_compat::node_os::homedir().map_err(|error| HandlerError::new(error.message.clone()))?,
+            pi_js_compat::node_os::homedir().map_err(|error| HandlerError::new(error.message))?,
             ".config",
         ),
     };

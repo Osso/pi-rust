@@ -245,9 +245,7 @@ impl WaitAgentsWakeWatcher {
                     now: Arc::new(move || Ok(outbox_now.clone().into())),
                     store: Arc::clone(&self.store),
                 }) {
-                    return Some(WaitNotificationsWake::Error {
-                        message: error.message.clone(),
-                    });
+                    return Some(WaitNotificationsWake::Error { message: error.message });
                 }
                 None
             }

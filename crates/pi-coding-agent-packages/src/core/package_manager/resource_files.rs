@@ -418,7 +418,6 @@ fn normalize_override_patterns(
     let patterns = overrides
         .iter()
         .filter_map(|pattern| pattern.strip_prefix(marker))
-        .map(|pattern| pattern.to_owned())
         .collect::<Vec<_>>();
     normalize_patterns(&patterns, exact)
 }
@@ -454,11 +453,11 @@ pub(super) fn apply_patterns(
     let mut force_excludes = Vec::new();
     for pattern in patterns {
         if let Some(rest) = pattern.strip_prefix('+') {
-            force_includes.push(rest.to_owned());
+            force_includes.push(rest);
         } else if let Some(rest) = pattern.strip_prefix('-') {
-            force_excludes.push(rest.to_owned());
+            force_excludes.push(rest);
         } else if let Some(rest) = pattern.strip_prefix('!') {
-            excludes.push(rest.to_owned());
+            excludes.push(rest);
         } else {
             includes.push(pattern.clone());
         }

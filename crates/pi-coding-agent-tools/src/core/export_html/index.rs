@@ -328,7 +328,7 @@ fn replace_verbatim(input: &JsString, search: &str, replacement: impl Into<JsStr
         return input.clone();
     };
     let mut output = input.clone();
-    output.replace_range(start..start + search.len(), replacement.clone());
+    output.replace_range(start..start + search.len(), replacement);
     output
 }
 
@@ -522,7 +522,7 @@ fn write_session_html(
                 .iter()
                 .map(|tool| ToolSummary {
                     name: tool.name().to_owned(),
-                    description: tool.description().to_owned(),
+                    description: tool.description(),
                     parameters: tool.parameters().clone().into(),
                 })
                 .collect()

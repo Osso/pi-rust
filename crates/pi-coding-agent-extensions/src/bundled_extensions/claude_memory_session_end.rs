@@ -73,7 +73,7 @@ fn launch_index(session_path: &JsString) -> Result<(), HandlerError> {
     let cache_home = match process_env::get("XDG_CACHE_HOME") {
         Some(cache_home) => PathBuf::from(cache_home),
         None => {
-            let home = pi_js_compat::node_os::homedir().map_err(|error| HandlerError::new(error.message.clone()))?;
+            let home = pi_js_compat::node_os::homedir().map_err(|error| HandlerError::new(error.message))?;
             PathBuf::from(encode_node_utf8(&home)).join(".cache")
         }
     };

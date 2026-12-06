@@ -310,7 +310,7 @@ impl SettingsList {
         if let Some(submenu) = submenu {
             let state = Rc::clone(&self.state);
             let on_change = Rc::clone(&self.on_change);
-            let done_id = id.clone();
+            let done_id = id;
             let done: SubmenuDone = Rc::new(move |selected_value| {
                 if let Some(value) = selected_value {
                     {

@@ -45,7 +45,7 @@ pub fn create_interrupt_session_tool() -> ToolDefinition {
                     return Err(HandlerError::new("interrupt_session requires a reason"));
                 }
 
-                let supervisor_session_id = context.session_manager()?.get_session_id().clone();
+                let supervisor_session_id = context.session_manager()?.get_session_id();
                 let remote = is_remote_host(host.as_ref());
                 if !remote && session_id == supervisor_session_id {
                     return Err(HandlerError::new("The Supervisor cannot interrupt itself"));

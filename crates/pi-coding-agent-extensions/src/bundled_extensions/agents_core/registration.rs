@@ -677,7 +677,7 @@ async fn background_command(
         .ownerships
         .lock()
         .expect("ownerships")
-        .insert(agent.id.clone(), Arc::clone(&runtime));
+        .insert(agent.id, Arc::clone(&runtime));
     let agent = start_background_dispatch(background, runtime, &prompt, ctx, Some(prepared_runtime.child_session));
     ctx.ui()?.set_editor_text(&JsString::default())?;
     notify(

@@ -109,7 +109,7 @@ fn border_line(
     let horizontal = color(horizontal);
     let inner = width.saturating_sub(2).max(1);
     let content = match titles {
-        [] => JsString::join(std::iter::repeat_n(horizontal.clone(), inner), ""),
+        [] => JsString::join(std::iter::repeat_n(horizontal, inner), ""),
         [(title, align_right)] => {
             let title = truncate(title.clone(), inner.saturating_sub(4).max(1));
             let decor = if inner < 4 {
@@ -123,7 +123,7 @@ fn border_line(
                 js_format!("{} {} {}", horizontal, title, horizontal)
             };
             let fill = JsString::join(
-                std::iter::repeat_n(horizontal.clone(), inner.saturating_sub(visible_width(&decor))),
+                std::iter::repeat_n(horizontal, inner.saturating_sub(visible_width(&decor))),
                 "",
             );
             if *align_right { fill + decor } else { decor + fill }

@@ -150,7 +150,7 @@ impl LoopController {
             state.next_generation += 1;
             state.next_generation
         };
-        let session_id = ctx.session_manager()?.get_session_id().to_owned();
+        let session_id = ctx.session_manager()?.get_session_id();
         let active = ActiveLoop {
             interval_ms,
             prompt,

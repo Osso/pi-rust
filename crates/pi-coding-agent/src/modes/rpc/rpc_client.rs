@@ -590,7 +590,7 @@ impl RpcClient {
         {
             let mut sync = self.inner.sync.lock().expect("sync state poisoned");
             sync.stop_error = result.as_ref().err().cloned();
-            *completion.result.lock().expect("stop result poisoned") = Some(result.clone());
+            *completion.result.lock().expect("stop result poisoned") = Some(result);
             sync.stop_run = None;
         }
         completion.ready.notify_waiters();

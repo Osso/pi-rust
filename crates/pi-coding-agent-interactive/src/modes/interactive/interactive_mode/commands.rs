@@ -622,7 +622,7 @@ impl InteractiveMode {
             self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
             self.chat_container.borrow_mut().add_child(component(
                 pi_tui::components::markdown::Markdown::with_shared_theme(
-                    markdown.trim().to_owned(),
+                    markdown.trim(),
                     1,
                     0,
                     self.markdown_theme(),

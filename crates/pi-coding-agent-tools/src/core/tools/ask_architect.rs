@@ -138,7 +138,7 @@ impl ContextTool<Option<ExtensionContext>> for AskArchitectTool {
             let session_manager = context
                 .session_manager()
                 .map_err(|error| ToolError::new(error.message))?;
-            let sender_session_id = session_manager.get_session_id().to_owned();
+            let sender_session_id = session_manager.get_session_id();
             if sender_session_id.is_empty() {
                 return Err(ToolError::new("ask_architect requires a persisted session id"));
             }
@@ -159,7 +159,7 @@ impl ContextTool<Option<ExtensionContext>> for AskArchitectTool {
                 format!("Architect request queued: {request_id}"),
                 js_json::to_value(&AskArchitectToolDetails {
                     request_id,
-                    sender_session_id: sender_session_id.clone(),
+                    sender_session_id,
                 })
                 .expect("architect request details must serialize"),
             ))

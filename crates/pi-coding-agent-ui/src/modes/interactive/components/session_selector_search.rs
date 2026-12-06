@@ -168,7 +168,7 @@ fn parse_search_tokens(trimmed: &JsString) -> Vec<SearchToken> {
 }
 
 fn flush_search_token(tokens: &mut Vec<SearchToken>, buffer: &mut JsString, kind: SearchTokenKind) {
-    let value = std::mem::take(buffer).trim().to_owned();
+    let value = std::mem::take(buffer).trim();
     if !value.is_empty() {
         tokens.push(SearchToken { kind, value });
     }
@@ -181,7 +181,7 @@ fn split_fuzzy_tokens(text: &JsString) -> Vec<SearchToken> {
         .filter(|token| !token.is_empty())
         .map(|token| SearchToken {
             kind: SearchTokenKind::Fuzzy,
-            value: token.to_owned(),
+            value: token,
         })
         .collect()
 }

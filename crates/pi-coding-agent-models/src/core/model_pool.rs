@@ -288,7 +288,7 @@ impl ModelPools {
             .upgrade()
             .ok_or_else(|| JsString::from("Model registry is no longer available"))?;
         let configured = ModelRegistry::has_configured_auth_from_state(&self.owner.auth_storage, &state, member)
-            .map_err(|error| error.message.clone())?;
+            .map_err(|error| error.message)?;
         if !configured {
             return Ok(None);
         }

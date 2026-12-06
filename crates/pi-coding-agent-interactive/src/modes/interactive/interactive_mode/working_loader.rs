@@ -163,7 +163,7 @@ impl InteractiveMode {
             && !is_child_view
             && let Some(loader) = self.loading_animation.borrow().as_ref()
         {
-            set_loader_message(loader, message.clone());
+            set_loader_message(loader, message);
         }
     }
 

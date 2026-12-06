@@ -572,7 +572,7 @@ impl RuntimeLifecycleMirror {
     }
 
     pub fn bind(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
-        let session_id = ctx.session_manager()?.get_session_id().clone();
+        let session_id = ctx.session_manager()?.get_session_id();
         let mut state = self.state.lock().expect("mirror state");
         state.bound_ctx = Some(ctx.clone());
         if state.bound_session_id.as_ref() == Some(&session_id) && state.unsubscribe.is_some() {
@@ -700,7 +700,7 @@ fn enqueue_runtime_session_message(
         );
         return Ok(false);
     };
-    let session_id = ctx.session_manager()?.get_session_id().to_owned();
+    let session_id = ctx.session_manager()?.get_session_id();
     let input = EnqueueRuntimeMailboxMessageInput {
         recipient_host,
         kind: mailbox_kind(message.kind),
@@ -780,7 +780,7 @@ fn enqueue_lifecycle_runtime_mailbox_message(
     let Some(recipient) = resolve_runtime_recipient(store, notification, ctx)? else {
         return Ok(());
     };
-    let current_session_id = ctx.session_manager()?.get_session_id().to_owned();
+    let current_session_id = ctx.session_manager()?.get_session_id();
     let sender_session_id = agent
         .as_ref()
         .and_then(|agent| agent.transcript.as_ref())
@@ -824,7 +824,7 @@ fn enqueue_runtime_mailbox_store_message(
         );
         return Ok(false);
     };
-    let session_id = ctx.session_manager()?.get_session_id().to_owned();
+    let session_id = ctx.session_manager()?.get_session_id();
     let input = EnqueueRuntimeMailboxMessageInput {
         recipient_host: None,
         kind: mailbox_kind(message.kind),
@@ -863,10 +863,10 @@ fn resolve_runtime_recipient(
     if !is_main_runtime_target(&message.to_agent_id) {
         return Ok(Some(RuntimeMailboxAddress {
             agent_id: Some(message.to_agent_id.clone()),
-            session_id: ctx.session_manager()?.get_session_id().clone(),
+            session_id: ctx.session_manager()?.get_session_id(),
         }));
     }
-    let current_session_id = ctx.session_manager()?.get_session_id().clone();
+    let current_session_id = ctx.session_manager()?.get_session_id();
     let session_id = ctx.multi_agent_parent_session_id()?.unwrap_or(current_session_id);
     Ok(Some(RuntimeMailboxAddress {
         agent_id: None,

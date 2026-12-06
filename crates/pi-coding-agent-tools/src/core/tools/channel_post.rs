@@ -121,14 +121,11 @@ impl ContextTool<Option<ExtensionContext>> for ChannelPostTool {
             let session_manager = context
                 .session_manager()
                 .map_err(|error| ToolError::new(error.message))?;
-            let session_id = session_manager.get_session_id().to_owned();
+            let session_id = session_manager.get_session_id();
             let sender = RuntimeMailboxAddress { agent_id, session_id };
             let message_id = post_shared_channel_message(
                 &control_db_path,
-                &PostSharedChannelMessageInput {
-                    body: message.to_owned(),
-                    sender,
-                },
+                &PostSharedChannelMessageInput { body: message, sender },
             )
             .map_err(|error| ToolError::new(error.to_string()))?;
             // Drains skip self-echo; do not advance past other sessions' unread messages.

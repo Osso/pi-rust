@@ -221,7 +221,7 @@ impl DefaultPackageManager {
             return Ok(false);
         };
         let node_modules_dir = node_resolve(target_dir, "node_modules")?;
-        let node_modules_prefix = js_format!("{}/", node_modules_dir.clone());
+        let node_modules_prefix = js_format!("{}/", node_modules_dir);
         for name in dependencies.keys() {
             let dependency_path = node_resolve(&node_modules_dir, name)?;
             if !dependency_path.starts_with(&node_modules_prefix) {
@@ -379,7 +379,10 @@ impl DefaultPackageManager {
         }
         if scope == SourceScope::Project {
             self.assert_project_trusted_for_scope(scope)?;
-            return Ok(node_join(node_join(&self.cwd, &config::package_config().config_dir_name), "npm").clone());
+            return Ok(node_join(
+                node_join(&self.cwd, &config::package_config().config_dir_name),
+                "npm",
+            ));
         }
         Ok(node_join(&self.agent_dir, "npm"))
     }
@@ -387,7 +390,7 @@ impl DefaultPackageManager {
     pub(super) fn get_global_npm_root(&self) -> Result<JsString, PackageManagerError> {
         let npm = self.get_npm_command()?;
         let mut command_parts = vec![npm.command.clone()];
-        command_parts.extend(npm.args.clone());
+        command_parts.extend(npm.args);
         let command_key = JsString::join(command_parts, "\u{0}");
         {
             let cached = self.global_npm_root.lock().unwrap();
@@ -404,7 +407,6 @@ impl DefaultPackageManager {
         } else {
             self.run_npm_command_sync(&[JsString::from("root"), JsString::from("-g")])?
                 .trim()
-                .to_owned()
         };
         *self.global_npm_root.lock().unwrap() = Some((command_key, root.clone()));
         Ok(root)
@@ -448,7 +450,7 @@ impl DefaultPackageManager {
     ) -> Result<JsString, PackageManagerError> {
         if scope == SourceScope::Temporary {
             let root = self.get_temporary_dir(&"npm".into(), None, None)?;
-            return Ok(node_join(node_join(&root, "node_modules"), &source.name).clone());
+            return Ok(node_join(node_join(&root, "node_modules"), &source.name));
         }
         if scope == SourceScope::Project {
             self.assert_project_trusted_for_scope(scope)?;
@@ -458,10 +460,9 @@ impl DefaultPackageManager {
                     "npm/node_modules",
                 ),
                 &source.name,
-            )
-            .clone());
+            ));
         }
-        Ok(node_join(node_join(&self.agent_dir, "npm/node_modules"), &source.name).clone())
+        Ok(node_join(node_join(&self.agent_dir, "npm/node_modules"), &source.name))
     }
 
     pub(super) fn get_legacy_global_npm_install_path(&self, source: &NpmSource) -> Option<JsString> {
@@ -512,9 +513,10 @@ impl DefaultPackageManager {
         }
         if scope == SourceScope::Project {
             self.assert_project_trusted_for_scope(scope)?;
-            return Ok(Some(
-                node_join(node_join(&self.cwd, &config::package_config().config_dir_name), "git").clone(),
-            ));
+            return Ok(Some(node_join(
+                node_join(&self.cwd, &config::package_config().config_dir_name),
+                "git",
+            )));
         }
         Ok(Some(node_join(&self.agent_dir, "git")))
     }
@@ -564,7 +566,7 @@ impl DefaultPackageManager {
     pub(super) fn get_base_dir_for_scope(&self, scope: SourceScope) -> Result<JsString, PackageManagerError> {
         if scope == SourceScope::Project {
             self.assert_project_trusted_for_scope(scope)?;
-            return Ok(node_join(&self.cwd, &config::package_config().config_dir_name).clone());
+            return Ok(node_join(&self.cwd, &config::package_config().config_dir_name));
         }
         if scope == SourceScope::User {
             return Ok(self.agent_dir.clone());

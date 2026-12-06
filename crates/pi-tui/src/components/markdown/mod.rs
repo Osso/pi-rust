@@ -397,7 +397,7 @@ impl Markdown {
         let sentinel = "\u{0}";
         let styled = style(&JsString::from(sentinel));
         match styled.find(sentinel) {
-            Some(index) => styled.slice(0, index).clone(),
+            Some(index) => styled.slice(0, index),
             None => JsString::default(),
         }
     }
@@ -446,7 +446,7 @@ impl Markdown {
                 lines.push(self.render_inline_tokens(std::slice::from_ref(token), style_context));
             }
             Token::Code { lang, text, .. } => {
-                let indent = self.theme.code_block_indent().clone();
+                let indent = self.theme.code_block_indent();
                 lines.push(
                     self.theme
                         .code_block_border(&(JsString::from("```") + lang.clone().unwrap_or_default())),

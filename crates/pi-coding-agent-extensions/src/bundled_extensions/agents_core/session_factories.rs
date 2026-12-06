@@ -85,7 +85,7 @@ pub fn validate_goal_objective(prompt: impl Into<JsString>) -> GoalObjectiveVali
         };
     }
     GoalObjectiveValidation {
-        objective: Some(objective.to_owned()),
+        objective: Some(objective),
         length: None,
         ok: true,
         reason: None,
@@ -550,13 +550,12 @@ struct ParentSessionSnapshot {
 
 fn parent_session_snapshot(ctx: &ExtensionContext) -> Result<ParentSessionSnapshot, JsString> {
     let manager = ctx.session_manager().map_err(|error| error.message)?;
-    let manager = manager;
     Ok(ParentSessionSnapshot {
         branch: manager.get_branch(None),
         leaf_id: manager.get_leaf_id(),
-        session_dir: manager.get_session_dir().clone(),
+        session_dir: manager.get_session_dir(),
         session_file: manager.get_session_file(),
-        session_id: manager.get_session_id().clone(),
+        session_id: manager.get_session_id(),
     })
 }
 
@@ -847,7 +846,7 @@ fn create_child_agent_session_options(
 ) -> Result<CreateAgentSessionOptions, JsString> {
     let profile = resolve_child_agent_profile(&input.agent, &input.ctx)?;
     let session_manager = input.ctx.session_manager().map_err(|error| error.message)?;
-    let parent_session_id = session_manager.get_session_id().to_owned();
+    let parent_session_id = session_manager.get_session_id();
     let settings_manager =
         create_child_settings_manager(&input.agent.cwd, &input.ctx, input.options.agent_dir.as_ref())?;
     Ok(CreateAgentSessionOptions {
@@ -1074,7 +1073,7 @@ fn open_attached_session_manager(
         ));
     }
     let session_manager = input.ctx.session_manager().map_err(|error| error.message)?;
-    let parent_session_dir = session_manager.get_session_dir().clone();
+    let parent_session_dir = session_manager.get_session_dir();
     let session_dir = options.session_dir.clone().or_else(|| non_empty(&parent_session_dir));
     let mut session_manager = SessionManager::open(&session_path, session_dir.as_ref(), Some(&input.agent.cwd))
         .map_err(|error| error.message().clone())?;

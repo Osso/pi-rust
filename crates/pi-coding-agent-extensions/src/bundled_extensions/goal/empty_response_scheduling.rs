@@ -42,7 +42,7 @@ where
         let Ok(session) = ctx.session_manager() else {
             return;
         };
-        let session_id = session.get_session_id().to_owned();
+        let session_id = session.get_session_id();
         self.clear_session(&session_id);
         let scheduler = self.clone();
         let task_session_id = session_id.clone();

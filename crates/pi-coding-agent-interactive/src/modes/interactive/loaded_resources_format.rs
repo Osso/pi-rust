@@ -150,11 +150,7 @@ pub(super) fn get_compact_path_label(
 fn get_compact_package_source_label(source_info: Option<&SourceInfo>) -> JsString {
     let source = source_info.map(|info| info.source.clone()).unwrap_or_default();
     if let Some(stripped) = source.strip_prefix("npm:") {
-        return if stripped.is_empty() {
-            source.to_owned()
-        } else {
-            stripped.to_owned()
-        };
+        return if stripped.is_empty() { source } else { stripped };
     }
     if let Some(git_source) = parse_git_url(&source) {
         return if git_source.path.is_empty() {
@@ -163,7 +159,7 @@ fn get_compact_package_source_label(source_info: Option<&SourceInfo>) -> JsStrin
             git_source.path
         };
     }
-    source.to_owned()
+    source
 }
 
 pub(super) fn get_compact_extension_label(
@@ -178,7 +174,7 @@ pub(super) fn get_compact_extension_label(
         return get_compact_path_label(resource_path, source_info);
     }
     let short_path = normalize_slashes(&get_short_path(resource_path, source_info)?);
-    let package_path = short_path.strip_prefix("extensions/").unwrap_or(short_path.clone());
+    let package_path = short_path.strip_prefix("extensions/").unwrap_or(short_path);
     let parsed = parse_posix_path(&package_path);
     if parsed.name == "index" {
         if parsed.dir.is_empty() || parsed.dir == "." {

@@ -108,7 +108,7 @@ impl PeriodicChecks {
         let Some(checklist) = self.discover_checklist(&ctx)? else {
             return Ok(());
         };
-        let session_id = ctx.session_manager()?.get_session_id().clone();
+        let session_id = ctx.session_manager()?.get_session_id();
         let previous_start = query_latest_audit_start(&ctx)?;
         let delay = first_tick_delay(now_millis, previous_start, checklist.interval_ms);
         let audit = ScheduledAudit {
@@ -186,7 +186,7 @@ impl PeriodicChecks {
         }
         let generation = audit.generation;
         let periodic = self.clone();
-        let task_ctx = ctx.clone();
+        let task_ctx = ctx;
         let timer = runtime.spawn(async move { periodic.run_timer(task_ctx, audit).await });
         let mut state = self.lock();
         if state.generation == generation {
@@ -521,8 +521,7 @@ fn session_dispatch_reason(
     let session_id = ctx
         .session_manager()
         .map_err(|error| RootQueryError::new(encode_node_string(&error.message)))?
-        .get_session_id()
-        .clone();
+        .get_session_id();
     if session_id != audit.session_id {
         return Ok(Some("Session identity changed".to_owned()));
     }

@@ -156,7 +156,7 @@ fn reserve_attached_runtime(
     let Some(coordinator) = create_lifecycle_coordinator(&input.store) else {
         return Ok(None);
     };
-    let owner_session_id = input.ctx.session_manager()?.get_session_id().to_owned();
+    let owner_session_id = input.ctx.session_manager()?.get_session_id();
     let acquired = coordinator
         .acquire_attached_runtime(&input.target, &owner_session_id)
         .map_err(|error| HandlerError::new(error.message()))?;

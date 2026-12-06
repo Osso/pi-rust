@@ -129,7 +129,7 @@ impl SupervisorStatusController {
         display_id: Option<&JsString>,
     ) -> Result<(), HandlerError> {
         let session = ctx.session_manager()?;
-        let session_id = session.get_session_id().clone();
+        let session_id = session.get_session_id();
         self.refresher.clear_session(&session_id);
         let review_at = review_at.filter(|value| !value.is_empty());
         let display_id = display_id.filter(|value| !value.is_empty());
@@ -164,7 +164,7 @@ impl SupervisorStatusController {
     /// `restore`.
     pub fn restore(&self, ctx: ExtensionContext) -> Result<(), HandlerError> {
         let session = ctx.session_manager()?;
-        let session_id = session.get_session_id().clone();
+        let session_id = session.get_session_id();
         self.refresher.clear_session(&session_id);
         if let Some(review_at) = latest_future_review_at(&ctx)? {
             self.refresher.start(ctx, &review_at)?;

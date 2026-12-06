@@ -569,7 +569,7 @@ fn extension_actions(weak: Weak<Inner>) -> ExtensionActions {
     let get_commands = extension_action_get_commands(weak.clone());
     let set_model = extension_action_set_model(weak.clone());
     let get_thinking_level = extension_action_get_thinking_level(weak.clone());
-    let set_thinking_level = extension_action_set_thinking_level(weak.clone());
+    let set_thinking_level = extension_action_set_thinking_level(weak);
 
     ExtensionActions {
         send_message,
@@ -898,7 +898,6 @@ fn extension_context_actions(weak: Weak<Inner>) -> ExtensionContextActions {
             move || weak.upgrade().and_then(|inner| inner.multi_agent_store.clone())
         })),
         get_tool_detach_registry: Some(Arc::new({
-            let weak = weak.clone();
             move || weak.upgrade().and_then(|inner| inner.tool_detach_registry.clone())
         })),
         compact,

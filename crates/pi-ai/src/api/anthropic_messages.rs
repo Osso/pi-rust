@@ -1228,7 +1228,7 @@ fn apply_content_block_start(
             let name = if is_oauth {
                 from_claude_code_name(&name, context.tools.as_deref())
             } else {
-                name.to_owned()
+                name
             };
             let arguments = content_block["input"].as_object().cloned().unwrap_or_default();
             let id = metadata_text(&content_block["id"], "tool id")?.unwrap_or_default();
@@ -1289,7 +1289,7 @@ fn apply_content_block_delta(
                 block.arguments = parse_streaming_tool_arguments(block.partial_json.as_ref());
                 sender.push(AssistantMessageEvent::ToolCallDelta {
                     content_index: position,
-                    delta: partial_json.to_owned(),
+                    delta: partial_json,
                     partial: output.clone(),
                 });
             }

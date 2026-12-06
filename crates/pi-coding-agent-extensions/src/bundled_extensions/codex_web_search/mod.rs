@@ -280,7 +280,7 @@ fn extract_text(message: &pi_ai::types::AssistantMessage) -> Result<JsString, Js
     if text.is_empty() {
         return Err("OpenAI hosted web search returned no text".into());
     }
-    Ok(text.to_owned())
+    Ok(text)
 }
 
 pub fn create_web_search_tool_definition(options: &WebSearchToolOptions) -> ToolDefinition {

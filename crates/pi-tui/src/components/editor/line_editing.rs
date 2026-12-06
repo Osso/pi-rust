@@ -12,7 +12,7 @@ impl Editor {
             let grapheme_length = graphemes.last().map_or(1, |segment| segment.text.len());
             let before = line.slice(0, self.state.cursor_col - grapheme_length);
             let after = line.slice(self.state.cursor_col, line.len());
-            self.state.lines[self.state.cursor_line] = before.clone() + &after;
+            self.state.lines[self.state.cursor_line] = before + &after;
             let col = self.state.cursor_col - grapheme_length;
             self.set_cursor_col(col);
         } else if self.state.cursor_line > 0 {
@@ -203,12 +203,11 @@ impl Editor {
         let current_line = self.state.lines[self.state.cursor_line].clone();
         if self.state.cursor_col > 0 {
             self.push_undo_snapshot();
-            let deleted = current_line.slice(0, self.state.cursor_col).clone();
+            let deleted = current_line.slice(0, self.state.cursor_col);
             self.kill_ring
                 .push(&deleted, true, self.last_action == Some(LastAction::Kill));
             self.last_action = Some(LastAction::Kill);
-            self.state.lines[self.state.cursor_line] =
-                current_line.slice(self.state.cursor_col, current_line.len()).clone();
+            self.state.lines[self.state.cursor_line] = current_line.slice(self.state.cursor_col, current_line.len());
             self.set_cursor_col(0);
         } else if self.state.cursor_line > 0 {
             self.push_undo_snapshot();
@@ -229,18 +228,18 @@ impl Editor {
         let current_line = self.state.lines[self.state.cursor_line].clone();
         if self.state.cursor_col < current_line.len() {
             self.push_undo_snapshot();
-            let deleted = current_line.slice(self.state.cursor_col, current_line.len()).clone();
+            let deleted = current_line.slice(self.state.cursor_col, current_line.len());
             self.kill_ring
                 .push(&deleted, false, self.last_action == Some(LastAction::Kill));
             self.last_action = Some(LastAction::Kill);
-            self.state.lines[self.state.cursor_line] = current_line.slice(0, self.state.cursor_col).clone();
+            self.state.lines[self.state.cursor_line] = current_line.slice(0, self.state.cursor_col);
         } else if self.state.cursor_line + 1 < self.state.lines.len() {
             self.push_undo_snapshot();
             self.kill_ring
                 .push(&JsString::from("\n"), false, self.last_action == Some(LastAction::Kill));
             self.last_action = Some(LastAction::Kill);
             let next_line = self.state.lines[self.state.cursor_line + 1].clone();
-            self.state.lines[self.state.cursor_line] = current_line.clone() + &next_line;
+            self.state.lines[self.state.cursor_line] = current_line + &next_line;
             self.state.lines.remove(self.state.cursor_line + 1);
         }
         self.set_cursor_col(self.state.cursor_col);
@@ -269,7 +268,7 @@ impl Editor {
             self.move_word_backwards();
             let delete_from = self.state.cursor_col;
             self.set_cursor_col(old_cursor_col);
-            let deleted = current_line.slice(delete_from, self.state.cursor_col).clone();
+            let deleted = current_line.slice(delete_from, self.state.cursor_col);
             self.kill_ring.push(&deleted, true, was_kill);
             self.last_action = Some(LastAction::Kill);
             self.state.lines[self.state.cursor_line] =
@@ -289,7 +288,7 @@ impl Editor {
                     .push(&JsString::from("\n"), false, self.last_action == Some(LastAction::Kill));
                 self.last_action = Some(LastAction::Kill);
                 let next_line = self.state.lines[self.state.cursor_line + 1].clone();
-                self.state.lines[self.state.cursor_line] = current_line.clone() + &next_line;
+                self.state.lines[self.state.cursor_line] = current_line + &next_line;
                 self.state.lines.remove(self.state.cursor_line + 1);
             }
         } else {
@@ -299,7 +298,7 @@ impl Editor {
             self.move_word_forwards();
             let delete_to = self.state.cursor_col;
             self.set_cursor_col(old_cursor_col);
-            let deleted = current_line.slice(self.state.cursor_col, delete_to).clone();
+            let deleted = current_line.slice(self.state.cursor_col, delete_to);
             self.kill_ring.push(&deleted, false, was_kill);
             self.last_action = Some(LastAction::Kill);
             self.state.lines[self.state.cursor_line] =
@@ -320,11 +319,11 @@ impl Editor {
             let grapheme_length = graphemes.first().map_or(1, |segment| segment.text.len());
             let before = current_line.slice(0, self.state.cursor_col);
             let after = current_line.slice(self.state.cursor_col + grapheme_length, current_line.len());
-            self.state.lines[self.state.cursor_line] = before.clone() + &after;
+            self.state.lines[self.state.cursor_line] = before + &after;
         } else if self.state.cursor_line + 1 < self.state.lines.len() {
             self.push_undo_snapshot();
             let next_line = self.state.lines[self.state.cursor_line + 1].clone();
-            self.state.lines[self.state.cursor_line] = current_line.clone() + &next_line;
+            self.state.lines[self.state.cursor_line] = current_line + &next_line;
             self.state.lines.remove(self.state.cursor_line + 1);
         }
         self.set_cursor_col(self.state.cursor_col);

@@ -213,10 +213,7 @@ fn content_part(item: &TextOrImageContent) -> Value {
         TextOrImageContent::Text(text) => {
             let mut part = Map::new();
             part.insert("type".to_owned(), Value::String("text".to_owned()));
-            part.insert(
-                "text".to_owned(),
-                Value::String(sanitize_surrogates(&text.text).to_owned()),
-            );
+            part.insert("text".to_owned(), Value::String(sanitize_surrogates(&text.text)));
             Value::Object(part)
         }
         TextOrImageContent::Image(image) => {

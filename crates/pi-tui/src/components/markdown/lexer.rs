@@ -296,7 +296,7 @@ fn indent_code_compensation(raw: impl Into<JsString>, text: impl Into<JsString>)
     let text = text.into();
     let rules = rules();
     let Some(caps) = rules.indent_code_compensation.captures(&raw) else {
-        return text.clone();
+        return text;
     };
     let indent_to_code = caps.get(1).map(|m| m.text()).unwrap_or_default();
     JsString::join(
@@ -652,7 +652,7 @@ impl Lexer {
 
     fn code(&self, source: &JsString) -> Option<Token> {
         let caps = self.rules.block_code.captures(source)?;
-        let raw = trim_trailing_blank_lines(caps.get(0)?.text()).clone();
+        let raw = trim_trailing_blank_lines(caps.get(0)?.text());
         let text = self.rules.code_remove_indent.replace_all(&raw, "");
         Some(Token::Code {
             raw,
@@ -679,14 +679,14 @@ impl Lexer {
 
     fn heading(&self, source: &JsString) -> Option<Token> {
         let caps = self.rules.heading.captures(source)?;
-        let mut text = trim(caps.get(2)?.text()).clone();
+        let mut text = trim(caps.get(2)?.text());
         if is_match(&self.rules.ending_hash, &text) {
             let trimmed = rtrim(&text, '#');
             if trimmed.is_empty() || is_match(&self.rules.ending_space_char, &trimmed) {
-                text = trim(trimmed).clone();
+                text = trim(trimmed);
             }
         }
-        let raw = rtrim(caps.get(0)?.text(), '\n').clone();
+        let raw = rtrim(caps.get(0)?.text(), '\n');
         let depth = caps.get(1)?.text().len() as u8;
         Some(Token::Heading {
             raw,
@@ -700,7 +700,7 @@ impl Lexer {
     fn hr(&self, source: &JsString) -> Option<Token> {
         let caps = self.rules.hr.captures(source)?;
         Some(Token::Hr {
-            raw: rtrim(caps.get(0)?.text(), '\n').clone(),
+            raw: rtrim(caps.get(0)?.text(), '\n'),
         })
     }
 
@@ -736,7 +736,7 @@ impl Lexer {
                 "",
             );
             raw = if raw.is_empty() {
-                current_raw.clone()
+                current_raw
             } else {
                 raw + JsString::from("\n") + current_raw
             };
@@ -858,9 +858,9 @@ impl Lexer {
         }
 
         let last = items.last_mut()?;
-        last.raw = trim_end(&last.raw).clone();
-        last.text = trim_end(&last.text).clone();
-        list_raw = trim_end(&list_raw).clone();
+        last.raw = trim_end(&last.raw);
+        last.text = trim_end(&last.text);
+        list_raw = trim_end(&list_raw);
 
         loose = self.lex_list_items(&mut items, loose);
         if loose {
@@ -884,7 +884,7 @@ impl Lexer {
 
         let first_line = cap2.split('\n').next().unwrap_or_default();
         let line = expand_tabs(first_line, cap1.len());
-        let next_line = source.split('\n').next().unwrap_or_default().clone();
+        let next_line = source.split('\n').next().unwrap_or_default();
         let blank_line = trim(&line).is_empty();
 
         let (indent, mut item_contents) = Self::first_list_item_line(&line, cap1.len(), blank_line);
@@ -912,7 +912,7 @@ impl Lexer {
             .unwrap_or(-1);
         let indent = if search > 4 { 1 } else { search };
         let content_start = usize::try_from(indent).unwrap_or(0);
-        let item_contents = slice_utf16(line, content_start as isize, None).clone();
+        let item_contents = slice_utf16(line, content_start as isize, None);
         (indent + bullet_width as isize, item_contents)
     }
 
@@ -936,7 +936,7 @@ impl Lexer {
         let html_begin = rx(&"(?i)^ {0,{indent}}<(?:[a-z].*>|!--)".replace("{indent}", &indent_regex.to_string()));
         let blockquote_begin = rx(&"^ {0,{indent}}>".replace("{indent}", &indent_regex.to_string()));
         while !source.is_empty() {
-            let raw_line = source.split('\n').next().unwrap_or_default().clone();
+            let raw_line = source.split('\n').next().unwrap_or_default();
             let mut next = raw_line.clone();
             let next_without_tabs = self.rules.tab_char_global.replace_all(&next, "    ");
             next = raw_line.clone();
@@ -984,7 +984,7 @@ impl Lexer {
             raw.push_str("\n");
             let consumed = (raw_line.len() + 1).min(source.len());
             *source = source.slice(consumed, source.len());
-            line = slice_utf16(&next_without_tabs, indent, None).clone();
+            line = slice_utf16(&next_without_tabs, indent, None);
         }
     }
 
@@ -1025,7 +1025,7 @@ impl Lexer {
                                 ..
                             } => {
                                 *raw = checkbox_raw.clone() + &*raw;
-                                *text = checkbox_raw.clone() + &*text;
+                                *text = checkbox_raw + &*text;
                                 tokens.insert(0, checkbox);
                             }
                             _ => {
@@ -1033,7 +1033,7 @@ impl Lexer {
                                     0,
                                     Token::Paragraph {
                                         raw: checkbox_raw.clone(),
-                                        text: checkbox_raw.clone(),
+                                        text: checkbox_raw,
                                         tokens: vec![checkbox],
                                         inline_source: None,
                                     },
@@ -1093,7 +1093,7 @@ impl Lexer {
 
     fn html(&self, source: &JsString) -> Option<Token> {
         let caps = self.rules.html_block.captures(source)?;
-        let raw = trim_trailing_blank_lines(caps.get(0)?.text()).clone();
+        let raw = trim_trailing_blank_lines(caps.get(0)?.text());
         let group = caps.get(1).map(|m| m.text()).unwrap_or_default();
         let pre = group == "pre" || group == "script" || group == "style";
         Some(Token::Html {
@@ -1127,7 +1127,7 @@ impl Lexer {
                 .replace_all(value.slice(1, value.len() - 1), "$1")
         });
         Some(Token::Def {
-            raw: rtrim(caps.get(0)?.text(), '\n').clone(),
+            raw: rtrim(caps.get(0)?.text(), '\n'),
             tag,
             href,
             title,
@@ -1199,7 +1199,7 @@ impl Lexer {
             .collect();
 
         Some(Token::Table {
-            raw: rtrim(caps.get(0)?.text(), '\n').clone(),
+            raw: rtrim(caps.get(0)?.text(), '\n'),
             header,
             align,
             rows: table_rows,
@@ -1208,10 +1208,10 @@ impl Lexer {
 
     fn lheading(&self, source: &JsString) -> Option<Token> {
         let caps = self.rules.lheading.captures(source)?;
-        let text = trim(caps.get(1)?.text()).clone();
+        let text = trim(caps.get(1)?.text());
         let marker = caps.get(2)?.text();
         Some(Token::Heading {
-            raw: rtrim(caps.get(0)?.text(), '\n').clone(),
+            raw: rtrim(caps.get(0)?.text(), '\n'),
             depth: if marker.starts_with('=') { 1 } else { 2 },
             text: text.clone(),
             tokens: Vec::new(),
@@ -1222,7 +1222,7 @@ impl Lexer {
     fn paragraph(&self, source: &JsString) -> Option<Token> {
         let caps = self.rules.paragraph.captures(source)?;
         let value = caps.get(1)?.text();
-        let text = value.strip_suffix('\n').unwrap_or(value).clone();
+        let text = value.strip_suffix('\n').unwrap_or(value);
         Some(Token::Paragraph {
             raw: caps.get(0)?.text(),
             text: text.clone(),
@@ -1373,7 +1373,7 @@ impl Lexer {
         let mut href = caps.get(2)?.text();
         let mut title = caps.get(3).map(|m| m.text());
 
-        let trimmed_url = trim(&href).clone();
+        let trimmed_url = trim(&href);
         if is_match(&self.rules.start_angle_bracket, &trimmed_url) {
             if !is_match(&self.rules.end_angle_bracket, &trimmed_url) {
                 return None;
@@ -1391,15 +1391,15 @@ impl Lexer {
             if last_paren > -1 {
                 let start = if raw.starts_with('!') { 5 } else { 4 };
                 let link_len = start + label.len() + last_paren as usize;
-                href = slice_utf16(&href, 0, Some(last_paren)).clone();
-                raw = trim(slice_utf16(&raw, 0, Some(link_len as isize))).clone();
+                href = slice_utf16(&href, 0, Some(last_paren));
+                raw = trim(slice_utf16(&raw, 0, Some(link_len as isize)));
                 title = None;
             }
         }
 
-        let mut href = trim(&href).clone();
+        let mut href = trim(&href);
         if is_match(&self.rules.start_angle_bracket, &href) {
-            href = slice_utf16(&href, 1, Some(-1)).clone();
+            href = slice_utf16(&href, 1, Some(-1));
         }
         let href = self.rules.any_punctuation.replace_all(&href, "$1");
         let title = title.map(|value| {
@@ -1531,14 +1531,14 @@ impl Lexer {
                 .next()?
                 .map_or(1, char::len_utf16);
             let raw_end = l_length as isize + match_index as isize + last_char_length as isize + r_length as isize;
-            let raw = slice_utf16(source, 0, Some(raw_end)).clone();
+            let raw = slice_utf16(source, 0, Some(raw_end));
 
             if l_length.min(r_length) % 2 == 1 {
-                let text = slice_utf16(&raw, 1, Some(-1)).clone();
+                let text = slice_utf16(&raw, 1, Some(-1));
                 let tokens = self.inline_tokens(&text);
                 return Some(Token::Em { raw, text, tokens });
             }
-            let text = slice_utf16(&raw, 2, Some(-2)).clone();
+            let text = slice_utf16(&raw, 2, Some(-2));
             let tokens = self.inline_tokens(&text);
             return Some(Token::Strong { raw, text, tokens });
         }
@@ -1551,7 +1551,7 @@ impl Lexer {
         let both_ends =
             is_match(&self.rules.starting_space_char, &text) && is_match(&self.rules.ending_space_char, &text);
         if has_non_space && both_ends {
-            text = slice_utf16(&text, 1, Some(-1)).clone();
+            text = slice_utf16(&text, 1, Some(-1));
         }
         Some(Token::Codespan {
             raw: caps.get(0)?.text(),
@@ -1583,7 +1583,7 @@ impl Lexer {
         let (text, href) = if caps.get(2).map(|m| m.text()) == Some(JsString::from("@")) {
             (value.clone(), (JsString::from("mailto:") + &value))
         } else {
-            (value.clone(), value.clone())
+            (value.clone(), value)
         };
         Some(Token::Link {
             raw: caps.get(0)?.text(),
@@ -1627,7 +1627,7 @@ impl Lexer {
             (value.clone(), href)
         };
         Some(Token::Link {
-            raw: value.clone(),
+            raw: value,
             href,
             title: None,
             text: text.clone(),

@@ -845,10 +845,7 @@ impl TreeList {
                 flat.is_virtual_root_child = is_virtual_root_child;
             }
 
-            let children = visible_children
-                .get(&Some(node_id.clone()))
-                .cloned()
-                .unwrap_or_default();
+            let children = visible_children.get(&Some(node_id)).cloned().unwrap_or_default();
             let multiple_children = children.len() > 1;
             let child_indent = if multiple_children || (just_branched && indent > 0) {
                 indent + 1
@@ -909,7 +906,7 @@ impl TreeList {
         match entry.known().as_deref() {
             Some(KnownSessionEntry::Message(message)) => {
                 let message = message.message.as_ref();
-                parts.push(message.role().to_owned());
+                parts.push(message.role());
                 parts.push(slice_utf16(&extract_message_full_content(message), 200));
                 if message.role() == "bashExecution"
                     && let AgentMessage::Custom(object) = message

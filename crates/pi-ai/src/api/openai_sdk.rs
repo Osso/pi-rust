@@ -284,7 +284,7 @@ fn set_header(headers: &mut Vec<(String, JsString)>, name: &str, value: impl Int
         .iter_mut()
         .find(|(existing, _)| existing.eq_ignore_ascii_case(&lower_name))
     {
-        existing.1 = value.clone();
+        existing.1 = value;
         return;
     }
     headers.push((lower_name, value));

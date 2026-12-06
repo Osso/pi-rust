@@ -995,7 +995,6 @@ fn register_manage_goal(
                 })
             };
             let consume = {
-                let evidence = evidence.clone();
                 Arc::new(move |ctx: &ExtensionContext, goal: &Goal, count: usize| evidence.consume(ctx, goal, count))
                     as Arc<dyn Fn(&ExtensionContext, &Goal, usize) -> Result<(), HandlerError> + Send + Sync>
             };
