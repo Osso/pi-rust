@@ -27,7 +27,7 @@ Known thinking-level values retain exact UTF16 strings or explicit null. Missing
 
 ## Implementation inventory
 
-- `crates/pi-ai/src/types.rs`: typed model values and native name, explicit typed-boundary rejection.
+- `crates/pi-ai/src/types/model.rs`: typed model values and native name, explicit typed-boundary rejection.
 - `crates/pi-ai/src/types/compat.rs`: single-authority raw compat fields, order/unknown carrier and frozen semantic accessors. Completions/Responses/Anthropic consumers use literal source reads; source-absent fields have no adapter behavior.
 - `crates/pi-ai/src/types/model_properties.rs`: unknown-only properties and original order metadata; no duplicate known-value store.
 - `crates/pi-ai/src/types/thinking_level_map.rs`: known nullable JsString values plus disjoint unknown/order metadata; exact selected-value requests and complete configuration/order snapshots pass.

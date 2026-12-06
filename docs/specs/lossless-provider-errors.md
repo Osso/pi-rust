@@ -15,7 +15,7 @@ Human provider error text retains exact JavaScript UTF16 units through the froze
 
 ## Implementation inventory
 
-- `crates/pi-ai/src/types.rs`, `request.rs`: assistant/image errors, callbacks and retry events.
+- `crates/pi-ai/src/types.rs`, `types/provider_events.rs`, `request.rs`: assistant/image errors, callbacks and retry events.
 - `crates/pi-ai/src/api/{openai_sdk,openai_completions,openai_responses_shared,openai_responses}.rs`: SDK and Responses error mapping.
 - `crates/pi-ai/src/api/openai_codex_responses.rs` and its `error_response.rs`/`retry.rs` modules: native stream, HTTP and parser errors.
 - `crates/pi-ai/src/utils/{error_body,provider_retry,retry,overflow,diagnostics}.rs`: formatting, retries and persisted diagnostics.
