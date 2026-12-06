@@ -1,8 +1,8 @@
 //! Port of the `proper-lockfile` protocol used by the coding agent's JSON stores.
 //!
 //! The `proper-lockfile` 4.1.2 protocol uses a directory named `<file>.lock`. Its mtime
-//! marks liveness (set to `ceil(now / 1s) + 5ms` on acquisition and refreshed every
-//! `stale / 2`); a lock older than `stale` is removed and re-acquired. Existing
+//! marks liveness (set to `ceil(now / 1s) + 5ms` on acquisition and refreshed on the
+//! configured update interval, `stale / 2` by default); a lock older than `stale` is removed and re-acquired. Existing
 //! agent directories use this protocol.
 
 use std::fs::{self, FileTimes};

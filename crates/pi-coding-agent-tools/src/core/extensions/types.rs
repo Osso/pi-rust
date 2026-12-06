@@ -918,9 +918,6 @@ pub struct SwitchSessionOptions {
     pub with_session: Option<WithSessionCallback>,
 }
 
-/// Live runner state backing every [`ExtensionContext`] member.
-///
-/// Context methods validate that the runner is active and then read its current state.
 pub type SupervisorReviewCancellationHandler = Arc<dyn Fn() + Send + Sync>;
 pub type RegisterSupervisorReviewCancellation = Arc<
     dyn Fn(SupervisorReviewCancellationHandler) -> Result<SupervisorReviewCancellationHandler, CallbackError>
@@ -928,6 +925,9 @@ pub type RegisterSupervisorReviewCancellation = Arc<
         + Sync,
 >;
 
+/// Live runner state backing every [`ExtensionContext`] member.
+///
+/// Context methods validate that the runner is active and then read its current state.
 pub struct ExtensionContextState {
     pub(super) stale_message: Option<String>,
     pub(super) ui_context: Arc<dyn ExtensionUiContext>,
