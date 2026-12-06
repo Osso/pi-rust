@@ -208,7 +208,12 @@ async fn server_fork_and_clone_preserve_running_source() {
     let mut records = std::fs::read_to_string(&path).unwrap();
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let millis = pi_js_compat::date::date_parse_millis(&now).unwrap();
+    let mut answer: serde_json::Value = serde_json::from_str(records.lines().last().unwrap()).unwrap();
+    answer["id"] = json!("fourth");
+    answer["parentId"] = json!("third");
+    answer["message"]["content"][0]["text"] = json!("Second answer.");
     records.push_str(&format!("{}\n", json!({"type":"message","id":"third","parentId":"second","timestamp":now,"message":{"role":"user","content":"Edit this prompt","timestamp":millis}})));
+    records.push_str(&format!("{answer}\n"));
     std::fs::write(&path, records).unwrap();
     let (mut server, mut client) = fixture.start().await;
     let source = daemon_data(
@@ -220,7 +225,7 @@ async fn server_fork_and_clone_preserve_running_source() {
     )["session"]
         .clone();
     let original = std::fs::read(&path).unwrap();
-    for (command, count) in [("fork_session", 2), ("clone_session", 3)] {
+    for (command, count) in [("fork_session", 2), ("clone_session", 4)] {
         let mut request = json!({"id":command,"type":command,"sessionId":"branch-source"});
         if command == "fork_session" {
             request["entryId"] = json!("third");
@@ -243,10 +248,14 @@ async fn server_fork_and_clone_preserve_running_source() {
         assert_eq!(messages.len(), count);
         assert_eq!(messages[0]["message"]["content"], "Fixture prompt");
         assert_eq!(messages[1]["message"]["content"][0]["text"], "Done.");
-        if count == 3 {
+        if count == 4 {
             assert_eq!(messages[2]["message"]["content"], "Edit this prompt");
+            assert_eq!(messages[3]["message"]["content"][0]["text"], "Second answer.");
         }
-        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(
+            std::fs::read(&path).unwrap() == original,
+            "{command} changed source bytes"
+        );
     }
     fixture.stop(&mut server).await;
 }
