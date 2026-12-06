@@ -22,7 +22,7 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 
 - `crates/pi-coding-agent-tools/src/core/idle_compaction.rs`: pure deadline calculation.
 - `crates/pi-coding-agent-core/src/core/agent_session.rs`: target selection, owned timer, lock/rechecks and auto compaction.
-- `crates/pi-agent-core/src/agent/agent.rs`: atomic latest-message/reference observation.
+- `crates/pi-agent-core/src/agent/runtime.rs`: atomic latest-message/reference observation.
 - `crates/pi-coding-agent-tools/src/core/extensions/types.rs`: native idle reason tag.
 
 ## Tests asserting this spec

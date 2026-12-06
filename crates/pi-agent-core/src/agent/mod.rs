@@ -2,7 +2,6 @@
 
 pub mod agent_loop;
 pub mod proxy;
-#[path = "agent.rs"]
 pub mod runtime;
 mod steering_interruption;
 mod stream_fn;
