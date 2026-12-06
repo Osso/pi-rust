@@ -4374,7 +4374,15 @@ fn permission_prompt_sends_a_desktop_notification() {
         "permission_prompt_notification_probe_child",
         &[("PATH", path.into()), ("PI_NOTIFY_LOG", log.clone().into_os_string())],
     );
-    let titles = std::fs::read_to_string(&log).expect("notify-send ran");
+    // notify-send runs detached from the prompt and can finish after the probe exits.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let titles = loop {
+        let titles = std::fs::read_to_string(&log).unwrap_or_default();
+        if titles.contains("Pi permission approval needed") || std::time::Instant::now() > deadline {
+            break titles;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
     assert!(titles.contains("Pi permission approval needed"), "{titles:?}");
 }
 
