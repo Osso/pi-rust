@@ -542,7 +542,8 @@ fn write_session_branch(
 fn fork_entry_text(entry: &crate::core::session_manager::SessionEntry) -> Option<JsString> {
     use pi_agent_core::agent::types::AgentMessage;
     use pi_ai::types::{UserContent, UserContentBlock};
-    let AgentMessage::User(user) = entry.as_message()?.message.as_ref() else {
+    let message = entry.as_message()?;
+    let AgentMessage::User(user) = message.message.as_ref() else {
         return None;
     };
     Some(match &user.content {
