@@ -16,6 +16,16 @@ use std::time::{Duration, Instant};
 
 pub const LINE_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Temporary root for golden-file tests. Paths under it reach the system prompt, so
+/// its length changes the faux token estimates; a fixed-length `/tmp` path keeps the
+/// goldens independent of the host `TMPDIR`.
+pub fn golden_temp_root() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("pi-golden-")
+        .tempdir_in("/tmp")
+        .expect("golden temp root")
+}
+
 pub struct ModeHarness {
     child: Option<Child>,
     stdin: Option<ChildStdin>,

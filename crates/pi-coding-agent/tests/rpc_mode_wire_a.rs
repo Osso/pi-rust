@@ -24,7 +24,7 @@ impl Session {
     }
 
     fn start_with_responses(extra_env: &[(&'static str, &str)], responses: &str) -> (Self, TempDir) {
-        let root = tempfile::tempdir().expect("temp dir");
+        let root = mode_harness::golden_temp_root();
         let cwd = root.path().join("cwd");
         for directory in [
             &cwd,

@@ -4,14 +4,14 @@
 {"type":"message_start","message":{"role":"user","timestamp":"<timestamp>"}}
 {"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"question"}],"timestamp":"<timestamp>"}}
 {"type":"model_request_start"}
-{"type":"message_start","message":{"role":"assistant","api":"faux","provider":"faux","model":"faux-1","usage":{"input":617,"output":4,"cacheRead":0,"cacheWrite":617,"totalTokens":1238,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"length","timestamp":"<timestamp>"}}
+{"type":"message_start","message":{"role":"assistant","api":"faux","provider":"faux","model":"faux-1","usage":{"input":611,"output":4,"cacheRead":0,"cacheWrite":611,"totalTokens":1226,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"length","timestamp":"<timestamp>"}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"part"}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"ial "}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"answ"}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"er"}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":0}}
-{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"partial answer"}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":617,"output":4,"cacheRead":0,"cacheWrite":617,"totalTokens":1238,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"length","timestamp":"<timestamp>"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"partial answer"}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":611,"output":4,"cacheRead":0,"cacheWrite":611,"totalTokens":1226,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"length","timestamp":"<timestamp>"}}
 {"type":"model_request_end"}
 {"type":"turn_end"}
 {"type":"agent_end","willRetry":false}

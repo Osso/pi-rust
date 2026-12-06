@@ -1,4 +1,4 @@
 {"id":"req_1","type":"response","command":"prompt","success":true}
 {"id":"req_2","type":"response","command":"prompt","success":true}
 {"id":"req_3","type":"response","command":"set_auto_compaction","success":true}
-{"id":"req_4","type":"response","command":"compact","success":true,"data":{"summary":"summary\n\n---\n\n**Turn Context (split turn):**\n\nturn prefix summary","firstKeptEntryId":"<entryId>","tokensBefore":1227,"durationMs":<duration>,"estimatedTokensAfter":29,"keptFromPreviousContextTokens":12,"source":{"type":"local","provider":"faux","model":"faux-1"},"details":{"readFiles":[],"modifiedFiles":[]}}}
+{"id":"req_4","type":"response","command":"compact","success":true,"data":{"summary":"summary\n\n---\n\n**Turn Context (split turn):**\n\nturn prefix summary","firstKeptEntryId":"<entryId>","tokensBefore":1203,"durationMs":<duration>,"estimatedTokensAfter":29,"keptFromPreviousContextTokens":12,"source":{"type":"local","provider":"faux","model":"faux-1"},"details":{"readFiles":[],"modifiedFiles":[]}}}

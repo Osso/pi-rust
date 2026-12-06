@@ -4,19 +4,19 @@
 {"type":"message_start","message":{"role":"user","timestamp":"<timestamp>"}}
 {"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"continue"}],"timestamp":"<timestamp>"}}
 {"type":"model_request_start"}
-{"type":"message_start","message":{"role":"assistant","api":"faux","provider":"faux","model":"faux-1","usage":{"input":617,"output":3,"cacheRead":0,"cacheWrite":617,"totalTokens":1237,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":"<timestamp>"}}
+{"type":"message_start","message":{"role":"assistant","api":"faux","provider":"faux","model":"faux-1","usage":{"input":611,"output":3,"cacheRead":0,"cacheWrite":611,"totalTokens":1225,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":"<timestamp>"}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"afte"}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"r-re"}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"bind"}}
 {"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":0}}
-{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"after-rebind"}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":617,"output":3,"cacheRead":0,"cacheWrite":617,"totalTokens":1237,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":"<timestamp>"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"after-rebind"}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":611,"output":3,"cacheRead":0,"cacheWrite":611,"totalTokens":1225,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":"<timestamp>"}}
 {"type":"model_request_end"}
 {"type":"turn_end"}
 {"type":"turn_start"}
 {"type":"model_request_start"}
-{"type":"message_start","message":{"role":"assistant","api":"faux","provider":"faux","model":"faux-1","usage":{"input":146,"output":0,"cacheRead":530,"cacheWrite":146,"totalTokens":822,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","timestamp":"<timestamp>","errorMessage":"No more faux responses queued"}}
-{"type":"message_end","message":{"role":"assistant","content":[],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":146,"output":0,"cacheRead":530,"cacheWrite":146,"totalTokens":822,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","timestamp":"<timestamp>","errorMessage":"No more faux responses queued"}}
+{"type":"message_start","message":{"role":"assistant","api":"faux","provider":"faux","model":"faux-1","usage":{"input":146,"output":0,"cacheRead":524,"cacheWrite":146,"totalTokens":816,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","timestamp":"<timestamp>","errorMessage":"No more faux responses queued"}}
+{"type":"message_end","message":{"role":"assistant","content":[],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":146,"output":0,"cacheRead":524,"cacheWrite":146,"totalTokens":816,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","timestamp":"<timestamp>","errorMessage":"No more faux responses queued"}}
 {"type":"model_request_end"}
 {"type":"turn_end"}
 {"type":"agent_end","willRetry":false}

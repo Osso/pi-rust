@@ -34,7 +34,7 @@ impl Session {
     }
 
     fn start_with_responses(extra: &[(&str, &str)], responses: &str) -> Self {
-        let root = tempfile::tempdir().unwrap();
+        let root = mode_harness::golden_temp_root();
         for directory in ["cwd", "agent", "sessions", "state"] {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
         }

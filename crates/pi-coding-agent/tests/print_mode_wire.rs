@@ -48,7 +48,7 @@ impl Drop for Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = tempfile::tempdir().expect("temp dir");
+        let root = mode_harness::golden_temp_root();
         let cwd = root.path().join("cwd");
         for directory in [
             cwd.clone(),
@@ -1143,7 +1143,7 @@ fn call_end_turn(process: &mut ModeHarness) -> Value {
 }
 
 fn check_resumed_branch(late_user: bool) {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mode_harness::golden_temp_root();
     let root = temp.path();
     std::fs::create_dir(root.join("state")).unwrap();
     let mut messages = vec![assistant(json!({"type":"text","text":"Visible answer"}))];
@@ -1306,7 +1306,7 @@ fn assert_rpc_client_response_golden(log: &Path, name: &str) {
 }
 
 async fn start_server() -> (tempfile::TempDir, RpcClient, PathBuf) {
-    let root = tempfile::tempdir().unwrap();
+    let root = mode_harness::golden_temp_root();
     let client = RpcClient::new(create_server_options(root.path()));
     client.start().await.unwrap();
     let log = root.path().join("wire.jsonl");
