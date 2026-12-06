@@ -257,7 +257,8 @@ where
     }
 
     fn release_owner(&self) {
-        if let Some(mut owner) = self.owner().take() {
+        let owner = self.owner().take();
+        if let Some(mut owner) = owner {
             if let Some(unsubscribe) = owner.unsubscribe.take() {
                 unsubscribe();
             }

@@ -972,7 +972,8 @@ fn extension_context_abort(weak: Weak<Inner>) -> Arc<dyn Fn() + Send + Sync> {
             return;
         };
         let session = AgentSession { inner };
-        if let Some(handler) = lock(&session.inner.extension_abort_handler).clone() {
+        let handler = lock(&session.inner.extension_abort_handler).clone();
+        if let Some(handler) = handler {
             handler();
             return;
         }

@@ -636,7 +636,8 @@ impl AgentSession {
     }
 
     pub(super) fn stop_runtime_mailbox_polling(&self) {
-        if let Some(token) = lock(&self.inner.runtime_mailbox.poll_token).take() {
+        let token = lock(&self.inner.runtime_mailbox.poll_token).take();
+        if let Some(token) = token {
             token.abort(None);
         }
         lock(&self.inner.runtime_mailbox.control_db_release).take();
@@ -725,11 +726,13 @@ impl AgentSession {
     }
 
     pub(super) fn stop_runtime_mailbox_signal_wake(&self) {
-        if let Some(token) = lock(&self.inner.runtime_mailbox.heartbeat_token).take() {
+        let token = lock(&self.inner.runtime_mailbox.heartbeat_token).take();
+        if let Some(token) = token {
             token.abort(None);
         }
         self.retire_runtime_mailbox_listeners();
-        if let Some(token) = lock(&self.inner.runtime_mailbox.signal_token).take() {
+        let token = lock(&self.inner.runtime_mailbox.signal_token).take();
+        if let Some(token) = token {
             token.abort(None);
         }
     }

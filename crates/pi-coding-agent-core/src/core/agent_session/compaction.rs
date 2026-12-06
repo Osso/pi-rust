@@ -358,16 +358,19 @@ impl AgentSession {
 
     /// Cancels in-progress compaction (manual or auto).
     pub fn abort_compaction(&self) {
-        if let Some(token) = lock(&self.inner.compaction_abort_controller).as_ref() {
+        // Abort listeners run synchronously, so each token is aborted after its lock is released.
+        let manual = lock(&self.inner.compaction_abort_controller).clone();
+        if let Some(token) = manual {
             token.abort(None);
         }
-        if let Some(token) = lock(&self.inner.background_compaction_cache)
+        let background = lock(&self.inner.background_compaction_cache)
             .as_ref()
-            .map(|cache| cache.abort.clone())
-        {
+            .map(|cache| cache.abort.clone());
+        if let Some(token) = background {
             token.abort(None);
         }
-        if let Some(token) = lock(&self.inner.auto_compaction_abort_controller).as_ref() {
+        let auto = lock(&self.inner.auto_compaction_abort_controller).clone();
+        if let Some(token) = auto {
             token.abort(None);
         }
     }
