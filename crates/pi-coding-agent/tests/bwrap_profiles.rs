@@ -114,13 +114,11 @@ fn git_repo_with_worktree(root: &Path) -> (std::path::PathBuf, std::path::PathBu
 }
 
 #[tokio::test]
-async fn workspace_write_commits_from_a_git_worktree_subdirectory() {
+async fn workspace_write_commits_from_a_git_worktree() {
     let folders = folders();
     let (main, worktree) = git_repo_with_worktree(&folders.outside);
-    let subdirectory = worktree.join("sub");
-    std::fs::create_dir(&subdirectory).unwrap();
     let command = format!("touch b && {GIT} add b && {GIT} commit -qm feat");
-    let code = run_sandboxed(SandboxProfileName::WorkspaceWrite, &subdirectory, &command).await;
+    let code = run_sandboxed(SandboxProfileName::WorkspaceWrite, &worktree, &command).await;
     assert_eq!(code, Some(0.0));
     let log = std::process::Command::new("git")
         .args(["log", "-1", "--format=%s", "feat"])
@@ -128,6 +126,25 @@ async fn workspace_write_commits_from_a_git_worktree_subdirectory() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "feat");
+}
+
+/// Only the cwd is mounted, so from a subdirectory the rest of the work tree is invisible. git must not
+/// see the repository there, or `git add -A` records every file outside the mount as deleted.
+#[tokio::test]
+async fn git_from_a_subdirectory_never_commits_unmounted_files_as_deleted() {
+    let folders = folders();
+    let (main, _worktree) = git_repo_with_worktree(&folders.outside);
+    let subdirectory = main.join("sub");
+    std::fs::create_dir(&subdirectory).unwrap();
+    let command = format!("touch b && {GIT} add -A && {GIT} commit -qm sub");
+    run_sandboxed(SandboxProfileName::WorkspaceWrite, &subdirectory, &command).await;
+    let tree = std::process::Command::new("git")
+        .args(["ls-tree", "-r", "--name-only", "HEAD"])
+        .current_dir(&main)
+        .output()
+        .unwrap();
+    let files = String::from_utf8_lossy(&tree.stdout);
+    assert!(files.lines().any(|file| file == "a"), "HEAD lost a: {files}");
 }
 
 #[tokio::test]

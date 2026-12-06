@@ -601,7 +601,7 @@ fn build_workspace_mount_arguments(workspace: &JsString, profile: BwrapSandboxPr
     arguments
 }
 
-/// Binds the git common dir of a worktree or subdirectory cwd with the workspace's mode, so git works there.
+/// Binds the git common dir of a worktree-root cwd with the workspace's mode, so git works there.
 /// `workspace-write` also binds `~/.worktrees` writable, so worktrees can be created and used.
 fn build_git_mount_arguments(
     cwd: &JsString,
@@ -622,14 +622,6 @@ fn build_git_mount_arguments(
     }
     let bind_mode = if writable { "--bind" } else { "--ro-bind" };
     let mut arguments = Vec::new();
-    if !mounts.is_empty() {
-        // Each bind is its own mount, so git would stop discovery at the cwd's mount boundary.
-        arguments.extend(
-            ["--setenv", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "1"]
-                .into_iter()
-                .map(JsString::from),
-        );
-    }
     for mount in mounts.iter().filter(|mount| !mount.starts_with(encode_node_utf8(cwd))) {
         let mount = JsString::from(mount.to_string_lossy().into_owned());
         arguments.extend(create_parent_directory_arguments(&mount));
@@ -638,21 +630,16 @@ fn build_git_mount_arguments(
     Ok(arguments)
 }
 
-/// Finds the nearest `.git` above `cwd` and the paths git needs from it: a `.git` directory itself, or
-/// for a worktree/submodule `.git` file both that file (git discovers the repository through it) and
-/// its gitdir's `commondir`, which holds refs and objects.
+/// Only the cwd is mounted, so git may see a repository only when the cwd is its work-tree root:
+/// from a subdirectory the rest of the work tree is invisible and `git add -A` would record it as
+/// deleted. A root `.git` directory is already inside the mount; a worktree or submodule `.git` file
+/// also needs its gitdir's `commondir`, which holds refs and objects.
 fn find_git_mounts(cwd: &Path) -> Vec<std::path::PathBuf> {
-    let Some(dot_git) = cwd
-        .ancestors()
-        .map(|directory| directory.join(".git"))
-        .find(|path| path.exists())
-    else {
+    let dot_git = cwd.join(".git");
+    if !dot_git.is_file() {
         return Vec::new();
-    };
-    if dot_git.is_dir() {
-        return vec![dot_git];
     }
-    read_gitfile_common_dir(&dot_git).map_or_else(Vec::new, |common_dir| vec![dot_git, common_dir])
+    read_gitfile_common_dir(&dot_git).into_iter().collect()
 }
 
 fn read_gitfile_common_dir(dot_git: &Path) -> Option<std::path::PathBuf> {
