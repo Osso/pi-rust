@@ -351,7 +351,8 @@ impl InteractiveMode {
         if let Some(component) = self.custom_footer.borrow_mut().take() {
             dispose_extension_component(&component);
         }
-        if let Some(component) = self.default_extension_footer.borrow_mut().take() {
+        let component = self.default_extension_footer.borrow_mut().take();
+        if let Some(component) = component {
             dispose_extension_component(&component);
         }
         self.footer.borrow_mut().dispose();
@@ -360,7 +361,8 @@ impl InteractiveMode {
         if let Some((session, id)) = self.unsubscribe.borrow_mut().take() {
             session.unsubscribe(id);
         }
-        if let Some(subscription) = self.multi_agent_subscription.borrow_mut().take() {
+        let subscription = self.multi_agent_subscription.borrow_mut().take();
+        if let Some(subscription) = subscription {
             subscription.unsubscribe();
         }
         *self.multi_agent_updates.borrow_mut() = None;

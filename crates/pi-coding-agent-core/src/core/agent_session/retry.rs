@@ -82,7 +82,8 @@ impl AgentSession {
 
     /// Cancels an in-progress retry.
     pub fn abort_retry(&self) {
-        if let Some(token) = lock(&self.inner.retry_abort_controller).as_ref() {
+        let token = lock(&self.inner.retry_abort_controller).clone();
+        if let Some(token) = token {
             token.abort(None);
         }
         let dispatch = lock(&self.inner.thinking_timeout_dispatch).clone();

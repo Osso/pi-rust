@@ -748,7 +748,8 @@ impl InteractiveMode {
 
     /// `subscribeToMultiAgentStore`.
     pub(super) fn subscribe_to_multi_agent_store(&self) {
-        if let Some(subscription) = self.multi_agent_subscription.borrow_mut().take() {
+        let subscription = self.multi_agent_subscription.borrow_mut().take();
+        if let Some(subscription) = subscription {
             subscription.unsubscribe();
         }
         *self.multi_agent_updates.borrow_mut() = None;

@@ -588,7 +588,8 @@ impl InteractiveMode {
     }
 
     pub(super) fn set_extension_footer(&self, factory: Option<ExtensionUiFooterFactory>) {
-        if let Some(previous) = self.custom_footer.borrow_mut().take() {
+        let previous = self.custom_footer.borrow_mut().take();
+        if let Some(previous) = previous {
             previous.borrow_mut().dispose();
         }
         match factory {
@@ -604,7 +605,8 @@ impl InteractiveMode {
     }
 
     pub(super) fn set_default_extension_footer(&self, factory: Option<ExtensionUiFooterFactory>) {
-        if let Some(previous) = self.default_extension_footer.borrow_mut().take() {
+        let previous = self.default_extension_footer.borrow_mut().take();
+        if let Some(previous) = previous {
             previous.borrow_mut().dispose();
         }
         if let Some(factory) = factory {

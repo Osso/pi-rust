@@ -47,7 +47,8 @@ impl InteractiveMode {
         drop(dialog.abort);
         (dialog.dispose)();
         if self.extension_editor_dialogs.borrow().is_empty() {
-            if let Some(restore) = self.interaction.restore_extension_editor_slot.borrow_mut().take() {
+            let restore = self.interaction.restore_extension_editor_slot.borrow_mut().take();
+            if let Some(restore) = restore {
                 restore();
             }
         } else {
@@ -74,7 +75,8 @@ impl InteractiveMode {
             drop(dialog.abort);
             (dialog.dispose)();
         }
-        if let Some(restore) = self.interaction.restore_extension_editor_slot.borrow_mut().take() {
+        let restore = self.interaction.restore_extension_editor_slot.borrow_mut().take();
+        if let Some(restore) = restore {
             restore();
         }
     }

@@ -482,14 +482,16 @@ impl AgentSession {
 
     /// Cancels in-progress compaction-summary materialization.
     pub fn abort_compaction_summary_materialization(&self) {
-        if let Some(token) = lock(&self.inner.compaction_summary_materialization_abort_controller).as_ref() {
+        let token = lock(&self.inner.compaction_summary_materialization_abort_controller).clone();
+        if let Some(token) = token {
             token.abort(None);
         }
     }
 
     /// Cancels in-progress branch summarization.
     pub fn abort_branch_summary(&self) {
-        if let Some(token) = lock(&self.inner.branch_summary_abort_controller).as_ref() {
+        let token = lock(&self.inner.branch_summary_abort_controller).clone();
+        if let Some(token) = token {
             token.abort(None);
         }
     }

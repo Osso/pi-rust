@@ -6,7 +6,8 @@ impl InteractiveMode {
         if let Some(store) = &self.multi_agent_store {
             store.clear_selected_agent_view();
         }
-        if let Some((session, id)) = self.unsubscribe.borrow_mut().take() {
+        let subscription = self.unsubscribe.borrow_mut().take();
+        if let Some((session, id)) = subscription {
             session.unsubscribe(id);
         }
         Self::cancel_partial_update_render();
@@ -276,7 +277,8 @@ impl InteractiveMode {
     }
 
     pub(super) fn clear_session_transition_status(&self) {
-        if let Some(loader) = self.loading_animation.borrow_mut().take() {
+        let loader = self.loading_animation.borrow_mut().take();
+        if let Some(loader) = loader {
             stop_loader(&loader);
         }
         self.status_container.borrow_mut().clear();
