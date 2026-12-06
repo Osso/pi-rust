@@ -874,14 +874,10 @@ fn render_result(
     context: &ToolRenderContext,
 ) -> ComponentRef {
     let output = JsString::join(
-        result
-            .content
-            .iter()
-            .filter_map(|item| match item {
-                TextOrImageContent::Text(text) => Some(text.text.clone()),
-                TextOrImageContent::Image(_) => None,
-            })
-            .collect::<Vec<_>>(),
+        result.content.iter().filter_map(|item| match item {
+            TextOrImageContent::Text(text) => Some(text.text.clone()),
+            TextOrImageContent::Image(_) => None,
+        }),
         "\n",
     );
     let executed = get_executed_code(result.details.as_ref()).or_else(|| read_string_arg(&context.args, "code"));

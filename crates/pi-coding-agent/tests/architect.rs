@@ -87,7 +87,6 @@ fn observer_reads_a_snapshot_on_every_observation() {
         (vec![request(4)], vec![session()]),
     ]));
     let reader = {
-        let reads = reads.clone();
         Arc::new(move || {
             let (requests, sessions) = reads.lock().unwrap().remove(0);
             Ok(pi_coding_agent::architect::observer::ArchitectSnapshot { requests, sessions })
@@ -548,7 +547,7 @@ fn blocks_architect_restricted_tools() {
     ] {
         let blocked = block_architect_restricted_tool(tool).unwrap();
         assert_eq!(blocked.block, Some(true));
-        assert_eq!(blocked.reason.clone(), Some(JsString::from(reason)));
+        assert_eq!(blocked.reason, Some(JsString::from(reason)));
     }
     assert!(block_architect_restricted_tool("read").is_none());
     assert!(block_architect_restricted_tool("broadcast").is_none());

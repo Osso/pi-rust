@@ -163,7 +163,7 @@ fn truncation_api_is_exported_from_the_tools_index_and_crate_root() {
     let tools =
         pi_coding_agent::core::tools::truncate_head("x", pi_coding_agent::core::tools::TruncationOptions::default());
     let root = pi_coding_agent::truncate_tail("x", pi_coding_agent::TruncationOptions::default());
-    let line: pi_coding_agent::TruncationResult = root.clone();
+    let line: pi_coding_agent::TruncationResult = root;
 
     assert_eq!(tools, line);
     assert_eq!(pi_coding_agent::truncate_line("x", None).text, "x");

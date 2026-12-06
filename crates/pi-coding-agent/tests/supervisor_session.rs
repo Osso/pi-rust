@@ -254,7 +254,7 @@ async fn build_harness_with_settings(
     let settings_manager = Arc::new(Mutex::new(create_settings(&cwd, session_id)));
     let runtime = create_extension_runtime();
     let extension = extension_support::extension(&runtime, &cwd, "<first-party:supervisor-session>", move |api| {
-        supervisor_session_extension(api, due_task_options.clone()).unwrap();
+        supervisor_session_extension(api, due_task_options).unwrap();
     })
     .await;
     let notifications = Arc::new(Mutex::new(Vec::new()));

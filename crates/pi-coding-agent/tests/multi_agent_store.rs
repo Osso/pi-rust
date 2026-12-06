@@ -287,7 +287,7 @@ fn steering_messages_move_through_pending_accepted_and_delivered() {
 
     let accepted = pi_coding_agent::core::multi_agent_store::AgentMailboxMessage {
         status: MailboxMessageStatusValue::Accepted,
-        ..message.clone()
+        ..message
     };
     store
         .publish_lifecycle_coordinator_steering(&updated, &accepted)
@@ -438,7 +438,7 @@ fn descendants_do_not_leak_sibling_branches() {
         .into_iter()
         .map(|agent| agent.id)
         .collect();
-    assert_eq!(ids, vec![first.id.clone(), grandchild.id.clone(), second.id.clone()]);
+    assert_eq!(ids, vec![first.id, grandchild.id, second.id]);
 }
 
 #[test]
@@ -528,7 +528,7 @@ fn direct_mailbox_messages_require_a_parent_child_relationship() {
             1,
             &SendMailboxMessageInput {
                 body: "hi sibling".into(),
-                to_agent_id: sibling.id.clone(),
+                to_agent_id: sibling.id,
                 thread_id: None,
                 file_refs: None,
             },
@@ -549,7 +549,7 @@ fn projections_are_snapshots_not_shared_state() {
 
     store.select_agent_view(&spawned.id);
     let projection = store.get_projection_snapshot().unwrap();
-    assert_eq!(projection.selected_agent_id, Some(spawned.id.clone()));
+    assert_eq!(projection.selected_agent_id, Some(spawned.id));
     assert!(projection.rows[0].selected);
 }
 

@@ -1722,7 +1722,7 @@ fn metadata_empty_paths_and_model_fields_use_js_truthiness() {
     write_session_metadata(
         &control_db,
         &WritableSessionMetadata {
-            session_path: session_file.clone(),
+            session_path: session_file,
             id: persisted.get_session_id().to_owned(),
             cwd: cwd_before,
             name: None,
@@ -1841,7 +1841,7 @@ fn metadata_backed_listing_prefers_control_db_and_excludes_subagents() {
     write_session_metadata(
         &control_db_path,
         &WritableSessionMetadata {
-            session_path: JsString::from(subagent_path.clone()),
+            session_path: JsString::from(subagent_path),
             id: JsString::from("subagent"),
             cwd: JsString::from(cwd.clone()),
             name: None,
@@ -1879,7 +1879,7 @@ fn metadata_backed_listing_prefers_control_db_and_excludes_subagents() {
         &WritableSessionMetadata {
             session_path: JsString::from(archived_path),
             id: JsString::from("archived"),
-            cwd: JsString::from(cwd.clone()),
+            cwd: JsString::from(cwd),
             name: Some(JsString::from("Old")),
             parent_session_path: None,
             archived_at: Some("2026-01-02T00:00:00.000Z".to_owned()),
@@ -1975,7 +1975,7 @@ fn metadata_listing_scopes_by_cwd_and_returns_control_db_order() {
     let expected_first = if newest.modified_at >= oldest.modified_at {
         path_b.clone()
     } else {
-        path_a.clone()
+        path_a
     };
     assert_eq!(all[0].path, expected_first, "listing keeps control-db modified order");
 

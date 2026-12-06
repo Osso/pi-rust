@@ -132,7 +132,7 @@ fn console_skips_duplicate_turn_guard_messages() {
         "timestamp": 2,
     });
     console.handle_event(ResidentConsoleEvent::MessageStart {
-        message: serde_json::from_value(guard.clone()).expect("guard message"),
+        message: serde_json::from_value(guard).expect("guard message"),
         runtime_message_marker: Some(
             pi_coding_agent::core::runtime_message_markers::RuntimeMessageMarker::DuplicateTurnGuard,
         ),

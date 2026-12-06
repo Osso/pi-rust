@@ -265,8 +265,7 @@ pub fn jobs_command(store: &MultiAgentStore, ctx: &ExtensionCommandContext) -> R
         &JsString::join(
             agents
                 .iter()
-                .map(|agent| agent.id.clone() + " " + format_agent_status(agent))
-                .collect::<Vec<_>>(),
+                .map(|agent| agent.id.clone() + " " + format_agent_status(agent)),
             "\n",
         ),
         Some(NotifyType::Info),
@@ -575,13 +574,10 @@ fn summarize_message_content(message: &pi_agent_core::AgentMessage) -> Option<Su
 
 fn summarize_content_parts(content: &[pi_ai::types::TextOrImageContent]) -> Option<SummarizedText> {
     let text = JsString::join(
-        content
-            .iter()
-            .filter_map(|part| match part {
-                pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
-                pi_ai::types::TextOrImageContent::Image(_) => None,
-            })
-            .collect::<Vec<_>>(),
+        content.iter().filter_map(|part| match part {
+            pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
+            pi_ai::types::TextOrImageContent::Image(_) => None,
+        }),
         "\n",
     );
     (!text.is_empty()).then(|| truncate_text(&text))

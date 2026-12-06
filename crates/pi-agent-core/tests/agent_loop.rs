@@ -290,7 +290,6 @@ async fn resolves_naturally_exhausted_stream() {
 #[tokio::test]
 async fn preserves_next_rejection_without_cleanup() {
     let stream_fn: pi_agent_core::agent::StreamFn = Arc::new(|model, _context, _options| {
-        let model = model.clone();
         Box::pin(async move {
             let (sender, stream) = create_assistant_message_event_stream();
             let _ = model;
@@ -412,7 +411,7 @@ async fn handles_tool_calls_and_results() {
     let started_at = Arc::new(Mutex::new(None::<f64>));
     let started_hook = Arc::clone(&started_at);
     let mut tool = TestTool::new("echo", move |_id, params| {
-        let value = fixture_string(&params["value"]).to_owned();
+        let value = fixture_string(&params["value"]);
         executed_hook.lock().unwrap().push(value.clone());
         text_result(format!("echoed: {value}"))
     });
@@ -420,7 +419,7 @@ async fn handles_tool_calls_and_results() {
         let started_hook = Arc::clone(&started_hook);
         let executed_hook = Arc::clone(&executed);
         Arc::new(move |_id, params, _signal, _on_update| {
-            let value = fixture_string(&params["value"]).to_owned();
+            let value = fixture_string(&params["value"]);
             executed_hook.lock().unwrap().push(value.clone());
             let started_hook = Arc::clone(&started_hook);
             Box::pin(async move {
@@ -514,7 +513,7 @@ async fn executes_mutated_before_tool_call_args_without_revalidation() {
     let executed = Arc::new(Mutex::new(Vec::<JsValue>::new()));
     let executed_hook = Arc::clone(&executed);
     let mut tool = TestTool::new("echo", move |_id, params| {
-        executed_hook.lock().unwrap().push(params.clone());
+        executed_hook.lock().unwrap().push(params);
         text_result("ok")
     });
     tool.parameters = serde_json::json!({"type": "object", "properties": {"value": {"type": "string"}}});
@@ -556,7 +555,7 @@ async fn prepares_tool_arguments_for_validation() {
     let executed = Arc::new(Mutex::new(Vec::<JsValue>::new()));
     let executed_hook = Arc::clone(&executed);
     let mut tool = TestTool::new("edit", move |_id, params| {
-        executed_hook.lock().unwrap().push(params.clone());
+        executed_hook.lock().unwrap().push(params);
         text_result("edited")
     });
     tool.parameters = serde_json::json!({
@@ -815,7 +814,7 @@ async fn emits_tool_execution_end_in_completion_order_and_results_in_source_orde
         let parallel_observed = Arc::clone(&parallel_observed);
         let release_first = Arc::clone(&release_first);
         Arc::new(move |_id, params, _signal, _on_update| {
-            let value = fixture_string(&params["value"]).to_owned();
+            let value = fixture_string(&params["value"]);
             let first_resolved = Arc::clone(&first_resolved);
             let parallel_observed = Arc::clone(&parallel_observed);
             let release_first = Arc::clone(&release_first);
@@ -907,7 +906,7 @@ async fn injects_queued_messages_after_all_tool_calls_complete() {
     let saw_interrupt = Arc::new(AtomicBool::new(false));
     let saw_interrupt_hook = Arc::clone(&saw_interrupt);
     let mut tool = TestTool::new("echo", move |_id, params| {
-        let value = fixture_string(&params["value"]).to_owned();
+        let value = fixture_string(&params["value"]);
         executed_hook.lock().unwrap().push(value.clone());
         text_result(format!("ok:{value}"))
     });
@@ -1010,7 +1009,7 @@ async fn forces_sequential_when_tool_declares_sequential_mode() {
         let parallel_observed = Arc::clone(&parallel_observed);
         let release_first = Arc::clone(&release_first);
         Arc::new(move |_id, params, _signal, _on_update| {
-            let value = fixture_string(&params["value"]).to_owned();
+            let value = fixture_string(&params["value"]);
             let first_resolved = Arc::clone(&first_resolved);
             let parallel_observed = Arc::clone(&parallel_observed);
             let release_first = Arc::clone(&release_first);
@@ -1085,7 +1084,7 @@ async fn forces_sequential_when_one_of_multiple_tools_is_sequential() {
         let execution_order = Arc::clone(&execution_order);
         let release_slow = Arc::clone(&release_slow);
         Arc::new(move |_id, params, _signal, _on_update| {
-            let value = fixture_string(&params["value"]).to_owned();
+            let value = fixture_string(&params["value"]);
             let execution_order = Arc::clone(&execution_order);
             let release_slow = Arc::clone(&release_slow);
             Box::pin(async move {
@@ -1102,7 +1101,7 @@ async fn forces_sequential_when_one_of_multiple_tools_is_sequential() {
     fast.execute = {
         let execution_order = Arc::clone(&execution_order);
         Arc::new(move |_id, params, _signal, _on_update| {
-            let value = fixture_string(&params["value"]).to_owned();
+            let value = fixture_string(&params["value"]);
             let execution_order = Arc::clone(&execution_order);
             Box::pin(async move {
                 execution_order.lock().unwrap().push(format!("fast:{value}"));
@@ -1166,7 +1165,7 @@ async fn allows_parallel_execution_when_all_tools_declare_parallel() {
         let parallel_observed = Arc::clone(&parallel_observed);
         let release_first = Arc::clone(&release_first);
         Arc::new(move |_id, params, _signal, _on_update| {
-            let value = fixture_string(&params["value"]).to_owned();
+            let value = fixture_string(&params["value"]);
             let first_resolved = Arc::clone(&first_resolved);
             let parallel_observed = Arc::clone(&parallel_observed);
             let release_first = Arc::clone(&release_first);
@@ -1253,10 +1252,7 @@ async fn uses_prepare_next_turn_snapshot_before_continuing() {
         let calls = Arc::new(AtomicUsize::new(0));
         Arc::new(move |_model, request_context, _options| {
             let call = calls.fetch_add(1, Ordering::SeqCst);
-            system_prompts_hook
-                .lock()
-                .unwrap()
-                .push(request_context.system_prompt.clone());
+            system_prompts_hook.lock().unwrap().push(request_context.system_prompt);
             Box::pin(async move {
                 let (sender, stream) = create_assistant_message_event_stream();
                 if call == 0 {
@@ -1354,7 +1350,7 @@ async fn stops_after_current_turn_when_should_stop_after_turn_returns_true() {
     tool.execute = {
         let executed_hook = Arc::clone(&executed_hook);
         Arc::new(move |_id, params, _signal, _on_update| {
-            let value = fixture_string(&params["value"]).to_owned();
+            let value = fixture_string(&params["value"]);
             let executed_hook = Arc::clone(&executed_hook);
             Box::pin(async move {
                 executed_hook.lock().unwrap().push(value.clone());
@@ -1385,7 +1381,7 @@ async fn stops_after_current_turn_when_should_stop_after_turn_returns_true() {
                     .context
                     .messages
                     .iter()
-                    .map(|message| message.role().to_owned())
+                    .map(|message| message.role())
                     .collect();
                 Ok(true)
             })
@@ -1449,7 +1445,7 @@ async fn continues_after_assistant_text_until_terminating_tool_result() {
         Arc::new(move |_model, request_context, _options| {
             let call = calls.fetch_add(1, Ordering::SeqCst);
             if call == 1 {
-                *second_hook.lock().unwrap() = Some(request_context.messages.clone());
+                *second_hook.lock().unwrap() = Some(request_context.messages);
             }
             Box::pin(async move {
                 let (sender, stream) = create_assistant_message_event_stream();
@@ -1715,7 +1711,7 @@ async fn continues_after_mixed_batch_with_one_terminating_blocked_call() {
     let executed = Arc::new(Mutex::new(Vec::<String>::new()));
     let executed_hook = Arc::clone(&executed);
     let mut tool = TestTool::new("echo", move |_id, params| {
-        let value = fixture_string(&params["value"]).to_owned();
+        let value = fixture_string(&params["value"]);
         executed_hook.lock().unwrap().push(value.clone());
         text_result(format!("echoed: {value}"))
     });
@@ -1903,7 +1899,7 @@ async fn restarts_unfinished_tool_call_before_requesting_the_model() {
     let executed = Arc::new(Mutex::new(Vec::<String>::new()));
     let executed_hook = Arc::clone(&executed);
     let mut tool = TestTool::new("echo", move |_id, params| {
-        let value = fixture_string(&params["value"]).to_owned();
+        let value = fixture_string(&params["value"]);
         executed_hook.lock().unwrap().push(value.clone());
         text_result(format!("echoed: {value}"))
     });
@@ -2008,7 +2004,7 @@ async fn restarts_only_unfinished_tool_calls_when_earlier_result_exists() {
     let executed = Arc::new(Mutex::new(Vec::<String>::new()));
     let executed_hook = Arc::clone(&executed);
     let mut tool = TestTool::new("echo", move |_id, params| {
-        let value = fixture_string(&params["value"]).to_owned();
+        let value = fixture_string(&params["value"]);
         executed_hook.lock().unwrap().push(value.clone());
         text_result(&value)
     });

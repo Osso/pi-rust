@@ -401,7 +401,7 @@ fn reports_quarantine_paths_and_removes_them_on_success() {
     let result = cleanup_detached_job_artifacts(
         &JsString::from(&fixture.control_db_path),
         &DetachedJobCleanupOptions {
-            artifact_root: fixture.root.clone().into(),
+            artifact_root: fixture.root.into(),
             now: Some(now_millis()),
             on_directory_quarantined: Some(&|path| {
                 quarantined.lock().expect("quarantine").push(path.to_owned());
@@ -409,7 +409,7 @@ fn reports_quarantine_paths_and_removes_them_on_success() {
         },
     )
     .expect("cleanup");
-    assert_eq!(result.deleted_directories, vec![JsString::from(directory.clone())]);
+    assert_eq!(result.deleted_directories, vec![JsString::from(directory)]);
     let paths = quarantined.lock().expect("quarantine");
     assert_eq!(paths.len(), 1);
     assert!(paths[0].contains(".cleanup-pyrun_quarantine-"));

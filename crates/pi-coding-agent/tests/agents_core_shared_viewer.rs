@@ -122,7 +122,7 @@ fn goal_objective_validation_matches_js_trim_and_utf16_length() {
 
     let trimmed = validate_goal_objective("  do the thing \n");
     assert!(trimmed.ok);
-    assert_eq!(trimmed.objective.clone(), Some(JsString::from("do the thing")));
+    assert_eq!(trimmed.objective, Some(JsString::from("do the thing")));
 
     let exact = "a".repeat(MAX_GOAL_OBJECTIVE_CHARS);
     assert!(validate_goal_objective(&exact).ok);
@@ -159,7 +159,7 @@ fn failed_mailbox_message_uses_epoch_timestamps_and_empty_id() {
         "target",
     );
     assert_eq!(message.id, "");
-    assert_eq!(message.body.clone(), Some(JsString::from("body")));
+    assert_eq!(message.body, Some(JsString::from("body")));
     assert_eq!(message.from_agent_id, "child");
     assert_eq!(message.to_agent_id, "target");
     assert_eq!(message.kind, MailboxMessageKindValue::Steer);

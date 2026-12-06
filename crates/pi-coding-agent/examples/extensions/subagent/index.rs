@@ -117,11 +117,7 @@ async fn execute(
     let single = !text(&params["agent"]).is_empty() && !text(&params["task"]).is_empty();
     if usize::from(chain.is_some()) + usize::from(tasks.is_some()) + usize::from(single) != 1 {
         let available = JsString::join(
-            discovery
-                .agents
-                .iter()
-                .map(|a| js_format!("{} ({})", a.name, a.source))
-                .collect::<Vec<_>>(),
+            discovery.agents.iter().map(|a| js_format!("{} ({})", a.name, a.source)),
             ", ",
         );
         return Ok(result(
@@ -313,20 +309,17 @@ async fn run_parallel(
     }
     let success = results.iter().filter(|r| !failed(r)).count();
     let summaries = JsString::join(
-        results
-            .iter()
-            .map(|r| {
-                let status = if failed(r) {
-                    let reason = r["stopReason"].as_string().filter(|r| *r != "end");
-                    js_format!("failed{}", reason.map(|r| js_format!(" ({})", r)).unwrap_or_default())
-                } else {
-                    "completed".into()
-                };
-                let output = result_output(r);
-                let output = truncate_output(&output);
-                js_format!("### [{}] {}\n\n{}", text(&r["agent"]), status, output)
-            })
-            .collect::<Vec<_>>(),
+        results.iter().map(|r| {
+            let status = if failed(r) {
+                let reason = r["stopReason"].as_string().filter(|r| *r != "end");
+                js_format!("failed{}", reason.map(|r| js_format!(" ({})", r)).unwrap_or_default())
+            } else {
+                "completed".into()
+            };
+            let output = result_output(r);
+            let output = truncate_output(&output);
+            js_format!("### [{}] {}\n\n{}", text(&r["agent"]), status, output)
+        }),
         "\n\n---\n\n",
     );
     base["results"] = json!(results);
@@ -400,14 +393,7 @@ async fn run_single(
         r["step"] = json!(step);
     }
     let Some(agent) = dispatch.agents.iter().find(|a| a.name == name) else {
-        let names = JsString::join(
-            dispatch
-                .agents
-                .iter()
-                .map(|a| js_format!("\"{}\"", a.name))
-                .collect::<Vec<_>>(),
-            ", ",
-        );
+        let names = JsString::join(dispatch.agents.iter().map(|a| js_format!("\"{}\"", a.name)), ", ");
         r["exitCode"] = json!(1);
         r["stderr"] = json!(js_format!(
             "Unknown agent: \"{}\". Available agents: {}.",

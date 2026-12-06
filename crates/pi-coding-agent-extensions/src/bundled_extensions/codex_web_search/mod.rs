@@ -266,14 +266,10 @@ async fn run_hosted_web_search(request: WebSearchRequest) -> Result<JsString, Js
 
 fn extract_text(message: &pi_ai::types::AssistantMessage) -> Result<JsString, JsString> {
     let joined = JsString::join(
-        message
-            .content
-            .iter()
-            .filter_map(|block| match block {
-                AssistantContent::Text(text) => Some(text.text.clone()),
-                _ => None,
-            })
-            .collect::<Vec<_>>(),
+        message.content.iter().filter_map(|block| match block {
+            AssistantContent::Text(text) => Some(text.text.clone()),
+            _ => None,
+        }),
         "\n",
     );
     let text = joined.trim();

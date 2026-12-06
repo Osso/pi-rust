@@ -24,17 +24,11 @@ fn provider(id: &str) -> Arc<dyn Provider> {
 }
 
 fn api_key_name(provider: &dyn Provider) -> pi_js_compat::js_json::JsString {
-    provider
-        .auth()
-        .api_key
-        .as_ref()
-        .expect("api key auth")
-        .name()
-        .to_owned()
+    provider.auth().api_key.as_ref().expect("api key auth").name()
 }
 
 fn oauth_name(provider: &dyn Provider) -> Option<pi_js_compat::js_json::JsString> {
-    provider.auth().oauth.as_ref().map(|oauth| oauth.name().to_owned())
+    provider.auth().oauth.as_ref().map(|oauth| oauth.name())
 }
 
 #[test]

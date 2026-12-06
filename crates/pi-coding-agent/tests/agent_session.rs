@@ -274,7 +274,7 @@ async fn fixture_with_multi_agent(
         allowed_tool_names,
         excluded_tool_names: None,
         permission_prompt_tool: None,
-        agent_dir: Some(cwd.clone()),
+        agent_dir: Some(cwd),
         control_db_path: Some(control_db_path),
         base_tools,
         custom_tool_definitions,
@@ -2568,11 +2568,11 @@ fn install_thinking_steering_stream(
     let model = fixture.session.model();
     let api = model.api.clone();
     let provider = model.provider.clone();
-    let model_id = model.id.clone();
+    let model_id = model.id;
     let stream_fn: pi_agent_core::agent::types::StreamFn = Arc::new(move |_model, context, options| {
         let call = {
             let mut requests = requests_capture.lock().unwrap();
-            requests.push((context, options.stream.request.signal.clone()));
+            requests.push((context, options.stream.request.signal));
             requests.len()
         };
         let (api, provider, model_id) = (api.clone(), provider.clone(), model_id.clone());
@@ -3844,7 +3844,7 @@ async fn bash_exit_numbers_use_js_spelling_in_session_jsonl_and_rpc_bytes() {
             format!("{{\"output\":\"payload\",\"exitCode\":{spelling},\"cancelled\":false,\"truncated\":false}}");
         let value = to_value(&result).unwrap();
         assert_eq!(stringify_lossless(&value), expected);
-        assert_eq!(serialize_json_line(&value).unwrap(), expected.clone() + "\n");
+        assert_eq!(serialize_json_line(&value).unwrap(), expected + "\n");
         fixture.session.record_bash_result(&"probe".into(), &result, None);
         fixture.session.session_manager().persist_for_recovery().unwrap();
         let path = fixture.session.session_file().unwrap();
@@ -5399,7 +5399,7 @@ async fn child_llm_approval_request_names_the_child_agent_as_sender() {
     let senders = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = Arc::clone(&senders);
     let requester: SupervisorDecisionRequester = Arc::new(move |input| {
-        sink.lock().unwrap().push(input.sender_agent_id.clone());
+        sink.lock().unwrap().push(input.sender_agent_id);
         Box::pin(async {
             Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
                 reason: JsString::from("not approved"),
@@ -5468,7 +5468,7 @@ async fn llm_approval_uses_frozen_supervisor_timeout_and_original_user_request()
         request_sink
             .lock()
             .unwrap()
-            .push((input.timeout_ms, JsValue::Object(input.payload.clone())));
+            .push((input.timeout_ms, JsValue::Object(input.payload)));
         Box::pin(async {
             Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
                 reason: JsString::from("not approved"),
@@ -5603,10 +5603,7 @@ async fn llm_approval_preserves_empty_current_user_request_in_supervisor_payload
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let request_sink = Arc::clone(&requests);
     let requester: SupervisorDecisionRequester = Arc::new(move |input| {
-        request_sink
-            .lock()
-            .unwrap()
-            .push(JsValue::Object(input.payload.clone()));
+        request_sink.lock().unwrap().push(JsValue::Object(input.payload));
         Box::pin(async {
             Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
                 reason: JsString::from("not approved"),

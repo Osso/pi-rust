@@ -212,7 +212,7 @@ async fn footer_renders_raw_session_and_selected_agent_names() {
     let fixture = fixture(session, None, Some(test_model(false))).await;
     let footer = create_default_footer_component(DefaultFooterComponentInput {
         ctx: fixture.harness.context(),
-        footer_data: fixture.footer_data.clone(),
+        footer_data: fixture.footer_data,
         theme: current_theme_if_initialized().unwrap().into(),
         get_agent_counts: None,
         get_selected_agent: Some(Arc::new(move || {

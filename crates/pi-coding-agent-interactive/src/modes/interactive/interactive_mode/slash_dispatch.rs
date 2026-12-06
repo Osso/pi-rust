@@ -86,11 +86,10 @@ impl InteractiveMode {
                 if self.session().is_streaming() {
                     self.cancel_streaming_and_submit_queued_messages().await?;
                     return Ok(true);
-                } else {
-                    self.clear_editor()?;
-                    if let Err(error) = self.session().continue_run().await {
-                        self.show_error(error.message());
-                    }
+                }
+                self.clear_editor()?;
+                if let Err(error) = self.session().continue_run().await {
+                    self.show_error(error.message());
                 }
             }
             "compact" => {

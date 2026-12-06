@@ -982,8 +982,8 @@ fn print_runtime_diagnostics_report_only_unreported_messages_across_rebinds() {
     let mut rust_env = fixture.rust_env("print-json", &["/print-rebind-probe"], responses);
     {
         let env = &mut rust_env;
-        env.push(("PI_HARNESS_RUNTIME_DIAGNOSTICS", initial.clone()));
-        env.push(("PI_HARNESS_REPLACEMENT_DIAGNOSTICS", replacement.clone()));
+        env.push(("PI_HARNESS_RUNTIME_DIAGNOSTICS", initial));
+        env.push(("PI_HARNESS_REPLACEMENT_DIAGNOSTICS", replacement));
         env.push(("NO_COLOR", "1".into()));
     }
 

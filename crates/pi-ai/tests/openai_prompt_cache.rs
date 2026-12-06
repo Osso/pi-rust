@@ -17,7 +17,7 @@ fn clamps_keys_longer_than_the_limit() {
     assert_eq!(clamp_openai_prompt_cache_key(Some(&exact)), Some(exact.clone()));
 
     let long: JsString = "a".repeat(OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH + 1).into();
-    assert_eq!(clamp_openai_prompt_cache_key(Some(&long)), Some(exact.clone()));
+    assert_eq!(clamp_openai_prompt_cache_key(Some(&long)), Some(exact));
 }
 
 #[test]
@@ -26,7 +26,7 @@ fn counts_code_points_not_utf16_units_or_bytes() {
     assert_eq!(clamp_openai_prompt_cache_key(Some(&emoji)), Some(emoji.clone()));
 
     let long_emoji: JsString = "🙈".repeat(OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH + 1).into();
-    assert_eq!(clamp_openai_prompt_cache_key(Some(&long_emoji)), Some(emoji.clone()));
+    assert_eq!(clamp_openai_prompt_cache_key(Some(&long_emoji)), Some(emoji));
 
     let accented: JsString = "é".repeat(OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH + 5).into();
     assert_eq!(

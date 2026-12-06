@@ -235,25 +235,18 @@ fn message_text(message: &AgentMessage) -> JsString {
         AgentMessage::User(user) => match &user.content {
             pi_ai::types::UserContent::Text(text) => text.clone(),
             pi_ai::types::UserContent::Blocks(blocks) => JsString::join(
-                blocks
-                    .iter()
-                    .filter_map(|block| match block {
-                        pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
-                        pi_ai::types::TextOrImageContent::Image(_) => None,
-                    })
-                    .collect::<Vec<_>>(),
+                blocks.iter().filter_map(|block| match block {
+                    pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
+                    pi_ai::types::TextOrImageContent::Image(_) => None,
+                }),
                 "\n",
             ),
         },
         AgentMessage::Assistant(assistant) => JsString::join(
-            assistant
-                .content
-                .iter()
-                .filter_map(|part| match part {
-                    pi_ai::types::AssistantContent::Text(text) => Some(text.text.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>(),
+            assistant.content.iter().filter_map(|part| match part {
+                pi_ai::types::AssistantContent::Text(text) => Some(text.text.clone()),
+                _ => None,
+            }),
             "\n",
         ),
         other => JsString::from(format!("{other:?}")),
@@ -1338,9 +1331,7 @@ async fn end_design_switches_to_the_implementation_model_for_next_requests_and_r
     let mut options = child_options(&env, Arc::new(Captured::default()), None, None);
     options.create_session = Arc::new(|options| {
         Box::pin(async move {
-            let result = create_agent_session(options)
-                .await
-                .map_err(|error| error.message.clone())?;
+            let result = create_agent_session(options).await.map_err(|error| error.message)?;
             Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
         })
     });
@@ -1572,9 +1563,7 @@ async fn explore_consultation_rejects_forced_write_and_process_tools() {
     let mut options = child_options(&env, captured, None, None);
     options.create_session = Arc::new(|options| {
         Box::pin(async move {
-            let result = create_agent_session(options)
-                .await
-                .map_err(|error| error.message.clone())?;
+            let result = create_agent_session(options).await.map_err(|error| error.message)?;
             Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
         })
     });
@@ -1737,7 +1726,7 @@ async fn attached_session_opens_the_transcript_with_child_settings() {
         "frozen factory supplies child settings to session construction"
     );
     let control_db = lock_session_manager(&manager).get_metadata_control_db_path().cloned();
-    assert_eq!(control_db.clone(), Some(JsString::from(&env.control_db)));
+    assert_eq!(control_db, Some(JsString::from(&env.control_db)));
 }
 
 #[tokio::test]

@@ -863,10 +863,7 @@ async fn spawn_agent_without_host_starts_local_child_in_requested_cwd() {
     let factory = {
         let observed = Arc::clone(&observed);
         ChildAgentSessionFactory::new(move |input| {
-            observed
-                .lock()
-                .expect("factory observations")
-                .push(input.agent.cwd.clone());
+            observed.lock().expect("factory observations").push(input.agent.cwd);
             Box::pin(async {
                 Ok(Arc::new(FakeSession::new("local child", Some("local-child-session")))
                     as Arc<dyn ChildAgentSession>)
@@ -909,7 +906,7 @@ async fn spawn_agent_uses_local_factory_for_local_host_with_cwd_and_inherit_cont
             observed
                 .lock()
                 .expect("factory observations")
-                .push((context.to_owned(), input.agent.cwd.clone()));
+                .push((context.to_owned(), input.agent.cwd));
             Box::pin(async {
                 Ok(Arc::new(FakeSession::new("local child", Some("local-child-session")))
                     as Arc<dyn ChildAgentSession>)
@@ -1357,7 +1354,7 @@ fn consultation_completion_factory(
         let session_path = test.session_path.clone();
         let drain_calls = Arc::clone(drain_calls);
         move |input| {
-            let parent_id = input.agent.id.clone();
+            let parent_id = input.agent.id;
             let store = Arc::clone(&store);
             let cwd = cwd.clone();
             let owner_session_id = owner_session_id.clone();
@@ -2020,7 +2017,7 @@ async fn recovery_resumes_explore_consultation_with_persisted_marker() {
     pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
         &test.control_db_path,
         &pi_coding_agent::core::session_control_db::RuntimeMailboxAddress {
-            session_id: ctx.session_manager().unwrap().get_session_id().clone(),
+            session_id: ctx.session_manager().unwrap().get_session_id(),
             agent_id: None,
         },
         identity.pid,
@@ -2112,7 +2109,7 @@ async fn steering_requests_reject_unknown_agents() {
         &AgentSteeringRuntimeBinding {
             actor_agent_id: None,
             control_db_path: test.control_db_path.clone().into(),
-            session_id: test.session_path.clone(),
+            session_id: test.session_path,
         },
         None,
     )
@@ -2167,7 +2164,7 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
     // A peer user's daemon on this host relays to that user's other hosts.
     let local_host = JsString::from(gethostname::gethostname().to_str().unwrap());
     let local_peer = federated_identity(&"relaying-peer".into(), &local_host);
-    let settings = json!({"server":{"federation":{"allow":[peer.clone(), local_peer.clone()]}}});
+    let settings = json!({"server":{"federation":{"allow":[peer, local_peer]}}});
     let mut settings_storage = InMemorySettingsStorage::new();
     settings_storage.set(SettingsScope::Global, Some(json::stringify_lossless(&settings)));
     settings_storage.set(
@@ -2601,7 +2598,7 @@ async fn wait_tool_claims_coordination_but_bridge_wait_leaves_mail_for_session_d
         let store = store_with_persistence(&test);
         let (_runner, ctx) = test_context(&test, None, None, false).await;
         let recipient = RuntimeMailboxAddress {
-            session_id: ctx.session_manager().unwrap().get_session_id().clone(),
+            session_id: ctx.session_manager().unwrap().get_session_id(),
             agent_id: None,
         };
         register_runtime_mailbox_listener(
@@ -2780,7 +2777,7 @@ async fn bridge_wait_leaves_shared_channel_post_for_session_delivery() {
     let store = store_with_persistence(&test);
     let (_runner, ctx) = test_context(&test, None, None, false).await;
     let recipient = RuntimeMailboxAddress {
-        session_id: ctx.session_manager().expect("session").get_session_id().clone(),
+        session_id: ctx.session_manager().expect("session").get_session_id(),
         agent_id: None,
     };
     register_runtime_mailbox_listener(
@@ -3055,7 +3052,7 @@ async fn registration_exposes_the_source_tools_and_commands() {
         ]
     );
     assert_eq!(
-        Value::from(spawn.parameters.clone()),
+        Value::from(spawn.parameters),
         json!({
             "type": "object",
             "required": ["prompt"],
@@ -3112,7 +3109,7 @@ fn assert_wait_and_background_command_registration(extension: &pi_coding_agent::
         .definition
         .clone();
     assert_eq!(
-        Value::from(wait.parameters.clone()),
+        Value::from(wait.parameters),
         json!({"type": "object", "properties": {}, "additionalProperties": false})
     );
     assert_eq!(
@@ -3271,7 +3268,7 @@ fn rename_agent_rejects_a_missing_persisted_row() {
     let store = MultiAgentStore::new(MultiAgentStoreOptions::default());
     let persistence = TestPersistence {
         control_db_path: test.control_db_path.clone(),
-        session_path: test.session_path.clone(),
+        session_path: test.session_path,
     };
     store.set_persistence_session_manager(Some(&persistence));
     let agent = empty_agent("agent_missing_persisted_row");
@@ -3651,7 +3648,7 @@ async fn jobs_command_lists_background_agents() {
     let store = store_with_persistence(&test);
     let ui = Arc::new(RecordingUi::default());
     let (_runner, ctx) = test_context(&test, Some(ui.clone() as Arc<dyn ExtensionUiContext>), None, false).await;
-    let command_ctx = pi_coding_agent::core::extensions::types::ExtensionCommandContext { context: ctx.clone() };
+    let command_ctx = pi_coding_agent::core::extensions::types::ExtensionCommandContext { context: ctx };
     pi_coding_agent::bundled_extensions::agents_core::runtime::jobs_command(&store, &command_ctx).expect("jobs");
     assert_eq!(
         ui.notifications.lock().expect("notifications").clone(),
@@ -3984,7 +3981,7 @@ async fn attach_resume_propagates_runtime_reservation_failure() {
     register_runtime_mailbox_listener(
         &test.control_db_path,
         &RuntimeMailboxAddress {
-            session_id: ctx.session_manager().unwrap().get_session_id().clone(),
+            session_id: ctx.session_manager().unwrap().get_session_id(),
             agent_id: None,
         },
         identity.pid,

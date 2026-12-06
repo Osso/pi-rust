@@ -1964,7 +1964,7 @@ mod teardown_tests {
         let mut logs = super::super::logging::Logs::new().unwrap();
         logs.enabled = true;
         logs.debug("rewrite probe").unwrap();
-        let hook_state = state.clone();
+        let hook_state = state;
         let hook_sessions = sessions.clone();
         let hook_logs = Ok(logs.clone());
         owner.subscribe(

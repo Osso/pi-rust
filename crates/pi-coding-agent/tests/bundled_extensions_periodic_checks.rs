@@ -227,8 +227,7 @@ async fn status_keeps_its_deadline_and_live_audits_block_overlap() {
         .create_context()
         .session_manager()
         .unwrap()
-        .get_session_id()
-        .clone();
+        .get_session_id();
     let parent_session_id = pi_js_compat::js_json::stringify_lossless(&JsValue::String(parent_session_id));
     let prompt = prompt.to_utf8().expect("UTF-8 audit prompt");
     assert!(prompt.contains(&format!("toSessionId {parent_session_id}")));

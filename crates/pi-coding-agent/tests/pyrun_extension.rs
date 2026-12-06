@@ -110,7 +110,7 @@ async fn runner_queues_requests_until_the_previous_result_and_uses_its_working_d
     });
     let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel();
     let progress: PyrunProgressCallback = Arc::new(move |update: CanonicalPyrunProgressUpdate| {
-        let _ = progress_tx.send(update.text().expect("progress text").to_utf8_lossy().to_string());
+        let _ = progress_tx.send(update.text().expect("progress text").to_utf8_lossy());
         Ok(())
     });
     let first = runner.evaluate(params("first"), Some(Arc::clone(&progress)), None, None);
@@ -269,7 +269,7 @@ print(json.dumps({"type": "completed", "executed": "x", "value": response}), flu
     let seen = Arc::new(Mutex::new(Vec::new()));
     let seen_for_handler = Arc::clone(&seen);
     let handler = Arc::new(move |request: PiRequest| {
-        seen_for_handler.lock().unwrap().push(request.clone());
+        seen_for_handler.lock().unwrap().push(request);
         Box::pin(async move { Ok(Some(json!({"models": ["m1"]}))) })
             as pi_coding_agent::core::extensions::types::BoxFuture<
                 'static,
@@ -784,11 +784,7 @@ async fn harness() -> Harness {
     });
     let records_for_calls = Arc::clone(&records);
     actions.call_tool = Arc::new(move |name, params, _, _| {
-        records_for_calls
-            .lock()
-            .unwrap()
-            .calls
-            .push((name.clone(), params.clone()));
+        records_for_calls.lock().unwrap().calls.push((name.clone(), params));
         Box::pin(async move {
             Ok(AgentToolResult {
                 content: vec![TextOrImageContent::Text(TextContent::new("tool-output"))],

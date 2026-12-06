@@ -387,7 +387,7 @@ fn resolves_theme_export_colors() {
     recursive_vars["deepPageBg"] = serde_json::json!("#abcdef");
     recursive_vars["pageBgAlias"] = serde_json::json!("deepPageBg");
     recursive_vars["cardBgAnsi"] = serde_json::json!(24);
-    let mut recursive = dark.clone();
+    let mut recursive = dark;
     recursive["name"] = serde_json::json!("custom-export-recursive");
     recursive["vars"] = recursive_vars;
     recursive["export"] = serde_json::json!({
@@ -482,7 +482,7 @@ fn lists_themes_by_content_name() {
         &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json")).unwrap(),
     )
     .unwrap();
-    let mut custom = dark.clone();
+    let mut custom = dark;
     custom["name"] = serde_json::json!("bar");
     let theme_path = agent.path().join("themes/foo.json");
     fs::write(&theme_path, serde_json::to_string(&custom).unwrap()).unwrap();
@@ -734,7 +734,7 @@ fn theme_validation_probe() {
         "Circular variable reference detected: a"
     );
 
-    let mut missing_var = dark.clone();
+    let mut missing_var = dark;
     missing_var["name"] = serde_json::json!("missing-var");
     missing_var["colors"]["accent"] = serde_json::json!("doesnotexist");
     let (_directory, path) = write(&serde_json::to_string(&missing_var).unwrap());

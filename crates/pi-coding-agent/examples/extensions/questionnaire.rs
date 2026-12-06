@@ -79,30 +79,24 @@ async fn execute(params: Value, ctx: ExtensionContext) -> Result<AgentToolResult
         return Ok(result("User cancelled the questionnaire".into(), details));
     }
     let message = JsString::join(
-        details["answers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|answer| {
-                let label = questions
-                    .iter()
-                    .find(|q| q["id"] == answer["id"])
-                    .and_then(|q| q["label"].as_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(answer["id"].as_string().unwrap());
-                if answer["wasCustom"] == pi_js_compat::js_json!(true) {
-                    js_format!("{}: user wrote: {}", label, answer["label"].as_string().unwrap())
-                } else {
-                    js_format!(
-                        "{}: user selected: {}. {}",
-                        label,
-                        pi_js_compat::js_json::to_js_string(&answer["index"])
-                            .expect("answer index converts to JS text"),
-                        answer["label"].as_string().unwrap()
-                    )
-                }
-            })
-            .collect::<Vec<_>>(),
+        details["answers"].as_array().unwrap().iter().map(|answer| {
+            let label = questions
+                .iter()
+                .find(|q| q["id"] == answer["id"])
+                .and_then(|q| q["label"].as_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(answer["id"].as_string().unwrap());
+            if answer["wasCustom"] == pi_js_compat::js_json!(true) {
+                js_format!("{}: user wrote: {}", label, answer["label"].as_string().unwrap())
+            } else {
+                js_format!(
+                    "{}: user selected: {}. {}",
+                    label,
+                    pi_js_compat::js_json::to_js_string(&answer["index"]).expect("answer index converts to JS text"),
+                    answer["label"].as_string().unwrap()
+                )
+            }
+        }),
         "\n",
     );
     Ok(result(message, details))
@@ -235,8 +229,7 @@ impl Questionnaire {
                 self.questions
                     .iter()
                     .filter(|q| !state.answers.contains_key(q["id"].as_string().unwrap()))
-                    .map(|q| q["label"].as_string().unwrap())
-                    .collect::<Vec<_>>(),
+                    .map(|q| q["label"].as_string().unwrap()),
                 ", ",
             );
             wrap_prefixed(
@@ -393,15 +386,12 @@ fn render_call(args: &Value, theme: &Theme) -> JsString {
     let questions = args["questions"].as_array().cloned().unwrap_or_default();
     let count = questions.len();
     let labels = JsString::join(
-        questions
-            .iter()
-            .map(|q| {
-                q["label"]
-                    .as_string()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(q["id"].as_string().unwrap())
-            })
-            .collect::<Vec<_>>(),
+        questions.iter().map(|q| {
+            q["label"]
+                .as_string()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(q["id"].as_string().unwrap())
+        }),
         ", ",
     );
     let mut text = theme.fg(C::ToolTitle, theme.bold("questionnaire "))
@@ -429,29 +419,24 @@ fn render_result(result: &AgentToolResult, theme: &Theme) -> JsString {
         return theme.fg(C::Warning, "Cancelled");
     }
     JsString::join(
-        details["answers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|a| {
-                let prefix = theme.fg(C::Success, "✓ ") + &theme.fg(C::Accent, a["id"].as_string().unwrap()) + ": ";
-                if a["wasCustom"] == pi_js_compat::js_json!(true) {
-                    prefix + &theme.fg(C::Muted, "(wrote) ") + a["label"].as_string().unwrap()
-                } else {
-                    prefix
-                        + &a["index"].as_f64().filter(|i| *i != 0.0).map_or_else(
-                            || a["label"].as_string().unwrap().to_owned(),
-                            |i| {
-                                js_format!(
-                                    "{}. {}",
-                                    pi_js_compat::number::js_number_to_string(i),
-                                    a["label"].as_string().unwrap()
-                                )
-                            },
-                        )
-                }
-            })
-            .collect::<Vec<_>>(),
+        details["answers"].as_array().unwrap().iter().map(|a| {
+            let prefix = theme.fg(C::Success, "✓ ") + &theme.fg(C::Accent, a["id"].as_string().unwrap()) + ": ";
+            if a["wasCustom"] == pi_js_compat::js_json!(true) {
+                prefix + &theme.fg(C::Muted, "(wrote) ") + a["label"].as_string().unwrap()
+            } else {
+                prefix
+                    + &a["index"].as_f64().filter(|i| *i != 0.0).map_or_else(
+                        || a["label"].as_string().unwrap().to_owned(),
+                        |i| {
+                            js_format!(
+                                "{}. {}",
+                                pi_js_compat::number::js_number_to_string(i),
+                                a["label"].as_string().unwrap()
+                            )
+                        },
+                    )
+            }
+        }),
         "\n",
     )
 }

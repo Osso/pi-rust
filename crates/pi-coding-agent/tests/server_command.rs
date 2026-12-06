@@ -602,7 +602,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
                 .lock()
                 .expect("attachments lock")
                 .insert(
-                    session_id.clone(),
+                    session_id,
                     Attachment {
                         mode,
                         buffering: false,

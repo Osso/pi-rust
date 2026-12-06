@@ -962,9 +962,8 @@ exit 0
             log.display()
         ),
     );
-    let settings = Arc::new(
-        FakeSettings::new(Default::default(), Default::default(), false).with_npm_command(vec![npm.clone().into()]),
-    );
+    let settings =
+        Arc::new(FakeSettings::new(Default::default(), Default::default(), false).with_npm_command(vec![npm.into()]));
     let manager = fixture.manager_with(settings);
     let events = Arc::new(Mutex::new(Vec::new()));
     let recorded = events.clone();

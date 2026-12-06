@@ -469,7 +469,7 @@ fn keeps_redacted_thinking_only_for_the_same_model_and_drops_empty_thinking() {
         ..ThinkingContent::new("")
     });
     let same_model = vec![assistant(
-        vec![redacted.clone()],
+        vec![redacted],
         "github-copilot",
         "anthropic-messages",
         "claude-sonnet-4.6",

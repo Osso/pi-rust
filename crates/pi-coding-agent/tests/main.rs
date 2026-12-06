@@ -291,7 +291,7 @@ fn session_paths_resolve_locally_globally_and_by_prefix() {
         None,
     )
     .expect("resolved");
-    assert_eq!(resolved, ResolvedSession::Path(session_file.clone()));
+    assert_eq!(resolved, ResolvedSession::Path(session_file));
 
     let missing_jsonl = root.path().join("missing.jsonl").display().to_string();
     let resolved = resolve_session_path(

@@ -3973,12 +3973,12 @@ mod tests {
             )]))),
             AbortReason::Error(
                 NativeNodeError::from_constructor(NativeErrorClass::TypeError, raw.clone())
-                    .with_property("code", JsValue::String(raw.clone())),
+                    .with_property("code", JsValue::String(raw)),
             ),
         ] {
             let callback = pi_ai::request::CallbackError::from_rejection(rejection.clone());
             let handler = HandlerError::from(callback.clone());
-            let restored = pi_ai::request::CallbackError::from(handler.clone());
+            let restored = pi_ai::request::CallbackError::from(handler);
             assert_eq!(restored.thrown_value(), rejection);
             assert_eq!(restored.message, callback.message);
             assert_eq!(restored.name, callback.name);

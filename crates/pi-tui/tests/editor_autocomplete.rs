@@ -194,7 +194,7 @@ async fn keeps_suggestions_open_when_typing_in_force_mode() {
         }
         immediate(Some(AutocompleteSuggestions {
             items: filtered,
-            prefix: prefix.clone(),
+            prefix,
         }))
     }));
     editor.set_autocomplete_provider(mock);
@@ -224,7 +224,7 @@ async fn debounces_at_autocomplete_while_typing() {
         let prefix = lines[0].slice(0, cursor_col);
         immediate(Some(AutocompleteSuggestions {
             items: vec![AutocompleteItem::new("@main.ts", "main.ts")],
-            prefix: prefix.clone(),
+            prefix,
         }))
     }));
     editor.set_autocomplete_provider(mock);
@@ -259,7 +259,7 @@ async fn requeries_the_autocomplete_picker_when_the_cursor_moves_back_into_the_c
         }
         immediate(Some(AutocompleteSuggestions {
             items: vec![AutocompleteItem::new("cmd", "cmd")],
-            prefix: before.clone(),
+            prefix: before,
         }))
     }));
     editor.set_autocomplete_provider(mock);
@@ -288,7 +288,7 @@ async fn debounces_hash_autocomplete_while_typing() {
         let prefix = lines[0].slice(0, cursor_col);
         immediate(Some(AutocompleteSuggestions {
             items: vec![AutocompleteItem::new("#2983", "#2983")],
-            prefix: prefix.clone(),
+            prefix,
         }))
     }));
     editor.set_autocomplete_provider(mock);
@@ -316,7 +316,7 @@ async fn debounces_custom_trigger_characters_autocomplete_while_typing() {
             let prefix = lines[0].slice(0, cursor_col);
             immediate(Some(AutocompleteSuggestions {
                 items: vec![AutocompleteItem::new("$skill-name", "skill-name")],
-                prefix: prefix.clone(),
+                prefix,
             }))
         }),
     });
@@ -367,7 +367,7 @@ async fn aborts_active_at_autocomplete_when_typing_continues() {
     let aborts = Rc::new(Cell::new(0));
     let counter = Rc::clone(&aborts);
     let mock = provider(Rc::new(move |_lines, _line, _cursor_col, options| {
-        let signal = options.signal.clone();
+        let signal = options.signal;
         let counter = Rc::clone(&counter);
         Box::pin(async move {
             tokio::select! {
@@ -416,7 +416,7 @@ async fn hides_autocomplete_when_backspacing_slash_command_to_empty() {
         }
         immediate(Some(AutocompleteSuggestions {
             items: filtered,
-            prefix: prefix.clone(),
+            prefix,
         }))
     }));
     editor.set_autocomplete_provider(mock);
@@ -454,7 +454,7 @@ async fn slash_argument_case(typed: &str, arguments: Vec<&str>, selected_exact: 
         }
         immediate(Some(AutocompleteSuggestions {
             items: filtered,
-            prefix: argument_text.clone(),
+            prefix: argument_text,
         }))
     }));
     editor.set_autocomplete_provider(mock);
@@ -510,7 +510,7 @@ async fn works_for_builtin_style_command_argument_completion_path() {
         }
         immediate(Some(AutocompleteSuggestions {
             items: filtered,
-            prefix: model_text.clone(),
+            prefix: model_text,
         }))
     }));
     editor.set_autocomplete_provider(mock);
@@ -532,7 +532,6 @@ async fn awaits_async_slash_command_argument_completions() {
         let Some(prefix) = before.strip_prefix("/load-skills ") else {
             return immediate(None);
         };
-        let prefix = prefix.clone();
         Box::pin(async move {
             tokio::task::yield_now().await;
             if prefix.starts_with('s') {
@@ -781,7 +780,7 @@ async fn slash_path_completion_does_not_submit_the_command() {
                 AutocompleteItem::new("/tmp/file.txt", "file.txt"),
                 AutocompleteItem::new("/tmp/folder/", "folder/"),
             ],
-            prefix: argument.clone(),
+            prefix: argument,
         }))
     })));
     editor.set_text("/open /tm");

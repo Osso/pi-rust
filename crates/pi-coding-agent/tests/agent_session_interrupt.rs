@@ -370,7 +370,7 @@ fn blocked_turn_interrupt_requires_a_fresh_message_from_the_configured_superviso
         agent_id: None,
     };
     let target = SupervisorAddress {
-        session_id: target_session_id.clone(),
+        session_id: target_session_id,
         host: None,
     };
     register_runtime_mailbox_listener(

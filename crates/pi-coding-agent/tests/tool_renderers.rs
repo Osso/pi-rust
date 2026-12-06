@@ -77,7 +77,7 @@ fn context() -> ToolRenderContext {
 fn bash_render_call_formats_command_and_timeout() {
     let theme = dark_theme();
     let component = bash_render_call(
-        &JsValue::from(json!({"command": "echo hi", "timeout": 5}).clone()),
+        &JsValue::from(json!({"command": "echo hi", "timeout": 5})),
         &theme,
         &context(),
     )
@@ -89,7 +89,7 @@ fn bash_render_call_formats_command_and_timeout() {
     );
 
     let component =
-        bash_render_call(&JsValue::from(json!({"command": ""}).clone()), &theme, &context()).expect("bash renderer");
+        bash_render_call(&JsValue::from(json!({"command": ""})), &theme, &context()).expect("bash renderer");
     let lines = component.borrow_mut().render(80);
     assert_eq!(
         lines[0].trim_end(),
@@ -97,7 +97,7 @@ fn bash_render_call_formats_command_and_timeout() {
     );
 
     let component =
-        bash_render_call(&JsValue::from(json!({"command": null}).clone()), &theme, &context()).expect("bash renderer");
+        bash_render_call(&JsValue::from(json!({"command": null})), &theme, &context()).expect("bash renderer");
     let lines = component.borrow_mut().render(80);
     assert_eq!(
         lines[0].trim_end(),
@@ -105,7 +105,7 @@ fn bash_render_call_formats_command_and_timeout() {
     );
 
     let component =
-        bash_render_call(&JsValue::from(json!({"command": 42}).clone()), &theme, &context()).expect("bash renderer");
+        bash_render_call(&JsValue::from(json!({"command": 42})), &theme, &context()).expect("bash renderer");
     let lines = component.borrow_mut().render(80);
     assert_eq!(
         lines[0].trim_end(),
@@ -155,7 +155,7 @@ fn find_display_lines(component: &pi_tui::tui::ComponentRef) -> Vec<JsString> {
         .borrow_mut()
         .render(100)
         .iter()
-        .map(|line| pi_coding_agent::utils::ansi::strip_ansi(line).trim_end().to_owned())
+        .map(|line| pi_coding_agent::utils::ansi::strip_ansi(line).trim_end())
         .collect()
 }
 
@@ -249,7 +249,7 @@ fn find_renderer_preserves_image_fallback_and_lossless_text_and_warning_order() 
     ctx.show_images = false;
     let raw = JsString::from("raw-") + JsString::from_utf16(vec![0xd800]);
     let mut result = find_render_result(
-        pi_js_compat::js_json!({"content":[{"type":"image","data":"AA==","mimeType":"image/png"},{"type":"text","text":raw.clone()}]}),
+        pi_js_compat::js_json!({"content":[{"type":"image","data":"AA==","mimeType":"image/png"},{"type":"text","text":raw}]}),
     );
     let options = ToolRenderResultOptions {
         expanded: true,

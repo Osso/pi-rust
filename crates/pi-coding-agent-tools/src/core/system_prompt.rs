@@ -135,10 +135,7 @@ fn build_tool_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> 
     add_guideline("Show file paths clearly when working with files".into());
 
     JsString::join(
-        guidelines_list
-            .iter()
-            .map(|guideline| js_format!("- {}", guideline))
-            .collect::<Vec<_>>(),
+        guidelines_list.iter().map(|guideline| js_format!("- {}", guideline)),
         "\n",
     )
 }
@@ -203,16 +200,13 @@ pub fn build_system_prompt_with_clock(
         JsString::from("(none)")
     } else {
         JsString::join(
-            visible_tools
-                .iter()
-                .map(|name| {
-                    let snippet = tool_snippets
-                        .and_then(|snippets| snippets.get(*name))
-                        .cloned()
-                        .unwrap_or_default();
-                    js_format!("- {}: {}", name, snippet)
-                })
-                .collect::<Vec<_>>(),
+            visible_tools.iter().map(|name| {
+                let snippet = tool_snippets
+                    .and_then(|snippets| snippets.get(*name))
+                    .cloned()
+                    .unwrap_or_default();
+                js_format!("- {}: {}", name, snippet)
+            }),
             "\n",
         )
     };

@@ -226,8 +226,7 @@ fn render_call(args: &Value, theme: &Theme) -> JsString {
             labels
                 .iter()
                 .enumerate()
-                .map(|(i, label)| js_format!("{}. {}", i + 1, label))
-                .collect::<Vec<_>>(),
+                .map(|(i, label)| js_format!("{}. {}", i + 1, label)),
             ", ",
         );
         text.push_str(&js_format!(

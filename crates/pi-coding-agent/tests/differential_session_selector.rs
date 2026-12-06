@@ -44,7 +44,7 @@ async fn clears_previous_scope_rows_while_next_scope_loads() {
     let loads = Rc::new(RefCell::new(Vec::<Load>::new()));
     let mut selector = SessionSelectorComponent::new(
         loader("current", events.clone(), loads.clone()),
-        loader("all", events.clone(), loads.clone()),
+        loader("all", events, loads.clone()),
         Rc::new(|_| {}),
         Rc::new(|| {}),
         Rc::new(|| {}),

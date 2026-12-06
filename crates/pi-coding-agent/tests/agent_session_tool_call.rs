@@ -235,7 +235,7 @@ async fn load_programmatic_call_extension(
                     .unwrap_or_default();
                 let is_error = event.is_error;
                 result_observations.lock().unwrap().push(AfterObservation {
-                    tool_call_id: event.tool_call_id.clone(),
+                    tool_call_id: event.tool_call_id,
                     input,
                     is_error,
                     original_result,

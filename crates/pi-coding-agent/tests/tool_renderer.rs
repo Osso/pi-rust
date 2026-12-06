@@ -123,17 +123,11 @@ fn trims_tui_spacing_lines_from_custom_tool_result_html() {
 #[test]
 fn returns_none_without_a_custom_renderer() {
     let renderer = make_renderer(Some(tool_definition(None, None)), None);
-    assert_eq!(
-        renderer.render_call("id", "custom", &JsValue::from(json!({}).clone())),
-        None
-    );
+    assert_eq!(renderer.render_call("id", "custom", &JsValue::from(json!({}))), None);
     assert_eq!(renderer.render_result("id", "custom", &[], None, false), None);
 
     let missing = make_renderer(None, None);
-    assert_eq!(
-        missing.render_call("id", "custom", &JsValue::from(json!({}).clone())),
-        None
-    );
+    assert_eq!(missing.render_call("id", "custom", &JsValue::from(json!({}))), None);
 }
 
 #[test]
@@ -145,7 +139,7 @@ fn renders_call_html_with_the_default_width() {
     let renderer = make_renderer(Some(tool_definition(Some(render_call), None)), None);
 
     let html = renderer
-        .render_call("id", "custom", &JsValue::from(json!({ "path": "a.ts" }).clone()))
+        .render_call("id", "custom", &JsValue::from(json!({ "path": "a.ts" })))
         .expect("render call");
     assert_eq!(html, "<div class=\"ansi-line\">call</div>");
     assert_eq!(*widths.lock().unwrap(), vec![100]);
@@ -174,8 +168,8 @@ fn passes_args_and_previous_component_identity() {
     });
     let renderer = make_renderer(Some(tool_definition(Some(render_call), None)), Some(40));
 
-    let first = renderer.render_call("id", "custom", &JsValue::from(json!({ "n": 1 }).clone()));
-    let second = renderer.render_call("id", "custom", &JsValue::from(json!({ "n": 2 }).clone()));
+    let first = renderer.render_call("id", "custom", &JsValue::from(json!({ "n": 1 })));
+    let second = renderer.render_call("id", "custom", &JsValue::from(json!({ "n": 2 })));
 
     assert_eq!(
         first.as_ref(),
@@ -206,8 +200,8 @@ fn shares_render_state_between_calls() {
     });
     let renderer = make_renderer(Some(tool_definition(Some(render_call), None)), None);
 
-    let _ = renderer.render_call("id", "custom", &JsValue::from(json!({}).clone()));
-    let _ = renderer.render_call("id", "custom", &JsValue::from(json!({}).clone()));
+    let _ = renderer.render_call("id", "custom", &JsValue::from(json!({})));
+    let _ = renderer.render_call("id", "custom", &JsValue::from(json!({})));
     let observed = observed.lock().unwrap();
     assert_eq!(observed[0], pi_js_compat::js_json!({}));
     assert_eq!(observed[1], pi_js_compat::js_json!({}));

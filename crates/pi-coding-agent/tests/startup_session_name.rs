@@ -307,7 +307,7 @@ fn live_in_process_child_transcript_is_refused() {
     )
     .unwrap();
     assert!(
-        read_runtime_mailbox_listener(control_db_path.clone(), &child_address)
+        read_runtime_mailbox_listener(control_db_path, &child_address)
             .unwrap()
             .is_some()
     );

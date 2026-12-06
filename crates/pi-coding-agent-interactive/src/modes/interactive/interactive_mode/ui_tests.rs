@@ -952,7 +952,7 @@ async fn resume_selector_rename_of_the_active_session_updates_the_live_session_l
             let mode = InteractiveMode::new(
                 built.runtime.clone(),
                 InteractiveModeOptions {
-                    control_db_path: Some(control_db.clone()),
+                    control_db_path: Some(control_db),
                     ..Default::default()
                 },
                 Some(terminal),
@@ -1343,7 +1343,6 @@ async fn build_mode_with_extra_providers(
     )
     .await
     .expect("runtime");
-    let runtime = runtime;
     let terminal = Rc::new(RefCell::new(CaptureTerminal {
         rows: 24,
         columns: 80,
@@ -2534,7 +2533,7 @@ async fn model_argument_completions_promote_the_exact_provider_reference() {
                 .model_registry()
                 .find("faux", "faux-1")
                 .expect("fixture model");
-            let mut codex = base.clone();
+            let mut codex = base;
             codex.provider = "openai-codex".into();
             codex.id = "gpt-5.4".into();
             let mut openai = codex.clone();
@@ -6589,7 +6588,7 @@ async fn daxnuts_easter_egg_triggers_for_opencode_kimi_models() {
             let after = mode.chat_container.borrow().children().len();
             assert_eq!(after, before + 2, "spacer plus the daxnuts component");
 
-            let mut other = model.clone();
+            let mut other = model;
             other.id = "kimi-k2".to_owned();
             mode.check_daxnuts_easter_egg(&other);
             assert_eq!(mode.chat_container.borrow().children().len(), after);
@@ -7760,7 +7759,7 @@ async fn assert_successful_compaction_source(mode: &Rc<InteractiveMode>) {
         crate::core::agent_session::CompactionEndEvent {
             event_type: "compaction_end",
             reason: "manual".to_owned(),
-            result: Some(compaction_result(Some(local_source.clone()))),
+            result: Some(compaction_result(Some(local_source))),
             aborted: false,
             will_retry: false,
             error_message: None,
@@ -9682,8 +9681,7 @@ async fn build_mode_with_custom_entry_renderer() -> (
                     .and_then(|data| data.get("message"))
                     .and_then(JsValue::as_string)
                     .cloned()
-                    .unwrap_or_default()
-                    .to_owned();
+                    .unwrap_or_default();
                 Some(component(Text::new(
                     encode_node_utf8(&(JsString::from("[Custom]\n") + message)),
                     0,

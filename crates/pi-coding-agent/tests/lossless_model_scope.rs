@@ -6,6 +6,6 @@ fn unmatched_raw_scope_pattern_is_reported_without_replacement() {
     let result = resolve_model_scope_from_models(std::slice::from_ref(&raw), &[]);
     assert!(result.scoped_models.is_empty());
     assert_eq!(result.diagnostics.len(), 1);
-    assert_eq!(result.diagnostics[0].pattern, raw.clone());
+    assert_eq!(result.diagnostics[0].pattern, raw);
     assert!(result.diagnostics[0].message.contains(&raw));
 }

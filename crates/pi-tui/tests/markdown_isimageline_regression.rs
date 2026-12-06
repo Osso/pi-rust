@@ -120,14 +120,7 @@ fn markdown_strips_iterm2_image_controls_before_rendering() {
         "Output: \u{1b}]1337;File=size=800,600;inline=1:{}\u{7} end",
         "A".repeat(400)
     );
-    let mut markdown = Markdown::new(
-        line.clone(),
-        0,
-        0,
-        Box::new(NoopTheme),
-        None,
-        MarkdownOptions::default(),
-    );
+    let mut markdown = Markdown::new(line, 0, 0, Box::new(NoopTheme), None, MarkdownOptions::default());
     let rendered = markdown.render(20);
     assert_eq!(rendered, vec!["Output:  end        ".to_string()]);
 }

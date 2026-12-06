@@ -120,7 +120,7 @@ fn working_editor_rejects_wrong_width_indicators() {
     };
     assert!(!supports_working_prompt_animation(&editor, Some(&wide)));
 
-    sync_working_editor(&mut editor, true, Some(wide.clone()));
+    sync_working_editor(&mut editor, true, Some(wide));
     assert!(!editor.working);
     assert_eq!(editor.indicator, None);
 

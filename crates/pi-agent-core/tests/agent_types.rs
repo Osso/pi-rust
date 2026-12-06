@@ -37,7 +37,7 @@ fn agent_message_round_trips_custom_objects_verbatim() {
 #[test]
 fn agent_message_round_trips_assistant_and_tool_result() {
     let assistant = AssistantMessage::empty("openai-responses", "openai", "mock", 2000.0);
-    let message = AgentMessage::Assistant(Box::new(assistant.clone()));
+    let message = AgentMessage::Assistant(Box::new(assistant));
     let value = serde_json::to_value(&message).unwrap();
     assert_eq!(value["role"], json!("assistant"));
     assert_eq!(serde_json::from_value::<AgentMessage>(value).unwrap(), message);
@@ -188,7 +188,7 @@ fn agent_context_and_hook_contexts_are_constructible() {
     );
     let before = BeforeToolCallContext {
         assistant_message: AssistantMessage::empty("api", "provider", "model", 1.0),
-        tool_call: call.clone(),
+        tool_call: call,
         args: std::sync::Arc::new(std::sync::Mutex::new(JsValue::from(json!({})))),
         context: context.clone(),
     };
@@ -196,7 +196,7 @@ fn agent_context_and_hook_contexts_are_constructible() {
     assert_eq!(before.context.system_prompt, "sys");
 
     let stop = ShouldStopAfterTurnContext {
-        message: before.assistant_message.clone(),
+        message: before.assistant_message,
         tool_results: Vec::new(),
         context,
         new_messages: Vec::new(),

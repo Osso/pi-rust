@@ -230,7 +230,7 @@ async fn live_request_keeps_old_model_next_request_uses_effective_model_and_effo
 }
 
 fn assert_effective_child_model(store: &MultiAgentStore) {
-    assert_eq!(store.get_selected_agent_id().clone(), Some(JsString::from("viewed")));
+    assert_eq!(store.get_selected_agent_id(), Some(JsString::from("viewed")));
     assert_eq!(
         pi_js_compat::js_json::to_value(&store.get_agent(&JsString::from("child")).unwrap().model).unwrap(),
         json!({"providerId":"faux","modelId":"new","thinkingLevel":"high"})

@@ -80,7 +80,7 @@ async fn goal_countdown_owner_repaint_renders_due_without_shrinking_then_cleans_
         let callback_painted = painted.clone();
         let cleanups = Rc::new(RefCell::new(Vec::<Rc<dyn Fn()>>::new()));
         let collect = cleanups.clone();
-        let options = EntryRenderOptions { expanded:false, session_id:ctx.session_manager().unwrap().get_session_id().clone(), request_render:Rc::new(move || {
+        let options = EntryRenderOptions { expanded:false, session_id:ctx.session_manager().unwrap().get_session_id(), request_render:Rc::new(move || {
             let lines = callback_target.borrow().as_ref().unwrap().borrow_mut().render(14);
             callback_painted.borrow_mut().push(lines);
             Ok(true)

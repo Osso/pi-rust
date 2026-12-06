@@ -151,14 +151,7 @@ fn type_label(component: &mut SettingsSelectorComponent, label: &str) {
 }
 
 fn plain(component: &mut SettingsSelectorComponent) -> JsString {
-    JsString::join(
-        component
-            .render(120)
-            .iter()
-            .map(strip_terminal_sequences)
-            .collect::<Vec<_>>(),
-        "\n",
-    )
+    JsString::join(component.render(120).iter().map(strip_terminal_sequences), "\n")
 }
 
 #[test]

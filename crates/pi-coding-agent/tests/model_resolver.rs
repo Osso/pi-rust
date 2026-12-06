@@ -349,7 +349,7 @@ fn scope_keeps_exact_duplicate_ids_ahead_of_longer_partial_matches() {
 #[tokio::test]
 async fn scope_can_include_unauthenticated_models_and_empty_patterns_skip_registry_queries() {
     let models = mock_models();
-    let mut runtime = stub(models.clone(), vec![]);
+    let mut runtime = stub(models, vec![]);
     runtime.available = Some(Vec::new());
     let authenticated = resolve_model_scope_with_diagnostics(&["sonnet".into()], &runtime, None).unwrap();
     assert!(authenticated.scoped_models.is_empty());

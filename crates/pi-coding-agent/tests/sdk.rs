@@ -447,7 +447,7 @@ fn diagnostics_error_event() -> ProviderDiagnosticEvent {
 }
 
 fn diagnostics_error_stream(model: Model) -> AssistantMessageEventStream {
-    let mut message = AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+    let mut message = AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id, 1.0);
     message.stop_reason = StopReason::Error;
     message.error_message =
         Some(format!("An error occurred. You can retry your request. {DIAGNOSTICS_SENSITIVE}").into());
@@ -860,7 +860,7 @@ fn register_header_pool_capture(registry: &ModelRegistry, api: &str, captured: &
                         options.stream.request.api_key.clone(),
                         options.stream.request.headers.clone(),
                         options.stream.request.env.clone(),
-                        options.stream.session_id.clone(),
+                        options.stream.session_id,
                     ));
                     let mut message =
                         AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
@@ -1073,7 +1073,7 @@ fn register_retry_cap_pool(registry: &ModelRegistry, api: &str, calls: &Arc<Mute
                     let (sender, stream) = create_assistant_message_event_stream();
                     if model.provider == "pool-first" {
                         let mut message =
-                            AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                            AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id, 1.0);
                         message.stop_reason = StopReason::Error;
                         message.error_message = Some("429 rate limit reached".into());
                         message.retry_after_ms = Some(40.0);
@@ -1085,7 +1085,7 @@ fn register_retry_cap_pool(registry: &ModelRegistry, api: &str, calls: &Arc<Mute
                         let mut message = faux_assistant_message("ok", FauxAssistantMessageOptions::default());
                         message.api = model.api.clone();
                         message.provider = model.provider.clone();
-                        message.model = model.id.clone();
+                        message.model = model.id;
                         sender.push(AssistantMessageEvent::Done {
                             reason: DoneReason::Stop,
                             message,

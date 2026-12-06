@@ -190,7 +190,7 @@ fn tool_definitions_are_ignored_when_assistant_usage_exists() {
                 timestamp: 3.0,
             }),
         ],
-        tools: Some(vec![tool.clone()]),
+        tools: Some(vec![tool]),
     };
     let estimate = estimate_context_tokens(&context);
     // Frozen estimate.ts:96–97 adds only the messages after reported usage.

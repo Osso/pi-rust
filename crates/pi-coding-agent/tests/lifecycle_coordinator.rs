@@ -297,7 +297,7 @@ fn rejects_ownership_takeover_while_the_exact_owner_process_is_alive() {
 fn rejects_another_agents_ownership_token_under_the_same_supervisor() {
     let (_directory, db) = temp_db();
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counter = next.clone();
+    let counter = next;
     let coordinator = create_coordinator_with(&db, SESSION_PATH, move || {
         let value = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         pi_js_compat::js_format!("agent-{}", value)
@@ -337,7 +337,7 @@ fn rejects_finalization_from_a_different_current_process() {
     let result = foreign
         .finalize_child(&FinalizeChildCommandInput {
             agent: agent.clone(),
-            ownership: ownership.clone(),
+            ownership,
             error: None,
             result: None,
             terminal_lifecycle: "completed".into(),
@@ -382,7 +382,7 @@ fn requires_cancelling_before_abort_acknowledgement() {
     assert_eq!(aborted_agent.lifecycle, AgentLifecycle::Aborted);
     assert_eq!(aborted_agent.revision, 3);
 
-    let mut wrong = ownership.clone();
+    let mut wrong = ownership;
     wrong.process_identity = Some(test_process_identity("wrong-owner"));
     let duplicate = coordinator
         .acknowledge_cancellation(&owned(&cancelling_agent, &wrong))
@@ -487,7 +487,7 @@ fn requests_detached_cancellation_and_enqueues_the_runner_command() {
     let result = coordinator
         .request_detached_cancellation(&DetachedCancellationCommandInput {
             agent: agent.clone(),
-            ownership: ownership.clone(),
+            ownership,
             output_label: "Bash output".into(),
             reason: Some("user requested".into()),
             suppress_terminal_notification: None,
@@ -538,8 +538,8 @@ fn rolls_back_detached_cancellation_when_mailbox_insertion_fails() {
 
     let error = coordinator
         .request_detached_cancellation(&DetachedCancellationCommandInput {
-            agent: agent.clone(),
-            ownership: ownership.clone(),
+            agent,
+            ownership,
             output_label: "Bash output".into(),
             reason: None,
             suppress_terminal_notification: None,
@@ -561,7 +561,7 @@ fn rolls_back_detached_cancellation_when_mailbox_insertion_fails() {
 fn blocks_parent_recovery_until_active_descendants_are_terminal() {
     let (_directory, db) = temp_db();
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counter = next.clone();
+    let counter = next;
     let coordinator = create_coordinator_with(&db, SESSION_PATH, move || {
         let value = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         pi_js_compat::js_format!("agent-{}", value)
@@ -708,7 +708,7 @@ fn settles_a_cancelling_child_to_aborted_on_dead_owner_recovery() {
 fn blocks_parent_terminalization_until_descendants_are_terminal() {
     let (_directory, db) = temp_db();
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counter = next.clone();
+    let counter = next;
     let coordinator = create_coordinator_with(&db, SESSION_PATH, move || {
         let value = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         pi_js_compat::js_format!("agent-{}", value)
@@ -929,7 +929,7 @@ fn uses_a_preallocated_artifact_identity_without_consuming_another_id() {
 fn rejects_child_and_attachment_creation_beneath_a_terminal_parent() {
     let (_directory, db) = temp_db();
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counter = next.clone();
+    let counter = next;
     let coordinator = create_coordinator_with(&db, SESSION_PATH, move || {
         let value = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         pi_js_compat::js_format!("agent-{}", value)
@@ -1019,7 +1019,7 @@ fn steering_commands_require_registered_sender_and_recipient_listeners() {
             ownership,
             recipient: pi_coding_agent::core::session_control_db::RuntimeMailboxAddress {
                 session_id: "child-session".into(),
-                agent_id: Some(agent.id.clone()),
+                agent_id: Some(agent.id),
             },
             from_agent_id: "supervisor".into(),
             body: "steer".into(),
@@ -1061,7 +1061,7 @@ fn ownership_identity_requires_the_current_process_and_session_path() {
             error: pi_coding_agent::core::session_control_db::LifecycleCommandError::MutationMismatch
         }
     ));
-    let mut wrong_path = ownership.clone();
+    let mut wrong_path = ownership;
     wrong_path.session_path = "/tmp/other.jsonl".into();
     let result = coordinator
         .mark_waiting_for_input(&owned(&agent, &wrong_path))

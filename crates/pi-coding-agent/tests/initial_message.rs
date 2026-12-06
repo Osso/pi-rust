@@ -90,7 +90,7 @@ fn empty_inputs_produce_no_message_and_keep_images_optional() {
 
     let mut parsed = create_args(&["First"]);
     let image = ImageContent::new("data", "image/png");
-    let images = vec![image.clone()];
+    let images = vec![image];
     let result = build_initial_message(InitialMessageInput {
         parsed: &mut parsed,
         file_text: None,

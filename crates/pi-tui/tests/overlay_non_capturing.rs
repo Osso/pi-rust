@@ -457,7 +457,7 @@ fn unfocus_target_releases_a_blocked_overlay_while_replacement_remains_focused()
     {
         let tui = Rc::clone(&f.tui);
         let replacement = replacement.clone();
-        let handle = overlay_handle.clone();
+        let handle = overlay_handle;
         let target = target.clone();
         set_input_handler(&overlay_state, move |data| {
             if data == "b" {

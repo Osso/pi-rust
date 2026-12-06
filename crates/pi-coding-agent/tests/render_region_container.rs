@@ -44,7 +44,7 @@ fn scoped_chat_updates_do_not_render_neighbors_and_retire_once() {
     let disposed = Rc::new(Cell::new(0));
     let child = component(Line {
         text: text.clone(),
-        renders: renders.clone(),
+        renders,
         disposed: disposed.clone(),
     });
     region.borrow_mut().add_child(child.clone());

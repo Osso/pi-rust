@@ -1149,7 +1149,7 @@ fn summary_options<'a>(
 
 fn preparation(messages: Vec<AgentMessage>, settings: CompactionSettings) -> CompactionPreparation {
     CompactionPreparation {
-        messages_to_summarize: messages.clone(),
+        messages_to_summarize: messages,
         turn_prefix_messages: Vec::new(),
         first_kept_entry_id: "kept-entry".into(),
         is_split_turn: false,

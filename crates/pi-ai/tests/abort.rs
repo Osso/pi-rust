@@ -73,7 +73,7 @@ async fn combines_no_signals_without_a_token() {
 async fn combines_one_signal_without_a_bridge_task() {
     let signal_controller = pi_js_compat::abort::AbortController::new();
     let signal = signal_controller.signal();
-    let combined = combine_abort_signals(&[Some(signal.clone())]);
+    let combined = combine_abort_signals(&[Some(signal)]);
 
     assert!(combined.signal().is_some());
     signal_controller.abort(None);

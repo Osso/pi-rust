@@ -262,11 +262,7 @@ fn edit_settled_result_reconstructs_the_preview_without_complete_args() {
     std::fs::write(temp.path().join("note.txt"), "hello world\n").expect("fixture");
     let state = ToolRenderState::new();
     let args = json!({"path": "note.txt", "edits": [{"oldText": "hello", "newText": "goodbye"}]});
-    let mut context = context(
-        args.clone(),
-        temp.path().to_str().expect("utf-8 test path"),
-        state.clone(),
-    );
+    let mut context = context(args.clone(), temp.path().to_str().expect("utf-8 test path"), state);
     context.args_complete = false;
 
     let pending = edit_render_call(&args, &theme, &context).expect("call renderer");

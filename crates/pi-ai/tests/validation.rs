@@ -342,7 +342,7 @@ fn errors_stop_at_eight_entries() {
         ("g", failing.clone()),
         ("h", failing.clone()),
         ("i", failing.clone()),
-        ("j", failing.clone()),
+        ("j", failing),
     ]));
     let message = validation_message(&tool, &call);
     assert_eq!(message.matches("  - ").count(), 8, "{message}");

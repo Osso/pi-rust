@@ -204,7 +204,7 @@ async fn create_agent_session_internal(
     ));
     let agent = build_sdk_agent(&provider_runtime, model, thinking_level, session_id)?;
 
-    let mut restored_messages = existing_session.messages.clone();
+    let mut restored_messages = existing_session.messages;
     if has_existing_session && !restored_messages.is_empty() {
         let agent_messages = agent.messages();
         if agent_messages.is_empty() {

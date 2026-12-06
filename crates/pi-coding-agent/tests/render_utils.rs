@@ -123,7 +123,7 @@ fn only_relative_home_needs_a_readable_cwd() {
 #[test]
 fn str_value_maps_types_like_the_source() {
     assert_eq!(
-        str_value(Some(&JsValue::from(json!("text").clone()))),
+        str_value(Some(&JsValue::from(json!("text")))),
         Some(JsString::from("text".to_owned()))
     );
     assert_eq!(
@@ -131,7 +131,7 @@ fn str_value_maps_types_like_the_source() {
         Some(JsString::from(String::new()))
     );
     assert_eq!(str_value(None), Some(JsString::from(String::new())));
-    assert_eq!(str_value(Some(&JsValue::from(json!(4).clone()))), None);
+    assert_eq!(str_value(Some(&JsValue::from(json!(4)))), None);
     assert_eq!(str_value(Some(&JsValue::from(json!(true).clone()))), None);
 }
 

@@ -282,7 +282,7 @@ async fn resolve_selected_session_mutation_target_requires_a_live_mutable_sessio
         "Agent agent_live does not support live session mutation"
     );
 
-    let adapter = AgentSessionChildSession::new(env.session.clone());
+    let adapter = AgentSessionChildSession::new(env.session);
     handles
         .sessions
         .lock()
@@ -323,7 +323,7 @@ async fn viewed_context_shadows_model_and_thinking_accessors() {
         set_model: {
             let calls = Arc::clone(&set_model_calls);
             Arc::new(move |model| {
-                calls.lock().expect("calls").push(model.id.clone());
+                calls.lock().expect("calls").push(model.id);
                 Box::pin(async { Ok(true) })
             })
         },
@@ -383,7 +383,7 @@ async fn model_command_targets_the_viewed_session() {
         set_model: {
             let calls = Arc::clone(&set_model_calls);
             Arc::new(move |model| {
-                calls.lock().expect("calls").push(model.id.clone());
+                calls.lock().expect("calls").push(model.id);
                 Box::pin(async { Ok(true) })
             })
         },

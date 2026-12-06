@@ -92,14 +92,10 @@ fn tool_error(result: &AgentToolResult, tool_name: &str) -> Option<HandlerError>
         return None;
     }
     let message = JsString::join(
-        result
-            .content
-            .iter()
-            .filter_map(|item| match item {
-                TextOrImageContent::Text(text) => Some(text.text.clone()),
-                TextOrImageContent::Image(_) => None,
-            })
-            .collect::<Vec<_>>(),
+        result.content.iter().filter_map(|item| match item {
+            TextOrImageContent::Text(text) => Some(text.text.clone()),
+            TextOrImageContent::Image(_) => None,
+        }),
         "\n",
     );
     let trimmed = message.trim();

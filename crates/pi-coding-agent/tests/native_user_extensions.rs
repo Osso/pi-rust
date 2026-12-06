@@ -270,10 +270,7 @@ async fn native_regex_replace_renderers_keep_call_summary_diff_and_error_text() 
     };
     let component = render(&result, &options, &theme, &context).unwrap();
     let lines = component.borrow_mut().render(200);
-    let plain = lines
-        .iter()
-        .map(|line| strip_ansi(line).trim_end().to_owned())
-        .collect::<Vec<_>>();
+    let plain = lines.iter().map(|line| strip_ansi(line).trim_end()).collect::<Vec<_>>();
     assert_eq!(
         plain,
         [

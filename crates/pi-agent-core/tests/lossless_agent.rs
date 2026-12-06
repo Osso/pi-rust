@@ -34,7 +34,7 @@ async fn agent_text_prompt_preserves_unpaired_units_through_public_input_and_tra
     let observed = captured.clone();
     let agent = Agent::new(AgentOptions {
         stream_fn: Some(Arc::new(move |_, context, _| {
-            *observed.lock().unwrap() = context.messages.clone();
+            *observed.lock().unwrap() = context.messages;
             Box::pin(async move {
                 let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
                 let message = AssistantMessage::empty("fixture", "fixture", "fixture", 0.0);

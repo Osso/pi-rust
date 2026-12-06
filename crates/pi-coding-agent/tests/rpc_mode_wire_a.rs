@@ -423,7 +423,7 @@ fn rpc_interrupt_preserves_queued_images() {
         "id":"queued-image",
         "type":"follow_up",
         "message":"",
-        "images":[image.clone()]
+        "images":[image]
     })));
 
     assert_success(&session.command(json!({"id":"interrupt","type":"interrupt"})));
@@ -920,8 +920,7 @@ fn rpc_external_steer_truthiness_and_export_html_nullish_paths() {
         (json!("relative.html"), true),
     ];
     for (index, (output, expected_success)) in outputs.into_iter().enumerate() {
-        let native =
-            session.command(json!({"id":format!("export-{index}"),"type":"export_html","outputPath":output.clone()}));
+        let native = session.command(json!({"id":format!("export-{index}"),"type":"export_html","outputPath":output}));
         let native_response: Value = serde_json::from_str(&native).unwrap();
         assert_eq!(native_response["success"], expected_success, "outputPath={output}");
         if !output.is_null() && !output.is_string() {

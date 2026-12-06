@@ -73,7 +73,7 @@ fn enqueue_retry_restore_retains_raw_payload_and_rejects_replacement_collision()
     assert_eq!(restored.len(), 2);
     assert_eq!(restored[1].updated_at, None);
     assert_eq!(restored[1].body, restored[0].body);
-    let mut collision = input.clone();
+    let mut collision = input;
     collision
         .message
         .as_object_mut()
@@ -194,7 +194,7 @@ fn session_name_normalization_retains_units_until_sql_text_binding() {
     use pi_js_compat::js_json::JsString;
     let input = JsString::from_utf16(vec![0xfeff, 0xd800, 13, 10, 13, 9, 98, 0xdcff, 0x3000]);
     let expected = JsString::from_utf16(vec![0xd800, 32, 9, 98, 0xdcff]);
-    assert_eq!(normalize_session_name(Some(&input)), Some(expected.clone()));
+    assert_eq!(normalize_session_name(Some(&input)), Some(expected));
     assert_eq!(normalize_session_name(Some(&JsString::from("\r\n "))), None);
     assert_eq!(
         normalize_session_name(Some(&JsString::from("\u{feff}A\r\n\rB \u{3000}"))),

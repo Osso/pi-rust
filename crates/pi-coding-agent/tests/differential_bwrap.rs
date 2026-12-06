@@ -37,7 +37,7 @@ fn worker_write_and_mkdir_round_trip() {
         std::fs::read_to_string(Path::new(&workspace).join("new/dir/file.txt")).unwrap(),
         "content"
     );
-    let mut mkdir = payload.clone();
+    let mut mkdir = payload;
     mkdir["path"] = json!("another");
     assert_eq!(run_operation_json("mkdir", &mkdir).unwrap(), json!({"ok": true}));
     assert!(Path::new(&workspace).join("another").is_dir());

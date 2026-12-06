@@ -108,7 +108,7 @@ fn scripted_stream(log: Arc<Mutex<Vec<CapturedCall>>>, responses: Vec<AssistantM
                 max_tokens: options.stream.max_tokens,
                 cache_retention: options.stream.cache_retention,
                 session_id: options.stream.session_id.clone(),
-                api_key: options.stream.request.api_key.clone(),
+                api_key: options.stream.request.api_key,
             });
         let message = responses
             .lock()

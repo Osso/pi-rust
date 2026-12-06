@@ -411,7 +411,7 @@ fn finds_the_active_bash_attempt_for_a_repeated_tool_call() {
             agent_type: DetachedJobAgentType::Bash,
             cwd: "/repo".into(),
             display_name: "Bash command".into(),
-            job_id: first_job_id.clone(),
+            job_id: first_job_id,
             process_identity: test_process_identity("runner-first"),
             worker_handle_id: "runner-first".into(),
             tool_call_id: Some(tool_call_id.into()),

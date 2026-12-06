@@ -28,7 +28,7 @@ fn compacts_question_replies_and_periodic_audit_messages() {
         "From:\n- session: abc\n- agent: main\n\nMessage:\nUser answered questions (request request-123):\n- Preferred model? → Kimi",
     );
     let question_message: AgentMessage = js_json::from_value(&pi_js_compat::js_json!({
-        "role":"user","content":question_text.clone(),"inputSource":"extension","timestamp":0
+        "role":"user","content":question_text,"inputSource":"extension","timestamp":0
     }))
     .unwrap();
     let question_coordination = is_coordination_message(&question_message);
@@ -41,7 +41,7 @@ fn compacts_question_replies_and_periodic_audit_messages() {
     let periodic_text =
         JsString::from("From:\n- agent: main\n\nMessage:\n[periodic-checks: complete]\nFull audit report follows");
     let periodic_message: AgentMessage = js_json::from_value(&pi_js_compat::js_json!({
-        "role":"user","content":periodic_text.clone(),"inputSource":"extension","timestamp":0
+        "role":"user","content":periodic_text,"inputSource":"extension","timestamp":0
     }))
     .unwrap();
     let periodic_coordination = is_coordination_message(&periodic_message);

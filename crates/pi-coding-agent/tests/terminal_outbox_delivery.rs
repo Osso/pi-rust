@@ -231,7 +231,7 @@ fn skips_delivery_without_a_persistence_target() {
     let delivered = deliver_terminal_outbox_projections(&DeliverTerminalOutboxOptions {
         artifact_root: None,
         claim_id: "claim-1".to_owned().into(),
-        control_db_path: fixture.control_db_path.clone().into(),
+        control_db_path: fixture.control_db_path.into(),
         now: Arc::new(|| Ok(NOW.into())),
         store,
     })

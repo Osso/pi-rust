@@ -611,7 +611,7 @@ fn reserves_kitty_image_rows_before_drawing_during_full_redraw_fallbacks() {
             writes.contains(&(JsString::from("\r\n\r\n\x1b[2A") + &image + "\x1b[2B")),
             "full redraw should reserve visible image rows: {writes:?}"
         );
-        assert!(!writes.contains(&(image.clone() + "\r\n\x1b[0m")));
+        assert!(!writes.contains(&(image + "\r\n\x1b[0m")));
         tui.stop().unwrap();
     });
 }

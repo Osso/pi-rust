@@ -1225,7 +1225,7 @@ mod js_value_tests {
                 process_identity: identity.clone(),
                 runner_pid: child.id(),
                 script_path: cwd.clone() + "/script.py",
-                activation_path: cwd.clone() + "/activation.json",
+                activation_path: cwd + "/activation.json",
                 tool_call_id: Some("call".into()),
                 controller,
                 ownership: Mutex::new(None),

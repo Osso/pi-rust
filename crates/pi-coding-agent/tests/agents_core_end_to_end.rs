@@ -251,13 +251,10 @@ fn assert_production_child_persistence(
                     pi_agent_core::agent::types::AgentMessage::User(user) => match user.content {
                         pi_ai::types::UserContent::Text(text) => Some(text),
                         pi_ai::types::UserContent::Blocks(blocks) => Some(JsString::join(
-                            blocks
-                                .iter()
-                                .filter_map(|block| match block {
-                                    pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
-                                    pi_ai::types::TextOrImageContent::Image(_) => None,
-                                })
-                                .collect::<Vec<_>>(),
+                            blocks.iter().filter_map(|block| match block {
+                                pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
+                                pi_ai::types::TextOrImageContent::Image(_) => None,
+                            }),
                             "",
                         )),
                     },

@@ -534,7 +534,7 @@ fn excludes_goal_reminders_but_preserves_other_extension_messages() {
         .expect("compaction preparation succeeds")
         .expect("compaction prepared");
     let mut messages = preparation.messages_to_summarize.clone();
-    messages.extend(preparation.turn_prefix_messages.clone());
+    messages.extend(preparation.turn_prefix_messages);
     let text = message_text(&messages);
     assert!(text.contains("Extension context that must remain"));
     assert!(text.contains("continuing"));

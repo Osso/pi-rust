@@ -24,14 +24,10 @@ pub fn did_last_assistant_return_empty(event: &AgentEndEvent) -> bool {
         return false;
     }
     let text = pi_js_compat::js_json::JsString::join(
-        message
-            .content
-            .iter()
-            .filter_map(|part| match part {
-                AssistantContent::Text(text) => Some(text.text.clone()),
-                _ => None,
-            })
-            .collect::<Vec<_>>(),
+        message.content.iter().filter_map(|part| match part {
+            AssistantContent::Text(text) => Some(text.text.clone()),
+            _ => None,
+        }),
         "",
     );
     let has_tool_call = message

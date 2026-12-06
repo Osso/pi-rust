@@ -243,7 +243,7 @@ fn build_cases() -> Vec<Case> {
             aborted: false,
         },
         Case {
-            params: json!({"question":"error","context":raw.clone()}),
+            params: json!({"question":"error","context":raw}),
             response: SupervisorResponse::Error {
                 reason: JsString::from("reason-") + &raw,
             },

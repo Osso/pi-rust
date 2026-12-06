@@ -872,7 +872,7 @@ mod notification_performance_tests {
         };
         let fixture_now = crate::utils::iso_time::now_iso_string();
         seed_terminal_history(&session, &fixture_now);
-        let store_clock: JsString = fixture_now.clone().into();
+        let store_clock: JsString = fixture_now.into();
         let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions {
             now: Some(Arc::new(move || Ok(store_clock.clone()))),
         }));

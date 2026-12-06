@@ -327,7 +327,7 @@ async fn image_generation_registers_tool_without_payload_handler() {
     assert_eq!(tool.label, "Image Generation");
     assert_eq!(tool.approval_required, Some(true));
     assert_eq!(
-        pi_js_compat::js_json::JsValue::from(tool.parameters.clone()),
+        pi_js_compat::js_json::JsValue::from(tool.parameters),
         json!({
             "type": "object",
             "required": ["prompt"],
@@ -384,7 +384,7 @@ async fn web_search_executes_with_injected_search() {
     assert_eq!(text_of(&result), "Search result text");
     let request = captured.lock().unwrap().clone().expect("request");
     assert_eq!(request.query, "pi web search");
-    assert_eq!(request.api_key.clone(), Some(JsString::from("test-key")));
+    assert_eq!(request.api_key, Some(JsString::from("test-key")));
     assert!(request.signal.is_some());
 }
 
@@ -517,7 +517,7 @@ async fn web_search_times_out_with_source_message() {
     let captured_signal: Arc<Mutex<Option<AbortSignal>>> = Arc::new(Mutex::new(None));
     let capture = Arc::clone(&captured_signal);
     let run_search: RunWebSearch = Arc::new(move |request, _ctx| {
-        *capture.lock().unwrap() = request.signal.clone();
+        *capture.lock().unwrap() = request.signal;
         Box::pin(async { std::future::pending::<Result<JsString, JsString>>().await })
     });
     let runtime = create_extension_runtime();

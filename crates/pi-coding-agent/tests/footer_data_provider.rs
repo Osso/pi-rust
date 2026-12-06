@@ -249,10 +249,8 @@ async fn resolves_the_branch_via_git_when_head_is_invalid() {
     provider.dispose();
 
     git.set_branch(None);
-    let provider = FooterDataProvider::with_git_runner(
-        JsString::from(repo.to_str().expect("fixture path must be UTF-8")),
-        git.clone(),
-    );
+    let provider =
+        FooterDataProvider::with_git_runner(JsString::from(repo.to_str().expect("fixture path must be UTF-8")), git);
     assert_eq!(provider.get_git_branch().as_ref(), Some(&JsString::from("detached")));
     provider.dispose();
     fs::remove_dir_all(temp).unwrap();
@@ -265,7 +263,7 @@ async fn resolves_the_branch_via_git_in_a_reftable_worktree() {
     let git = StubGit::new(Some("main"));
     let provider = FooterDataProvider::with_git_runner(
         JsString::from(fixture.worktree_dir.to_str().expect("fixture path must be UTF-8")),
-        git.clone(),
+        git,
     );
     assert_eq!(provider.get_git_branch().as_ref(), Some(&JsString::from("main")));
     provider.dispose();

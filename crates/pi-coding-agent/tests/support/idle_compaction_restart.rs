@@ -177,7 +177,7 @@ async fn persisted_session_rearms_idle_compaction_after_process_restart() {
     assert_eq!(
         proof,
         json!({
-            "sessionId": session_id.clone(),
+            "sessionId": session_id,
             "compactionsBeforeDeadline": 0,
             "compactionsAfterDeadline": 1,
         })

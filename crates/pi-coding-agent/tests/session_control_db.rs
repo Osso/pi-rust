@@ -1828,7 +1828,7 @@ fn session_metadata_round_trips_and_archives() {
     )
     .expect("goal");
     assert_eq!(
-        read_session_goal(&db, "/sessions/a.jsonl").expect("read goal").clone(),
+        read_session_goal(&db, "/sessions/a.jsonl").expect("read goal"),
         Some("{\"objective\":\"ship\"}".into())
     );
     write_session_goal(&db, "/sessions/a.jsonl", None).expect("clear goal");
@@ -1889,8 +1889,7 @@ fn session_names_live_only_in_session_metadata() {
         read_session_metadata(&db, "/tmp/session-b.jsonl")
             .expect("read")
             .expect("metadata")
-            .name
-            .clone(),
+            .name,
         Some("Beta".into())
     );
 }
@@ -1936,8 +1935,7 @@ fn generic_metadata_snapshots_preserve_dedicated_session_names() {
         read_session_metadata(&db, "/tmp/session-a.jsonl")
             .expect("read")
             .expect("metadata")
-            .name
-            .clone(),
+            .name,
         Some("Alpha".into())
     );
 
@@ -1973,8 +1971,8 @@ fn updates_existing_session_metadata_without_changing_its_session_path_or_name()
         .expect("metadata");
     assert_eq!(read.id, "session-a-renamed");
     assert_eq!(read.cwd, "/repo/a2");
-    assert_eq!(read.name.clone(), Some("Original".into()));
-    assert_eq!(read.parent_session_path.clone(), Some("/tmp/parent.jsonl".into()));
+    assert_eq!(read.name, Some("Original".into()));
+    assert_eq!(read.parent_session_path, Some("/tmp/parent.jsonl".into()));
 }
 
 #[test]
@@ -1986,8 +1984,7 @@ fn named_sessions_and_relocation_move_all_control_rows() {
         read_session_metadata(&db, "/sessions/old.jsonl")
             .expect("read")
             .expect("metadata")
-            .name
-            .clone(),
+            .name,
         Some("Named".into())
     );
 
@@ -2008,7 +2005,7 @@ fn named_sessions_and_relocation_move_all_control_rows() {
         .expect("read")
         .expect("metadata");
     assert_eq!(moved.id, "id");
-    assert_eq!(moved.name.clone(), Some("Named".into()), "the name moves with the row");
+    assert_eq!(moved.name, Some("Named".into()), "the name moves with the row");
     assert_eq!(
         read_session_sandbox_profile(&db, "/sessions/new.jsonl", "id").expect("profile"),
         Some(pi_coding_agent::core::permissions::presets::SandboxProfileName::WorkspaceWrite)
@@ -2220,7 +2217,7 @@ fn runtime_mailbox_claim_deliver_and_consume() {
         .expect("read")
         .expect("message");
     assert_eq!(message.status, RuntimeMailboxMessageStatus::Failed);
-    assert_eq!(message.error.clone(), Some("boom".into()));
+    assert_eq!(message.error, Some("boom".into()));
 
     let third = stored_message(&db, "/sessions/sender.jsonl", "message_3", &recipient, &sender, "again");
     let _ = claim_runtime_mailbox_messages(&db, &recipient, 20).expect("claim");
@@ -2367,7 +2364,7 @@ fn shared_channel_posts_and_cursors() {
     let error = post_shared_channel_message(
         &db,
         &PostSharedChannelMessageInput {
-            sender: recipient.clone(),
+            sender: recipient,
             body: "   ".into(),
         },
     )
@@ -2720,7 +2717,7 @@ fn lifecycle_and_terminal_mutations_write_the_outbox() {
         &CommitMultiAgentTerminalMutationInput {
             session_path: session_path.into(),
             agent_id: "child".into(),
-            process_identity: process_identity.clone(),
+            process_identity,
             owner: owner("owner"),
             terminal_lifecycle: "completed".into(),
             event_kind: "completed".into(),
@@ -2943,7 +2940,7 @@ fn detach_mark_is_idempotent_and_fenced_by_ownership() {
     let input = pi_coding_agent::core::session_control_db::CommitMultiAgentDetachMarkInput {
         agent_id: "child".into(),
         owner: owner("owner"),
-        process_identity: process_identity.clone(),
+        process_identity,
         session_path: session_path.into(),
         updated_at: "2026-06-21T00:00:01.000Z".into(),
     };
@@ -3006,7 +3003,7 @@ fn gap_control_store_detached_finalization_suppression_and_replay() {
                 owner: owner("supervisor"),
                 process_identity,
                 output_label: "Bash output".into(),
-                terminal_at: now.clone().into(),
+                terminal_at: now.into(),
                 tool_call_id: None,
                 duration_ms: Some(25),
                 outcome: DetachedJobOutcome::Completed {
@@ -3162,9 +3159,9 @@ fn finalize_detached_job_records_terminal_transport_and_artifacts() {
     assert_eq!(terminal_agent.lifecycle, AgentLifecycle::Completed);
     assert_eq!(terminal_agent.worker, None);
     let result = terminal_agent.result.expect("result");
-    assert_eq!(result.summary.clone(), Some("ok".into()));
+    assert_eq!(result.summary, Some("ok".into()));
     assert_eq!(result.duration_ms, Some(42));
-    assert_eq!(result.tool_call_id.clone(), Some("tool-1".into()));
+    assert_eq!(result.tool_call_id, Some("tool-1".into()));
     let file_refs = result.file_refs.expect("file refs");
     assert_eq!(file_refs[0].path, "/tmp/output.log");
 
@@ -3585,8 +3582,7 @@ fn session_name_migration_requires_runtime_quiescence() {
         read_session_metadata(&db, "/sessions/legacy-name.jsonl")
             .expect("read after quiescence")
             .expect("metadata")
-            .name
-            .clone(),
+            .name,
         Some("Legacy Preferred Name".into())
     );
 }
@@ -4194,10 +4190,7 @@ fn existing_v15_names_update_without_reentering_lifecycle_migrations() {
     write_session_name(&db, "/existing", Some(&JsString::from("Existing v15 Name")), None)
         .expect("no migration required");
     assert_eq!(
-        read_session_name_state(&db, "/existing")
-            .expect("name state")
-            .name
-            .clone(),
+        read_session_name_state(&db, "/existing").expect("name state").name,
         Some("Existing v15 Name".into())
     );
     let retained: String = raw

@@ -208,7 +208,7 @@ async fn harness_with_session(
         review_payloads_for_review
             .lock()
             .unwrap()
-            .push((input.kind.as_str().to_owned(), Value::Object(input.payload.clone())));
+            .push((input.kind.as_str().to_owned(), Value::Object(input.payload)));
         let decision = decision_for_review.lock().unwrap().clone();
         Box::pin(async move { Ok(decision) })
             as pi_coding_agent::core::extensions::types::BoxFuture<
@@ -326,7 +326,7 @@ fn recording_goal_actions(
             .lock()
             .unwrap()
             .call_tools
-            .push((name.clone(), params.clone()));
+            .push((name.clone(), params));
         let active = *active_agents_for_tools.lock().unwrap();
         let agents = listed_agents_for_tools.lock().unwrap().clone();
         let list_error = list_agents_error_for_tools.lock().unwrap().clone();
@@ -460,14 +460,10 @@ impl Harness {
 
 fn text_of(result: &AgentToolResult) -> JsString {
     JsString::join(
-        result
-            .content
-            .iter()
-            .filter_map(|item| match item {
-                TextOrImageContent::Text(text) => Some(text.text.clone()),
-                TextOrImageContent::Image(_) => None,
-            })
-            .collect::<Vec<_>>(),
+        result.content.iter().filter_map(|item| match item {
+            TextOrImageContent::Text(text) => Some(text.text.clone()),
+            TextOrImageContent::Image(_) => None,
+        }),
         "\n",
     )
 }
@@ -532,7 +528,7 @@ fn parses_goal_json_and_drops_invalid_fields() {
     .unwrap();
     assert_eq!(goal.objective, "ship it");
     assert_eq!(goal.continuation_turns, Some(2.0));
-    assert_eq!(goal.pause_reason.clone(), Some(JsString::from("blocked")));
+    assert_eq!(goal.pause_reason, Some(JsString::from("blocked")));
     assert_eq!(goal.review_evidence.unwrap().len(), 2);
 
     assert!(parse_goal(&json!({"branch": "main", "createdAt": "x"})).is_none());
@@ -1631,7 +1627,7 @@ async fn completion_requires_a_report_and_marks_the_goal_complete() {
     assert_eq!(text_of(&result), "Goal marked complete: tests pass");
     let goal = harness.stored_goal().unwrap();
     assert!(goal.completed_at.is_some());
-    assert_eq!(goal.completion_reason.clone(), Some(JsString::from("tests pass")));
+    assert_eq!(goal.completion_reason, Some(JsString::from("tests pass")));
 }
 
 #[tokio::test(start_paused = true)]

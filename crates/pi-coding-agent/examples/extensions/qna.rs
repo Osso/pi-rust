@@ -56,7 +56,7 @@ async fn extract_questions(
         },
     )
     .await
-    .map_err(|error| CallbackError::new(error.message.clone()))
+    .map_err(|error| CallbackError::new(error.message))
 }
 
 const SYSTEM_PROMPT: &str = r#"You are a question extractor. Given text from a conversation, extract any questions that need answering and format them for the user to fill in.
@@ -117,7 +117,7 @@ pub fn qna_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                             let signal = controller_signal.signal();
                             let loader = QnaLoader {
                                 message: format!("Extracting questions using {}...", model.id),
-                                controller: controller_signal.clone(),
+                                controller: controller_signal,
                                 done: done.clone(),
                             };
                             let registry = registry.clone();
@@ -136,14 +136,10 @@ pub fn qna_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                                 let value = match response {
                                     Ok(response) if response.stop_reason != StopReason::Aborted => {
                                         Value::String(JsString::join(
-                                            response
-                                                .content
-                                                .iter()
-                                                .filter_map(|c| match c {
-                                                    AssistantContent::Text(t) => Some(t.text.clone()),
-                                                    _ => None,
-                                                })
-                                                .collect::<Vec<_>>(),
+                                            response.content.iter().filter_map(|c| match c {
+                                                AssistantContent::Text(t) => Some(t.text.clone()),
+                                                _ => None,
+                                            }),
                                             "\n",
                                         ))
                                     }

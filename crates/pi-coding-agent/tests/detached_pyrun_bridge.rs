@@ -114,8 +114,8 @@ async fn round_trips_a_durable_request_and_exact_identity_response() {
         error: None,
         request,
         result: Some(json!([{"id": "model-1"}])),
-        session_path: session_path.clone().into(),
-        supervisor_address: supervisor_address.clone(),
+        session_path: session_path.into(),
+        supervisor_address,
     })
     .expect("bridge response");
     let commands = claim_detached_job_runtime_commands(&JsString::from(&control_db_path), &runner_address, &identity)

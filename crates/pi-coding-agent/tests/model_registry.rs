@@ -730,8 +730,7 @@ async fn pool_stream_passes_caller_supplied_empty_headers_and_env_to_the_member(
                         request.headers.as_ref().map(IndexMap::len),
                         request.env.as_ref().map(IndexMap::len),
                     ));
-                    let message =
-                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let message = AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id, 1.0);
                     let (sender, stream) = create_assistant_message_event_stream();
                     sender.push(AssistantMessageEvent::Done {
                         reason: DoneReason::Stop,
@@ -1055,8 +1054,7 @@ async fn pool_stream_preserves_zero_retry_after_when_a_skipped_rate_limit_expire
                         calls.push(model.provider.clone());
                         calls.len()
                     };
-                    let mut message =
-                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let mut message = AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id, 1.0);
                     let (sender, stream) = create_assistant_message_event_stream();
                     if call == 1 {
                         message.stop_reason = StopReason::Error;
@@ -1452,8 +1450,7 @@ async fn pool_stream_callback_failure_keeps_active_member_identity() {
                     if model.provider == "pool-first" {
                         return Err(pi_ai::request::CallbackError::new("fixture callback failure"));
                     }
-                    let message =
-                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let message = AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id, 1.0);
                     let (sender, stream) = create_assistant_message_event_stream();
                     sender.push(AssistantMessageEvent::Done {
                         reason: DoneReason::Stop,
@@ -1508,8 +1505,7 @@ async fn pool_stream_event_failure_keeps_member_identity() {
                     if model.provider == "pool-first" {
                         sender.fail(StreamFailure::new("fixture stream failure"));
                     } else {
-                        let message =
-                            AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                        let message = AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id, 1.0);
                         sender.push(AssistantMessageEvent::Done {
                             reason: DoneReason::Stop,
                             message,

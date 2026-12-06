@@ -698,7 +698,7 @@ fn configured_supervisor_session_loads_supervisor_rules_in_main_process() {
     std::fs::write(
         fixture.agent_dir.join("settings.json"),
         serde_json::to_vec(&serde_json::json!({
-            "supervisor": { "sessionId": session_id.clone() },
+            "supervisor": { "sessionId": session_id },
         }))
         .expect("settings JSON"),
     )

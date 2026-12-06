@@ -105,14 +105,11 @@ fn fake_provider(api: &str, captured: Arc<Mutex<Vec<Option<pi_js_compat::js_json
     ApiProvider::new(
         api,
         move |model, _context, options| {
-            stream_captured.lock().unwrap().push(options.request.api_key.clone());
+            stream_captured.lock().unwrap().push(options.request.api_key);
             Ok(fake_stream(&model))
         },
         move |model, _context, options| {
-            simple_captured
-                .lock()
-                .unwrap()
-                .push(options.stream.request.api_key.clone());
+            simple_captured.lock().unwrap().push(options.stream.request.api_key);
             Ok(fake_stream(&model))
         },
     )
@@ -260,7 +257,7 @@ fn stream_simple_injects_the_env_key_and_keeps_reasoning_options() {
             {
                 let captured = Arc::clone(&captured);
                 move |model, _context, options| {
-                    captured.lock().unwrap().push(options.request.api_key.clone());
+                    captured.lock().unwrap().push(options.request.api_key);
                     Ok(fake_stream(&model))
                 }
             },

@@ -19,7 +19,6 @@ fn relative_directory(file_path: &str) -> JsString {
         .split('\n')
         .nth(1)
         .expect("skill invocation must include a relative-directory line")
-        .to_owned()
 }
 
 #[test]

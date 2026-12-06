@@ -2352,7 +2352,7 @@ async fn footer_renders_token_and_cost_boundaries() {
         agent_session_fixture::fixture(directory.path(), pi_agent_core::harness::types::ThinkingLevel::Off).await;
     let session = Arc::new(fixture.session);
     let provider = Arc::new(FooterDataProvider::new(directory.path().to_str().unwrap()));
-    let mut footer = FooterComponent::new(session.clone(), provider);
+    let mut footer = FooterComponent::new(session, provider);
     let cases = [
         (0.0, "", 0.0, ""),
         (999.0, "↑999", 0.0004, "$0.000"),

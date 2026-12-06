@@ -112,7 +112,7 @@ async fn steering_after_response_end_does_not_abort_the_completed_request() {
             requests_hook
                 .lock()
                 .unwrap()
-                .push((context, options.stream.request.signal.clone()));
+                .push((context, options.stream.request.signal));
             Box::pin(async move {
                 let (sender, stream) = create_assistant_message_event_stream();
                 sender.push(AssistantMessageEvent::Done {
@@ -612,7 +612,7 @@ async fn passes_active_abort_signal_to_subscribers() {
     let received_signal = Arc::new(Mutex::new(None::<pi_js_compat::abort::AbortSignal>));
     let received_signal_hook = Arc::clone(&received_signal);
     let stream_fn: pi_agent_core::agent::StreamFn = Arc::new(|_model, _context, options| {
-        let signal = options.stream.request.signal.clone();
+        let signal = options.stream.request.signal;
         Box::pin(async move {
             let (sender, stream) = create_assistant_message_event_stream();
             sender.push(AssistantMessageEvent::Start {
@@ -663,7 +663,7 @@ async fn aborts_active_model_request_when_steering_is_queued() {
     let request_signal = Arc::new(Mutex::new(None::<pi_js_compat::abort::AbortSignal>));
     let request_signal_hook = Arc::clone(&request_signal);
     let stream_fn: pi_agent_core::agent::StreamFn = Arc::new(move |_model, _context, options| {
-        let signal = options.stream.request.signal.clone();
+        let signal = options.stream.request.signal;
         *request_signal_hook.lock().unwrap() = signal.clone();
         Box::pin(async move {
             let (sender, stream) = create_assistant_message_event_stream();
@@ -937,7 +937,7 @@ async fn reset_during_pending_response_keeps_run_reserved_and_completes() {
 
 async fn aborting_agent() -> Agent {
     let stream_fn: pi_agent_core::agent::StreamFn = Arc::new(|_model, _context, options| {
-        let signal = options.stream.request.signal.clone();
+        let signal = options.stream.request.signal;
         Box::pin(async move {
             let (sender, stream) = create_assistant_message_event_stream();
             sender.push(AssistantMessageEvent::Start {
@@ -1186,12 +1186,8 @@ async fn forwards_should_stop_after_turn_through_agent_options() {
             ..Default::default()
         }),
         should_stop_after_turn: Some(Arc::new(move |context| {
-            *callback_roles_hook.lock().unwrap() = context
-                .context
-                .messages
-                .iter()
-                .map(|message| message.role().to_owned())
-                .collect();
+            *callback_roles_hook.lock().unwrap() =
+                context.context.messages.iter().map(|message| message.role()).collect();
             Box::pin(async { Ok(true) })
         })),
         stream_fn: Some({
@@ -1233,7 +1229,7 @@ async fn forwards_session_id_to_stream_function_options() {
     let agent = Agent::new(AgentOptions {
         session_id: Some(JsString::from("session-abc")),
         stream_fn: Some(Arc::new(move |_model, _context, options: SimpleStreamOptions| {
-            received_hook.lock().unwrap().push(options.stream.session_id.clone());
+            received_hook.lock().unwrap().push(options.stream.session_id);
             Box::pin(async move {
                 let (sender, stream) = create_assistant_message_event_stream();
                 sender.push(AssistantMessageEvent::Done {
@@ -1298,7 +1294,7 @@ async fn steering_waits_for_a_thinking_block_and_replays_its_completed_content()
         stream_fn: Some(Arc::new(move |_model, context, options: SimpleStreamOptions| {
             let call = {
                 let mut requests = requests_hook.lock().unwrap();
-                requests.push((context, options.stream.request.signal.clone()));
+                requests.push((context, options.stream.request.signal));
                 requests.len()
             };
             let release_thinking = Arc::clone(&release_hook);
@@ -1396,7 +1392,7 @@ async fn steering_waits_for_a_text_block_and_replays_its_completed_content() {
         stream_fn: Some(Arc::new(move |_model, context, options: SimpleStreamOptions| {
             let call = {
                 let mut requests = requests_hook.lock().unwrap();
-                requests.push((context, options.stream.request.signal.clone()));
+                requests.push((context, options.stream.request.signal));
                 requests.len()
             };
             let release_text = Arc::clone(&release_hook);
@@ -1555,7 +1551,7 @@ async fn steering_aborts_before_a_block_and_during_a_tool_call() {
                 ..Default::default()
             }),
             stream_fn: Some(Arc::new(move |_model, _context, options: SimpleStreamOptions| {
-                let signal = options.stream.request.signal.clone().unwrap();
+                let signal = options.stream.request.signal.unwrap();
                 *request_signal_hook.lock().unwrap() = Some(signal.clone());
                 request_signal_ready_hook.notify_one();
                 Box::pin(async move {

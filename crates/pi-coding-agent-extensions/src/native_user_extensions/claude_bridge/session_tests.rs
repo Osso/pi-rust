@@ -341,7 +341,7 @@ fn claude_bridge_session_mirror_rebuilds_in_new_cwd_and_carries_old_native_data(
     let mut next = first.clone();
     next.messages.push(first.messages[1].clone());
     next.messages.push(first.messages[2].clone());
-    assert_eq!(store.sync(&key, &next, &cwd_b, "m").unwrap(), Some(id.clone()));
+    assert_eq!(store.sync(&key, &next, &cwd_b, "m").unwrap(), Some(id));
 
     assert!(!old_path.exists(), "old project transcript should be removed");
     let new_records = session_records::read_records(&new_path).unwrap();

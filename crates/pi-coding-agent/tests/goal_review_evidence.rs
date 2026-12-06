@@ -72,7 +72,7 @@ async fn run_case(steps: &Value) -> Value {
                 .unwrap(),
             "mailbox" => {
                 let mut event: RuntimeMailboxEvent = pi_js_compat::js_json::from_value(&step["event"]).unwrap();
-                let session_id = manager.get_session_id().clone();
+                let session_id = manager.get_session_id();
                 event.message.sender.session_id = session_id.clone();
                 event.message.recipient.session_id = session_id;
                 controller.append_mailbox_message(&event, &ctx).unwrap();

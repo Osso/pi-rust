@@ -19,7 +19,7 @@ pub fn bookmark_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                 let label = if trimmed.is_empty() {
                     pi_js_compat::js_format!("bookmark-{}", js_number_to_string(js_now_millis()))
                 } else {
-                    trimmed.to_owned()
+                    trimmed
                 };
                 let entries = ctx.session_manager()?.get_entries();
                 let id = entries.iter().rev().find_map(last_assistant_id);
@@ -78,6 +78,6 @@ fn find_last_label(ctx: &ExtensionContext) -> Result<Option<(JsString, JsString)
     Ok(manager.get_entries().iter().rev().find_map(|entry| {
         let id = entry.id()?;
         let label = manager.get_label(id).filter(|label| !label.is_empty())?;
-        Some((id.to_owned(), label.to_owned()))
+        Some((id.to_owned(), label))
     }))
 }

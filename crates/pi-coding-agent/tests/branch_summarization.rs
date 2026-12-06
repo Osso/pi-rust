@@ -206,7 +206,7 @@ fn stream_fn(log: Arc<Mutex<Vec<CapturedCall>>>, message: AssistantMessage) -> S
                 prompt: first_user_text(&context),
                 max_tokens: options.stream.max_tokens,
                 cache_retention: options.stream.cache_retention,
-                session_id: options.stream.session_id.clone(),
+                session_id: options.stream.session_id,
             });
         let message = message.clone();
         Box::pin(async move {
