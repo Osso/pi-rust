@@ -77,15 +77,10 @@ async fn workspace_write_profile_writes_only_inside_the_workspace() {
 #[tokio::test]
 async fn writes_outside_the_mounts_fail_instead_of_vanishing() {
     let folders = folders();
-    let target = folders.outside.join("new").join("lost.txt");
-    let command = format!(
-        "mkdir -p '{0}' && touch '{1}'",
-        target.parent().unwrap().display(),
-        target.display()
-    );
-    let code = run_sandboxed(SandboxProfileName::WorkspaceWrite, &folders.workspace, &command).await;
+    // Not under the temp dir: the sandbox's private /tmp is scratch space, and TMPDIR may be /tmp.
+    let command = "mkdir -p /pi-bwrap-outside-probe/new && touch /pi-bwrap-outside-probe/new/lost.txt";
+    let code = run_sandboxed(SandboxProfileName::WorkspaceWrite, &folders.workspace, command).await;
     assert_ne!(code, Some(0.0), "write outside the mounts must fail");
-    assert!(!target.exists());
 }
 
 #[tokio::test]
