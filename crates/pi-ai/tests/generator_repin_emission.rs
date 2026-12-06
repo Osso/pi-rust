@@ -90,3 +90,65 @@ fn emission_rejects_injection_nonfinite_wrong_typed_literals_and_opaque_surrogat
         .expect_err("opaque ID must reject lone units");
     assert!(error.to_string().contains("id"), "{error}");
 }
+
+#[test]
+fn http_catalogs_keep_tool_models_with_source_specific_fields() {
+    let root = Sandbox::new();
+    let responses = js_json!({
+        "https://models.dev/api.json":{"body":{}},
+        "https://openrouter.ai/api/v1/models":{"body":{"data":[
+            {"id":"vendor/vision","name":"Vision","supported_parameters":["tools","reasoning"],
+             "architecture":{"modality":"text+image->text"},"context_length":200000,
+             "top_provider":{"max_completion_tokens":8192},
+             "pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.0000001"}},
+            {"id":"vendor/plain","name":"Plain","supported_parameters":["temperature"]}
+        ]}},
+        "https://ai-gateway.vercel.sh/v1/models":{"body":{"data":[
+            {"id":"gateway/unnamed","tags":["tool-use","vision"],"context_window":64000,"max_tokens":4000,
+             "pricing":{"input":"0.000003","output":"0.000015"}},
+            {"id":"gateway/chat","name":"Chat","tags":["reasoning"]}
+        ]}}
+    });
+    let mut fetch = |url: &str| {
+        Ok(HttpResponse {
+            status: 200,
+            body: stringify_lossless(&responses[url]["body"]),
+        })
+    };
+    Generator::new(&mut fetch)
+        .generate(root.path())
+        .expect("catalog generation");
+    let read = |provider: &str| -> serde_json::Value {
+        let path = root.path().join(format!("crates/pi-ai/data/providers/{provider}.json"));
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("provider catalog")).expect("catalog json")
+    };
+    let openrouter = read("openrouter").to_string();
+    assert!(openrouter.contains("\"vendor/vision\""), "{openrouter}");
+    assert!(!openrouter.contains("vendor/plain"), "{openrouter}");
+    for expected in [
+        "\"api\":\"openai-completions\"",
+        "\"baseUrl\":\"https://openrouter.ai/api/v1\"",
+        "\"reasoning\":true",
+        "\"input\":[\"text\",\"image\"]",
+        "\"contextWindow\":200000",
+        "\"maxTokens\":8192",
+        "\"input\":1",
+        "\"output\":2",
+    ] {
+        assert!(openrouter.contains(expected), "{expected} missing in {openrouter}");
+    }
+    let gateway = read("vercel-ai-gateway").to_string();
+    assert!(!gateway.contains("gateway/chat"), "{gateway}");
+    for expected in [
+        "\"name\":\"gateway/unnamed\"",
+        "\"api\":\"anthropic-messages\"",
+        "\"baseUrl\":\"https://ai-gateway.vercel.sh\"",
+        "\"reasoning\":false",
+        "\"input\":[\"text\",\"image\"]",
+        "\"contextWindow\":64000",
+        "\"maxTokens\":4000",
+        "\"output\":15",
+    ] {
+        assert!(gateway.contains(expected), "{expected} missing in {gateway}");
+    }
+}
