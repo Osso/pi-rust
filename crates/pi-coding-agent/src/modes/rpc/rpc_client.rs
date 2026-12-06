@@ -129,11 +129,27 @@ pub struct TreeResult {
 }
 
 /// Data returned by `materialize_compaction_summary`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum MaterializedSummary {
     Summary { summary: JsString },
     Aborted { aborted: bool },
+}
+
+impl<'de> serde::Deserialize<'de> for MaterializedSummary {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Untagged serde deserialization buffers strings and loses unpaired UTF-16 units.
+        let value = JsValue::deserialize(deserializer)?;
+        if let Some(summary) = value.get("summary").and_then(JsValue::as_string) {
+            return Ok(Self::Summary {
+                summary: summary.clone(),
+            });
+        }
+        if value.get("aborted").and_then(JsValue::as_bool) == Some(true) {
+            return Ok(Self::Aborted { aborted: true });
+        }
+        Err(serde::de::Error::custom("expected a summary string or aborted: true"))
+    }
 }
 
 /// Lossless RPC error message/value; `Display` encodes only at the OS UTF-8 boundary.

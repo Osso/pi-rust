@@ -745,3 +745,17 @@ fn compaction_summary_commands_round_trip() {
         );
     }
 }
+
+#[test]
+fn compaction_summary_materialization_results_round_trip() {
+    use pi_coding_agent::modes::rpc::MaterializedSummary;
+    for line in [
+        r#"{"summary":"first line\nsecond line"}"#,
+        r#"{"summary":"raw\ud800"}"#,
+        r#"{"aborted":true}"#,
+    ] {
+        let wire = pi_js_compat::js_json::parse_lossless(line).unwrap();
+        let result: MaterializedSummary = pi_js_compat::js_json::from_value(&wire).unwrap();
+        assert_eq!(pi_js_compat::js_json::to_value(&result).unwrap(), wire);
+    }
+}
