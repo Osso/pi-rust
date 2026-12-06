@@ -1,4 +1,4 @@
-/// Frozen models.generated.ts literal order; not provider factories.
+/// Generated model catalog in declaration order; not provider factories.
 const PROVIDER_CATALOGS: &[(&str, &str)] = &[
     ("ant-ling", include_str!("../../data/providers/ant-ling.json")),
     ("anthropic", include_str!("../../data/providers/anthropic.json")),

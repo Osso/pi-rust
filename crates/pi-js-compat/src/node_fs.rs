@@ -494,7 +494,7 @@ pub enum NodeReadApi {
 /// Pass the failing Node syscall, e.g. `open`, `read`, `mkdir`, or `scandir`.
 /// Raw EISDIR from `read` and `uv_cwd` errors have no path. Deleted-CWD ENOENT
 /// retains Node's contextual message. ErrorKind-only errors have no invented
-/// errno. Negative errno parity is bounded to Unix.
+/// errno. Negative errno compatibility with Node is limited to Unix.
 pub fn node_fs_error_record(error: &io::Error, syscall: &str, path: &JsString) -> NodeFsError {
     format_fs_error_record(error, syscall, Some(path), NodeReadApi::ReadFileSync)
 }

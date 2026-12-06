@@ -1,4 +1,4 @@
-//! Lossless JSONL envelopes and validated parser boundaries for the frozen orchestrator protocol.
+//! Lossless JSONL envelopes and validated parser boundaries for the orchestrator protocol.
 pub use pi_coding_agent::{RpcCommand, RpcExtensionUiRequest, RpcExtensionUiResponse, RpcResponse};
 use pi_js_compat::{
     js_format,

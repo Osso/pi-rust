@@ -11,7 +11,7 @@ const ERROR_TOOL_IMAGE_PLACEHOLDER: &str = "(image attached after the tool resul
 
 /// Normalize tool call IDs for cross-provider compatibility.
 ///
-/// `now` supplies the timestamp for synthetic tool results (`Date.now()` in TypeScript).
+/// `now` supplies the timestamp for synthetic tool results.
 pub fn transform_messages(messages: &[Message], model: &Model, now: f64) -> Vec<Message> {
     transform_messages_with(
         messages,

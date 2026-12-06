@@ -5,7 +5,7 @@ use std::sync::{Mutex, OnceLock};
 use crate::js_json::JsString;
 use crate::js_regex::{JsCaptures, JsRegex};
 
-/// Frozen JS error (`TypeError`, `RangeError`, or lazy RegExp `SyntaxError`).
+/// JavaScript error (`TypeError`, `RangeError`, or lazy RegExp `SyntaxError`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IgnoreError {
     pub name: JsString,

@@ -1,4 +1,4 @@
-//! Port of frozen `utils/abort-signals.ts`: synchronous listeners with explicit cleanup.
+//! Synchronous abort listeners with explicit cleanup.
 use pi_js_compat::abort::{AbortController, AbortSignal, ListenerId};
 
 /// Dropping the wrapper does not detach listeners from a retained returned signal.

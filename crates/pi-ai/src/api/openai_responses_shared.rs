@@ -1,7 +1,5 @@
-//! Port of `packages/ai/src/api/openai-responses-shared.ts`.
-//!
 //! Message/tool conversion and the Responses SSE state machine. Request bodies
-//! are built as JSON values to preserve the exact TypeScript wire shape.
+//! are built as JSON values to preserve the exact wire shape.
 
 use crate::api::openai_sdk::{
     SdkClient, SdkError, SdkResponse, format_callback_error, format_request_error, format_sdk_error,
@@ -602,7 +600,7 @@ pub fn convert_responses_messages(
     if include_system_prompt
         && let Some(system_prompt) = context.system_prompt.as_ref().filter(|prompt| !prompt.is_empty())
     {
-        // Frozen shared268: direct !==false, regardless of the model's API.
+        // Direct is enabled unless explicitly false, regardless of the model API.
         let supports_developer_role = model
             .compat
             .as_ref()

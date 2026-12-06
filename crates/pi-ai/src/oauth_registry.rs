@@ -1,4 +1,4 @@
-//! Frozen registry and successful OAuth-result helper. Provider flow revalidation is separate.
+//! OAuth registry and successful result helper. Provider flow revalidation is separate.
 use super::{OAuthCredentials, OAuthLoginCallbacks};
 use crate::{
     auth::{AuthError, AuthEvent, AuthInteraction, AuthPrompt, AuthPromptKind, OAuthAuth},
@@ -215,7 +215,7 @@ fn now_millis() -> f64 {
         .as_millis() as f64
 }
 
-// Frozen legacy provider objects share native flow implementations through this callback bridge.
+// Provider objects share flow implementations through this callback bridge.
 struct Builtin {
     id: &'static str,
     name: &'static str,

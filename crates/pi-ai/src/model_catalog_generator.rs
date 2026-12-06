@@ -1,4 +1,4 @@
-//! Frozen catalog maintenance workflow over lossless provider JSON.
+//! Catalog maintenance workflow over lossless provider JSON.
 use pi_js_compat::js_json::JS_NULL;
 use pi_js_compat::{
     abort::AbortReason,
@@ -131,7 +131,7 @@ pub struct HttpResponse {
     pub status: u16,
     pub body: String,
 }
-/// All four frozen fetchers consume the body even for unsuccessful HTTP status.
+/// All four fetchers consume the body even for unsuccessful HTTP status.
 pub async fn fetch_native(url: &str) -> Result<HttpResponse, GeneratorError> {
     let response = crate::http::default_fetch()
         .fetch(

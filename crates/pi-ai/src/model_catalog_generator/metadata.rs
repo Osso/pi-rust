@@ -1,4 +1,4 @@
-//! Frozen generate-models.ts metadata mutations; native UTF-16 throughout.
+//! Catalog metadata mutations; native UTF-16 throughout.
 use super::*;
 use pi_js_compat::js_json::JsValueParts;
 
@@ -385,7 +385,7 @@ fn thinking_model_id(model: &JsValue) -> Result<JsString, GeneratorError> {
     )))
 }
 
-/// The frozen final metadata pass: thinking first, then completions compatibility.
+/// Final metadata pass: thinking first, then completions compatibility.
 pub fn apply_model_metadata(model: &mut JsValue) -> Result<(), GeneratorError> {
     let id = thinking_model_id(model)?;
     let provider = model_text(model, "provider")?;

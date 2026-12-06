@@ -20,7 +20,7 @@ use crate::utils::sanitize_unicode::sanitize_surrogates;
 
 const SKIP_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 
-/// Frozen Google API response-token ceiling, exclusive of 65536.
+/// Google API response-token ceiling, exclusive of 65536.
 pub const GOOGLE_MAX_OUTPUT_TOKENS: f64 = 65535.0;
 
 pub fn clamp_google_max_output_tokens(max_tokens: f64) -> f64 {
@@ -151,8 +151,7 @@ fn supports_multimodal_function_response(model_id: &str) -> bool {
 
 /// Convert internal messages to Gemini `Content[]`.
 ///
-/// `now` feeds the synthetic tool-result insertion of [`transform_messages_with`]
-/// (TypeScript uses `Date.now()`).
+/// `now` supplies the timestamp for synthetic tool results in [`transform_messages_with`].
 pub fn convert_messages(model: &Model, context: &Context, now: f64) -> Vec<GoogleContent> {
     let require_ids = requires_tool_call_id(&model.id);
     let normalize_tool_call_id = |id: &str, _: &Model, _: &AssistantMessage| -> String {

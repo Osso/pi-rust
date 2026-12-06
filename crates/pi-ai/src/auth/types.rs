@@ -419,7 +419,7 @@ impl std::error::Error for AuthError {
     }
 }
 
-/// Model shape received by frozen auth resolution: chat or image generation.
+/// Model shape received by auth resolution: chat or image generation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AuthModel {
     Chat(crate::types::Model),

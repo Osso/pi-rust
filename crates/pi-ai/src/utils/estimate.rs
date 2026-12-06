@@ -95,7 +95,7 @@ pub fn estimate_message_tokens(message: &Message) -> f64 {
     }
 }
 
-/// `estimateContextTokens(messages)` (the array branch of the TypeScript union).
+/// Estimate context tokens from a list of messages.
 pub fn estimate_messages_tokens(messages: &[Message]) -> ContextUsageEstimate {
     estimate_messages(messages)
 }

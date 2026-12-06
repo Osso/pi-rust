@@ -39,7 +39,7 @@ impl WsConnection {
                     self.stream = None;
                     return;
                 }
-                // TS has no application message listener between requests.
+                // Ignore application messages between requests.
                 Poll::Ready(Some(Ok(_))) => {}
             }
         }
@@ -667,8 +667,8 @@ fn record_failed_websocket_attempt(
 }
 
 fn retain_busy_websocket_setup_error(mut lease: WsLease, error: CallbackError) -> CodexStreamError {
-    // Frozen setup throws before the release try/finally. Keep the busy socket
-    // reachable by explicit session cleanup, rather than inventing recovery.
+    // Setup fails before the release path. Keep the busy socket
+    // reachable by explicit session cleanup.
     if let Some(entry) = lease.entry.clone() {
         cache_entry_mutex(&entry).socket = lease.take_connection();
     }

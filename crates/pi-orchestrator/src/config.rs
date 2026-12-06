@@ -1,4 +1,4 @@
-//! Frozen orchestrator path and package metadata configuration.
+//! Orchestrator path and package metadata configuration.
 use pi_coding_agent::utils::paths::node_join;
 use pi_js_compat::js_json::JsString;
 use std::collections::BTreeMap;

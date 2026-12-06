@@ -1,7 +1,4 @@
-//! Port of `packages/ai/src/providers/images/register-builtins.ts`.
-//!
-//! Rust links the OpenRouter module directly, so the TypeScript lazy-import
-//! failure branch cannot occur.
+//! Registration of bundled image API providers.
 
 use std::sync::Arc;
 

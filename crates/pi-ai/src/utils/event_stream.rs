@@ -1,8 +1,5 @@
-//! Port of `packages/ai/src/utils/event-stream.ts`.
-//!
-//! The TypeScript `EventStream` is one object that producers push into and a
-//! consumer iterates. Rust splits it into an [`EventSender`] (push/end/fail)
-//! and an [`EventStream`] (next/result) sharing one state.
+//! Producers push, end or fail an [`EventSender`]; consumers read the next
+//! event or result from an [`EventStream`]. Both share one state.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -13,7 +10,7 @@ use tokio::sync::Notify;
 
 use crate::types::{AssistantMessage, AssistantMessageEvent};
 
-/// Failure passed to [`EventSender::fail`]; maps the TypeScript `unknown` error value.
+/// Failure passed to [`EventSender::fail`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamFailure {
     error: CallbackError,
@@ -78,7 +75,7 @@ impl<T, R> Shared<T, R> {
     }
 }
 
-/// Producer half: `push`, `end`, and `fail` from the TypeScript class.
+/// Producer half of the stream: `push`, `end`, and `fail`.
 pub struct EventSender<T, R> {
     shared: Arc<Shared<T, R>>,
 }

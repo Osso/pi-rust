@@ -1,11 +1,10 @@
-//! Port of `packages/ai/src/utils/typebox-helpers.ts`.
+//! TypeBox schema builders.
 //!
-//! TypeScript's TypeBox schemas carry a hidden `~kind` marker (and
-//! `Symbol.for("TypeBox.Kind")` in older TypeBox releases). A
+//! TypeBox schemas carry a hidden `~kind` marker (and
+//! `Symbol.for("TypeBox.Kind")` in older releases). A
 //! [`crate::types::Tool`] records that origin as `typebox_kind`, because
 //! `Tool::parameters` is a plain `serde_json::Value` and cannot hold hidden
-//! properties. [`string_enum`] returns [`TypeBoxSchema`] so a schema built by
-//! the TypeBox-equivalent helper cannot lose its origin by accident.
+//! properties. [`string_enum`] returns [`TypeBoxSchema`] to preserve that origin.
 
 use serde_json::{Map, Value, json};
 
@@ -27,8 +26,7 @@ pub fn string_enum(values: &[&str], options: StringEnumOptions) -> TypeBoxSchema
         "enum".to_owned(),
         Value::Array(values.iter().map(|value| json!(value)).collect()),
     );
-    // TypeScript spreads `...(options?.description && { description })`, so
-    // empty descriptions are omitted.
+    // Omit empty descriptions.
     if let Some(description) = options.description.filter(|value| !value.is_empty()) {
         schema.insert("description".to_owned(), Value::String(description));
     }

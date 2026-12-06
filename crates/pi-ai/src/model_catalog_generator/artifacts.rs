@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-/// The three filesystem operations performed by the frozen generator.
+/// Filesystem operations required by the catalog generator.
 pub trait CatalogFileSystem {
     fn read_dir(&mut self, path: &Path) -> Result<Vec<JsString>, GeneratorError>;
     fn remove(&mut self, path: &Path) -> Result<(), GeneratorError>;

@@ -1,10 +1,8 @@
 //! Port of `packages/ai/src/api/anthropic-messages.ts`.
 //!
-//! The TypeScript module drives `@anthropic-ai/sdk`; the SDK's observable
-//! request construction lives privately in [`super::anthropic_sdk`]. API-specific
+//! SDK request construction lives privately in [`super::anthropic_sdk`]. API-specific
 //! options arrive through [`StreamOptions::extra`] and are parsed into
-//! [`AnthropicOptions`]. A caller-supplied `client` is not representable in the
-//! typed Rust contract.
+//! [`AnthropicOptions`]. Callers cannot supply their own client.
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::sync::Arc;
@@ -73,7 +71,7 @@ const CLAUDE_CODE_TOOLS: [&str; 17] = [
     "WebSearch",
 ];
 
-/// Standard effort tags and the native strings forwarded by frozen's map cast.
+/// Standard effort tags and native strings forwarded to the provider.
 pub type AnthropicEffort = JsString;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -733,7 +731,7 @@ fn insert_system_param(params: &mut JsObject, context: &Context, is_oauth: bool,
     if is_oauth {
         system.push(text_block(CLAUDE_CODE_IDENTITY, cache_control));
     }
-    // Frozen truthiness check: an empty system prompt adds no block.
+    // An empty system prompt adds no block.
     if let Some(prompt) = context.system_prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
         system.push(text_block(&sanitize_surrogates(prompt), cache_control));
     }
@@ -904,7 +902,7 @@ fn update_usage_field(target: &mut f64, usage: &JsValue, key: &str) {
     }
 }
 
-/// Frozen `onPayload`: a returned value replaces the params; `undefined` keeps them.
+/// `onPayload`: a returned value replaces the params; `undefined` keeps them.
 async fn apply_on_payload(
     options: &StreamOptions,
     model: &Model,
@@ -1037,7 +1035,7 @@ async fn drive_stream(
     let client = create_client_headers(model, context, options, anthropic, api_key, is_oauth, session_id);
     let params = build_params(model, context, is_oauth, anthropic, options)?;
     let mut params = apply_on_payload(options, model, params).await?;
-    // Frozen `client.messages.create({ ...params, stream: true })`.
+    // Force streaming after the payload callback.
     if let JsValue::Object(params) = &mut params {
         params.insert("stream".into(), JsValue::Bool(true));
     }

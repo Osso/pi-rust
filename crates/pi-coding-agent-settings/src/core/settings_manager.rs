@@ -112,7 +112,7 @@ pub enum SettingsScope {
 }
 
 impl SettingsScope {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the settings scope string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Global => "global",
@@ -128,7 +128,7 @@ pub struct SettingsError {
     pub message: JsString,
 }
 
-/// A synchronous settings operation failure (thrown by the TypeScript source).
+/// A synchronous settings operation failure.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsFailure {
     message: JsString,

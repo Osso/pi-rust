@@ -1,4 +1,4 @@
-//! Frozen IPC dispatch, deliberately ignoring spawn provider/model like the source.
+//! IPC dispatch, deliberately ignoring spawn provider/model.
 use crate::{
     ipc::{
         protocol::error_response,

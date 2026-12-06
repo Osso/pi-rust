@@ -11,7 +11,7 @@ impl SettingsManager {
         self.save();
     }
 
-    /// Frozen `getSessionDir`: `normalizePath` throws (e.g. a `file://host/...` URL) at the getter.
+    /// Normalizes the session path at read time; invalid paths (e.g. `file://host/...`) fail here.
     pub fn get_session_dir(&self) -> Result<Option<JsString>, PathError> {
         let Some(value) = self.settings.get("sessionDir").and_then(Value::as_string) else {
             return Ok(None);

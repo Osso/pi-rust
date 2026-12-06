@@ -11,11 +11,11 @@ use crate::utils::provider_env::resolve_provider_env_value;
 const GOOGLE_APPLICATION_CREDENTIALS: &str = "GOOGLE_APPLICATION_CREDENTIALS";
 const VERTEX_ADC_DEFAULT_PATH: &str = ".config/gcloud/application_default_credentials.json";
 
-/// Application Default Credentials probe with the TypeScript module's cache.
+/// Cached Application Default Credentials probe.
 ///
 /// `fileExists` and `home` are injectable so tests never touch process-global
 /// state. An explicit scoped `GOOGLE_APPLICATION_CREDENTIALS` value bypasses the
-/// cache, matching the source.
+/// cache.
 pub struct VertexAdc {
     file_exists: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     home: Arc<dyn Fn() -> Result<JsString, NativeNodeError> + Send + Sync>,

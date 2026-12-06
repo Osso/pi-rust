@@ -1,4 +1,4 @@
-//! Library CLI entry, preserving frozen text/commands without registering a new bin.
+//! Library CLI entry; no separate executable is registered.
 use crate::{
     config::{Config, VERSION},
     ipc::{
@@ -89,7 +89,7 @@ fn parse_instance_command(command: &JsString, args: &[JsString]) -> Result<CliAc
     Ok(CliAction::Request(request))
 }
 
-/// Returns the frozen exit code; embedding executable owns process termination.
+/// Returns the exit code; the embedding executable owns process termination.
 pub async fn run_cli<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite + Unpin>(
     args: &[JsString],
     cwd: &JsString,
@@ -98,8 +98,8 @@ pub async fn run_cli<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite 
     mut stdout: W,
     mut stderr: E,
 ) -> i32 {
-    // Frozen cli.ts statically imports serve.ts -> radius.ts; its auth storage is
-    // initialized before main dispatch, even for --help/--version. No catch exists.
+    // Auth storage initializes before command dispatch, even for --help/--version.
+    // Initialization errors are uncaught.
     let radius_options =
         crate::radius::RadiusOptions::from_environment().unwrap_or_else(|error| error.raise_uncaught());
     match execute_cli(args, cwd, config, radius_options, stdin, &mut stdout, &mut stderr).await {

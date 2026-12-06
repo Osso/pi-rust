@@ -15,7 +15,7 @@ use crate::request::{ProviderStreams, SimpleStreamOptions, StreamOptions, error_
 use crate::types::{Context, Model, ModelThinkingLevel, ThinkingBudgets};
 use crate::utils::event_stream::AssistantMessageEventStream;
 
-/// `GoogleOptions` from the TypeScript adapter.
+/// Options for the Google Generative AI adapter.
 #[derive(Clone, Default)]
 pub struct GoogleOptions {
     pub stream: StreamOptions,

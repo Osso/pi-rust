@@ -106,7 +106,7 @@ fn detect_compat(model: &Model) -> ResolvedOpenAICompletionsCompat {
         || base_url.contains("api.x.ai")
         || is_together
         || base_url.contains("chutes.ai")
-        // Frozen: only the URL marks DeepSeek non-standard; `isDeepSeek` also matches the provider name.
+        // Only the URL marks DeepSeek non-standard; `isDeepSeek` also matches the provider name.
         || base_url.contains("deepseek.com")
         || is_zai
         || is_moonshot
@@ -1142,7 +1142,7 @@ impl CompletionsFailure {
         }
     }
 
-    /// Frozen `getErrorRetryAfterMs(error)`; the caller falls back to the formatted message text.
+    /// Read the retry delay; the caller falls back to the formatted message text.
     fn retry_after_ms(&self) -> Option<f64> {
         match self {
             Self::Sdk(error) => error.retry_after_ms(),
@@ -1878,7 +1878,7 @@ mod tests {
         assert_eq!(openai.max_tokens_field, MaxTokensField::MaxCompletionTokens);
 
         let deepseek = get_compat(&model("deepseek", "deepseek-chat"));
-        // Frozen: provider `deepseek` alone (custom base URL) is not non-standard; only the URL is.
+        // Provider `deepseek` alone (custom base URL) is not non-standard; only the URL is.
         assert!(deepseek.supports_store);
         assert!(deepseek.supports_developer_role);
         assert_eq!(deepseek.max_tokens_field, MaxTokensField::MaxCompletionTokens);

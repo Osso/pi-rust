@@ -39,8 +39,7 @@ pub fn operation_signal(signal: Option<&AbortSignal>) -> AbortSignal {
 
 /// Stops waiting for an operation when its signal aborts.
 ///
-/// Dropping the abandoned future replaces the TypeScript code that attaches a
-/// rejection handler to the abandoned promise.
+/// Drop the abandoned future to stop waiting for its result.
 pub async fn race_with_abort_signal<T>(
     operation: impl Future<Output = T>,
     signal: &AbortSignal,

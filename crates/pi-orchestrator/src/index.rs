@@ -1,4 +1,4 @@
-//! Frozen orchestrator public index (Radius is an internal module in TS).
+//! Orchestrator public exports; Radius is internal.
 pub use crate::config::*;
 pub use crate::handler::*;
 pub use crate::ipc::client::*;

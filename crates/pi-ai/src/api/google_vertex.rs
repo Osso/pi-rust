@@ -20,7 +20,7 @@ use crate::utils::provider_env::get_provider_env_value;
 
 const GCP_VERTEX_CREDENTIALS_MARKER: &str = "gcp-vertex-credentials";
 
-/// `GoogleVertexOptions` from the TypeScript adapter.
+/// Options for the Google Vertex adapter.
 #[derive(Clone, Default)]
 pub struct GoogleVertexOptions {
     pub stream: StreamOptions,
@@ -105,8 +105,7 @@ pub fn stream_simple(model: Model, context: Context, options: SimpleStreamOption
             }
         }
     };
-    // TypeScript's `buildBaseOptions` does not copy `project`/`location`, so
-    // `streamSimple` only reaches Vertex through env-provided project/location.
+    // Base options omit `project` and `location`, so simple streaming uses\n    // the environment-provided Vertex project and location.
     run_stream(
         model,
         context,

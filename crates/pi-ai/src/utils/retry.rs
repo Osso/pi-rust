@@ -159,7 +159,7 @@ const THROUGHPUT_LIMITED: ProviderErrorClassification =
 const TRANSIENT: ProviderErrorClassification = classification(ProviderErrorKind::Transient, true, false, false);
 const UNKNOWN: ProviderErrorClassification = classification(ProviderErrorKind::Unknown, false, false, false);
 
-/// Frozen `/i` over ASCII-folded text: lowercase literal letters only, so escapes like `\S` keep their class.
+/// `/i` over ASCII-folded text: lowercase literal letters only, so escapes like `\S` keep their class.
 fn build_provider_error_pattern(patterns: &[&str]) -> Regex {
     let mut source = String::new();
     let mut escaped = false;

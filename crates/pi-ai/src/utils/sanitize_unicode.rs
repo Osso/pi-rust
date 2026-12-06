@@ -1,6 +1,4 @@
-/// Removes unpaired UTF-16 surrogates, matching the TypeScript regex.
-///
-/// Explicit provider boundary matching frozen `sanitizeSurrogates`; shared text
+/// Removes unpaired UTF-16 surrogates at the provider boundary. Shared text
 /// remains lossless before this call. Valid surrogate pairs survive.
 pub fn sanitize_surrogates(text: impl Into<pi_js_compat::js_json::JsString>) -> String {
     let text = text.into();

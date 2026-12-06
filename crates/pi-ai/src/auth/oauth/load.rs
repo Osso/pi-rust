@@ -1,5 +1,4 @@
-//! Native loaders for frozen `packages/ai/src/utils/oauth/load.ts`.
-//! Rust statically links the bundled flow modules; no override registry.
+//! Statically linked OAuth flow loaders; no override registry.
 
 use super::{anthropic::AnthropicOAuth, openai_codex::OpenAICodexOAuth};
 use crate::auth::OAuthAuth;

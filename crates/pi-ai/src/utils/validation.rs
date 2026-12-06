@@ -1,14 +1,11 @@
-//! Port of `packages/ai/src/utils/validation.ts`.
-//!
-//! Frozen source `4f9e6f8a4` clones arguments, runs `Value.Convert`, applies
+//! Argument validation clones arguments, runs `Value.Convert`, applies
 //! plain-schema coercion, then validates. Explicit optional nulls participate
 //! in conversion and validation rather than being deleted.
 //!
-//! The frozen worktree's TypeBox 1.1.38 builders use hidden `~kind` strings,
-//! not `Symbol.for("TypeBox.Kind")`, so plain-schema coercion also runs after
+//! TypeBox 1.1.38 builders use hidden `~kind` strings, not
+//! `Symbol.for("TypeBox.Kind")`, so plain-schema coercion also runs after
 //! their conversion. `Tool::typebox_kind` gates the conversion pass; it cannot
-//! represent distinct nested node kinds. Remaining parity boundaries are
-//! recorded in `docs/porting/traceability/validation.md`.
+//! represent distinct nested node kinds.
 
 use std::fmt;
 
@@ -935,8 +932,8 @@ fn collect_ref(
     let Some(reference) = schema.get("$ref").and_then(Value::as_string) else {
         return;
     };
-    // URL takes USVString. This temporary projection is frozen resolution behavior;
-    // argument/schema strings themselves remain lossless (anchors can alias).
+    // URL resolution takes USVString. Argument and schema strings themselves
+    // remain lossless (anchors can alias).
     let reference = pi_js_compat::js_json::encode_node_utf8(reference);
     let target = resolve_ref(root, base, &reference);
     match target {

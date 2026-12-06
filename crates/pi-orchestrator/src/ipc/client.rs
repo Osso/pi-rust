@@ -27,7 +27,7 @@ pub async fn send_ipc_request(path: &JsString, request: &Value) -> Result<Value,
         if !line.is_empty() {
             return parse_response_line(&JsString::from(line));
         }
-        // The frozen client never advances past a blank first line. Discard later data until EOF or error.
+        // Discard data after a blank first line until EOF or error.
         tokio::io::copy(&mut reader, &mut tokio::io::sink())
             .await
             .map_err(read_error)?;

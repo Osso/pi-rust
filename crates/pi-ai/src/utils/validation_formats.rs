@@ -1,4 +1,4 @@
-//! Frozen TypeBox 1.1.38 default format registry, preserving UTF-16 input.
+//! TypeBox 1.1.38 default format registry, preserving UTF-16 input.
 use super::validation_idna::hostname;
 use super::validation_regex::JsRegex;
 use pi_js_compat::js_json::JsString;
@@ -207,8 +207,8 @@ fn ipv6(units: &[u16]) -> bool {
     if compressed { groups <= 7 } else { groups == 8 }
 }
 
-// WHATWG URL first converts its string input to USVString. This is frozen
-// format behavior only; caller values and validation output stay untouched.
+// WHATWG URL first converts its string input to USVString for format checking;
+// caller values and validation output stay untouched.
 fn parse_url(text: &JsString, relative: bool) -> bool {
     let text = pi_js_compat::js_json::encode_node_utf8(text);
     if relative {

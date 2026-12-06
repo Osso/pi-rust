@@ -4,9 +4,7 @@ use crate::types::ProviderEnv;
 
 /// Resolve a provider env value from scoped overrides, then the process environment.
 ///
-/// TypeScript falls back to `/proc/self/environ` only inside Bun compiled binaries
-/// whose `process.env` is empty; native Rust reads the process environment directly,
-/// so that Bun-specific fallback has no Rust equivalent (see traceability).
+/// Read the process environment directly, without a `/proc/self/environ` fallback.
 pub fn get_provider_env_value(name: &str, env: Option<&ProviderEnv>) -> Option<JsString> {
     resolve_provider_env_value(name, env, pi_js_compat::process_env::get)
 }

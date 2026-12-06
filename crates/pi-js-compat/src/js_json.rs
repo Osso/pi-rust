@@ -1,9 +1,9 @@
-//! JavaScript `JSON.parse` / `JSON.stringify` semantics for files shared with the TypeScript runtime.
+//! JavaScript `JSON.parse` / `JSON.stringify` semantics for persistent JSON.
 //!
-//! Persistent JSON files (auth, trust, settings, model stores) must be byte-identical between the
-//! TypeScript and Rust runtimes, and their read errors embed V8's `JSON.parse` messages. This module
-//! reproduces both: V8 error messages with UTF-16 positions, JavaScript number formatting, and the
-//! JavaScript object key order (array-index keys first, ascending; then insertion order).
+//! Auth, trust, settings and model stores retain their existing byte representation,
+//! and read errors embed V8's `JSON.parse` messages with UTF-16 positions. This module
+//! preserves JavaScript number formatting and object key order (array-index keys
+//! first, ascending; then insertion order).
 
 use serde::Deserialize;
 use std::fmt;

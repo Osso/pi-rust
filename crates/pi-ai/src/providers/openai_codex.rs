@@ -21,9 +21,9 @@ pub fn openai_codex_provider() -> Arc<dyn Provider> {
 
 /// `openaiCodexProvider(id, name)`.
 ///
-/// TypeScript rewrites every `OPENAI_CODEX_MODELS` entry to `provider: id`; the
-/// GlobalComix alias therefore uses the `openai-codex` catalog, not the
-/// generated `openai-codex-gc` catalog (see traceability).
+/// Every `OPENAI_CODEX_MODELS` entry uses the requested provider ID. The
+/// GlobalComix alias uses the `openai-codex` catalog, not the
+/// generated `openai-codex-gc` catalog.
 pub fn openai_codex_provider_with_id(id: &str, name: &str) -> Arc<dyn Provider> {
     create_provider(CreateProviderOptions {
         id: id.to_owned(),

@@ -1,5 +1,4 @@
-/// Fast deterministic hash matching the TypeScript implementation over UTF-16
-/// code units.
+/// Fast deterministic hash over UTF-16 code units.
 pub fn truncate_with_hash(value: &str, max_length: usize) -> String {
     if value.encode_utf16().count() <= max_length {
         return value.to_owned();

@@ -13,7 +13,7 @@ const THINKING_LEVEL_FIELDS: &[&str] = &["off", "minimal", "low", "medium", "hig
 type KnownThinkingValues = IndexMap<ModelThinkingLevel, Option<JsString>>;
 
 /// `Partial<Record<ModelThinkingLevel, string | null>>`, with the additional
-/// properties accepted by the frozen models.json schema. A present `None`
+/// properties accepted by the models.json schema. A present `None`
 /// remains explicit null; an absent known key remains undefined.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ThinkingLevelMap {

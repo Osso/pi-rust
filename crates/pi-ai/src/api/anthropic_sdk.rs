@@ -1,11 +1,9 @@
-//! Shared port of the `@anthropic-ai/sdk` 0.91.1 request path used by
-//! `anthropic-messages.ts`: URL, headers (including SDK-added ones), JSON body,
-//! status-error formatting, and the SDK's `maxRetries: 0` fetch call.
+//! Anthropic SDK 0.91.1 request semantics: URL, headers, JSON body, status-error
+//! formatting, and the `maxRetries: 0` fetch call.
 //!
-//! The SDK identity headers report the Rust runtime instead of Node
-//! (`x-stainless-runtime` / `x-stainless-runtime-version`); every other
-//! SDK-added header matches the pinned TypeScript SDK. Tests pin the
-//! host-derived values through `model.headers` for exact comparisons.
+//! The identity headers (`x-stainless-runtime` / `x-stainless-runtime-version`)
+//! report the Rust runtime; other SDK headers retain their request format.
+//! Tests set host-derived values through `model.headers` for exact comparisons.
 
 use pi_js_compat::{js_format, js_json::JsString};
 use std::sync::Arc;

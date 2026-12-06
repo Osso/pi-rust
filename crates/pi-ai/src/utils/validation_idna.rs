@@ -1,4 +1,4 @@
-//! Frozen TypeBox IDNA guards (intentionally not a general-purpose IDNA implementation).
+//! TypeBox IDNA guards, not a general-purpose IDNA implementation.
 use super::validation_regex::JsRegex;
 use pi_js_compat::js_json::JsString;
 

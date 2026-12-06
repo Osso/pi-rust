@@ -1,7 +1,6 @@
-//! JavaScript runtime semantics shared by the Rust port.
+//! JavaScript runtime semantics shared by the Rust crates.
 //!
-//! The modules here are the single source of truth for behaviour that the
-//! TypeScript packages inherit from Node: `String.prototype.localeCompare`,
+//! These modules provide Node-compatible `String.prototype.localeCompare`,
 //! `Number`/`parseInt`/`parseFloat`/`Date.parse`, Base64 (`atob`, `btoa`,
 //! `Buffer`), JavaScript string whitespace, and `minimatch`.
 

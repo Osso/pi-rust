@@ -12,8 +12,7 @@ pub struct ImagesApiProvider {
     pub generate_images: Arc<dyn ProviderImages>,
 }
 
-/// Seeded with the bundled APIs, like the frozen `register-builtins` import side effect: later
-/// application registrations replace them.
+/// Seeded with the bundled APIs; later application registrations replace them.
 static REGISTRY: LazyLock<Mutex<BTreeMap<String, Arc<dyn ProviderImages>>>> = LazyLock::new(|| {
     Mutex::new(BTreeMap::from([(
         "openrouter-images".to_owned(),
@@ -48,10 +47,7 @@ impl ProviderImages for RegisteredImagesApiProvider {
     }
 }
 
-/// `registerImagesApiProvider(provider)`.
-///
-/// The TypeScript `sourceId` argument is not observable through
-/// `getImagesApiProvider`, so it is not part of the typed Rust API.
+/// Register an image API provider, replacing any provider for the same API.
 pub fn register_images_api_provider(provider: ImagesApiProvider) {
     let entry = registered(provider.api.clone(), provider.generate_images);
     lock().insert(provider.api, entry);

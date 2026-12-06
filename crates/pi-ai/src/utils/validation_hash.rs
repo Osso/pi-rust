@@ -1,5 +1,5 @@
-//! Frozen TypeBox uniqueItems hashes through TextEncoder, including replacement of unmatched surrogates.
-//! This lossy hash is source behavior, not the stored/returned value representation.
+//! TypeBox uniqueItems hashes through TextEncoder, replacing unmatched surrogates.
+//! The hash is lossy; stored and returned values remain lossless.
 use pi_js_compat::js_json::{JsString, JsValue};
 
 pub(super) fn hash(value: &JsValue) -> u64 {

@@ -4,7 +4,7 @@ use crate as pi_js_compat;
 use crate::js_json::JsValue;
 use std::sync::Arc;
 
-/// Error surfaced by a callback or fetch implementation (`unknown` in TypeScript).
+/// Error surfaced by a callback or fetch implementation.
 #[derive(Debug, Clone)]
 pub struct CallbackError {
     pub message: pi_js_compat::js_json::JsString,

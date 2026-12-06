@@ -5,9 +5,7 @@ use crate::types::ImagesModel;
 
 /// `getImageModel(provider, modelId)`.
 ///
-/// The TypeScript signature claims a model but returns `undefined` for unknown
-/// provider/model pairs; Rust makes that case explicit with `Option`. Each hit
-/// is an owned copy, matching the pinned `structuredClone`.
+/// Unknown provider/model pairs return `None`. Each hit returns an owned copy.
 pub fn get_image_model(provider: &str, model_id: &str) -> Option<ImagesModel> {
     image_model_groups()
         .iter()

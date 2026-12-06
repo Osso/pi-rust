@@ -1,9 +1,8 @@
 //! Request-side contracts from `packages/ai/src/types.ts`: provider request
 //! options, stream options, callbacks, and the `fetch` replacement.
 //!
-//! TypeScript `ProviderStreamOptions = StreamOptions & Record<string, unknown>`
-//! carries API-specific fields untyped through generic dispatch; Rust keeps them
-//! in [`StreamOptions::extra`] and each API module parses its typed options from it.
+//! Generic dispatch carries API-specific fields in [`StreamOptions::extra`].
+//! Each API module parses its own typed options.
 
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
@@ -171,9 +170,7 @@ pub type ImagesOnResponse =
 
 /// `ProviderRequestOptions<ImagesModel>`: the image-side request contract.
 ///
-/// TypeScript parameterizes `ProviderRequestOptions` over the model type; Rust
-/// keeps a distinct struct so image callbacks receive `ImagesModel` rather than
-/// the chat `Model`.
+/// Image callbacks receive `ImagesModel` rather than the chat `Model`.
 #[derive(Clone, Default)]
 pub struct ImagesRequestOptions {
     pub signal: Option<AbortSignal>,

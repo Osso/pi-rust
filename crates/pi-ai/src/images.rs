@@ -6,8 +6,8 @@ use crate::types::{AssistantImages, ImagesContext, ImagesModel};
 
 /// `generateImages(model, context, options?)`.
 ///
-/// The registry starts with the bundled image APIs (the TypeScript import side effect);
-/// throws-equivalent `Err` when no API provider is registered for `model.api`.
+/// The registry starts with the bundled image APIs; returns `Err` when no API
+/// provider is registered for `model.api`.
 pub fn generate_images(
     model: ImagesModel,
     context: ImagesContext,

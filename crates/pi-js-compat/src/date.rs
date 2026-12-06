@@ -21,7 +21,7 @@ pub fn js_now_millis() -> f64 {
     system_time_millis(SystemTime::now()).map_or(f64::NAN, |millis| millis as f64)
 }
 
-/// Frozen locale/date layouts used by native date-display consumers.
+/// Locale/date layouts used by native date-display consumers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocaleDateFormat {
     DateTimeEnUs,

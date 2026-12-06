@@ -1,4 +1,4 @@
-//! Materialize the frozen emitter's literals, never evaluate injected expressions.
+//! Materialize generated literals without evaluating injected expressions.
 use super::*;
 use pi_js_compat::js_json::{encode_node_utf8, stringify_lossless, to_js_string};
 

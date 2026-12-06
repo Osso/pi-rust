@@ -18,9 +18,8 @@ use crate::utils::sanitize_unicode::sanitize_surrogates;
 
 /// `generateImages` for the OpenRouter image API.
 ///
-/// TypeScript encodes every failure in the returned `AssistantImages`; the Rust
-/// `ProviderImages` contract is `Result`, and this function always returns `Ok`
-/// with `stopReason: "error" | "aborted"` for failures.
+/// This function always returns `Ok` with `stopReason: "error" | "aborted"`
+/// on failure, despite the `ProviderImages` contract returning `Result`.
 pub fn generate_images(
     model: ImagesModel,
     context: ImagesContext,

@@ -76,7 +76,7 @@ fn text(value: &str) -> JsValue {
     JsValue::String(JsString::from(value))
 }
 
-/// Frozen `fetchOpenRouterImageModels` record projection, before sorting and key deduplication.
+/// Project OpenRouter image model records before sorting and key deduplication.
 fn parse_openrouter_image_models(payload: &JsValue) -> Result<Vec<JsValue>, GeneratorError> {
     let data = match property(payload, "data") {
         None | Some(JsValue::Null) => return Ok(vec![]),
@@ -188,8 +188,7 @@ pub fn generate_image_models_file(models: &[JsValue]) -> Result<String, Generato
             Some(id) => to_js_string(id).map_err(GeneratorError::type_error)?,
             None => JsString::from("undefined"),
         };
-        // Source emits quoted keys into a TypeScript object literal. Its special __proto__
-        // setter is not an own property after evaluation; preserve that classified source bug.
+        // Exclude `__proto__`: in a JavaScript object literal its setter is not an own property.
         if key != "__proto__" {
             entries.insert(key, materialize_source_literal(model));
         }

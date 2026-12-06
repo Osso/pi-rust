@@ -20,8 +20,8 @@ pub fn lazy_stream(
         match setup().await {
             Ok(mut inner) => forward_stream(&sender, &mut inner).await,
             Err(error) => {
-                // Frozen lazy.ts:49–53 catches acquisition; its Error.message/
-                // String(error) conversion can itself reject without an event.
+                // Acquisition errors are caught; converting the error to a message
+                // can itself fail without an event.
                 let message = match error.error_or_string_message() {
                     Ok(message) => message,
                     Err(rejection) => pi_js_compat::callback_error::throw_callback_uncaught(rejection),
@@ -46,7 +46,7 @@ async fn forward_stream(
             }
         }
     }
-    // Frozen forwardStream ends iteration without reading source.result().
+    // Forwarding ends iteration without reading source.result().
     // Only a forwarded terminal event settles the outer result.
     sender.end(None);
 }
@@ -85,8 +85,8 @@ impl ProviderStreams for LazyApi {
         options: StreamOptions,
     ) -> Result<AssistantMessageEventStream, CallbackError> {
         let load = Arc::clone(&self.load);
-        // Frozen lazy.ts:68–71 returns the outer stream now; inner synchronous
-        // rejection belongs to the async setup catch, not this acquisition.
+        // Return the outer stream immediately; inner synchronous rejection
+        // belongs to the async setup catch, not this acquisition.
         Ok(lazy_stream(model.clone(), move || {
             Box::pin(async move {
                 let implementation = load().await?;

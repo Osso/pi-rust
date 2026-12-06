@@ -2,10 +2,8 @@
 //!
 //! Values come from `packages/ai/src/image-models.generated.ts` at the pinned
 //! revision in `docs/porting/source-lock.json`. The checked-in
-//! `data/image-models.json` is the TypeScript object serialized with
-//! `JSON.stringify(IMAGE_MODELS, null, 2)`, so provider and model insertion
-//! order is preserved. See `docs/porting/traceability/image-models.md` for the
-//! regeneration command.
+//! `data/image-models.json` preserves provider and model insertion order.
+//! See `docs/porting/traceability/image-models.md` for the regeneration command.
 
 use std::sync::LazyLock;
 

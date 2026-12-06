@@ -1,4 +1,4 @@
-//! The frozen script's consumed JSON property/method operations, not a schema.
+//! JSON property and method operations consumed by the generator, not a schema.
 use super::*;
 use pi_js_compat::js_json::JsValueParts;
 

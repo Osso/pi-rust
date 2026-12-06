@@ -19,7 +19,7 @@ pub trait CompatFields {
             .unwrap_or(detected)
     }
 
-    /// Truthiness after the frozen nullish auto-detection/default step.
+    /// Truthiness after the nullish auto-detection/default step.
     fn truthy(&self, key: &str, detected: bool) -> bool {
         js_json::is_truthy(&self.nullish_default(key, JsValue::Bool(detected)))
     }
@@ -44,8 +44,8 @@ pub trait CompatFields {
     }
 }
 
-/// Own enumerable properties used by frozen object spread and non-null
-/// Object.entries calls. Strings expose UTF16 units, not Unicode scalars.
+/// Own enumerable properties used by object spread and non-null
+/// Object.entries calls. Strings expose UTF-16 units, not Unicode scalars.
 pub fn spread_compat_properties(value: &JsValue) -> JsObject {
     match value {
         JsValue::Object(properties) => properties.clone(),

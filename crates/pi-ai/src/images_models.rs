@@ -437,8 +437,8 @@ async fn refresh_once(
     join_or_start_refresh(refresh, models, inflight).await.wait().await
 }
 
-/// Frozen `inflightRefresh` is an independent promise: the refresh runs as its own task, so a
-/// caller that stops waiting does not strand later callers.
+/// Refresh runs as an independent task, so a caller that stops waiting
+/// does not strand later callers.
 async fn join_or_start_refresh(
     refresh: ImagesRefreshModels,
     models: Arc<Mutex<Vec<ImagesModel>>>,

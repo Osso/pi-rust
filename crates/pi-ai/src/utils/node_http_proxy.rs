@@ -1,7 +1,5 @@
-//! Port of `packages/ai/src/utils/node-http-proxy.ts`.
-//!
-//! The selection rules mirror the TypeScript implementation. [`proxy_fetch`]
-//! applies them to the crate's default reqwest client as a [`Fetch`] wrapper.
+//! Node HTTP proxy selection. [`proxy_fetch`] applies the selection rules
+//! to the crate's default reqwest client as a [`Fetch`] wrapper.
 
 use std::sync::Arc;
 

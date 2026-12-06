@@ -1,7 +1,7 @@
-//! Port of the data contracts in `packages/ai/src/types.ts`.
+//! Shared AI data contracts.
 //!
-//! TypeScript `number` fields are `f64` serialized through [`pi_js_compat::number`];
-//! Message timestamps retain JavaScript fractional/nonfinite numbers. Option/callback interfaces
+//! JavaScript `number` fields are `f64` serialized through [`pi_js_compat::number`].
+//! Message timestamps retain fractional/nonfinite numbers. Option/callback interfaces
 //! (`StreamOptions` and friends) live with the provider runtime.
 
 use indexmap::IndexMap;
@@ -735,7 +735,7 @@ pub struct AssistantMessage {
 }
 
 impl AssistantMessage {
-    /// Empty message with zero usage and the frozen providers' initial `stop` reason.
+    /// Empty message with zero usage and the providers' initial `stop` reason.
     pub fn empty(
         api: impl Into<Api>,
         provider: impl Into<ProviderId>,
@@ -824,7 +824,7 @@ pub struct AssistantImages {
 /// A JSON Schema built with the TypeBox-equivalent builder (`Type.*` /
 /// [`crate::utils::typebox_helpers::string_enum`]).
 ///
-/// TypeScript TypeBox schemas carry a hidden `~kind` marker (and
+/// TypeBox schemas carry a hidden `~kind` marker (and
 /// `Symbol.for("TypeBox.Kind")` in older releases). `Tool::parameters` is a
 /// plain `serde_json::Value`, which cannot hold hidden properties, so the
 /// origin is recorded explicitly on [`Tool::typebox_kind`].
@@ -853,12 +853,12 @@ pub struct Tool {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<JsString>,
     pub description: JsString,
-    /// JSON Schema for the tool arguments (TypeBox `TSchema` in TypeScript).
+    /// JSON Schema for the tool arguments.
     pub parameters: Value,
     /// Enumerable AgentTool override; AI adapters do not interpret it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub execution_mode: Option<JsString>,
-    /// Whether `parameters` was built with TypeBox. TypeScript's
+    /// Whether `parameters` was built with TypeBox.
     /// `Value.Convert` only converts schemas carrying the hidden `~kind`
     /// marker; plain JSON schemas (MCP/extension tools) skip that pass.
     #[serde(skip)]

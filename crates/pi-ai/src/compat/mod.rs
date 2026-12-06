@@ -1,10 +1,8 @@
-//! Port of `packages/ai/src/compat.ts` plus `compat/` helpers.
-//!
-//! Legacy global API: the api registry, api-dispatch `stream()`/`complete()`
+//! Legacy global API: the API registry, API-dispatch `stream()`/`complete()`
 //! with env API-key injection, generated catalog reads, and faux providers.
 //!
 //! Missing APIs, API mismatches and registered callback throws reject before a
-//! stream exists. Only the frozen lazy/forwarding consumers encode caught
+//! stream exists. Only lazy/forwarding consumers encode caught
 //! rejections in an error stream.
 
 pub mod extension_oauth_types;
@@ -57,8 +55,7 @@ pub type ApiStreamSimpleFunction = Arc<
 /// One registered api implementation (`ApiProviderInternal`).
 ///
 /// The stream closures reject a model whose `api` differs from the registered
-/// api with `Mismatched api: <model.api> expected <api>`, as TypeScript's
-/// `wrapStream`/`wrapStreamSimple` do.
+/// API with `Mismatched api: <model.api> expected <api>`.
 pub struct ApiProvider {
     api: String,
     stream: ApiStreamFunction,

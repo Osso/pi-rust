@@ -211,7 +211,7 @@ async fn serve_rpc_stream(
     let _close = CloseStream(stream.clone());
     let (requests, queued) = mpsc::unbounded_channel();
     write_message(&mut socket, &response).await?;
-    // The accepted request queue outlives the socket, like the frozen Promise chain.
+    // The accepted request queue outlives the socket.
     queue_stream_requests(stream.clone(), queued, responses_for_requests.clone());
     route_complete_requests(&mut socket, &mut buffer, &requests, &stream, &responses_for_requests).await?;
     pump_stream_socket(

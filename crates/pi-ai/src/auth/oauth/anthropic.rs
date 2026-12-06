@@ -375,7 +375,7 @@ async fn login_anthropic(
     }) {
         return Err(abandon_login(server, &manual_abort, AuthError::from(error)));
     }
-    // Frozen returns the exchange promise without awaiting it inside the server-close finally.
+    // Return the exchange future without awaiting it during server cleanup.
     server.close();
     let credential = exchange_authorization_code(runtime, &code, &state, &pkce.verifier, REDIRECT_URI).await;
     manual_abort.abort(None);

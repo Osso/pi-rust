@@ -1,4 +1,4 @@
-//! Native child-process transport for the frozen orchestrator RPC wrapper.
+//! Child-process transport for orchestrator RPC.
 use crate::ipc::protocol::encode_message_utf8;
 use indexmap::IndexMap;
 use pi_js_compat::{
@@ -28,7 +28,7 @@ struct State {
     stderr_eof: bool,
     next_id: u64,
     pending: IndexMap<JsString, Pending>,
-    // Frozen Map replacement loses the old resolver: retain it, unsettled, until instance drop.
+    // Replacing a pending request retains the old resolver, unsettled, until instance drop.
     orphaned: Vec<Pending>,
     events: IndexMap<usize, Listener>,
     exits: IndexMap<usize, ExitListener>,

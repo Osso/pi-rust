@@ -1,4 +1,4 @@
-//! Frozen `packages/ai/src/models.ts`: provider collection, auth and stream dispatch.
+//! Provider collection, auth and stream dispatch.
 use futures_util::future::{FutureExt, Shared, join_all};
 use indexmap::IndexMap;
 use pi_js_compat::js_json::JsString;
@@ -19,7 +19,7 @@ use crate::utils::event_stream::{AssistantMessageEventStream, StreamFailure};
 pub type RefreshModelsFn = Arc<dyn Fn() -> BoxFuture<'static, Result<(), CallbackError>> + Send + Sync>;
 pub type FetchModelsFn = Arc<dyn Fn() -> BoxFuture<'static, Result<Vec<Model>, CallbackError>> + Send + Sync>;
 
-/// Frozen Provider: optional refresh is represented by method presence, not a no-op implementation.
+/// Optional refresh is represented by method presence, not a no-op implementation.
 pub trait Provider: Send + Sync {
     fn id(&self) -> &str;
     fn name(&self) -> &str;
@@ -134,7 +134,7 @@ impl ModelsCollection {
         .await
     }
 
-    /// Frozen :233–256: unconfigured auth leaves the request unchanged, not rejected.
+    /// Unconfigured auth leaves the request unchanged, not rejected.
     async fn apply_auth(
         &self,
         model: Model,
@@ -178,7 +178,7 @@ fn merge_request_maps<K: std::hash::Hash + Eq, V>(
 }
 
 pub(crate) fn wrap_refresh_error(provider: &str, error: CallbackError) -> ModelsError {
-    // Frozen :205 tests the thrown error itself, never a ModelsError in its cause chain.
+    // Inspect the error itself, never a ModelsError in its cause chain.
     if let Some(existing) = error
         .original
         .as_deref()
@@ -205,7 +205,7 @@ impl Models for ModelsCollection {
             Some(id) => self.get_provider(id).into_iter().collect(),
             None => self.get_providers(),
         };
-        // Frozen models.ts:175–194 catches only getModels failures, per provider.
+        // Catch only getModels failures, per provider.
         providers
             .into_iter()
             .flat_map(|provider| provider.get_models().unwrap_or_default())
@@ -227,7 +227,7 @@ impl Models for ModelsCollection {
         }
         let providers = self.get_providers();
         Box::pin(async move {
-            // Frozen :213: allSettled captures every provider's independent failure.
+            // Capture every provider's independent failure.
             join_all(providers.into_iter().map(|provider| async move {
                 if let Some(refresh) = provider.refresh_models() {
                     let _ = refresh().await;
@@ -463,7 +463,7 @@ pub fn has_api(model: &Model, api: &str) -> bool {
     model.api == api
 }
 
-/// Owned-value form of frozen calculateCost; built-in consumers assign the returned cost.
+/// Calculate and return the cost; consumers assign the returned value.
 pub fn calculate_cost(model: &Model, usage: &Usage) -> UsageCost {
     let rates = &model.cost.rates;
     let long_write = usage.cache_write_1h.unwrap_or(0.0);

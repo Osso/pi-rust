@@ -327,7 +327,7 @@ impl ProviderStreams for OpenAICodexResponsesApi {
         context: Context,
         options: SimpleStreamOptions,
     ) -> Result<AssistantMessageEventStream, CallbackError> {
-        // Frozen direct export throws before returning; lazy.ts owns its catch.
+        // Direct calls fail before returning; lazy acquisition handles the error.
         stream_simple(model, context, options)
     }
 }
@@ -1444,7 +1444,7 @@ async fn fetch_with_header_timeout(
         .transpose()
         .map_err(CallbackError::from)?;
     let combined = crate::utils::abort_signals::combine_abort_signals(&[signal.clone(), timeout_signal.clone()]);
-    // Frozen awaits fetch itself; transports that ignore abort may still succeed.
+    // Await fetch itself; transports that ignore abort may still succeed.
     let result = fetch.fetch(request, combined.signal().cloned()).await;
     combined.cleanup();
     if result.is_err() && timeout_signal.as_ref().is_some_and(AbortSignal::aborted) && !is_aborted(signal.as_ref()) {
@@ -1570,8 +1570,8 @@ fn parse_error_response(status: u16, status_text: &str, raw: &str) -> ParsedErro
         request_id: None,
     };
     if let Ok(parsed) = pi_js_compat::js_json::parse_lossless(raw) {
-        // Frozen catches JSON/coercion failures here, retaining fields already
-        // assigned (notably request_id), rather than validating a schema first.
+        // Retain fields already assigned (notably request_id) on JSON or coercion failure,
+        // rather than validating a schema first.
         if apply_http_error_fields(&parsed, status, &mut info).is_err() {
             return info;
         }

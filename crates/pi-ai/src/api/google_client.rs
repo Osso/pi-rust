@@ -42,7 +42,7 @@ const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const QUOTA_PROJECT_HEADER: &str = "x-goog-user-project";
 const JWT_LIFETIME_SECONDS: i64 = 3600;
 const VERTEX_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
-// Preserve the frozen SDK language label; Rust has no host Node version.
+// The SDK language label has no host Node version.
 const SDK_USER_AGENT: &str = "google-genai-sdk/1.52.0 gl-node/unknown";
 const GOOGLE_AI_DEFAULT_API_VERSION: &str = "v1beta";
 const GOOGLE_AI_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/";
@@ -1564,7 +1564,7 @@ pub(crate) fn completed_reason(output: &AssistantMessage, signal: Option<&AbortS
     }
 }
 
-/// Open the SDK stream without a provider retry wrapper, matching frozen callers.
+/// Open the SDK stream without a provider retry wrapper.
 pub(crate) async fn open_generate_stream(
     client: &GoogleClient,
     params: &JsValue,

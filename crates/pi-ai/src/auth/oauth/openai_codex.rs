@@ -260,7 +260,7 @@ fn decode_jwt(token: &JsString) -> Option<pi_js_compat::js_json::JsValue> {
     if parts.next().is_some() {
         return None;
     }
-    // Frozen openai-codex.ts:112-121 catches atob/JSON.parse errors and returns null.
+    // Decoding or JSON parsing errors return null.
     let bytes = match pi_js_compat::base64::atob(&encoded) {
         Ok(bytes) => bytes,
         Err(_) => return None,
@@ -530,8 +530,8 @@ pub(crate) async fn login_browser(
         url: url.into(),
         instructions: Some(("A browser window should open. Complete login to finish.".to_owned()).into()),
     }) {
-        // DISCREPANCY: frozen onAuth runs before the utility's server-close finally.
-        // Its listener leaks on this throw; the outer auth wrapper still aborts input.
+        // Notification failure returns before explicit server cleanup.
+        // Abort manual input before returning.
         manual_abort.abort(None);
         return Err(AuthError::from(error));
     }
@@ -594,7 +594,7 @@ pub(crate) async fn login_browser(
     )
     .await?;
 
-    // Frozen returns the exchange promise without awaiting it inside the server-close finally.
+    // Return the exchange future without awaiting it during server cleanup.
     close_server(callback_server);
     let credential =
         exchange_authorization_code(runtime, &code, &pkce.verifier.clone().into(), REDIRECT_URI, None).await;

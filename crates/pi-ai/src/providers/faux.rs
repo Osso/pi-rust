@@ -1,8 +1,5 @@
-//! Port of `packages/ai/src/providers/faux.ts`.
-//!
-//! Deterministic fake provider used to exercise `Models` without network
-//! access. Token chunking and generated ids are not bit-identical to the
-//! TypeScript `Math.random` values; tests fix `tokenSize` and tool-call ids.
+//! Fake provider used to exercise `Models` without network access.
+//! Tests fix `tokenSize` and tool-call IDs to make token chunking and IDs deterministic.
 
 use pi_js_compat::js_json::{JsString, stringify_object_lossless};
 use std::collections::HashMap;
