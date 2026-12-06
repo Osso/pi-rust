@@ -35,7 +35,7 @@ Auth contracts define request credentials and auth callbacks. Declarations live 
 | crates/pi-ai/src/auth/oauth/*.rs; src/providers/{cloudflare_auth,google_vertex}.rs | Login notification and context failure consumers. Other flow-module parity is separate. |
 | crates/pi-ai/src/oauth_registry.rs | Native extension callback adapter. |
 | `crates/pi-coding-agent-models/src/core/auth_storage.rs`, `crates/pi-coding-agent-data/src/core/runtime_credentials.rs` | Public app storage and runtime credential implementation. |
-| crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs, crates/pi-coding-agent-ui/src/modes/interactive/{login_options,components/oauth_selector}.rs | UI notifier and local login-method discriminator. |
+| crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/auth_interaction.rs, crates/pi-coding-agent-ui/src/modes/interactive/{login_options,components/oauth_selector}.rs | UI notifier and local login-method discriminator. |
 
 ## Tests asserting this spec
 
