@@ -180,3 +180,45 @@ impl AgentSession {
     // Session management
     // =========================================================================
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BashExecutionWire<'a> {
+    role: &'static str,
+    command: &'a JsString,
+    output: &'a JsString,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "pi_js_compat::number::serialize_option"
+    )]
+    exit_code: Option<f64>,
+    cancelled: bool,
+    truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    full_output_path: Option<&'a JsString>,
+    #[serde(serialize_with = "pi_js_compat::number::serialize")]
+    timestamp: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exclude_from_context: Option<bool>,
+}
+
+fn bash_message_to_agent_message(message: &BashExecutionMessage) -> AgentMessage {
+    let wire = BashExecutionWire {
+        role: "bashExecution",
+        command: &message.command,
+        output: &message.output,
+        exit_code: message.exit_code,
+        cancelled: message.cancelled,
+        truncated: message.truncated,
+        full_output_path: message.full_output_path.as_ref(),
+        timestamp: message.timestamp,
+        exclude_from_context: message.exclude_from_context,
+    };
+    AgentMessage::Custom(
+        pi_js_compat::js_json::to_value(&wire)
+            .expect("bash message serializes")
+            .as_object()
+            .expect("bash message object")
+            .clone(),
+    )
+}
