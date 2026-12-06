@@ -291,18 +291,27 @@ pub fn offline_mode_from_env(args: &[String]) -> bool {
 // =============================================================================
 
 /// `collectSettingsDiagnostics`.
+/// Startup and runtime creation read the same settings files with separate managers, so a
+/// settings error already reported in this process (same scope and message) is not repeated.
 pub fn collect_settings_diagnostics(
     settings_manager: &mut SettingsManager,
     context: &str,
 ) -> Vec<AgentSessionRuntimeDiagnostic> {
-    settings_manager
-        .drain_errors()
-        .into_iter()
-        .map(|error| AgentSessionRuntimeDiagnostic {
+    static REPORTED: std::sync::Mutex<Vec<(String, JsString)>> = std::sync::Mutex::new(Vec::new());
+    let mut reported = REPORTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut diagnostics = Vec::new();
+    for error in settings_manager.drain_errors() {
+        let key = (error.scope.as_str().to_owned(), error.message.clone());
+        if reported.contains(&key) {
+            continue;
+        }
+        diagnostics.push(AgentSessionRuntimeDiagnostic {
             diagnostic_type: "warning".to_owned(),
-            message: js_format!("({}, {} settings) {}", context, error.scope.as_str(), error.message),
-        })
-        .collect()
+            message: js_format!("({}, {} settings) {}", context, key.0, error.message),
+        });
+        reported.push(key);
+    }
+    diagnostics
 }
 
 /// `reportDiagnostics`.

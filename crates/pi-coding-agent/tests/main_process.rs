@@ -1086,6 +1086,34 @@ fn startup_warns_once_about_unreadable_auth_storage_without_echoing_it() {
 }
 
 #[test]
+fn startup_warns_once_about_malformed_global_settings() {
+    let fixture = fixture();
+    std::fs::write(fixture.agent_dir.join("settings.json"), r#"{"defaultModel": "#).unwrap();
+    let output = run_rust(
+        &fixture,
+        &[
+            "--list-models",
+            "not-a-real-model-4b17",
+            "--offline",
+            "--no-supervisor",
+            "--no-session",
+        ],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let warnings: Vec<&str> = output
+        .stderr
+        .lines()
+        .filter(|line| line.contains("global settings)"))
+        .collect();
+    assert_eq!(
+        warnings,
+        ["Warning: (startup session lookup, global settings) Unexpected end of JSON input"],
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
 fn startup_reports_runtime_diagnostics_once_for_list_and_print() {
     let fixture = fixture();
     std::fs::write(fixture.agent_dir.join("models.json"), "{").unwrap();
