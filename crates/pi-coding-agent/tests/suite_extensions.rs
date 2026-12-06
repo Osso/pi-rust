@@ -94,5 +94,7 @@ pub mod extension_example_space_invaders;
 pub mod example_commands;
 #[path = "example_custom_header.rs"]
 pub mod example_custom_header;
+#[path = "example_notification_rejections.rs"]
+pub mod example_notification_rejections;
 #[path = "example_provider_payload.rs"]
 pub mod example_provider_payload;

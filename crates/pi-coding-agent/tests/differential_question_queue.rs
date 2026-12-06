@@ -381,6 +381,122 @@ async fn rpc_nonblocking_question_forwards_options_and_delivers_the_answer() {
     assert_eq!(messages[0].recipient.session_id, "rpc-queued-session");
 }
 
+struct RejectingQueuedUi {
+    calls: AtomicUsize,
+    notifications: mpsc::UnboundedSender<(JsString, Option<pi_coding_agent::core::extensions::types::NotifyType>)>,
+}
+
+impl ExtensionUiContext for RejectingQueuedUi {
+    fn supports_questions(&self) -> bool {
+        true
+    }
+    fn questions<'a>(
+        &'a self,
+        _: &'a [ExtensionUiQuestion],
+        _: Option<&ExtensionUiDialogOptions>,
+    ) -> BoxFuture<'a, Result<ExtensionUiQuestionsResult, CallbackError>> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            if call == 0 {
+                Err(CallbackError::new("dialog rejected"))
+            } else {
+                Ok(rpc_answers("Color?", "blue"))
+            }
+        })
+    }
+    fn notify(
+        &self,
+        body: &JsString,
+        kind: Option<pi_coding_agent::core::extensions::types::NotifyType>,
+    ) -> Result<(), CallbackError> {
+        self.notifications.send((body.clone(), kind)).unwrap();
+        Err(CallbackError::from_rejection(pi_js_compat::abort::AbortReason::Value(
+            json!({"notice":"raw rejection","code":42}),
+        )))
+    }
+}
+
+#[test]
+fn queued_notification_rejection_logs_raw_error_without_failure_mailbox() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "queued_notification_rejection_probe",
+            "--ignored",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        output.status.success(),
+        "{stderr}\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line
+                == "Failed question delivery handler (request rejected): { notice: 'raw rejection', code: 42 }"),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "private subprocess captures outer delivery catch"]
+async fn queued_notification_rejection_probe() {
+    use pi_coding_agent::core::extensions::types::NotifyType;
+    let root = tempfile::tempdir().unwrap();
+    let session_path = write_queue_session(root.path(), "queued.jsonl", "queued-session");
+    let db = pi_js_compat::node_fs::decode_node_path(root.path().join("control.sqlite").as_os_str());
+    assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
+    let manager = Arc::new(Mutex::new(
+        SessionManager::open(&session_path, None, Some(&"/repo".into())).unwrap(),
+    ));
+    let (notifications, mut notices) = mpsc::unbounded_channel();
+    let context = tool_context::TestContextBuilder::new("/repo", manager)
+        .mode(ExtensionMode::Rpc)
+        .ui(Arc::new(RejectingQueuedUi {
+            calls: AtomicUsize::new(0),
+            notifications,
+        }))
+        .control_db_path(db.clone())
+        .build()
+        .await
+        .1;
+    let params = json!({"blocking":false,"questions":[{"question":"Color?"}]});
+    let first = AskQuestionsTool::new()
+        .execute(
+            "rejected".into(),
+            params.clone(),
+            None,
+            None,
+            Some(context.clone()),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.details.unwrap()["queued"], json!(true));
+    let (body, kind) = tokio::time::timeout(Duration::from_secs(5), notices.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(body, "Questions failed (request rejected): dialog rejected");
+    assert!(matches!(kind, Some(NotifyType::Error)));
+    assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
+    let second = AskQuestionsTool::new()
+        .execute("successful".into(), params, None, None, Some(context), None)
+        .await
+        .unwrap();
+    assert_eq!(second.details.unwrap()["queued"], json!(true));
+    let messages = wait_messages(&db, 1).await;
+    assert_eq!(messages[0].recipient.session_id, "queued-session");
+    assert_eq!(
+        messages[0].body,
+        "User answered questions (request successful):\n- Color? → blue"
+    );
+}
+
 #[tokio::test]
 async fn rpc_supervisor_answer_wins_and_aborts_the_open_question_dialog() {
     let root = tempfile::tempdir().unwrap();

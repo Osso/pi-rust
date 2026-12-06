@@ -34,10 +34,11 @@ The provider supplies branch, executable, extension status and displayed-session
 - `crates/pi-coding-agent/tests/footer_data_provider.rs`: branch watcher and `provider_count_preserves_binary64_values`.
 - `child_process_kill_signal.rs`: explicit process signal behavior.
 - `readonly_session_manager.rs`, `footer_data_provider.rs`, `raw_footer_statuses.rs`, `footer_callable_status.rs`, `default_footer_extension.rs`: read isolation, raw text and current render/extension consumers.
+- `crates/pi-coding-agent/tests/default_footer_extension.rs`: `footer_renders_raw_session_and_selected_agent_names`, `footer_renders_cost_rounding_boundaries`.
+- `crates/pi-coding-agent/tests/interactive_components_c.rs`: `footer_renders_token_and_cost_boundaries`, `footer_tracks_live_displayed_provider_credentials_and_model`, `footer_renders_context_thresholds_and_raw_name`, `footer_renders_exact_width_and_raw_status_boundaries`.
 
 ## Known gaps (current cycle)
 
-- [ ] Former consumer render comparisons include raw selected-agent/session names, numeric formatting thresholds, live credential/provider switching and width/status boundaries. The remaining native footer tests cover usage, override, selected agent and truncation, but not every former render case.
 - Accepted typed/pure-callback/type-projection boundaries are explicit in the branch map; historical checkpoint evidence is in the [checkpoint proof](../porting/footer-data-provider-proof.md).
 
 ## Out of scope

@@ -2344,6 +2344,243 @@ async fn footer_truncates_to_width_and_appends_extension_status() {
     assert!(rendered.contains("working"), "{rendered:?}");
 }
 
+#[tokio::test]
+async fn footer_renders_token_and_cost_boundaries() {
+    theme();
+    let directory = tempfile::tempdir().unwrap();
+    let fixture =
+        agent_session_fixture::fixture(directory.path(), pi_agent_core::harness::types::ThinkingLevel::Off).await;
+    let session = Arc::new(fixture.session);
+    let provider = Arc::new(FooterDataProvider::new(directory.path().to_str().unwrap()));
+    let mut footer = FooterComponent::new(session.clone(), provider);
+    let cases = [
+        (0.0, "", 0.0, ""),
+        (999.0, "↑999", 0.0004, "$0.000"),
+        (1000.0, "↑1.0k", 0.0006, "$0.001"),
+        (1500.0, "↑1.5k", 0.1234, "$0.123"),
+        (9999.0, "↑10.0k", 0.1236, "$0.124"),
+        (10000.0, "↑10k", -0.0006, "$-0.001"),
+        (12345.0, "↑12k", 0.0, ""),
+        (999999.0, "↑1000k", 0.0, ""),
+        (1000000.0, "↑1.0M", 0.0, ""),
+        (1500000.0, "↑1.5M", 0.0, ""),
+        (9999999.0, "↑10.0M", 0.0, ""),
+        (10000000.0, "↑10M", 0.0, ""),
+        (12345678.0, "↑12M", 0.0, ""),
+        (-0.0, "", -0.0, ""),
+        (-1000.0, "↑-1000", 0.0, ""),
+    ];
+    for (tokens, token_text, cost, cost_text) in cases {
+        let mut manager =
+            pi_coding_agent::core::session_manager::SessionManager::in_memory(Some(&"/repo".into()), None).unwrap();
+        manager
+            .append_message(AgentMessage::Assistant(Box::new(assistant_with_usage(
+                tokens, 0.0, 0.0, 0.0, cost,
+            ))))
+            .unwrap();
+        footer.set_session_override(FooterSessionOverride {
+            cwd: "/repo".into(),
+            session_manager: Some(
+                pi_coding_agent::core::readonly_session_manager::create_readonly_session_manager(Arc::new(
+                    std::sync::Mutex::new(manager),
+                )),
+            ),
+            model: None,
+            thinking_level: "off".into(),
+            context_usage: Some(pi_coding_agent::core::footer_data_provider::ContextUsage {
+                tokens: None,
+                context_window: 200000.0,
+                percent: Some(25.0),
+            }),
+        });
+        let lines = footer.render(120);
+        let stats = strip_terminal_sequences(&lines[1]).to_utf8().unwrap();
+        let expected = [token_text, cost_text, "25.0%/200k"]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let stats = stats.split(" (auto)").next().unwrap();
+        let stats = stats.split_once("] ").map_or(stats, |(_, tail)| tail);
+        assert_eq!(stats, expected, "tokens {tokens}, cost {cost}");
+    }
+}
+
+#[tokio::test]
+async fn footer_tracks_live_displayed_provider_credentials_and_model() {
+    theme();
+    let directory = tempfile::tempdir().unwrap();
+    let fixture =
+        agent_session_fixture::fixture(directory.path(), pi_agent_core::harness::types::ThinkingLevel::High).await;
+    let session = Arc::new(fixture.session);
+    let provider = Arc::new(FooterDataProvider::new(directory.path().to_str().unwrap()));
+    provider.set_available_provider_count(2.0);
+    let mut footer = FooterComponent::new(session.clone(), provider);
+    let model = pi_ai::types::Model {
+        id: "display".into(),
+        provider: "other".into(),
+        reasoning: true,
+        context_window: 200000.0,
+        ..session.model()
+    };
+    footer.set_session_override(FooterSessionOverride {
+        cwd: "/repo".into(),
+        session_manager: None,
+        model: Some(model),
+        thinking_level: "high".into(),
+        context_usage: None,
+    });
+    let storage = session.model_registry().auth_storage();
+    for (credential, expected_sub) in [
+        (
+            pi_js_compat::js_json!({"type":"oauth","access":"access","refresh":"refresh","expires":9999999999999_f64}),
+            true,
+        ),
+        (pi_js_compat::js_json!({"type":"api_key","key":"fixture"}), false),
+    ] {
+        storage.set("other", credential).unwrap();
+        let lines = footer.render(120);
+        let stats = strip_terminal_sequences(&lines[1]);
+        assert_eq!(stats.contains("$0.000 (sub)"), expected_sub, "{stats:?}");
+        assert!(stats.ends_with("(other) display • effort high"));
+    }
+    storage
+        .set(
+            "faux",
+            pi_js_compat::js_json!({"type":"oauth","access":"access","refresh":"refresh","expires":9999999999999_f64}),
+        )
+        .unwrap();
+    assert!(!strip_terminal_sequences(&footer.render(120)[1]).contains("(sub)"));
+    session.agent().set_model(pi_ai::types::Model {
+        id: "new-model".into(),
+        reasoning: true,
+        ..session.model()
+    });
+    session
+        .agent()
+        .set_thinking_level(pi_agent_core::harness::types::ThinkingLevel::Medium);
+    footer.clear_session_override();
+    let stats = strip_terminal_sequences(&footer.render(120)[1]);
+    assert!(stats.contains("$0.000 (sub)"), "{stats:?}");
+    assert!(stats.ends_with("(faux) new-model • effort medium"), "{stats:?}");
+    storage.remove("faux").unwrap();
+    assert!(!strip_terminal_sequences(&footer.render(120)[1]).contains("(sub)"));
+    let secondary_directory = tempfile::tempdir().unwrap();
+    let secondary = agent_session_fixture::fixture(
+        secondary_directory.path(),
+        pi_agent_core::harness::types::ThinkingLevel::High,
+    )
+    .await;
+    let secondary_session = Arc::new(secondary.session);
+    secondary_session.model_registry().auth_storage().set("faux", pi_js_compat::js_json!({"type":"oauth","access":"secondary","refresh":"refresh","expires":9999999999999_f64})).unwrap();
+    footer.set_session(secondary_session);
+    let stats = strip_terminal_sequences(&footer.render(120)[1]);
+    assert!(stats.contains("$0.000 (sub)"), "{stats:?}");
+    assert!(stats.ends_with("(faux) faux-1 • effort high"), "{stats:?}");
+}
+
+#[tokio::test]
+async fn footer_renders_context_thresholds_and_raw_name() {
+    let theme = theme();
+    let directory = tempfile::tempdir().unwrap();
+    let fixture =
+        agent_session_fixture::fixture(directory.path(), pi_agent_core::harness::types::ThinkingLevel::Off).await;
+    let session = Arc::new(fixture.session);
+    let provider = Arc::new(FooterDataProvider::new(directory.path().to_str().unwrap()));
+    let raw_name = JsString::from("M") + JsString::from_utf16(vec![0xd800]);
+    session
+        .session_manager()
+        .set_session_name(Some(&raw_name), None)
+        .unwrap();
+    let manager = pi_coding_agent::core::readonly_session_manager::create_readonly_session_manager(
+        session.session_manager_handle(),
+    );
+    let mut footer = FooterComponent::new(session, provider);
+    use pi_coding_agent::modes::interactive::theme::ThemeColor;
+    for (percent, expected, color) in [
+        (None, "?/200k", None),
+        (Some(0.0), "0.0%/200k", None),
+        (Some(70.0), "70.0%/200k", None),
+        (Some(70.1), "70.1%/200k", Some(ThemeColor::Warning)),
+        (Some(90.0), "90.0%/200k", Some(ThemeColor::Warning)),
+        (Some(90.1), "90.1%/200k", Some(ThemeColor::Error)),
+        (Some(f64::NAN), "NaN%/200k", None),
+    ] {
+        footer.set_session_override(FooterSessionOverride {
+            cwd: "/repo".into(),
+            session_manager: Some(manager.clone()),
+            model: None,
+            thinking_level: "off".into(),
+            context_usage: Some(pi_coding_agent::core::footer_data_provider::ContextUsage {
+                tokens: None,
+                context_window: 200000.0,
+                percent,
+            }),
+        });
+        let lines = footer.render(120);
+        assert_eq!(
+            strip_terminal_sequences(&lines[0]),
+            JsString::from("/repo • ") + &raw_name
+        );
+        let text = format!("{expected} (auto)");
+        assert!(strip_terminal_sequences(&lines[1]).contains(&text), "{:?}", lines[1]);
+        if let Some(color) = color {
+            assert!(lines[1].contains(theme.fg(color, &text)), "{:?}", lines[1]);
+        } else {
+            assert!(!lines[1].contains(theme.fg(ThemeColor::Warning, &text)));
+            assert!(!lines[1].contains(theme.fg(ThemeColor::Error, &text)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn footer_renders_exact_width_and_raw_status_boundaries() {
+    theme();
+    let directory = tempfile::tempdir().unwrap();
+    let fixture =
+        agent_session_fixture::fixture(directory.path(), pi_agent_core::harness::types::ThinkingLevel::Off).await;
+    let session = Arc::new(fixture.session);
+    let provider = Arc::new(FooterDataProvider::new(directory.path().to_str().unwrap()));
+    let raw = JsString::from_utf16(vec![0xd800]);
+    provider.set_extension_status(
+        &"goal".into(),
+        Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
+            raw.clone() + " A",
+        )),
+    );
+    provider.set_extension_status(
+        &"other".into(),
+        Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
+            "other status".into(),
+        )),
+    );
+    let mut footer = FooterComponent::new(session, provider);
+    footer.set_session_override(FooterSessionOverride {
+        cwd: "/repo".into(),
+        session_manager: None,
+        model: None,
+        thinking_level: "off".into(),
+        context_usage: None,
+    });
+    for width in [80, 40, 12, 1, 0] {
+        let lines = footer.render(width);
+        assert!(
+            lines.iter().all(|line| pi_tui::visible_width(line) <= width),
+            "{lines:?}"
+        );
+        let plain = lines.iter().map(strip_terminal_sequences).collect::<Vec<_>>();
+        match width {
+            80 | 40 | 12 => {
+                assert_eq!(plain[0], "/repo");
+                assert_eq!(&plain[2..], &[JsString::from("other status"), raw.clone() + " A"]);
+            }
+            1 => assert_eq!(plain, vec![JsString::from("."); 4]),
+            0 => assert_eq!(plain, vec![JsString::default(); 4]),
+            _ => unreachable!(),
+        }
+    }
+}
+
 #[test]
 fn tool_execution_elapsed_is_opt_in_before_results_and_freezes_on_completion() {
     use pi_coding_agent::modes::interactive::components::tool_execution::{

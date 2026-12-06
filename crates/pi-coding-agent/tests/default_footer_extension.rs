@@ -203,6 +203,58 @@ async fn renders_stats_without_cache_or_auto_fields() {
 }
 
 #[tokio::test]
+async fn footer_renders_raw_session_and_selected_agent_names() {
+    use pi_coding_agent::bundled_extensions::default_footer::DefaultFooterSelectedAgent;
+    let name = JsString::from("session-") + JsString::from_utf16(vec![0xd800]);
+    let agent = JsString::from("agent-") + JsString::from_utf16(vec![0xdfff]);
+    let mut session = session_with_usage(0.0, 0.0, 0.0);
+    session.set_session_name(Some(&name), None).unwrap();
+    let fixture = fixture(session, None, Some(test_model(false))).await;
+    let footer = create_default_footer_component(DefaultFooterComponentInput {
+        ctx: fixture.harness.context(),
+        footer_data: fixture.footer_data.clone(),
+        theme: current_theme_if_initialized().unwrap().into(),
+        get_agent_counts: None,
+        get_selected_agent: Some(Arc::new(move || {
+            Some(DefaultFooterSelectedAgent {
+                display_name: agent.clone(),
+                lifecycle: AgentLifecycle::WaitingForInput,
+                slot_index: Some(2),
+            })
+        })),
+        get_pull_request: None,
+        get_reply_speed: None,
+    });
+    let lines = footer.render_checked(240).unwrap();
+    assert_eq!(strip_ansi(&lines[0]), JsString::from("/tmp/project (main) • ") + name);
+    assert!(
+        strip_ansi(&lines[1])
+            .contains(JsString::from("selected #2 agent-") + JsString::from_utf16(vec![0xdfff]) + " waiting for input")
+    );
+}
+
+#[tokio::test]
+async fn footer_renders_cost_rounding_boundaries() {
+    for (cost, expected) in [
+        (0.0, None),
+        (-0.0, None),
+        (0.004, Some("cost $0.00")),
+        (0.006, Some("cost $0.01")),
+        (9.995, Some("cost $9.99")),
+        (-0.006, Some("cost $-0.01")),
+    ] {
+        let fixture = fixture(session_with_usage(0.0, 0.0, cost), None, Some(test_model(false))).await;
+        let footer = component(&fixture, None);
+        let lines = footer.render(160);
+        let stats = strip_ansi(&lines[1]);
+        match expected {
+            Some(expected) => assert!(stats.contains(format!("{expected} ctx ")), "{stats:?}"),
+            None => assert!(!stats.contains("cost $"), "{stats:?}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn shows_configured_executable_name() {
     if std::env::var_os("PI_DEFAULT_FOOTER_CHILD").is_none() {
         let status = std::process::Command::new(std::env::current_exe().expect("test binary"))

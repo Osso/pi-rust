@@ -3533,6 +3533,118 @@ async fn background_command_reports_unavailable_and_validation_errors() {
     );
 }
 
+#[derive(Default)]
+struct RejectBackgroundCompletion {
+    notifications: Mutex<Vec<(JsString, Option<NotifyType>)>>,
+}
+
+impl ExtensionUiContext for RejectBackgroundCompletion {
+    fn notify(&self, message: &JsString, kind: Option<NotifyType>) -> Result<(), CallbackError> {
+        self.notifications.lock().unwrap().push((message.clone(), kind));
+        if message.starts_with("Background job ") && message.contains(" started.") {
+            Ok(())
+        } else {
+            Err(CallbackError::from_rejection(pi_js_compat::abort::AbortReason::Value(
+                json!({"rejected":"background completion"}),
+            )))
+        }
+    }
+    fn set_editor_text(&self, _: &JsString) -> Result<(), CallbackError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn background_completion_notification_rejection_escapes_continuation() {
+    if std::env::var_os("PI_BG_NOTIFY_REJECTION_PROBE").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "agents_core_runtime::background_completion_notification_rejection_escapes_continuation",
+                "--nocapture",
+            ])
+            .env("PI_BG_NOTIFY_REJECTION_PROBE", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let sender = Mutex::new(Some(sender));
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(error) = info.payload().downcast_ref::<CallbackError>() {
+            if let Some(sender) = sender.lock().unwrap().take() {
+                sender.send(error.thrown_value()).unwrap();
+            }
+        } else {
+            previous(info);
+        }
+    }));
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let ui = Arc::new(RejectBackgroundCompletion::default());
+    let options = MultiAgentExtensionOptions {
+        store: Some(store.clone()),
+        create_child_session: Some(fake_factory("finished", true)),
+        runtime_handles: Some(create_multi_agent_runtime_handles()),
+        ..Default::default()
+    };
+    let extension = load_extension_from_factory(
+        Arc::new(move |pi| {
+            let result = multi_agent_extension(pi, &options);
+            Box::pin(async move { result })
+        }),
+        &test.cwd.as_str().into(),
+        Arc::new(EventBusController::new()),
+        create_extension_runtime(),
+        &"<first-party:agents-core>".into(),
+    )
+    .await
+    .unwrap();
+    let session = SessionManager::open(&test.session_path, None, Some(&test.cwd.as_str().into())).unwrap();
+    let (runner, _) = test_context_with_extensions(
+        &test,
+        Arc::new(Mutex::new(session)),
+        Some(ui.clone()),
+        None,
+        false,
+        vec![extension],
+        Some(store.clone()),
+    )
+    .await;
+    let command = runner.get_command("bg").unwrap().handler;
+    command("finish work".into(), runner.create_command_context())
+        .await
+        .unwrap();
+    let error = tokio::time::timeout(std::time::Duration::from_secs(5), receiver)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        error,
+        pi_js_compat::abort::AbortReason::Value(json!({"rejected":"background completion"}))
+    );
+    let agents = store.list_agents();
+    let job = agents.iter().find(|agent| agent.agent_type == "background").unwrap();
+    assert_eq!(job.lifecycle, AgentLifecycle::Completed);
+    let notices = ui.notifications.lock().unwrap();
+    assert!(notices.contains(&(
+        pi_js_compat::js_format!(
+            "Background job {} started. Use /jobs to inspect it or wait_agent to wait for any completion.",
+            job.id
+        ),
+        Some(NotifyType::Info)
+    )));
+    assert!(notices.contains(&("Background Job is completed: finished".into(), Some(NotifyType::Info))));
+}
+
 #[tokio::test]
 async fn jobs_command_lists_background_agents() {
     let test = test_dir();
