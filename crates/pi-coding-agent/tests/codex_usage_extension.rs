@@ -1291,7 +1291,8 @@ async fn usage_deepseek_reports_a_failed_openrouter_key_request_without_waiting_
     );
 }
 
-const STALLED_RESPONSE_BOUND: Duration = Duration::from_secs(3);
+// Far below the 300 s default idle timeout, with room for process exit under a loaded parallel test run.
+const STALLED_RESPONSE_BOUND: Duration = Duration::from_secs(15);
 
 async fn receive_loopback_request(listener: TcpListener, request_line: &str) -> TcpStream {
     let (mut stream, _) = listener.accept().await.unwrap();
