@@ -269,3 +269,87 @@ async fn submit_key_probe() {
 // Shared support is compiled once per integration target.
 #[path = "support/executable_script.rs"]
 pub mod shared_executable_script;
+
+fn list_session(path: &str, modified: f64) -> SessionInfo {
+    SessionInfo {
+        path: path.into(),
+        id: path.into(),
+        cwd: "/fixture".into(),
+        name: None,
+        is_archived: None,
+        parent_session_path: None,
+        created: modified,
+        modified,
+        message_count: 1,
+        first_message: path.into(),
+    }
+}
+
+#[test]
+fn session_list_keys_drive_selection_delete_confirmation_and_search() {
+    use pi_coding_agent::modes::interactive::components::session_selector::SessionList;
+    use pi_coding_agent::modes::interactive::components::session_selector_search::{NameFilter, SortMode};
+    pi_coding_agent::core::keybindings::KeybindingsManager::new(Vec::new(), None).install();
+    let mut list = SessionList::new(
+        vec![list_session("/old.jsonl", 1000.0), list_session("/new.jsonl", 2000.0)],
+        false,
+        SortMode::Recent,
+        NameFilter::All,
+        pi_coding_agent::core::keybindings::KeybindingsManager::new(Vec::new(), None),
+        None,
+    );
+    let events = Rc::new(RefCell::new(Vec::<String>::new()));
+    let record = |prefix: &'static str| {
+        let events = Rc::clone(&events);
+        Rc::new(move |value: JsString| events.borrow_mut().push(format!("{prefix} {value:?}")))
+    };
+    list.callbacks.on_select = Some(record("select"));
+    list.callbacks.on_delete_session = Some(record("delete"));
+    list.callbacks.on_toggle_path = Some({
+        let events = Rc::clone(&events);
+        Rc::new(move |shown: bool| events.borrow_mut().push(format!("path {shown}")))
+    });
+    list.callbacks.on_delete_confirmation_change = Some({
+        let events = Rc::clone(&events);
+        Rc::new(move |path: Option<JsString>| events.borrow_mut().push(format!("confirm {path:?}")))
+    });
+    list.callbacks.on_cancel = Some({
+        let events = Rc::clone(&events);
+        Rc::new(move || events.borrow_mut().push("cancel".to_owned()))
+    });
+    let ctrl_backspace = "\x1b[27;5;127~";
+    let press = |list: &mut SessionList, keys: &[&str]| {
+        for key in keys {
+            list.handle_input(&JsString::from(*key));
+        }
+    };
+    let top = list.get_selected_session_path().cloned().expect("top session");
+    // ctrl+p toggles the path, down + enter selects the second row.
+    press(&mut list, &["\x10", "\x1b[B"]);
+    let second = list.get_selected_session_path().cloned().expect("second session");
+    assert_ne!(top, second);
+    press(&mut list, &["\r", "\x1b[A"]);
+    // ctrl+d asks to delete; other keys are ignored until confirm or cancel.
+    press(&mut list, &["\x04", "x", "\x1b", "\x04", "\r"]);
+    // With a query, ctrl+backspace goes to the search input (which ignores it);
+    // once backspace empties the query, ctrl+backspace asks to delete.
+    press(&mut list, &["q", ctrl_backspace, "\x7f", ctrl_backspace, "\x1b"]);
+    // Escape outside a confirmation cancels the selector.
+    press(&mut list, &["\x1b"]);
+    let confirm = format!("confirm Some({top:?})");
+    assert_eq!(
+        *events.borrow(),
+        [
+            "path true".to_owned(),
+            format!("select {second:?}"),
+            confirm.clone(),
+            "confirm None".to_owned(),
+            confirm.clone(),
+            "confirm None".to_owned(),
+            format!("delete {top:?}"),
+            confirm,
+            "confirm None".to_owned(),
+            "cancel".to_owned(),
+        ]
+    );
+}
