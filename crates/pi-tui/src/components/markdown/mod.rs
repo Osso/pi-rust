@@ -675,26 +675,7 @@ impl Markdown {
 
         for (index, item) in items.iter().enumerate() {
             let is_last_item = index + 1 == items.len();
-            let bullet = if *ordered {
-                if self.options.preserve_ordered_list_markers {
-                    self.ordered_list_marker(item)
-                        .unwrap_or_else(|| JsString::from((start_number + index).to_string()) + JsString::from(". "))
-                } else {
-                    JsString::from((start_number + index).to_string()) + JsString::from(". ")
-                }
-            } else if self.options.preserve_ordered_list_markers {
-                self.unordered_list_marker(item).unwrap_or_else(|| JsString::from("- "))
-            } else {
-                JsString::from("- ")
-            };
-            let task_marker = if item.task {
-                JsString::from("[")
-                    + JsString::from(if item.checked == Some(true) { "x" } else { " " })
-                    + JsString::from("] ")
-            } else {
-                JsString::default()
-            };
-            let marker = bullet + task_marker;
+            let marker = self.list_item_marker(item, *ordered, start_number, index);
             let mut first_prefix = JsString::from(indent.clone()) + self.theme.list_bullet(&marker);
             if let Some(context) = style_context {
                 first_prefix.push_str(&context.style_prefix);
@@ -736,6 +717,22 @@ impl Markdown {
         }
 
         lines
+    }
+
+    fn list_item_marker(&self, item: &ListItem, ordered: bool, start_number: usize, index: usize) -> JsString {
+        let numbered_marker = || JsString::from((start_number + index).to_string()) + JsString::from(". ");
+        let bullet = match (ordered, self.options.preserve_ordered_list_markers) {
+            (true, true) => self.ordered_list_marker(item).unwrap_or_else(numbered_marker),
+            (true, false) => numbered_marker(),
+            (false, true) => self.unordered_list_marker(item).unwrap_or_else(|| JsString::from("- ")),
+            (false, false) => JsString::from("- "),
+        };
+        let task_marker = if item.task {
+            JsString::from(if item.checked == Some(true) { "[x] " } else { "[ ] " })
+        } else {
+            JsString::default()
+        };
+        bullet + task_marker
     }
 
     fn ordered_list_marker(&self, item: &ListItem) -> Option<JsString> {

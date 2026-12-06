@@ -826,37 +826,11 @@ impl Lexer {
         let mut cap = item_regex.captures(&source)?;
 
         while !source.is_empty() {
-            let mut end_early = false;
-            let mut raw = JsString::default();
-
             if is_match(&self.rules.hr, &source) {
                 break;
             }
 
-            let cap_raw = cap.get(0)?.text();
-            let cap1 = cap.get(1)?.text();
-            let cap2 = cap.get(2)?.text();
-            raw.push_str(&cap_raw);
-            source = source.slice(cap_raw.len(), source.len());
-
-            let first_line = cap2.split('\n').next().unwrap_or_default();
-            let line = expand_tabs(first_line, cap1.len());
-            let next_line = source.split('\n').next().unwrap_or_default().clone();
-            let blank_line = trim(&line).is_empty();
-
-            let (indent, mut item_contents) = Self::first_list_item_line(&line, cap1.len(), blank_line);
-
-            if blank_line && is_match(&self.rules.blank_line, &next_line) {
-                raw.push_str(&next_line);
-                raw.push_str("\n");
-                let consumed = (next_line.len() + 1).min(source.len());
-                source = source.slice(consumed, source.len());
-                end_early = true;
-            }
-
-            if !end_early {
-                self.extend_list_item(&mut source, &mut raw, &mut item_contents, line, blank_line, indent);
-            }
+            let (raw, item_contents) = self.consume_list_item(&mut source, &cap)?;
 
             if !loose {
                 if ends_with_blank_line {
@@ -900,6 +874,30 @@ impl Lexer {
             loose,
             items,
         })
+    }
+
+    fn consume_list_item(&self, source: &mut JsString, cap: &Captures) -> Option<(JsString, JsString)> {
+        let mut raw = cap.get(0)?.text();
+        let cap1 = cap.get(1)?.text();
+        let cap2 = cap.get(2)?.text();
+        *source = source.slice(raw.len(), source.len());
+
+        let first_line = cap2.split('\n').next().unwrap_or_default();
+        let line = expand_tabs(first_line, cap1.len());
+        let next_line = source.split('\n').next().unwrap_or_default().clone();
+        let blank_line = trim(&line).is_empty();
+
+        let (indent, mut item_contents) = Self::first_list_item_line(&line, cap1.len(), blank_line);
+
+        if blank_line && is_match(&self.rules.blank_line, &next_line) {
+            raw.push_str(&next_line);
+            raw.push_str("\n");
+            let consumed = (next_line.len() + 1).min(source.len());
+            *source = source.slice(consumed, source.len());
+        } else {
+            self.extend_list_item(source, &mut raw, &mut item_contents, line, blank_line, indent);
+        }
+        Some((raw, item_contents))
     }
 
     fn first_list_item_line(line: &JsString, bullet_width: usize, blank_line: bool) -> (isize, JsString) {

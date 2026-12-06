@@ -386,6 +386,23 @@ fn renders_blank_lines_between_loose_list_items() {
 }
 
 #[test]
+fn renders_empty_item_before_a_blank_line_and_another_item() {
+    let _guard = lock();
+    let mut markdown = markdown("-\n\n- next");
+    assert_eq!(plain(&mut markdown, 20), vec!["-", "", "- next"]);
+}
+
+#[test]
+fn separates_lists_of_the_same_marker_by_a_horizontal_rule() {
+    let _guard = lock();
+    let mut markdown = markdown("- first\n- - -\n- second");
+    assert_eq!(
+        plain(&mut markdown, 10),
+        vec!["- first", "", "──────────", "", "- second"]
+    );
+}
+
+#[test]
 fn separates_a_list_from_a_following_heading_or_code_fence() {
     let _guard = lock();
     let mut heading = markdown("- a\n- b\n## Head");
