@@ -850,7 +850,7 @@ async fn emits_tool_execution_end_in_completion_order_and_results_in_source_orde
                     });
                     tokio::spawn(async move {
                         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                        release.notify_waiters();
+                        release.notify_one();
                     });
                 } else {
                     sender.push(AssistantMessageEvent::Done {
@@ -1043,7 +1043,7 @@ async fn forces_sequential_when_tool_declares_sequential_mode() {
                     });
                     tokio::spawn(async move {
                         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                        release.notify_waiters();
+                        release.notify_one();
                     });
                 } else {
                     sender.push(AssistantMessageEvent::Done {
@@ -1127,7 +1127,7 @@ async fn forces_sequential_when_one_of_multiple_tools_is_sequential() {
                     });
                     tokio::spawn(async move {
                         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                        release.notify_waiters();
+                        release.notify_one();
                     });
                 } else {
                     sender.push(AssistantMessageEvent::Done {
@@ -1199,7 +1199,7 @@ async fn allows_parallel_execution_when_all_tools_declare_parallel() {
                     });
                     tokio::spawn(async move {
                         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                        release.notify_waiters();
+                        release.notify_one();
                     });
                 } else {
                     sender.push(AssistantMessageEvent::Done {

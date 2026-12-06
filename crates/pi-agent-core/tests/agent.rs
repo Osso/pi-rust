@@ -533,15 +533,19 @@ async fn awaits_async_subscribers_before_prompt_resolves() {
     })
     .unwrap();
     let barrier = Arc::new(tokio::sync::Notify::new());
+    let listener_entered = Arc::new(tokio::sync::Notify::new());
     let listener_finished = Arc::new(AtomicBool::new(false));
     let barrier_hook = Arc::clone(&barrier);
+    let entered_hook = Arc::clone(&listener_entered);
     let listener_finished_hook = Arc::clone(&listener_finished);
     agent.subscribe(Arc::new(move |event, _signal| {
         let barrier_hook = Arc::clone(&barrier_hook);
+        let entered_hook = Arc::clone(&entered_hook);
         let listener_finished_hook = Arc::clone(&listener_finished_hook);
         let is_agent_end = matches!(event, AgentEvent::AgentEnd { .. });
         Box::pin(async move {
             if is_agent_end {
+                entered_hook.notify_one();
                 barrier_hook.notified().await;
                 listener_finished_hook.store(true, Ordering::SeqCst);
             }
@@ -555,11 +559,11 @@ async fn awaits_async_subscribers_before_prompt_resolves() {
         agent_clone.prompt("hello").await.unwrap();
         prompt_resolved_hook.store(true, Ordering::SeqCst);
     });
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    listener_entered.notified().await;
     assert!(!prompt_resolved.load(Ordering::SeqCst));
     assert!(!listener_finished.load(Ordering::SeqCst));
     assert!(agent.is_streaming());
-    barrier.notify_waiters();
+    barrier.notify_one();
     prompt.await.unwrap();
     assert!(listener_finished.load(Ordering::SeqCst));
     assert!(prompt_resolved.load(Ordering::SeqCst));
@@ -574,15 +578,19 @@ async fn wait_for_idle_waits_for_async_subscribers() {
     })
     .unwrap();
     let barrier = Arc::new(tokio::sync::Notify::new());
+    let listener_entered = Arc::new(tokio::sync::Notify::new());
     let barrier_hook = Arc::clone(&barrier);
+    let entered_hook = Arc::clone(&listener_entered);
     agent.subscribe(Arc::new(move |event, _signal| {
         let barrier_hook = Arc::clone(&barrier_hook);
+        let entered_hook = Arc::clone(&entered_hook);
         let should_wait = matches!(
             &event,
             AgentEvent::MessageEnd { message } if message.as_assistant().is_some()
         );
         Box::pin(async move {
             if should_wait {
+                entered_hook.notify_one();
                 barrier_hook.notified().await;
             }
             Ok(())
@@ -597,10 +605,10 @@ async fn wait_for_idle_waits_for_async_subscribers() {
         idle_agent.wait_for_idle().await;
         idle_resolved_hook.store(true, Ordering::SeqCst);
     });
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    listener_entered.notified().await;
     assert!(!idle_resolved.load(Ordering::SeqCst));
     assert!(agent.is_streaming());
-    barrier.notify_waiters();
+    barrier.notify_one();
     prompt.await.unwrap();
     idle.await.unwrap();
     assert!(idle_resolved.load(Ordering::SeqCst));
@@ -662,9 +670,12 @@ async fn passes_active_abort_signal_to_subscribers() {
 async fn aborts_active_model_request_when_steering_is_queued() {
     let request_signal = Arc::new(Mutex::new(None::<pi_js_compat::abort::AbortSignal>));
     let request_signal_hook = Arc::clone(&request_signal);
+    let request_started = Arc::new(tokio::sync::Notify::new());
+    let request_started_hook = Arc::clone(&request_started);
     let stream_fn: pi_agent_core::agent::StreamFn = Arc::new(move |_model, _context, options| {
         let signal = options.stream.request.signal;
         *request_signal_hook.lock().unwrap() = signal.clone();
+        request_started_hook.notify_one();
         Box::pin(async move {
             let (sender, stream) = create_assistant_message_event_stream();
             sender.push(AssistantMessageEvent::Start {
@@ -692,7 +703,7 @@ async fn aborts_active_model_request_when_steering_is_queued() {
     .unwrap();
     let agent_clone = agent.clone();
     let prompt = tokio::spawn(async move { agent_clone.prompt("hello").await.unwrap() });
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    request_started.notified().await;
     agent.steer(user_block_message("change course"));
     let signal = request_signal.lock().unwrap().clone().expect("request signal");
     assert!(signal.aborted());
@@ -809,7 +820,7 @@ async fn ignores_settled_parallel_tool_update_while_another_tool_runs() {
     update(text_result("late")).expect("tool update");
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     assert_eq!(events.lock().unwrap().len(), before);
-    release_slow.notify_waiters();
+    release_slow.notify_one();
     prompt.await.unwrap();
     assert_eq!(
         events
@@ -922,7 +933,7 @@ async fn reset_during_pending_response_keeps_run_reserved_and_completes() {
     assert!(!agent.is_streaming());
     assert!(agent.signal().is_some());
     assert!(agent.messages().is_empty());
-    release_response.notify_waiters();
+    release_response.notify_one();
     prompt.await.unwrap();
     assert!(!agent.is_streaming());
     assert_eq!(

@@ -142,7 +142,7 @@ async fn settles_when_active_tool_ignores_its_abort_signal() {
     tool.execute = Arc::new(move |_id, _params, _signal, _on_update| {
         let started_hook = Arc::clone(&started_hook);
         Box::pin(async move {
-            started_hook.notify_waiters();
+            started_hook.notify_one();
             std::future::pending::<()>().await;
             Ok(AgentToolResult::text("unreachable"))
         })
