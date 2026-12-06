@@ -49,7 +49,7 @@ Direct `streamSimple` setup throws are native Result errors. Only the lazy adapt
 
 ## Implementation inventory
 
-- `crates/pi-ai/src/api/openai_codex_responses.rs`: request, event, retry, SSE/WebSocket, cache and provider-diagnostic contracts.
+- `crates/pi-ai/src/api/openai_codex_responses.rs` with `headers.rs`, `retry.rs`, `error_response.rs`, `events.rs` and `websocket.rs`: request, event, retry, SSE/WebSocket, cache and provider-diagnostic contracts.
 - `crates/pi-ai/src/api/openai_codex_diagnostics.rs`: per-attempt diagnostic creation and bounded metadata extraction.
 - `crates/pi-ai/src/api/openai_responses_shared.rs`: shared conversion/event consumer; separately tracked, no unrelated changes authorized.
 
