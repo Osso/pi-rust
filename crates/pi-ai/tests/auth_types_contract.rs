@@ -269,6 +269,81 @@ fn codex_auth_url_rejection_leaves_listener_until_process_exit() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+struct CancelManualInput {
+    outer: AbortSignal,
+    started: Mutex<Option<tokio::sync::oneshot::Sender<AbortSignal>>>,
+}
+
+impl AuthInteraction for CancelManualInput {
+    fn signal(&self) -> AbortSignal {
+        self.outer.clone()
+    }
+
+    fn prompt(&self, prompt: AuthPrompt) -> BoxFuture<'_, Result<JsString, CallbackError>> {
+        Box::pin(async move {
+            match prompt.kind {
+                pi_ai::auth::AuthPromptKind::Select { .. } => Ok("browser".into()),
+                pi_ai::auth::AuthPromptKind::ManualCode { .. } => {
+                    let signal = prompt.signal.expect("manual input cancellation signal");
+                    self.started.lock().unwrap().take().unwrap().send(signal).unwrap();
+                    Err(CallbackError::from_rejection(self.outer.wait().await))
+                }
+                other => panic!("unexpected prompt: {other:?}"),
+            }
+        })
+    }
+
+    fn notify(&self, event: AuthEvent) -> Result<(), CallbackError> {
+        assert!(matches!(event, AuthEvent::AuthUrl { .. }));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn codex_outer_abort_during_manual_input_closes_callback_listener() {
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    // Separate loopback address avoids racing the fixed-port listener leak test.
+    const CALLBACK_ADDRESS: (&str, u16) = ("127.0.0.2", 1455);
+    let available = TcpListener::bind(CALLBACK_ADDRESS).unwrap();
+    drop(available);
+    let outer = pi_js_compat::abort::AbortController::new();
+    let (started, manual_signal) = tokio::sync::oneshot::channel();
+    let callbacks = Arc::new(CancelManualInput {
+        outer: outer.signal(),
+        started: Mutex::new(Some(started)),
+    });
+    let oauth = pi_ai::auth::oauth::openai_codex::OpenAICodexOAuth::new().with_callback_host(CALLBACK_ADDRESS.0);
+    let login = tokio::spawn(oauth.login(callbacks));
+    let manual_signal = tokio::time::timeout(Duration::from_secs(5), manual_signal)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!manual_signal.aborted());
+    assert!(!outer.signal().aborted());
+    assert_eq!(
+        TcpListener::bind(CALLBACK_ADDRESS).unwrap_err().kind(),
+        std::io::ErrorKind::AddrInUse
+    );
+
+    outer.abort(None);
+    let error = tokio::time::timeout(Duration::from_secs(5), login)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    let reason = error.thrown_value();
+    assert!(matches!(reason, AbortReason::DomException(_)));
+    assert_eq!(
+        reason.value(),
+        js_json!({"name":"AbortError","message":"This operation was aborted","code":20})
+    );
+    assert_eq!(manual_signal.reason(), Some(reason));
+    // Assert port release before dropping the Tokio runtime, not after process exit.
+    assert!(TcpListener::bind(CALLBACK_ADDRESS).is_ok());
+}
+
 #[tokio::test]
 async fn credential_store_keeps_original_modifier_rejection() {
     let store = pi_ai::auth::InMemoryCredentialStore::new();

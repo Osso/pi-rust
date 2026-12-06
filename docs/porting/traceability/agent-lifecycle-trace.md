@@ -27,5 +27,7 @@ Existing common-pin proof re-run: `cargo test -j3 -p pi-coding-agent --test suit
 
 Proof: `agents_core_shared_viewer::lifecycle_trace_filters_child_end_turns_before_agent_creation` and `lifecycle_trace_maps_malformed_and_array_process_identity_to_unbound` pass 2/2; the existing same-DB frozen trace differential passes 1/1. Storage and agent test Clippy pass; `cargo check -p pi-coding-agent-storage` passes.
 
-- GAP: malformed transcript shapes, cycles/duplicate adversarial descendants, numeric extremes and exotic OS/runtime faults use the approved input/runtime gap; exact UTF-16 carriers are retained.
+Native `agents_core_shared_viewer::lifecycle_trace_reads_cyclic_orphan_and_duplicate_transcript_entries_and_skips_truncated_line` verifies complete parent/child JSONL records survive missing parents, circular references and duplicate IDs, with truncated records skipped and files unchanged. `lifecycle_trace_bounds_cyclic_and_duplicate_descendant_snapshots` verifies one descendant event pair for the first occurrence of a duplicate child in a cyclic snapshot list.
+
+- GAP: other malformed transcript shapes, numeric extremes and exotic OS/runtime faults remain under the approved input/runtime gap; exact UTF-16 carriers are retained.
 No additional source bug was found. The output is a historical event list, not a reconciled lifecycle timeline.

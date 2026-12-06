@@ -18,7 +18,7 @@ Auth contracts define request credentials and auth callbacks. Declarations live 
 - [x] Carry context env/file-existence rejections, notify throws and credential modifier failures through the shared native error carrier, without stringifying or silently discarding the reason.
 - [x] Preserve actual abort(undefined) defaulting to branded AbortError/code20, distinct from null and other falsy values.
 - [x] Preserve the classified Codex onAuth-before-try listener leak and caller rejection.
-- [ ] The outer manual-input abort still occurs.
+- [x] When the outer login signal aborts during Codex manual input and the prompt callback rejects with that reason, login returns the branded rejection, aborts the manual-input signal and closes the listener before the runtime exits.
 
 ## How it works
 
@@ -41,13 +41,12 @@ Auth contracts define request credentials and auth callbacks. Declarations live 
 
 | Path | Contract |
 |---|---|
-| crates/pi-ai/tests/auth_types_contract.rs | Store API and optional callback, `context_and_notify_preserve_rejection_reasons`, `credential_store_keeps_original_modifier_rejection`, and `codex_auth_url_rejection_leaves_listener_until_process_exit`. |
+| crates/pi-ai/tests/auth_types_contract.rs | Store API and optional callback, `context_and_notify_preserve_rejection_reasons`, `credential_store_keeps_original_modifier_rejection`, and `codex_auth_url_rejection_leaves_listener_until_process_exit`, and `codex_outer_abort_during_manual_input_closes_callback_listener`. |
 | crates/pi-ai/tests/{auth,models,provider_auth,lossless_auth_interaction}.rs | Auth values, callback/request consumers and native UTF-16. |
 | crates/pi-coding-agent/tests/{auth_storage,runtime_credentials}.rs | Backend rejection, persistence, lock protocol and runtime override behavior. |
 
 ## Known gaps (current cycle)
 
-- [ ] Outer manual-input abort is not directly observed by the isolated listener test.
 - TypeScript interface-key parity is obsolete after removal of the retired oracle in `5885d8c56`; native API contracts and callback behavior remain covered by Rust tests.
 
 ## Out of scope

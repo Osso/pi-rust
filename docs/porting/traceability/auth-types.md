@@ -37,6 +37,8 @@ All logs: `/tmp/pi-rust-repin-delta-ai/`; exact history: `q15-proof-ledger.md` t
 
 Frozen `utils/oauth/openai-codex.ts:490` invokes onAuth before try/finally493–569. A notify throw leaks its browser listener; the outer auth wrapper still aborts manual input. Real isolated-process RED showed native incorrectly closing it. Native now preserves the source bug; rejection value, select/auth_url ordering and occupied port1455 match. Oracle/native child exit releases listeners. No host listener remains after the test. [Flow mapping](openai-codex.md).
 
+`auth_types_contract::codex_outer_abort_during_manual_input_closes_callback_listener` separately exercises cancellation after the manual prompt starts: the callback rejects with the outer abort reason, login returns the exact branded AbortError, the manual prompt signal aborts, and port 1455 on the test loopback address is available before the runtime exits.
+
 Interactive UI uses an infallible inherent notifier. Its Result-returning AuthInteraction method returns Ok after that call; legacy void callbacks call the inherent method directly. No caught login error is routed to uncaught handling.
 
 ## Exclusions

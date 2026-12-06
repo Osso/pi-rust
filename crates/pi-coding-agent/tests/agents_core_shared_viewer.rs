@@ -495,6 +495,103 @@ fn lifecycle_trace_filters_child_end_turns_before_agent_creation() {
 }
 
 #[test]
+fn lifecycle_trace_reads_cyclic_orphan_and_duplicate_transcript_entries_and_skips_truncated_line() {
+    use pi_coding_agent::core::agent_lifecycle_trace::read_agent_lifecycle_trace;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("control.sqlite");
+    let parent = dir.path().join("parent.jsonl");
+    let child = dir.path().join("child.jsonl");
+    let db_path = pi_js_compat::node_fs::decode_node_path(db.as_os_str());
+    let parent_path = pi_js_compat::node_fs::decode_node_path(parent.as_os_str());
+    let child_path = pi_js_compat::node_fs::decode_node_path(child.as_os_str());
+    pi_coding_agent::core::session_control_db::with_control_db(&db_path, |_| Ok(())).unwrap();
+    let time = "2026-06-21T00:00:00.000Z";
+    let custom = |id, parent_id, kind, lifecycle| {
+        json!({
+            "type":"custom","id":id,"parentId":parent_id,"timestamp":time,
+            "customType":kind,"data":{"agentId":"root","lifecycle":lifecycle}
+        })
+    };
+    write_trace_entries(
+        &parent,
+        &[
+            json!({"type":"session","id":"parent-session","version":3,"timestamp":time,"cwd":"/repo"}),
+            custom("start", "complete", "agent_start", "running"),
+            custom("complete", "start", "agent_complete", "completed"),
+            custom("start", "missing", "agent_start", "waiting_for_input"),
+        ],
+    );
+    let mut parent_contents = std::fs::read_to_string(&parent).unwrap();
+    parent_contents.push_str(r#"{"type":"custom","customType":"agent_start"#);
+    std::fs::write(&parent, &parent_contents).unwrap();
+    write_trace_entries(
+        &child,
+        &[
+            json!({"type":"session","id":"child-session","version":3,"timestamp":time,"cwd":"/repo"}),
+            json!({"type":"message","id":"end","parentId":"absent","timestamp":time,
+            "message":{"role":"toolResult","toolCallId":"end-call","toolName":"end_turn",
+            "isError":false,"details":{"reason":"Orphaned result"}}}),
+        ],
+    );
+    let mut child_contents = std::fs::read_to_string(&child).unwrap();
+    child_contents.push_str(r#"{"type":"message","id":"cut-off"#);
+    std::fs::write(&child, &child_contents).unwrap();
+
+    let mut root = parse(agent("root", None, "Root", "explore", "running", 1));
+    root.transcript = Some(AgentTranscriptMetadata {
+        session_id: "child-session".into(),
+        path: Some(child_path),
+        host: None,
+    });
+    let trace = read_agent_lifecycle_trace(&root, &[], &db_path, &parent_path).unwrap();
+    assert!(trace.ownership.is_none());
+    assert_eq!(
+        json!(trace.events),
+        json!([
+            {"kind":"agent_snapshot","lifecycle":"running","revision":1,"source":"control_db","timestamp":time,"timestampSource":"agent.updatedAt"},
+            {"kind":"parent_agent_start","entryId":"start","lifecycle":"running","source":"parent_transcript","timestamp":time,"timestampSource":"entry.timestamp"},
+            {"kind":"parent_agent_start","entryId":"start","lifecycle":"waiting_for_input","source":"parent_transcript","timestamp":time,"timestampSource":"entry.timestamp"},
+            {"kind":"child_end_turn","entryId":"end","reason":"Orphaned result","source":"child_transcript","timestamp":time,"timestampSource":"entry.timestamp","toolCallId":"end-call"},
+            {"kind":"parent_agent_complete","entryId":"complete","lifecycle":"completed","source":"parent_transcript","timestamp":time,"timestampSource":"entry.timestamp"}
+        ])
+    );
+    assert_eq!(std::fs::read_to_string(parent).unwrap(), parent_contents);
+    assert_eq!(std::fs::read_to_string(child).unwrap(), child_contents);
+}
+
+#[test]
+fn lifecycle_trace_bounds_cyclic_and_duplicate_descendant_snapshots() {
+    use pi_coding_agent::core::agent_lifecycle_trace::read_agent_lifecycle_trace;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("control.sqlite");
+    let parent = dir.path().join("parent.jsonl");
+    let db_path = pi_js_compat::node_fs::decode_node_path(db.as_os_str());
+    let parent_path = pi_js_compat::node_fs::decode_node_path(parent.as_os_str());
+    pi_coding_agent::core::session_control_db::with_control_db(&db_path, |_| Ok(())).unwrap();
+    let time = "2026-06-21T00:00:00.000Z";
+    write_trace_entries(
+        &parent,
+        &[json!({"type":"session","id":"parent-session","version":3,"timestamp":time,"cwd":"/repo"})],
+    );
+    let root = parse(agent("root", Some("child"), "Root", "explore", "running", 1));
+    let agents = [
+        root.clone(),
+        parse(agent("child", Some("root"), "Child", "implement", "running", 2)),
+        parse(agent("child", Some("root"), "Duplicate", "implement", "failed", 3)),
+        parse(agent("orphan", Some("absent"), "Orphan", "implement", "running", 1)),
+    ];
+    let trace = read_agent_lifecycle_trace(&root, &agents, &db_path, &parent_path).unwrap();
+    assert_eq!(
+        json!(trace.events),
+        json!([
+            {"kind":"agent_snapshot","lifecycle":"running","revision":1,"source":"control_db","timestamp":time,"timestampSource":"agent.updatedAt"},
+            {"kind":"descendant_admitted","agentId":"child","parentId":"root","agentType":"implement","detached":false,"source":"control_db","timestamp":time,"timestampSource":"descendant.createdAt"},
+            {"kind":"descendant_snapshot","agentId":"child","parentId":"root","lifecycle":"running","revision":2,"source":"control_db","timestamp":time,"timestampSource":"descendant.updatedAt"}
+        ])
+    );
+}
+
+#[test]
 fn lifecycle_trace_maps_malformed_and_array_process_identity_to_unbound() {
     let dir = tempfile::tempdir().unwrap();
     let control_db_file = dir.path().join("control.sqlite");
