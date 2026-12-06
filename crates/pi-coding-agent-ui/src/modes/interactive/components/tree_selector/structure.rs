@@ -1,0 +1,528 @@
+//! Tree flattening, active path, filtering and visual structure for `TreeList`.
+
+use super::*;
+
+impl TreeList {
+    fn flat_indices_by_id(&self) -> HashMap<JsString, usize> {
+        self.flat_nodes
+            .iter()
+            .enumerate()
+            .map(|(index, flat)| (flat.entry_id(), index))
+            .collect()
+    }
+
+    pub(super) fn find_nearest_visible_index(&self, entry_id: Option<&JsString>) -> usize {
+        if self.filtered_indices.is_empty() {
+            return 0;
+        }
+        let entry_map = self.flat_indices_by_id();
+        let visible_id_to_index: HashMap<JsString, usize> = self
+            .filtered_indices
+            .iter()
+            .enumerate()
+            .map(|(index, flat_index)| (self.flat_nodes[*flat_index].entry_id(), index))
+            .collect();
+
+        let mut current_id = entry_id;
+        while let Some(id) = current_id {
+            if let Some(index) = visible_id_to_index.get(id) {
+                return *index;
+            }
+            let Some(node_index) = entry_map.get(id) else {
+                break;
+            };
+            current_id = self.flat_nodes[*node_index].node.entry.parent_id();
+        }
+
+        self.filtered_indices.len() - 1
+    }
+
+    pub(super) fn build_active_path(&mut self) {
+        self.active_path_ids.clear();
+        let Some(current_leaf_id) = self.current_leaf_id.as_ref().filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let entry_map = self.flat_indices_by_id();
+
+        let mut current_id = Some(current_leaf_id.clone());
+        while let Some(id) = current_id.filter(|id| !id.is_empty()) {
+            self.active_path_ids.insert(id.clone());
+            let Some(node_index) = entry_map.get(&id) else {
+                break;
+            };
+            current_id = self.flat_nodes[*node_index].node.entry.parent_id().cloned();
+        }
+    }
+
+    fn collect_active_descendants(
+        roots: &[SessionTreeNode],
+        leaf_id: Option<&JsString>,
+    ) -> HashMap<*const SessionTreeNode, bool> {
+        let mut contains_active: HashMap<*const SessionTreeNode, bool> = HashMap::new();
+        {
+            let mut all_nodes: Vec<&SessionTreeNode> = Vec::new();
+            let mut pre_order_stack: Vec<&SessionTreeNode> = roots.iter().collect();
+            while let Some(node) = pre_order_stack.pop() {
+                all_nodes.push(node);
+                for child in node.children.iter().rev() {
+                    pre_order_stack.push(child);
+                }
+            }
+            for node in all_nodes.into_iter().rev() {
+                let mut has = leaf_id == node.entry.id();
+                for child in &node.children {
+                    if contains_active[&std::ptr::from_ref(child)] {
+                        has = true;
+                    }
+                }
+                contains_active.insert(std::ptr::from_ref(node), has);
+            }
+        }
+        contains_active
+    }
+
+    fn find_visible_ancestor(
+        &self,
+        node_id: &JsString,
+        entry_map: &HashMap<JsString, usize>,
+        visible_ids: &HashSet<JsString>,
+    ) -> Option<JsString> {
+        let mut current_id = self
+            .flat_nodes
+            .get(*entry_map.get(node_id)?)
+            .and_then(|flat| flat.node.entry.parent_id())
+            .cloned();
+        while let Some(id) = current_id {
+            if visible_ids.contains(&id) {
+                return Some(id);
+            }
+            current_id = entry_map
+                .get(&id)
+                .and_then(|index| self.flat_nodes[*index].node.entry.parent_id())
+                .cloned();
+        }
+        None
+    }
+
+    fn child_gutters(
+        &self,
+        indent: usize,
+        show_connector: bool,
+        is_virtual_root_child: bool,
+        is_last: bool,
+        gutters: Vec<GutterInfo>,
+    ) -> Vec<GutterInfo> {
+        let connector_displayed = show_connector && !is_virtual_root_child;
+        let current_display_indent = if self.multiple_roots {
+            indent.saturating_sub(1)
+        } else {
+            indent
+        };
+        let connector_position = current_display_indent.saturating_sub(1);
+        let mut child_gutters = gutters;
+        if connector_displayed {
+            child_gutters.push(GutterInfo {
+                position: connector_position,
+                show: !is_last,
+            });
+        }
+        child_gutters
+    }
+
+    pub(super) fn flatten_tree(&mut self, roots: &[SessionTreeNode]) -> Vec<FlatNode> {
+        let mut result = Vec::new();
+        self.tool_call_map.clear();
+
+        let contains_active = Self::collect_active_descendants(roots, self.current_leaf_id.as_ref());
+
+        let multiple_roots = roots.len() > 1;
+        let mut ordered_roots: Vec<&SessionTreeNode> = roots.iter().collect();
+        pi_js_compat::array_sort::js_array_sort(&mut ordered_roots, |left, right| {
+            let left_active = contains_active[&std::ptr::from_ref(*left)];
+            let right_active = contains_active[&std::ptr::from_ref(*right)];
+            f64::from(u8::from(right_active)) - f64::from(u8::from(left_active))
+        });
+
+        type StackItem<'a> = (&'a SessionTreeNode, usize, bool, bool, bool, Vec<GutterInfo>, bool);
+        let mut stack: Vec<StackItem> = Vec::new();
+        for (index, root) in ordered_roots.iter().enumerate().rev() {
+            let is_last = index == ordered_roots.len() - 1;
+            stack.push((
+                root,
+                usize::from(multiple_roots),
+                multiple_roots,
+                multiple_roots,
+                is_last,
+                Vec::new(),
+                multiple_roots,
+            ));
+        }
+
+        while let Some((node, indent, just_branched, show_connector, is_last, gutters, is_virtual_root_child)) =
+            stack.pop()
+        {
+            let entry = &node.entry;
+            if let Some(message) = assistant_message(entry) {
+                for content in &message.content {
+                    if let AssistantContent::ToolCall(tool_call) = content {
+                        self.tool_call_map.insert(
+                            tool_call.id.clone(),
+                            ToolCallInfo {
+                                name: tool_call.name.clone(),
+                                arguments: JsValue::Object(tool_call.arguments.clone()),
+                            },
+                        );
+                    }
+                }
+            }
+
+            // Rows never read `children`; a full clone would copy each subtree once per row.
+            result.push(FlatNode {
+                node: SessionTreeNode {
+                    entry: node.entry.clone(),
+                    children: Vec::new(),
+                    label: node.label.clone(),
+                    label_timestamp: node.label_timestamp.clone(),
+                },
+                indent,
+                show_connector,
+                is_last,
+                gutters: gutters.clone(),
+                is_virtual_root_child,
+            });
+
+            let children = &node.children;
+            let multiple_children = children.len() > 1;
+            let mut prioritized: Vec<&SessionTreeNode> = Vec::new();
+            let mut rest: Vec<&SessionTreeNode> = Vec::new();
+            for child in children {
+                if contains_active[&std::ptr::from_ref(child)] {
+                    prioritized.push(child);
+                } else {
+                    rest.push(child);
+                }
+            }
+            let ordered_children: Vec<&SessionTreeNode> = prioritized.into_iter().chain(rest).collect();
+
+            let child_indent = if multiple_children || (just_branched && indent > 0) {
+                indent + 1
+            } else {
+                indent
+            };
+
+            let child_gutters = self.child_gutters(indent, show_connector, is_virtual_root_child, is_last, gutters);
+
+            for (index, child) in ordered_children.iter().enumerate().rev() {
+                let child_is_last = index == ordered_children.len() - 1;
+                stack.push((
+                    child,
+                    child_indent,
+                    multiple_children,
+                    multiple_children,
+                    child_is_last,
+                    child_gutters.clone(),
+                    false,
+                ));
+            }
+        }
+
+        result
+    }
+
+    fn build_filter_candidates(&self) -> (Vec<usize>, bool) {
+        if self.filter_mode != FilterMode::UserOnly {
+            return ((0..self.flat_nodes.len()).collect(), false);
+        }
+
+        let entries: Vec<SessionEntry> = self.flat_nodes.iter().map(|flat| flat.node.entry.clone()).collect();
+        let leaf = match self.current_leaf_id.as_ref() {
+            Some(id) => LeafSelection::Id(id),
+            None => LeafSelection::None,
+        };
+        let context_entries = build_context_entries(&entries, leaf);
+        if !context_entries.iter().any(|entry| entry.entry_type() == "compaction") {
+            return ((0..self.flat_nodes.len()).collect(), false);
+        }
+
+        let nodes_by_id = self.flat_indices_by_id();
+        let nodes = context_entries
+            .iter()
+            .filter_map(|entry| nodes_by_id.get(&entry.id().cloned().unwrap_or_default()).copied())
+            .collect();
+        (nodes, true)
+    }
+
+    fn should_hide_tool_only_assistant(&self, flat_node: &FlatNode) -> bool {
+        let entry = &flat_node.node.entry;
+        let Some(message) = assistant_message(entry) else {
+            return false;
+        };
+        if entry.id() == self.current_leaf_id.as_ref() {
+            return false;
+        }
+        let has_text = has_text_content(&message);
+        let is_error_or_aborted = !matches!(message.stop_reason, StopReason::Stop | StopReason::ToolUse);
+        !has_text && !is_error_or_aborted
+    }
+
+    fn matches_filter_mode(&self, flat_node: &FlatNode) -> bool {
+        let entry = &flat_node.node.entry;
+        let is_settings = is_settings_entry(entry);
+        match self.filter_mode {
+            FilterMode::UserOnly => {
+                (entry.entry_type() == "message"
+                    && entry_message(entry).is_some_and(|message| message.role() == "user"))
+                    || (self.is_compacted_user_view && entry.entry_type() == "compaction")
+            }
+            FilterMode::NoTools => {
+                !is_settings
+                    && !(entry.entry_type() == "message"
+                        && entry_message(entry).is_some_and(|m| m.role() == "toolResult"))
+            }
+            FilterMode::LabeledOnly => flat_node.node.label.is_some(),
+            FilterMode::All => true,
+            FilterMode::Default => !is_settings,
+        }
+    }
+
+    fn matches_search(flat_node: &FlatNode, search_tokens: &[JsString]) -> bool {
+        if search_tokens.is_empty() {
+            return true;
+        }
+        let node_text = Self::get_searchable_text(&flat_node.node).to_lowercase();
+        search_tokens.iter().all(|token| node_text.contains(token))
+    }
+
+    pub(super) fn apply_filter(&mut self) {
+        if !self.filtered_indices.is_empty() {
+            self.last_selected_id = self
+                .selected_flat_index()
+                .map(|index| self.flat_nodes[*index].entry_id())
+                .or_else(|| self.last_selected_id.clone());
+        }
+
+        let search_tokens: Vec<JsString> = pi_js_compat::string::split_js_whitespace(&self.search_query.to_lowercase())
+            .into_iter()
+            .collect();
+        let (candidates, is_compacted_user_view) = self.build_filter_candidates();
+        self.is_compacted_user_view = is_compacted_user_view;
+
+        let mut filtered: Vec<usize> = candidates
+            .into_iter()
+            .filter(|index| {
+                let flat = &self.flat_nodes[*index];
+                !self.should_hide_tool_only_assistant(flat)
+                    && self.matches_filter_mode(flat)
+                    && Self::matches_search(flat, &search_tokens)
+            })
+            .collect();
+
+        if !self.folded_nodes.is_empty() {
+            let mut skip_set: HashSet<JsString> = HashSet::new();
+            for flat in &self.flat_nodes {
+                let id = flat.entry_id();
+                let parent_id = flat.node.entry.parent_id();
+                if let Some(parent_id) = parent_id
+                    && (self.folded_nodes.contains(parent_id) || skip_set.contains(parent_id))
+                {
+                    skip_set.insert(id);
+                }
+            }
+            filtered.retain(|index| !skip_set.contains(&self.flat_nodes[*index].entry_id()));
+        }
+        self.filtered_indices = filtered;
+
+        self.recalculate_visual_structure();
+
+        if let Some(last_selected_id) = self.last_selected_id.clone().filter(|id| !id.is_empty()) {
+            self.selected_index = self.find_nearest_visible_index(Some(&last_selected_id)) as f64;
+        } else if self.selected_index >= self.filtered_indices.len() as f64 {
+            self.selected_index = self.filtered_indices.len().saturating_sub(1) as f64;
+        }
+
+        if !self.filtered_indices.is_empty() {
+            self.last_selected_id = self
+                .selected_flat_index()
+                .map(|index| self.flat_nodes[*index].entry_id())
+                .or_else(|| self.last_selected_id.clone());
+        }
+    }
+
+    fn recalculate_visual_structure(&mut self) {
+        if self.filtered_indices.is_empty() {
+            return;
+        }
+        if self.is_compacted_user_view {
+            self.recalculate_compacted_user_structure();
+        } else {
+            self.recalculate_legacy_visual_structure();
+        }
+    }
+
+    fn recalculate_legacy_visual_structure(&mut self) {
+        let visible_ids: HashSet<JsString> = self
+            .filtered_indices
+            .iter()
+            .map(|index| self.flat_nodes[*index].entry_id())
+            .collect();
+        let entry_map = self.flat_indices_by_id();
+
+        let mut visible_parent: HashMap<JsString, Option<JsString>> = HashMap::new();
+        let mut visible_children: HashMap<Option<JsString>, Vec<JsString>> = HashMap::new();
+        visible_children.insert(None, Vec::new());
+
+        for index in &self.filtered_indices {
+            let node_id = self.flat_nodes[*index].entry_id();
+            let ancestor_id = self.find_visible_ancestor(&node_id, &entry_map, &visible_ids);
+            visible_parent.insert(node_id.clone(), ancestor_id.clone());
+            visible_children.entry(ancestor_id).or_default().push(node_id);
+        }
+
+        let visible_root_ids = visible_children.get(&None).cloned().unwrap_or_default();
+        self.multiple_roots = visible_root_ids.len() > 1;
+
+        type StackItem = (JsString, usize, bool, bool, bool, Vec<GutterInfo>, bool);
+        let mut stack: Vec<StackItem> = Vec::new();
+        for (index, root_id) in visible_root_ids.iter().enumerate().rev() {
+            let is_last = index == visible_root_ids.len() - 1;
+            stack.push((
+                root_id.clone(),
+                usize::from(self.multiple_roots),
+                self.multiple_roots,
+                self.multiple_roots,
+                is_last,
+                Vec::new(),
+                self.multiple_roots,
+            ));
+        }
+
+        while let Some((node_id, indent, just_branched, show_connector, is_last, gutters, is_virtual_root_child)) =
+            stack.pop()
+        {
+            let Some(flat_index) = entry_map.get(&node_id).copied() else {
+                continue;
+            };
+            {
+                let flat = &mut self.flat_nodes[flat_index];
+                flat.indent = indent;
+                flat.show_connector = show_connector;
+                flat.is_last = is_last;
+                flat.gutters = gutters.clone();
+                flat.is_virtual_root_child = is_virtual_root_child;
+            }
+
+            let children = visible_children.get(&Some(node_id)).cloned().unwrap_or_default();
+            let multiple_children = children.len() > 1;
+            let child_indent = if multiple_children || (just_branched && indent > 0) {
+                indent + 1
+            } else {
+                indent
+            };
+
+            let child_gutters = self.child_gutters(indent, show_connector, is_virtual_root_child, is_last, gutters);
+
+            for (index, child) in children.iter().enumerate().rev() {
+                let child_is_last = index == children.len() - 1;
+                stack.push((
+                    child.clone(),
+                    child_indent,
+                    multiple_children,
+                    multiple_children,
+                    child_is_last,
+                    child_gutters.clone(),
+                    false,
+                ));
+            }
+        }
+
+        self.visible_parent_map = visible_parent;
+        self.visible_children_map = visible_children;
+    }
+
+    fn recalculate_compacted_user_structure(&mut self) {
+        let entry_ids: Vec<JsString> = self
+            .filtered_indices
+            .iter()
+            .map(|index| self.flat_nodes[*index].entry_id())
+            .collect();
+        let mut visible_children: HashMap<Option<JsString>, Vec<JsString>> = HashMap::new();
+        visible_children.insert(None, entry_ids.clone());
+
+        self.multiple_roots = false;
+        self.visible_parent_map = entry_ids.iter().map(|entry_id| (entry_id.clone(), None)).collect();
+        for index in &self.filtered_indices {
+            let flat = &mut self.flat_nodes[*index];
+            flat.indent = 0;
+            flat.show_connector = false;
+            flat.is_last = true;
+            flat.gutters = Vec::new();
+            flat.is_virtual_root_child = false;
+            visible_children.insert(Some(flat.entry_id()), Vec::new());
+        }
+        self.visible_children_map = visible_children;
+    }
+
+    fn get_searchable_text(node: &SessionTreeNode) -> JsString {
+        let entry = &node.entry;
+        let mut parts: Vec<JsString> = Vec::new();
+        if let Some(label) = &node.label {
+            parts.push(label.clone());
+        }
+
+        match entry.known().as_deref() {
+            Some(KnownSessionEntry::Message(message)) => {
+                let message = message.message.as_ref();
+                parts.push(message.role());
+                parts.push(slice_utf16(&extract_message_full_content(message), 200));
+                if message.role() == "bashExecution"
+                    && let AgentMessage::Custom(object) = message
+                    && let Some(command) = object.get("command").and_then(JsValue::as_string)
+                {
+                    parts.push(command.to_owned());
+                }
+            }
+            Some(KnownSessionEntry::CustomMessage(entry)) => {
+                parts.push(entry.custom_type.clone());
+                parts.push(match &entry.content {
+                    CustomMessageContent::Text(text) => text.clone(),
+                    CustomMessageContent::Blocks(_) => {
+                        slice_utf16(&extract_custom_message_content(&entry.content), 200)
+                    }
+                });
+            }
+            Some(KnownSessionEntry::Compaction(entry)) => {
+                parts.push(JsString::from("compaction"));
+                parts.push(entry.summary.clone());
+            }
+            Some(KnownSessionEntry::BranchSummary(entry)) => {
+                parts.push(JsString::from("branch summary"));
+                parts.push(entry.summary.clone());
+            }
+            Some(KnownSessionEntry::SessionInfo(entry)) => {
+                parts.push(JsString::from("title"));
+                if let Some(name) = &entry.name {
+                    parts.push(name.clone());
+                }
+            }
+            Some(KnownSessionEntry::ModelChange(entry)) => {
+                parts.push(JsString::from("model"));
+                parts.push(entry.model_id.clone());
+            }
+            Some(KnownSessionEntry::ThinkingLevelChange(entry)) => {
+                parts.push(JsString::from("thinking"));
+                parts.push(entry.thinking_level.clone());
+            }
+            Some(KnownSessionEntry::Custom(entry)) => {
+                parts.push(JsString::from("custom"));
+                parts.push(entry.custom_type.clone());
+            }
+            Some(KnownSessionEntry::Label(entry)) => {
+                parts.push(JsString::from("label"));
+                parts.push(entry.label.clone().unwrap_or_default());
+            }
+            None => {}
+        }
+
+        JsString::join(parts, " ")
+    }
+}
