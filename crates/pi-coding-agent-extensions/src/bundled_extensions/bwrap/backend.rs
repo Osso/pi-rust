@@ -130,6 +130,8 @@ fn build_bwrap_arguments(
         arguments.extend(build_read_only_mount_arguments(path, cwd)?);
     }
     arguments.extend(build_workspace_mount_arguments(cwd, options.profile));
+    // The sandbox root is a tmpfs; without this, writes outside the mounts succeed and vanish on exit.
+    arguments.extend(["--remount-ro", "/"].into_iter().map(JsString::from));
     arguments.push("--chdir".into());
     arguments.push(cwd.into());
     arguments.push("--".into());
