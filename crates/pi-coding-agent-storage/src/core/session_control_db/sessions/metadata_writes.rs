@@ -1,4 +1,4 @@
-//! Session metadata writes: full rows, model, thinking level, sandbox profile and goal.
+//! Session metadata writes (full rows, model, thinking level), and reads and writes of the sandbox profile and goal columns.
 
 use super::*;
 

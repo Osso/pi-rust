@@ -1,4 +1,4 @@
-//! Session metadata reads, listings and lookups by id or name.
+//! Session metadata reads, listings and lookups by id or name, and the indexed-session-root marker.
 
 use super::*;
 
