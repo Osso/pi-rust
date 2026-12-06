@@ -609,10 +609,7 @@ fn build_git_mount_arguments(
     home_dir: Option<&JsString>,
 ) -> Result<Vec<JsString>, JsString> {
     let writable = profile.0 == SandboxProfileName::WorkspaceWrite;
-    let mut mounts = Vec::new();
-    if let Some(common_dir) = find_git_common_dir(Path::new(&encode_node_utf8(cwd))) {
-        mounts.push(common_dir);
-    }
+    let mut mounts = find_git_mounts(Path::new(&encode_node_utf8(cwd)));
     if writable {
         let home = match home_dir {
             Some(home) => home.clone(),
@@ -625,6 +622,14 @@ fn build_git_mount_arguments(
     }
     let bind_mode = if writable { "--bind" } else { "--ro-bind" };
     let mut arguments = Vec::new();
+    if !mounts.is_empty() {
+        // Each bind is its own mount, so git would stop discovery at the cwd's mount boundary.
+        arguments.extend(
+            ["--setenv", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "1"]
+                .into_iter()
+                .map(JsString::from),
+        );
+    }
     for mount in mounts.iter().filter(|mount| !mount.starts_with(encode_node_utf8(cwd))) {
         let mount = JsString::from(mount.to_string_lossy().into_owned());
         arguments.extend(create_parent_directory_arguments(&mount));
@@ -633,17 +638,25 @@ fn build_git_mount_arguments(
     Ok(arguments)
 }
 
-/// Resolves the nearest `.git` above `cwd` to the directory holding refs and objects:
-/// the `.git` directory itself, or for a worktree/submodule `.git` file its gitdir's `commondir`.
-fn find_git_common_dir(cwd: &Path) -> Option<std::path::PathBuf> {
-    let dot_git = cwd
+/// Finds the nearest `.git` above `cwd` and the paths git needs from it: a `.git` directory itself, or
+/// for a worktree/submodule `.git` file both that file (git discovers the repository through it) and
+/// its gitdir's `commondir`, which holds refs and objects.
+fn find_git_mounts(cwd: &Path) -> Vec<std::path::PathBuf> {
+    let Some(dot_git) = cwd
         .ancestors()
         .map(|directory| directory.join(".git"))
-        .find(|path| path.exists())?;
+        .find(|path| path.exists())
+    else {
+        return Vec::new();
+    };
     if dot_git.is_dir() {
-        return Some(dot_git);
+        return vec![dot_git];
     }
-    let content = std::fs::read_to_string(&dot_git).ok()?;
+    read_gitfile_common_dir(&dot_git).map_or_else(Vec::new, |common_dir| vec![dot_git, common_dir])
+}
+
+fn read_gitfile_common_dir(dot_git: &Path) -> Option<std::path::PathBuf> {
+    let content = std::fs::read_to_string(dot_git).ok()?;
     let git_dir = dot_git.parent()?.join(content.strip_prefix("gitdir:")?.trim());
     let common_dir = match std::fs::read_to_string(git_dir.join("commondir")) {
         Ok(relative) => git_dir.join(relative.trim()),

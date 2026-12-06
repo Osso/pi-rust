@@ -119,11 +119,13 @@ fn git_repo_with_worktree(root: &Path) -> (std::path::PathBuf, std::path::PathBu
 }
 
 #[tokio::test]
-async fn workspace_write_commits_from_a_git_worktree() {
+async fn workspace_write_commits_from_a_git_worktree_subdirectory() {
     let folders = folders();
     let (main, worktree) = git_repo_with_worktree(&folders.outside);
+    let subdirectory = worktree.join("sub");
+    std::fs::create_dir(&subdirectory).unwrap();
     let command = format!("touch b && {GIT} add b && {GIT} commit -qm feat");
-    let code = run_sandboxed(SandboxProfileName::WorkspaceWrite, &worktree, &command).await;
+    let code = run_sandboxed(SandboxProfileName::WorkspaceWrite, &subdirectory, &command).await;
     assert_eq!(code, Some(0.0));
     let log = std::process::Command::new("git")
         .args(["log", "-1", "--format=%s", "feat"])
