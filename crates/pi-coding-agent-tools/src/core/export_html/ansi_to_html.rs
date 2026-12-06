@@ -345,56 +345,57 @@ fn parse_leading_integer(part: &str) -> f64 {
 fn apply_sgr(params: &[f64], style: &mut TextStyle) {
     let mut index = 0;
     while index < params.len() {
-        let code = params[index];
-        let extended_256 = params.get(index + 1) == Some(&5.0) && params.len() > index + 2;
-        let extended_rgb = params.get(index + 1) == Some(&2.0) && params.len() > index + 4;
-        if code == 0.0 {
-            style.reset();
-        } else if code == 1.0 {
-            style.bold = true;
-        } else if code == 2.0 {
-            style.dim = true;
-        } else if code == 3.0 {
-            style.italic = true;
-        } else if code == 4.0 {
-            style.underline = true;
-        } else if code == 22.0 {
+        index += apply_sgr_code(params, index, style) + 1;
+    }
+}
+
+/// Applies `params[index]`; returns how many following parameters it consumed.
+fn apply_sgr_code(params: &[f64], index: usize, style: &mut TextStyle) -> usize {
+    // Parameters are ASCII digits only, so every code is a non-negative integer.
+    let code = params[index] as u32;
+    match code {
+        0 => style.reset(),
+        1 => style.bold = true,
+        2 => style.dim = true,
+        3 => style.italic = true,
+        4 => style.underline = true,
+        22 => {
             style.bold = false;
             style.dim = false;
-        } else if code == 23.0 {
-            style.italic = false;
-        } else if code == 24.0 {
-            style.underline = false;
-        } else if (30.0..=37.0).contains(&code) {
-            style.fg = Some(ANSI_COLORS[(code - 30.0) as usize].to_owned());
-        } else if code == 38.0 {
-            if extended_256 {
-                style.fg = Some(color256_to_hex(params[index + 2]));
-                index += 2;
-            } else if extended_rgb {
-                style.fg = Some(rgb_css(params[index + 2], params[index + 3], params[index + 4]));
-                index += 4;
-            }
-        } else if code == 39.0 {
-            style.fg = None;
-        } else if (40.0..=47.0).contains(&code) {
-            style.bg = Some(ANSI_COLORS[(code - 40.0) as usize].to_owned());
-        } else if code == 48.0 {
-            if extended_256 {
-                style.bg = Some(color256_to_hex(params[index + 2]));
-                index += 2;
-            } else if extended_rgb {
-                style.bg = Some(rgb_css(params[index + 2], params[index + 3], params[index + 4]));
-                index += 4;
-            }
-        } else if code == 49.0 {
-            style.bg = None;
-        } else if (90.0..=97.0).contains(&code) {
-            style.fg = Some(ANSI_COLORS[(code - 90.0 + 8.0) as usize].to_owned());
-        } else if (100.0..=107.0).contains(&code) {
-            style.bg = Some(ANSI_COLORS[(code - 100.0 + 8.0) as usize].to_owned());
         }
-        index += 1;
+        23 => style.italic = false,
+        24 => style.underline = false,
+        30..=37 => style.fg = Some(ANSI_COLORS[(code - 30) as usize].to_owned()),
+        38 | 48 => {
+            let Some((color, consumed)) = extended_color(params, index) else {
+                return 0;
+            };
+            if code == 38 {
+                style.fg = Some(color);
+            } else {
+                style.bg = Some(color);
+            }
+            return consumed;
+        }
+        39 => style.fg = None,
+        40..=47 => style.bg = Some(ANSI_COLORS[(code - 40) as usize].to_owned()),
+        49 => style.bg = None,
+        90..=97 => style.fg = Some(ANSI_COLORS[(code - 90 + 8) as usize].to_owned()),
+        100..=107 => style.bg = Some(ANSI_COLORS[(code - 100 + 8) as usize].to_owned()),
+        _ => {}
+    }
+    0
+}
+
+/// `38;5;n` / `38;2;r;g;b` (and the `48` forms): the color and its parameter count.
+fn extended_color(params: &[f64], index: usize) -> Option<(String, usize)> {
+    let mode = *params.get(index + 1)?;
+    if mode == 5.0 && params.len() > index + 2 {
+        Some((color256_to_hex(params[index + 2]), 2))
+    } else if mode == 2.0 && params.len() > index + 4 {
+        Some((rgb_css(params[index + 2], params[index + 3], params[index + 4]), 4))
+    } else {
+        None
     }
 }
 
