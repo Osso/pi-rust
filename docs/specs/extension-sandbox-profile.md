@@ -5,5 +5,6 @@
 - [x] Persist a session override before applying it to live settings; configured global/project writes use the matching settings scope.
 - [x] Update the current UI's bwrap status with its own theme; restricted profiles on unsupported platforms use the frozen error status.
 - [x] Reject stale contexts before mutation; propagate persistence, settings and UI errors through existing carriers.
+- [x] Sandboxed bash under `read-only` cannot write the workspace; under `workspace-write` it writes the workspace but not paths outside it. Proof: `crates/pi-coding-agent/tests/bwrap_profiles.rs`.
 
 Source: frozen `4f9e6f8a4` runner.ts:949–973. Proof: [traceability](../porting/traceability/extensions-runner.md#sandbox-setter-audit-2026-10-25).
