@@ -268,19 +268,11 @@ impl AgentSession {
                     ..Default::default()
                 };
                 let selection = ui
-                    .select(
-                        &title,
-                        &["Allow once".into(), "Allow always".into(), "Deny".into()],
-                        Some(&options),
-                    )
+                    .select(&title, &["Allow once".into(), "Deny".into()], Some(&options))
                     .await
                     .map_err(crate::core::extensions::types::HandlerError::from)?;
                 match selection.as_ref() {
                     Some(choice) if choice == "Allow once" => Ok(None),
-                    Some(choice) if choice == "Allow always" => {
-                        session.spawn_allow_always_agent(&event);
-                        Ok(None)
-                    }
                     _ => Ok(Some(crate::core::extensions::types::ToolCallEventResult {
                         block: Some(true),
                         input: None,
@@ -298,26 +290,6 @@ impl AgentSession {
             .and_then(|entry| entry.definition.approval_kind);
         approval_kind == Some(crate::core::extensions::types::ApprovalKind::ReadOnly)
             && SUPERVISOR_AUTO_APPROVED_READ_ONLY_TOOLS.contains(&event.tool_name.as_str())
-    }
-
-    pub(super) fn spawn_allow_always_agent(&self, event: &ToolCallEvent) {
-        let Some(tool) = lock(&self.inner.tool_registry).get("spawn_agent").cloned() else {
-            return;
-        };
-        let params = serde_json::json!({
-            "agentType": "permission-config",
-            "displayName": "Allow command",
-            "prompt": build_allow_always_agent_prompt(&self.inner.cwd, &event.input, event.tool_name.as_str()),
-        });
-        let tool_call_id = format!("allow-always:{}", event.tool_call_id);
-        tokio::spawn(async move {
-            let result = tool
-                .execute(tool_call_id, params.into(), None, Arc::new(|_| Ok(())), None)
-                .await;
-            if let Err(error) = result {
-                eprintln!("Failed to spawn allow-always agent: {error}");
-            }
-        });
     }
 
     pub(super) fn create_tool_approval_llm_reviewer(

@@ -4935,7 +4935,7 @@ async fn update_compaction_summary_returns_the_persistence_error() {
 }
 
 // ---------------------------------------------------------------------------
-// Human "Allow always" and read-only LLM auto-approval
+// Human approval choices and read-only LLM auto-approval
 // ---------------------------------------------------------------------------
 
 #[derive(Default)]
@@ -4992,73 +4992,19 @@ impl ExtensionUiContext for PendingApprovalUi {
     }
 }
 
-struct SpawnRecorderTool {
-    calls: Arc<std::sync::Mutex<Vec<(String, JsValue)>>>,
-}
-
-impl pi_agent_core::agent::types::AgentTool for SpawnRecorderTool {
-    fn name(&self) -> &str {
-        "spawn_agent"
-    }
-
-    fn description(&self) -> pi_js_compat::js_json::JsString {
-        "Spawn a background agent".into()
-    }
-
-    fn parameters(&self) -> &serde_json::Value {
-        static PARAMETERS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-        PARAMETERS.get_or_init(|| {
-            json!({
-                "type": "object",
-                "properties": {
-                    "agentType": {"type": "string"},
-                    "displayName": {"type": "string"},
-                    "prompt": {"type": "string"}
-                },
-                "required": ["prompt"]
-            })
-        })
-    }
-
-    fn label(&self) -> pi_js_compat::js_json::JsString {
-        "Spawn Agent".into()
-    }
-
-    fn execute(
-        &self,
-        tool_call_id: String,
-        params: JsValue,
-        _signal: Option<pi_js_compat::abort::AbortSignal>,
-        _on_update: pi_agent_core::agent::types::AgentToolUpdateCallback,
-        _execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
-    ) -> pi_ai::request::BoxFuture<
-        'static,
-        Result<pi_agent_core::agent::types::AgentToolResult, pi_agent_core::agent::types::ToolError>,
-    > {
-        self.calls.lock().unwrap().push((tool_call_id, params));
-        Box::pin(async move { Ok(pi_agent_core::agent::types::AgentToolResult::text("spawned")) })
-    }
-}
-
 #[tokio::test]
-async fn human_allow_always_spawns_the_permission_config_agent() {
+async fn human_approval_offers_allow_once_or_deny_and_runs_the_tool_once() {
     let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let spawned = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let ui = Arc::new(ScriptedApprovalUi::with_selection("Allow always"));
+    let ui = Arc::new(ScriptedApprovalUi::with_selection("Allow once"));
     let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
     settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
     settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("ask-me")));
     let fixture = fixture_with(
         settings,
-        vec![
-            Arc::new(PermissionEchoTool {
-                executed: Arc::clone(&executed),
-            }),
-            Arc::new(SpawnRecorderTool {
-                calls: Arc::clone(&spawned),
-            }),
-        ],
-        Some(vec!["echo".to_owned(), "spawn_agent".to_owned()]),
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
         None,
     )
     .await;
@@ -5094,40 +5040,12 @@ async fn human_allow_always_spawns_the_permission_config_agent() {
         .expect("prompt");
 
     assert_eq!(executed.lock().unwrap().as_slice(), ["hello".to_owned()]);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while spawned.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-    let spawned = spawned.lock().unwrap().clone();
-    assert_eq!(spawned.len(), 1, "expected one allow-always spawn");
-    let (tool_call_id, params) = &spawned[0];
-    assert_eq!(tool_call_id, "allow-always:call-1");
-    assert_eq!(
-        params.get("agentType").and_then(JsValue::as_string),
-        Some(&JsString::from("permission-config"))
-    );
-    assert_eq!(
-        params.get("displayName").and_then(JsValue::as_string),
-        Some(&JsString::from("Allow command"))
-    );
-    let prompt = params.get("prompt").and_then(JsValue::as_string).expect("prompt");
-    assert!(
-        prompt.contains("Target project: /syncthing/Sync/Projects/claude/claude-bash-hook"),
-        "prompt: {prompt:?}"
-    );
-    assert!(prompt.contains("Original cwd: "), "prompt: {prompt:?}");
-    assert!(prompt.contains("Tool name: echo"), "prompt: {prompt:?}");
-    assert!(prompt.contains("\"text\": \"hello\""), "prompt: {prompt:?}");
     let expected_input = "{\n  \"1\": 1,\n  \"2\": 2,\n  \"text\": \"hello\"\n}";
-    assert!(prompt.contains(expected_input), "prompt: {prompt:?}");
     let titles = ui.titles.lock().unwrap().clone();
     assert_eq!(titles.len(), 1);
     assert_eq!(titles[0], format!("Approve echo?\n{expected_input}"));
     let options = ui.options.lock().unwrap().clone();
-    assert_eq!(
-        options[0],
-        ["Allow once".to_owned(), "Allow always".to_owned(), "Deny".to_owned()]
-    );
+    assert_eq!(options[0], ["Allow once".to_owned(), "Deny".to_owned()]);
 }
 
 #[tokio::test]

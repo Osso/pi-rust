@@ -11,6 +11,7 @@ The frozen `coding-agent/src/core/agent-session-tool-approval.ts` module routes 
 - [x] Preserve handler input rewrites. A blocking result stops later handlers; otherwise, delegated review allows the tool without running ordinary approval policy.
 - [x] Missing, empty, conflicting, unloaded, handler-less, or throwing authorities fail closed, including under auto-approve. No registration keeps existing policy behavior.
 - [x] Preserve approval-review behavior for permission-prompt tools, registered reviewers, human choices, read-only LLM auto-approval, Supervisor requests, and escalation.
+- [x] The human approval dialog offers exactly `Allow once` and `Deny`; any other answer, including a dismissed dialog, denies the call. There is no persistent "Allow always" rule; sandbox profiles are the persistent restriction (user decision 2026-12-06).
 - [x] Dismiss a pending human approval dialog when the run aborts, so `abort` settles the turn without running the tool.
 - [x] Omit absent optional Supervisor payload fields; preserve an empty `currentUserRequest` value and the frozen approval timeout.
 
@@ -30,7 +31,7 @@ The frozen `coding-agent/src/core/agent-session-tool-approval.ts` module routes 
 
 - `crates/pi-coding-agent/tests/agent_session.rs::pending_human_approval_does_not_count_against_thinking_phase_timeout`
 - `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_abort_cancels_a_pending_tool_approval`
-- `crates/pi-coding-agent/tests/agent_session.rs::human_allow_always_spawns_the_permission_config_agent`
+- `crates/pi-coding-agent/tests/agent_session.rs::human_approval_offers_allow_once_or_deny_and_runs_the_tool_once`
 - `crates/pi-coding-agent/tests/agent_session.rs::human_approval_ui_errors_abort_the_tool_call`
 - `crates/pi-coding-agent/tests/agent_session.rs::human_denial_blocks_tool_execution`
 - `crates/pi-coding-agent/tests/agent_session.rs::tool_approval_authority_routes_only_target_handlers_and_preserves_input_rewrites`

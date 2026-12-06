@@ -195,29 +195,6 @@ pub struct ToolDefinition {
 const SUPERVISOR_AUTO_APPROVED_READ_ONLY_TOOLS: [&str; 7] =
     ["find", "grep", "ls", "outline", "read", "references", "symbol"];
 
-fn build_allow_always_agent_prompt(cwd: &JsString, input: &JsObject, tool_name: &str) -> JsString {
-    let input = pi_js_compat::js_json::stringify_lossless_pretty(&JsValue::Object(input.clone()));
-    JsString::join(
-        [
-            "Add a persistent allow rule for a command that was approved with Allow always in Pi.".into(),
-            JsString::default(),
-            "Target project: /syncthing/Sync/Projects/claude/claude-bash-hook".into(),
-            js_format!("Original cwd: {}", cwd),
-            js_format!("Tool name: {}", tool_name),
-            "Tool input:".into(),
-            input.into(),
-            JsString::default(),
-            "Requirements:".into(),
-            "- Add the narrowest safe allow rule for this exact workflow.".into(),
-            "- Do not broaden access beyond what the approved command requires.".into(),
-            "- Preserve deny/protected-path precedence.".into(),
-            "- Run the relevant claude-bash-hook tests/checks.".into(),
-            "- Commit the verified config or code change if repository rules allow committing.".into(),
-        ],
-        "\n",
-    )
-}
-
 fn builtin_source_info(name: &str) -> crate::core::source_info::SourceInfo {
     create_synthetic_source_info(
         &JsString::from(format!("<builtin:{name}>")),
