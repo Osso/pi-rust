@@ -399,20 +399,24 @@ fn grep_abort_running_process(bin: &std::path::Path, temp: &tempfile::TempDir) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let controller = AbortController::new();
-        let task = tokio::spawn(GrepTool::new(temp.path().to_str().unwrap()).execute(
+        let mut task = tokio::spawn(GrepTool::new(temp.path().to_str().unwrap()).execute(
             "abort".into(),
             json!({"pattern":"x"}),
             Some(controller.signal()),
             Arc::new(|_| Ok(())),
             None,
         ));
-        tokio::time::timeout(Duration::from_secs(5), async {
+        // Hang guard only; a grep that ends before rg starts reports its own result.
+        let started = async {
             while !ready.exists() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
-        })
-        .await
-        .unwrap();
+        };
+        tokio::select! {
+            () = started => {}
+            finished = &mut task => panic!("grep ended before rg started: {:?}", finished.map(|result| result.map(|_| ()))),
+            () = tokio::time::sleep(Duration::from_secs(30)) => panic!("fake rg did not start within 30 s"),
+        }
         controller.abort(None);
         let error = tokio::time::timeout(Duration::from_secs(5), task)
             .await
