@@ -120,6 +120,109 @@ async fn spawn_rpc_and_stop_preserve_record_lifecycle() {
 }
 
 #[tokio::test]
+async fn handler_stream_delivers_events_dialogs_and_command_response() {
+    use pi_orchestrator::{handler::OrchestratorHandler, ipc::server::IpcRequestHandler};
+
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage(dir.path().join("state").to_str().unwrap().into());
+    let supervisor = OrchestratorSupervisor::new(
+        storage.clone(),
+        disabled_radius(storage),
+        SupervisorOptions {
+            now: Arc::new(|| "2026-10-21T00:00:00.000Z".into()),
+            id: Arc::new(|| Ok("instance".into())),
+            spawn: Arc::new(|cwd| {
+                // A private RPC peer. It emits a distinct event when it receives a UI answer.
+                let mut command = tokio::process::Command::new("python3");
+                command.args(["-u", "-c", include_str!("fixtures/handler_peer.py")]);
+                RpcProcessInstance::spawn_command(&mut command, cwd)
+            }),
+        },
+    );
+    let cwd = dir.path().to_str().unwrap();
+    let spawn = handle_ipc_request(&supervisor, json!({"type":"spawn","cwd":cwd,"label":"work"}))
+        .await
+        .unwrap();
+    let summary = json!({"id":"instance","status":"online","cwd":cwd,"label":"work","sessionId":"session","sessionFile":"/tmp/fake.jsonl"});
+    assert_eq!(spawn, json!({"type":"spawn_result","ok":true,"instance":summary}));
+    assert_eq!(
+        handle_ipc_request(&supervisor, json!({"type":"rpc_stream","instanceId":"instance"}))
+            .await
+            .unwrap(),
+        json!({"type":"rpc_ready","ok":true,"instance":summary})
+    );
+    assert_eq!(
+        handle_ipc_request(&supervisor, json!({"type":"status","instanceId":"instance"}))
+            .await
+            .unwrap(),
+        json!({"type":"status_result","ok":true,"instance":summary})
+    );
+    assert_eq!(
+        handle_ipc_request(&supervisor, json!({"type":"list"})).await.unwrap(),
+        json!({"type":"list_result","ok":true,"instances":[summary]})
+    );
+
+    let record = supervisor.get_instance(&"instance".into()).unwrap().unwrap();
+    assert_eq!(record["createdAt"], json!("2026-10-21T00:00:00.000Z"));
+    assert_eq!(record["lastSeenAt"], record["createdAt"]);
+    let session = json!({"sessionId":"session","sessionFile":"/tmp/fake.jsonl"});
+    let response = handle_ipc_request(
+        &supervisor,
+        json!({"type":"rpc","instanceId":"instance","command":{"type":"get_state","id":"rpc"}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        response,
+        json!({"type":"rpc_result","ok":true,"response":{"type":"response","id":"rpc","command":"get_state","success":true,"data":session}})
+    );
+
+    let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = messages.clone();
+    let stream = OrchestratorHandler(supervisor.clone())
+        .open_rpc_stream(&"instance".into(), Arc::new(move |v| sink.lock().unwrap().push(v)))
+        .unwrap();
+    stream
+        .handle_request(json!({"type":"abort","id":"stream"}))
+        .await
+        .unwrap();
+    let response = json!({"type":"response","id":"stream","command":"abort","success":true,"data":{"sessionId":"session","sessionFile":"/tmp/fake.jsonl"}});
+    assert_eq!(
+        *messages.lock().unwrap(),
+        vec![
+            json!({"type":"turn_end","id":"stream"}),
+            json!({"type":"extension_ui_request","id":"ui","method":"confirm","title":"Test"}),
+            response,
+        ]
+    );
+    stream
+        .handle_request(json!({"type":"extension_ui_response","id":"ui","confirmed":true}))
+        .await
+        .unwrap();
+    // A subsequent command response is a barrier for all earlier child output.
+    stream
+        .handle_request(json!({"type":"get_state","id":"barrier"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        messages.lock().unwrap()[3..],
+        [
+            json!({"type":"ui_answer_received","id":"ui","confirmed":true}),
+            json!({"type":"response","id":"barrier","command":"get_state","success":true,"data":session}),
+        ]
+    );
+    stream.close();
+    assert_eq!(
+        handle_ipc_request(&supervisor, json!({"type":"stop","instanceId":"instance"}))
+            .await
+            .unwrap(),
+        json!({"type":"stop_result","ok":true,"instanceId":"instance"})
+    );
+    assert!(supervisor.list_instances().unwrap().is_empty());
+    supervisor.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn supervisor_stream_does_not_send_responses_to_session_event_subscribers() {
     let dir = tempfile::tempdir().unwrap();
     let supervisor = create(Storage(JsString::from(

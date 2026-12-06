@@ -10,6 +10,7 @@ The [direct-provider removal decision](retired-direct-providers.md) excludes the
 - [x] Preserve first-value query parsing, two-part hash parsing, empty-manual second prompts, omitted-manual callback waiting, and manual non-Error wrapping.
 - [x] Close browser listeners before waiting for token exchange results, releasing the listening port before close returns without a scheduler turn; preserve Codex's classified onAuth-before-finally leak. Reject empty callback codes without settling the flow. Anthropic bind failures retain Node listen fields.
 - [x] Keep fetch, body-read and JSON rejection catches at their exact source boundaries, including recursive branded Anthropic causes, shared SyntaxErrors and Codex status-text error-body handling. Derive Codex expiry after the token response.
+- [x] Wrap legacy refresh rejection in an Error containing the provider ID and the rejection message, retaining the original cause (including default abort code, false, raw UTF-16 strings and native error fields). If string conversion itself throws, propagate that TypeError.
 
 ## How it works
 
@@ -26,7 +27,9 @@ The [direct-provider removal decision](retired-direct-providers.md) excludes the
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/{oauth_repin_edges,public_oauth_types,oauth_registry,anthropic_oauth,openai_codex_oauth}.rs`.
-- `oauth_abort_wrapper`, `auth_types_contract`, and app `auth_codex_credential_order`: auth and credential contracts.
+- `crates/pi-ai/tests/oauth_abort_wrapper.rs::legacy_refresh_wrapper_preserves_abort_causes_and_string_conversion`: legacy refresh rejection wrapping.
+- `crates/pi-ai/tests/auth_types_contract.rs`: auth callback and store contracts.
+- `crates/pi-coding-agent/tests/auth_codex_credential_order.rs`: Codex credential fields and ordered persistence.
 
 ## Known gaps (current cycle)
 

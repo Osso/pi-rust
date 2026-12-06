@@ -36,7 +36,7 @@ The client follows frozen `packages/coding-agent/src/modes/rpc/rpc-client.ts` an
 - `crates/pi-coding-agent/tests/print_mode_wire.rs::rpc_client_decodes_detachment_from_native_server`: the client decodes the detach response.
 - `crates/pi-coding-agent/tests/print_mode_wire.rs::rpc_client_export_path_retains_unpaired_units`: export response paths preserve unpaired UTF-16 units.
 - `crates/pi-coding-agent/tests/rpc_client.rs`: native process/lifecycle and command behavior.
-- `crates/pi-coding-agent/src/modes/rpc/rpc_client.rs`: inline source-backed process tests, including `signal_only_startup_rejects_and_caches_send_error`.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_client.rs::tests::signal_only_startup_rejects_and_caches_send_error`: a private child exits by TERM, USR2 or KILL (including delayed startup); the startup error and later request error preserve the exact signal name and null exit code.
 - `crates/pi-coding-agent/tests/rpc_types.rs`: declared DTO wire contracts.
 
 ## Known gaps (current cycle)

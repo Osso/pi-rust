@@ -72,6 +72,10 @@ name = "images_api_registry"
 path = "tests/images_api_registry.rs"
 
 [[test]]
+name = "oauth_abort_wrapper"
+path = "tests/oauth_abort_wrapper.rs"
+
+[[test]]
 name = "oauth_registry"
 path = "tests/oauth_registry.rs"
 

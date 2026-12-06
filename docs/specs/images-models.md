@@ -20,7 +20,6 @@ The image model collection resolves provider auth, refreshes dynamic catalogs, a
 
 - `crates/pi-ai/src/images_models.rs` — collection, auth application, refresh, and generation dispatch.
 - `crates/pi-ai/tests/images_models.rs` — native behavioral tests.
-- `crates/pi-ai/tests/differential_images_models.rs` — pinned-source provider and request comparisons.
 
 ## Tests asserting this spec
 
@@ -30,8 +29,6 @@ The image model collection resolves provider auth, refreshes dynamic catalogs, a
 - `crates/pi-ai/tests/images_models.rs::refreshes_dynamic_providers_with_in_flight_dedupe`
 - `crates/pi-ai/tests/images_models.rs::returns_an_error_result_when_an_unconfigured_provider_rejects`
 - `crates/pi-ai/tests/images_models.rs::retries_after_refresh_callback_panics_synchronously`
-- `crates/pi-ai/tests/differential_images_models.rs::unauthenticated_image_rejection_matches_frozen_error_result`
-- `crates/pi-ai/tests/differential_images_models.rs`
 
 ## Known gaps (current cycle)
 
@@ -39,4 +36,4 @@ No pending gap remains in the e731bb033 re-pin behavior.
 
 ## Out of scope
 
-Live provider requests are not required; use injected provider callbacks and the pinned source oracle.
+Live provider requests are not required; use injected provider callbacks.

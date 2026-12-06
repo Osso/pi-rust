@@ -1559,6 +1559,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signal_only_startup_rejects_and_caches_send_error() {
+        for (signal, delay) in [("TERM", ""), ("USR2", ""), ("KILL", ""), ("KILL", "sleep 0.25\n")] {
+            let (_dir, script) = temp_script("child.sh", &format!("{delay}kill -s {signal} \"$$\"\n"));
+            let client = RpcClient::new(RpcClientOptions {
+                executable_path: Some("/bin/sh".into()),
+                cli_path: Some(script.to_str().unwrap().into()),
+                ..Default::default()
+            });
+            let mut start = Box::pin(client.start());
+            assert!(futures_util::poll!(start.as_mut()).is_pending());
+            // Wait for the real child to exit before completing the startup future.
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while client.inner.sync.lock().unwrap().exit.is_none() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let start_error = start.await.unwrap_err().value();
+            let send_error = client.get_state().await.unwrap_err().value();
+            client.stop().await.unwrap();
+            let expected = pi_js_compat::js_json!({
+                "name":"Error", "message":format!("Agent process exited (code=null signal=SIG{signal}). Stderr: "),
+            });
+            assert_eq!(start_error, expected);
+            assert_eq!(send_error, expected);
+        }
+    }
+
+    #[tokio::test]
     async fn native_wait_failure_rejects_pending_requests_instead_of_disappearing() {
         let (_root, script) = temp_script("child.mjs", "process.stdin.resume();setInterval(()=>{},1000);");
         let client = RpcClient::new(RpcClientOptions {

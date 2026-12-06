@@ -25,7 +25,7 @@ The supervisor manages live and persisted instances, RPC streams, and Radius pre
 
 - `crates/pi-orchestrator/tests/supervisor.rs::restart_recovery_and_handler_unknown_instance_contract`
 - `crates/pi-orchestrator/tests/supervisor.rs::spawn_rpc_and_stop_preserve_record_lifecycle`
-- `crates/pi-orchestrator/tests/supervisor.rs::supervisor_handler_stream_lifecycle_matches_frozen`
+- `crates/pi-orchestrator/tests/supervisor.rs::handler_stream_delivers_events_dialogs_and_command_response`
 - `crates/pi-orchestrator/tests/supervisor.rs::supervisor_stream_does_not_send_responses_to_session_event_subscribers`
 - `crates/pi-orchestrator/tests/supervisor.rs::supervisor_routes_dialogs_to_latest_stream_and_restores_remaining_handler`
 - `crates/pi-orchestrator/tests/runtime_services.rs::radius_disconnect_failure_still_disposes_rpc_child_and_stops_instance`

@@ -24,7 +24,9 @@ Preserve frozen `core/http-dispatcher.ts` behavior through one [HTTP authority](
 
 - `crates/pi-coding-agent/tests/http_dispatcher.rs`: isolated-process real provider/proxy and reconfigured-default idle timeout; existing timeout and helper tests.
 - `crates/pi-coding-agent/tests/codex_usage_extension.rs`: the bundled `/usage` command uses the runtime idle timeout for a loopback proxy.
-- `crates/pi-ai/src/http/environment_proxy.rs` unit tests: undici 8.12.4 `??` precedence (a set lowercase value wins even when empty), HTTPS-to-HTTP fallback, and NO_PROXY host/subdomain/port semantics. `FetchClientOptions::http1_only` carries `allowH2: false`.
+- `crates/pi-ai/src/http/environment_proxy.rs` unit tests: `lowercase_proxy_variables_win_even_when_empty`, `https_targets_fall_back_to_the_http_proxy`, and `matches_pinned_undici_no_proxy_semantics` cover proxy precedence, fallback, and NO_PROXY matching.
+- `crates/pi-ai/tests/http.rs::http1_only_excludes_http2_from_tls_protocol_offer`: the configured HTTP/1-only client offers only HTTP/1.1 in a real loopback TLS ClientHello; the unrestricted client also offers HTTP/2.
+- `crates/pi-ai/tests/image_catalog_http.rs::generator_reads_real_chunked_http_and_writes_lossless_native_file`: the HTTP/1-only client sends an HTTP/1.1 request and reads a chunked response.
 
 ## Known gaps (current cycle)
 
