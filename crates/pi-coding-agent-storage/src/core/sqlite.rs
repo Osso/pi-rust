@@ -286,3 +286,65 @@ fn read_pragma_value(db: &Connection, sql: &str) -> Result<String, ControlDbErro
         _ => String::new(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pi_js_compat::{abort::AbortReason, callback_error::CallbackError, js_json, node_error::NativeErrorClass};
+
+    #[test]
+    fn sqlite_open_errors_preserve_message_brand_and_properties() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("not-a-directory");
+        std::fs::write(&file, b"fixture").unwrap();
+        let directory = root.path().join("directory");
+        std::fs::create_dir(&directory).unwrap();
+        let paths = [
+            file.join("database.sqlite"),
+            directory,
+            root.path().join("missing-parent/database.sqlite"),
+        ];
+        let cannot_open = ("unable to open database file", 14);
+        let read_only_directory = ("disk I/O error", 266);
+        for (open, expected) in [
+            (create_sqlite_database as fn(&str) -> _, [cannot_open; 3]),
+            (
+                create_read_only_sqlite_database,
+                [cannot_open, read_only_directory, cannot_open],
+            ),
+        ] {
+            for (path, (message, code)) in paths.iter().zip(expected) {
+                let error = open(path.to_str().unwrap()).unwrap_err();
+                assert_eq!(error.kind(), ControlDbErrorKind::General);
+                assert!(!error.is_contention());
+                assert_eq!(error.message(), message, "{path:?}");
+                let AbortReason::Error(native) = CallbackError::from(error).thrown_value() else {
+                    panic!("expected native Error for {path:?}");
+                };
+                assert_eq!(native.constructor_class(), NativeErrorClass::Error);
+                assert_eq!(
+                    native.value(),
+                    js_json!({
+                        "name": "Error", "message": message,
+                        "code": "ERR_SQLITE_ERROR", "errcode": code, "errstr": message
+                    }),
+                    "{path:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shared_sqlite_default_configuration_sets_busy_timeout_wal_and_normal_sync() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("database.sqlite");
+        let db = create_sqlite_database(path.to_str().unwrap()).unwrap();
+        configure_shared_sqlite_database(&db, DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS).unwrap();
+        let timeout: i64 = db.query_row("PRAGMA busy_timeout", [], |row| row.get(0)).unwrap();
+        let journal: String = db.query_row("PRAGMA journal_mode", [], |row| row.get(0)).unwrap();
+        let sync: i64 = db.query_row("PRAGMA synchronous", [], |row| row.get(0)).unwrap();
+        assert_eq!(timeout, 10_000);
+        assert_eq!(journal, "wal");
+        assert_eq!(sync, 1);
+    }
+}

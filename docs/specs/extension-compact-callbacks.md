@@ -1,11 +1,11 @@
 # Extension compaction callbacks
 
-Frozen `agent-session.ts:5432-5438` at `4f9e6f8a4` governs the extension-context compaction binding.
+The extension-context compaction binding dispatches completion and error callbacks.
 
 ## What it must do
 
 - [x] Forward custom instructions to compaction and its successful result to `onComplete`.
-- [x] Route a compaction or completion rejection to `onError`. Preserve Error branding/properties; convert non-Error throws with the shared JavaScript String authority into Error as frozen does.
+- [x] Route a compaction or completion rejection to `onError`. Preserve Error branding/properties; convert non-Error throws with the shared JavaScript String authority into Error.
 - [x] Let an `onError` throw escape to the existing uncaught callback boundary. Do not catch it as another completion failure.
 - [x] Use existing `CallbackError` results for both callbacks; no panic carrier between callbacks.
 
@@ -21,12 +21,13 @@ Frozen `agent-session.ts:5432-5438` at `4f9e6f8a4` governs the extension-context
 
 ## Tests asserting this spec
 
-- `tests/agent_session_compaction_extensions.rs::extension_compact_callback_histories_match_actual_source_boundaries`: real native SDK/context/compaction hook; frozen actual `_bindExtensionCore` with controlled producer; success, completion throw, error callback escape.
-- The ignored `compact_callback_escape_probe` is explicitly run as a private child, with the existing uncaught observer.
+- `tests/agent_session_compaction_extensions.rs::compact_callback_tests::extension_compact_forwards_instructions_and_result`: native SDK context, compaction hook and completion payload.
+- `tests/agent_session_compaction_extensions.rs::compact_callback_tests::extension_compact_routes_completion_rejections_to_on_error` and `extension_compact_routes_compaction_rejection_to_on_error`: exact callback histories, including branded and non-Error rejections.
+- `tests/agent_session_compaction_extensions.rs::compact_callback_tests::extension_compact_on_error_throw_escapes_to_uncaught_boundary`: invokes the ignored `compact_callback_escape_probe` in an isolated process and checks the error branding, properties and history at the uncaught observer.
 
 ## Known gaps (current cycle)
 
-- Final GREEN/checkpoint gates pending; actual three-history RED is recorded before forwarding/catch correction.
+- None for the callback requirements above.
 
 ## Out of scope
 

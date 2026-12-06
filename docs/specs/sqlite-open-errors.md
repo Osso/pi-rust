@@ -1,6 +1,6 @@
 # SQLite open errors
 
-Frozen `packages/coding-agent/src/core/sqlite.ts` at pin `4d836f6c5` delegates to actual `node:sqlite`. [Traceability](../porting/traceability/sqlite.md) records the full helper mapping and typed-core exclusion.
+SQLite open errors preserve the error message and native error properties. [Traceability](../porting/traceability/sqlite.md) records the historical helper mapping and typed-core exclusion.
 
 ## What it must do
 
@@ -18,12 +18,13 @@ Frozen `packages/coding-agent/src/core/sqlite.ts` at pin `4d836f6c5` delegates t
 
 ## Tests asserting this spec
 
-- `suite_core_2::differential_sqlite_open_errors::node_sqlite_open_errors_match_for_unopenable_directory_and_missing_parent_paths`: real frozen/Node writable and read-only opens against a regular-file parent, directory, and missing parent; passes 1/1.
-- `suite_session_1::cross_implementation_control_db::schema_text_and_pragmas_match_the_typescript_module`: schema and PRAGMA contract; passes 1/1.
+- `crates/pi-coding-agent-storage/src/core/sqlite.rs::tests::sqlite_open_errors_preserve_message_brand_and_properties`: six writable/read-only cases; exact Error branding, message, `code`, `errcode` and `errstr` for regular-file parent, directory and missing parent paths.
+- `crates/pi-coding-agent-storage/src/core/sqlite.rs::tests::shared_sqlite_default_configuration_sets_busy_timeout_wal_and_normal_sync`: concrete default timeout, WAL and synchronous NORMAL PRAGMA values.
+- `suite_session_1::session_control_db::schema_and_pragmas_match_the_shared_contract`: native schema version, tables, metadata column and WAL/NORMAL configuration. Exact SQL text comparison with retired TypeScript is obsolete (5885d8c56).
 
 ## Known gaps (current cycle)
 
-- No known gap remains for the six current-pin open-error cases. Dynamic statement and binding APIs remain outside this error contract; see [SQLite traceability](../porting/traceability/sqlite.md).
+- No known gap remains for the six open-error cases. Dynamic statement and binding APIs remain outside this error contract; see [SQLite traceability](../porting/traceability/sqlite.md).
 
 ## Out of scope
 

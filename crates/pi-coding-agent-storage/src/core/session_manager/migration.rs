@@ -169,3 +169,41 @@ pub fn parse_session_entries(content: impl Into<JsString>) -> Vec<FileEntry> {
         .filter_map(|line| parse_session_file_entry(line).ok())
         .collect()
 }
+
+#[cfg(test)]
+mod record_identity_tests {
+    use super::*;
+
+    #[test]
+    fn migration_retries_generated_id_collision_and_preserves_raw_payload() {
+        let content = concat!(
+            "{\"type\":\"session\",\"version\":1,\"id\":\"s\",\"timestamp\":\"t\"}\n",
+            "{\"type\":\"custom\",\"customType\":\"first\",\"data\":{\"\\ud800\":\"\\udfff\"}}\n",
+            "{\"type\":\"custom\",\"customType\":\"second\",\"data\":null}"
+        );
+        let mut entries = parse_session_entries(content);
+        let mut samples = [
+            "aaaaaaaa-0000-4000-8000-000000000001",
+            "aaaaaaaa-0000-4000-8000-000000000002",
+            "bbbbbbbb-0000-4000-8000-000000000003",
+        ]
+        .into_iter();
+        migrate_v1_to_v2_with(&mut entries, || {
+            Ok(samples.next().expect("collision samples").to_owned())
+        })
+        .unwrap();
+        migrate_v2_to_v3(&mut entries);
+        assert_eq!(samples.next(), None);
+        let actual: Vec<_> = entries
+            .iter()
+            .map(|entry| pi_js_compat::js_json::to_value(entry).unwrap())
+            .collect();
+        let expected = [
+            r#"{"type":"session","version":3,"id":"s","timestamp":"t"}"#,
+            r#"{"type":"custom","customType":"first","data":{"\ud800":"\udfff"},"id":"aaaaaaaa","parentId":null}"#,
+            r#"{"type":"custom","customType":"second","data":null,"id":"bbbbbbbb","parentId":"aaaaaaaa"}"#,
+        ]
+        .map(|record| pi_js_compat::js_json::parse_lossless(record).unwrap());
+        assert_eq!(actual, expected);
+    }
+}

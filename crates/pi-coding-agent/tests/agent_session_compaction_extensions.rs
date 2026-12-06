@@ -433,6 +433,200 @@ fn compaction_entry(session: &AgentSession) -> SessionEntry {
         .expect("compaction entry")
 }
 
+mod compact_callback_tests {
+    use super::*;
+    use pi_coding_agent::core::extensions::types::CompactOptions;
+    use pi_js_compat::{
+        abort::AbortReason,
+        callback_error::CallbackError,
+        js_json as lossless_json,
+        node_error::{NativeErrorClass, NativeNodeError},
+    };
+
+    type History = Arc<Mutex<Vec<JsValue>>>;
+    const SUMMARY: &str = "callback summary";
+    const INSTRUCTIONS: &str = "callback instructions";
+
+    fn completion_error() -> CallbackError {
+        NativeNodeError::from_constructor(NativeErrorClass::TypeError, JsString::from_utf16(vec![0xd800]))
+            .with_property("code", lossless_json!("E_COMPLETE"))
+            .into()
+    }
+
+    fn handler_error() -> CallbackError {
+        NativeNodeError::from_constructor(NativeErrorClass::RangeError, JsString::from_utf16(vec![0xdfff]))
+            .with_property("code", lossless_json!("E_HANDLER"))
+            .into()
+    }
+
+    fn snapshot(error: &CallbackError) -> JsValue {
+        let reason = error.thrown_value();
+        let kind = match &reason {
+            AbortReason::Error(error) => error.constructor_class().name(),
+            AbortReason::DomException(_) => "DOMException",
+            AbortReason::Value(_) => "value",
+        };
+        lossless_json!({"kind":kind,"value":reason.value()})
+    }
+
+    async fn callback_env(history: &History) -> Env {
+        let producer = Arc::clone(history);
+        env_with(
+            json!({"keepRecentMessages":1}),
+            None,
+            Some(Arc::new(move |event| {
+                producer
+                    .lock()
+                    .unwrap()
+                    .push(lossless_json!(["produce", event.custom_instructions]));
+                Some(CompactionEventResult {
+                    cancel: None,
+                    compaction: Some(extension_result(SUMMARY, &event.preparation)),
+                })
+            })),
+        )
+        .await
+    }
+
+    async fn run_callbacks(
+        env: &Env,
+        history: &History,
+        completion: Result<(), CallbackError>,
+        rejection: Result<(), CallbackError>,
+    ) -> Vec<JsValue> {
+        let completed = Arc::clone(history);
+        let failed = Arc::clone(history);
+        let done = Arc::new(tokio::sync::Notify::new());
+        let complete_done = Arc::clone(&done);
+        let error_done = Arc::clone(&done);
+        env.session
+            .extension_runner()
+            .create_context()
+            .compact(Some(CompactOptions {
+                custom_instructions: Some(INSTRUCTIONS.into()),
+                on_complete: Some(Arc::new(move |result| {
+                    completed
+                        .lock()
+                        .unwrap()
+                        .push(lossless_json!(["complete", result.summary, result.details]));
+                    if completion.is_ok() {
+                        complete_done.notify_one();
+                    }
+                    completion.clone()
+                })),
+                on_error: Some(Arc::new(move |error| {
+                    failed.lock().unwrap().push(lossless_json!(["error", snapshot(error)]));
+                    if rejection.is_ok() {
+                        error_done.notify_one();
+                    }
+                    rejection.clone()
+                })),
+            }))
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), done.notified())
+            .await
+            .expect("callback boundary did not finish");
+        history.lock().unwrap().clone()
+    }
+
+    fn expected_success() -> Vec<JsValue> {
+        vec![
+            lossless_json!(["produce", INSTRUCTIONS]),
+            lossless_json!(["complete",SUMMARY,{"origin":"extension"}]),
+        ]
+    }
+
+    #[tokio::test]
+    async fn extension_compact_forwards_instructions_and_result() {
+        let history = History::default();
+        let env = callback_env(&history).await;
+        assert_eq!(run_callbacks(&env, &history, Ok(()), Ok(())).await, expected_success());
+    }
+
+    #[tokio::test]
+    async fn extension_compact_routes_completion_rejections_to_on_error() {
+        let raw = CallbackError::from_rejection(AbortReason::Value(lossless_json!({"reason":"raw rejection"})));
+        let cases = [
+            (
+                completion_error(),
+                lossless_json!({"kind":"TypeError","value":{"name":"TypeError","message":JsString::from_utf16(vec![0xd800]),"code":"E_COMPLETE"}}),
+            ),
+            (
+                raw,
+                lossless_json!({"kind":"Error","value":{"name":"Error","message":"[object Object]"}}),
+            ),
+        ];
+        for (rejection, expected_error) in cases {
+            let history = History::default();
+            let env = callback_env(&history).await;
+            let mut expected = expected_success();
+            expected.push(lossless_json!(["error", expected_error]));
+            assert_eq!(run_callbacks(&env, &history, Err(rejection), Ok(())).await, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn extension_compact_routes_compaction_rejection_to_on_error() {
+        let history = History::default();
+        let env = env_with(json!({"enabled":false,"keepRecentMessages":1}), None, None).await;
+        let expected =
+            vec![lossless_json!(["error",{"kind":"Error","value":{"name":"Error","message":DISABLED_MESSAGE}}])];
+        assert_eq!(run_callbacks(&env, &history, Ok(()), Ok(())).await, expected);
+    }
+
+    #[test]
+    fn extension_compact_on_error_throw_escapes_to_uncaught_boundary() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "compact_callback_tests::compact_callback_escape_probe",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("PI_COMPACT_CALLBACK_ESCAPE", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let text = String::from_utf8(output.stdout).unwrap();
+        let record = text
+            .lines()
+            .find_map(|line| line.strip_prefix("COMPACT_EVENTS="))
+            .expect("uncaught callback record");
+        let actual = lossless_json::parse_lossless(record).unwrap();
+        let mut expected = expected_success();
+        expected.extend([
+            lossless_json!(["error",{"kind":"TypeError","value":{"name":"TypeError","message":JsString::from_utf16(vec![0xd800]),"code":"E_COMPLETE"}}]),
+            lossless_json!(["unhandled",{"kind":"RangeError","value":{"name":"RangeError","message":JsString::from_utf16(vec![0xdfff]),"code":"E_HANDLER"}}]),
+        ]);
+        assert_eq!(actual, lossless_json!(expected));
+    }
+
+    #[tokio::test]
+    #[ignore = "private child probe for process-global uncaught callback observer"]
+    async fn compact_callback_escape_probe() {
+        assert!(std::env::var_os("PI_COMPACT_CALLBACK_ESCAPE").is_some());
+        let history = History::default();
+        let captured = Arc::clone(&history);
+        pi_coding_agent::utils::uncaught::install_uncaught_handler();
+        pi_coding_agent::utils::uncaught::set_process_crash_handler(Some(Arc::new(move |payload| {
+            if let Some(error) = payload.downcast_ref::<CallbackError>() {
+                captured
+                    .lock()
+                    .unwrap()
+                    .push(lossless_json!(["unhandled", snapshot(error)]));
+                println!(
+                    "COMPACT_EVENTS={}",
+                    lossless_json::stringify_lossless(&lossless_json!(captured.lock().unwrap().clone()))
+                );
+                std::process::exit(0);
+            }
+        })));
+        let env = callback_env(&history).await;
+        run_callbacks(&env, &history, Err(completion_error()), Err(handler_error())).await;
+        panic!("error callback did not escape");
+    }
+}
+
 #[tokio::test]
 async fn manual_compaction_uses_the_compaction_hook_and_marks_from_hook() {
     let env = env_with(

@@ -53,7 +53,7 @@ Manage session lifecycle and replacement. [Runtime traceability](../porting/trac
 
 - `crates/pi-coding-agent/tests/agent_session_runtime.rs` — real runtime lifecycle and replacement behavior, including queued-message relocation and exactly-once delivery, failed-import retry, and in-memory fork/clone teardown ordering.
 - `core::agent_session::reload_active_tool_tests::reload_active_tool_names_add_only_new_defaults_allowed_by_initial_configuration` — ordered default-name restoration and `None` versus `Some([])`.
-- `ui_tests::resume_open_elsewhere_error_is_returned_before_current_session_teardown`, the focused interactive `resume_` tests, and `suite_session_1::repin_storage_control_eligibility` — typed open-elsewhere refusal before teardown; both focused filters pass 4/4 (2026-11-26).
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::resume_open_elsewhere_error_is_returned_before_current_session_teardown` — resume returns the typed open-elsewhere refusal and preserves the current session.
 - `crates/pi-coding-agent/tests/support/runtime_restart.rs` — native restart and interrupted-run state.
 - `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — native persisted restart/fork cwd and control DB.
 - `crates/pi-coding-agent/tests/agent_session_runtime.rs::absolute_relocation_repairs_deleted_process_directory_before_invalidation`: isolated process with removed physical cwd, invalidate callback observes repaired cwd and relocated session records cwd_changed.

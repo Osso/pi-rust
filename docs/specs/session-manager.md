@@ -51,7 +51,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - `very_large_compacted_histories_build_context_entries_iteratively` — full context projection after compaction.
 - `crates/pi-coding-agent/tests/session_manager.rs` — traversal, metadata, settings, caps and writes.
 - `crates/pi-coding-agent/tests/lossless_session_manager_io.rs` and `repin_session_storage.rs` — raw UTF-16, archive/stream/inactive-history boundaries, and native index-backfill tests.
-- `record_identity_tests` in the manager module — locked v1 collision delta versus frozen discrepancy.
+- `crates/pi-coding-agent-storage/src/core/session_manager/migration.rs::record_identity_tests::migration_retries_generated_id_collision_and_preserves_raw_payload` — concrete colliding v1 ID samples, distinct migrated IDs, parent chain and lossless record payload.
 - `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — explicit DB open and persisted cwd.
 - `crates/pi-coding-agent/tests/indexed_restore.rs::unindexed_open_follows_ancestors_past_the_cutoff_to_the_preceding_cwd`.
 - `crates/pi-coding-agent/tests/session_manager.rs::empty_session_dir_and_database_options_preserve_constructor_and_listing_results`: child process checks empty options, create/open/read-only/continue/fork/set-file, leading blank header and all listing paths.
