@@ -904,13 +904,10 @@ fn validate_theme_json(label: &JsString, json: &Value) -> Result<(), ThemeError>
 fn collect_theme_validation_errors(root: &JsObject) -> Vec<ThemeValidationError> {
     let mut errors: Vec<ThemeValidationError> = Vec::new();
 
-    let mut required: Vec<&str> = Vec::new();
-    if !root.contains_key("name") {
-        required.push("name");
-    }
-    if !root.contains_key("colors") {
-        required.push("colors");
-    }
+    let required: Vec<_> = ["name", "colors"]
+        .into_iter()
+        .filter(|key| !root.contains_key(*key))
+        .collect();
     if !required.is_empty() {
         errors.push(ThemeValidationError::Other(js_format!(
             "  - /: must have required properties {}",
@@ -918,16 +915,12 @@ fn collect_theme_validation_errors(root: &JsObject) -> Vec<ThemeValidationError>
         )));
     }
 
-    if let Some(schema) = root.get("$schema")
-        && !schema.is_string()
-    {
-        errors.push(ThemeValidationError::Other("  - /$schema: must be string".into()));
-    }
-
-    if let Some(name) = root.get("name")
-        && !name.is_string()
-    {
-        errors.push(ThemeValidationError::Other("  - /name: must be string".into()));
+    for key in ["$schema", "name"] {
+        if let Some(value) = root.get(key)
+            && !value.is_string()
+        {
+            errors.push(ThemeValidationError::Other(js_format!("  - /{}: must be string", key)));
+        }
     }
 
     if let Some(vars) = root.get("vars") {
@@ -946,48 +939,45 @@ fn collect_theme_validation_errors(root: &JsObject) -> Vec<ThemeValidationError>
     }
 
     if let Some(colors) = root.get("colors") {
-        match colors {
-            Value::Object(colors) => {
-                let missing: Vec<String> = REQUIRED_COLORS
-                    .iter()
-                    .filter(|key| !colors.contains_key(**key))
-                    .map(|key| (*key).to_owned())
-                    .collect();
-                if !missing.is_empty() {
-                    errors.push(ThemeValidationError::MissingColors(missing));
-                }
-                for key in COLOR_KEYS {
-                    if let Some(value) = colors.get(*key) {
-                        errors.extend(
-                            json_type_errors(&js_format!("/colors/{}", key), value)
-                                .into_iter()
-                                .map(ThemeValidationError::Other),
-                        );
-                    }
-                }
-            }
-            _ => errors.push(ThemeValidationError::Other("  - /colors: must be object".into())),
-        }
+        append_theme_color_errors(colors, &mut errors);
     }
 
     if let Some(export) = root.get("export") {
         match export {
-            Value::Object(export) => {
-                for key in EXPORT_KEYS {
-                    if let Some(value) = export.get(*key) {
-                        errors.extend(
-                            json_type_errors(&js_format!("/export/{}", key), value)
-                                .into_iter()
-                                .map(ThemeValidationError::Other),
-                        );
-                    }
-                }
-            }
+            Value::Object(export) => append_theme_field_errors(export, "export", EXPORT_KEYS, &mut errors),
             _ => errors.push(ThemeValidationError::Other("  - /export: must be object".into())),
         }
     }
 
     errors
+}
+
+fn append_theme_color_errors(colors: &Value, errors: &mut Vec<ThemeValidationError>) {
+    let Value::Object(colors) = colors else {
+        errors.push(ThemeValidationError::Other("  - /colors: must be object".into()));
+        return;
+    };
+    let missing: Vec<String> = REQUIRED_COLORS
+        .iter()
+        .filter(|key| !colors.contains_key(**key))
+        .map(|key| (*key).to_owned())
+        .collect();
+    if !missing.is_empty() {
+        errors.push(ThemeValidationError::MissingColors(missing));
+    }
+    append_theme_field_errors(colors, "colors", COLOR_KEYS, errors);
+}
+
+fn append_theme_field_errors(object: &JsObject, section: &str, keys: &[&str], errors: &mut Vec<ThemeValidationError>) {
+    for key in keys {
+        if let Some(value) = object.get(*key) {
+            errors.extend(
+                json_type_errors(&js_format!("/{}/{}", section, key), value)
+                    .into_iter()
+                    .map(ThemeValidationError::Other),
+            );
+        }
+    }
 }
 
 fn invalid_theme(label: &JsString, path: &str, message: &str) -> ThemeError {
@@ -2001,5 +1991,56 @@ pub fn get_settings_list_theme() -> SettingsListTheme {
         description: Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Dim, text))),
         cursor: with_theme(|theme| theme.fg(ThemeColor::Accent, "→ ")),
         hint: Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Dim, text))),
+    }
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    #[test]
+    fn theme_validation_reports_required_and_root_type_errors_in_schema_order() {
+        let cases = [
+            (
+                r#"{"export":0,"vars":[],"$schema":false}"#,
+                "  - /: must have required properties name, colors\n  - /$schema: must be string\n  - /vars: must be object\n  - /export: must be object",
+            ),
+            (
+                r#"{"colors":[],"name":false}"#,
+                "  - /name: must be string\n  - /colors: must be object",
+            ),
+        ];
+        for (json, expected) in cases {
+            let theme = parse_lossless(json).unwrap();
+            assert_eq!(
+                validate_theme_json(&"fixture".into(), &theme).unwrap_err().to_string(),
+                format!("Invalid theme \"fixture\":\n\n\nOther errors:\n{expected}")
+            );
+        }
+    }
+
+    #[test]
+    fn theme_validation_preserves_error_order_and_limit() {
+        let mut theme =
+            parse_lossless(r#"{"name":"fixture","vars":{"z":-1},"export":{"cardBg":false,"pageBg":256}}"#).unwrap();
+        let colors = REQUIRED_COLORS
+            .iter()
+            .filter(|key| **key != "accent")
+            .map(|key| (JsString::from(*key), Value::String("#123456".into())))
+            .collect();
+        theme["colors"] = Value::Object(colors);
+        theme["colors"]["border"] = Value::Bool(false);
+        let error = validate_theme_json(&"fixture".into(), &theme).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            concat!(
+                "Invalid theme \"fixture\":\n\nMissing required color tokens:\n  - accent",
+                "\n\nPlease add these colors to your theme's \"colors\" object.",
+                "\nSee the built-in themes (dark.json, light.json) for reference values.",
+                "\n\nOther errors:\n  - /vars/z: must be string\n  - /vars/z: must be >= 0\n  - /vars/z: must match a schema in anyOf",
+                "\n  - /colors/border: must be string\n  - /colors/border: must be integer\n  - /colors/border: must match a schema in anyOf",
+                "\n  - /export/pageBg: must be string"
+            )
+        );
     }
 }

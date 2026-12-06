@@ -505,64 +505,77 @@ fn append_opencode(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Gene
             if equal(field(source, "status"), "deprecated") {
                 continue;
             }
-            let npm = field(field(source, "provider"), "npm");
-            let mut api = "openai-completions";
-            let mut base = format!("{path}/v1");
-            let mut compat = object([]);
-            if equal(npm, "@ai-sdk/openai") {
-                api = "openai-responses";
-            } else if equal(npm, "@ai-sdk/anthropic") {
-                api = "anthropic-messages";
-                base = path.to_owned();
-            } else if equal(npm, "@ai-sdk/google") {
-                api = "google-generative-ai";
-            } else if equal(npm, "@ai-sdk/alibaba") {
-                set(&mut compat, "cacheControlFormat", text("anthropic"));
-            }
-            if provider == "opencode" && id == "grok-build-0.1" {
-                set(&mut compat, "supportsReasoningEffort", JsValue::Bool(false));
-            }
-            if id == "kimi-k2.6" {
-                set(&mut compat, "thinkingFormat", text("deepseek"));
-                set(&mut compat, "supportsReasoningEffort", JsValue::Bool(false));
-            }
-            if provider == "opencode-go" {
-                if matches_id(id, &["minimax-m2.7", "qwen3.5-plus", "qwen3.6-plus"]) {
-                    api = "openai-completions";
-                    base = format!("{path}/v1");
-                }
-                if matches_id(id, &["qwen3.5-plus", "qwen3.6-plus"]) {
-                    set(&mut compat, "thinkingFormat", text("qwen"));
-                }
-            }
-            if api == "openai-completions" {
-                set(&mut compat, "maxTokensField", text("max_tokens"));
-                let unsupported = if provider == "opencode" {
-                    matches_id(
-                        id,
-                        &[
-                            "deepseek-v4-flash",
-                            "deepseek-v4-pro",
-                            "kimi-k2.5",
-                            "kimi-k2.6",
-                            "minimax-m2.7",
-                        ],
-                    )
-                } else {
-                    id == "kimi-k2.6"
-                };
-                if unsupported {
-                    set(&mut compat, "supportsLongCacheRetention", JsValue::Bool(false));
-                }
-            }
-            let mut model = source_model(id, source, provider, api, &base)?;
-            if matches!(&compat,JsValue::Object(map) if !map.is_empty()) {
-                insert_before(&mut model, "contextWindow", object([("compat", compat)]));
-            }
-            models.push(model);
+            models.push(build_opencode_model(id, source, provider, path)?);
         }
     }
     Ok(())
+}
+
+fn build_opencode_model(
+    id: &JsString,
+    source: &JsValue,
+    provider: &str,
+    path: &str,
+) -> Result<JsValue, GeneratorError> {
+    let npm = field(field(source, "provider"), "npm");
+    let mut api = "openai-completions";
+    let mut base = format!("{path}/v1");
+    let mut compat = object([]);
+    if equal(npm, "@ai-sdk/openai") {
+        api = "openai-responses";
+    } else if equal(npm, "@ai-sdk/anthropic") {
+        api = "anthropic-messages";
+        base = path.to_owned();
+    } else if equal(npm, "@ai-sdk/google") {
+        api = "google-generative-ai";
+    } else if equal(npm, "@ai-sdk/alibaba") {
+        set(&mut compat, "cacheControlFormat", text("anthropic"));
+    }
+    if provider == "opencode" && id == "grok-build-0.1" {
+        set(&mut compat, "supportsReasoningEffort", JsValue::Bool(false));
+    }
+    if id == "kimi-k2.6" {
+        set(&mut compat, "thinkingFormat", text("deepseek"));
+        set(&mut compat, "supportsReasoningEffort", JsValue::Bool(false));
+    }
+    if provider == "opencode-go" {
+        if matches_id(id, &["minimax-m2.7", "qwen3.5-plus", "qwen3.6-plus"]) {
+            api = "openai-completions";
+            base = format!("{path}/v1");
+        }
+        if matches_id(id, &["qwen3.5-plus", "qwen3.6-plus"]) {
+            set(&mut compat, "thinkingFormat", text("qwen"));
+        }
+    }
+    if api == "openai-completions" {
+        update_opencode_completions_compat(&mut compat, id, provider);
+    }
+    let mut model = source_model(id, source, provider, api, &base)?;
+    if matches!(&compat, JsValue::Object(map) if !map.is_empty()) {
+        insert_before(&mut model, "contextWindow", object([("compat", compat)]));
+    }
+    Ok(model)
+}
+
+fn update_opencode_completions_compat(compat: &mut JsValue, id: &JsString, provider: &str) {
+    set(compat, "maxTokensField", text("max_tokens"));
+    let unsupported = if provider == "opencode" {
+        matches_id(
+            id,
+            &[
+                "deepseek-v4-flash",
+                "deepseek-v4-pro",
+                "kimi-k2.5",
+                "kimi-k2.6",
+                "minimax-m2.7",
+            ],
+        )
+    } else {
+        id == "kimi-k2.6"
+    };
+    if unsupported {
+        set(compat, "supportsLongCacheRetention", JsValue::Bool(false));
+    }
 }
 fn append_minimax_kimi(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), GeneratorError> {
     for (provider, url) in [
@@ -650,4 +663,105 @@ fn append_moonshot_xiaomi(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod opencode_tests {
+    use super::*;
+    use pi_js_compat::js_json::{parse_lossless, stringify_lossless};
+
+    #[test]
+    fn opencode_models_keep_provider_api_and_compat_order() {
+        let data = parse_lossless(
+            r#"{
+            "opencode": {"models": {
+                "deprecated": {"tool_call": true, "status": "deprecated"},
+                "no-tools": {"tool_call": false},
+                "openai": {"tool_call": true, "provider": {"npm": "@ai-sdk/openai"}},
+                "anthropic": {"tool_call": true, "provider": {"npm": "@ai-sdk/anthropic"}},
+                "google": {"tool_call": true, "provider": {"npm": "@ai-sdk/google"}},
+                "alibaba": {"tool_call": true, "provider": {"npm": "@ai-sdk/alibaba"}},
+                "grok-build-0.1": {"tool_call": true},
+                "kimi-k2.6": {"tool_call": true},
+                "deepseek-v4-flash": {"tool_call": true},
+                "plain": {"tool_call": true}
+            }},
+            "opencode-go": {"models": {
+                "grok-build-0.1": {"tool_call": true},
+                "kimi-k2.6": {"tool_call": true},
+                "deepseek-v4-flash": {"tool_call": true},
+                "minimax-m2.7": {"tool_call": true, "provider": {"npm": "@ai-sdk/anthropic"}},
+                "qwen3.5-plus": {"tool_call": true, "provider": {"npm": "@ai-sdk/alibaba"}},
+                "qwen3.6-plus": {"tool_call": true, "provider": {"npm": "@ai-sdk/google"}}
+            }}
+        }"#,
+        )
+        .unwrap();
+        let mut models = Vec::new();
+        append_opencode(&data, &mut models).unwrap();
+        let zen = "https://opencode.ai/zen";
+        let zen_v1 = "https://opencode.ai/zen/v1";
+        let go_v1 = "https://opencode.ai/zen/go/v1";
+        let completions = "openai-completions";
+        let max_tokens = r#"{"maxTokensField":"max_tokens"}"#;
+        let kimi = r#"{"thinkingFormat":"deepseek","supportsReasoningEffort":false,"maxTokensField":"max_tokens","supportsLongCacheRetention":false}"#;
+        let expected = [
+            ("openai", "opencode", "openai-responses", zen_v1, "null"),
+            ("anthropic", "opencode", "anthropic-messages", zen, "null"),
+            ("google", "opencode", "google-generative-ai", zen_v1, "null"),
+            (
+                "alibaba",
+                "opencode",
+                completions,
+                zen_v1,
+                r#"{"cacheControlFormat":"anthropic","maxTokensField":"max_tokens"}"#,
+            ),
+            (
+                "grok-build-0.1",
+                "opencode",
+                completions,
+                zen_v1,
+                r#"{"supportsReasoningEffort":false,"maxTokensField":"max_tokens"}"#,
+            ),
+            ("kimi-k2.6", "opencode", completions, zen_v1, kimi),
+            (
+                "deepseek-v4-flash",
+                "opencode",
+                completions,
+                zen_v1,
+                r#"{"maxTokensField":"max_tokens","supportsLongCacheRetention":false}"#,
+            ),
+            ("plain", "opencode", completions, zen_v1, max_tokens),
+            ("grok-build-0.1", "opencode-go", completions, go_v1, max_tokens),
+            ("kimi-k2.6", "opencode-go", completions, go_v1, kimi),
+            ("deepseek-v4-flash", "opencode-go", completions, go_v1, max_tokens),
+            ("minimax-m2.7", "opencode-go", completions, go_v1, max_tokens),
+            (
+                "qwen3.5-plus",
+                "opencode-go",
+                completions,
+                go_v1,
+                r#"{"cacheControlFormat":"anthropic","thinkingFormat":"qwen","maxTokensField":"max_tokens"}"#,
+            ),
+            (
+                "qwen3.6-plus",
+                "opencode-go",
+                completions,
+                go_v1,
+                r#"{"thinkingFormat":"qwen","maxTokensField":"max_tokens"}"#,
+            ),
+        ];
+        assert_eq!(models.len(), expected.len());
+        for (model, (id, provider, api, base, compat)) in models.iter().zip(expected) {
+            assert_eq!(field(model, "id"), &text(id));
+            assert_eq!(field(model, "provider"), &text(provider));
+            assert_eq!(field(model, "api"), &text(api));
+            assert_eq!(field(model, "baseUrl"), &text(base));
+            assert_eq!(stringify_lossless(field(model, "compat")), compat);
+            let properties = model.as_object().unwrap();
+            if let Some(index) = properties.get_index_of(&JsString::from("compat")) {
+                assert_eq!(properties.get_index(index + 1).unwrap().0, "contextWindow");
+            }
+        }
+    }
 }
