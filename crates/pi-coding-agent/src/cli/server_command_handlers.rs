@@ -881,25 +881,39 @@ fn report_worker_crash(
     (worker.cwd.clone(), worker.tool_session)
 }
 
+/// Crash times per session within `CRASH_RESTART_WINDOW`.
+#[derive(Default)]
+struct CrashHistory(IndexMap<JsString, Vec<std::time::Instant>>);
+
+impl CrashHistory {
+    /// Records a crash at `now` and returns the restart delay, or `None` when the session should be given up.
+    /// Crashes older than the window are forgotten for every session, so the history stays bounded.
+    fn record(&mut self, session_id: &JsString, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.0.retain(|_, history| {
+            history.retain(|crash| now.duration_since(*crash) < CRASH_RESTART_WINDOW);
+            !history.is_empty()
+        });
+        let history = self.0.entry(session_id.clone()).or_default();
+        history.push(now);
+        let delay = CRASH_RESTART_DELAYS.get(history.len() - 1).copied();
+        if delay.is_none() {
+            self.0.shift_remove(session_id);
+        }
+        delay
+    }
+}
+
 /// Restarts crashed owned sessions with backoff; a session that keeps crashing is forgotten instead.
 /// Pending restarts belong to this task, so aborting it cancels them.
 pub async fn restart_crashed_sessions(
     state: Arc<ServerState>,
     mut crashed_sessions: tokio::sync::mpsc::UnboundedReceiver<CrashedSession>,
 ) {
-    let mut crashes: IndexMap<JsString, Vec<std::time::Instant>> = IndexMap::new();
+    let mut crashes = CrashHistory::default();
     let mut restarts = tokio::task::JoinSet::new();
     while let Some(crashed) = crashed_sessions.recv().await {
         while restarts.try_join_next().is_some() {}
-        let now = std::time::Instant::now();
-        crashes.retain(|_, history| {
-            history.retain(|crash| now.duration_since(*crash) < CRASH_RESTART_WINDOW);
-            !history.is_empty()
-        });
-        let history = crashes.entry(crashed.session_id.clone()).or_default();
-        history.push(now);
-        let Some(delay) = CRASH_RESTART_DELAYS.get(history.len() - 1).copied() else {
-            crashes.shift_remove(&crashed.session_id);
+        let Some(delay) = crashes.record(&crashed.session_id, std::time::Instant::now()) else {
             give_up_crashed_session(&crashed.session_id);
             continue;
         };
@@ -1627,5 +1641,45 @@ fn frame_string(value: Option<&JsValue>) -> Result<JsString, JsString> {
     match value {
         Some(value) => to_js_string(value).map_err(JsString::from),
         None => Ok(JsString::from("undefined")),
+    }
+}
+
+#[cfg(test)]
+mod crash_history_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn backs_off_then_gives_up_within_the_window() {
+        let mut crashes = CrashHistory::default();
+        let start = Instant::now();
+        let session = JsString::from("s1");
+        assert_eq!(crashes.record(&session, start), Some(Duration::from_secs(1)));
+        assert_eq!(
+            crashes.record(&session, start + Duration::from_secs(5)),
+            Some(Duration::from_secs(4))
+        );
+        assert_eq!(crashes.record(&session, start + Duration::from_secs(9)), None);
+        assert_eq!(
+            crashes.record(&session, start + Duration::from_secs(10)),
+            Some(Duration::from_secs(1))
+        );
+    }
+
+    #[test]
+    fn forgets_crashes_older_than_the_window_for_every_session() {
+        let mut crashes = CrashHistory::default();
+        let start = Instant::now();
+        crashes.record(&JsString::from("old"), start);
+        crashes.record(&JsString::from("s1"), start);
+        let later = start + CRASH_RESTART_WINDOW;
+        assert_eq!(
+            crashes.record(&JsString::from("s1"), later),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            crashes.0.keys().cloned().collect::<Vec<_>>(),
+            vec![JsString::from("s1")]
+        );
     }
 }
