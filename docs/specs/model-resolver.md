@@ -6,7 +6,7 @@ Built-in defaults apply only to retained providers; see the [direct-provider rem
 
 ## What it must do
 
-- [x] Match the ordered provider-default table in the pinned source.
+- [x] Preserve the ordered default-model catalog for the retained providers.
 - [x] Resolve exact, canonical, provider-prefixed fuzzy, and cross-provider model references with the same precedence; reject ambiguous bare exact IDs unless configured auth identifies one provider.
 - [x] Parse thinking suffixes, preserve custom IDs, and report invalid suffixes through the frozen diagnostic path.
 - [x] Resolve scope globs with literal slash handling, suffix precedence, result ordering, deduplication, and structured warnings.
@@ -31,9 +31,9 @@ Built-in defaults apply only to retained providers; see the [direct-provider rem
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/model_resolver.rs`, included by `tests/suite_modes.rs`.
+- `crates/pi-coding-agent/tests/model_resolver.rs`, included by `tests/suite_modes.rs`; `defaults_match_the_source_catalog` checks the complete ordered table with concrete model IDs, and native CLI, scope, parse, and initial-selection tests cover resolver behavior.
 - `crates/pi-coding-agent/tests/main.rs` — isolated `create_runtime_factory` probe with empty stored auth and `--api-key`.
-- `crates/pi-coding-agent/tests/differential_model_resolver.rs` and `tests/differential_model_resolver/mod.rs`, using `oracle/model-resolver-oracle.ts`; `continuing_session_does_not_choose_an_arbitrary_available_model` checks the re-pin rule.
+- `crates/pi-coding-agent/tests/differential_model_resolver/mod.rs::continuing_session_does_not_choose_an_arbitrary_available_model` — native test for both failure messages and configured-default selection on continuation.
 
 ## Known gaps (current cycle)
 

@@ -89,4 +89,18 @@ async fn continuing_session_does_not_choose_an_arbitrary_available_model() {
         assert!(result.model.is_none());
         assert_eq!(result.fallback_message, Some(JsString::from(expected_message)));
     }
+
+    let result = find_initial_model(
+        &FindInitialModelOptions {
+            is_continuing: true,
+            default_provider: Some("opencode-go".into()),
+            default_model_id: Some("kimi-k2.6".into()),
+            ..Default::default()
+        },
+        &registry,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.model, registry.available.first().cloned());
+    assert!(result.fallback_message.is_none());
 }

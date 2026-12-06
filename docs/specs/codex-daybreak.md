@@ -21,11 +21,12 @@ The bundled Daybreak extension follows the [common source pin](../porting/source
 
 ## Tests asserting this spec
 
-`crates/pi-coding-agent/tests/codex_daybreak.rs`, `oracle/codex-daybreak-oracle.ts` and the first-party registration assertion in `crates/pi-coding-agent/tests/bundled_extensions_commands.rs`.
+- `crates/pi-coding-agent/tests/codex_daybreak.rs` — existing session-tree and compacted-entry restoration tests.
+- `crates/pi-coding-agent/tests/bundled_extensions_commands.rs::registers_all_small_extensions_under_source_ids` — first-party registration.
 
 ## Known gaps (current cycle)
 
-No behavioral gap remains in the mapped module; extension-wide clippy is blocked by existing errors in other modules.
+The retired oracle is no longer proof for command behavior, request eligibility and guards, persistence writes, warnings, or payload preservation. These coverage gaps remain open.
 
 ## Out of scope
 

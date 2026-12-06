@@ -34,22 +34,18 @@
 - `crates/pi-coding-agent-tools/src/core/tools/search_current_session_history.rs` — shared search behavior, current and parent tool definitions, filtering, pagination, and rendering.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/session_factories.rs` — registers parent search for child sessions.
 - `crates/pi-coding-agent/tests/search_current_session_history_tool.rs` — native behavior tests for bounds, cursors, sources, and errors.
-- `crates/pi-coding-agent/tests/differential_session_tools.rs` — current-pin search and numeric differentials.
 - `crates/pi-coding-agent/tests/support/tool_context.rs` — test context with a parent persistence target.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — child-tool registration and browser read tests.
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/search_current_session_history_tool.rs`
-- `crates/pi-coding-agent/tests/differential_session_tools.rs`
+- `crates/pi-coding-agent/tests/search_current_session_history_tool.rs` — `applies_inclusive_date_bounds_and_keeps_unbounded_results_chronological`, `caps_limits_and_scopes_newest_first_cursors_to_query_and_bounds`, `bounded_cursor_stays_on_the_next_older_matches_after_an_append`, `neighboring_context_stays_inside_date_bounds`, and `rejects_invalid_date_bounds_and_reversed_ranges` cover the date-bounds contract.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs`
 - `crates/pi-coding-agent-tools/src/core/tools/search_current_session_history.rs` unit tests
-- Pinned source test: `packages/coding-agent/test/search-session-history-date-bounds.test.ts`
-- Pinned child-tool factory check: `createChildTools` output for `explore` and `browser` at `258073c32`
 
 ## Known gaps (current cycle)
 
-None within the parent-search and history-search slice. The broader child-session factory differential still reports extensions-lane changes outside this slice; see the traceability and coverage notes.
+The native date-bound cases cover the retired date-bound test citation. Exhaustive inclusion and exclusion of all listed message-content categories is not established by those cases.
 
 ## Out of scope
 

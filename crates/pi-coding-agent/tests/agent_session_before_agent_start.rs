@@ -120,6 +120,41 @@ async fn fixture_with_before_agent_start(
 }
 
 #[tokio::test]
+async fn before_agent_start_keeps_one_hook_cycle_across_session_retry() {
+    let settings = serde_json::from_value(json!({
+        "retry": {"enabled": true, "maxRetries": 1, "baseDelayMs": 0, "provider": {"maxRetries": 0}}
+    }))
+    .unwrap();
+    let hook_prompts = Arc::new(Mutex::new(Vec::new()));
+    let extension_prompts = Arc::clone(&hook_prompts);
+    let (_cwd_dir, fixture) = fixture_with_before_agent_start(settings, move |api| {
+        register_system_prompt_marker(api, Arc::new(AtomicUsize::new(0)), extension_prompts);
+    })
+    .await;
+    let failure = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::Error),
+            error_message: Some("upstream_error: upstream SSE stream failed".into()),
+            ..Default::default()
+        },
+    );
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    fixture
+        .faux
+        .set_responses(vec![failure.into(), record_provider_request(Arc::clone(&captured))]);
+    fixture
+        .session
+        .prompt("retry once", PromptOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
+    assert_hook_prompts(&hook_prompts, &["retry once"]);
+    assert_prompt_markers(&captured.lock().unwrap(), &["EXTENSION-BLOCK-1"]);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn before_agent_start_applies_fresh_additions_to_custom_message_turns() {
     let runs = Arc::new(AtomicUsize::new(0));
     let extension_runs = Arc::clone(&runs);

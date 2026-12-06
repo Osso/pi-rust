@@ -28,7 +28,8 @@ The server, remote tool sender, and child factories share `crates/pi-coding-agen
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/src/cli/server_remote_grants/tests.rs` and `oracle/remote-grant-storage-oracle.mts` — reciprocal file reads, exact bytes, permission and rename checks, safe listing, and both kinds of revocation.
+- `crates/pi-coding-agent/src/cli/server_remote_grants/tests.rs` — `held_grants_round_trip_with_exact_bytes_and_atomic_replacement`, `held_path_validation_and_failed_replacement_leave_storage_intact`, `issued_grants_have_private_metadata_and_exact_token_revocation`, `pair_revocation_preserves_other_hosts_sessions_and_held_tokens`, and `issued_listing_ignores_legacy_and_scratch_files_and_hides_extra_fields` check persisted bytes, permissions, rename, metadata-only listing, token rollback, and pair revocation.
+- `crates/pi-coding-agent/tests/server_remote/grant_command_native.rs::native_grant_list_and_revoke_exact_pairs` — exact pair revocation and safe metadata listing.
 
 ## Known gaps (current cycle)
 

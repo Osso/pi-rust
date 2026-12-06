@@ -22,13 +22,12 @@ The `before_agent_start` extension hook prepares prompt additions for each new A
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/agent_session_before_agent_start.rs` — four behavioral tests for the listed run starts and combined one-at-a-time request.
+- `crates/pi-coding-agent/tests/agent_session_before_agent_start.rs` — four behavioral tests for the listed run starts and combined one-at-a-time request; `before_agent_start_keeps_one_hook_cycle_across_session_retry` verifies one hook cycle and preserved prompt additions after a transient provider failure.
 - `crates/pi-coding-agent/tests/agent_session_manual_tool_compaction.rs::manual_compaction_during_tool_execution_resumes_and_reports_retry_like_frozen` — manual-compaction resume.
-- Pinned `packages/coding-agent/test/suite/before-agent-start-run-starts.test.ts` — custom-message turns, `continue()`, idle steering, one-at-a-time hook messages, and `agent_end` follow-ups.
 
 ## Known gaps (current cycle)
 
-None for this delta. The Rust behavioral tests (4/4), pinned-source test (4/4), and manual-compaction resume test (1/1) pass. Other `agent-session.ts` deltas remain open in the coverage row.
+The native retry test counts hook calls across a session retry. Same-run resends do not yet have a separate hook-count test.
 
 ## Out of scope
 

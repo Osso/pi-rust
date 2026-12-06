@@ -501,3 +501,185 @@ async fn delivers_fresh_channel_post_before_newer_expired_relay_tail() {
         Some(tail_id)
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn detached_completion_mail_is_persisted_once_with_exact_json() {
+    let env = test_env(true).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .expect("bind runtime mailbox extensions");
+    let store = Arc::clone(env.store.as_ref().expect("multi-agent store"));
+    let _parent = reserve_agent(&store, &env, "agent_1", None);
+    let child = reserve_agent(&store, &env, "agent_2", Some("agent_1"));
+    let child_id = child.id.clone();
+    let ownership = pi_coding_agent::core::session_control_db::read_multi_agent_runtime_ownership(
+        &env.control_db,
+        session_path(&env),
+        &child_id,
+    )
+    .expect("read child runtime ownership")
+    .expect("child runtime ownership");
+    let finalized = create_lifecycle_coordinator(&store)
+        .expect("lifecycle coordinator")
+        .finalize_child(
+            &pi_coding_agent::core::lifecycle_coordinator::FinalizeChildCommandInput {
+                agent: child,
+                ownership,
+                error: None,
+                result: Some(pi_coding_agent::core::multi_agent_store::AgentResult {
+                    duration_ms: None,
+                    file_refs: None,
+                    summary: Some("Detached work completed.".into()),
+                    tool_call_id: Some("toolcall-abc".into()),
+                }),
+                terminal_lifecycle: "completed".to_owned(),
+            },
+        )
+        .expect("finalize detached child");
+    let pi_coding_agent::core::lifecycle_coordinator::LifecycleCommandResult::Ok { agent } = finalized else {
+        panic!("child finalization failed: {finalized:?}");
+    };
+    store
+        .publish_lifecycle_coordinator_snapshot(&agent)
+        .expect("publish terminal child snapshot");
+
+    enqueue_duplicate_detached_completion(&env, &child_id);
+    assert!(lock_session_manager(&env.session_manager).get_entries().iter().all(|entry| {
+        !matches!(entry.known().as_deref(), Some(pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(custom))
+            if custom.custom_type == "detached_tool_call_completion")
+    }));
+    env.faux.set_responses(vec![
+        faux_assistant_message("completion received", Default::default()).into(),
+    ]);
+    env.session
+        .drain_runtime_coordination()
+        .await
+        .expect("drain completion mailbox messages");
+
+    let transcript_path = pi_js_compat::js_json::encode_node_utf8(&session_path(&env));
+    let transcript = std::fs::read_to_string(transcript_path).expect("read persisted transcript");
+    let completion_entries: Vec<_> = transcript
+        .lines()
+        .filter_map(|line| {
+            let entry = pi_js_compat::js_json::parse_lossless(line).expect("valid JSONL entry");
+            (entry["customType"].as_string() == Some(&JsString::from("detached_tool_call_completion")))
+                .then(|| pi_js_compat::js_json::stringify_lossless(&entry["data"]))
+        })
+        .collect();
+    assert_eq!(
+        completion_entries,
+        [
+            r#"{"agentId":"agent_2","lifecycle":"completed","toolCallId":"toolcall-abc","summary":"Detached work completed."}"#
+        ]
+    );
+    let reopened = SessionManager::open(&session_path(&env), None, None).expect("reopen persisted session");
+    let data = detached_completion_session_data(&reopened);
+    assert_eq!(pi_js_compat::js_json::stringify_lossless(&data), completion_entries[0]);
+}
+
+#[test]
+fn detached_completion_builder_requires_terminal_agent_and_prefers_worker_call() {
+    use pi_coding_agent::core::agent_session::build_detached_tool_call_completion_entry as build;
+    use pi_coding_agent::core::multi_agent_store::{
+        AgentError, AgentResult, AgentWorkerAdapter, AgentWorkerAdapterKind,
+    };
+
+    let mut agent = pi_coding_agent::bundled_extensions::agents_core::shared::empty_agent("agent_2");
+    assert!(build(None).is_none());
+    agent.lifecycle = AgentLifecycle::Completed;
+    assert!(build(Some(&agent)).is_none());
+    agent.result = Some(AgentResult {
+        duration_ms: None,
+        file_refs: None,
+        summary: None,
+        tool_call_id: Some("result-call".into()),
+    });
+    let entry = build(Some(&agent)).unwrap();
+    assert_eq!(
+        pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json::to_value(&entry).unwrap()),
+        r#"{"agentId":"agent_2","lifecycle":"completed","toolCallId":"result-call"}"#
+    );
+    agent.worker = Some(AgentWorkerAdapter {
+        adapter: AgentWorkerAdapterKind::Runtime,
+        cwd: None,
+        handle_id: "worker".into(),
+        tool_call_id: Some("worker-call".into()),
+    });
+    agent.lifecycle = AgentLifecycle::Running;
+    assert!(build(Some(&agent)).is_none());
+    agent.lifecycle = AgentLifecycle::Failed;
+    agent.error = Some(AgentError {
+        message: "failed".into(),
+        code: None,
+    });
+    let entry = build(Some(&agent)).unwrap();
+    assert_eq!(
+        pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json::to_value(&entry).unwrap()),
+        r#"{"agentId":"agent_2","lifecycle":"failed","toolCallId":"worker-call","error":"failed"}"#
+    );
+    agent.lifecycle = AgentLifecycle::Aborted;
+    assert_eq!(build(Some(&agent)).unwrap().lifecycle, "aborted");
+}
+
+fn detached_completion_session_data(session: &SessionManager) -> JsValue {
+    let entries = session.get_entries();
+    entries
+        .iter()
+        .find_map(|entry| {
+            let known = entry.known()?;
+            match known.as_ref() {
+                pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(custom)
+                    if custom.custom_type
+                        == pi_coding_agent::core::agent_session::DETACHED_TOOL_CALL_COMPLETION_CUSTOM_TYPE =>
+                {
+                    custom.data.clone()
+                }
+                _ => None,
+            }
+        })
+        .unwrap_or_else(|| panic!("detached completion custom entry missing: {entries:#?}"))
+}
+
+fn enqueue_duplicate_detached_completion(env: &TestEnv, child_id: &JsString) {
+    for message_id in ["detached-completion-one", "detached-completion-two"] {
+        let session_file = session_path(env);
+        upsert_multi_agent_mailbox_message(
+            &env.control_db,
+            &session_file,
+            message_id,
+            &pi_js_compat::js_json!({
+                "body": "Detached worker completed",
+                "fromAgentId": child_id,
+                "id": message_id,
+                "kind": "message",
+                "status": "pending",
+                "toAgentId": "agent_1"
+            }),
+        )
+        .expect("persist mailbox message");
+        enqueue_runtime_mailbox_message(
+            &env.control_db,
+            &EnqueueRuntimeMailboxMessageInput {
+                recipient_host: None,
+                kind: RuntimeMailboxMessageKind::Message,
+                recipient: RuntimeMailboxAddress {
+                    agent_id: Some("agent_1".into()),
+                    session_id: session_id(env),
+                },
+                sender: RuntimeMailboxAddress {
+                    agent_id: Some(child_id.clone()),
+                    session_id: session_id(env),
+                },
+                store_ref: RuntimeMailboxStoreRef {
+                    message_id: message_id.into(),
+                    session_path: session_file,
+                },
+            },
+        )
+        .expect("enqueue runtime mailbox message");
+    }
+}

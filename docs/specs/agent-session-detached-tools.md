@@ -8,7 +8,7 @@ This spec covers frozen `packages/coding-agent/src/core/agent-session-detached-t
 - [x] Provide a detached-job lifecycle controller only when a multi-agent store, its persistence target, and a control database path are available.
 - [x] Build a completion entry only for a terminal agent with an originating tool-call ID. Prefer the worker ID, then use the persisted result ID; include summary and error only when present.
 - [x] Record the completion after an accepted runtime-mailbox message from that agent. Do not record a duplicate with the same agent and tool-call IDs.
-- [x] Preserve the frozen custom-entry type, property order, optional fields, and JSONL data in both TypeScript-to-Rust and Rust-to-TypeScript reads.
+- [x] Preserve the existing custom-entry type, property order, optional fields, and JSONL data when writing and reopening persisted sessions.
 
 ## How it works
 
@@ -25,13 +25,13 @@ This spec covers frozen `packages/coding-agent/src/core/agent-session-detached-t
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agent_session_headless_lifecycle.rs` — configured delay and invalid fractional-delay error.
-- `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_delivery.rs` — completion property order, reciprocal JSONL reads, and one entry for duplicate completion messages.
+- `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_delivery.rs` — `detached_completion_builder_requires_terminal_agent_and_prefers_worker_call` checks builder fields; `detached_completion_mail_is_persisted_once_with_exact_json` checks exact JSONL data and reopening after duplicate mailbox delivery. `detached_job_lifecycle_controller_requires_persistence_and_control_db` checks controller availability.
 - `crates/pi-coding-agent/tests/tool_detach_registry.rs` — default delay and registered-handle timer behavior.
-- Locked-source `packages/coding-agent/test/detached-tool-call-completion-entry.test.ts` and `packages/coding-agent/test/suite/headless-pi.test.ts` — frozen builder and parent/caller completion behavior.
+- Reciprocal TypeScript execution is obsolete after the oracle-test removal (`5885d8c56`); the persisted format remains a contract.
 
 ## Known gaps (current cycle)
 
-None identified for realistic typed inputs.
+The completion test covers accepted duplicate messages, not the absence of a completion entry when a terminal sender's message fails before mailbox acceptance.
 
 ## Out of scope
 
