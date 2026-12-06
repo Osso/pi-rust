@@ -879,9 +879,13 @@ async fn abort_is_a_noop_without_an_active_run() {
 async fn reset_during_pending_response_keeps_run_reserved_and_completes() {
     let release_response = Arc::new(tokio::sync::Notify::new());
     let release_hook = Arc::clone(&release_response);
+    let response_pending = Arc::new(tokio::sync::Notify::new());
+    let pending_hook = Arc::clone(&response_pending);
     let stream_fn: pi_agent_core::agent::StreamFn = Arc::new(move |_model, _context, _options| {
         let release_hook = Arc::clone(&release_hook);
+        let pending_hook = Arc::clone(&pending_hook);
         Box::pin(async move {
+            pending_hook.notify_one();
             let (sender, stream) = create_assistant_message_event_stream();
             sender.push(AssistantMessageEvent::Start {
                 partial: AssistantMessage::empty("openai-responses", "openai", "mock", 1000.0),
@@ -903,9 +907,9 @@ async fn reset_during_pending_response_keeps_run_reserved_and_completes() {
     .unwrap();
     let agent_clone = agent.clone();
     let prompt = tokio::spawn(async move { agent_clone.prompt("Hello").await.unwrap() });
-    while !agent.is_streaming() {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
+    // `is_streaming` turns on before the prompt is appended; wait for the model request.
+    response_pending.notified().await;
+    assert!(agent.is_streaming());
     assert_eq!(
         agent
             .messages()
