@@ -577,6 +577,32 @@ impl ResourceList {
         lines
     }
 
+    fn move_page_up(&mut self) {
+        let mut target = self.selected_index.saturating_sub(self.max_visible());
+        while target < self.filtered_items.len() && !matches!(self.filtered_items[target], FlatEntry::Item(_, _, _)) {
+            target += 1;
+        }
+        if target < self.filtered_items.len() {
+            self.selected_index = target;
+        }
+    }
+
+    fn move_page_down(&mut self) {
+        if self.filtered_items.is_empty() {
+            return;
+        }
+        let mut target = (self.selected_index + self.max_visible()).min(self.filtered_items.len().saturating_sub(1));
+        while !matches!(self.filtered_items[target], FlatEntry::Item(_, _, _)) {
+            if target == 0 {
+                break;
+            }
+            target -= 1;
+        }
+        if matches!(self.filtered_items[target], FlatEntry::Item(_, _, _)) {
+            self.selected_index = target;
+        }
+    }
+
     fn handle_key_input(&mut self, data: &JsString) {
         let keybindings = pi_tui::get_keybindings();
         if keybindings.matches(data, "tui.select.up") {
@@ -588,31 +614,11 @@ impl ResourceList {
             return;
         }
         if keybindings.matches(data, "tui.select.pageUp") {
-            let mut target = self.selected_index.saturating_sub(self.max_visible());
-            while target < self.filtered_items.len() && !matches!(self.filtered_items[target], FlatEntry::Item(_, _, _))
-            {
-                target += 1;
-            }
-            if target < self.filtered_items.len() {
-                self.selected_index = target;
-            }
+            self.move_page_up();
             return;
         }
         if keybindings.matches(data, "tui.select.pageDown") {
-            if self.filtered_items.is_empty() {
-                return;
-            }
-            let mut target =
-                (self.selected_index + self.max_visible()).min(self.filtered_items.len().saturating_sub(1));
-            while !matches!(self.filtered_items[target], FlatEntry::Item(_, _, _)) {
-                if target == 0 {
-                    break;
-                }
-                target -= 1;
-            }
-            if matches!(self.filtered_items[target], FlatEntry::Item(_, _, _)) {
-                self.selected_index = target;
-            }
+            self.move_page_down();
             return;
         }
         if keybindings.matches(data, "tui.select.cancel") {
@@ -968,5 +974,63 @@ impl Component for ConfigSelectorComponent {
 
     fn as_focusable_mut(&mut self) -> Option<&mut dyn Focusable> {
         Some(self)
+    }
+}
+
+#[cfg(test)]
+mod key_input_tests {
+    use super::*;
+    use crate::core::settings_manager::{Settings, SettingsManagerCreateOptions};
+
+    #[test]
+    fn config_selector_paging_skips_headers_and_accepts_empty_results() {
+        let resource = |path: &str| ResolvedResource {
+            path: path.into(),
+            enabled: true,
+            metadata: PathMetadata {
+                source: "settings".into(),
+                scope: SourceScope::User,
+                origin: MetadataOrigin::TopLevel,
+                base_dir: None,
+            },
+        };
+        let resolved = ResolvedPaths {
+            extensions: vec![resource("/agent/extensions/a.ts"), resource("/agent/extensions/b.ts")],
+            prompts: vec![resource("/agent/prompts/c.md")],
+            ..Default::default()
+        };
+        let settings = Rc::new(RefCell::new(SettingsManager::in_memory(
+            Settings::new(),
+            SettingsManagerCreateOptions {
+                project_trusted: Some(true),
+            },
+        )));
+        let mut list = ResourceList::new(
+            resolved,
+            settings.clone(),
+            &"/project".into(),
+            &"/agent".into(),
+            Rc::new(|| 12),
+        )
+        .unwrap();
+        list.handle_input(&"\x1b[B".into());
+        list.handle_input(&"\x1b[6~".into()); // Page down lands on the prompts header; stay on b.ts.
+        assert_eq!(
+            list.selected_item().unwrap().path,
+            JsString::from("/agent/extensions/b.ts")
+        );
+        list.handle_input(&"\x1b[B".into());
+        list.handle_input(&"\x1b[5~".into()); // Page up lands on the prompts header; stay on c.md.
+        assert_eq!(
+            list.selected_item().unwrap().path,
+            JsString::from("/agent/prompts/c.md")
+        );
+        list.handle_input(&"z".into());
+        list.handle_input(&"\x1b[6~".into());
+        list.handle_input(&"\x1b[5~".into());
+        list.handle_input(&" ".into());
+        assert!(list.selected_item().is_none());
+        assert_eq!(settings.borrow().get_global_settings().get("extensions"), None);
+        assert_eq!(settings.borrow().get_global_settings().get("prompts"), None);
     }
 }

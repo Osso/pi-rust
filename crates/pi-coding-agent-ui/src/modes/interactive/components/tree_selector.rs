@@ -1240,6 +1240,31 @@ impl TreeList {
         true
     }
 
+    fn fold_or_move_up(&mut self) {
+        let current_id = self.selected_entry_id().filter(|id| !id.is_empty()).cloned();
+        if let Some(current_id) = current_id
+            && self.is_foldable(&current_id)
+            && !self.folded_nodes.contains(&current_id)
+        {
+            self.folded_nodes.insert(current_id);
+            self.apply_filter();
+        } else {
+            self.selected_index = self.find_branch_segment_start(BranchDirection::Up);
+        }
+    }
+
+    fn unfold_or_move_down(&mut self) {
+        let current_id = self.selected_entry_id().filter(|id| !id.is_empty()).cloned();
+        if let Some(current_id) = current_id
+            && self.folded_nodes.contains(&current_id)
+        {
+            self.folded_nodes.remove(&current_id);
+            self.apply_filter();
+        } else {
+            self.selected_index = self.find_branch_segment_start(BranchDirection::Down);
+        }
+    }
+
     pub fn handle_input(&mut self, key_data: &JsString) {
         let keybindings = get_keybindings();
         if keybindings.matches(key_data, "tui.select.up") {
@@ -1255,26 +1280,9 @@ impl TreeList {
                 self.selected_index + 1.0
             };
         } else if keybindings.matches(key_data, "app.tree.foldOrUp") {
-            let current_id = self.selected_entry_id().filter(|id| !id.is_empty()).cloned();
-            if let Some(current_id) = current_id
-                && self.is_foldable(&current_id)
-                && !self.folded_nodes.contains(&current_id)
-            {
-                self.folded_nodes.insert(current_id);
-                self.apply_filter();
-            } else {
-                self.selected_index = self.find_branch_segment_start(BranchDirection::Up);
-            }
+            self.fold_or_move_up();
         } else if keybindings.matches(key_data, "app.tree.unfoldOrDown") {
-            let current_id = self.selected_entry_id().filter(|id| !id.is_empty()).cloned();
-            if let Some(current_id) = current_id
-                && self.folded_nodes.contains(&current_id)
-            {
-                self.folded_nodes.remove(&current_id);
-                self.apply_filter();
-            } else {
-                self.selected_index = self.find_branch_segment_start(BranchDirection::Down);
-            }
+            self.unfold_or_move_down();
         } else if keybindings.matches(key_data, "tui.editor.cursorLeft")
             || keybindings.matches(key_data, "tui.select.pageUp")
         {
@@ -2033,6 +2041,104 @@ impl Focusable for TreeSelectorComponent {
 mod lossless_tests {
     use super::*;
     use pi_js_compat::js_json::JsString;
+    #[test]
+    fn selector_conflicting_keys_preserve_dispatch_priority() {
+        use super::super::config_selector::ResourceList;
+        use crate::core::package_manager::{
+            MetadataOrigin, PathMetadata, ResolvedPaths, ResolvedResource, SourceScope,
+        };
+        use crate::core::session_manager::SessionMessageEntry;
+        use crate::core::settings_manager::{Settings, SettingsManager, SettingsManagerCreateOptions};
+        use pi_ai::types::{UserMessage, UserRole};
+
+        let mut definitions = crate::core::keybindings::keybindings();
+        for (id, definition) in &mut definitions {
+            if ["tui.select.up", "app.tree.foldOrUp"]
+                .iter()
+                .any(|binding| id == *binding)
+            {
+                definition.default_keys.push("f8".into());
+            }
+            if ["tui.select.pageDown", "tui.select.cancel"]
+                .iter()
+                .any(|binding| id == *binding)
+            {
+                definition.default_keys.push("f9".into());
+            }
+        }
+        let previous_keybindings = get_keybindings();
+        pi_tui::set_keybindings(KeybindingsManager::new(definitions, Vec::new()));
+
+        let node = |id: &str, parent: Option<&str>, children| SessionTreeNode {
+            entry: SessionEntry::Known(KnownSessionEntry::Message(SessionMessageEntry {
+                mailbox_store_refs: None,
+                id: id.into(),
+                parent_id: parent.map(JsString::from),
+                timestamp: "2026-01-01T00:00:00.000Z".into(),
+                message: Box::new(AgentMessage::User(UserMessage {
+                    role: UserRole::Tag,
+                    content: UserContent::Text(id.into()),
+                    input_source: None,
+                    provider_native: None,
+                    timestamp: 0.0,
+                })),
+            })),
+            children,
+            label: None,
+            label_timestamp: None,
+        };
+        let mut tree = TreeList::new(
+            vec![node("root", None, vec![node("child", Some("root"), vec![])])],
+            Some("root".into()),
+            1.0,
+            None,
+            None,
+        );
+        tree.handle_input(&"\x1b[19~".into()); // F8: up beats folding the root.
+        assert_eq!(tree.selected_entry_id(), Some(&JsString::from("child")));
+
+        let settings = Rc::new(RefCell::new(SettingsManager::in_memory(
+            Settings::new(),
+            SettingsManagerCreateOptions {
+                project_trusted: Some(true),
+            },
+        )));
+        let resolved = ResolvedPaths {
+            extensions: (1..=3)
+                .map(|index| ResolvedResource {
+                    path: format!("/agent/extensions/{index}.ts").into(),
+                    enabled: true,
+                    metadata: PathMetadata {
+                        source: "settings".into(),
+                        scope: SourceScope::User,
+                        origin: MetadataOrigin::TopLevel,
+                        base_dir: None,
+                    },
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut list = ResourceList::new(
+            resolved,
+            settings.clone(),
+            &"/project".into(),
+            &"/agent".into(),
+            Rc::new(|| 12),
+        )
+        .unwrap();
+        let cancelled = Rc::new(Cell::new(false));
+        let observed = cancelled.clone();
+        list.on_cancel = Some(Rc::new(move || observed.set(true)));
+        list.handle_input(&"\x1b[20~".into()); // F9: page down beats cancel.
+        list.handle_input(&" ".into());
+        pi_tui::set_keybindings(previous_keybindings);
+        assert!(!cancelled.get());
+        assert_eq!(
+            settings.borrow().get_global_settings().get("extensions"),
+            Some(&pi_js_compat::js_json!(["-extensions/2.ts"]))
+        );
+    }
+
     #[test]
     fn preview_slice_splits_utf16_before_display_encoding() {
         let text = JsString::from("x😀");
