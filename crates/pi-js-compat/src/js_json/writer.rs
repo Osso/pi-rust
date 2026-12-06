@@ -1,0 +1,116 @@
+//! Iterative `JSON.stringify` output, with optional indentation.
+
+use super::*;
+
+/// Iterative so a deeply nested value cannot exhaust the stack; output matches `JSON.stringify`.
+pub(super) fn write_json(root: WriteStep<'_>, indent: Option<usize>) -> String {
+    let mut output = String::new();
+    let separator = if indent.is_some() { ": " } else { ":" };
+    let mut pending = vec![root];
+    while let Some(step) = pending.pop() {
+        match step {
+            WriteStep::Text(text) => output.push_str(text),
+            WriteStep::LineBreak(spaces) => {
+                output.push('\n');
+                output.extend(std::iter::repeat_n(' ', spaces));
+            }
+            WriteStep::Key(key) => {
+                write_string(&mut output, key);
+                output.push_str(separator);
+            }
+            WriteStep::Object(object, depth) | WriteStep::Value(JsValue::Object(object), depth) => {
+                output.push('{');
+                let entries = object_entries_lossless(object)
+                    .into_iter()
+                    .map(|(key, value)| (Some(key), value));
+                schedule_members(&mut pending, entries, "}", depth, indent);
+            }
+            WriteStep::Value(JsValue::Array(items), depth) => {
+                write_array(&mut output, &mut pending, items, depth, indent)
+            }
+            WriteStep::Array(items, depth) => write_array(&mut output, &mut pending, items, depth, indent),
+
+            WriteStep::Value(JsValue::Null, _) => output.push_str("null"),
+            WriteStep::Value(JsValue::Bool(flag), _) => output.push_str(if *flag { "true" } else { "false" }),
+            WriteStep::Value(JsValue::Number(number), _) if number.is_finite() => {
+                output.push_str(&js_number_to_string(*number))
+            }
+            WriteStep::Value(JsValue::Number(_), _) => output.push_str("null"),
+            WriteStep::Value(JsValue::String(text), _) => write_string(&mut output, text),
+        }
+    }
+    output
+}
+
+pub(super) enum WriteStep<'a> {
+    Value(&'a JsValue, usize),
+    Object(&'a JsObject, usize),
+    Array(&'a [JsValue], usize),
+    Key(&'a JsString),
+    Text(&'static str),
+    LineBreak(usize),
+}
+
+fn write_array<'a>(
+    output: &mut String,
+    pending: &mut Vec<WriteStep<'a>>,
+    items: &'a [JsValue],
+    depth: usize,
+    indent: Option<usize>,
+) {
+    output.push('[');
+    schedule_members(pending, items.iter().map(|item| (None, item)), "]", depth, indent);
+}
+
+fn schedule_members<'a>(
+    pending: &mut Vec<WriteStep<'a>>,
+    members: impl DoubleEndedIterator<Item = (Option<&'a JsString>, &'a JsValue)> + ExactSizeIterator,
+    close: &'static str,
+    depth: usize,
+    indent: Option<usize>,
+) {
+    pending.push(WriteStep::Text(close));
+    if members.len() == 0 {
+        return;
+    }
+    if let Some(width) = indent {
+        pending.push(WriteStep::LineBreak(width * depth));
+    }
+    for (position, (key, value)) in members.enumerate().rev() {
+        pending.push(WriteStep::Value(value, depth + 1));
+        if let Some(key) = key {
+            pending.push(WriteStep::Key(key));
+        }
+        if let Some(width) = indent {
+            pending.push(WriteStep::LineBreak(width * (depth + 1)));
+        }
+        if position != 0 {
+            pending.push(WriteStep::Text(","));
+        }
+    }
+}
+
+pub(super) fn write_string(output: &mut String, text: &JsString) {
+    output.push('"');
+    for character in char::decode_utf16(text.units().iter().copied()) {
+        let character = match character {
+            Ok(character) => character,
+            Err(error) => {
+                output.push_str(&format!("\\u{:04x}", error.unpaired_surrogate()));
+                continue;
+            }
+        };
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\u{8}' => output.push_str("\\b"),
+            '\u{c}' => output.push_str("\\f"),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            '\u{0}'..='\u{1f}' => output.push_str(&format!("\\u{:04x}", character as u32)),
+            _ => output.push(character),
+        }
+    }
+    output.push('"');
+}

@@ -37,7 +37,7 @@ The audit has six uncertain groups (despite the brief's count of five): scanning
 
 ## Implementation inventory
 
-- `crates/pi-js-compat/src/js_json.rs` — shared parser/writer, UTF-16 values, explicit serde conversions, and legacy entrypoints.
+- `crates/pi-js-compat/src/js_json.rs` and `js_json/{js_string,parser,writer,value_ownership}.rs` — shared parser/writer, UTF-16 values, explicit serde conversions, and legacy entrypoints.
 - `crates/pi-js-compat/src/js_json/value_deserializer.rs` — direct native Serde visitor adapter; no object stringify/parse before typed decode.
 
 ## Tests asserting this spec
