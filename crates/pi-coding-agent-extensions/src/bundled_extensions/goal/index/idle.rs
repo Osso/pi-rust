@@ -1,0 +1,210 @@
+//! Idle goal review: Supervisor idle decisions and the idle wait scheduler.
+
+use super::*;
+
+fn complete_goal_from_idle_decision(
+    goal: &Goal,
+    reason: &JsString,
+    ctx: &ExtensionContext,
+    goal_work: &GoalWorkStarter,
+    mission: &MissionController,
+) -> Result<(), HandlerError> {
+    let session = ctx.session_manager()?;
+    if goal.mission == Some(true) {
+        record_continuation_turn(&session, goal)?;
+        goal_work.start(ctx)?;
+        return Ok(());
+    }
+    let cwd = ctx.cwd()?;
+    mark_goal_complete(&cwd, &session, reason)?;
+    ctx.ui()?.notify(
+        &(JsString::from("Goal complete: ") + &goal.objective),
+        Some(NotifyType::Info),
+    )?;
+    mission.continue_mission(ctx, goal_work)
+}
+
+fn continue_goal_from_idle_decision(
+    goal: &Goal,
+    instructions: &JsString,
+    ctx: &ExtensionContext,
+    pi: &ExtensionApi,
+    display_id: Option<&JsString>,
+) -> Result<(), HandlerError> {
+    record_continuation_turn(&ctx.session_manager()?, goal)?;
+    send_supervisor_instructions(pi, instructions, display_id)
+}
+
+struct IdleDecisionEffects {
+    pi: ExtensionApi,
+    goal_work: GoalWorkStarter,
+    mission: MissionController,
+    on_wait: Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>,
+    append_status: AppendSupervisorStatus,
+}
+
+async fn apply_goal_idle_decision(
+    decision: GoalSupervisorResponse,
+    goal: Goal,
+    ctx: &ExtensionContext,
+    effects: IdleDecisionEffects,
+) -> Result<(), HandlerError> {
+    match decision {
+        GoalSupervisorResponse::Complete { reason, .. } => complete_goal_from_idle_decision(
+            &goal,
+            &JsString::from(&reason),
+            ctx,
+            &effects.goal_work,
+            &effects.mission,
+        ),
+        GoalSupervisorResponse::Pause { reason, .. } => {
+            (effects.append_status)(ctx.clone(), &(JsString::from("Goal waiting: ") + &reason), None, None)?;
+            Ok(())
+        }
+        GoalSupervisorResponse::Wait { reason, .. } => (effects.on_wait)(JsString::from("Waiting: ") + &reason).await,
+        GoalSupervisorResponse::Error { reason, .. } => {
+            (effects.on_wait)(JsString::from("Goal review failed: ") + &reason).await
+        }
+        GoalSupervisorResponse::Continue {
+            instructions,
+            display_id,
+            ..
+        } => continue_goal_from_idle_decision(&goal, &instructions, ctx, &effects.pi, display_id.as_ref()),
+        GoalSupervisorResponse::Set { reason, .. } => {
+            (effects.append_status)(
+                ctx.clone(),
+                &(JsString::from("Goal review failed: unexpected set decision: ") + &reason),
+                None,
+                None,
+            )?;
+            Ok(())
+        }
+    }
+}
+
+type IdleWaitCallback = Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>;
+
+struct IdleWaitTarget {
+    scheduler: GoalScheduler<Goal, ReviewedGoalResponse>,
+    status: Arc<SupervisorStatusController>,
+    append_status: AppendSupervisorStatus,
+    ctx: ExtensionContext,
+    goal: Goal,
+    terminal_turn: super::super::goal_scheduling::TerminalTurn,
+}
+
+/// A `wait` decision waits for running agents, then schedules the next idle review.
+fn idle_wait_callback(target: IdleWaitTarget) -> IdleWaitCallback {
+    Arc::new(move |message: JsString| {
+        let scheduler = target.scheduler.clone();
+        let ctx = target.ctx.clone();
+        let goal = target.goal.clone();
+        let turn = target.terminal_turn.clone();
+        let wake_ctx = ctx.clone();
+        let status = target.status.clone();
+        let callbacks = create_wait_status_callbacks(
+            target.append_status.clone(),
+            ctx.clone(),
+            message,
+            Arc::new(move || {
+                status.clear_session(&wake_ctx.session_manager()?.get_session_id());
+                Ok(())
+            }),
+        );
+        Box::pin(async move {
+            scheduler
+                .wait_for_agents_or_schedule_review(ctx, goal, turn, callbacks)
+                .await
+        })
+    })
+}
+
+pub(super) fn create_idle_goal_scheduler(
+    pi: &ExtensionApi,
+    review_goal: &GoalEvidenceReview,
+    evidence: &GoalReviewEvidenceController,
+    status: &Arc<SupervisorStatusController>,
+    goal_work: &GoalWorkStarter,
+    mission: &MissionController,
+    clear_schedules: Arc<dyn Fn(&JsString) + Send + Sync>,
+) -> (GoalScheduler<Goal, ReviewedGoalResponse>, ApplyIdleDecision) {
+    let scheduler_slot = Arc::new(OnceLock::<WeakGoalScheduler<Goal, ReviewedGoalResponse>>::new());
+    let apply_slot = scheduler_slot.clone();
+    let apply_evidence = evidence.clone();
+    let apply_status = status.clone();
+    let apply_work = goal_work.clone();
+    let apply_mission = mission.clone();
+    let pi_for_apply = pi.clone();
+    let apply_decision: ApplyIdleDecision = Arc::new(move |reviewed, goal, ctx, terminal_turn| {
+        let slot = apply_slot.clone();
+        let evidence = apply_evidence.clone();
+        let status = apply_status.clone();
+        let goal_work = apply_work.clone();
+        let mission = apply_mission.clone();
+        let pi = pi_for_apply.clone();
+        let clear = clear_schedules.clone();
+        Box::pin(async move {
+            clear(&ctx.session_manager()?.get_session_id());
+            let scheduler = slot
+                .get()
+                .and_then(WeakGoalScheduler::upgrade)
+                .ok_or_else(|| HandlerError::new("Idle scheduler is not initialized"))?;
+            let display_id = reviewed.decision.display_id().cloned();
+            let append = status.append_callback();
+            let grouped: AppendSupervisorStatus =
+                Arc::new(move |ctx, message, review_at, _| append(ctx, message, review_at, display_id.as_ref()));
+            let on_wait = idle_wait_callback(IdleWaitTarget {
+                scheduler,
+                status,
+                append_status: grouped.clone(),
+                ctx: ctx.clone(),
+                goal: goal.clone(),
+                terminal_turn,
+            });
+            let is_error = matches!(reviewed.decision, GoalSupervisorResponse::Error { .. });
+            apply_goal_idle_decision(
+                reviewed.decision,
+                goal.clone(),
+                &ctx,
+                IdleDecisionEffects {
+                    pi,
+                    goal_work,
+                    mission,
+                    on_wait,
+                    append_status: grouped,
+                },
+            )
+            .await?;
+            if !is_error {
+                evidence.consume(&ctx, &goal, reviewed.evidence_count)?;
+            }
+            Ok(())
+        })
+    });
+    let review = review_goal.clone();
+    let append = status.append_callback();
+    let scheduler = create_goal_scheduler(GoalSchedulingOptions {
+        pi: pi.clone(),
+        review_goal: Arc::new(move |ctx, goal: Goal, _turn, wake_evidence| {
+            let review = review.clone();
+            Box::pin(async move {
+                let mut payload = Map::new();
+                payload.insert("objective".into(), Value::String(goal.objective));
+                if let Some(evidence) = wake_evidence {
+                    payload.insert("wakeEvidence".into(), evidence);
+                }
+                review(GoalReviewInput {
+                    kind: GoalReviewKind::GoalIdleReview,
+                    payload,
+                    ctx,
+                })
+                .await
+            })
+        }),
+        apply_decision: apply_decision.clone(),
+        is_same_running_goal: Arc::new(|ctx, goal| same_running_goal(&ctx, &goal)),
+        report_error: Arc::new(move |error, ctx| report_goal_scheduling_error(&append, &error, ctx)),
+    });
+    let _ = scheduler_slot.set(scheduler.downgrade());
+    (scheduler, apply_decision)
+}
