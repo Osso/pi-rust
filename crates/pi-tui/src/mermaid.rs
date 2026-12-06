@@ -715,7 +715,7 @@ fn parse_link(chars: &[char], start: usize) -> Option<(Head, Head, LineKind, Opt
     if left == Head::None && op1.starts_with('<') {
         left = Head::Arrow;
     }
-    let mut line = line_kind(&op1);
+    let line = line_kind(&op1);
     let mut right = if op1.contains('>') { Head::Arrow } else { Head::None };
     if right == Head::None
         && let Some((head, ni)) = trailing_head(chars, i)
@@ -737,35 +737,45 @@ fn parse_link(chars: &[char], start: usize) -> Option<(Head, Head, LineKind, Opt
         return Some((left, right, line, non_empty(label), i));
     }
 
-    if right == Head::None {
-        let text_start = skip_spaces(chars, i);
-        let mut j = text_start;
-        while j < chars.len() && !is_link_char(chars[j]) {
-            j += 1;
-        }
-        if j < chars.len() && j > text_start && matches!(chars[j], '-' | '.' | '=' | '>') {
-            let text: String = chars[text_start..j].iter().collect();
-            let op2_start = j;
-            while j < chars.len() && is_link_char(chars[j]) {
-                j += 1;
-            }
-            let op2: String = chars[op2_start..j].iter().collect();
-            right = if op2.contains('>') {
-                Head::Arrow
-            } else if let Some((head, nj)) = trailing_head(chars, j) {
-                j = nj;
-                head
-            } else {
-                Head::None
-            };
-            if line == LineKind::Solid {
-                line = line_kind(&op2);
-            }
-            return Some((left, right, line, non_empty(clean_label(&text)), j));
-        }
+    if right == Head::None
+        && let Some((right, line, label, end)) = parse_inline_link_label(chars, i, line)
+    {
+        return Some((left, right, line, label, end));
     }
 
     Some((left, right, line, None, i))
+}
+
+fn parse_inline_link_label(
+    chars: &[char],
+    start: usize,
+    line: LineKind,
+) -> Option<(Head, LineKind, Option<String>, usize)> {
+    let text_start = skip_spaces(chars, start);
+    let mut end = text_start;
+    while end < chars.len() && !is_link_char(chars[end]) {
+        end += 1;
+    }
+    if end == text_start || !matches!(chars.get(end), Some('-' | '.' | '=' | '>')) {
+        return None;
+    }
+
+    let text: String = chars[text_start..end].iter().collect();
+    let op_start = end;
+    while end < chars.len() && is_link_char(chars[end]) {
+        end += 1;
+    }
+    let op: String = chars[op_start..end].iter().collect();
+    let right = if op.contains('>') {
+        Head::Arrow
+    } else if let Some((head, next)) = trailing_head(chars, end) {
+        end = next;
+        head
+    } else {
+        Head::None
+    };
+    let line = if line == LineKind::Solid { line_kind(&op) } else { line };
+    Some((right, line, non_empty(clean_label(&text)), end))
 }
 
 fn line_kind(op: &str) -> LineKind {
@@ -3149,46 +3159,22 @@ fn parse_sequence(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> O
                     text: text_part,
                 });
             }
-            "loop" | "alt" | "opt" | "par" | "critical" | "break" | "else" | "and" | "option" => {
-                if matches!(first.to_ascii_lowercase().as_str(), "else" | "and" | "option") {
-                    if blocks.last() != Some(&true) {
-                        continue;
-                    }
-                } else {
-                    blocks.push(true);
+            "loop" | "alt" | "opt" | "par" | "critical" | "break" => {
+                blocks.push(true);
+                append_sequence_divider(&mut seq, st)?;
+            }
+            "else" | "and" | "option" => {
+                if blocks.last() == Some(&true) {
+                    append_sequence_divider(&mut seq, st)?;
                 }
-                seq.ensure_item_capacity()?;
-                seq.items.push(SeqItem::Divider {
-                    text: decode_html_entities(st),
-                });
             }
             "rect" | "box" => blocks.push(false),
             "end" => {
                 if blocks.pop() == Some(true) {
-                    seq.ensure_item_capacity()?;
-                    seq.items.push(SeqItem::Divider {
-                        text: "end".to_string(),
-                    });
+                    append_sequence_divider(&mut seq, "end")?;
                 }
             }
-            _ => {
-                let (from, to, mut text, dashed, head) = parse_seq_message(st, &mut seq)?;
-                if autonumber {
-                    msg_count += 1;
-                    text = Some(match text {
-                        Some(t) => format!("{msg_count}. {t}"),
-                        None => format!("{msg_count}."),
-                    });
-                }
-                seq.ensure_item_capacity()?;
-                seq.items.push(SeqItem::Message {
-                    from,
-                    to,
-                    text,
-                    dashed,
-                    head,
-                });
-            }
+            _ => append_sequence_message(&mut seq, st, autonumber, &mut msg_count)?,
         }
     }
 
@@ -3196,6 +3182,34 @@ fn parse_sequence(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> O
         return None;
     }
     Some(seq)
+}
+
+fn append_sequence_divider(seq: &mut Sequence, text: &str) -> Option<()> {
+    seq.ensure_item_capacity()?;
+    seq.items.push(SeqItem::Divider {
+        text: decode_html_entities(text),
+    });
+    Some(())
+}
+
+fn append_sequence_message(seq: &mut Sequence, statement: &str, autonumber: bool, msg_count: &mut usize) -> Option<()> {
+    let (from, to, mut text, dashed, head) = parse_seq_message(statement, seq)?;
+    if autonumber {
+        *msg_count += 1;
+        text = Some(match text {
+            Some(t) => format!("{msg_count}. {t}"),
+            None => format!("{msg_count}."),
+        });
+    }
+    seq.ensure_item_capacity()?;
+    seq.items.push(SeqItem::Message {
+        from,
+        to,
+        text,
+        dashed,
+        head,
+    });
+    Some(())
 }
 
 fn parse_note_anchor(rest: &str, seq: &mut Sequence) -> Option<(String, NoteAnchor)> {
@@ -3514,5 +3528,107 @@ fn draw_seq_text(canvas: &mut Canvas, text: &str, x: usize, y: usize, cls: Cls) 
             }
         }
         cur += cw;
+    }
+}
+
+#[cfg(test)]
+mod parser_tests {
+    use super::*;
+
+    #[test]
+    fn link_heads_styles_labels_and_end_positions() {
+        use Head::{Arrow, Circle, Cross};
+        use LineKind::{Dotted, Solid, Thick};
+        let cases = [
+            ("  -->A", Head::None, Arrow, Solid, None, 5),
+            ("o--x A", Circle, Cross, Solid, None, 4),
+            ("x==o;", Cross, Circle, Thick, None, 4),
+            ("<-.->| yes |B", Arrow, Arrow, Dotted, Some("yes"), 12),
+            ("-->|open", Head::None, Arrow, Solid, Some("open"), 8),
+            ("--X", Head::None, Head::None, Solid, None, 2),
+            ("-->| |B", Head::None, Arrow, Solid, None, 6),
+            ("-- text ==>B", Head::None, Arrow, Thick, Some("text"), 11),
+            ("-. text --o B", Head::None, Circle, Dotted, Some("text"), 11),
+            ("-- label ---B", Head::None, Head::None, Solid, Some("label"), 12),
+            ("-- text <B", Head::None, Head::None, Solid, None, 2),
+            ("-- >B", Head::None, Head::None, Solid, None, 2),
+        ];
+        for (input, left, right, line, label, end) in cases {
+            let chars: Vec<char> = input.chars().collect();
+            let actual = parse_link(&chars, 0).expect(input);
+            assert_eq!((actual.0, actual.1), (left, right), "{input}");
+            assert!(actual.2 == line, "{input}");
+            assert_eq!(actual.3.as_deref(), label, "{input}");
+            assert_eq!(actual.4, end, "{input}");
+        }
+        assert!(parse_link(&['o', 'A'], 0).is_none());
+    }
+
+    #[test]
+    fn sequence_items_keep_declaration_and_block_order() {
+        let exceeded = Default::default();
+        let source = "sequenceDiagram\n\
+            ACTOR A as \"Alice\"\nparticipant B\nparticipant B as Bob\n\
+            A->>B: first\nautonumber\nactivate A\nelse ignored\nend\n\
+            ALT choice\nNote over B,A: \"wait &amp; see\"\nA--xB\nELSE other\n\
+            rect red\noption ignored\nend\nB->>C: done\nend\n";
+        let sequence = parse_sequence(source, &exceeded).expect("valid sequence");
+        assert_eq!(sequence.labels, ["Alice", "Bob", "C"]);
+        assert!(!exceeded.get());
+        let items: Vec<_> = sequence.items.iter().map(describe_sequence_item).collect();
+        assert_eq!(
+            items,
+            [
+                "0 -> 1: first",
+                "ALT choice",
+                "note 0-1: \"wait & see\"",
+                "0 --x 1: 1.",
+                "ELSE other",
+                "1 -> 2: 2. done",
+                "end",
+            ]
+        );
+        assert!(parse_sequence("sequenceDiagram\nparticipant", &exceeded).is_none());
+        assert!(parse_sequence("sequenceDiagram\nend", &exceeded).is_none());
+        assert!(parse_sequence("sequenceDiagram\nA->>", &exceeded).is_none());
+    }
+
+    fn describe_sequence_item(item: &SeqItem) -> String {
+        match item {
+            SeqItem::Message {
+                from,
+                to,
+                text,
+                dashed,
+                head,
+            } => {
+                let line = if *dashed { "--" } else { "-" };
+                let head = if *head == SeqHead::Cross { 'x' } else { '>' };
+                format!("{from} {line}{head} {to}: {}", text.as_deref().unwrap_or(""))
+            }
+            SeqItem::Note {
+                anchor: NoteAnchor::Over(left, right),
+                text,
+            } => {
+                format!("note {left}-{right}: {text}")
+            }
+            SeqItem::Divider { text } => text.clone(),
+            _ => panic!("unexpected note anchor"),
+        }
+    }
+
+    #[test]
+    fn sequence_items_obey_item_capacity() {
+        let mut source = String::from("sequenceDiagram\nparticipant A\nloop test\n");
+        source.push_str(&"else branch\n".repeat(MAX_EDGES - 1));
+        let exceeded = Default::default();
+        let sequence = parse_sequence(&source, &exceeded).expect("exactly at capacity");
+        assert_eq!(sequence.items.len(), MAX_EDGES);
+        assert!(!exceeded.get());
+        for overflow in ["loop extra", "else extra", "end", "A->>A: extra"] {
+            let exceeded = Default::default();
+            assert!(parse_sequence(&format!("{source}{overflow}\n"), &exceeded).is_none());
+            assert!(exceeded.get(), "{overflow}");
+        }
     }
 }
