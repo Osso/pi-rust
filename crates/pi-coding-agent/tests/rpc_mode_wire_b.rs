@@ -1121,3 +1121,77 @@ fn rpc_info_commands_return_wire_data() {
     assert!(response["data"]["changelog"].as_str().is_some());
     s.finish("rpc_info_commands_return_wire_data");
 }
+
+fn open_compaction_fixture(s: &mut Session, native: bool) -> PathBuf {
+    let path = s.root.path().join("sessions/summary-edit.jsonl");
+    let mut entries = [
+        json!({"type":"session","version":3,"id":"summary-edit","timestamp":"2026-11-27T00:00:00Z","cwd":s.root.path().join("cwd")}),
+        json!({"type":"message","id":"kept","parentId":null,"timestamp":"2026-11-27T00:00:01Z","message":{"role":"user","content":[{"type":"text","text":"kept question"}],"timestamp":1795737601000.0}}),
+        json!({"type":"compaction","id":"compact","parentId":"kept","timestamp":"2026-11-27T00:00:02Z","summary":"old summary","firstKeptEntryId":"kept","tokensBefore":1000}),
+        json!({"type":"message","id":"reply","parentId":"compact","timestamp":"2026-11-27T00:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"previous reply"}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1795737603000.0}}),
+    ];
+    if native {
+        entries[2]["providerNative"] = json!({"provider":"faux","api":"faux","format":"openai.responses.input","value":[{"type":"compaction_summary","encrypted_content":"fixture"}]});
+    }
+    std::fs::write(
+        &path,
+        entries.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n",
+    )
+    .unwrap();
+    let switched = s.command(json!({"id":"switch","type":"switch_session","sessionPath":path}));
+    assert_eq!(switched["success"], true, "{switched}");
+    path
+}
+
+#[test]
+fn rpc_compaction_summary_edit_persists_and_rebuilds_context() {
+    let mut s = Session::start();
+    let path = open_compaction_fixture(&mut s, false);
+    let updated =
+        s.command(json!({"id":"edit","type":"update_compaction_summary","entryId":"compact","summary":"new summary"}));
+    assert_eq!(
+        updated,
+        json!({"id":"edit","type":"response","command":"update_compaction_summary","success":true})
+    );
+    for (id, error) in [("absent", "not found"), ("kept", "not a compaction")] {
+        let result = s.command(json!({"id":"invalid","type":"update_compaction_summary","entryId":id,"summary":"bad"}));
+        assert_eq!(result["success"], false);
+        assert!(result["error"].as_str().unwrap().contains(error), "{result}");
+    }
+    for command in ["get_entries", "get_tree", "get_messages"] {
+        let result = s.command(json!({"id":command,"type":command}));
+        assert_eq!(result["success"], true);
+        assert!(result["data"].to_string().contains("new summary"), "{result}");
+        assert!(!result["data"].to_string().contains("old summary"), "{result}");
+    }
+    let persisted = std::fs::read_to_string(path).unwrap();
+    assert!(persisted.contains("new summary"));
+    assert!(!persisted.contains("old summary"));
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+#[test]
+fn rpc_compaction_summary_materializes_and_aborts_without_persisting() {
+    let mut s = Session::start_with_responses(&[], r#"[{"text":"materialized text"},{"pending":true}]"#);
+    let path = open_compaction_fixture(&mut s, true);
+    let before = std::fs::read_to_string(&path).unwrap();
+    let tree = s.command(json!({"id":"tree","type":"get_tree"}));
+    assert!(tree["data"].to_string().contains("providerNative"), "{tree}");
+    let result = s.command(json!({"id":"load","type":"materialize_compaction_summary","entryId":"compact"}));
+    assert_eq!(result["data"], json!({"summary":"materialized text"}), "{result}");
+    s.send(r#"{"id":"pending","type":"materialize_compaction_summary","entryId":"compact"}"#);
+    let abort = s.command(json!({"id":"abort","type":"abort_compaction_summary_materialization"}));
+    assert_eq!(abort["success"], true, "{abort}");
+    let result = s
+        .rpc
+        .collected
+        .iter()
+        .map(|line| decode(line))
+        .find(|line| line["id"] == "pending")
+        .unwrap_or_else(|| s.response("pending"));
+    assert_eq!(result["data"], json!({"aborted":true}), "{result}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}

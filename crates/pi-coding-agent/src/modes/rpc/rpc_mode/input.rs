@@ -361,6 +361,9 @@ async fn dispatch_session_command(
             Some(pi_js_compat::js_json!({"steering":steering,"followUp":follow_up}))
         }
         "navigate_tree" => dispatch_navigate_tree(session, command).await?,
+        "update_compaction_summary" | "materialize_compaction_summary" | "abort_compaction_summary_materialization" => {
+            dispatch_compaction_summary(session, command, tag).await?
+        }
         "abort_branch_summary" => {
             session.abort_branch_summary();
             None
@@ -788,6 +791,29 @@ async fn dispatch_navigate_tree(session: &AgentSession, command: &JsValue) -> Re
     js_json::to_value(&data)
         .map(Some)
         .map_err(|error| type_error(error.to_string()))
+}
+
+async fn dispatch_compaction_summary(
+    session: &AgentSession,
+    command: &JsValue,
+    tag: &str,
+) -> Result<Option<JsValue>, CallbackError> {
+    use crate::core::compaction::MaterializeCompactionSummaryResult;
+    if tag == "abort_compaction_summary_materialization" {
+        session.abort_compaction_summary_materialization();
+        return Ok(None);
+    }
+    let entry_id = core_field(command, "entryId", &format!("{tag}.entryId"), "a string")?;
+    if tag == "update_compaction_summary" {
+        let summary = core_field(command, "summary", "update_compaction_summary.summary", "a string")?;
+        session.update_compaction_summary(&entry_id, &summary)?;
+        return Ok(None);
+    }
+    let result = session.materialize_compaction_summary(&entry_id).await?;
+    Ok(Some(match result {
+        MaterializeCompactionSummaryResult::Summary(summary) => pi_js_compat::js_json!({"summary":summary}),
+        MaterializeCompactionSummaryResult::Aborted => pi_js_compat::js_json!({"aborted":true}),
+    }))
 }
 
 #[cfg(test)]

@@ -186,6 +186,14 @@ pub enum RpcCommandBody {
         custom_instructions: Option<JsString>,
     },
     AbortBranchSummary,
+    UpdateCompactionSummary {
+        entry_id: JsString,
+        summary: JsString,
+    },
+    MaterializeCompactionSummary {
+        entry_id: JsString,
+    },
+    AbortCompactionSummaryMaterialization,
 }
 
 // Tagged/flattened serde derives buffer strings before field visitors run.
@@ -348,6 +356,14 @@ fn decode_session_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody,
             custom_instructions: optional_command_field(value, "customInstructions")?,
         },
         "abort_branch_summary" => Body::AbortBranchSummary,
+        "update_compaction_summary" => Body::UpdateCompactionSummary {
+            entry_id: command_field(value, "entryId")?,
+            summary: command_field(value, "summary")?,
+        },
+        "materialize_compaction_summary" => Body::MaterializeCompactionSummary {
+            entry_id: command_field(value, "entryId")?,
+        },
+        "abort_compaction_summary_materialization" => Body::AbortCompactionSummaryMaterialization,
         _ => return Err(format!("unknown command `{kind}`")),
     })
 }
@@ -412,6 +428,9 @@ impl RpcCommandBody {
             Self::DetachAgentTool { .. } => "detach_agent_tool",
             Self::NavigateTree { .. } => "navigate_tree",
             Self::AbortBranchSummary => "abort_branch_summary",
+            Self::UpdateCompactionSummary { .. } => "update_compaction_summary",
+            Self::MaterializeCompactionSummary { .. } => "materialize_compaction_summary",
+            Self::AbortCompactionSummaryMaterialization => "abort_compaction_summary_materialization",
         }
     }
 }

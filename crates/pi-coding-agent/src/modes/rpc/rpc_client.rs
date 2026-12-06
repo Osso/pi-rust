@@ -128,6 +128,14 @@ pub struct TreeResult {
     pub branch_summary_skip_prompt: bool,
 }
 
+/// Data returned by `materialize_compaction_summary`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum MaterializedSummary {
+    Summary { summary: JsString },
+    Aborted { aborted: bool },
+}
+
 /// Lossless RPC error message/value; `Display` encodes only at the OS UTF-8 boundary.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RpcClientError {
@@ -944,6 +952,35 @@ impl RpcClient {
     pub async fn get_tree(&self) -> Result<TreeResult, RpcClientError> {
         let response = self.send(RpcCommandBody::GetTree).await?;
         response_data(&response, "get_tree")
+    }
+
+    pub async fn update_compaction_summary(
+        &self,
+        entry_id: impl Into<JsString>,
+        summary: impl Into<JsString>,
+    ) -> Result<(), RpcClientError> {
+        self.send_and_check_success(RpcCommandBody::UpdateCompactionSummary {
+            entry_id: entry_id.into(),
+            summary: summary.into(),
+        })
+        .await
+    }
+
+    pub async fn materialize_compaction_summary(
+        &self,
+        entry_id: impl Into<JsString>,
+    ) -> Result<MaterializedSummary, RpcClientError> {
+        let response = self
+            .send(RpcCommandBody::MaterializeCompactionSummary {
+                entry_id: entry_id.into(),
+            })
+            .await?;
+        response_data(&response, "materialize_compaction_summary")
+    }
+
+    pub async fn abort_compaction_summary_materialization(&self) -> Result<(), RpcClientError> {
+        self.send_and_check_success(RpcCommandBody::AbortCompactionSummaryMaterialization)
+            .await
     }
 
     pub async fn get_last_assistant_text(&self) -> Result<Option<JsString>, RpcClientError> {

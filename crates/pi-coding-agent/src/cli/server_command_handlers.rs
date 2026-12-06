@@ -1307,6 +1307,7 @@ fn is_identity_change(command_type: &JsString) -> bool {
 }
 
 fn is_read_only_rpc(command_type: &JsString) -> bool {
+    // Summary materialization calls the model and is cancellable; like summary edits, it requires control.
     [
         "get_state",
         "get_messages",

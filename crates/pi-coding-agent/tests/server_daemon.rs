@@ -431,6 +431,21 @@ async fn native_gap_observer_rpc_policy() {
             "Observer attachment cannot send this RPC command",
         ),
         (
+            "update_compaction_summary",
+            "read_only",
+            "Observer attachment cannot send this RPC command",
+        ),
+        (
+            "materialize_compaction_summary",
+            "read_only",
+            "Observer attachment cannot send this RPC command",
+        ),
+        (
+            "abort_compaction_summary_materialization",
+            "read_only",
+            "Observer attachment cannot send this RPC command",
+        ),
+        (
             "new_session",
             "identity_change_rejected",
             "Identity-changing RPC commands are disabled in v1",

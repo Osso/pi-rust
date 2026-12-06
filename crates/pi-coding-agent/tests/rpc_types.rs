@@ -715,3 +715,33 @@ fn parses_new_rpc_commands_and_serializes_questions_ui_frames() {
         r#"{"type":"extension_ui_response","id":"dialog-1","answers":{"Pick one?":"yes"}}"#
     );
 }
+
+#[test]
+fn compaction_summary_commands_round_trip() {
+    for (wire, body) in [
+        (
+            r#"{"type":"update_compaction_summary","entryId":"compact","summary":"new summary"}"#,
+            RpcCommandBody::UpdateCompactionSummary {
+                entry_id: "compact".into(),
+                summary: "new summary".into(),
+            },
+        ),
+        (
+            r#"{"type":"materialize_compaction_summary","entryId":"compact"}"#,
+            RpcCommandBody::MaterializeCompactionSummary {
+                entry_id: "compact".into(),
+            },
+        ),
+        (
+            r#"{"type":"abort_compaction_summary_materialization"}"#,
+            RpcCommandBody::AbortCompactionSummaryMaterialization,
+        ),
+    ] {
+        let parsed = parse(wire);
+        assert_eq!(parsed.body, body);
+        assert_eq!(
+            serde_json::to_value(parsed).unwrap(),
+            serde_json::from_str::<serde_json::Value>(wire).unwrap()
+        );
+    }
+}
