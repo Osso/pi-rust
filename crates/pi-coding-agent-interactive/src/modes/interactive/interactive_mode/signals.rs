@@ -42,7 +42,7 @@ impl InteractiveMode {
             .signal_handlers
             .borrow()
             .iter()
-            .map(|handler| handler.abort_handle())
+            .map(tokio::task::JoinHandle::abort_handle)
             .collect();
         let restore = self.ui.terminal().borrow().crash_restore();
         set_process_crash_handler(Some(Arc::new(move |payload| {

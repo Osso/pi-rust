@@ -90,20 +90,20 @@ fn websocket_debug_stats_store() -> &'static Mutex<BTreeMap<JsString, OpenAICode
 }
 
 fn cache_entry_mutex(entry: &Arc<Mutex<CacheEntry>>) -> std::sync::MutexGuard<'_, CacheEntry> {
-    entry.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    entry.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn cache_lock() -> std::sync::MutexGuard<'static, WebSocketSessionCache> {
     websocket_session_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// `getOpenAICodexWebSocketDebugStats`.
 pub fn get_openai_codex_websocket_debug_stats(session_id: &JsString) -> Option<OpenAICodexWebSocketDebugStats> {
     websocket_debug_stats_store()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(session_id)
         .cloned()
 }
@@ -112,7 +112,7 @@ pub fn get_openai_codex_websocket_debug_stats(session_id: &JsString) -> Option<O
 pub fn reset_openai_codex_websocket_debug_stats(session_id: Option<&JsString>) {
     let mut stats = websocket_debug_stats_store()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match session_id.filter(|session_id| !session_id.is_empty()) {
         Some(session_id) => {
             stats.remove(session_id);
@@ -124,7 +124,7 @@ pub fn reset_openai_codex_websocket_debug_stats(session_id: Option<&JsString>) {
 fn update_websocket_debug_stats(session_id: &JsString, update: impl FnOnce(&mut OpenAICodexWebSocketDebugStats)) {
     let mut stats = websocket_debug_stats_store()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = stats.entry(session_id.to_owned()).or_default();
     update(entry);
 }
@@ -842,17 +842,14 @@ fn record_websocket_request_stats(
             stats.store_true_requests += 1;
         }
         stats.last_input_items = request_items.clone();
-        match previous_response_id {
-            Some(previous_response_id) => {
-                stats.delta_requests += 1;
-                stats.last_delta_input_items = Some(request_items);
-                stats.last_previous_response_id = Some(previous_response_id);
-            }
-            None => {
-                stats.full_context_requests += 1;
-                stats.last_delta_input_items = None;
-                stats.last_previous_response_id = None;
-            }
+        if let Some(previous_response_id) = previous_response_id {
+            stats.delta_requests += 1;
+            stats.last_delta_input_items = Some(request_items);
+            stats.last_previous_response_id = Some(previous_response_id);
+        } else {
+            stats.full_context_requests += 1;
+            stats.last_delta_input_items = None;
+            stats.last_previous_response_id = None;
         }
     });
     null_body
@@ -1119,8 +1116,9 @@ impl WebSocketLiveness {
     fn details(&self) -> Map<String, Value> {
         let now = tokio::time::Instant::now();
         let milliseconds_since = |at: Option<tokio::time::Instant>| {
-            at.map(|at| Value::from(now.saturating_duration_since(at).as_millis() as u64))
-                .unwrap_or(Value::Null)
+            at.map_or(Value::Null, |at| {
+                Value::from(now.saturating_duration_since(at).as_millis() as u64)
+            })
         };
         let mut details = Map::new();
         details.insert(

@@ -38,8 +38,7 @@ impl SessionManager {
             None => header
                 .as_ref()
                 .and_then(|header| header.cwd().cloned())
-                .map(Ok)
-                .unwrap_or_else(current_cwd)?,
+                .map_or_else(current_cwd, Ok)?,
         };
         let dir = match session_dir.filter(|dir| !dir.is_empty()) {
             Some(dir) => resolve(dir)?,
@@ -74,8 +73,7 @@ impl SessionManager {
             .or(loaded.preceding_cwd.as_ref())
             .or(header.cwd())
             .cloned()
-            .map(Ok)
-            .unwrap_or_else(current_cwd)?;
+            .map_or_else(current_cwd, Ok)?;
         let id = header.id().clone();
         let dir = session_dir.cloned().unwrap_or_else(|| node_dirname(&source));
         let mut manager = Self::new(&cwd, &dir, None, false, None, None)?;
@@ -104,7 +102,7 @@ impl SessionManager {
     /// Create an in-memory session without file persistence.
     pub fn in_memory(cwd: Option<&JsString>, options: Option<NewSessionOptions>) -> Result<Self, SessionManagerError> {
         Self::new(
-            &cwd.cloned().map(Ok).unwrap_or_else(current_cwd)?,
+            &cwd.cloned().map_or_else(current_cwd, Ok)?,
             &JsString::default(),
             None,
             false,

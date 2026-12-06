@@ -353,8 +353,7 @@ fn register_runtime_shutdown_trace(
                     let leaf_id = ctx
                         .session_manager()?
                         .get_leaf_id()
-                        .map(|id| encode_node_utf8(&id))
-                        .unwrap_or_else(|| "none".to_owned());
+                        .map_or_else(|| "none".to_owned(), |id| encode_node_utf8(&id));
                     shutdown_logs
                         .lock()
                         .unwrap()
@@ -758,7 +757,10 @@ async fn reload_rejects_while_compaction_is_running() {
     assert!(
         result.is_ok(),
         "manual compaction failed: {:?}",
-        result.as_ref().err().map(|error| error.message())
+        result
+            .as_ref()
+            .err()
+            .map(pi_coding_agent::core::agent_session::AgentSessionError::message)
     );
 }
 

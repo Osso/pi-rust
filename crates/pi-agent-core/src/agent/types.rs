@@ -447,12 +447,12 @@ impl BeforeToolCallContext {
     pub fn args_snapshot(&self) -> JsValue {
         self.args
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
     pub fn set_args(&self, args: JsValue) {
-        *self.args.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = args;
+        *self.args.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = args;
     }
 }
 

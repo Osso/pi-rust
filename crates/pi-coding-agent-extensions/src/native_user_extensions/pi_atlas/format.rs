@@ -322,8 +322,8 @@ mod tests {
     }
     #[test]
     fn matches_frozen_number_currency_and_model_names() -> Result<(), JsString> {
-        let fixtures =
-            js_json::parse_lossless(include_str!("fixtures/domain.json")).map_err(|error| error.into_message())?;
+        let fixtures = js_json::parse_lossless(include_str!("fixtures/domain.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         for case in fixtures["formatting"]["cost"].as_array().expect("cost") {
             assert_eq!(
                 format_cost(case["value"].as_f64().expect("number")),

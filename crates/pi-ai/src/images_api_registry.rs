@@ -59,5 +59,5 @@ pub fn get_images_api_provider(api: &str) -> Option<Arc<dyn ProviderImages>> {
 }
 
 fn lock() -> std::sync::MutexGuard<'static, BTreeMap<String, Arc<dyn ProviderImages>>> {
-    REGISTRY.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }

@@ -368,11 +368,10 @@ fn finish_close(inner: &Inner, status: std::io::Result<std::process::ExitStatus>
         let error = match status {
             Ok(status) => js_format!(
                 "RPC process exited (code={} signal={}). Stderr: {}",
-                status.code().map(|v| v.to_string()).unwrap_or("null".into()),
+                status.code().map_or("null".into(), |v| v.to_string()),
                 status
                     .signal()
-                    .map(pi_coding_agent::utils::child_process::signal_name)
-                    .unwrap_or("null".into()),
+                    .map_or("null".into(), pi_coding_agent::utils::child_process::signal_name),
                 state.stderr_text()
             ),
             Err(e) => js_format!("RPC process error: {}. Stderr: {}", e.to_string(), state.stderr_text()),

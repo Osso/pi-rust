@@ -543,8 +543,8 @@ mod tests {
     use pi_js_compat::js_json;
     #[test]
     fn empty_all_and_empty_range_match_the_source() -> Result<(), JsString> {
-        let fixture =
-            js_json::parse_lossless(include_str!("fixtures/empty.json")).map_err(|error| error.into_message())?;
+        let fixture = js_json::parse_lossless(include_str!("fixtures/empty.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         let summary: StatsSummary = js_json::from_value(&fixture["empty"]).unwrap();
         for frame in fixture["frames"].as_array().unwrap() {
             let view = View {
@@ -604,10 +604,10 @@ mod tests {
             None,
         )
         .map_err(|error| JsString::from(error.to_string()))?;
-        let domain =
-            js_json::parse_lossless(include_str!("fixtures/domain.json")).map_err(|error| error.into_message())?;
-        let render =
-            js_json::parse_lossless(include_str!("fixtures/themed.json")).map_err(|error| error.into_message())?;
+        let domain = js_json::parse_lossless(include_str!("fixtures/domain.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
+        let render = js_json::parse_lossless(include_str!("fixtures/themed.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         let summary_case = domain["summaries"]
             .as_array()
             .expect("summaries")
@@ -655,10 +655,10 @@ mod tests {
 
     #[test]
     fn six_dashboard_tabs_match_snapshot_at_three_widths() -> Result<(), JsString> {
-        let domain =
-            js_json::parse_lossless(include_str!("fixtures/domain.json")).map_err(|error| error.into_message())?;
-        let render =
-            js_json::parse_lossless(include_str!("fixtures/render.json")).map_err(|error| error.into_message())?;
+        let domain = js_json::parse_lossless(include_str!("fixtures/domain.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
+        let render = js_json::parse_lossless(include_str!("fixtures/render.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         let summary_case = domain["summaries"]
             .as_array()
             .expect("summaries")

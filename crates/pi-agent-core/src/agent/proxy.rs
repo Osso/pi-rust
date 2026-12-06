@@ -293,14 +293,13 @@ async fn read_proxy_error_body(
 
     let mut body_bytes = Vec::new();
     while let Some(chunk) = read_proxy_chunk(body, signal).await {
-        match chunk {
-            Ok(chunk) => body_bytes.extend(chunk),
-            Err(_) => {
-                // JSON parsing failures preserve the HTTP status,
-                // even if an earlier chunk contained a parseable error body.
-                body_bytes.clear();
-                break;
-            }
+        if let Ok(chunk) = chunk {
+            body_bytes.extend(chunk)
+        } else {
+            // JSON parsing failures preserve the HTTP status,
+            // even if an earlier chunk contained a parseable error body.
+            body_bytes.clear();
+            break;
         }
     }
     Err(proxy_error_message(status, status_text, &body_bytes))
@@ -375,8 +374,7 @@ fn proxy_error_message(status: u16, status_text: &str, body: &[u8]) -> JsString 
         .and_then(|value| value.get("error"))
         .and_then(pi_js_compat::js_json::JsValue::as_string)
         .filter(|error| !error.is_empty())
-        .map(|error| JsString::from("Proxy error: ") + error)
-        .unwrap_or_else(|| fallback.into())
+        .map_or_else(|| fallback.into(), |error| JsString::from("Proxy error: ") + error)
 }
 
 fn drain_lines(

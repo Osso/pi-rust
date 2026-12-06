@@ -367,8 +367,7 @@ impl OrchestratorSupervisor {
                 .subscribers
                 .iter()
                 .find(|(_, existing)| Arc::ptr_eq(existing, &on_event))
-                .map(|(id, _)| *id)
-                .unwrap_or_else(|| self.ids.fetch_add(1, Ordering::Relaxed));
+                .map_or_else(|| self.ids.fetch_add(1, Ordering::Relaxed), |(id, _)| *id);
             live.subscribers.entry(token).or_insert(on_event);
             live.ui.push(on_ui.clone());
             token

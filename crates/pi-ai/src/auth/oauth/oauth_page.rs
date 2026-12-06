@@ -19,7 +19,7 @@ fn render_page(title: &str, heading: &str, message: &str, details: Option<&str>)
         .unwrap_or_default();
 
     format!(
-        r##"<!doctype html>
+        r#"<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -92,7 +92,7 @@ fn render_page(title: &str, heading: &str, message: &str, details: Option<&str>)
     {details}
   </main>
 </body>
-</html>"##
+</html>"#
     )
 }
 

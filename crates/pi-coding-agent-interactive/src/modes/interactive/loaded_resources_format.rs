@@ -288,10 +288,8 @@ pub(super) struct DisplaySourceInfo {
 }
 
 pub(super) fn get_display_source_info(source_info: Option<&SourceInfo>) -> DisplaySourceInfo {
-    let source = source_info
-        .map(|info| info.source.clone())
-        .unwrap_or_else(|| "local".into());
-    let scope = source_info.map(|info| info.scope).unwrap_or(SourceScope::Project);
+    let source = source_info.map_or_else(|| "local".into(), |info| info.source.clone());
+    let scope = source_info.map_or(SourceScope::Project, |info| info.scope);
     if source == "local" {
         return match scope {
             SourceScope::User => DisplaySourceInfo {

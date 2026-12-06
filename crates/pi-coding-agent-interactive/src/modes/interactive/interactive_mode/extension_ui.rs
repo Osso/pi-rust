@@ -419,7 +419,9 @@ impl InteractiveMode {
                 on_cancel,
                 crate::modes::interactive::components::extension_editor::ExtensionEditorOptions {
                     editor: EditorOptions::default(),
-                    external_editor_command: Some(self.settings(|settings| settings.get_external_editor_command())),
+                    external_editor_command: Some(self.settings(
+                        pi_coding_agent_core::core::settings_manager::SettingsManager::get_external_editor_command,
+                    )),
                 },
             ))
         });
@@ -503,18 +505,17 @@ impl InteractiveMode {
         options: Option<crate::core::extensions::types::ForkOptions>,
         respond: tokio::sync::oneshot::Sender<Result<SessionTransitionResult, CallbackError>>,
     ) -> Result<(), CallbackError> {
-        let position = options
-            .as_ref()
-            .and_then(|options| options.position)
-            .map(|position| match position {
+        let position = options.as_ref().and_then(|options| options.position).map_or(
+            crate::core::agent_session_runtime::ForkPosition::Before,
+            |position| match position {
                 crate::core::extensions::types::ForkPosition::Before => {
                     crate::core::agent_session_runtime::ForkPosition::Before
                 }
                 crate::core::extensions::types::ForkPosition::At => {
                     crate::core::agent_session_runtime::ForkPosition::At
                 }
-            })
-            .unwrap_or(crate::core::agent_session_runtime::ForkPosition::Before);
+            },
+        );
         let with_session = options
             .and_then(|options| options.with_session)
             .map(crate::modes::extension_actions::adapt_with_session);
@@ -672,35 +673,32 @@ impl InteractiveMode {
             .children()
             .iter()
             .position(|child| Rc::ptr_eq(child, &current.component));
-        match factory {
-            Some(factory) => {
-                let header = factory(self.extension_factory_context())?;
-                let mounted = MountedHeader {
-                    component: component(ExtensionComponentAdapter {
-                        inner: header.component.into(),
-                    }),
-                    set_expanded: header.set_expanded,
-                };
-                *self.custom_header.borrow_mut() = Some(mounted.clone());
-                self.apply_header_expansion(&mounted)?;
-                if let Some(index) = index {
-                    self.header_container.borrow_mut().remove_child(&current.component);
-                    self.header_container
-                        .borrow_mut()
-                        .insert_child(index, mounted.component);
-                } else {
-                    self.header_container.borrow_mut().insert_child(0, mounted.component);
-                }
+        if let Some(factory) = factory {
+            let header = factory(self.extension_factory_context())?;
+            let mounted = MountedHeader {
+                component: component(ExtensionComponentAdapter {
+                    inner: header.component.into(),
+                }),
+                set_expanded: header.set_expanded,
+            };
+            *self.custom_header.borrow_mut() = Some(mounted.clone());
+            self.apply_header_expansion(&mounted)?;
+            if let Some(index) = index {
+                self.header_container.borrow_mut().remove_child(&current.component);
+                self.header_container
+                    .borrow_mut()
+                    .insert_child(index, mounted.component);
+            } else {
+                self.header_container.borrow_mut().insert_child(0, mounted.component);
             }
-            None => {
-                self.custom_header.borrow_mut().take();
-                self.apply_header_expansion(&built_in)?;
-                if let Some(index) = index {
-                    self.header_container.borrow_mut().remove_child(&current.component);
-                    self.header_container
-                        .borrow_mut()
-                        .insert_child(index, built_in.component);
-                }
+        } else {
+            self.custom_header.borrow_mut().take();
+            self.apply_header_expansion(&built_in)?;
+            if let Some(index) = index {
+                self.header_container.borrow_mut().remove_child(&current.component);
+                self.header_container
+                    .borrow_mut()
+                    .insert_child(index, built_in.component);
             }
         }
         self.ui.request_render();

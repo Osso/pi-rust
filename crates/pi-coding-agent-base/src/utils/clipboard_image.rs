@@ -288,12 +288,10 @@ fn is_wsl(environment: &ClipboardEnvironment) -> bool {
     if environment.has("WSL_DISTRO_NAME") || environment.has("WSLENV") {
         return true;
     }
-    std::fs::read("/proc/version")
-        .map(|bytes| {
-            let release = decode_buffer_utf8(&bytes).to_lowercase();
-            release.contains("microsoft") || release.contains("wsl")
-        })
-        .unwrap_or(false)
+    std::fs::read("/proc/version").is_ok_and(|bytes| {
+        let release = decode_buffer_utf8(&bytes).to_lowercase();
+        release.contains("microsoft") || release.contains("wsl")
+    })
 }
 
 /// Buffer.toString('utf-8') replaces invalid input bytes; no JS string is projected.

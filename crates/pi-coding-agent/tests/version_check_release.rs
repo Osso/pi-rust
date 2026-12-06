@@ -97,16 +97,16 @@ fn snapshot_native_error(error: &NativeNodeError, constructor: &str) -> Value {
     value
 }
 async fn run_case(case: Value) -> Value {
-    let version = case["currentJson"]
-        .as_str()
-        .map(|input| {
+    let version = case["currentJson"].as_str().map_or_else(
+        || JsString::from("1.2.3"),
+        |input| {
             js_json::parse_lossless(JsString::from(input))
                 .unwrap()
                 .as_string()
                 .unwrap()
                 .clone()
-        })
-        .unwrap_or_else(|| JsString::from("1.2.3"));
+        },
+    );
     let fetch = ScriptedFetch {
         case: case.clone(),
         requests: Mutex::new(vec![]),

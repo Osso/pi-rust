@@ -152,11 +152,13 @@ static CELL_DIMENSIONS: Mutex<CellDimensions> = Mutex::new(CellDimensions {
 });
 
 fn capabilities_lock() -> std::sync::MutexGuard<'static, Option<TerminalCapabilities>> {
-    CAPABILITIES.lock().unwrap_or_else(|poison| poison.into_inner())
+    CAPABILITIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn cell_dimensions_lock() -> std::sync::MutexGuard<'static, CellDimensions> {
-    CELL_DIMENSIONS.lock().unwrap_or_else(|poison| poison.into_inner())
+    CELL_DIMENSIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub fn get_cell_dimensions() -> CellDimensions {
@@ -343,8 +345,7 @@ pub fn allocate_image_id() -> u32 {
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos() as u64)
-        .unwrap_or(0);
+        .map_or(0, |duration| duration.as_nanos() as u64);
     hasher.write_u64(timestamp);
     hasher.write_u32(std::process::id());
     ((hasher.finish() % 0x7fff_ffff) + 1) as u32

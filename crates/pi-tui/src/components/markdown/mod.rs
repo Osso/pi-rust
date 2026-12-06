@@ -554,15 +554,14 @@ impl Markdown {
     fn render_inline_tokens(&self, tokens: &[Token], style_context: Option<&InlineStyleContext>) -> JsString {
         let default_apply = |text: &JsString| self.apply_default_style(text);
         let default_context;
-        let context = match style_context {
-            Some(context) => context,
-            None => {
-                default_context = InlineStyleContext {
-                    apply_text: &default_apply,
-                    style_prefix: self.default_style_prefix(),
-                };
-                &default_context
-            }
+        let context = if let Some(context) = style_context {
+            context
+        } else {
+            default_context = InlineStyleContext {
+                apply_text: &default_apply,
+                style_prefix: self.default_style_prefix(),
+            };
+            &default_context
         };
         let apply_text = context.apply_text;
         let apply_text_with_newlines =

@@ -23,7 +23,7 @@ use crate::shared_tool_context::TestContextBuilder;
 
 // A Linux lease blocks File::open on a real transcript, including scans that skip non-regular files.
 // The subprocess watchdog releases the lease even if the runtime is stuck in that open.
-const HOLD_TRANSCRIPT: &str = r#"
+const HOLD_TRANSCRIPT: &str = r"
 import fcntl, select, signal, sys
 
 watchdog = 10
@@ -38,7 +38,7 @@ with open(sys.argv[1], 'r+b') as transcript:
     if not select.select([sys.stdin], [], [], watchdog)[0]:
         sys.exit('runtime did not release the blocked transcript reader')
     sys.stdin.read(1)
-"#;
+";
 
 async fn run_with_blocked_transcript<T>(path: &JsString, tool: impl Future<Output = T>) -> T {
     let mut lease = Command::new("/usr/bin/python3")

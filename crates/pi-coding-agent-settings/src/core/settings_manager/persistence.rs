@@ -6,12 +6,11 @@ impl SettingsManager {
         let global_load = Self::try_load_from_storage(self.storage.as_mut(), SettingsScope::Global, true);
         self.errors
             .extend(load_errors_for_scope(SettingsScope::Global, &global_load));
-        match global_load.error {
-            Some(error) => self.global_settings_load_error = Some(error),
-            None => {
-                self.global_settings = global_load.settings;
-                self.global_settings_load_error = None;
-            }
+        if let Some(error) = global_load.error {
+            self.global_settings_load_error = Some(error)
+        } else {
+            self.global_settings = global_load.settings;
+            self.global_settings_load_error = None;
         }
 
         self.modified_fields.clear();
@@ -23,12 +22,11 @@ impl SettingsManager {
             Self::try_load_from_storage(self.storage.as_mut(), SettingsScope::Project, self.project_trusted);
         self.errors
             .extend(load_errors_for_scope(SettingsScope::Project, &project_load));
-        match project_load.error {
-            Some(error) => self.project_settings_load_error = Some(error),
-            None => {
-                self.project_settings = project_load.settings;
-                self.project_settings_load_error = None;
-            }
+        if let Some(error) = project_load.error {
+            self.project_settings_load_error = Some(error)
+        } else {
+            self.project_settings = project_load.settings;
+            self.project_settings_load_error = None;
         }
 
         self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);

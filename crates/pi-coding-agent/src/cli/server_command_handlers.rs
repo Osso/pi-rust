@@ -59,9 +59,7 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     }
     let local_host = {
         let hub = context.state.hub.lock().expect("server hub lock");
-        hub.as_ref()
-            .map(|hub| hub.host_id.clone())
-            .unwrap_or_else(server_host_id)
+        hub.as_ref().map_or_else(server_host_id, |hub| hub.host_id.clone())
     };
     if frame
         .get("hostId")
@@ -116,8 +114,7 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         .frame
         .get("type")
         .and_then(JsValue::as_string)
-        .map(JsString::to_utf8_lossy)
-        .unwrap_or_else(|| "undefined".to_owned());
+        .map_or_else(|| "undefined".to_owned(), JsString::to_utf8_lossy);
     match command.as_str() {
         "hello" => handle_hello(context),
         "list_sessions" => handle_list_sessions(context),
@@ -195,7 +192,12 @@ fn handle_list_sessions(context: &CommandContext<'_>) -> Result<(), JsString> {
     let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
     let sessions = {
         let hub = context.state.hub.lock().expect("server hub lock");
-        with_machine_entries(sessions, context.frame, hub.as_ref(), |hub| hub.cached_sessions())
+        with_machine_entries(
+            sessions,
+            context.frame,
+            hub.as_ref(),
+            super::server_hub::ServerHub::cached_sessions,
+        )
     };
     let visible = if context.frame.get("includeEnded") == Some(&JsValue::Bool(false)) {
         sessions
@@ -280,15 +282,14 @@ fn validate_session_start(context: &CommandContext<'_>) -> Result<Option<Session
 }
 
 fn requested_subagent_parent(context: &CommandContext<'_>) -> Result<Option<JsString>, ()> {
-    let parent = match remote_parent_ref(context.frame.get("parent")) {
-        Ok(parent) => parent,
-        Err(()) => {
-            context.fail(
-                "invalid_request",
-                "parent must be { hostId, sessionId, agentId } with non-empty strings without '/'",
-            );
-            return Err(());
-        }
+    let parent = if let Ok(parent) = remote_parent_ref(context.frame.get("parent")) {
+        parent
+    } else {
+        context.fail(
+            "invalid_request",
+            "parent must be { hostId, sessionId, agentId } with non-empty strings without '/'",
+        );
+        return Err(());
     };
     if parent.is_some() && context.frame.get("resumeSessionId").is_some() {
         context.fail(
@@ -1273,7 +1274,12 @@ fn handle_list_questions(context: &CommandContext<'_>) -> Result<(), JsString> {
     let summaries = worker_question_summaries(&workers).map_err(|error| error.message().clone())?;
     let summaries = {
         let hub = context.state.hub.lock().expect("server hub lock");
-        with_machine_entries(summaries, context.frame, hub.as_ref(), |hub| hub.cached_questions())
+        with_machine_entries(
+            summaries,
+            context.frame,
+            hub.as_ref(),
+            super::server_hub::ServerHub::cached_questions,
+        )
     };
     let mut data = JsObject::new();
     data.insert(

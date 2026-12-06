@@ -59,9 +59,7 @@ pub struct BwrapExtensionOptions {
 }
 
 fn default_bwrap_command() -> JsString {
-    pi_js_compat::process_env::get("PI_BWRAP_COMMAND")
-        .map(JsString::from)
-        .unwrap_or_else(|| DEFAULT_BWRAP_COMMAND.into())
+    pi_js_compat::process_env::get("PI_BWRAP_COMMAND").map_or_else(|| DEFAULT_BWRAP_COMMAND.into(), JsString::from)
 }
 
 fn read_sandbox_profile_name(ctx: &ExtensionContext) -> SandboxProfileName {
@@ -278,16 +276,13 @@ async fn run_json_in_sandbox(
         return Err(if trimmed.is_empty() {
             js_format!(
                 "sandbox operation failed with exit code {}",
-                status
-                    .code()
-                    .map(|code| code.to_string())
-                    .unwrap_or_else(|| "null".to_owned())
+                status.code().map_or_else(|| "null".to_owned(), |code| code.to_string())
             )
         } else {
             trimmed
         });
     }
-    js_json::parse_lossless(&stdout_text).map_err(|error| error.into_message())
+    js_json::parse_lossless(&stdout_text).map_err(pi_js_compat::js_json::JsonParseError::into_message)
 }
 
 fn run_sandbox_operation<'a>(
@@ -868,8 +863,8 @@ fn register_sandboxed_bash_tool(
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
             let cwd = ctx.cwd()?;
             let sandbox = read_sandbox_params(&ctx, &bwrap_command)?;
-            let tool = match sandbox {
-                Some(sandbox) => create_bash_tool_definition(
+            let tool = if let Some(sandbox) = sandbox {
+                create_bash_tool_definition(
                     &cwd,
                     crate::core::tools::bash::BashToolOptions {
                         operations: Some(create_sandboxed_bash_operations(
@@ -879,25 +874,24 @@ fn register_sandboxed_bash_tool(
                         )),
                         ..Default::default()
                     },
-                ),
-                None => {
-                    let background_jobs = if ctx.multi_agent_store()?.is_some() {
-                        Some(Arc::new(crate::core::tools::bash::BashBackgroundJobs {
-                            get_lifecycle: None,
-                            lifecycle: ctx.detached_job_lifecycle()?,
-                        }))
-                    } else {
-                        None
-                    };
-                    create_bash_tool_definition(
-                        &cwd,
-                        crate::core::tools::bash::BashToolOptions {
-                            background_jobs,
-                            detach_registry: ctx.tool_detach_registry()?,
-                            ..Default::default()
-                        },
-                    )
-                }
+                )
+            } else {
+                let background_jobs = if ctx.multi_agent_store()?.is_some() {
+                    Some(Arc::new(crate::core::tools::bash::BashBackgroundJobs {
+                        get_lifecycle: None,
+                        lifecycle: ctx.detached_job_lifecycle()?,
+                    }))
+                } else {
+                    None
+                };
+                create_bash_tool_definition(
+                    &cwd,
+                    crate::core::tools::bash::BashToolOptions {
+                        background_jobs,
+                        detach_registry: ctx.tool_detach_registry()?,
+                        ..Default::default()
+                    },
+                )
             };
             (tool.execute)(id, params, signal, on_update, Some(ctx)).await
         })
@@ -917,14 +911,13 @@ fn register_sandboxed_grep_tool(
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
             let cwd = ctx.cwd()?;
             let sandbox = read_sandbox_params(&ctx, &bwrap_command)?;
-            match sandbox {
-                Some(sandbox) => execute_sandboxed_grep(&sandbox, &params, signal)
+            if let Some(sandbox) = sandbox {
+                execute_sandboxed_grep(&sandbox, &params, signal)
                     .await
-                    .map_err(HandlerError::from),
-                None => {
-                    let tool = create_grep_tool_definition(&cwd, GrepToolOptions::default());
-                    (tool.execute)("grep".into(), params, signal, on_update, Some(ctx)).await
-                }
+                    .map_err(HandlerError::from)
+            } else {
+                let tool = create_grep_tool_definition(&cwd, GrepToolOptions::default());
+                (tool.execute)("grep".into(), params, signal, on_update, Some(ctx)).await
             }
         })
     });

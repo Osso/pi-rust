@@ -15,7 +15,8 @@ impl InteractiveMode {
     }
 
     pub(super) fn markdown_theme(&self) -> Rc<dyn pi_tui::components::markdown::MarkdownTheme> {
-        let indent = self.settings(|settings| settings.get_code_block_indent());
+        let indent =
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_code_block_indent);
         Rc::new(SettingsMarkdownTheme {
             inner: Rc::from(crate::modes::interactive::theme::get_markdown_theme()),
             code_block_indent: indent,
@@ -159,14 +160,15 @@ impl InteractiveMode {
     pub(super) fn update_terminal_title(&self) {
         let cwd = self.cwd();
         let basename = node_basename(&cwd);
-        let title = match self.session().session_name() {
-            Some(name) => js_format!(
+        let title = if let Some(name) = self.session().session_name() {
+            js_format!(
                 "{} - {} - {}",
                 crate::config::package_config().app_title,
                 name,
                 basename
-            ),
-            None => js_format!("{} - {}", crate::config::package_config().app_title, basename),
+            )
+        } else {
+            js_format!("{} - {}", crate::config::package_config().app_title, basename)
         };
         self.ui.terminal().borrow_mut().set_title(&title);
     }

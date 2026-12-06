@@ -1185,21 +1185,20 @@ async fn wait_capture_close_with_timeout(
             .await
             .map(|status| (status, false));
     };
-    match tokio::time::timeout(
+    if let Ok(status) = tokio::time::timeout(
         Duration::from_millis(timeout),
         wait_capture_close(child, stdout, stderr, output),
     )
     .await
     {
-        Ok(status) => status.map(|status| (status, false)),
-        Err(_) => {
-            terminate_child(child);
-            // Reads and wait are cancel-safe; decoded text stays in `output`,
-            // and an already-reaped child retains its cached exit status.
-            wait_capture_close(child, stdout, stderr, output)
-                .await
-                .map(|status| (status, true))
-        }
+        status.map(|status| (status, false))
+    } else {
+        terminate_child(child);
+        // Reads and wait are cancel-safe; decoded text stays in `output`,
+        // and an already-reaped child retains its cached exit status.
+        wait_capture_close(child, stdout, stderr, output)
+            .await
+            .map(|status| (status, true))
     }
 }
 
@@ -1212,9 +1211,10 @@ fn capture_exit_result(
     if status.success() {
         return Ok(output.stdout.trim());
     }
-    let exit_status = match status.code() {
-        Some(code) => js_format!("code {}", code),
-        None => js_format!("signal {}", crate::utils::child_process::exit_signal_name(&status)),
+    let exit_status = if let Some(code) = status.code() {
+        js_format!("code {}", code)
+    } else {
+        js_format!("signal {}", crate::utils::child_process::exit_signal_name(&status))
     };
     let detail = if output.stderr.is_empty() {
         output.stdout

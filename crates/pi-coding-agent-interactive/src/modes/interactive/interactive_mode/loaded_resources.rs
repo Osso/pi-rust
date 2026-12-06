@@ -7,7 +7,7 @@ impl InteractiveMode {
         show_diagnostics_when_quiet: bool,
     ) -> ResourceDisplayResult<()> {
         self.loaded_resources_container.borrow_mut().clear();
-        let quiet = self.settings(|settings| settings.get_quiet_startup());
+        let quiet = self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_quiet_startup);
         let show_listing = force || self.options.verbose || !quiet;
         let show_diagnostics = show_listing || show_diagnostics_when_quiet;
         if !show_listing && !show_diagnostics {

@@ -259,11 +259,11 @@ fn rpc_footer_publishes_branch_pull_request() {
     use std::os::unix::fs::PermissionsExt;
     let bin = tempfile::tempdir().unwrap();
     let github = bin.path().join("github");
-    std::fs::write(&github, r#"#!/usr/bin/python3
+    std::fs::write(&github, r"#!/usr/bin/python3
 import json, sys
 assert sys.argv[1:] == ['pr', 'branch', 'feature/ship', '--json']
 print(json.dumps({'number':41208,'url':'https://github.com/example/demo/pull/41208','state':'open','checks':{'passed':4,'running':1,'failed':0}}))
-"#).unwrap();
+").unwrap();
     std::fs::set_permissions(&github, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = std::env::join_paths(
         std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),

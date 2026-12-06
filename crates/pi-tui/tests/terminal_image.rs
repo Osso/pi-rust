@@ -12,7 +12,7 @@ use pi_tui::terminal_image::{
 
 static CAPS_LOCK: Mutex<()> = Mutex::new(());
 fn with_caps(caps: TerminalCapabilities, test: impl FnOnce()) {
-    let _guard = CAPS_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = CAPS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_capabilities(caps);
     test();
     reset_capabilities_cache();
@@ -682,7 +682,7 @@ fn allocate_image_id_stays_in_signed_32_bit_range() {
 
 #[test]
 fn default_cell_dimensions_match_the_source() {
-    let _guard = CAPS_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = CAPS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(
         get_cell_dimensions(),
         CellDimensions {

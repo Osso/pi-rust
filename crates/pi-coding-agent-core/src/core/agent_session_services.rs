@@ -206,23 +206,21 @@ pub async fn create_agent_session_services(
             .map_err(CallbackError::from)
         })
         .transpose()?
-        .map(Ok)
-        .unwrap_or_else(get_agent_dir)
+        .map_or_else(get_agent_dir, Ok)
         .map_err(CallbackError::from)?;
     let auth_storage = options
         .auth_storage
         .clone()
-        .map(Ok)
-        .unwrap_or_else(|| AuthStorage::create(Some(&node_join(&agent_dir, "auth.json"))))
+        .map_or_else(|| AuthStorage::create(Some(&node_join(&agent_dir, "auth.json"))), Ok)
         .map_err(CallbackError::from)?;
     let settings_manager = match options.settings_manager.take() {
         Some(settings) => settings,
         None => SettingsManager::create(&cwd, Some(&agent_dir), Default::default())?,
     };
-    let model_registry =
-        options.model_registry.clone().map(Ok).unwrap_or_else(|| {
-            ModelRegistry::create(auth_storage.clone(), Some(node_join(&agent_dir, "models.json")))
-        })?;
+    let model_registry = options.model_registry.clone().map_or_else(
+        || ModelRegistry::create(auth_storage.clone(), Some(node_join(&agent_dir, "models.json"))),
+        Ok,
+    )?;
     let settings_manager = Arc::new(Mutex::new(settings_manager));
     let extension_flag_values = options.extension_flag_values.take();
     let reload_options = options.resource_loader_reload_options.take();

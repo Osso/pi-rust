@@ -124,32 +124,28 @@ fn add_prefix_tokens(context: &Context, estimate: ContextUsageEstimate) -> Conte
     let system_tokens = context
         .system_prompt
         .as_ref()
-        .map(|text| (text.len() as f64 / CHARS_PER_TOKEN).ceil())
-        .unwrap_or(0.0);
+        .map_or(0.0, |text| (text.len() as f64 / CHARS_PER_TOKEN).ceil());
     let tool_tokens = estimate_tools_tokens(context.tools.as_deref());
     estimate.with_extra_tokens(system_tokens + tool_tokens)
 }
 
 fn estimate_messages(messages: &[Message]) -> ContextUsageEstimate {
-    match last_assistant_usage(messages) {
-        Some((index, usage)) => {
-            let usage_tokens = calculate_context_tokens(usage);
-            let trailing_tokens = messages[index + 1..].iter().map(estimate_message_tokens).sum();
-            ContextUsageEstimate {
-                tokens: usage_tokens + trailing_tokens,
-                usage_tokens,
-                trailing_tokens,
-                last_usage_index: Some(index),
-            }
+    if let Some((index, usage)) = last_assistant_usage(messages) {
+        let usage_tokens = calculate_context_tokens(usage);
+        let trailing_tokens = messages[index + 1..].iter().map(estimate_message_tokens).sum();
+        ContextUsageEstimate {
+            tokens: usage_tokens + trailing_tokens,
+            usage_tokens,
+            trailing_tokens,
+            last_usage_index: Some(index),
         }
-        None => {
-            let tokens = messages.iter().map(estimate_message_tokens).sum();
-            ContextUsageEstimate {
-                tokens,
-                usage_tokens: 0.0,
-                trailing_tokens: tokens,
-                last_usage_index: None,
-            }
+    } else {
+        let tokens = messages.iter().map(estimate_message_tokens).sum();
+        ContextUsageEstimate {
+            tokens,
+            usage_tokens: 0.0,
+            trailing_tokens: tokens,
+            last_usage_index: None,
         }
     }
 }
@@ -183,9 +179,10 @@ fn estimate_tools_tokens(tools: Option<&[Tool]>) -> f64 {
 }
 
 fn safe_json_stringify(value: &(impl Serialize + ?Sized)) -> String {
-    pi_js_compat::js_json::to_value(value)
-        .map(|value| pi_js_compat::js_json::stringify_lossless(&value))
-        .unwrap_or_else(|_| "[unserializable]".to_owned())
+    pi_js_compat::js_json::to_value(value).map_or_else(
+        |_| "[unserializable]".to_owned(),
+        |value| pi_js_compat::js_json::stringify_lossless(&value),
+    )
 }
 
 /// JavaScript `String.length`: UTF-16 code units, not Unicode scalar values.

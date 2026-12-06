@@ -209,7 +209,7 @@ impl IgnoreMatcher {
     }
 
     pub fn add(&self, patterns: &[JsString]) {
-        let mut matcher = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut matcher = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for pattern in patterns {
             matcher.add(pattern.clone());
         }
@@ -222,7 +222,7 @@ impl IgnoreMatcher {
         }
         self.state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .ignores(relative)
     }
 }
@@ -473,8 +473,7 @@ impl<'a> Loader<'a> {
                 .get("name")
                 .and_then(|value| value.as_str())
                 .filter(|name| !name.is_empty())
-                .map(JsString::from)
-                .unwrap_or_else(|| parent_dir_name.clone());
+                .map_or_else(|| parent_dir_name.clone(), JsString::from);
             for error in validate_name(&name, parent_dir_name) {
                 diagnostics.push(invalid_metadata(&error, file_path));
             }

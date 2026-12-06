@@ -274,7 +274,7 @@ async fn load_runtime_services(
     let cached_project_trust = options
         .project_trust_by_cwd
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(cwd)
         .copied();
     let has_trust_requiring_resources = has_trust_requiring_project_resources(cwd).map_err(CallbackError::from)?;
@@ -387,7 +387,7 @@ fn make_runtime_trust_resolver(
                     let on_extension_error = |message: JsString| {
                         diagnostics
                             .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .push(AgentSessionRuntimeDiagnostic {
                                 diagnostic_type: "warning".to_owned(),
                                 message,
@@ -406,7 +406,7 @@ fn make_runtime_trust_resolver(
                     .map_err(|error| error.message().clone())?;
                     project_trust_by_cwd
                         .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .insert(cwd, trusted);
                     Ok(trusted)
                 }) as pi_ai::request::BoxFuture<'static, Result<bool, JsString>>
@@ -425,11 +425,13 @@ fn collect_runtime_creation_diagnostics(
     let resource_loader = Arc::clone(&services.resource_loader);
     let mut diagnostics = project_trust_diagnostics
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     diagnostics.extend(services.diagnostics.clone());
     diagnostics.extend(collect_settings_diagnostics(
-        &mut settings_manager.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+        &mut settings_manager
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
         "runtime creation",
     ));
     diagnostics.extend(
@@ -478,7 +480,7 @@ fn resolve_runtime_session_options(
         .or_else(|| {
             settings_manager
                 .lock()
-                .unwrap_or_else(|p| p.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get_enabled_models()
         });
     let scoped_models = match model_patterns.filter(|patterns| !patterns.is_empty()) {
@@ -507,7 +509,9 @@ fn resolve_runtime_session_options(
 
     let has_existing_session = !session_manager.build_session_context().messages.is_empty();
     let (session_options, cli_thinking_from_model, option_diagnostics) = {
-        let settings_guard = settings_manager.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let settings_guard = settings_manager
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let built = build_session_options(
             parsed,
             &scoped_models,

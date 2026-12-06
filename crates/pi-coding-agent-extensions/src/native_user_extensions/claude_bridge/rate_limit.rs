@@ -20,8 +20,7 @@ impl WarningState {
                 .get("resetsAt")
                 .and_then(JsValue::as_f64)
                 .filter(|v| *v != 0.0)
-                .map(local_time)
-                .unwrap_or_else(|| "unknown".into());
+                .map_or_else(|| "unknown".into(), local_time);
             let kind = info
                 .get("rateLimitType")
                 .and_then(JsValue::as_string)

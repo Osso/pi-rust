@@ -354,7 +354,10 @@ impl AgentSession {
                 images: transformed,
             } => (
                 text,
-                transformed.map_or_else(|| images.to_vec(), |images| images.into_vec()),
+                transformed.map_or_else(
+                    || images.to_vec(),
+                    pi_coding_agent_tools::core::extensions::InputImages::into_vec,
+                ),
             ),
             InputEventResult::Continue => (text.clone(), images.to_vec()),
         };

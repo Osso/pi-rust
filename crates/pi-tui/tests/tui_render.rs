@@ -39,7 +39,7 @@ fn kitty(columns: u32, rows: u32, image_id: Option<u32>) -> JsString {
 }
 
 fn with_kitty_caps(test: impl FnOnce()) {
-    let _guard = CAPS_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = CAPS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_capabilities(kitty_caps());
     set_cell_dimensions(CellDimensions {
         width_px: 10,

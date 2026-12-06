@@ -179,7 +179,7 @@ pub fn scripted_stream_fn(scripts: Vec<Script>) -> StreamFn {
     Arc::new(move |model, context, options| {
         let next = scripts
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pop_front();
         match next {
             Some(behavior) => Box::pin(async move { Ok(behavior(model, context, options).await) }),

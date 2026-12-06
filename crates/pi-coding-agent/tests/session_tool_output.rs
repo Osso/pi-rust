@@ -231,7 +231,7 @@ fn persisted_tool_identities_keep_raw_units_only_when_the_full_value_fits() {
     use pi_coding_agent::core::session_tool_output::serialize_session_entry;
 
     // The envelope forces the minimal-message branch, where both identities have a 128-byte cap.
-    let long_id = format!(r#"\ud800{}😀"#, "a".repeat(124));
+    let long_id = format!(r"\ud800{}😀", "a".repeat(124));
     let raw = format!(
         r#"{{"type":"message","padding":"{}","message":{{"role":"toolResult","toolCallId":"{long_id}","toolName":"\udfff","content":[]}}}}"#,
         "p".repeat(MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES)

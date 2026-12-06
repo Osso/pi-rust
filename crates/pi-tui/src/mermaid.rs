@@ -138,18 +138,17 @@ pub fn render(src: &str) -> Option<MermaidArt> {
                 })
                 .or_else(|| parse_sequence(source, &exceeded).map(|seq| layout_sequence(&seq, styles, max_width)))
         };
-        match draw(src) {
-            Some(result) => result.ok()?,
-            None => {
-                if exceeded.get() {
-                    return None;
-                }
-                let body = src.trim_end();
-                let (prefix, dropped) = body.rsplit_once('\n')?;
-                let mut art = draw(prefix)?.ok()?;
-                art.warnings = Some(vec![format!("dropped, unreadable final line: \"{}\"", dropped.trim())]);
-                art
+        if let Some(result) = draw(src) {
+            result.ok()?
+        } else {
+            if exceeded.get() {
+                return None;
             }
+            let body = src.trim_end();
+            let (prefix, dropped) = body.rsplit_once('\n')?;
+            let mut art = draw(prefix)?.ok()?;
+            art.warnings = Some(vec![format!("dropped, unreadable final line: \"{}\"", dropped.trim())]);
+            art
         }
     };
     art.width = art.plain_lines.iter().map(|line| line.width()).max().unwrap_or(0);
@@ -883,7 +882,7 @@ fn parse_state_decl(st: &str, graph: &mut Graph) -> Option<()> {
     }
     if let Some(q) = rest.strip_prefix('"') {
         let (label, after) = q.split_once('"')?;
-        let id = after.trim().strip_prefix("as").map(str::trim).unwrap_or(label);
+        let id = after.trim().strip_prefix("as").map_or(label, str::trim);
         graph.node_label(id, &decode_html_entities(label))?;
         return Some(());
     }
@@ -911,19 +910,16 @@ fn parse_transition(st: &str, graph: &mut Graph) -> Option<()> {
     let mut prev: Option<usize> = None;
     while let Some((lhs, rhs)) = rest.split_once("-->") {
         let from_id = lhs.trim_end().trim_end_matches('-').trim();
-        let from = match prev {
-            Some(p) => {
-                if !from_id.is_empty() {
-                    return None;
-                }
-                p
+        let from = if let Some(p) = prev {
+            if !from_id.is_empty() {
+                return None;
             }
-            None => {
-                if from_id.is_empty() {
-                    return None;
-                }
-                state_endpoint(graph, from_id, true)?
+            p
+        } else {
+            if from_id.is_empty() {
+                return None;
             }
+            state_endpoint(graph, from_id, true)?
         };
         let (to_part, tail) = match rhs.split_once("-->") {
             Some((t, _)) => (t, &rhs[t.len()..]),
@@ -1210,7 +1206,7 @@ fn parse_class_relation(st: &str) -> Option<(String, String, Head, Head, LineKin
 }
 
 fn char_byte(s: &str, char_pos: usize) -> usize {
-    s.char_indices().nth(char_pos).map(|(b, _)| b).unwrap_or(s.len())
+    s.char_indices().nth(char_pos).map_or(s.len(), |(b, _)| b)
 }
 
 fn strip_cardinality_suffix(s: &str) -> (&str, String) {
@@ -1846,7 +1842,7 @@ fn measure_node_sizes(graph: &Graph, extras: &[NodeExtra], wrapped: &[Vec<String
             NodeExtra::Frame(sub) => sub.h + 2,
             NodeExtra::Compartments(sections) => {
                 let filled = sections.iter().filter(|s| !s.is_empty()).count();
-                sections.iter().map(|s| s.len()).sum::<usize>() + filled.saturating_sub(1) + 2
+                sections.iter().map(std::vec::Vec::len).sum::<usize>() + filled.saturating_sub(1) + 2
             }
             NodeExtra::Plain => wrapped[i].len() + 2,
         })
@@ -2443,12 +2439,11 @@ fn assign_tracks(spans: &[(usize, usize, usize, usize, usize)]) -> (Vec<(usize, 
                 .iter()
                 .all(|&(s2, e2, f2, t2)| e2 + 2 <= s || e + 2 <= s2 || f2 == f || t2 == t)
         };
-        let slot = match tracks.iter().position(compatible) {
-            Some(x) => x,
-            None => {
-                tracks.push(Vec::new());
-                tracks.len() - 1
-            }
+        let slot = if let Some(x) = tracks.iter().position(compatible) {
+            x
+        } else {
+            tracks.push(Vec::new());
+            tracks.len() - 1
         };
         tracks[slot].push((s, e, f, t));
         out.push((idx, slot));
@@ -3390,7 +3385,7 @@ fn layout_sequence(seq: &Sequence, styles: &MermaidStyles, max_width: Option<usi
 }
 
 fn sequence_item_text_width(text: Option<&str>) -> usize {
-    text.map(|text| text.width()).unwrap_or(0)
+    text.map_or(0, unicode_width::UnicodeWidthStr::width)
 }
 
 fn sequence_positions(seq: &Sequence, box_w: &[usize]) -> Vec<usize> {

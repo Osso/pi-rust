@@ -34,8 +34,7 @@ impl UserMessageList {
     pub fn new(messages: Vec<UserMessageItem>, initial_selected_id: Option<&JsString>) -> Self {
         let initial_index = initial_selected_id
             .and_then(|id| messages.iter().position(|message| &message.id == id))
-            .map(|index| index as isize)
-            .unwrap_or(-1);
+            .map_or(-1, |index| index as isize);
         let selected_index = if initial_index >= 0 {
             initial_index as usize
         } else {

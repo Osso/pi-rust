@@ -24,7 +24,7 @@ fn spawn_argument_rejections_match_node_before_exec() {
             .args([
                 "--input-type=commonjs",
                 "-e",
-                r#"
+                r"
 const {spawnSync} = require('node:child_process');
 const request = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 try {
@@ -37,7 +37,7 @@ try {
     }
     console.log(JSON.stringify({error:value, constructor:error.constructor.name, text:String(error)}));
 }
-"#,
+",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

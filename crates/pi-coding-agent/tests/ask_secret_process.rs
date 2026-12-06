@@ -156,7 +156,7 @@ async fn gap_ask_secret_default_process_probe() {
     if mode == "preaborted" {
         abort.as_ref().unwrap().abort(None);
     }
-    let signal = abort.as_ref().map(|controller| controller.signal());
+    let signal = abort.as_ref().map(pi_js_compat::abort::AbortController::signal);
     let watch = abort.filter(|_| mode == "abort").map(|controller| {
         tokio::spawn(async move {
             let ready = PathBuf::from(std::env::var("PI_SECRET_CAPTURE").unwrap()).with_extension("ready");

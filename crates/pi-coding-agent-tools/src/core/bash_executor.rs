@@ -244,12 +244,11 @@ impl CollectorState {
             format!("pi-bash-{}.log", random_hex_8()),
         );
         self.temp_file_path = Some(path.clone());
-        match File::create(encode_node_utf8(&path)) {
-            Ok(file) => self.temp_file = SpillFile::Open(file),
-            Err(_) => {
-                self.temp_file = SpillFile::Failed;
-                return;
-            }
+        if let Ok(file) = File::create(encode_node_utf8(&path)) {
+            self.temp_file = SpillFile::Open(file)
+        } else {
+            self.temp_file = SpillFile::Failed;
+            return;
         }
         let chunks = std::mem::take(&mut self.output_chunks);
         for chunk in &chunks {

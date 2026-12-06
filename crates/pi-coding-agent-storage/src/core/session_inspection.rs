@@ -40,9 +40,10 @@ pub fn describe_session(control_db_path: &JsString, session_id: &JsString) -> Re
         return Ok(js_format!("No session {} on host {}.", session_id, host));
     };
 
-    let heading = match metadata.name.as_ref().filter(|name| !name.is_empty()) {
-        Some(name) => js_format!("Session {} on host {} ({})", session_id, host, name),
-        None => js_format!("Session {} on host {}", session_id, host),
+    let heading = if let Some(name) = metadata.name.as_ref().filter(|name| !name.is_empty()) {
+        js_format!("Session {} on host {} ({})", session_id, host, name)
+    } else {
+        js_format!("Session {} on host {}", session_id, host)
     };
     let goal = metadata.goal_json.unwrap_or_else(|| "none".into());
     let mut lines = vec![

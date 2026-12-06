@@ -298,10 +298,10 @@ fn relative_grep_path(file_path: &Path, options: &GrepOptions) -> String {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
     }
-    file_path
-        .strip_prefix(&options.root_path)
-        .map(|path| path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
-        .unwrap_or_else(|_| file_path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
+    file_path.strip_prefix(&options.root_path).map_or_else(
+        |_| file_path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"),
+        |path| path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"),
+    )
 }
 
 fn collect_shown_line_indexes(line_count: usize, match_indexes: &[usize], context: usize) -> BTreeSet<usize> {
@@ -324,7 +324,7 @@ fn format_grep_matches(
     let rendered_lines: Vec<_> = shown_indexes
         .into_iter()
         .map(|current| {
-            let (text, truncated) = truncate_line(lines.get(current).map(String::as_str).unwrap_or(""));
+            let (text, truncated) = truncate_line(lines.get(current).map_or("", String::as_str));
             let separator = if match_indexes.binary_search(&current).is_ok() {
                 ":"
             } else {
@@ -525,10 +525,10 @@ fn run_worker_find(payload: &Value, workspace: &Path, read_only_skill: Option<&J
     let limit = payload_usize(payload, "limit");
     let mut results = Vec::new();
     for file_path in read_files_recursively(&cwd, workspace)? {
-        let relative = file_path
-            .strip_prefix(&cwd)
-            .map(|path| path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
-            .unwrap_or_else(|_| file_path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
+        let relative = file_path.strip_prefix(&cwd).map_or_else(
+            |_| file_path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"),
+            |path| path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"),
+        );
         if matches_glob(&relative, &pattern)? {
             results.push(relative);
         }
@@ -559,8 +559,7 @@ fn run_worker_grep(
         .get("limit")
         .and_then(Value::as_f64)
         .filter(|limit| *limit != 0.0)
-        .map(|limit| limit.max(1.0) as usize)
-        .unwrap_or(100);
+        .map_or(100, |limit| limit.max(1.0) as usize);
     let options = GrepOptions {
         context,
         glob: payload_string(payload, "glob").filter(|glob| !glob.is_empty()),
@@ -591,10 +590,10 @@ fn run_worker_grep(
 /// `main()` of the worker. Returns the process exit code.
 pub fn run_bwrap_fs_worker(args: &[String]) -> i32 {
     let operation = args.first().map(String::as_str).unwrap_or_default();
-    let payload: Value = args
-        .get(1)
-        .map(|payload| js_json::parse_lossless(payload).unwrap_or_else(|_| json!({})))
-        .unwrap_or_else(|| json!({}));
+    let payload: Value = args.get(1).map_or_else(
+        || json!({}),
+        |payload| js_json::parse_lossless(payload).unwrap_or_else(|_| json!({})),
+    );
     match run_operation_json(operation, &payload) {
         Ok(value) => {
             let mut stdout = std::io::stdout();

@@ -2086,7 +2086,7 @@ fn write_gated_restore_worker(fixture: &RealDaemonFixture) -> std::path::PathBuf
     let worker = fixture.path("gated-worker");
     std::fs::write(
         &worker,
-        r#"#!/usr/bin/python3
+        r"#!/usr/bin/python3
 import json, pathlib, select, sys
 path = pathlib.Path(sys.argv[sys.argv.index('--session') + 1])
 session = path.stem
@@ -2102,7 +2102,7 @@ for line in sys.stdin:
     reported = 'wrong-id' if session == 'restore-fail' else session
     print(json.dumps({'type':'response','command':'get_state','id':request['id'], 'success':True,
                       'data':{'sessionId':reported,'sessionFile':str(path)}}), flush=True)
-"#,
+",
     )
     .unwrap();
     std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -3107,7 +3107,7 @@ async fn daemon_readiness_waits_for_listen_after_bind() {
     let mut server = tokio::process::Command::new("python3")
         .args([
             "-c",
-            r#"
+            r"
 import socket, sys
 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
     server.bind(sys.argv[1])
@@ -3117,7 +3117,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
     client, _ = server.accept()
     with client:
         client.sendall(b'ready')
-"#,
+",
         ])
         .arg(&path)
         .stdin(Stdio::piped())

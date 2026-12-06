@@ -723,7 +723,7 @@ impl DefaultResourceLoader {
             &agent_dir,
             Arc::new(SettingsManagerStore::from_shared(Arc::clone(&settings_manager))),
         )
-        .map_err(|error| error.into_callback())?;
+        .map_err(pi_coding_agent_tool_support::core::package_manager::PackageManagerError::into_callback)?;
         Ok(Self {
             cwd,
             agent_dir,

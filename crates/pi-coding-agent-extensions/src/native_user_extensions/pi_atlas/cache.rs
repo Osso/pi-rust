@@ -274,8 +274,8 @@ mod tests {
     fn exchanges_cache_payload_with_frozen_session_values() -> Result<(), JsString> {
         let dir = tempfile::tempdir().map_err(|error| JsString::from(error.to_string()))?;
         let path = dir.path().join("pi-atlas-cache.json");
-        let fixture =
-            js_json::parse_lossless(include_str!("fixtures/domain.json")).map_err(|error| error.into_message())?;
+        let fixture = js_json::parse_lossless(include_str!("fixtures/domain.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         let sessions: Vec<_> = fixture["logs"]
             .as_array()
             .expect("logs")

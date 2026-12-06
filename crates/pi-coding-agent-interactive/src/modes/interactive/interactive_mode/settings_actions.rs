@@ -3,20 +3,26 @@ use super::*;
 impl InteractiveMode {
     pub(super) fn show_settings_selector(&self) {
         let session = self.session();
-        let Ok(http_idle_timeout_ms) = self.settings(|settings| settings.get_http_idle_timeout_ms()) else {
+        let Ok(http_idle_timeout_ms) =
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_http_idle_timeout_ms)
+        else {
             self.show_error("Invalid httpIdleTimeoutMs setting");
             return;
         };
         let config = SettingsConfig {
             auto_compact: session.auto_compaction_enabled(),
-            show_images: self.settings(|settings| settings.get_show_images()),
-            image_width_cells: self.settings(|settings| settings.get_image_width_cells()),
-            auto_resize_images: self.settings(|settings| settings.get_image_auto_resize()),
-            block_images: self.settings(|settings| settings.get_block_images()),
-            enable_skill_commands: self.settings(|settings| settings.get_enable_skill_commands()),
+            show_images: self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_images),
+            image_width_cells: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_image_width_cells),
+            auto_resize_images: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_image_auto_resize),
+            block_images: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_block_images),
+            enable_skill_commands: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_enable_skill_commands),
             steering_mode: Self::to_settings_queue_mode(session.steering_mode()),
             follow_up_mode: Self::to_settings_queue_mode(session.follow_up_mode()),
-            transport: self.settings(|settings| settings.get_transport()),
+            transport: self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_transport),
             http_idle_timeout_ms: http_idle_timeout_ms as f64,
             thinking_level: session.thinking_level(),
             available_thinking_levels: session.get_available_thinking_levels(),
@@ -32,22 +38,37 @@ impl InteractiveMode {
                 }
             },
             hide_thinking_block: self.interaction.hide_thinking_block.get(),
-            mermaid_rendering_mode: self.settings(|settings| settings.get_mermaid_rendering_mode()),
-            hide_tool_output: self.settings(|settings| settings.get_hide_tool_output()),
-            hide_coordination_messages: self.settings(|settings| settings.get_hide_coordination_messages()),
-            collapse_changelog: self.settings(|settings| settings.get_collapse_changelog()),
-            enable_install_telemetry: self.settings(|settings| settings.get_enable_install_telemetry()),
-            double_escape_action: self.settings(|settings| settings.get_double_escape_action()),
-            tree_filter_mode: self.settings(|settings| settings.get_tree_filter_mode()),
-            show_hardware_cursor: self.settings(|settings| settings.get_show_hardware_cursor()),
-            editor_padding_x: self.settings(|settings| settings.get_editor_padding_x()),
-            output_pad: self.settings(|settings| settings.get_output_pad()),
-            autocomplete_max_visible: self.settings(|settings| settings.get_autocomplete_max_visible()),
-            quiet_startup: self.settings(|settings| settings.get_quiet_startup()),
-            default_project_trust: self.settings(|settings| settings.get_default_project_trust()),
-            clear_on_shrink: self.settings(|settings| settings.get_clear_on_shrink()),
-            show_terminal_progress: self.settings(|settings| settings.get_show_terminal_progress()),
-            warnings: self.settings(|settings| settings.get_warnings()),
+            mermaid_rendering_mode: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_mermaid_rendering_mode),
+            hide_tool_output: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_hide_tool_output),
+            hide_coordination_messages: self.settings(
+                pi_coding_agent_core::core::settings_manager::SettingsManager::get_hide_coordination_messages,
+            ),
+            collapse_changelog: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_collapse_changelog),
+            enable_install_telemetry: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_enable_install_telemetry),
+            double_escape_action: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_double_escape_action),
+            tree_filter_mode: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_tree_filter_mode),
+            show_hardware_cursor: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_hardware_cursor),
+            editor_padding_x: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_editor_padding_x),
+            output_pad: self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_output_pad),
+            autocomplete_max_visible: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_autocomplete_max_visible),
+            quiet_startup: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_quiet_startup),
+            default_project_trust: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_default_project_trust),
+            clear_on_shrink: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_clear_on_shrink),
+            show_terminal_progress: self
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_terminal_progress),
+            warnings: self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_warnings),
         };
 
         let callbacks = self.settings_callbacks();

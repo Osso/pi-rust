@@ -14,7 +14,7 @@ use pi_tui::tui::Component;
 fn working_editor() -> (Editor, std::rc::Rc<std::cell::RefCell<editor_host::FakeHostState>>) {
     let (host, state) = fake_host(24);
     let mut theme: EditorTheme = plain_theme();
-    theme.prompt_prefix = Some(Rc::new(|text| text.clone()));
+    theme.prompt_prefix = Some(Rc::new(std::clone::Clone::clone));
     (Editor::new(host, theme, EditorOptions::default()), state)
 }
 

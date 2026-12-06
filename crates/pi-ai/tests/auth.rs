@@ -79,7 +79,7 @@ impl AuthInteraction for TestInteraction {
     fn prompt(&self, prompt: AuthPrompt) -> BoxFuture<'_, Result<JsString, pi_ai::request::CallbackError>> {
         self.prompts
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(prompt);
         let answer = self.answer.clone();
         Box::pin(async move { Ok(answer) })
@@ -88,7 +88,7 @@ impl AuthInteraction for TestInteraction {
     fn notify(&self, event: AuthEvent) -> Result<(), pi_ai::request::CallbackError> {
         self.events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(event);
 
         Ok(())

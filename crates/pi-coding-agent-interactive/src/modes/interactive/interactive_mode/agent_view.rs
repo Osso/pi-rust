@@ -261,17 +261,14 @@ impl InteractiveMode {
             return Ok(true);
         }
         let session_dir = self.session().session_manager().get_session_dir().to_owned();
-        match SessionManager::open_read_only(path, Some(&session_dir)) {
-            Ok(manager) => {
-                if let Some(view) = self.child_view.borrow_mut().as_mut() {
-                    view.session_manager = Some(Arc::new(std::sync::Mutex::new(manager)));
-                }
+        if let Ok(manager) = SessionManager::open_read_only(path, Some(&session_dir)) {
+            if let Some(view) = self.child_view.borrow_mut().as_mut() {
+                view.session_manager = Some(Arc::new(std::sync::Mutex::new(manager)));
             }
-            Err(_) => {
-                self.render_live_agent_placeholder(agent, Some(path));
-                self.schedule_selected_agent_transcript_reload(false);
-                return Ok(true);
-            }
+        } else {
+            self.render_live_agent_placeholder(agent, Some(path));
+            self.schedule_selected_agent_transcript_reload(false);
+            return Ok(true);
         }
         self.watch_selected_agent_transcript(path);
         self.render_selected_agent_view()

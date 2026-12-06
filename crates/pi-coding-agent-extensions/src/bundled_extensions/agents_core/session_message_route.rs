@@ -83,7 +83,10 @@ pub fn session_message_route_error(
     if ids.is_empty() || ids.contains(&None) {
         return Ok(None);
     }
-    let ids = ids.into_iter().map(|id| id.unwrap_or_default()).collect::<Vec<_>>();
+    let ids = ids
+        .into_iter()
+        .map(std::option::Option::unwrap_or_default)
+        .collect::<Vec<_>>();
     let ids = JsString::join(ids, ", ");
     Ok(Some(
         JsString::from("Session ")

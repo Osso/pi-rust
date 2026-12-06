@@ -141,7 +141,7 @@ fn create_executor_state(
     let profile = resolve_bwrap_sandbox_profile(settings_profile(ctx)?);
     let key = js_format!(
         "{}\0{}",
-        profile.map(|profile| profile.as_str()).unwrap_or("full-access"),
+        profile.map_or("full-access", super::super::bwrap::backend::BwrapSandboxProfile::as_str),
         cwd
     );
     let resolved = resolve_pyrun_runner_options(None).map_err(|error| HandlerError::new(error.message()))?;
@@ -222,7 +222,7 @@ fn executor_for(
     let profile = resolve_bwrap_sandbox_profile(settings_profile(ctx)?);
     let key = js_format!(
         "{}\0{}",
-        profile.map(|profile| profile.as_str()).unwrap_or("full-access"),
+        profile.map_or("full-access", super::super::bwrap::backend::BwrapSandboxProfile::as_str),
         cwd
     );
     let mut state = slot.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

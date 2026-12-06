@@ -323,8 +323,7 @@ fn format_browser_cli_failure(
         .collect::<Vec<_>>();
     let exit_code = failed
         .exit_code
-        .map(|code| code.to_string())
-        .unwrap_or_else(|| "unknown".to_owned());
+        .map_or_else(|| "unknown".to_owned(), |code| code.to_string());
     lines.push(pi_js_compat::js_format!(
         "browser-cli command {} exited with code {}",
         index + 1,
@@ -401,13 +400,13 @@ mod lossless_tests {
         let dir = tempfile::tempdir().unwrap();
         let socket_path = dir.path().join("signals.sock");
         let listener = tokio::net::UnixListener::bind(&socket_path).unwrap();
-        let script = r#"import signal,socket,sys,os
+        let script = r"import signal,socket,sys,os
 channel = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 channel.connect(sys.argv[1])
 signal.signal(signal.SIGTERM, lambda *args: (channel.sendall(b'term\n'), sys.exit(0)))
 channel.sendall((str(os.getpid()) + '\n').encode())
 channel.recv(1)
-"#;
+";
         let controller = pi_js_compat::abort::AbortController::new();
         let signal = controller.signal();
         let args = vec![

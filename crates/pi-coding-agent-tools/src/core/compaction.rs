@@ -157,8 +157,7 @@ const GOAL_REMINDER_PREFIXES: [&str; 4] = [
 pub fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as i64)
-        .unwrap_or(0)
+        .map_or(0, |duration| duration.as_millis() as i64)
 }
 
 fn extract_file_operations(
@@ -1128,8 +1127,7 @@ async fn generate_split_turn_summary(
         preparation
             .previous_summary
             .as_ref()
-            .map(strip_file_operations)
-            .unwrap_or_else(|| JsString::from("No prior history."))
+            .map_or_else(|| JsString::from("No prior history."), strip_file_operations)
     } else {
         generate_summary(&build_history_summary_options(preparation, options)).await?
     };

@@ -65,7 +65,7 @@ fn load_agents(dir: &Path, source: &str) -> Result<Vec<AgentConfig>, JsString> {
         return Ok(Vec::new());
     };
     let mut entries = entries.filter_map(Result::ok).collect::<Vec<_>>();
-    entries.sort_by_key(|entry| entry.file_name());
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     let mut agents = Vec::new();
     for entry in entries {
         let path = entry.path();

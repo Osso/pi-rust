@@ -149,16 +149,17 @@ fn explicit_skill(content: &JsString) -> Option<JsString> {
 
 fn tool_arguments(block: &JsValue, warnings: &mut Vec<JsString>) -> Option<JsValue> {
     match block.get("arguments")? {
-        JsValue::String(raw) => match js_json::parse_lossless(raw.clone()) {
-            Ok(value) => Some(value),
-            Err(_) => {
+        JsValue::String(raw) => {
+            if let Ok(value) = js_json::parse_lossless(raw.clone()) {
+                Some(value)
+            } else {
                 warnings.push(pi_js_compat::js_format!(
                     "Failed to parse JSON tool arguments: {}",
                     raw.slice(0, 200)
                 ));
                 None
             }
-        },
+        }
         value if value.is_object() || value.is_array() => Some(value.clone()),
         _ => None,
     }
@@ -283,8 +284,8 @@ mod tests {
 
     #[test]
     fn matches_frozen_parser_fixtures_including_utf16() -> Result<(), JsString> {
-        let fixture =
-            js_json::parse_lossless(include_str!("fixtures/domain.json")).map_err(|error| error.into_message())?;
+        let fixture = js_json::parse_lossless(include_str!("fixtures/domain.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         for log in fixture["logs"].as_array().expect("logs") {
             let actual = parse_text(log["input"].as_string().expect("input"))?.unwrap_or(JsValue::Null);
             assert_eq!(actual, log["expected"]);
@@ -309,7 +310,10 @@ mod tests {
         );
         assert_eq!(result["skills"]["rust"]["calls"].as_f64(), Some(1.0));
         let raw = js_json::stringify_lossless(&result);
-        assert_eq!(js_json::parse_lossless(raw).map_err(|e| e.into_message())?, result);
+        assert_eq!(
+            js_json::parse_lossless(raw).map_err(pi_js_compat::js_json::JsonParseError::into_message)?,
+            result
+        );
         Ok(())
     }
 }

@@ -96,9 +96,7 @@ fn file_settings_storage_reloads_a_file_created_before_lock_acquisition() {
                 fs::create_dir_all(&agent_dir).unwrap();
                 fs::write(&settings_path, r#"{"theme":"light"}"#).unwrap();
             }
-            let mut settings = current
-                .map(|text| serde_json::from_str(text).unwrap())
-                .unwrap_or_else(|| json!({}));
+            let mut settings = current.map_or_else(|| json!({}), |text| serde_json::from_str(text).unwrap());
             settings["defaultModel"] = json!("model-a");
             Some(settings.to_string())
         })
@@ -527,7 +525,7 @@ fn permission_membership_rejects_unpaired_settings_values_without_repair() {
         ),
         (
             r#"{"approvalPolicy":"never","approvalPreset":"\udc00","sandboxProfile":"full-access\ud800"}"#,
-            r#"{}"#,
+            r"{}",
             None,
         ),
         (

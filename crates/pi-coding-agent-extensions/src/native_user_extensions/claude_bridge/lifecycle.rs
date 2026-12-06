@@ -129,7 +129,7 @@ fn reinject_prior_compaction_file_ops(
         .rev()
         .find(|entry| entry.entry_type() == "compaction");
     let details = prior
-        .and_then(|entry| entry.as_compaction())
+        .and_then(pi_coding_agent_core::core::session_manager::SessionEntry::as_compaction)
         .and_then(|entry| entry.details.clone());
     let (Some(JsValue::Array(read)), Some(JsValue::Array(modified))) = (
         details.as_ref().and_then(|d| d.get("readFiles")),

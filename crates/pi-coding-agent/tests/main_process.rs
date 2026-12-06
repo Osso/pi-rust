@@ -407,7 +407,7 @@ fn indexed_session_without_transcript_fails_instead_of_recreating_it() {
     ];
     let contents = entries
         .iter()
-        .map(|entry| entry.to_string())
+        .map(std::string::ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n")
         + "\n";

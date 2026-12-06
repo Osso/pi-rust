@@ -24,13 +24,13 @@ pub fn emit_deprecation_with(chalk: &Chalk, writer: &mut impl Write, message: &s
 pub fn clear_deprecation_warnings_for_tests() {
     let mut warnings = emitted_warnings()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     warnings.clear();
 }
 
 fn mark_emitted(message: &str) -> bool {
     let mut warnings = emitted_warnings()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     warnings.insert(message.to_owned())
 }

@@ -69,8 +69,9 @@ impl InteractiveMode {
             let manager = session.session_manager();
             (manager.get_tree(), manager.get_leaf_id().cloned())
         };
-        let initial_filter_mode =
-            filter_mode.unwrap_or_else(|| self.settings(|settings| settings.get_tree_filter_mode()));
+        let initial_filter_mode = filter_mode.unwrap_or_else(|| {
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_tree_filter_mode)
+        });
         if tree.is_empty() {
             self.show_status("No entries in session");
             return;
@@ -133,7 +134,7 @@ impl InteractiveMode {
         if let Some(entry) = selected_entry
             .as_ref()
             .and_then(SessionEntry::as_compaction)
-            .map(|entry| entry.into_owned())
+            .map(std::borrow::Cow::into_owned)
         {
             self.restore_editor();
             if entry.provider_native.is_some() {
@@ -204,7 +205,8 @@ impl InteractiveMode {
     pub(super) async fn ask_branch_summary(&self) -> Option<(bool, Option<JsString>)> {
         let mut wants_summary = false;
         let mut custom_instructions: Option<JsString> = None;
-        if !self.settings(|settings| settings.get_branch_summary_skip_prompt()) {
+        if !self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_branch_summary_skip_prompt)
+        {
             loop {
                 let choice = self
                     .show_extension_selector(

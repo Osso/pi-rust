@@ -441,9 +441,7 @@ fn update_claimed_canonical_mailbox_message(
             if status == RuntimeMailboxMessageStatus::Failed {
                 updated.insert(
                     JsString::from("error"),
-                    error
-                        .map(|text| JsValue::String(JsString::from(text)))
-                        .unwrap_or(JsValue::Null),
+                    error.map_or(JsValue::Null, |text| JsValue::String(JsString::from(text))),
                 );
             }
         })?;

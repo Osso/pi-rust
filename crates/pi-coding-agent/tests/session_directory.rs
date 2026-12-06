@@ -34,8 +34,7 @@ impl Fixture {
     fn write_session(&self, id: &str, overrides: SessionOverrides<'_>) {
         let session_path = overrides
             .session_path
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("/sessions/{id}.jsonl"));
+            .map_or_else(|| format!("/sessions/{id}.jsonl"), str::to_owned);
         write_session_metadata(
             &self.control_db_path,
             &WritableSessionMetadata {

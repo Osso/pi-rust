@@ -372,9 +372,7 @@ fn browser_note(output: Result<ExecResult, String>, tab: &str, url: &str) -> Str
     let detail = [js_trim(&result.stderr), js_trim(&result.stdout)]
         .into_iter()
         .find(|text| !text.is_empty());
-    let detail = detail
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("exit code {}", result.code));
+    let detail = detail.map_or_else(|| format!("exit code {}", result.code), str::to_owned);
     format!("browser-cli open failed ({detail}). Open manually: {url}")
 }
 

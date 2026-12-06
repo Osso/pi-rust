@@ -134,29 +134,26 @@ impl ImagesModels for ImagesModelsCollection {
     }
 
     fn refresh(&self, provider: Option<&str>) -> BoxFuture<'static, Result<(), ModelsError>> {
-        match provider {
-            Some(id) => {
-                let provider = self.inner.provider(id);
-                let id = id.to_owned();
-                Box::pin(async move {
-                    let Some(provider) = provider else {
-                        return Ok(());
-                    };
-                    let Some(refresh) = provider.refresh_models() else {
-                        return Ok(());
-                    };
-                    refresh
-                        .await
-                        .map_err(|error| crate::models::wrap_refresh_error(&id, &error))
-                })
-            }
-            None => {
-                let providers = self.inner.providers();
-                Box::pin(async move {
-                    refresh_all(providers).await;
-                    Ok(())
-                })
-            }
+        if let Some(id) = provider {
+            let provider = self.inner.provider(id);
+            let id = id.to_owned();
+            Box::pin(async move {
+                let Some(provider) = provider else {
+                    return Ok(());
+                };
+                let Some(refresh) = provider.refresh_models() else {
+                    return Ok(());
+                };
+                refresh
+                    .await
+                    .map_err(|error| crate::models::wrap_refresh_error(&id, &error))
+            })
+        } else {
+            let providers = self.inner.providers();
+            Box::pin(async move {
+                refresh_all(providers).await;
+                Ok(())
+            })
         }
     }
 
@@ -495,5 +492,5 @@ pub fn create_images_provider(input: CreateImagesProviderOptions) -> Arc<dyn Ima
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }

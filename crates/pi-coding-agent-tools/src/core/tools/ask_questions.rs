@@ -554,14 +554,13 @@ fn subscribe_question_abort(signal: Option<&AbortSignal>, race: &Arc<QuestionRac
     };
     let callback_cancelled = cancelled.clone();
     let callback_race = Arc::clone(race);
-    match signal.subscribe(move |_| {
+    if let Ok(subscription) = signal.subscribe(move |_| {
         callback_race.settle(&callback_cancelled);
     }) {
-        Ok(subscription) => Some(subscription),
-        Err(_) => {
-            race.settle(&cancelled);
-            None
-        }
+        Some(subscription)
+    } else {
+        race.settle(&cancelled);
+        None
     }
 }
 

@@ -2,7 +2,8 @@ use super::*;
 
 impl InteractiveMode {
     pub(super) async fn handle_open_external_editor(&self) -> Result<(), CallbackError> {
-        let command = self.settings(|settings| settings.get_external_editor_command());
+        let command =
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_external_editor_command);
         if command.is_empty() {
             self.show_warning("No editor configured. Set externalEditor in settings.json or $VISUAL/$EDITOR.");
             return Ok(());

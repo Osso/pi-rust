@@ -96,8 +96,7 @@ pub fn import_external_session_alias(
     let home_dir = options
         .home_dir
         .clone()
-        .map(Ok)
-        .unwrap_or_else(home_directory)
+        .map_or_else(home_directory, Ok)
         .map_err(|error| SessionManagerError::new(error.message))?;
     let fallback_cwd = match &options.fallback_cwd {
         Some(cwd) => cwd.clone(),

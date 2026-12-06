@@ -1223,7 +1223,7 @@ async fn execute_bash(
             )
             .await
             .map(|result| BashRunnerResult {
-                exit_code: result.exit_code.map(Value::Number).unwrap_or(Value::Null),
+                exit_code: result.exit_code.map_or(Value::Null, Value::Number),
                 detached: result.detached,
             })
     };
@@ -1464,9 +1464,7 @@ fn result_from_terminal_bash_agent(
     {
         return Err(ToolError::new(format!(
             "timeout:{}",
-            timeout
-                .map(js_number_to_string)
-                .unwrap_or_else(|| "undefined".to_owned())
+            timeout.map_or_else(|| "undefined".to_owned(), js_number_to_string)
         )));
     }
     Ok(BashRunnerResult {
@@ -1654,9 +1652,7 @@ fn result_from_foreground_bash_completion(
     if completion.get("timedOut").is_some_and(pi_js_compat::js_json::is_truthy) {
         return Err(ToolError::new(format!(
             "timeout:{}",
-            timeout
-                .map(js_number_to_string)
-                .unwrap_or_else(|| "undefined".to_owned())
+            timeout.map_or_else(|| "undefined".to_owned(), js_number_to_string)
         )));
     }
     if aborted
@@ -1672,9 +1668,7 @@ fn result_from_foreground_bash_completion(
         .filter(|signal| !signal.is_empty())
         .and_then(|signal| signal.to_utf8().ok())
         .and_then(|signal| node_signal_number(&signal));
-    let fallback_exit_code = signal_number
-        .map(|signal| Value::Number(f64::from(128 + signal)))
-        .unwrap_or(Value::Number(1.0));
+    let fallback_exit_code = signal_number.map_or(Value::Number(1.0), |signal| Value::Number(f64::from(128 + signal)));
     Ok(BashRunnerResult {
         exit_code: completion
             .get("exitCode")

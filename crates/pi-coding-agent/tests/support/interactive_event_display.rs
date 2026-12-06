@@ -150,7 +150,7 @@ async fn drive_editor_display_fixture(
         mode.drain_actions().await;
         let mut frame = capture_event_display_frame(mode, terminal);
         let inputs = take_test_user_inputs(mode);
-        frame["inputs"] = serde_json::json!(inputs.iter().map(|text| text.units()).collect::<Vec<_>>());
+        frame["inputs"] = serde_json::json!(inputs.iter().map(pi_js_compat::js_json::JsString::units).collect::<Vec<_>>());
         frame["queuedFollowUp"] = serde_json::json!(
             mode.session()
                 .get_follow_up_messages()
@@ -277,7 +277,7 @@ fn capture_event_display_frame(mode: &InteractiveMode, terminal: &Rc<RefCell<Cap
         "status":render(&mut *mode.status_container.borrow_mut(), 120),
         "pending":render(&mut *mode.pending_messages_container.borrow_mut(), 120),
         "editorText":mode.editor().borrow().get_text().unwrap().units(),
-        "hideThinking":mode.settings(|settings| settings.get_hide_thinking_block()),
+        "hideThinking":mode.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_hide_thinking_block),
         "narrow": {
             "chat":render(&mut *mode.chat_container.borrow_mut(), 25),
             "tail":render(&mut *mode.transcript_tail_container.borrow_mut(), 25),

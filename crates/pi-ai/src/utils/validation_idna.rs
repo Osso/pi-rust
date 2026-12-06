@@ -75,11 +75,7 @@ fn property(point: u32, pattern: &str) -> bool {
 
 fn unicode_label(label: &JsString) -> bool {
     let points: Vec<_> = char::decode_utf16(label.units().iter().copied())
-        .map(|point| {
-            point
-                .map(u32::from)
-                .unwrap_or_else(|error| u32::from(error.unpaired_surrogate()))
-        })
+        .map(|point| point.map_or_else(|error| u32::from(error.unpaired_surrogate()), u32::from))
         .collect();
     if points.is_empty()
         || points.first() == Some(&45)
@@ -184,7 +180,7 @@ fn decode_punycode(units: &[u16]) -> Option<JsString> {
     if output.iter().any(|point| *point >= 128) {
         return None;
     }
-    let mut position = delimiter.map(|index| index + 1).unwrap_or(0);
+    let mut position = delimiter.map_or(0, |index| index + 1);
     let (mut n, mut index, mut bias) = (128u64, 0u64, 72u64);
     while position < units.len() {
         let old = index;

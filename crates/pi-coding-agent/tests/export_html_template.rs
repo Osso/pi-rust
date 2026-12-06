@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use pi_js_compat::base64::btoa;
 use serde_json::{Value, json};
 
-const RENDER_SCRIPT: &str = r#"
+const RENDER_SCRIPT: &str = r"
 const fs = require('node:fs');
 const vm = require('node:vm');
 const templateJs = fs.readFileSync(process.argv[1], 'utf8');
@@ -51,9 +51,9 @@ vm.runInNewContext(templateJs, {
   navigator: node(), history: node(),
 });
 process.stdout.write(html.join('\n'));
-"#;
+";
 
-const TREE_SCRIPT: &str = r#"
+const TREE_SCRIPT: &str = r"
 const fs = require('node:fs');
 const vm = require('node:vm');
 const templateJs = fs.readFileSync(process.argv[1], 'utf8');
@@ -86,7 +86,7 @@ process.stdout.write(JSON.stringify({
   pathStart: path[0]?.id,
   pathEnd: path[path.length - 1]?.id,
 }));
-"#;
+";
 
 fn template_path() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

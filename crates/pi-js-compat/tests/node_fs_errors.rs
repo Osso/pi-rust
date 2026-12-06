@@ -12,7 +12,7 @@ use std::path::PathBuf;
 fn pathless_close_and_eio_messages_match_nodes_uv_exception() {
     for (syscall, path) in [("close", ""), ("open", "fixture")] {
         let input = json!({"errno":-5,"syscall":syscall,"path":path});
-        let output=std::process::Command::new("node").args(["--expose-internals","-e",r#"const p=JSON.parse(process.argv[1]);const {UVException}=require('internal/errors');const ctx={errno:p.errno,syscall:p.syscall};if(p.path)ctx.path=p.path;const e=new UVException(ctx);console.log(JSON.stringify({message:e.message,path:e.path??null}));"#]).arg(input.to_string()).output().unwrap();
+        let output=std::process::Command::new("node").args(["--expose-internals","-e",r"const p=JSON.parse(process.argv[1]);const {UVException}=require('internal/errors');const ctx={errno:p.errno,syscall:p.syscall};if(p.path)ctx.path=p.path;const e=new UVException(ctx);console.log(JSON.stringify({message:e.message,path:e.path??null}));"]).arg(input.to_string()).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let expected: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let record = node_fs_error_record(&io::Error::from_raw_os_error(5), syscall, &path.into());
@@ -64,7 +64,7 @@ fn console_messages_match_node_inspection() {
         let input = json!({"name":record.name,"message":record.message,"errno":record.errno,
             "code":record.code,"syscall":record.syscall,"path":record.path,"args":args});
         let node = std::process::Command::new("node")
-            .args(["-e", r#"const p=JSON.parse(process.argv[1]); const e=Object.assign(new Error(p.message), {errno:p.errno,code:p.code,syscall:p.syscall,path:p.path}); e.stack=`${p.name}: ${p.message}\n    at fixture`; if(p.args!==null)e.spawnargs=p.args; console.log(require('node:util').inspect(e).replace('\n    at fixture',''));"#])
+            .args(["-e", r"const p=JSON.parse(process.argv[1]); const e=Object.assign(new Error(p.message), {errno:p.errno,code:p.code,syscall:p.syscall,path:p.path}); e.stack=`${p.name}: ${p.message}\n    at fixture`; if(p.args!==null)e.spawnargs=p.args; console.log(require('node:util').inspect(e).replace('\n    at fixture',''));"])
             .arg(input.to_string())
             .output().unwrap();
         assert!(node.status.success());
@@ -158,7 +158,7 @@ fn actual_vertical_tab_filesystem_error_console_matches_node() {
     let error = fs::create_dir(&file).unwrap_err();
     let record = node_fs_error_record(&error, "mkdir", &file.to_str().unwrap().into());
     let node = std::process::Command::new("node")
-        .args(["-e", r#"const fs=require('node:fs');const util=require('node:util');try{fs.mkdirSync(process.argv[1]);process.exitCode=1;}catch(e){e.stack=`${e.name}: ${e.message}\n    at fixture`;console.log(util.inspect(e).replace('\n    at fixture',''));}"#])
+        .args(["-e", r"const fs=require('node:fs');const util=require('node:util');try{fs.mkdirSync(process.argv[1]);process.exitCode=1;}catch(e){e.stack=`${e.name}: ${e.message}\n    at fixture`;console.log(util.inspect(e).replace('\n    at fixture',''));}"])
         .arg(&file).output().unwrap();
     assert!(node.status.success());
     assert_eq!(
@@ -178,7 +178,7 @@ fn two_path_rename_and_copyfile_messages_match_node() {
             "rename" => fs::rename(&source, &dest).unwrap_err(),
             _ => fs::copy(&source, &dest).map(|_| ()).unwrap_err(),
         };
-        let script = r#"const fs=require('fs');const [op,s,d]=process.argv.slice(1);try{op==='rename'?fs.renameSync(s,d):fs.copyFileSync(s,d)}catch(e){console.log(JSON.stringify(e.message))}"#;
+        let script = r"const fs=require('fs');const [op,s,d]=process.argv.slice(1);try{op==='rename'?fs.renameSync(s,d):fs.copyFileSync(s,d)}catch(e){console.log(JSON.stringify(e.message))}";
         let output = std::process::Command::new("node")
             .args(["-e", script, syscall, source.to_str().unwrap(), dest.to_str().unwrap()])
             .output()

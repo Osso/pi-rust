@@ -106,15 +106,15 @@ pub async fn set_agent_model(
     } else if let Some(level) = params.thinking_level {
         target.set_thinking_level(level)?;
     }
-    let name = store
-        .get_agent(&params.agent_id)
-        .map(|agent| agent.display_name)
-        .unwrap_or_else(|| pi_js_compat::js_json::JsString::from(&params.agent_id));
+    let name = store.get_agent(&params.agent_id).map_or_else(
+        || pi_js_compat::js_json::JsString::from(&params.agent_id),
+        |agent| agent.display_name,
+    );
     let model = target.model();
-    let description = model
-        .as_ref()
-        .map(|model| format!("{}/{}", model.provider, model.id))
-        .unwrap_or_else(|| "no model".to_owned());
+    let description = model.as_ref().map_or_else(
+        || "no model".to_owned(),
+        |model| format!("{}/{}", model.provider, model.id),
+    );
     let level = target.thinking_level();
     let mut details = json!({"agentId": params.agent_id});
     if let Some(model) = model {

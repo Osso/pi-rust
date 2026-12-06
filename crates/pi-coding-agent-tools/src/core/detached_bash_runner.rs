@@ -325,7 +325,7 @@ pub fn launch_detached_bash_runner(
     use crate::core::detached_runner_scope::{
         read_own_cgroup, runner_env_outside_service, runner_invocation_outside_service,
     };
-    let cgroup = cgroup.map(str::to_owned).unwrap_or_else(read_own_cgroup);
+    let cgroup = cgroup.map_or_else(read_own_cgroup, str::to_owned);
     let invocation = get_detached_bash_runner_invocation(
         manifest_path,
         &DetachedBashRunnerInvocationOptions {

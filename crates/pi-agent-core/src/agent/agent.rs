@@ -209,17 +209,17 @@ impl RunHandle {
     }
 
     fn finish(&self) {
-        *self.done.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
         self.notify.notify_waiters();
     }
 
     async fn wait(&self) {
         loop {
-            if *self.done.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+            if *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
                 return;
             }
             let notified = self.notify.notified();
-            if *self.done.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+            if *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
                 return;
             }
             notified.await;
@@ -436,7 +436,7 @@ impl Agent {
             .inner
             .listeners
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((id, _)) = listeners.iter().find(|(_, existing)| Arc::ptr_eq(existing, &listener)) {
             return *id;
         }
@@ -449,12 +449,12 @@ impl Agent {
         self.inner
             .listeners
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|(listener_id, _)| *listener_id != id);
     }
 
     fn hook<T: Clone>(slot: &Mutex<Option<T>>) -> Option<T> {
-        slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+        slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// Replaces the before-tool-call hook.
@@ -463,7 +463,7 @@ impl Agent {
             .inner
             .before_tool_call
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = hook;
     }
 
     /// Replaces `afterToolCall`.
@@ -472,7 +472,7 @@ impl Agent {
             .inner
             .after_tool_call
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = hook;
     }
 
     /// Replaces `shouldStopAfterTurn`.
@@ -481,7 +481,7 @@ impl Agent {
             .inner
             .should_stop_after_turn
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = hook;
     }
 
     /// Replaces `prepareNextTurnWithContext`.
@@ -490,7 +490,7 @@ impl Agent {
             .inner
             .prepare_next_turn_with_context
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = hook;
     }
 
     /// Returns the currently installed `shouldStopAfterTurn` hook.
@@ -513,7 +513,7 @@ impl Agent {
         self.inner
             .stream_function
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
@@ -522,7 +522,7 @@ impl Agent {
             .inner
             .stream_function
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = stream_fn;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = stream_fn;
     }
 
     pub fn set_convert_to_llm(&self, convert: ConvertToLlm) {
@@ -530,7 +530,7 @@ impl Agent {
             .inner
             .convert_to_llm
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = convert;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = convert;
     }
 
     pub fn set_transform_context(&self, transform: Option<TransformContext>) {
@@ -538,7 +538,7 @@ impl Agent {
             .inner
             .transform_context
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = transform;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = transform;
     }
 
     pub fn set_get_api_key(&self, get_api_key: Option<GetApiKey>) {
@@ -546,7 +546,7 @@ impl Agent {
             .inner
             .get_api_key
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = get_api_key;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = get_api_key;
     }
 
     pub fn set_prepare_next_turn(&self, hook: Option<PrepareNextTurnSignalHook>) {
@@ -554,14 +554,14 @@ impl Agent {
             .inner
             .prepare_next_turn
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = hook;
     }
 
     pub fn set_on_payload(&self, callback: Option<OnPayload>) {
         self.inner
             .stream_options
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .stream
             .request
             .on_payload = callback;
@@ -571,7 +571,7 @@ impl Agent {
         self.inner
             .stream_options
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .stream
             .request
             .on_response = callback;
@@ -581,7 +581,7 @@ impl Agent {
         self.inner
             .stream_options
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .stream
             .on_retry = callback;
     }
@@ -591,7 +591,7 @@ impl Agent {
             .inner
             .thinking_budgets
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = budgets;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = budgets;
     }
 
     pub fn set_max_retry_delay_ms(&self, delay: Option<f64>) {
@@ -599,7 +599,7 @@ impl Agent {
             .inner
             .max_retry_delay_ms
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = delay;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = delay;
     }
 
     /// Current state snapshot.
@@ -640,7 +640,7 @@ impl Agent {
             .inner
             .transport
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn set_transport(&self, transport: Transport) {
@@ -648,7 +648,7 @@ impl Agent {
             .inner
             .transport
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = transport;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = transport;
     }
 
     pub fn thinking_level(&self) -> ThinkingLevel {
@@ -831,14 +831,14 @@ impl Agent {
             .inner
             .tool_execution
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn session_id(&self) -> Option<JsString> {
         self.inner
             .session_id
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
@@ -847,7 +847,7 @@ impl Agent {
             .inner
             .session_id
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = session_id;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = session_id;
     }
 
     /// Queues a steering message and ends an interruptible content block before stopping the request.
@@ -1159,7 +1159,7 @@ impl Agent {
                 .inner
                 .convert_to_llm
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
             transform_context: Self::hook(&self.inner.transform_context),
             get_api_key: Self::hook(&self.inner.get_api_key),
@@ -1175,7 +1175,7 @@ impl Agent {
                 .inner
                 .tool_execution
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
             before_tool_call: Self::hook(&self.inner.before_tool_call),
             after_tool_call: Self::hook(&self.inner.after_tool_call),
         }
@@ -1186,7 +1186,7 @@ impl Agent {
             .inner
             .stream_options
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         stream_options.reasoning = reasoning_for(thinking_level);
         stream_options.stream.session_id = self.session_id();
@@ -1195,19 +1195,19 @@ impl Agent {
                 .inner
                 .transport
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
         stream_options.thinking_budgets = self
             .inner
             .thinking_budgets
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         stream_options.stream.request.max_retry_delay_ms = *self
             .inner
             .max_retry_delay_ms
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         stream_options
     }
 
@@ -1367,7 +1367,7 @@ impl Agent {
                 .inner
                 .listeners
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
                 .find(|(id, _)| *id > last_id)
                 .cloned();
@@ -1392,18 +1392,21 @@ impl Agent {
     }
 
     fn state_lock(&self) -> MutexGuard<'_, AgentStorage> {
-        self.inner.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn active_run_lock(&self) -> MutexGuard<'_, Option<ActiveRun>> {
         self.inner
             .active_run
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn queue_lock(queue: &Mutex<PendingMessageQueue>) -> MutexGuard<'_, PendingMessageQueue> {
-        queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn current_signal(&self) -> AbortSignal {
@@ -1412,7 +1415,7 @@ impl Agent {
 }
 
 fn queue_drain(queue: &Arc<Mutex<PendingMessageQueue>>) -> Vec<AgentMessage> {
-    queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).drain()
+    queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain()
 }
 
 fn normalize_prompt_input(input: PromptInput, images: Vec<ImageContent>) -> Vec<AgentMessage> {

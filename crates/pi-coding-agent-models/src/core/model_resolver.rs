@@ -845,8 +845,7 @@ fn select_authenticated_raw_cli_model(
             .units()
             .iter()
             .rposition(|unit| *unit == b':' as u16)
-            .map(|colon| cli_model.slice(0, colon))
-            .unwrap_or_else(|| cli_model.clone())
+            .map_or_else(|| cli_model.clone(), |colon| cli_model.slice(0, colon))
     } else {
         cli_model.clone()
     };
@@ -932,18 +931,19 @@ fn resolve_custom_cli_model(
         if requested_thinking.is_some_and(|level| level != ThinkingLevel::Off) {
             model.reasoning = true;
         }
-        let fallback_warning = match warning {
-            Some(warning) => js_format!(
+        let fallback_warning = if let Some(warning) = warning {
+            js_format!(
                 "{} Model \"{}\" not found for provider \"{}\". Using custom model id.",
                 warning,
                 fallback_pattern,
                 provider
-            ),
-            None => js_format!(
+            )
+        } else {
+            js_format!(
                 "Model \"{}\" not found for provider \"{}\". Using custom model id.",
                 fallback_pattern,
                 provider
-            ),
+            )
         };
         return Some(ResolveCliModelResult {
             model: Some(model),

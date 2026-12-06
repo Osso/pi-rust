@@ -372,7 +372,7 @@ impl GoogleClient {
         let model = params
             .get("model")
             .and_then(JsValue::as_string)
-            .map(|text| text.to_utf8())
+            .map(pi_js_compat::js_json::JsString::to_utf8)
             .transpose()
             .map_err(|_| GoogleRequestError::new("URI malformed", None))?
             .unwrap_or_default();
@@ -380,7 +380,7 @@ impl GoogleClient {
         if params
             .get("contents")
             .and_then(JsValue::as_array)
-            .is_some_and(|contents| contents.is_empty())
+            .is_some_and(std::vec::Vec::is_empty)
         {
             return Err(GoogleRequestError::new("contents are required", None));
         }
@@ -489,7 +489,7 @@ impl GoogleClient {
         if let Some(token) = self
             .token
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             && token.expires_at > now
         {
@@ -535,7 +535,7 @@ impl GoogleClient {
             expires_at: now + expires_in * 1000.0,
             quota_project_id: credentials.quota_project_id,
         };
-        *self.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(token.clone());
+        *self.token.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token.clone());
         Ok(token)
     }
 }

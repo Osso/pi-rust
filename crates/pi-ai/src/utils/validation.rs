@@ -1534,9 +1534,7 @@ fn collect_items(
             collect_sized_items(root, base, item_schemas, instance_path, values, issues);
         }
         Some(item_schema) if is_schema(item_schema) => {
-            let offset = object_array(schema, "prefixItems")
-                .map(|prefix| prefix.len())
-                .unwrap_or(0);
+            let offset = object_array(schema, "prefixItems").map_or(0, std::vec::Vec::len);
             for (index, item) in values.iter().enumerate().skip(offset) {
                 collect_schema(
                     root,
@@ -2086,6 +2084,5 @@ fn schema_text(value: &Value) -> Option<String> {
 }
 fn parse_number(text: &JsString) -> f64 {
     text.to_utf8()
-        .map(|text| pi_js_compat::number::parse_number(&text))
-        .unwrap_or(f64::NAN)
+        .map_or(f64::NAN, |text| pi_js_compat::number::parse_number(&text))
 }

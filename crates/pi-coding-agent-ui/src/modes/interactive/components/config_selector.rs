@@ -225,36 +225,34 @@ fn add_to_group(
             metadata.source,
             metadata.base_dir.clone().unwrap_or_default()
         );
-        let group_index = match group_indices.iter().find(|(key, _)| *key == group_key) {
-            Some((_, index)) => *index,
-            None => {
-                groups.push(ResourceGroup {
-                    label: get_group_label(metadata, agent_dir)?,
-                    scope: metadata.scope,
-                    origin: metadata.origin,
-                    source: metadata.source.clone(),
-                    subgroups: Vec::new(),
-                });
-                let index = groups.len() - 1;
-                group_indices.push((group_key.clone(), index));
-                index
-            }
+        let group_index = if let Some((_, index)) = group_indices.iter().find(|(key, _)| *key == group_key) {
+            *index
+        } else {
+            groups.push(ResourceGroup {
+                label: get_group_label(metadata, agent_dir)?,
+                scope: metadata.scope,
+                origin: metadata.origin,
+                source: metadata.source.clone(),
+                subgroups: Vec::new(),
+            });
+            let index = groups.len() - 1;
+            group_indices.push((group_key.clone(), index));
+            index
         };
         let group = &mut groups[group_index];
-        let subgroup_index = match group
+        let subgroup_index = if let Some(index) = group
             .subgroups
             .iter()
             .position(|subgroup| subgroup.resource_type == resource_type)
         {
-            Some(index) => index,
-            None => {
-                group.subgroups.push(ResourceSubgroup {
-                    resource_type,
-                    label: resource_type.label().into(),
-                    items: Vec::new(),
-                });
-                group.subgroups.len() - 1
-            }
+            index
+        } else {
+            group.subgroups.push(ResourceSubgroup {
+                resource_type,
+                label: resource_type.label().into(),
+                items: Vec::new(),
+            });
+            group.subgroups.len() - 1
         };
         let name = file_name(&resource.path);
         let parent = parent_name(&resource.path);

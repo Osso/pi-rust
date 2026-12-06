@@ -30,7 +30,7 @@ impl BashOperations for Operations {
         options: BashExecOptions,
     ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
-            let mut call = json!({"command":command,"cwd":cwd,"timeout":options.timeout.map(pi_js_compat::number::js_number_to_string).unwrap_or_else(||"undefined".to_owned())});
+            let mut call = json!({"command":command,"cwd":cwd,"timeout":options.timeout.map_or_else(||"undefined".to_owned(), pi_js_compat::number::js_number_to_string)});
             if self.case["recordEnv"] == JsValue::Bool(true) {
                 call["env"] = JsValue::Object(
                     ENV_NAMES

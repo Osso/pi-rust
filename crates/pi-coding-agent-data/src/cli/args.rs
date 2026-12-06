@@ -602,9 +602,10 @@ fn extension_flags_text(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> JsS
             ExtensionFlagType::String => " <value>",
             ExtensionFlagType::Boolean => "",
         };
-        let description = match &flag.description {
-            Some(description) => JsString::from(description.as_str()),
-            None => js_format!("Registered by {}", flag.extension_path),
+        let description = if let Some(description) = &flag.description {
+            JsString::from(description.as_str())
+        } else {
+            js_format!("Registered by {}", flag.extension_path)
         };
         JsString::from(pad_end_utf16(&format!("  --{}{value}", flag.name), 30)) + description
     });

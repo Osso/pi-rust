@@ -124,8 +124,7 @@ pub(super) fn message_from_context_entry(entry: &SessionEntry) -> Option<AgentMe
     let timestamp = entry
         .timestamp()
         .and_then(record_timestamp_millis)
-        .map(|value| JsValue::Number(value as f64))
-        .unwrap_or(JsValue::Null);
+        .map_or(JsValue::Null, |value| JsValue::Number(value as f64));
     message.insert("timestamp".into(), timestamp);
     Some(AgentMessage::Custom(message))
 }

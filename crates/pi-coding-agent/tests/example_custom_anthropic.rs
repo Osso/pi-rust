@@ -97,12 +97,8 @@ impl Fetch for Transport {
                     }),
                 });
             }
-            let body = self
-                .input
-                .get("body")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
+            let body = self.input.get("body").and_then(Value::as_str).map_or_else(
+                || {
                     self.input
                         .get("token")
                         .cloned()
@@ -110,7 +106,9 @@ impl Fetch for Transport {
                             json!({"access_token":"FAKE-access", "refresh_token":"FAKE-refresh", "expires_in":3600}),
                         )
                         .to_string()
-                });
+                },
+                str::to_owned,
+            );
             Ok(HttpResponse {
                 status: self.input["status"].as_u64().unwrap_or(200) as u16,
                 status_text: "".into(),

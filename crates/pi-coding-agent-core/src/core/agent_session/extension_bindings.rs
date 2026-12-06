@@ -429,7 +429,7 @@ impl AgentSession {
         runner
             .emit_before_agent_start(
                 text,
-                images.map(|images| images.to_vec()),
+                images.map(<[pi_ai::ImageContent]>::to_vec),
                 &base_prompt,
                 options.clone(),
             )

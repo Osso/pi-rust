@@ -356,16 +356,15 @@ impl ConfiguredProvider {
             ProviderApi::Single(api) => Some(api),
             ProviderApi::Map(apis) => apis.get(&model.api),
         };
-        match streams {
-            Some(streams) => run(streams),
-            None => {
-                let error = ModelsError::new(
-                    ModelsErrorCode::Stream,
-                    format!("Provider {} has no API implementation for \"{}\"", self.id, model.api),
-                )
-                .into_callback();
-                Ok(lazy_stream(model, move || Box::pin(async move { Err(error) })))
-            }
+        if let Some(streams) = streams {
+            run(streams)
+        } else {
+            let error = ModelsError::new(
+                ModelsErrorCode::Stream,
+                format!("Provider {} has no API implementation for \"{}\"", self.id, model.api),
+            )
+            .into_callback();
+            Ok(lazy_stream(model, move || Box::pin(async move { Err(error) })))
         }
     }
 }

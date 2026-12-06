@@ -18,14 +18,13 @@ fn is_truthy_env_flag(value: Option<&str>) -> bool {
 /// `None` reads `PI_TELEMETRY` from the environment;
 /// `Some` uses the provided value.
 pub fn is_install_telemetry_enabled(settings: &SettingsManager, telemetry_env: Option<&str>) -> bool {
-    match telemetry_env {
-        Some(value) => is_truthy_env_flag(Some(value)),
-        None => {
-            let value = pi_js_compat::process_env::get("PI_TELEMETRY");
-            match value {
-                Some(value) => is_truthy_env_flag(Some(&value)),
-                None => settings.get_enable_install_telemetry(),
-            }
+    if let Some(value) = telemetry_env {
+        is_truthy_env_flag(Some(value))
+    } else {
+        let value = pi_js_compat::process_env::get("PI_TELEMETRY");
+        match value {
+            Some(value) => is_truthy_env_flag(Some(&value)),
+            None => settings.get_enable_install_telemetry(),
         }
     }
 }

@@ -71,7 +71,7 @@ impl ArchitectConsolePromptQueue {
     pub fn enqueue(&self, text: JsString, id: JsString) {
         self.prompts
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push_back(ArchitectConsolePrompt { id, text });
         self.waiters.notify_waiters();
     }
@@ -79,14 +79,14 @@ impl ArchitectConsolePromptQueue {
     pub fn take(&self) -> Option<ArchitectConsolePrompt> {
         self.prompts
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pop_front()
     }
 
     pub fn is_empty(&self) -> bool {
         self.prompts
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_empty()
     }
 
@@ -136,10 +136,7 @@ pub fn create_architect_multi_agent_store(
     session_manager: &mut SessionManager,
     control_db_path: Option<&JsString>,
 ) -> Result<MultiAgentStore, pi_ai::request::CallbackError> {
-    let control_db_path = control_db_path
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(get_control_db_path_default)?;
+    let control_db_path = control_db_path.cloned().map_or_else(get_control_db_path_default, Ok)?;
     session_manager
         .set_metadata_control_db_path(
             Some(&control_db_path),

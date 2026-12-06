@@ -90,8 +90,7 @@ pub(super) fn read_lifecycle_mutation_plan(
     let revision = agent
         .get("revision")
         .and_then(Value::as_f64)
-        .map(|value| value as i64)
-        .unwrap_or(0)
+        .map_or(0, |value| value as i64)
         + 1;
     let mut updated = agent.clone();
     if persist_suppression {

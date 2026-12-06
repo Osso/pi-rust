@@ -1417,24 +1417,23 @@ fn append_chat_text_deltas(
         } else {
             field
         };
-        let index = match *thinking_block {
-            Some(index) => index,
-            None => {
-                output.content.push(AssistantContent::Thinking(ThinkingContent {
-                    r#type: crate::types::ThinkingTag::Tag,
-                    thinking: String::new().into(),
-                    thinking_signature: Some(signature.to_owned()),
-                    redacted: None,
-                    index: None,
-                }));
-                let index = output.content.len() - 1;
-                *thinking_block = Some(index);
-                sender.push(AssistantMessageEvent::ThinkingStart {
-                    content_index: index,
-                    partial: output.clone(),
-                });
-                index
-            }
+        let index = if let Some(index) = *thinking_block {
+            index
+        } else {
+            output.content.push(AssistantContent::Thinking(ThinkingContent {
+                r#type: crate::types::ThinkingTag::Tag,
+                thinking: String::new().into(),
+                thinking_signature: Some(signature.to_owned()),
+                redacted: None,
+                index: None,
+            }));
+            let index = output.content.len() - 1;
+            *thinking_block = Some(index);
+            sender.push(AssistantMessageEvent::ThinkingStart {
+                content_index: index,
+                partial: output.clone(),
+            });
+            index
         };
         if let AssistantContent::Thinking(block) = &mut output.content[index] {
             block.thinking.push_str(&delta_text);
@@ -1449,18 +1448,17 @@ fn append_chat_text_deltas(
     if let Some(content) = delta.get("content").and_then(JsValue::as_string)
         && !content.is_empty()
     {
-        let index = match *text_block {
-            Some(index) => index,
-            None => {
-                output.content.push(AssistantContent::Text(TextContent::new("")));
-                let index = output.content.len() - 1;
-                *text_block = Some(index);
-                sender.push(AssistantMessageEvent::TextStart {
-                    content_index: index,
-                    partial: output.clone(),
-                });
-                index
-            }
+        let index = if let Some(index) = *text_block {
+            index
+        } else {
+            output.content.push(AssistantContent::Text(TextContent::new("")));
+            let index = output.content.len() - 1;
+            *text_block = Some(index);
+            sender.push(AssistantMessageEvent::TextStart {
+                content_index: index,
+                partial: output.clone(),
+            });
+            index
         };
         if let AssistantContent::Text(block) = &mut output.content[index] {
             block.text.push_str(content);

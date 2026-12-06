@@ -1219,7 +1219,7 @@ fn validate_config(providers: &JsObject) -> Result<(), JsString> {
                 && config
                     .get("modelOverrides")
                     .and_then(JsValue::as_object)
-                    .is_none_or(|value| value.is_empty())
+                    .is_none_or(indexmap::IndexMap::is_empty)
             {
                 return Err(js_format!(
                     "Provider {}: must specify \"disabled\", \"disabledModels\", \"baseUrl\", \"headers\", \"apiKey\", \"compat\", \"modelOverrides\", or \"models\".",
@@ -1265,7 +1265,7 @@ fn validate_config(providers: &JsObject) -> Result<(), JsString> {
     Ok(())
 }
 fn validate_provider_config(provider: &str, config: &ProviderConfigInput) -> Result<(), CallbackError> {
-    if config.stream_simple.is_some() && config.api.as_ref().is_none_or(|api| api.is_empty()) {
+    if config.stream_simple.is_some() && config.api.as_ref().is_none_or(std::string::String::is_empty) {
         return Err(CallbackError::new(js_format!(
             "Provider {}: \"api\" is required when registering streamSimple.",
             provider
@@ -1287,7 +1287,9 @@ fn validate_provider_config(provider: &str, config: &ProviderConfigInput) -> Res
         )));
     }
     for model in models {
-        if model.api.as_ref().is_none_or(|api| api.is_empty()) && config.api.as_ref().is_none_or(|api| api.is_empty()) {
+        if model.api.as_ref().is_none_or(std::string::String::is_empty)
+            && config.api.as_ref().is_none_or(std::string::String::is_empty)
+        {
             return Err(CallbackError::new(js_format!(
                 "Provider {}, model {}: no \"api\" specified.",
                 provider,

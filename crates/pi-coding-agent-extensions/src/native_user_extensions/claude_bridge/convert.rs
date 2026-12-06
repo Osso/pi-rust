@@ -314,7 +314,7 @@ pub(super) fn convert_messages_report(
         match item {
             Message::User(_) => output.push(message("user", user_content(content))),
             Message::Assistant(_) => {
-                if content.as_array().is_none_or(|blocks| blocks.is_empty()) {
+                if content.as_array().is_none_or(std::vec::Vec::is_empty) {
                     stats.aborted_turns += 1;
                     continue;
                 }

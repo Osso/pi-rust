@@ -53,17 +53,16 @@ pub fn format_desktop_notification_title(title: &JsString, session: &DesktopNoti
         .as_ref()
         .map(JsString::trim)
         .filter(|name| !name.is_empty());
-    let session_label = match session_name {
-        Some(name) => name,
-        None => {
-            let cwd_name = node_basename(session.cwd.clone());
-            let cwd_name = if cwd_name.is_empty() {
-                session.cwd.clone()
-            } else {
-                cwd_name
-            };
-            js_format!("{} ({})", cwd_name, session.session_id.slice(0, 8))
-        }
+    let session_label = if let Some(name) = session_name {
+        name
+    } else {
+        let cwd_name = node_basename(session.cwd.clone());
+        let cwd_name = if cwd_name.is_empty() {
+            session.cwd.clone()
+        } else {
+            cwd_name
+        };
+        js_format!("{} ({})", cwd_name, session.session_id.slice(0, 8))
     };
     js_format!("{}: {}", session_label, title)
 }

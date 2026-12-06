@@ -204,8 +204,8 @@ mod tests {
     use pi_js_compat::js_json;
     #[test]
     fn hourly_and_bucketed_daily_charts_match_source() -> Result<(), JsString> {
-        let fixture =
-            js_json::parse_lossless(include_str!("fixtures/charts.json")).map_err(|error| error.into_message())?;
+        let fixture = js_json::parse_lossless(include_str!("fixtures/charts.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         for case in fixture.as_array().expect("cases") {
             let summary = StatsSummary {
                 daily_spend: js_json::from_value(&case["daily"]).unwrap(),

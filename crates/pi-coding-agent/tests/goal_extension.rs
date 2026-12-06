@@ -1764,7 +1764,7 @@ async fn review_evidence_accumulates_and_is_sent_to_completion_review() {
         .as_object()
         .unwrap()
         .keys()
-        .map(|key| key.to_utf8_lossy())
+        .map(pi_js_compat::js_json::JsString::to_utf8_lossy)
         .collect();
     assert_eq!(
         keys[keys.len() - 3..],

@@ -29,7 +29,7 @@ impl InteractiveMode {
 
     pub(super) fn apply_runtime_settings(&self) -> Result<(), CallbackError> {
         let timeout = self
-            .settings(|settings| settings.get_http_idle_timeout_ms())
+            .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_http_idle_timeout_ms)
             .map_err(CallbackError::from)?;
         *self.http_fetch.borrow_mut() = Some(crate::core::http_dispatcher::configure_http_dispatcher(timeout as f64)?);
         self.footer.borrow_mut().set_session(Arc::new(self.session()));
@@ -39,22 +39,26 @@ impl InteractiveMode {
         self.footer_data_provider.set_cwd(self.cwd())?;
         self.interaction
             .hide_thinking_block
-            .set(self.settings(|settings| settings.get_hide_thinking_block()));
+            .set(self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_hide_thinking_block));
         self.interaction
             .output_pad
-            .set(self.settings(|settings| settings.get_output_pad()) as usize);
-        self.ui
-            .set_show_hardware_cursor(self.settings(|settings| settings.get_show_hardware_cursor()));
-        self.ui
-            .set_clear_on_shrink(self.settings(|settings| settings.get_clear_on_shrink()));
+            .set(self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_output_pad) as usize);
+        self.ui.set_show_hardware_cursor(
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_hardware_cursor),
+        );
+        self.ui.set_clear_on_shrink(
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_clear_on_shrink),
+        );
         self.apply_editor_runtime_settings();
         Ok(())
     }
 
     pub(super) fn apply_editor_runtime_settings(&self) {
-        let padding = self.settings(|settings| settings.get_editor_padding_x()).max(0.0) as usize;
+        let padding = self
+            .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_editor_padding_x)
+            .max(0.0) as usize;
         let visible = self
-            .settings(|settings| settings.get_autocomplete_max_visible())
+            .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_autocomplete_max_visible)
             .max(0.0) as usize;
         self.default_editor.borrow_mut().set_padding_x(padding);
         self.default_editor.borrow_mut().set_autocomplete_max_visible(visible);
@@ -117,7 +121,7 @@ impl InteractiveMode {
             self.runtime.reload(Some(before_session_start)).await?;
             self.restore_chat_before_reload_start(&restored);
             let timeout = self
-                .settings(|settings| settings.get_http_idle_timeout_ms())
+                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_http_idle_timeout_ms)
                 .map_err(CallbackError::from)?;
             *self.http_fetch.borrow_mut() =
                 Some(crate::core::http_dispatcher::configure_http_dispatcher(timeout as f64)?);
@@ -135,10 +139,12 @@ impl InteractiveMode {
                 .map_err(|error| CallbackError::from_error(error.message(), error))?;
             self.theme_controller.borrow_mut().apply_from_settings();
             self.apply_editor_runtime_settings();
-            self.ui
-                .set_show_hardware_cursor(self.settings(|settings| settings.get_show_hardware_cursor()));
-            self.ui
-                .set_clear_on_shrink(self.settings(|settings| settings.get_clear_on_shrink()));
+            self.ui.set_show_hardware_cursor(
+                self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_hardware_cursor),
+            );
+            self.ui.set_clear_on_shrink(
+                self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_clear_on_shrink),
+            );
             self.setup_autocomplete_provider();
             self.setup_extension_shortcuts();
             self.show_loaded_resources(false, true)?;
@@ -167,7 +173,7 @@ impl InteractiveMode {
         if self.auto_trust_on_reload_cwd.borrow().as_ref() != Some(&cwd) {
             return Ok(false);
         }
-        if !self.settings(|settings| settings.is_project_trusted())
+        if !self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::is_project_trusted)
             || !has_trust_requiring_project_resources(&cwd).map_err(CallbackError::from)?
         {
             return Ok(false);
@@ -200,7 +206,7 @@ impl InteractiveMode {
         }
         self.interaction
             .hide_thinking_block
-            .set(self.settings(|settings| settings.get_hide_thinking_block()));
+            .set(self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_hide_thinking_block));
         self.interaction
             .output_pad
             .set(self.settings(|settings| settings.get_output_pad() as usize));
@@ -471,9 +477,10 @@ impl InteractiveMode {
             return;
         }
         let requested_json = pi_js_compat::js_json::stringify_lossless(&JsValue::String(requested.clone()));
-        let stored_json = stored
-            .map(|name| pi_js_compat::js_json::stringify_lossless(&JsValue::String(name.clone())))
-            .unwrap_or_else(|| "undefined".into());
+        let stored_json = stored.map_or_else(
+            || "undefined".into(),
+            |name| pi_js_compat::js_json::stringify_lossless(&JsValue::String(name.clone())),
+        );
         self.show_warning(&js_format!(
             "Session name was normalized from {} to {}",
             requested_json,
@@ -598,7 +605,7 @@ impl InteractiveMode {
             .add_child(component(pi_tui::components::dynamic_border::DynamicBorder::new(
                 border_color.clone(),
             )));
-        if self.settings(|settings| settings.get_collapse_changelog()) {
+        if self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_collapse_changelog) {
             let version_match = Regex::new(r"##\s+\[?(\d+\.\d+\.\d+)\]?")
                 .expect("changelog version regex")
                 .captures(&markdown)

@@ -21,7 +21,7 @@ use std::{
 
 const CASES: &str = include_str!("fixtures/cases.json");
 const EXPECTED: &str = include_str!("fixtures/expected.json");
-const FAKE_GH: &str = r#"#!/usr/bin/python3
+const FAKE_GH: &str = r"#!/usr/bin/python3
 import json, sys, time
 from pathlib import Path
 with Path('commands').open('a') as log:
@@ -33,7 +33,7 @@ else: raise RuntimeError('metadata lookup blocked the event hook')
 case = json.loads(Path('reply').read_text())
 print(case.get('stdout', json.dumps(case.get('reply', {}))))
 sys.exit(case.get('code', 0))
-"#;
+";
 
 struct Terminal;
 impl ExtensionUiTuiBackend for Terminal {

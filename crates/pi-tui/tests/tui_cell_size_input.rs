@@ -18,7 +18,7 @@ use virtual_terminal::{VirtualTerminal, concrete};
 static CAPS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn with_image_terminal(test: impl FnOnce()) {
-    let _guard = CAPS_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = CAPS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_capabilities(TerminalCapabilities {
         images: Some(ImageProtocol::Kitty),
         true_color: true,

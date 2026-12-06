@@ -129,7 +129,7 @@ fn worker_rename_error(response: &JsValue) -> Result<JsString, JsString> {
 fn rename_session_response(session_id: JsString, name: Option<JsString>) -> JsValue {
     JsValue::object([
         ("sessionId", JsValue::String(session_id)),
-        ("name", name.map(JsValue::String).unwrap_or(JsValue::Null)),
+        ("name", name.map_or(JsValue::Null, JsValue::String)),
     ])
 }
 
@@ -213,7 +213,7 @@ fn archived_session_summary(
     summary.insert("sessionId".into(), JsValue::String(session.id.clone()));
     summary.insert(
         "name".into(),
-        session.name.clone().map(JsValue::String).unwrap_or(JsValue::Null),
+        session.name.clone().map_or(JsValue::Null, JsValue::String),
     );
     summary.insert(
         "cwd".into(),
@@ -226,24 +226,19 @@ fn archived_session_summary(
     summary.insert("status".into(), JsValue::String("ended".into()));
     summary.insert(
         "checkStatus".into(),
-        JsValue::String(
-            health
-                .map(|record| record.check_status.as_str())
-                .unwrap_or("never")
-                .into(),
-        ),
+        JsValue::String(health.map_or("never", |record| record.check_status.as_str()).into()),
     );
     summary.insert("eligibleToReceive".into(), JsValue::Bool(false));
     summary.insert(
         "agentGeneration".into(),
-        JsValue::Number(health.map(|record| record.agent_generation).unwrap_or(0) as f64),
+        JsValue::Number(health.map_or(0, |record| record.agent_generation) as f64),
     );
     summary.insert(
         "lastActiveAt".into(),
-        health
-            .and_then(|record| record.last_active_at.clone())
-            .map(|value| JsValue::String(value.into()))
-            .unwrap_or_else(|| JsValue::String(session.modified_at.clone().into())),
+        health.and_then(|record| record.last_active_at.clone()).map_or_else(
+            || JsValue::String(session.modified_at.clone().into()),
+            |value| JsValue::String(value.into()),
+        ),
     );
     summary.insert("owner".into(), JsValue::String("external".into()));
     summary.insert("attachment".into(), JsValue::String("none".into()));

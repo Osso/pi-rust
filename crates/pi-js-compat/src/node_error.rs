@@ -125,14 +125,10 @@ impl NativeNodeError {
     /// Error.prototype.toString, captured-code NodeError, or dynamic-code SystemError override.
     pub fn string_value(&self) -> JsString {
         if self.details.constructor_class == NativeErrorClass::SystemError {
-            let code = self
-                .details
-                .properties
-                .get(&JsString::from("code"))
-                .map(|value| {
-                    crate::js_json::to_js_string(&value.value()).expect("native error code is string-coercible")
-                })
-                .unwrap_or_else(|| "undefined".into());
+            let code = self.details.properties.get(&JsString::from("code")).map_or_else(
+                || "undefined".into(),
+                |value| crate::js_json::to_js_string(&value.value()).expect("native error code is string-coercible"),
+            );
             return crate::js_format!("{} [{}]: {}", self.name, code, self.message);
         }
         if let Some(code) = &self.details.node_error_code {

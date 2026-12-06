@@ -18,21 +18,18 @@ fn fast_model(case: &Value) -> Option<pi_ai::types::Model> {
         return None;
     }
     let mut test_model = test_model(model.get("reasoning").and_then(Value::as_bool).unwrap_or(true));
-    test_model.id = model
-        .get("modelId")
-        .and_then(Value::as_string)
-        .map(|tag| tag.to_utf8().expect("scalar model tag"))
-        .unwrap_or_else(|| "test-model".to_owned());
-    test_model.provider = model
-        .get("provider")
-        .and_then(Value::as_string)
-        .map(|tag| tag.to_utf8().expect("scalar model tag"))
-        .unwrap_or_else(|| "openai-codex".to_owned());
-    test_model.api = model
-        .get("api")
-        .and_then(Value::as_string)
-        .map(|tag| tag.to_utf8().expect("scalar model tag"))
-        .unwrap_or_else(|| "openai-codex-responses".to_owned());
+    test_model.id = model.get("modelId").and_then(Value::as_string).map_or_else(
+        || "test-model".to_owned(),
+        |tag| tag.to_utf8().expect("scalar model tag"),
+    );
+    test_model.provider = model.get("provider").and_then(Value::as_string).map_or_else(
+        || "openai-codex".to_owned(),
+        |tag| tag.to_utf8().expect("scalar model tag"),
+    );
+    test_model.api = model.get("api").and_then(Value::as_string).map_or_else(
+        || "openai-codex-responses".to_owned(),
+        |tag| tag.to_utf8().expect("scalar model tag"),
+    );
     Some(test_model)
 }
 

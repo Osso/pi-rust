@@ -277,7 +277,7 @@ async fn git_process_exit_decoding_and_default_output_limits() {
     std::fs::create_dir(&bin).unwrap();
     std::fs::write(cwd.join(".git/HEAD"), "ref: refs/heads/.invalid\n").unwrap();
     let watchdog_expired = root.path().join("stdout-limit-watchdog-expired");
-    let script = r#"#!/usr/bin/python3
+    let script = r"#!/usr/bin/python3
 import os,signal,sys
 
 def stdout_limit_watchdog(_signum, _frame):
@@ -297,7 +297,7 @@ elif case=='stdout_limit':
 elif case=='stderr_limit': os.write(2,b'x'*1048577);os.write(1,b'valid\n')
 elif case=='empty': pass
 elif case=='failure': os.write(1,b'ignored');sys.exit(7)
-"#;
+";
     let git = bin.join("git");
     let mut actual = Vec::new();
     let mut expected = Vec::new();

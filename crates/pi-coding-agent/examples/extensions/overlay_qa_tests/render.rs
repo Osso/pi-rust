@@ -200,8 +200,7 @@ fn render_focus(m: &Model, width: usize) -> Vec<JsString> {
     let label = entries
         .iter()
         .find(|e| e.handle.is_focused())
-        .map(|e| panels::LABELS[e.index])
-        .unwrap_or("Controller");
+        .map_or("Controller", |e| panels::LABELS[e.index]);
     boxed(
         m,
         vec![
@@ -351,8 +350,7 @@ fn streaming(m: &Model, s: &State, width: usize) -> Vec<JsString> {
             m.entries
                 .borrow()
                 .get(s.focus_index as usize)
-                .map(|entry| panels::STREAM_LABELS[entry.index])
-                .unwrap_or("?")
+                .map_or("?", |entry| panels::STREAM_LABELS[entry.index])
                 .to_string(),
         )
     };

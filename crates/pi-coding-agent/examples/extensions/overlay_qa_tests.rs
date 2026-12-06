@@ -442,10 +442,7 @@ impl Model {
             s.last_input = JsString::from(format!(
                 "len={} c0={}",
                 data.encode_utf16().count(),
-                data.encode_utf16()
-                    .next()
-                    .map(|u| u.to_string())
-                    .unwrap_or("NaN".into())
+                data.encode_utf16().next().map_or("NaN".into(), |u| u.to_string())
             ));
         }
         if matches_key(data, "escape") || matches_key(data, "ctrl+c") {

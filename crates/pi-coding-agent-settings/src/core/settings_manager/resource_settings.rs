@@ -183,7 +183,7 @@ impl SettingsManager {
         scope: SettingsScope,
     ) -> Result<(), SettingsFailure> {
         if scope == SettingsScope::Project {
-            let value = patterns.map(strings_to_value).unwrap_or(Value::Null);
+            let value = patterns.map_or(Value::Null, strings_to_value);
             return self.update_project_settings("enabledModels", &mut |settings| {
                 if value.is_null() {
                     settings.shift_remove("enabledModels");

@@ -232,23 +232,26 @@ impl PromptCaptures {
         let shared = matches.iter().map(|(_, _, prefix)| *prefix).max().unwrap_or(0);
         let best: Vec<_> = matches.iter().filter(|(_, _, prefix)| *prefix == shared).collect();
         if let Some(logs) = &self.diagnose_logs {
-            logs.as_ref().map_err(|e| e.clone())?.debug(pi_js_compat::js_format!(
-                "prompt-capture: no match for {}-char system prompt. {} known keys={}",
-                prompt.len(),
-                best.first()
-                    .map(|(key, _, prefix)| pi_js_compat::js_format!(
-                        "closest known ({}-char) shares its first {} chars and diverges at offset {}: {}",
-                        key.len(),
-                        prefix,
-                        prefix,
-                        pi_js_compat::js_json::stringify_lossless(&JsValue::String(prompt.slice(
-                            pi_js_compat::number::js_slice_index(*prefix as f64 - 40.0, prompt.len()),
-                            (*prefix + 60).min(prompt.len())
-                        )))
-                    ))
-                    .unwrap_or_else(|| "no known captures to compare against.".into()),
-                best.len()
-            ))?;
+            logs.as_ref()
+                .map_err(std::clone::Clone::clone)?
+                .debug(pi_js_compat::js_format!(
+                    "prompt-capture: no match for {}-char system prompt. {} known keys={}",
+                    prompt.len(),
+                    best.first().map_or_else(
+                        || "no known captures to compare against.".into(),
+                        |(key, _, prefix)| pi_js_compat::js_format!(
+                            "closest known ({}-char) shares its first {} chars and diverges at offset {}: {}",
+                            key.len(),
+                            prefix,
+                            prefix,
+                            pi_js_compat::js_json::stringify_lossless(&JsValue::String(prompt.slice(
+                                pi_js_compat::number::js_slice_index(*prefix as f64 - 40.0, prompt.len()),
+                                (*prefix + 60).min(prompt.len())
+                            )))
+                        )
+                    ),
+                    best.len()
+                ))?;
         }
         if let Some((key, node, _)) = best
             .iter()
@@ -435,12 +438,14 @@ fn assert_sendable(parts: &[(String, JsString)], capture: &Capture) -> Result<()
         .ok()
         .filter(|s| !s.is_empty())
         .map(JsString::from)
-        .map(Ok)
-        .unwrap_or_else(|| {
-            crate::config::get_agent_dir()
-                .map(|dir| pi_js_compat::js_format!("{}/claude-bridge.log", dir))
-                .map_err(|error| CallbackError::new(error.to_string()))
-        })?;
+        .map_or_else(
+            || {
+                crate::config::get_agent_dir()
+                    .map(|dir| pi_js_compat::js_format!("{}/claude-bridge.log", dir))
+                    .map_err(|error| CallbackError::new(error.to_string()))
+            },
+            Ok,
+        )?;
     let mut lines = vec![
         "prompt-capture: refusing to send this prompt. Claude Code's Anthropic path reads a request".into(),
         "  carrying pi's harness, or the phrase pair its subscription gate rejects, as a third-party".into(),

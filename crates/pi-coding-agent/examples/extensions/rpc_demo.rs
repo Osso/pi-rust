@@ -125,8 +125,7 @@ async fn prompt_input(ctx: ExtensionCommandContext) -> Result<(), HandlerError> 
         .await?;
     let message = value
         .filter(|v| !v.is_empty())
-        .map(|v| js_format!("You entered: {}", v))
-        .unwrap_or_else(|| "Input cancelled".into());
+        .map_or_else(|| "Input cancelled".into(), |v| js_format!("You entered: {}", v));
     ui.notify(&message, Some(NotifyType::Info))?;
     Ok(())
 }
@@ -135,10 +134,10 @@ async fn prompt_editor(ctx: ExtensionCommandContext) -> Result<(), HandlerError>
     let text = ui
         .editor(&"Edit some text".into(), Some(&"Line 1\nLine 2\nLine 3".into()))
         .await?;
-    let message = text
-        .filter(|t| !t.is_empty())
-        .map(|t| js_format!("Editor submitted ({} lines)", t.split('\n').count()))
-        .unwrap_or_else(|| "Editor cancelled".into());
+    let message = text.filter(|t| !t.is_empty()).map_or_else(
+        || "Editor cancelled".into(),
+        |t| js_format!("Editor submitted ({} lines)", t.split('\n').count()),
+    );
     ui.notify(&message, Some(NotifyType::Info))?;
     Ok(())
 }

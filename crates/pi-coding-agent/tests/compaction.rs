@@ -141,7 +141,7 @@ impl EntryBuilder {
         object.insert("id".to_owned(), Value::String(id.clone()));
         object.insert(
             "parentId".to_owned(),
-            self.last_id.clone().map(Value::String).unwrap_or(Value::Null),
+            self.last_id.clone().map_or(Value::Null, Value::String),
         );
         object.insert("timestamp".to_owned(), Value::String(TIMESTAMP.to_owned()));
         self.last_id = Some(id);

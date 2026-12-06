@@ -277,8 +277,8 @@ fn insert_summary_identity(
         .name
         .clone()
         .or_else(|| (supervisor_id == Some(&entry.session_id)).then(|| JsString::from("Supervisor")));
-    summary.insert("name".into(), name.map(JsValue::String).unwrap_or(JsValue::Null));
-    let cwd = entry.cwd.clone().map(JsValue::String).unwrap_or(JsValue::Null);
+    summary.insert("name".into(), name.map_or(JsValue::Null, JsValue::String));
+    let cwd = entry.cwd.clone().map_or(JsValue::Null, JsValue::String);
     summary.insert("cwd".into(), cwd);
 }
 
@@ -293,8 +293,7 @@ fn insert_summary_status(summary: &mut JsObject, entry: &SessionDirectoryEntry) 
     let last_active_at = entry
         .last_active_at
         .as_ref()
-        .map(|value| JsValue::String(value.clone().into()))
-        .unwrap_or(JsValue::Null);
+        .map_or(JsValue::Null, |value| JsValue::String(value.clone().into()));
     summary.insert("lastActiveAt".into(), last_active_at);
 }
 
@@ -421,12 +420,11 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
 }
 
 fn parse_worker_frame(worker: &mut Worker, line: &str) -> Option<JsValue> {
-    match parse_lossless(line) {
-        Ok(frame) => Some(frame),
-        Err(_) => {
-            worker.stderr.push_str(format!("\nInvalid RPC worker frame: {line}"));
-            None
-        }
+    if let Ok(frame) = parse_lossless(line) {
+        Some(frame)
+    } else {
+        worker.stderr.push_str(format!("\nInvalid RPC worker frame: {line}"));
+        None
     }
 }
 
@@ -708,12 +706,11 @@ fn supervise_worker_process(
 }
 
 fn take_worker_stdout(child: &mut Child) -> Result<ChildStdout, JsString> {
-    match child.stdout.take() {
-        Some(stdout) => Ok(stdout),
-        None => {
-            let _ = crate::utils::child_process::send_child_sigterm(child);
-            Err(JsString::from("RPC worker stdout is not piped"))
-        }
+    if let Some(stdout) = child.stdout.take() {
+        Ok(stdout)
+    } else {
+        let _ = crate::utils::child_process::send_child_sigterm(child);
+        Err(JsString::from("RPC worker stdout is not piped"))
     }
 }
 

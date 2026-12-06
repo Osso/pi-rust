@@ -117,16 +117,17 @@ fn build_user_question_message(
 }
 
 fn user_question_text(id: i64, question: &JsString, parent: Option<&UserQuestion>) -> JsString {
-    match parent {
-        Some(parent) => js_format!(
+    if let Some(parent) = parent {
+        js_format!(
             "User follow-up question {} (to question {}: \"{}\" → \"{}\"): {}",
             id,
             parent.id,
             parent.question,
             parent.answer.as_ref().cloned().unwrap_or_default(),
             question
-        ),
-        None => js_format!("User question {}: {}", id, question),
+        )
+    } else {
+        js_format!("User question {}: {}", id, question)
     }
 }
 

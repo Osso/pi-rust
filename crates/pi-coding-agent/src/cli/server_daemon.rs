@@ -823,10 +823,7 @@ fn dispatch_link_frame(
 #[cfg(unix)]
 fn receive_link_load(frame: &JsValue, state: &ServerState, token: &HubLinkToken) {
     let Some(load) = parse_load(frame.get("load")) else {
-        let value = frame
-            .get("load")
-            .map(stringify_lossless)
-            .unwrap_or_else(|| "undefined".into());
+        let value = frame.get("load").map_or_else(|| "undefined".into(), stringify_lossless);
         eprintln!("pi server hub: invalid link_load from {}: {}", token.host_id(), value);
         return;
     };

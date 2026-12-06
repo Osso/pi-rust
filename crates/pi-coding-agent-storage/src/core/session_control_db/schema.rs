@@ -400,8 +400,9 @@ fn migrate_legacy_multi_agent_counters(db: &Connection) -> Result<(), ControlDbE
                 )
                 .optional()?;
             let (current_agent, current_message, current_updated_at) = current
-                .map(|(agent, message, updated_at)| (Some(agent), Some(message), Some(updated_at)))
-                .unwrap_or((None, None, None));
+                .map_or((None, None, None), |(agent, message, updated_at)| {
+                    (Some(agent), Some(message), Some(updated_at))
+                });
             db.execute(
                 "INSERT INTO multi_agent_counters_v2 (session_path, next_agent_number, next_message_number, updated_at)
 			 VALUES (?, ?, ?, ?)
@@ -1080,8 +1081,7 @@ fn apply_migrated_mailbox_fields(
             JsString::from("error"),
             row.error
                 .as_deref()
-                .map(|text| JsValue::String(JsString::from(text)))
-                .unwrap_or(JsValue::Null),
+                .map_or(JsValue::Null, |text| JsValue::String(JsString::from(text))),
         );
     }
 }
@@ -1109,12 +1109,7 @@ pub(crate) fn add_runtime_mailbox_routing(
     );
     routed.insert(
         "recipientAgentId".into(),
-        input
-            .recipient
-            .agent_id
-            .clone()
-            .map(JsValue::String)
-            .unwrap_or(JsValue::Null),
+        input.recipient.agent_id.clone().map_or(JsValue::Null, JsValue::String),
     );
     routed.insert(
         "senderSessionId".into(),
@@ -1122,12 +1117,7 @@ pub(crate) fn add_runtime_mailbox_routing(
     );
     routed.insert(
         "senderAgentId".into(),
-        input
-            .sender
-            .agent_id
-            .clone()
-            .map(JsValue::String)
-            .unwrap_or(JsValue::Null),
+        input.sender.agent_id.clone().map_or(JsValue::Null, JsValue::String),
     );
     Ok(())
 }
@@ -1137,8 +1127,7 @@ pub(crate) fn assert_runtime_mailbox_routing(
     input: &super::EnqueueRuntimeMailboxMessageInput,
 ) -> Result<(), ControlDbError> {
     use js_json::JsValue;
-    let nullable_text =
-        |value: Option<&js_json::JsString>| value.cloned().map(JsValue::String).unwrap_or(JsValue::Null);
+    let nullable_text = |value: Option<&js_json::JsString>| value.cloned().map_or(JsValue::Null, JsValue::String);
     let fields = [
         (
             "recipientSessionId",

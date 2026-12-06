@@ -186,11 +186,7 @@ impl Emulator {
             return start + 2;
         }
         // Unknown single-character escape: skip ESC and the next char.
-        let next = rest[1..]
-            .chars()
-            .next()
-            .map(|character| character.len_utf8())
-            .unwrap_or(0);
+        let next = rest[1..].chars().next().map_or(0, char::len_utf8);
         start + 1 + next
     }
 

@@ -1295,7 +1295,7 @@ fn contains_component(root: &ComponentRef, target: &ComponentRef) -> bool {
         } else {
             root.as_any_mut()
                 .and_then(|component| component.downcast_ref::<RootCompositor>())
-                .map(|compositor| compositor.children())
+                .map(super::root_compositor::RootCompositor::children)
         }
     };
     children.is_some_and(|children| children.iter().any(|child| contains_component(child, target)))
@@ -1513,12 +1513,11 @@ impl TuiRenderer {
     }
 
     pub fn request_component_render(&self, component: &ComponentRef) -> Result<bool, CallbackError> {
-        match self.base.region_state_for(component) {
-            Some(state) => self.request_render_region(&state),
-            None => {
-                self.base.request_render(false);
-                Ok(false)
-            }
+        if let Some(state) = self.base.region_state_for(component) {
+            self.request_render_region(&state)
+        } else {
+            self.base.request_render(false);
+            Ok(false)
         }
     }
 

@@ -1154,8 +1154,8 @@ async fn gap_enhanced_civic_answers_checks_follow_model_and_contents_validation(
 #[tokio::test]
 async fn gap_tool_config_retains_empty_objects_and_orders_non_null_fields() {
     let cases = [
-        (json!({}), r#"{}"#),
-        (json!({"retrievalConfig":null,"functionCallingConfig":null}), r#"{}"#),
+        (json!({}), r"{}"),
+        (json!({"retrievalConfig":null,"functionCallingConfig":null}), r"{}"),
         (
             json!({"functionCallingConfig":{"mode":"ANY"},"retrievalConfig":null}),
             r#"{"functionCallingConfig":{"mode":"ANY"}}"#,

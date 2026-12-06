@@ -199,7 +199,7 @@ impl ArchitectObserver {
 
     pub fn observe(&self) -> Result<Option<ArchitectObservation>, ControlDbError> {
         let snapshot = (self.read_snapshot)()?;
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let observation = create_architect_observation(
             state.last_observation.as_ref(),
             &snapshot_architect_sessions(&snapshot.sessions),

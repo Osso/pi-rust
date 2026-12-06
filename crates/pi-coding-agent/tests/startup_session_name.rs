@@ -54,7 +54,11 @@ fn setup() -> CliDirs {
         &session_file,
         format!(
             "{}\n",
-            lines.iter().map(|line| line.to_string()).collect::<Vec<_>>().join("\n")
+            lines
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
         ),
     )
     .expect("session file");

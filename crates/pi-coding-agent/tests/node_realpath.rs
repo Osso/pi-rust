@@ -7,7 +7,7 @@ use pi_js_compat::node_fs::{realpath, realpath_sync_native};
 use std::os::unix::ffi::OsStringExt;
 use std::process::Command;
 
-const NODE_REALPATH: &str = r#"
+const NODE_REALPATH: &str = r"
 const fs = require('node:fs');
 const [sync, path] = JSON.parse(process.argv[1]);
 (async () => {
@@ -21,7 +21,7 @@ const [sync, path] = JSON.parse(process.argv[1]);
             constructor:error.constructor.name, string:String(error)}));
     }
 })();
-"#;
+";
 
 fn node_result(sync: bool, path: &JsString) -> JsValue {
     let request = js_json::stringify_lossless(&json!([sync, path]));

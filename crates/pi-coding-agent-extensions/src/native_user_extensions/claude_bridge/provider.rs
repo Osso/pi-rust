@@ -208,7 +208,7 @@ impl BridgeProvider {
             .as_ref()
             .is_some_and(|options| options.stream.cache_retention == Some(pi_ai::types::CacheRetention::None))
         {
-            self.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
+            self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
                 "provider: one-off summarizer call (cacheRetention none) routed to isolated summary, msgs={}",
                 context.messages.len()
             ))?;
@@ -229,7 +229,7 @@ impl BridgeProvider {
             let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.primary_query.is_some_and(|id| state.queries.contains_key(&id))
         };
-        self.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
+        self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
             "provider: streamClaudeAgentSdk called, activeQuery={}, lastMsgRole={}, isReentrant={}",
             active_query,
             context.messages.last().map_or("undefined", |m| match m {
@@ -255,7 +255,7 @@ impl BridgeProvider {
         if !state.queries.is_empty() {
             self.logs
                 .as_ref()
-                .map_err(|e| e.clone())?
+                .map_err(std::clone::Clone::clone)?
                 .debug_extract_results(&context)?;
         }
         let rewritten = self.discard_rewritten_queries(&mut state, &session_key)?;
@@ -315,7 +315,7 @@ impl BridgeProvider {
             .collect::<Vec<_>>();
         let rewritten = !stale_ids.is_empty();
         if rewritten {
-            self.logs.as_ref().map_err(|e| e.clone())?.debug(
+            self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(
                 "provider: history rewritten under a parked query — discarded it, rebuilding from current history",
             )?;
         }
@@ -355,26 +355,29 @@ impl BridgeProvider {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .pending_tool_calls
                 });
-            self.logs.as_ref().map_err(|e| e.clone())?.debug(format!("provider: active query user-only call treated as reentrant fresh query, waitingHandlers={waiting}, ctx.msgs={}", context.messages.len()))?;
+            self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!("provider: active query user-only call treated as reentrant fresh query, waitingHandlers={waiting}, ctx.msgs={}", context.messages.len()))?;
         }
-        self.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
+        self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
             "provider: fresh query setup, isReentrant={}, activeContexts={}",
             is_reentrant,
             state.queries.len()
         ))?;
         let quota_retry = state.quota_retry.remove(session_key);
         if !rewritten && !quota_retry && !continuing_from_tool_results {
-            self.logs.as_ref().map_err(|e| e.clone())?.diag_empty_prompt(
-                context,
-                is_reentrant,
-                state.queries.len(),
-                self.sessions
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .as_ref()
-                    .map_err(|e| e.clone())?
-                    .debug_shared_session(session_key),
-            )?;
+            self.logs
+                .as_ref()
+                .map_err(std::clone::Clone::clone)?
+                .diag_empty_prompt(
+                    context,
+                    is_reentrant,
+                    state.queries.len(),
+                    self.sessions
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .as_ref()
+                        .map_err(std::clone::Clone::clone)?
+                        .debug_shared_session(session_key),
+                )?;
         }
         let should_continue_after_rewrite = if rewritten || quota_retry {
             super::prompt::extract(context)?.is_empty()
@@ -382,7 +385,7 @@ impl BridgeProvider {
             false
         };
         if should_continue_after_rewrite {
-            self.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
+            self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
                 "provider: continuing the turn after a rewritten history, {} msgs rebuilt",
                 context.messages.len()
             ))?;
@@ -469,7 +472,12 @@ impl BridgeProvider {
             if let Err(error) = actor.log_completion(
                 &result,
                 owned,
-                options.stream.request.signal.as_ref().is_some_and(|s| s.aborted()),
+                options
+                    .stream
+                    .request
+                    .signal
+                    .as_ref()
+                    .is_some_and(pi_js_compat::abort::AbortSignal::aborted),
                 &super::models::cli_model_id(&model.id, &bridge.settings),
             ) {
                 result = Err(error);
@@ -490,7 +498,7 @@ impl BridgeProvider {
                         .request
                         .signal
                         .as_ref()
-                        .is_some_and(|signal| signal.aborted()),
+                        .is_some_and(pi_js_compat::abort::AbortSignal::aborted),
                 ),
 
                 Ok(()) => actor.finish(),
@@ -518,7 +526,7 @@ impl BridgeProvider {
         if contexts == 0 && calls == 0 && streams == 0 {
             return Ok(());
         }
-        self.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
+        self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
             "WARNING: {label} left state behind — contexts={contexts} pendingToolCalls={calls} promptStreams={streams}"
         ))
     }
@@ -531,7 +539,7 @@ impl BridgeProvider {
         let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let store = sessions.as_mut().map_err(|e| e.clone())?;
         let count = store.mirror_count();
-        let logs = self.logs.as_ref().map_err(|e| e.clone())?;
+        let logs = self.logs.as_ref().map_err(std::clone::Clone::clone)?;
         logs.debug(format!(
             "{event}: clearing {count} shared session{}",
             if count == 1 { "" } else { "s" }
@@ -590,7 +598,7 @@ impl BridgeProvider {
         }
         self.logs
             .as_ref()
-            .map_err(|e| e.clone())?
+            .map_err(std::clone::Clone::clone)?
             .debug_extract_results(&context)?;
         let results = recent_tool_result_ids(&context);
         let owner = self
@@ -610,7 +618,7 @@ impl BridgeProvider {
             })
             .map(|q| (q.sender.clone(), q.settled.clone()));
         if let Some((sender, mut settled)) = owner {
-            self.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
+            self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
                 "provider: pi run ended on {} tool result(s); closing the CC turn",
                 results.len()
             ))?;
@@ -642,7 +650,7 @@ impl BridgeProvider {
         let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let store = sessions.as_mut().map_err(|e| e.clone())?;
         let key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
-        store.verification_logs = Some(self.logs.as_ref().map_err(|e| e.clone())?.clone());
+        store.verification_logs = Some(self.logs.as_ref().map_err(std::clone::Clone::clone)?.clone());
         store.verification_ui = self
             .ui
             .lock()
@@ -652,16 +660,19 @@ impl BridgeProvider {
         launch.resume = store.sync(&key, context, &cwd, &launch.model)?;
         self.logs
             .as_ref()
-            .map_err(|e| e.clone())?
+            .map_err(std::clone::Clone::clone)?
             .debug_prompt_blocks(context)?;
-        self.logs.as_ref().map_err(|e| e.clone())?.debug_fresh_query(
-            &launch,
-            context,
-            self.captures
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .debug_context_file_count(context.system_prompt.as_ref())?,
-        )?;
+        self.logs
+            .as_ref()
+            .map_err(std::clone::Clone::clone)?
+            .debug_fresh_query(
+                &launch,
+                context,
+                self.captures
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .debug_context_file_count(context.system_prompt.as_ref())?,
+            )?;
         Ok(launch)
     }
 
@@ -691,7 +702,7 @@ impl BridgeProvider {
             let accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             accounts
                 .as_ref()
-                .map_err(|e| e.clone())?
+                .map_err(std::clone::Clone::clone)?
                 .as_ref()
                 .ok_or_else(|| CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED))?
                 .home()
@@ -737,7 +748,7 @@ impl BridgeProvider {
         cwd: PathBuf,
         tag: &str,
     ) -> Result<LaunchOptions, CallbackError> {
-        let logs = self.logs.as_ref().map_err(|e| e.clone())?;
+        let logs = self.logs.as_ref().map_err(std::clone::Clone::clone)?;
         let account = {
             let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match accounts.as_mut().map_err(|e| e.clone())? {
@@ -751,7 +762,7 @@ impl BridgeProvider {
             let accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             accounts
                 .as_ref()
-                .map_err(|e| e.clone())?
+                .map_err(std::clone::Clone::clone)?
                 .as_ref()
                 .map(|manager| super::auth_trace::AuthProfile {
                     home: manager.home().into(),
@@ -945,7 +956,7 @@ impl QueryActor {
         if let Err(error) = process.write(&user_message(prompt, false)).await {
             self.logs
                 .as_ref()
-                .map_err(|e| e.clone())?
+                .map_err(std::clone::Clone::clone)?
                 .debug_error("provider: initial prompt push rejected:", &error)?;
             return Err(error);
         }
@@ -967,13 +978,12 @@ impl QueryActor {
         }
         self.logs
             .as_ref()
-            .map_err(|e| e.clone())?
+            .map_err(std::clone::Clone::clone)?
             .debug(pi_js_compat::js_format!(
                 "consumeQuery: for-await loop exited, wasAborted=false, capturedSessionId={}",
                 self.native_session
                     .as_deref()
-                    .map(super::logging::truncate_session_id)
-                    .unwrap_or_else(|| "none".into())
+                    .map_or_else(|| "none".into(), super::logging::truncate_session_id)
             ))?;
         self.release_pending_calls(&"Query ended".into(), process).await?;
 
@@ -1012,7 +1022,7 @@ impl QueryActor {
         if string(frame, "type") == "rate_limit_event" {
             self.logs
                 .as_ref()
-                .map_err(|e| e.clone())?
+                .map_err(std::clone::Clone::clone)?
                 .debug(pi_js_compat::js_format!(
                     "consumeQuery: rate_limit_event {}",
                     frame
@@ -1047,7 +1057,7 @@ impl QueryActor {
         }
         self.logs
             .as_ref()
-            .map_err(|e| e.clone())?
+            .map_err(std::clone::Clone::clone)?
             .debug_served_context("result", frame, &self.model)?;
         let rejection = self.rate_limit_rejection.take();
         let result_error = super::stream::result_error(frame);
@@ -1065,7 +1075,7 @@ impl QueryActor {
         if let Some(error) = super::stream::result_error(frame) {
             self.logs
                 .as_ref()
-                .map_err(|e| e.clone())?
+                .map_err(std::clone::Clone::clone)?
                 .debug(pi_js_compat::js_format!(
                     "consumeQuery: error result, subtype={}, error={}",
                     string(frame, "subtype"),
@@ -1087,7 +1097,7 @@ impl QueryActor {
             && let Some(next_profile) = manager.reject(name, reset, super::account_state::now_seconds()?)?
         {
             self.quota_retry_profile = Some(next_profile);
-        } else if accounts.as_ref().map_err(|e| e.clone())?.is_some() {
+        } else if accounts.as_ref().map_err(std::clone::Clone::clone)?.is_some() {
             *frame = JsValue::object([
                 ("type", JsValue::String("result".into())),
                 ("subtype", JsValue::String("success".into())),
@@ -1164,12 +1174,12 @@ impl QueryActor {
         }
         self.logs
             .as_ref()
-            .map_err(|e| e.clone())?
+            .map_err(std::clone::Clone::clone)?
             .before_frame(frame, &self.decoder)?;
         let events = self.decoder.decode(frame)?;
         self.logs
             .as_ref()
-            .map_err(|e| e.clone())?
+            .map_err(std::clone::Clone::clone)?
             .after_frame(frame, &self.decoder)?;
         for event in events {
             if !self.decoder.parked
@@ -1212,7 +1222,7 @@ impl QueryActor {
         {
             return Ok(());
         }
-        let logs = self.logs.as_ref().map_err(|e| e.clone())?;
+        let logs = self.logs.as_ref().map_err(std::clone::Clone::clone)?;
         let reason = super::logging::stop_reason(self.decoder.output.stop_reason);
         match result {
             Ok(()) => {
@@ -1221,8 +1231,7 @@ impl QueryActor {
                         "consumeQuery: for-await loop exited, wasAborted=true, capturedSessionId={}",
                         self.native_session
                             .as_deref()
-                            .map(super::logging::truncate_session_id)
-                            .unwrap_or_else(|| "none".into())
+                            .map_or_else(|| "none".into(), super::logging::truncate_session_id)
                     ))?;
                 }
                 logs.debug(pi_js_compat::js_format!(
@@ -1300,14 +1309,14 @@ impl QueryActor {
             }
             QueryCommand::Resume { sender, context } => {
                 if self.current.is_some() {
-                    self.logs.as_ref().map_err(|e| e.clone())?.debug(format!("WARNING: currentPiStream overwritten before terminal event (tool-result); activeQuery={} pendingHandlers={}", self.observations.lock().unwrap_or_else(std::sync::PoisonError::into_inner).active, self.pending_calls.len()))?;
+                    self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!("WARNING: currentPiStream overwritten before terminal event (tool-result); activeQuery={} pendingHandlers={}", self.observations.lock().unwrap_or_else(std::sync::PoisonError::into_inner).active, self.pending_calls.len()))?;
                 }
                 self.current = Some(sender);
                 self.decoder = StreamDecoder::with_tools(&self.model, self.tools.iter().map(|t| t.name.clone()));
                 if matches!(context.messages.last(), Some(pi_ai::types::Message::User(_))) {
                     self.logs
                         .as_ref()
-                        .map_err(|e| e.clone())?
+                        .map_err(std::clone::Clone::clone)?
                         .debug_prompt_blocks(&context)?;
                     self.deliver_steer(prompt_content(&context)?, process).await?;
                 }
@@ -1328,7 +1337,7 @@ impl QueryActor {
             .mark_rebuild(&self.session_key, false);
         self.logs
             .as_ref()
-            .map_err(|e| e.clone())?
+            .map_err(std::clone::Clone::clone)?
             .debug(pi_js_compat::js_format!(
                 "provider: steer never reached CC, marked query for rebuild: {}",
                 text.slice(0, 60)
@@ -1347,9 +1356,9 @@ impl QueryActor {
         process.write(&user_message(content, true)).await
     }
     async fn deliver_steer(&mut self, content: JsValue, process: &mut ClaudeProcess) -> Result<(), CallbackError> {
-        let text = content
-            .as_array()
-            .map(|blocks| {
+        let text = content.as_array().map_or_else(
+            || content.as_string().cloned().unwrap_or_default(),
+            |blocks| {
                 JsString::join(
                     blocks.iter().map(|b| {
                         if string(b, "type") == "text" {
@@ -1360,8 +1369,8 @@ impl QueryActor {
                     }),
                     "\n",
                 )
-            })
-            .unwrap_or_else(|| content.as_string().cloned().unwrap_or_default());
+            },
+        );
         let live = self
             .observations
             .lock()
@@ -1376,7 +1385,7 @@ impl QueryActor {
                     .as_ref(),
                 Some(SteerWriteFault::MissingStream)
             );
-        let logs = self.logs.as_ref().map_err(|e| e.clone())?;
+        let logs = self.logs.as_ref().map_err(std::clone::Clone::clone)?;
         if !live {
             logs.debug(pi_js_compat::js_format!(
                 "WARNING: steer with no prompt stream, dropping: {}",
@@ -1395,18 +1404,17 @@ impl QueryActor {
         Ok(())
     }
     async fn accept_results(&mut self, context: &Context, process: &mut ClaudeProcess) -> Result<(), CallbackError> {
-        self.logs.as_ref().map_err(|e| e.clone())?.debug_deliver_results(
-            context,
-            &self.pending_calls,
-            &self.pending_results,
-        )?;
+        self.logs
+            .as_ref()
+            .map_err(std::clone::Clone::clone)?
+            .debug_deliver_results(context, &self.pending_calls, &self.pending_results)?;
         let (results, _) = super::logging_tools::tail_results(context);
         for result in results {
             let id = &result.tool_call_id;
             if id.is_empty() {
                 self.logs
                     .as_ref()
-                    .map_err(|e| e.clone())?
+                    .map_err(std::clone::Clone::clone)?
                     .debug("WARNING: tool result without toolCallId, cannot match")?;
                 continue;
             }
@@ -1489,7 +1497,7 @@ impl QueryActor {
                         .map_err(|_| CallbackError::new("Invalid Claude tool-use id"))?;
                     self.logs
                         .as_ref()
-                        .map_err(|e| e.clone())?
+                        .map_err(std::clone::Clone::clone)?
                         .debug(pi_js_compat::js_format!(
                             "mcp handler: {} [{}] → {}",
                             name,
@@ -1598,7 +1606,7 @@ fn report_prompt_capture_failure(
     if !error.message.starts_with("prompt-capture:") {
         return error;
     }
-    let diagnostic = bridge.logs.as_ref().map_err(|e| e.clone()).and_then(|logs| {
+    let diagnostic = bridge.logs.as_ref().map_err(std::clone::Clone::clone).and_then(|logs| {
         logs.diag(
             "prompt_capture_unresolved",
             prompt_capture_diagnostic_data(bridge, context, is_reentrant, &error),
@@ -1669,7 +1677,7 @@ fn can_replay_quota_rejection(actor: &QueryActor, options: &SimpleStreamOptions)
         .request
         .signal
         .as_ref()
-        .is_some_and(|signal| signal.aborted())
+        .is_some_and(pi_js_compat::abort::AbortSignal::aborted)
 }
 
 async fn prepare_quota_retry_launch(
@@ -1686,7 +1694,7 @@ async fn prepare_quota_retry_launch(
     bridge
         .logs
         .as_ref()
-        .map_err(|error| error.clone())?
+        .map_err(std::clone::Clone::clone)?
         .debug("provider: quota rejection before output, serving the request on the next account")?;
     persist_query_session(
         bridge,
@@ -1799,7 +1807,7 @@ fn mark_local_rebuild(
         }
     }
     store.mark_rebuild(session, rotate || active);
-    logs.as_ref().map_err(|e| e.clone())?.debug(message)
+    logs.as_ref().map_err(std::clone::Clone::clone)?.debug(message)
 }
 
 fn recent_tool_result_ids(context: &Context) -> HashSet<String> {

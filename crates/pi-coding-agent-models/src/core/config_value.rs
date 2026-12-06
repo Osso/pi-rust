@@ -203,7 +203,7 @@ fn command_cache_key(command: &JsString, env: Option<&HashMap<String, JsString>>
 pub fn clear_config_value_cache() {
     command_result_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clear();
 }
 
@@ -327,7 +327,7 @@ fn execute_command(command_config: &JsString, env: Option<&HashMap<String, JsStr
     let cache_key = command_cache_key(command_config, env);
     if let Some(cached) = command_result_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&cache_key)
     {
         return cached.clone();
@@ -335,7 +335,7 @@ fn execute_command(command_config: &JsString, env: Option<&HashMap<String, JsStr
     let result = execute_command_uncached(command_config, env);
     command_result_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(cache_key, result.clone());
     result
 }

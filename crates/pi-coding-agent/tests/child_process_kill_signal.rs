@@ -2,7 +2,7 @@ use pi_coding_agent::utils::child_process::{CaptureStop, capture_child_process};
 use std::process::Stdio;
 use std::time::Duration;
 
-const WRITER: &str = r#"import os,sys,signal,json,errno,time
+const WRITER: &str = r"import os,sys,signal,json,errno,time
 def terminated(_signal,_frame):
     closed=False
     until=time.monotonic()+1
@@ -17,7 +17,7 @@ signal.signal(signal.SIGTERM,terminated)
 while True:
     try: os.write(1,b'x'*65536)
     except BrokenPipeError: time.sleep(0.01)
-"#;
+";
 
 struct PrivateGroup(rustix::process::Pid);
 impl Drop for PrivateGroup {

@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(fingerprint(&"abc".into()), "ba7816bf8f01cfea");
         // Node hashes its replacement UTF-8 encoding for an unpaired unit.
         let token = JsString::from_utf16(vec![0xd800]);
-        let node=std::process::Command::new("node").args(["-e",r#"process.stdout.write(require('crypto').createHash('sha256').update('\ud800').digest('hex').slice(0,16))"#]).output().unwrap();
+        let node=std::process::Command::new("node").args(["-e",r"process.stdout.write(require('crypto').createHash('sha256').update('\ud800').digest('hex').slice(0,16))"]).output().unwrap();
         assert!(node.status.success());
         assert_eq!(fingerprint(&token), String::from_utf8(node.stdout).unwrap());
     }

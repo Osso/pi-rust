@@ -228,8 +228,10 @@ fn describe_entry(entry: &QuestionEntry) -> Result<JsString, CallbackError> {
         .host
         .as_ref()
         .filter(|host| !host.is_empty())
-        .map(|host| js_format!("{}:{}", host, entry.session().session_id))
-        .unwrap_or_else(|| entry.session().session_id.clone());
+        .map_or_else(
+            || entry.session().session_id.clone(),
+            |host| js_format!("{}:{}", host, entry.session().session_id),
+        );
     let head = js_format!(
         "{} {} {} {}",
         entry.ref_id(),

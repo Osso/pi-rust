@@ -8,7 +8,7 @@ use pi_tui::terminal::TerminalEvent;
 use pi_tui::{ProcessTerminal, Terminal};
 use serde_json::{Value, json};
 
-const DRIVER: &str = r#"
+const DRIVER: &str = r"
 import fcntl, json, os, select, struct, subprocess, sys, signal, termios, time
 command, case = json.loads(sys.argv[1]), json.loads(sys.argv[2])
 pty = case['kind'] != 'pipe'
@@ -73,7 +73,7 @@ except Exception as error:
 finally:
     if master is not None: os.close(master)
     if slave is not None: os.close(slave)
-"#;
+";
 
 fn collect_inputs(terminal: &mut ProcessTerminal, inputs: &mut Vec<JsString>, sizes: &mut Vec<[usize; 2]>) -> bool {
     let mut done = false;

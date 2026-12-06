@@ -242,7 +242,7 @@ fn tracked_detached_child_pids() -> &'static Mutex<Vec<u32>> {
 fn tracked_pids() -> std::sync::MutexGuard<'static, Vec<u32>> {
     tracked_detached_child_pids()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Detached children are tracked so they can be killed on parent shutdown.

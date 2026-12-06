@@ -738,10 +738,7 @@ fn convert_responses_assistant_message(
                 }
                 let entries = vec![
                     ("type", JsValue::String("function_call".into())),
-                    (
-                        "id",
-                        item_id.map(|id| JsValue::String(id.into())).unwrap_or(JsValue::Null),
-                    ),
+                    ("id", item_id.map_or(JsValue::Null, |id| JsValue::String(id.into()))),
                     ("call_id", JsValue::String(call_id.into())),
                     ("name", JsValue::String(tool_call.name.clone().into())),
                     (
@@ -827,7 +824,7 @@ pub fn convert_responses_tools(tools: &[Tool], options: Option<&ConvertResponses
                 ("name", JsValue::String(tool.name.clone().into())),
                 ("description", JsValue::String(tool.description.clone())),
                 ("parameters", tool.parameters.clone().into()),
-                ("strict", default_strict.map(JsValue::Bool).unwrap_or(JsValue::Null)),
+                ("strict", default_strict.map_or(JsValue::Null, JsValue::Bool)),
             ])
         })
         .collect();
@@ -1579,13 +1576,11 @@ fn responses_failed_error(event: &JsValue) -> JsString {
             let code = error
                 .get("code")
                 .filter(|code| is_truthy(code))
-                .map(|code| js_string(Some(code)))
-                .unwrap_or_else(|| "unknown".into());
+                .map_or_else(|| "unknown".into(), |code| js_string(Some(code)));
             let message = error
                 .get("message")
                 .filter(|message| is_truthy(message))
-                .map(|message| human_error_text(Some(message)))
-                .unwrap_or_else(|| "no message".into());
+                .map_or_else(|| "no message".into(), |message| human_error_text(Some(message)));
             pi_js_compat::js_format!("{}: {}", code, message)
         }
         None => match details
@@ -1780,9 +1775,7 @@ pub(super) fn append_reasoning_params(
         return;
     }
     if effort.is_some() || summary.is_some() {
-        let effort = effort
-            .map(|effort| mapped_effort(model, effort))
-            .unwrap_or_else(|| "medium".into());
+        let effort = effort.map_or_else(|| "medium".into(), |effort| mapped_effort(model, effort));
         let summary = summary.unwrap_or("auto");
         params.insert(
             "reasoning".into(),

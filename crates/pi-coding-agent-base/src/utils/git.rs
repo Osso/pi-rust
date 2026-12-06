@@ -533,7 +533,7 @@ pub fn decode_uri_component(value: &str) -> Option<String> {
     percent_decode_str(value)
         .decode_utf8()
         .ok()
-        .map(|value| value.into_owned())
+        .map(std::borrow::Cow::into_owned)
 }
 
 fn has_valid_percent_sequences(value: &str) -> bool {

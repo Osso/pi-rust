@@ -401,8 +401,7 @@ impl RpcExtensionUi {
                 DIM,
                 clipped(
                     data.get("result")
-                        .map(pi_js_compat::js_json::stringify_lossless)
-                        .unwrap_or_else(|| "undefined".into()),
+                        .map_or_else(|| "undefined".into(), pi_js_compat::js_json::stringify_lossless),
                     120
                 ),
                 RESET
@@ -588,7 +587,7 @@ pub async fn run(
         code: status.code().unwrap_or(0),
         stdout: JsString::from(format!(
             "Agent exited with code {}\n",
-            status.code().map(|c| c.to_string()).unwrap_or_else(|| "null".into())
+            status.code().map_or_else(|| "null".into(), |c| c.to_string())
         )),
         stderr: if stderr.is_empty() {
             stderr

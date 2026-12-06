@@ -762,7 +762,7 @@ pub async fn create_command_settings_manager(
 
 /// `reportSettingsErrors`.
 pub fn report_settings_errors(store: &Arc<SettingsManagerStore>, context: &str) -> Vec<JsString> {
-    let errors = store.with(|manager| manager.drain_errors());
+    let errors = store.with(pi_coding_agent_extensions::core::settings_manager::SettingsManager::drain_errors);
     let chalk = Chalk::stdout();
     let mut lines = Vec::new();
     for error in errors {

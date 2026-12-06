@@ -131,8 +131,7 @@ async fn run_enrich(
     if let Some(reason) = signal.as_ref().and_then(AbortSignal::reason) {
         let message = reason
             .as_error()
-            .map(|error| error.message)
-            .unwrap_or_else(|| "operation aborted".into());
+            .map_or_else(|| "operation aborted".into(), |error| error.message);
         return Err(HandlerError::new(message));
     }
     let mut child = tokio::process::Command::new(command)
@@ -204,8 +203,7 @@ fn interpret_output(output: &std::process::Output) -> Result<Option<JsString>, H
         let code = output
             .status
             .code()
-            .map(|code| code.to_string())
-            .unwrap_or_else(|| "null".to_owned());
+            .map_or_else(|| "null".to_owned(), |code| code.to_string());
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(HandlerError::new(format!(
             "claude-memory enrich exited with {code}: {}",

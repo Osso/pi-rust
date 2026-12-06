@@ -28,8 +28,10 @@ fn spill_error_snapshot(output: Output) -> Value {
     stdout
         .lines()
         .find_map(|line| line.split_once("SPILL_SNAPSHOT:").map(|(_, payload)| payload))
-        .map(|json| serde_json::from_str(json).expect("snapshot JSON"))
-        .unwrap_or_else(|| panic!("child must print spill snapshot, stdout={stdout:?}"))
+        .map_or_else(
+            || panic!("child must print spill snapshot, stdout={stdout:?}"),
+            |json| serde_json::from_str(json).expect("snapshot JSON"),
+        )
 }
 
 #[test]

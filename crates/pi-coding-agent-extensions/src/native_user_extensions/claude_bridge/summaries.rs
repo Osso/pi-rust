@@ -33,7 +33,7 @@ pub(super) fn stream(
         let logging = if let Err(error) = &result
             && !terminal_logged
         {
-            bridge.logs.as_ref().map_err(|e| e.clone()).and_then(|logs| {
+            bridge.logs.as_ref().map_err(std::clone::Clone::clone).and_then(|logs| {
                 logs.debug_error(
                     if signal.aborted() {
                         "compact summary: aborted while the query threw"
@@ -364,7 +364,7 @@ async fn run_summary(
         {
             return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED).into());
         }
-        bridge.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
+        bridge.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
             "compact summary: spawn model={} registeredModel={} promptLen={}",
             launch.model,
             model.id,
@@ -386,15 +386,14 @@ async fn run_summary(
                     .ok_or_else(|| CallbackError::new(error.clone()))?
                     .reject(name, reset, super::account_state::now_seconds()?)?
             };
-            bridge.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
+            bridge.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
                 "compact summary: {name} quota rejected; {}",
                 next.as_ref()
-                    .map(|n| format!("retrying on {n}"))
-                    .unwrap_or_else(|| "no account left".into())
+                    .map_or_else(|| "no account left".into(), |n| format!("retrying on {n}"))
             ))?;
             if next.is_none() {
                 *terminal_logged = true;
-                bridge.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
+                bridge.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
                     "compact summary: error {}",
                     super::account_state::ACCOUNTS_EXHAUSTED
                 ))?;
@@ -431,7 +430,7 @@ fn finish_summary_attempt(
         bridge
             .logs
             .as_ref()
-            .map_err(|e| e.clone())?
+            .map_err(std::clone::Clone::clone)?
             .debug(pi_js_compat::js_format!("compact summary: error {}", error))?;
         return Err(SummaryFailure {
             error: Box::new(CallbackError::new(error)),
@@ -443,14 +442,14 @@ fn finish_summary_attempt(
         bridge
             .logs
             .as_ref()
-            .map_err(|e| e.clone())?
+            .map_err(std::clone::Clone::clone)?
             .debug("compact summary: error Claude Code summary returned empty text")?;
         return Err(CallbackError::new("Claude Code summary returned empty text").into());
     }
     bridge
         .logs
         .as_ref()
-        .map_err(|e| e.clone())?
+        .map_err(std::clone::Clone::clone)?
         .debug(format!("compact summary: done textLen={}", attempt.text.len()))?;
     Ok(attempt.text)
 }

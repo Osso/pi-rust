@@ -24,7 +24,7 @@ async fn display_commands_child() {
         let events = Arc::new(Mutex::new(Vec::<JsValue>::new()));
         let observed = events.clone();
         let subscription = mode.session().subscribe(Arc::new(move |event| {
-            if let AgentSessionEvent::SessionInfoChanged(event) = event { observed.lock().unwrap().push(event.name.clone().map(JsValue::String).unwrap_or(JsValue::Null)); }
+            if let AgentSessionEvent::SessionInfoChanged(event) = event { observed.lock().unwrap().push(event.name.clone().map_or(JsValue::Null, JsValue::String)); }
         }));
         if case == "name-failure" {
             let snapshots = display_name_failures(&mode, &events, &cwd).await;

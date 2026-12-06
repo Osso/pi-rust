@@ -95,10 +95,10 @@ fn now_millis() -> u128 {
 
 /// `process.env.XDG_RUNTIME_DIR || tmpdir()`: an empty value falls back too.
 fn runtime_directory(xdg_runtime_dir: Option<String>) -> PathBuf {
-    xdg_runtime_dir
-        .filter(|directory| !directory.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(js_json::encode_node_utf8(&pi_js_compat::node_os::tmpdir())))
+    xdg_runtime_dir.filter(|directory| !directory.is_empty()).map_or_else(
+        || PathBuf::from(js_json::encode_node_utf8(&pi_js_compat::node_os::tmpdir())),
+        PathBuf::from,
+    )
 }
 
 fn session_socket_path(target: &PyrunSessionProxyTarget) -> Result<PathBuf, JsString> {
@@ -396,8 +396,10 @@ pub async fn run_pyrun_session_proxy_async() -> Result<(), JsString> {
 }
 
 fn read_pyrun_session_proxy_config(config_text: &str) -> Result<PyrunSessionProxyConfig, JsString> {
-    js_json::from_value(&js_json::parse_lossless(config_text).map_err(|error| error.into_message())?)
-        .map_err(|error| JsString::from(error.to_string()))
+    js_json::from_value(
+        &js_json::parse_lossless(config_text).map_err(pi_js_compat::js_json::JsonParseError::into_message)?,
+    )
+    .map_err(|error| JsString::from(error.to_string()))
 }
 
 fn read_pyrun_session_idle_ms() -> u64 {
@@ -633,8 +635,10 @@ async fn read_pyrun_session_request(
     let first = read_pyrun_session_line(&mut lines)
         .await?
         .ok_or_else(|| JsString::from("Pyrun session connection closed"))?;
-    let request = js_json::from_value(&js_json::parse_lossless(&first).map_err(|error| error.into_message())?)
-        .map_err(|error| JsString::from(error.to_string()))?;
+    let request = js_json::from_value(
+        &js_json::parse_lossless(&first).map_err(pi_js_compat::js_json::JsonParseError::into_message)?,
+    )
+    .map_err(|error| JsString::from(error.to_string()))?;
     Ok((request, lines))
 }
 
@@ -818,7 +822,8 @@ async fn read_pyrun_session_until_final(
         let line = read_pyrun_session_line(&mut lines)
             .await?
             .ok_or_else(|| JsString::from("Pyrun session proxy closed the connection"))?;
-        let message: Value = js_json::parse_lossless(&line).map_err(|error| error.into_message())?;
+        let message: Value =
+            js_json::parse_lossless(&line).map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         if is_final_result(&message) {
             if let Some(error) = failure.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
                 return Err(error);

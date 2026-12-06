@@ -158,7 +158,11 @@ async fn collects_the_abandoned_side_of_a_branch_in_chronological_order() {
 
     assert_eq!(result.common_ancestor_id, Some(common_id));
     assert_eq!(
-        result.entries.iter().map(|entry| entry.id()).collect::<Vec<_>>(),
+        result
+            .entries
+            .iter()
+            .map(pi_agent_core::SessionTreeEntry::id)
+            .collect::<Vec<_>>(),
         abandoned_ids.iter().collect::<Vec<_>>()
     );
     assert!(!result.entries.iter().any(|entry| entry.id() == &root_id));
@@ -344,7 +348,7 @@ fn scripted_responses(log: CallLog, texts: Vec<&'static str>) -> Vec<FauxRespons
                       _snapshot: FauxProviderStateSnapshot,
                       _model: Model| {
                     log.lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .push(CapturedCall {
                             prompt: first_user_text(&context),
                             max_tokens: options.as_ref().and_then(|options| options.stream.max_tokens),

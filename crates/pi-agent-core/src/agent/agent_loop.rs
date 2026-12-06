@@ -1246,7 +1246,7 @@ async fn apply_before_tool_call(
         .map_err(|error| Box::new(immediate_error(error.message().clone(), original_arguments(tool_call))))?;
     let validated_args = args_cell
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
 
     if is_aborted(signal) {

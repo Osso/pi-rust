@@ -295,7 +295,7 @@ pub(super) fn scan_most_recent_session(
         .ok()?
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    entries.sort_by_key(|entry| entry.file_name());
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     let mut newest: Option<(JsString, f64)> = None;
     for entry in entries {
         let file_name = entry.file_name().to_string_lossy().into_owned();

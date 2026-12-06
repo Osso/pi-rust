@@ -51,7 +51,7 @@ impl UserSide {
                     self.results.push(JsValue::Array(vec![
                         JsValue::String(coerce_string(block.get("tool_use_id").unwrap_or(&JsValue::Null))?),
                         JsValue::String(content_text(content)),
-                        JsValue::Bool(block.get("is_error").map(js_json::is_truthy).unwrap_or(false)),
+                        JsValue::Bool(block.get("is_error").is_some_and(js_json::is_truthy)),
                         JsValue::Number(images as f64),
                     ]));
                 }
@@ -164,7 +164,7 @@ fn user_side_content(record: &JsValue) -> JsValue {
             .cloned()
             .unwrap_or(JsValue::Null);
     }
-    if record.get("isMeta").map(js_json::is_truthy).unwrap_or(false) {
+    if record.get("isMeta").is_some_and(js_json::is_truthy) {
         return JsValue::Null;
     }
     record
@@ -273,7 +273,7 @@ pub fn native_prefix(records: &[JsValue], messages: &[JsValue]) -> Result<(Vec<J
             ["user", "assistant", "attachment"]
                 .iter()
                 .any(|kind| string(record, "type") == *kind)
-                && !record.get("isSidechain").map(js_json::is_truthy).unwrap_or(false)
+                && !record.get("isSidechain").is_some_and(js_json::is_truthy)
         })
         .cloned()
         .collect();

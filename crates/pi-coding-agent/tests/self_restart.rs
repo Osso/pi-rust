@@ -468,7 +468,7 @@ fn custom_message(
 ) -> std::borrow::Cow<'_, pi_coding_agent::core::session_manager::CustomMessageEntry> {
     entries
         .iter()
-        .find_map(|entry| entry.entry().and_then(|entry| entry.as_custom_message()))
+        .find_map(|entry| entry.entry().and_then(pi_coding_agent::SessionEntry::as_custom_message))
         .unwrap_or_else(|| panic!("custom message entry in {entries:?}"))
 }
 

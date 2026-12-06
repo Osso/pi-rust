@@ -80,7 +80,7 @@ fn credential_scoped_environment_wins_over_the_process_environment() {
 
 #[test]
 fn executes_shell_commands_and_trims_their_output() {
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     clear_config_value_cache();
     assert_eq!(
         resolve_config_value(&JsString::from("!echo '  spaced-key  '"), None).as_ref(),
@@ -98,7 +98,7 @@ fn executes_shell_commands_and_trims_their_output() {
 
 #[test]
 fn failed_commands_resolve_to_none() {
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     clear_config_value_cache();
     for command in ["!exit 1", "!nonexistent-command-12345", "!printf ''"] {
         assert_eq!(
@@ -111,7 +111,7 @@ fn failed_commands_resolve_to_none() {
 
 #[test]
 fn caches_successful_and_failed_commands_until_cleared() {
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = temp_dir("cache");
     let counter = dir.join("counter");
     fs::write(&counter, "0").unwrap();
@@ -145,7 +145,7 @@ fn caches_successful_and_failed_commands_until_cleared() {
 
 #[test]
 fn uncached_resolution_executes_a_command_on_every_call() {
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = temp_dir("uncached");
     let counter = dir.join("counter");
     fs::write(&counter, "0").unwrap();
@@ -166,7 +166,7 @@ fn uncached_resolution_executes_a_command_on_every_call() {
 
 #[test]
 fn command_cache_is_scoped_to_explicit_environment() {
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = temp_dir("scoped-command-cache");
     let counter = dir.join("counter");
     fs::write(&counter, "0").unwrap();
@@ -195,7 +195,7 @@ fn command_cache_is_scoped_to_explicit_environment() {
 
 #[test]
 fn uncached_commands_use_explicit_environment() {
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let command = JsString::from("!printf '%s' \"$PI_REPIN2_UNCACHED_ENV\"");
     let first = map(&[("PI_REPIN2_UNCACHED_ENV", "first")]);
     let second = map(&[("PI_REPIN2_UNCACHED_ENV", "second")]);
@@ -226,7 +226,7 @@ fn environment_values_are_never_cached() {
 
 #[test]
 fn throws_name_the_failing_source() {
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     clear_config_value_cache();
     let error =
         resolve_config_value_or_throw(&JsString::from("!exit 1"), &JsString::from("API key"), None).unwrap_err();

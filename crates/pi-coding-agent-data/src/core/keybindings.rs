@@ -343,9 +343,7 @@ pub fn migrate_keybindings_config(raw_config: &JsObject) -> KeybindingsMigration
     let mut migrated = false;
 
     for (key, value) in js_json::object_entries_lossless(raw_config) {
-        let next_key = legacy_keybinding_name(key)
-            .map(JsString::from)
-            .unwrap_or_else(|| key.clone());
+        let next_key = legacy_keybinding_name(key).map_or_else(|| key.clone(), JsString::from);
         if &next_key != key {
             migrated = true;
         }
@@ -399,8 +397,8 @@ fn load_raw_config(path: &JsString) -> Result<Option<JsObject>, JsString> {
     }
     // readFileSync(path, "utf-8"): invalid bytes become U+FFFD.
     let bytes = std::fs::read(&encoded_path).map_err(|error| node_read_error(&error, path))?;
-    let parsed =
-        js_json::parse_lossless(String::from_utf8_lossy(&bytes).into_owned()).map_err(|error| error.into_message())?;
+    let parsed = js_json::parse_lossless(String::from_utf8_lossy(&bytes).into_owned())
+        .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
     match parsed.into_parts() {
         JsValueParts::Object(object) => Ok(Some(object)),
         _ => Err("expected a JSON object".into()),

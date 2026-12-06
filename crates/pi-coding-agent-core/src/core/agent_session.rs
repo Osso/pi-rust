@@ -1085,8 +1085,7 @@ pub fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages:
 fn normalize_required_request_auth_error(message: JsString, provider: &str) -> AgentSessionError {
     if message.starts_with("No API key found") {
         return crate::core::auth_guidance::format_no_api_key_found_message(provider)
-            .map(error)
-            .unwrap_or_else(AgentSessionError::from);
+            .map_or_else(AgentSessionError::from, error);
     }
     error(message)
 }
@@ -1511,11 +1510,13 @@ fn resolve_session_control_db_path(config: &AgentSessionConfig) -> Result<JsStri
             .control_db_path
             .clone()
             .or_else(|| manager.get_metadata_control_db_path().cloned())
-            .map(Ok)
-            .unwrap_or_else(|| {
-                crate::config::get_user_state_root()
-                    .map(|root| crate::core::session_control_db::get_control_db_path(&root))
-            })?;
+            .map_or_else(
+                || {
+                    crate::config::get_user_state_root()
+                        .map(|root| crate::core::session_control_db::get_control_db_path(&root))
+                },
+                Ok,
+            )?;
         manager
             .set_metadata_control_db_path(Some(&path), Default::default())
             .map_err(AgentSessionError::from)?;
@@ -2301,7 +2302,7 @@ fn should_continue_after_manual_compaction(messages: &[AgentMessage]) -> bool {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn normalize_prompt_snippet(text: Option<&JsString>) -> Option<JsString> {
@@ -2369,7 +2370,7 @@ async fn review_and_apply_tool_input(
 }
 
 fn write_back_tool_input(args: &Arc<Mutex<JsValue>>, input: &JsObject) {
-    *args.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = JsValue::Object(input.clone());
+    *args.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = JsValue::Object(input.clone());
 }
 
 fn is_permission_prompt_protocol_tool(name: &str, parameters: &Value) -> bool {
@@ -3179,7 +3180,7 @@ impl AgentSession {
             return Ok(create_tool_call_error_result(reason));
         }
         // A tool_call handler can abort the turn; do not run its nested tool call.
-        if signal.as_ref().is_some_and(|signal| signal.aborted()) {
+        if signal.as_ref().is_some_and(pi_js_compat::abort::AbortSignal::aborted) {
             return Ok(create_tool_call_error_result("Operation aborted"));
         }
         let args = before_context.args_snapshot();

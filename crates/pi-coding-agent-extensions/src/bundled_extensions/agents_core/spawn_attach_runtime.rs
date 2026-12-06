@@ -925,8 +925,7 @@ fn build_attached_session_permission(store: &MultiAgentStore, parent_id: Option<
     AgentPermission {
         policy: parent
             .as_ref()
-            .map(|parent| parent.permission.policy.clone())
-            .unwrap_or_else(|| "on-request".into()),
+            .map_or_else(|| "on-request".into(), |parent| parent.permission.policy.clone()),
         inherited_from: Some(parent_id.to_owned()),
         narrowed: true,
     }

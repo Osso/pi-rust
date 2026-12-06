@@ -97,8 +97,7 @@ pub fn append_assistant_message_diagnostic(
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as i64)
-        .unwrap_or(0)
+        .map_or(0, |duration| duration.as_millis() as i64)
 }
 
 fn format_error_message(error: &DiagnosticErrorInfo) -> pi_js_compat::js_json::JsString {

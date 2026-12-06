@@ -69,8 +69,8 @@ mod tests {
     use pi_js_compat::js_json;
     #[test]
     fn loading_overlay_matches_frozen_progress() -> Result<(), JsString> {
-        let fixture =
-            js_json::parse_lossless(include_str!("fixtures/render.json")).map_err(|error| error.into_message())?;
+        let fixture = js_json::parse_lossless(include_str!("fixtures/render.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         let expected: Vec<JsString> =
             js_json::from_value(&fixture["loading"]).map_err(|error| JsString::from(error.to_string()))?;
         let progress = LoadingProgress {

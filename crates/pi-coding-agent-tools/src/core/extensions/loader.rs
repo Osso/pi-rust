@@ -369,7 +369,7 @@ pub fn inline_extension_name(extension_path: &JsString) -> Option<JsString> {
 fn disabled_names(disabled_extensions: &[JsString]) -> Vec<JsString> {
     disabled_extensions
         .iter()
-        .map(|name| name.trim())
+        .map(pi_js_compat::js_json::JsString::trim)
         .filter(|name| !name.is_empty())
         .collect()
 }

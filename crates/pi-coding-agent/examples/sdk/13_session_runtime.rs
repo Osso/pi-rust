@@ -81,13 +81,12 @@ pub async fn create_runtime(
     mut options: CreateAgentSessionOptions,
 ) -> Result<AgentSessionRuntime, pi_ai::request::CallbackError> {
     let paths = resources::options(&options)?;
-    let manager = match options.session_manager.take() {
-        Some(manager) => manager,
-        None => {
-            let dir = get_default_session_dir(&paths.cwd, Some(&paths.agent_dir))
-                .map_err(pi_ai::request::CallbackError::from)?;
-            SessionManager::create(&paths.cwd, Some(&dir), None).map_err(pi_ai::request::CallbackError::from)?
-        }
+    let manager = if let Some(manager) = options.session_manager.take() {
+        manager
+    } else {
+        let dir =
+            get_default_session_dir(&paths.cwd, Some(&paths.agent_dir)).map_err(pi_ai::request::CallbackError::from)?;
+        SessionManager::create(&paths.cwd, Some(&dir), None).map_err(pi_ai::request::CallbackError::from)?
     };
     create_agent_session_runtime(
         create_factory(options),

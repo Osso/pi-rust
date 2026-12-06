@@ -37,8 +37,7 @@ fn acquire_creates_a_lock_directory_and_release_removes_it() {
     let modified = fs::metadata(&lock).unwrap().modified().unwrap();
     let ahead = modified
         .duration_since(SystemTime::now())
-        .map(|ahead| ahead.as_millis())
-        .unwrap_or(0);
+        .map_or(0, |ahead| ahead.as_millis());
     assert!(ahead > 0, "probe sets the mtime slightly into the future");
 
     guard.release().unwrap();

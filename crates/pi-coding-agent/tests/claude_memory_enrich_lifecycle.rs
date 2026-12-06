@@ -24,7 +24,7 @@ async fn queues_enrichment_and_shutdown_waits_for_graceful_close() {
     let release = temp.path().join("release");
     let terminated = temp.path().join("terminated");
     let body = format!(
-        r#"#!/usr/bin/python3
+        r"#!/usr/bin/python3
 import json, pathlib, signal, sys, time
 root = pathlib.Path({root:?})
 def terminate(*args):
@@ -38,7 +38,7 @@ with (root / 'started').open('a') as log:
 while not (root / 'release').exists():
     time.sleep(0.01)
 print(json.dumps({{'hookSpecificOutput': {{'additionalContext': prompt}}}}))
-"#,
+",
         root = temp.path().to_str().unwrap()
     );
     executable_script::write_executable_script(&script, &body);

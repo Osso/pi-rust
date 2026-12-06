@@ -88,7 +88,7 @@ impl EntryFactory {
         object.insert("id".to_owned(), Value::String(id.clone()));
         object.insert(
             "parentId".to_owned(),
-            self.last_id.clone().map(Value::String).unwrap_or(Value::Null),
+            self.last_id.clone().map_or(Value::Null, Value::String),
         );
         object.insert(
             "timestamp".to_owned(),
@@ -200,7 +200,7 @@ fn first_user_text(context: &Context) -> JsString {
 fn stream_fn(log: Arc<Mutex<Vec<CapturedCall>>>, message: AssistantMessage) -> StreamFn {
     Arc::new(move |_model, context, options: SimpleStreamOptions| {
         log.lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(CapturedCall {
                 system_prompt: context.system_prompt.clone(),
                 prompt: first_user_text(&context),
@@ -536,7 +536,7 @@ async fn generates_a_preambled_summary_with_file_lists() {
     assert_eq!(result.read_files, Some(Vec::new()));
     assert_eq!(result.modified_files, Some(vec![JsString::from("src/a.ts")]));
 
-    let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].max_tokens, Some(4096.0));
     assert_eq!(calls[0].cache_retention, Some(pi_ai::types::CacheRetention::None));
@@ -563,7 +563,7 @@ async fn forwards_session_id_to_the_branch_summary_request() {
         .await
         .expect("branch request");
 
-    let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     assert_eq!(calls[0].session_id, Some(JsString::from("session-abc")));
 }
 
@@ -581,7 +581,7 @@ async fn appends_custom_instructions_to_the_default_prompt() {
     let _ = generate_branch_summary(&entries, &options)
         .await
         .expect("branch request");
-    let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     assert!(calls[0].prompt.ends_with("Keep each section concise. Preserve exact file paths, function names, and error messages.\n\nAdditional focus: focus on files"));
 }
 
@@ -600,7 +600,7 @@ async fn replaces_the_default_prompt_when_requested() {
     let _ = generate_branch_summary(&entries, &options)
         .await
         .expect("branch request");
-    let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     assert!(calls[0].prompt.ends_with("</conversation>\n\nonly this"));
 }
 
@@ -686,7 +686,7 @@ async fn caps_branch_summary_output_at_the_model_limit() {
         .expect("branch request");
 
     assert_eq!(
-        calls.lock().unwrap_or_else(|poisoned| poisoned.into_inner())[0].max_tokens,
+        calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[0].max_tokens,
         Some(1024.0)
     );
 }

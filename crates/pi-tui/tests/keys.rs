@@ -10,7 +10,7 @@ use pi_tui::keys::{
 static KITTY_LOCK: Mutex<()> = Mutex::new(());
 
 fn with_kitty(active: bool, test: impl FnOnce()) {
-    let _guard = KITTY_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = KITTY_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_kitty_protocol_active(active);
     test();
     set_kitty_protocol_active(false);

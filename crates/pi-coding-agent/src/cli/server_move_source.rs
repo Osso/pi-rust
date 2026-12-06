@@ -264,8 +264,7 @@ fn collect_files(session_path: &JsString) -> Result<Vec<MovedFile>, MoveError> {
 
 fn full_copy_max_bytes() -> f64 {
     pi_js_compat::process_env::get("PI_SERVER_MOVE_FULL_COPY_MAX_BYTES")
-        .map(|value| value.parse::<f64>().unwrap_or(f64::NAN))
-        .unwrap_or(FULL_COPY_MAX_BYTES)
+        .map_or(FULL_COPY_MAX_BYTES, |value| value.parse::<f64>().unwrap_or(f64::NAN))
 }
 
 fn megabytes(bytes: f64) -> String {
@@ -531,8 +530,7 @@ async fn plan_move_request(context: &CommandContext<'_>) -> Result<MoveSetup, Mo
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
-        .map(|hub| hub.host_id.clone())
-        .unwrap_or_else(server_host_id);
+        .map_or_else(server_host_id, |hub| hub.host_id.clone());
     let request_args = parse_move_request(context.frame, &from_host_id)?;
     let request = context
         .state

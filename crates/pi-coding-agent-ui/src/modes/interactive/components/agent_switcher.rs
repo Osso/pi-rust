@@ -132,8 +132,7 @@ impl AgentSwitcherList {
         let selected_agent_index = build_agent_rows(&active_agents)
             .iter()
             .position(|row| Some(&row.agent.id) == selected_agent_id.as_ref())
-            .map(|index| index + 1)
-            .unwrap_or(0);
+            .map_or(0, |index| index + 1);
         Self {
             all_agents: agents,
             on_cancel,

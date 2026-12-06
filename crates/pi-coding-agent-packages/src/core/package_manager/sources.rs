@@ -164,11 +164,10 @@ impl DefaultPackageManager {
         source: &JsString,
         configured_packages: &[PackageSource],
     ) -> JsString {
-        match self.find_suggested_configured_source(source, configured_packages) {
-            Some(suggestion) => {
-                js_format!("No matching package found for {}. Did you mean {}?", source, suggestion)
-            }
-            None => js_format!("No matching package found for {}", source),
+        if let Some(suggestion) = self.find_suggested_configured_source(source, configured_packages) {
+            js_format!("No matching package found for {}. Did you mean {}?", source, suggestion)
+        } else {
+            js_format!("No matching package found for {}", source)
         }
     }
 

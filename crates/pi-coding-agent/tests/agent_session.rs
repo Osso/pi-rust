@@ -2532,7 +2532,7 @@ async fn persists_completed_thinking_before_streaming_queued_steering() {
     let entries = fixture.session.session_manager().get_entries();
     let messages = entries
         .iter()
-        .filter_map(|entry| entry.as_message())
+        .filter_map(pi_coding_agent::SessionEntry::as_message)
         .collect::<Vec<_>>();
     assert_eq!(messages.len(), 5);
     assert_eq!(
@@ -4928,7 +4928,7 @@ async fn update_compaction_summary_returns_the_persistence_error() {
     let compaction = session
         .session_manager()
         .get_entry(&compaction_id)
-        .and_then(|entry| entry.as_compaction())
+        .and_then(pi_coding_agent::SessionEntry::as_compaction)
         .map(std::borrow::Cow::into_owned)
         .expect("compaction entry");
     assert_eq!(compaction.summary, "original summary");

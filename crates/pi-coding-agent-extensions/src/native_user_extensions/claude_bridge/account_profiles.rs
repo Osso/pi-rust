@@ -383,9 +383,7 @@ pub fn read_active_profile(
     home: &Path,
     config_dir: Option<&Path>,
 ) -> std::result::Result<Option<String>, CallbackError> {
-    let dir = config_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| home.join(".claude"));
+    let dir = config_dir.map_or_else(|| home.join(".claude"), Path::to_path_buf);
     // readFileSync(join(configDir, ".active-profile"), "utf8")
     match fs::read(dir.join(".active-profile")) {
         Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).trim().into())),
@@ -409,8 +407,7 @@ pub fn read_usage_credentials(
             }
         } else {
             config_dir
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| home.join(".claude"))
+                .map_or_else(|| home.join(".claude"), Path::to_path_buf)
                 .join(".credentials.json")
         };
         Ok(read_credentials(&source)?.1)

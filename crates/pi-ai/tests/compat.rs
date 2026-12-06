@@ -44,7 +44,7 @@ const BUILTIN_APIS: [&str; 6] = [
 static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
-    REGISTRY_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    REGISTRY_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn context() -> Context {

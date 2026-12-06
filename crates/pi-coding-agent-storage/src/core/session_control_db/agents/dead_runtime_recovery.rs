@@ -270,8 +270,7 @@ pub(super) fn prepare_dead_runtime_recovery(
     let revision = agent
         .get("revision")
         .and_then(Value::as_f64)
-        .map(|value| value as i64)
-        .unwrap_or(0);
+        .map_or(0, |value| value as i64);
     let terminal_revision = revision + 1;
     let cancelling = agent
         .get("lifecycle")

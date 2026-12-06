@@ -126,7 +126,7 @@ pub trait AuthStorageBackend: Send + Sync {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// `FileAuthStorageBackend`: JSON file plus `proper-lockfile`.
@@ -228,7 +228,7 @@ impl FileAuthStorageBackend {
             on_compromised: Some({
                 let compromised = Arc::clone(&compromised);
                 Arc::new(move |error| {
-                    *compromised.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error.to_string());
+                    *compromised.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error.to_string());
                 })
             }),
             ..LockOptions::default()
@@ -340,7 +340,7 @@ impl InMemoryAuthStorageBackend {
     }
 
     pub fn set_value(&self, value: Option<String>) {
-        *self.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
+        *self.value.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = value;
     }
 }
 
@@ -349,7 +349,7 @@ impl AuthStorageBackend for InMemoryAuthStorageBackend {
         let current = self
             .value
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let next = operation(current.as_deref())?;
         if let Some(next) = next {
@@ -363,7 +363,7 @@ impl AuthStorageBackend for InMemoryAuthStorageBackend {
             let current = self
                 .value
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
             let next = operation(current).await?;
 

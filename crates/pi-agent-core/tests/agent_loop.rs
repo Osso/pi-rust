@@ -1381,7 +1381,7 @@ async fn stops_after_current_turn_when_should_stop_after_turn_returns_true() {
                     .context
                     .messages
                     .iter()
-                    .map(|message| message.role())
+                    .map(pi_agent_core::AgentMessage::role)
                     .collect();
                 Ok(true)
             })
@@ -1408,7 +1408,10 @@ async fn stops_after_current_turn_when_should_stop_after_turn_returns_true() {
         vec!["user".to_owned(), "assistant".to_owned(), "toolResult".to_owned()]
     );
     assert_eq!(
-        messages.iter().map(|message| message.role()).collect::<Vec<_>>(),
+        messages
+            .iter()
+            .map(pi_agent_core::AgentMessage::role)
+            .collect::<Vec<_>>(),
         vec!["user", "assistant", "toolResult"]
     );
     assert_eq!(
@@ -1486,7 +1489,10 @@ async fn continues_after_assistant_text_until_terminating_tool_result() {
         _ => false,
     }));
     assert_eq!(
-        messages.iter().map(|message| message.role()).collect::<Vec<_>>(),
+        messages
+            .iter()
+            .map(pi_agent_core::AgentMessage::role)
+            .collect::<Vec<_>>(),
         vec!["user", "assistant", "assistant", "toolResult"]
     );
     assert!(!messages.iter().any(|message| match message {
@@ -1537,7 +1543,10 @@ async fn stops_after_tool_batch_when_every_result_terminates() {
     let messages = result.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(
-        messages.iter().map(|message| message.role()).collect::<Vec<_>>(),
+        messages
+            .iter()
+            .map(pi_agent_core::AgentMessage::role)
+            .collect::<Vec<_>>(),
         vec!["user", "assistant", "toolResult"]
     );
     assert_eq!(
@@ -1634,7 +1643,10 @@ async fn continues_after_terminating_restored_call_when_batch_has_saved_results(
         assert_eq!(model_requests.load(Ordering::SeqCst), 1);
         assert_eq!(*executed.lock().unwrap(), vec![pending_call_id, "follow-up-end-call"]);
         assert_eq!(
-            messages.iter().map(|message| message.role()).collect::<Vec<_>>(),
+            messages
+                .iter()
+                .map(pi_agent_core::AgentMessage::role)
+                .collect::<Vec<_>>(),
             vec!["toolResult", "assistant", "toolResult"]
         );
     }
@@ -1810,7 +1822,10 @@ async fn continues_after_parallel_tool_calls_when_not_all_results_terminate() {
     let messages = result.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(
-        messages.iter().map(|message| message.role()).collect::<Vec<_>>(),
+        messages
+            .iter()
+            .map(pi_agent_core::AgentMessage::role)
+            .collect::<Vec<_>>(),
         vec!["user", "assistant", "toolResult", "toolResult", "assistant"]
     );
 }
@@ -1941,7 +1956,10 @@ async fn restarts_unfinished_tool_call_before_requesting_the_model() {
     assert_eq!(*executed_before_model.lock().unwrap(), vec!["restored".to_owned()]);
     assert_eq!(*executed.lock().unwrap(), vec!["restored".to_owned()]);
     assert_eq!(
-        messages.iter().map(|message| message.role()).collect::<Vec<_>>(),
+        messages
+            .iter()
+            .map(pi_agent_core::AgentMessage::role)
+            .collect::<Vec<_>>(),
         vec!["toolResult", "assistant"]
     );
     assert_eq!(

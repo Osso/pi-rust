@@ -317,7 +317,7 @@ fn list_jsonl_files(root: &JsString) -> Vec<JsString> {
 
 fn read_dir_entries(directory: &JsString) -> std::io::Result<Vec<fs::DirEntry>> {
     let mut entries: Vec<_> = fs::read_dir(encode_node_utf8(directory))?.collect::<Result<_, _>>()?;
-    entries.sort_by_key(|entry| entry.file_name());
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     Ok(entries)
 }
 

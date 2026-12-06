@@ -593,15 +593,12 @@ impl ExtensionRunner {
 
     pub fn set_ui_context(&mut self, ui_context: Option<Arc<dyn ExtensionUiContext>>, mode: ExtensionMode) {
         let mut state = self.live();
-        match ui_context {
-            Some(ui_context) => {
-                state.ui_context = ui_context;
-                state.has_ui = true;
-            }
-            None => {
-                state.ui_context = Arc::new(NoOpUiContext);
-                state.has_ui = false;
-            }
+        if let Some(ui_context) = ui_context {
+            state.ui_context = ui_context;
+            state.has_ui = true;
+        } else {
+            state.ui_context = Arc::new(NoOpUiContext);
+            state.has_ui = false;
         }
         state.mode = mode;
     }

@@ -70,7 +70,7 @@ pub async fn archive_idle_session_transcripts(
     let callback_state = Arc::clone(&compromised);
     let lock_options = LockOptions {
         on_compromised: Some(Arc::new(move |error| {
-            *callback_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+            *callback_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
         })),
         ..LockOptions::default()
     };
@@ -121,7 +121,7 @@ fn assert_live_archive_claim(
 fn assert_archive_claim(compromised: &Arc<Mutex<Option<LockError>>>) -> Result<(), CallbackError> {
     let error = compromised
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     let Some(error) = error else {
         return Ok(());
@@ -270,7 +270,7 @@ fn read_directory_entries(path: &JsString) -> Result<Vec<fs::DirEntry>, Callback
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| node_io(&error, "scandir", path))?;
     // Keep deterministic native filename-byte order before the Node UTF-8 decode boundary.
-    entries.sort_by_key(|entry| entry.file_name());
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     Ok(entries)
 }
 

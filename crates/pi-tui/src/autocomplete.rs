@@ -204,10 +204,7 @@ impl CombinedAutocompleteProvider {
                     && let Some(completions) = &command.get_argument_completions
                 {
                     let argument_suggestions = completions(&argument_text);
-                    if argument_suggestions
-                        .as_ref()
-                        .is_none_or(|suggestions| suggestions.is_empty())
-                    {
+                    if argument_suggestions.as_ref().is_none_or(std::vec::Vec::is_empty) {
                         return None;
                     }
                     return Some(AutocompleteSuggestions {

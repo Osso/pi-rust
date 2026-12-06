@@ -110,19 +110,16 @@ pub fn export_session_to_jsonl(
     session: &SessionManager,
     output_path: Option<&JsString>,
 ) -> Result<JsString, SessionManagerError> {
-    let file_path = match output_path {
-        Some(path) => {
-            resolve_path(path.clone(), session.get_cwd().clone(), &PathInputOptions::default()).map_err(path_error)?
-        }
-        None => {
-            let timestamp = iso_time::now_iso_string().replace([':', '.'], "-");
-            resolve_path(
-                JsString::from(format!("session-{timestamp}.jsonl")),
-                session.get_cwd().clone(),
-                &PathInputOptions::default(),
-            )
-            .map_err(path_error)?
-        }
+    let file_path = if let Some(path) = output_path {
+        resolve_path(path.clone(), session.get_cwd().clone(), &PathInputOptions::default()).map_err(path_error)?
+    } else {
+        let timestamp = iso_time::now_iso_string().replace([':', '.'], "-");
+        resolve_path(
+            JsString::from(format!("session-{timestamp}.jsonl")),
+            session.get_cwd().clone(),
+            &PathInputOptions::default(),
+        )
+        .map_err(path_error)?
     };
     let directory = pi_coding_agent_base::utils::paths::node_dirname(&file_path);
     ensure_export_directory(&directory)?;
@@ -141,7 +138,7 @@ pub fn export_session_to_jsonl(
         if let JsValue::Object(object) = &mut value {
             object.insert(
                 "parentId".into(),
-                parent_id.clone().map(JsValue::String).unwrap_or(JsValue::Null),
+                parent_id.clone().map_or(JsValue::Null, JsValue::String),
             );
         }
         parent_id = entry.id().cloned();

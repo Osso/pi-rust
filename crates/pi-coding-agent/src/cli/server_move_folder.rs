@@ -249,8 +249,7 @@ pub async fn plan_missing_folder(cwd: &JsString) -> Result<FolderPlan, MoveError
 pub(crate) fn target_folder(path: &JsString) -> JsString {
     pi_js_compat::process_env::get("PI_SERVER_MOVE_TARGET_ROOT")
         .filter(|root| !root.is_empty())
-        .map(|root| node_join(root, path))
-        .unwrap_or_else(|| path.clone())
+        .map_or_else(|| path.clone(), |root| node_join(root, path))
 }
 
 async fn run_git(args: &[JsString]) -> Result<(), MoveError> {

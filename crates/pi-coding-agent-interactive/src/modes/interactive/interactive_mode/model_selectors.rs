@@ -102,7 +102,7 @@ impl InteractiveMode {
         let current_scope = if !session_scoped_models.is_empty() {
             Some(session_scoped_models)
         } else {
-            self.settings(|settings| settings.get_enabled_models())
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_enabled_models)
                 .filter(|patterns| !patterns.is_empty())
                 .map(|patterns| resolve_model_scope_from_models(&patterns, &available_models).scoped_models)
         };

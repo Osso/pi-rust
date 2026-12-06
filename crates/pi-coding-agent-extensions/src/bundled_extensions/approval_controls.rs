@@ -57,7 +57,7 @@ fn handle_sandbox_command(
     ctx.ui()?.notify(
         &format!(
             "Sandbox profile: {} ({})",
-            selection.profile.map(SandboxProfileName::as_str).unwrap_or("inherit"),
+            selection.profile.map_or("inherit", SandboxProfileName::as_str),
             scope_str(selection.scope)
         )
         .into(),

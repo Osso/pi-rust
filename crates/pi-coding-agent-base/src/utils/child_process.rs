@@ -355,17 +355,16 @@ async fn stop_child_process(
     state: &mut WaitState,
     kill_signal: rustix::process::Signal,
 ) -> io::Result<()> {
-    let status = match child.try_wait()? {
-        Some(status) => status,
-        None => {
-            if let Some(pid) = child.id().and_then(|pid| rustix::process::Pid::from_raw(pid as i32)) {
-                match rustix::process::kill_process(pid, kill_signal) {
-                    Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-                    Err(error) => return Err(error.into()),
-                }
+    let status = if let Some(status) = child.try_wait()? {
+        status
+    } else {
+        if let Some(pid) = child.id().and_then(|pid| rustix::process::Pid::from_raw(pid as i32)) {
+            match rustix::process::kill_process(pid, kill_signal) {
+                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+                Err(error) => return Err(error.into()),
             }
-            child.wait().await?
         }
+        child.wait().await?
     };
     state.record_exit(status);
     Ok(())
@@ -570,9 +569,7 @@ fn append(output: &mut ProcessOutput, stream: ProcessStream, bytes: &[u8], max_b
         ProcessStream::Stdout => &mut output.stdout,
         ProcessStream::Stderr => &mut output.stderr,
     };
-    let remaining = max_bytes
-        .map(|limit| limit.saturating_sub(output.len()))
-        .unwrap_or(bytes.len());
+    let remaining = max_bytes.map_or(bytes.len(), |limit| limit.saturating_sub(output.len()));
     let count = remaining.min(bytes.len());
     output.extend_from_slice(&bytes[..count]);
     count < bytes.len()

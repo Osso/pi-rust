@@ -904,12 +904,7 @@ impl Lexer {
         if blank_line {
             return (bullet_width as isize + 1, JsString::default());
         }
-        let search = line
-            .units()
-            .iter()
-            .position(|ch| *ch != 32)
-            .map(|i| i as isize)
-            .unwrap_or(-1);
+        let search = line.units().iter().position(|ch| *ch != 32).map_or(-1, |i| i as isize);
         let indent = if search > 4 { 1 } else { search };
         let content_start = usize::try_from(indent).unwrap_or(0);
         let item_contents = slice_utf16(line, content_start as isize, None);
@@ -953,8 +948,7 @@ impl Lexer {
                 .units()
                 .iter()
                 .position(|ch| *ch != 32)
-                .map(|i| i as isize)
-                .unwrap_or(-1);
+                .map_or(-1, |i| i as isize);
             if search >= indent || trim(&next).is_empty() {
                 item_contents.push_str("\n");
                 item_contents.push_str(slice_utf16(&next_without_tabs, indent, None));
@@ -967,8 +961,7 @@ impl Lexer {
                     .units()
                     .iter()
                     .position(|ch| *ch != 32)
-                    .map(|i| i as isize)
-                    .unwrap_or(-1);
+                    .map_or(-1, |i| i as isize);
                 if line_search >= 4
                     || is_match(&fences_begin, &line)
                     || is_match(&heading_begin, &line)

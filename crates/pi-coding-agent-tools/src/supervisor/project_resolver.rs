@@ -167,8 +167,8 @@ pub fn read_supervisor_project_config(path: &JsString) -> Result<SupervisorProje
         return Ok(SupervisorProjectConfig::new());
     }
     let bytes = std::fs::read(&encoded_path).map_err(|error| node_read_error(&error, path))?;
-    let parsed =
-        js_json::parse_lossless(String::from_utf8_lossy(&bytes).as_ref()).map_err(|error| error.into_message())?;
+    let parsed = js_json::parse_lossless(String::from_utf8_lossy(&bytes).as_ref())
+        .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
     let Some(object) = record(&parsed) else {
         return Err(js_format!("Supervisor project config must be an object: {}", path));
     };
@@ -213,12 +213,11 @@ fn resolve_supervisor_project_with(input: &ResolveSupervisorProjectInput<'_>) ->
     if let Some(project) = find_project_by_remote(input.config, input.remote_repository_names) {
         return Ok(project.clone());
     }
-    match input.remote_repository_names.first() {
-        Some(name) => Ok(last_segment(name).to_lowercase()),
-        None => {
-            let fallback = input.repository_root.unwrap_or(input.cwd);
-            Ok(node_basename(resolve(fallback)?))
-        }
+    if let Some(name) = input.remote_repository_names.first() {
+        Ok(last_segment(name).to_lowercase())
+    } else {
+        let fallback = input.repository_root.unwrap_or(input.cwd);
+        Ok(node_basename(resolve(fallback)?))
     }
 }
 

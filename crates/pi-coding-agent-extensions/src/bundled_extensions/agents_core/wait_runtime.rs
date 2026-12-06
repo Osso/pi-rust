@@ -96,7 +96,11 @@ impl WaitAgentsWakeWatcher {
     }
 
     async fn wait(self) -> WaitNotificationsWake {
-        if self.signal.as_ref().is_some_and(|signal| signal.aborted()) {
+        if self
+            .signal
+            .as_ref()
+            .is_some_and(pi_js_compat::abort::AbortSignal::aborted)
+        {
             return WaitNotificationsWake::Cancelled;
         }
         if self.tracked_agent_ids.is_empty() {

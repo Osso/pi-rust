@@ -75,10 +75,7 @@ impl RelayChannelFrame {
             ("senderSessionId", JsValue::String(self.sender_session_id.clone())),
             (
                 "senderAgentId",
-                self.sender_agent_id
-                    .clone()
-                    .map(JsValue::String)
-                    .unwrap_or(JsValue::Null),
+                self.sender_agent_id.clone().map_or(JsValue::Null, JsValue::String),
             ),
             ("body", JsValue::String(self.body.clone())),
             ("createdAt", JsValue::String(self.created_at.clone())),
@@ -603,9 +600,10 @@ fn not_running_notice_body(host: &JsString, inbound: &InboundRelayMailbox) -> Re
         Some(value) => js_json::to_js_string(value).map_err(ControlDbError::new)?,
     };
     let excerpt = first_line_excerpt(&body);
-    let session = match inbound.recipient.agent_id.as_ref() {
-        Some(agent_id) => js_format!("agent {} in session {}", agent_id, inbound.recipient.session_id),
-        None => js_format!("session {}", inbound.recipient.session_id),
+    let session = if let Some(agent_id) = inbound.recipient.agent_id.as_ref() {
+        js_format!("agent {} in session {}", agent_id, inbound.recipient.session_id)
+    } else {
+        js_format!("session {}", inbound.recipient.session_id)
     };
     Ok(js_format!(
         r#"Not delivered yet: {} on host {} is not running. "{}" stays queued for up to 24 hours until that session runs."#,

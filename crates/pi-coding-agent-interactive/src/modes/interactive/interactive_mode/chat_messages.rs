@@ -314,7 +314,7 @@ impl InteractiveMode {
 
     /// `renderProjectTrustWarningIfNeeded`.
     pub(super) fn render_project_trust_warning_if_needed(&self) {
-        if self.settings(|settings| settings.is_project_trusted())
+        if self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::is_project_trusted)
             || !crate::core::trust_manager::has_trust_requiring_project_resources(&self.cwd())
                 .unwrap_or_else(|error| throw_uncaught(ERROR, error.message().clone()))
         {

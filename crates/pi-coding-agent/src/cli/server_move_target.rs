@@ -256,7 +256,7 @@ fn probe(context: &CommandContext<'_>) -> ReceiveResult {
     result.insert("cwdExists".into(), JsValue::Bool(is_directory(&target_folder(&cwd))));
     result.insert(
         "existingSession".into(),
-        existing.map(JsValue::String).unwrap_or(JsValue::Null),
+        existing.map_or(JsValue::Null, JsValue::String),
     );
     context.respond(JsValue::Object(result));
     Ok(())
@@ -370,9 +370,7 @@ fn chunk(context: &CommandContext<'_>) -> ReceiveResult {
         .get_mut(index as usize)
         .ok_or_else(|| protocol_error("invalid_request", "index and data are required"))?;
     if offset != Some(file.written as f64) {
-        let received = offset
-            .map(|value| value.to_string())
-            .unwrap_or_else(|| "undefined".to_owned());
+        let received = offset.map_or_else(|| "undefined".to_owned(), |value| value.to_string());
         return Err(protocol_error(
             "invalid_request",
             format!("Expected offset {}, got {}", file.written, received),

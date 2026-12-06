@@ -34,17 +34,14 @@ fn toggle(enabled_ids: &EnabledIds, id: &JsString) -> Vec<JsString> {
     let Some(ids) = enabled_ids else {
         return vec![id.to_owned()];
     };
-    match ids.iter().position(|enabled| enabled == id) {
-        Some(index) => {
-            let mut result = ids.clone();
-            result.remove(index);
-            result
-        }
-        None => {
-            let mut result = ids.clone();
-            result.push(id.to_owned());
-            result
-        }
+    if let Some(index) = ids.iter().position(|enabled| enabled == id) {
+        let mut result = ids.clone();
+        result.remove(index);
+        result
+    } else {
+        let mut result = ids.clone();
+        result.push(id.to_owned());
+        result
     }
 }
 

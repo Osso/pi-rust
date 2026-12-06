@@ -672,9 +672,10 @@ pub fn node_rm_recursive_error_record(error: &io::Error, path: &JsString) -> Nod
         Some(errno) if errno == Errno::NOTDIR.raw_os_error() => (errno, "ENOTDIR", "Not a directory:".to_owned()),
         Some(errno) if errno == Errno::ACCESS.raw_os_error() => (errno, "EACCES", "Permission denied:".to_owned()),
         other => {
-            let description = other
-                .map(|errno| nix::errno::Errno::from_raw(errno).desc().to_owned())
-                .unwrap_or_else(|| error.to_string());
+            let description = other.map_or_else(
+                || error.to_string(),
+                |errno| nix::errno::Errno::from_raw(errno).desc().to_owned(),
+            );
             (-4094, "", format!("Unknown error: {description}"))
         }
     };
@@ -693,9 +694,7 @@ pub fn node_rm_recursive_error_record(error: &io::Error, path: &JsString) -> Nod
 /// `ErrorKind` mapping for errors std constructs without an errno.
 pub fn node_error_code(error: &io::Error) -> String {
     match error.raw_os_error() {
-        Some(code) => node_errno_name(code)
-            .map(str::to_owned)
-            .unwrap_or_else(|| unknown_system_error(code)),
+        Some(code) => node_errno_name(code).map_or_else(|| unknown_system_error(code), str::to_owned),
         None => error_kind_code(error.kind()).to_owned(),
     }
 }
@@ -712,8 +711,7 @@ pub fn node_errno_description(code: i32) -> String {
     LIBUV_ERRORS
         .iter()
         .find_map(|(errno, _, description)| (*errno == code).then_some(*description))
-        .map(str::to_owned)
-        .unwrap_or_else(|| unknown_system_error(code))
+        .map_or_else(|| unknown_system_error(code), str::to_owned)
 }
 
 fn unknown_system_error(code: i32) -> String {

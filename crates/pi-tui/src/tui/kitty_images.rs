@@ -42,7 +42,7 @@ fn extract_kitty_image_ids(line: &JsString) -> Vec<u32> {
 }
 
 fn extract_kitty_image_rows(line: &JsString) -> usize {
-    parse_kitty_image_header(line).map(|header| header.rows).unwrap_or(1)
+    parse_kitty_image_header(line).map_or(1, |header| header.rows)
 }
 
 pub(super) fn collect_kitty_image_ids(lines: &[JsString]) -> Vec<u32> {
@@ -62,7 +62,7 @@ pub(super) fn delete_kitty_images(ids: &[u32]) -> JsString {
 }
 
 pub(super) fn get_kitty_image_reserved_rows(lines: &[JsString], index: usize, max_index: usize) -> usize {
-    let rows = lines.get(index).map(extract_kitty_image_rows).unwrap_or(1);
+    let rows = lines.get(index).map_or(1, extract_kitty_image_rows);
     if rows <= 1 {
         return 1;
     }

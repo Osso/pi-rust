@@ -482,8 +482,7 @@ fn compile_mode_bounds(
         def.begin
             .as_ref()
             .or(def.match_.as_ref())
-            .map(Pattern::source)
-            .unwrap_or(BOUNDARY)
+            .map_or(BOUNDARY, Pattern::source)
             .into()
     };
     let end = if def.end_same_as_begin {

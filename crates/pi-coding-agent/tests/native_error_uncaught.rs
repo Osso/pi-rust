@@ -7,7 +7,7 @@ use serde_json::Value;
 
 #[test]
 fn native_errors_keep_constructor_string_behavior_at_uncaught_boundary() {
-    let script = r#"
+    let script = r"
 const {codes:{ERR_SYSTEM_ERROR}}=require('internal/errors');
 const units=text=>Array.from({length:text.length},(_,i)=>text.charCodeAt(i));
 const output=[];
@@ -18,7 +18,7 @@ for(const system of [false,true]) for(const name of ['Renamed'+String.fromCharCo
  output.push({text:units(String(error)),message:units(error.message),isError:error instanceof Error});
 }
 console.log(JSON.stringify(output));
-"#;
+";
     let source = std::process::Command::new("node")
         .args(["--expose-internals", "-e", script])
         .output()

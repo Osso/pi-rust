@@ -40,9 +40,10 @@ impl InteractiveMode {
         let Some(tag) = Self::get_autocomplete_source_tag(source_info) else {
             return description.cloned();
         };
-        Some(match description {
-            Some(description) => js_format!("[{}] {}", tag, description),
-            None => js_format!("[{}]", tag),
+        Some(if let Some(description) = description {
+            js_format!("[{}] {}", tag, description)
+        } else {
+            js_format!("[{}]", tag)
         })
     }
 
@@ -124,7 +125,7 @@ impl InteractiveMode {
             commands.push(CommandEntry::Command(slash));
         }
 
-        if self.settings(|settings| settings.get_enable_skill_commands()) {
+        if self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_enable_skill_commands) {
             let skills = self.session().resource_loader().get_skills();
             for skill in skills.skills {
                 let mut slash = SlashCommand::new(js_format!("skill:{}", skill.name));
@@ -175,64 +176,61 @@ impl InteractiveMode {
             self.editor_container.borrow_mut().clear();
         }
 
-        let next_editor: Rc<RefCell<dyn EditorComponent>> = match factory {
-            Some(factory) => {
-                let new_editor = factory(
-                    self.new_extension_ui_tui(),
-                    crate::modes::interactive::theme::get_editor_theme(),
-                    self.keybindings.clone(),
-                );
-                {
-                    let mut default_editor = self.default_editor.borrow_mut();
-                    let on_submit = default_editor.editor_mut().on_submit.clone();
-                    let on_change = default_editor.editor_mut().on_change.clone();
-                    let border_color = default_editor.get_border_color();
-                    let padding_x = default_editor.get_padding_x();
-                    let autocomplete_max_visible = default_editor.get_autocomplete_max_visible();
-                    let on_escape = default_editor.on_escape.clone();
-                    let on_ctrl_d = default_editor.on_ctrl_d.clone();
-                    let on_paste_image = default_editor.on_paste_image.clone();
-                    let action_handlers = default_editor.action_handlers.clone();
-                    drop(default_editor);
+        let next_editor: Rc<RefCell<dyn EditorComponent>> = if let Some(factory) = factory {
+            let new_editor = factory(
+                self.new_extension_ui_tui(),
+                crate::modes::interactive::theme::get_editor_theme(),
+                self.keybindings.clone(),
+            );
+            {
+                let mut default_editor = self.default_editor.borrow_mut();
+                let on_submit = default_editor.editor_mut().on_submit.clone();
+                let on_change = default_editor.editor_mut().on_change.clone();
+                let border_color = default_editor.get_border_color();
+                let padding_x = default_editor.get_padding_x();
+                let autocomplete_max_visible = default_editor.get_autocomplete_max_visible();
+                let on_escape = default_editor.on_escape.clone();
+                let on_ctrl_d = default_editor.on_ctrl_d.clone();
+                let on_paste_image = default_editor.on_paste_image.clone();
+                let action_handlers = default_editor.action_handlers.clone();
+                drop(default_editor);
 
-                    let mut editor = new_editor.borrow_mut();
-                    editor.set_text(&current_text)?;
-                    editor.set_border_color(border_color);
-                    editor.set_padding_x(padding_x);
-                    editor.set_autocomplete_max_visible(autocomplete_max_visible);
-                    if let Some(provider) = self.autocomplete_provider.borrow().clone() {
-                        editor.set_autocomplete_provider(provider);
+                let mut editor = new_editor.borrow_mut();
+                editor.set_text(&current_text)?;
+                editor.set_border_color(border_color);
+                editor.set_padding_x(padding_x);
+                editor.set_autocomplete_max_visible(autocomplete_max_visible);
+                if let Some(provider) = self.autocomplete_provider.borrow().clone() {
+                    editor.set_autocomplete_provider(provider);
+                }
+                if let Some(custom) = editor.as_any_mut().and_then(|any| any.downcast_mut::<CustomEditor>()) {
+                    custom.editor_mut().on_submit = on_submit;
+                    custom.editor_mut().on_change = on_change;
+                    if custom.on_escape.is_none() {
+                        custom.on_escape = on_escape;
                     }
-                    if let Some(custom) = editor.as_any_mut().and_then(|any| any.downcast_mut::<CustomEditor>()) {
-                        custom.editor_mut().on_submit = on_submit;
-                        custom.editor_mut().on_change = on_change;
-                        if custom.on_escape.is_none() {
-                            custom.on_escape = on_escape;
-                        }
-                        if custom.on_ctrl_d.is_none() {
-                            custom.on_ctrl_d = on_ctrl_d;
-                        }
-                        if custom.on_paste_image.is_none() {
-                            custom.on_paste_image = on_paste_image;
-                        }
-                        if custom.on_extension_shortcut.is_none() {
-                            let default_editor = Rc::clone(&self.default_editor);
-                            custom.on_extension_shortcut = Some(Rc::new(move |data| {
-                                let shortcut = default_editor.borrow().on_extension_shortcut.clone();
-                                shortcut.is_some_and(|shortcut| shortcut(data))
-                            }));
-                        }
-                        for (action, handler) in action_handlers {
-                            custom.action_handlers.insert(action, handler);
-                        }
+                    if custom.on_ctrl_d.is_none() {
+                        custom.on_ctrl_d = on_ctrl_d;
+                    }
+                    if custom.on_paste_image.is_none() {
+                        custom.on_paste_image = on_paste_image;
+                    }
+                    if custom.on_extension_shortcut.is_none() {
+                        let default_editor = Rc::clone(&self.default_editor);
+                        custom.on_extension_shortcut = Some(Rc::new(move |data| {
+                            let shortcut = default_editor.borrow().on_extension_shortcut.clone();
+                            shortcut.is_some_and(|shortcut| shortcut(data))
+                        }));
+                    }
+                    for (action, handler) in action_handlers {
+                        custom.action_handlers.insert(action, handler);
                     }
                 }
-                new_editor
             }
-            None => {
-                self.default_editor.borrow_mut().set_text(&current_text);
-                self.default_editor.clone()
-            }
+            new_editor
+        } else {
+            self.default_editor.borrow_mut().set_text(&current_text);
+            self.default_editor.clone()
         };
 
         let handle: ComponentRef = component(AnyEditorHandle(Rc::clone(&next_editor)));

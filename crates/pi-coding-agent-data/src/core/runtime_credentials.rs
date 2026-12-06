@@ -9,7 +9,7 @@ use pi_ai::auth::types::{ApiKeyCredential, AuthError, Credential, CredentialModi
 use pi_ai::request::BoxFuture;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Async credential-store overlay for runtime API keys (`RuntimeCredentials`).

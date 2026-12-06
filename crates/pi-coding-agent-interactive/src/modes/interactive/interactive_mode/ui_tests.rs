@@ -4905,8 +4905,7 @@ async fn resume_selector_switches_to_the_selected_session() {
                 ready = mode.active_session_selector.borrow().as_ref().is_some_and(|selector| {
                     selector
                         .try_lock()
-                        .map(|selector| selector.session_list().borrow().get_selected_session_path().is_some())
-                        .unwrap_or(false)
+                        .is_ok_and(|selector| selector.session_list().borrow().get_selected_session_path().is_some())
                 });
                 if ready {
                     break;
@@ -11008,7 +11007,11 @@ async fn disabling_terminal_progress_clears_the_active_indicator() {
             );
             settings_component.borrow_mut().handle_input(&JsString::from("\r"));
 
-            assert!(!mode.settings(|settings| settings.get_show_terminal_progress()));
+            assert!(
+                !mode.settings(
+                    pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_terminal_progress
+                )
+            );
             assert_eq!(terminal.borrow().progress.last(), Some(&false));
             mode.stop().unwrap();
         })
@@ -11629,7 +11632,10 @@ async fn registered_header_expands_with_resources_and_chat_and_restores_builtin(
             mode.set_tools_expanded(false).unwrap();
             assert_eq!(mode.header_container.borrow_mut().render(100), compact);
             assert_header_expansion_children(&mode, false);
-            assert_eq!(mode.settings(|settings| settings.get_output_pad()), 1);
+            assert_eq!(
+                mode.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_output_pad),
+                1
+            );
             mode.stop().unwrap();
         })
         .await;

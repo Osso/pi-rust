@@ -156,5 +156,11 @@ fn supervisor_response_rendering_shows_the_decision_and_hides_answer_reasons() {
         &render_context(advisory_args),
     )
     .expect("rendered result");
-    assert!(empty_result.borrow_mut().render(120).iter().all(|line| line.is_empty()));
+    assert!(
+        empty_result
+            .borrow_mut()
+            .render(120)
+            .iter()
+            .all(pi_js_compat::js_json::JsString::is_empty)
+    );
 }

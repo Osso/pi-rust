@@ -50,18 +50,14 @@ fn auth_value(auth: ResolvedRequestAuth) -> JsValue {
     }
 }
 fn read_command_count(request: &JsValue) -> usize {
-    request
-        .get("witness")
-        .and_then(JsValue::as_string)
-        .map(|path| {
-            let path = std::path::PathBuf::from(path.to_utf8().unwrap());
-            if path.exists() {
-                std::fs::read(path).unwrap().len()
-            } else {
-                0
-            }
-        })
-        .unwrap_or(0)
+    request.get("witness").and_then(JsValue::as_string).map_or(0, |path| {
+        let path = std::path::PathBuf::from(path.to_utf8().unwrap());
+        if path.exists() {
+            std::fs::read(path).unwrap().len()
+        } else {
+            0
+        }
+    })
 }
 
 #[tokio::test]

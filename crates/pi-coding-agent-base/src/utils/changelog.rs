@@ -251,7 +251,7 @@ pub fn parse_changelog(changelog_path: &str) -> Vec<ChangelogEntry> {
     let mut headings = HEADING.find_iter(&content).peekable();
     let mut entries = Vec::new();
     while let Some(heading) = headings.next() {
-        let end = headings.peek().map_or(content.len(), |next| next.start());
+        let end = headings.peek().map_or(content.len(), regex::Match::start);
         if let Some(entry) = parse_section(&content[heading.start()..end]) {
             entries.push(entry);
         }

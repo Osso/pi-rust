@@ -35,7 +35,13 @@ pub(super) fn start(
             for block in output["content"].as_array_mut().expect("content") {
                 block.as_object_mut().expect("block").shift_remove("index");
             }
-            let reason = if options.stream.request.signal.as_ref().is_some_and(|s| s.aborted()) {
+            let reason = if options
+                .stream
+                .request
+                .signal
+                .as_ref()
+                .is_some_and(pi_js_compat::abort::AbortSignal::aborted)
+            {
                 "aborted"
             } else {
                 "error"
@@ -145,7 +151,13 @@ async fn drive(
             _ => {}
         }
     }
-    if options.stream.request.signal.as_ref().is_some_and(|s| s.aborted()) {
+    if options
+        .stream
+        .request
+        .signal
+        .as_ref()
+        .is_some_and(pi_js_compat::abort::AbortSignal::aborted)
+    {
         return Err("Request was aborted".into());
     }
     Ok(())

@@ -326,9 +326,7 @@ impl DefaultPackageManager {
                 current = node_dirname(&current);
                 continue;
             }
-            let empty = std::fs::read_dir(encode_node_utf8(&current))
-                .map(|mut entries| entries.next().is_none())
-                .unwrap_or(false);
+            let empty = std::fs::read_dir(encode_node_utf8(&current)).is_ok_and(|mut entries| entries.next().is_none());
             if !empty {
                 break;
             }
@@ -531,9 +529,10 @@ impl DefaultPackageManager {
         let root = Self::resolve_managed_path(&temp_folder, &[prefix])?;
         let suffix = suffix.cloned().unwrap_or_default();
         let reference = reference.filter(|reference| !reference.is_empty());
-        let hash_input = match reference {
-            Some(reference) => js_format!("{}-{}@{}", prefix, suffix, reference),
-            None => js_format!("{}-{}", prefix, suffix),
+        let hash_input = if let Some(reference) = reference {
+            js_format!("{}-{}@{}", prefix, suffix, reference)
+        } else {
+            js_format!("{}-{}", prefix, suffix)
         };
         let mut hasher = Sha256::new();
         hasher.update(encode_node_utf8(&hash_input).as_bytes());

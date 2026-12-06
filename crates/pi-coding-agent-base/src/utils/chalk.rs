@@ -331,7 +331,7 @@ fn terminal_level(env: &BTreeMap<String, String>) -> Option<Level> {
         return Some(Level::Ansi16m);
     }
 
-    let term = env.get("TERM").map(String::as_str).unwrap_or("");
+    let term = env.get("TERM").map_or("", String::as_str);
     if matches!(term, "xterm-kitty" | "xterm-ghostty" | "wezterm") {
         return Some(Level::Ansi16m);
     }
@@ -355,8 +355,9 @@ fn iterm_level(env: &BTreeMap<String, String>) -> Level {
     let major = env
         .get("TERM_PROGRAM_VERSION")
         .and_then(|version| version.split('.').next())
-        .map(|version| pi_js_compat::number::parse_int(&version.encode_utf16().collect::<Vec<_>>(), 10))
-        .unwrap_or(0.0);
+        .map_or(0.0, |version| {
+            pi_js_compat::number::parse_int(&version.encode_utf16().collect::<Vec<_>>(), 10)
+        });
 
     if major >= 3.0 { Level::Ansi16m } else { Level::Ansi256 }
 }

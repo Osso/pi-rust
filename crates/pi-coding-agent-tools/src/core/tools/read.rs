@@ -1330,10 +1330,10 @@ fn format_read_truncation(truncation: &JsValue) -> JsString {
 }
 
 fn truncation_field_text(truncation: &JsValue, field: &str) -> JsString {
-    truncation
-        .get(field)
-        .map(|value| json::to_js_string(value).expect("read truncation numeric fields are string-coercible"))
-        .unwrap_or_else(|| "undefined".into())
+    truncation.get(field).map_or_else(
+        || "undefined".into(),
+        |value| json::to_js_string(value).expect("read truncation numeric fields are string-coercible"),
+    )
 }
 
 /// `renderCall` for the read tool.

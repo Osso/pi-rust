@@ -150,12 +150,11 @@ pub(crate) fn wrap_on_diagnostic(
 ) -> OnDiagnostic {
     Arc::new(move |event, model| {
         logger.append_error(&event, &model, &context);
-        match &callback {
-            Some(callback) => callback(event, model),
-            None => {
-                let completed: BoxFuture<'static, Result<(), CallbackError>> = Box::pin(async { Ok(()) });
-                Ok(completed)
-            }
+        if let Some(callback) = &callback {
+            callback(event, model)
+        } else {
+            let completed: BoxFuture<'static, Result<(), CallbackError>> = Box::pin(async { Ok(()) });
+            Ok(completed)
         }
     })
 }

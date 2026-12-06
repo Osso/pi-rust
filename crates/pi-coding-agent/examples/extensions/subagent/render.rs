@@ -112,8 +112,7 @@ pub fn call(args: &Value, th: &Theme, _: &ToolRenderContext) -> ComponentRef {
     let task = args["task"]
         .as_string()
         .filter(|s| !s.is_empty())
-        .map(|s| preview(s, 60))
-        .unwrap_or_else(|| "...".into());
+        .map_or_else(|| "...".into(), |s| preview(s, 60));
     txt(th.fg(C::ToolTitle, th.bold("subagent "))
         + &th.fg(C::Accent, agent)
         + &th.fg(C::Muted, &js_format!(" [{}]", scope))

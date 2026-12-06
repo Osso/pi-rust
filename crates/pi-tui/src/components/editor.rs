@@ -323,10 +323,7 @@ impl Editor {
             .unwrap_or_default();
         let prompt_cell = tui.create_fixed_cell();
         let padding_x = options.padding_x.filter(|padding| *padding != usize::MAX).unwrap_or(0);
-        let autocomplete_max_visible = options
-            .autocomplete_max_visible
-            .map(|max| max.clamp(3, 20))
-            .unwrap_or(5);
+        let autocomplete_max_visible = options.autocomplete_max_visible.map_or(5, |max| max.clamp(3, 20));
         let mut editor = Self {
             state: EditorState::empty(),
             focused: false,
@@ -1044,12 +1041,11 @@ fn wrap_overflowing_line(line: &JsString, max_width: usize, pre_segmented: Optio
         }];
     }
     let generated;
-    let segments = match pre_segmented {
-        Some(segments) => segments,
-        None => {
-            generated = split_text_segments(line);
-            &generated
-        }
+    let segments = if let Some(segments) = pre_segmented {
+        segments
+    } else {
+        generated = split_text_segments(line);
+        &generated
     };
     let mut chunks = Vec::new();
     let mut current_width = 0;

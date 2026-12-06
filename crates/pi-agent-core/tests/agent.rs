@@ -620,7 +620,7 @@ async fn passes_active_abort_signal_to_subscribers() {
             });
             tokio::spawn(async move {
                 loop {
-                    if signal.as_ref().is_some_and(|signal| signal.aborted()) {
+                    if signal.as_ref().is_some_and(pi_js_compat::abort::AbortSignal::aborted) {
                         sender.push(AssistantMessageEvent::Error {
                             reason: pi_ai::types::ErrorReason::Aborted,
                             error: text_assistant("Aborted"),
@@ -672,7 +672,7 @@ async fn aborts_active_model_request_when_steering_is_queued() {
             });
             tokio::spawn(async move {
                 loop {
-                    if signal.as_ref().is_some_and(|signal| signal.aborted()) {
+                    if signal.as_ref().is_some_and(pi_js_compat::abort::AbortSignal::aborted) {
                         sender.push(AssistantMessageEvent::Error {
                             reason: pi_ai::types::ErrorReason::Aborted,
                             error: text_assistant("Aborted"),
@@ -914,7 +914,7 @@ async fn reset_during_pending_response_keeps_run_reserved_and_completes() {
         agent
             .messages()
             .iter()
-            .map(|message| message.role())
+            .map(pi_agent_core::AgentMessage::role)
             .collect::<Vec<_>>(),
         vec!["user"]
     );
@@ -929,7 +929,7 @@ async fn reset_during_pending_response_keeps_run_reserved_and_completes() {
         agent
             .messages()
             .iter()
-            .map(|message| message.role())
+            .map(pi_agent_core::AgentMessage::role)
             .collect::<Vec<_>>(),
         vec!["assistant"]
     );
@@ -945,7 +945,7 @@ async fn aborting_agent() -> Agent {
             });
             tokio::spawn(async move {
                 loop {
-                    if signal.as_ref().is_some_and(|signal| signal.aborted()) {
+                    if signal.as_ref().is_some_and(pi_js_compat::abort::AbortSignal::aborted) {
                         sender.push(AssistantMessageEvent::Error {
                             reason: pi_ai::types::ErrorReason::Aborted,
                             error: text_assistant("Aborted"),
@@ -1063,7 +1063,7 @@ async fn continue_keeps_one_at_a_time_steering_from_assistant_tail() {
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
-        .map(|message| message.role())
+        .map(pi_agent_core::AgentMessage::role)
         .collect();
     assert_eq!(recent, vec!["user", "assistant", "user", "assistant"]);
     assert_eq!(response_count.load(Ordering::SeqCst), 2);
@@ -1186,8 +1186,12 @@ async fn forwards_should_stop_after_turn_through_agent_options() {
             ..Default::default()
         }),
         should_stop_after_turn: Some(Arc::new(move |context| {
-            *callback_roles_hook.lock().unwrap() =
-                context.context.messages.iter().map(|message| message.role()).collect();
+            *callback_roles_hook.lock().unwrap() = context
+                .context
+                .messages
+                .iter()
+                .map(pi_agent_core::AgentMessage::role)
+                .collect();
             Box::pin(async { Ok(true) })
         })),
         stream_fn: Some({
@@ -1275,7 +1279,7 @@ async fn prompt_accepts_agent_messages_and_batches() {
         .await
         .unwrap();
     let messages = agent.messages();
-    let roles: Vec<JsString> = messages.iter().map(|message| message.role()).collect();
+    let roles: Vec<JsString> = messages.iter().map(pi_agent_core::AgentMessage::role).collect();
     assert_eq!(roles, vec!["user", "assistant", "user", "user", "assistant"]);
 }
 

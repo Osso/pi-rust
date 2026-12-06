@@ -159,7 +159,7 @@ pub fn requests_json(requests: &[HttpRequest]) -> Vec<Value> {
             object.insert("method".to_owned(), Value::String(request.method.clone()));
             object.insert("url".to_owned(), Value::String(request.url.clone()));
             object.insert("headers".to_owned(), serde_json::to_value(headers).expect("headers"));
-            object.insert("body".to_owned(), body.map(Value::String).unwrap_or(Value::Null));
+            object.insert("body".to_owned(), body.map_or(Value::Null, Value::String));
             Value::Object(object)
         })
         .collect()

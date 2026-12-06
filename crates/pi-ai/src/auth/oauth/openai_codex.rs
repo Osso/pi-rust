@@ -481,19 +481,18 @@ async fn start_local_server(host: &JsString, state: String) -> LocalServer {
             )
         }) as crate::request::BoxFuture<'static, CallbackReply>
     });
-    match start_callback_server(host, 1455, handler).await {
-        Ok(server) => LocalServer {
+    if let Ok(server) = start_callback_server(host, 1455, handler).await {
+        LocalServer {
             server: Some(server),
             receiver,
             settle,
-        },
-        Err(_) => {
-            settle_local(&settle, None);
-            LocalServer {
-                server: None,
-                receiver,
-                settle,
-            }
+        }
+    } else {
+        settle_local(&settle, None);
+        LocalServer {
+            server: None,
+            receiver,
+            settle,
         }
     }
 }

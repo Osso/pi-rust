@@ -98,8 +98,7 @@ impl ProviderRetryOptions {
             max_retries: options
                 .max_retries
                 .filter(|retries| *retries > 0.0)
-                .map(|retries| retries as usize)
-                .unwrap_or(0),
+                .map_or(0, |retries| retries as usize),
             max_retry_delay_ms: Some(0.0),
             signal: options.signal.clone(),
         }
@@ -218,18 +217,15 @@ async fn abortable_sleep(delay_ms: f64, signal: Option<&AbortSignal>) -> Result<
     }
 
     let delay = Duration::try_from_secs_f64((delay_ms.max(0.0)) / 1000.0).unwrap_or(Duration::ZERO);
-    match signal {
-        Some(signal) => {
-            tokio::select! {
-                biased;
-                _ = signal.wait() => Err(AbortError::new()),
-                _ = tokio::time::sleep(delay) => Ok(()),
-            }
+    if let Some(signal) = signal {
+        tokio::select! {
+            biased;
+            _ = signal.wait() => Err(AbortError::new()),
+            _ = tokio::time::sleep(delay) => Ok(()),
         }
-        None => {
-            tokio::time::sleep(delay).await;
-            Ok(())
-        }
+    } else {
+        tokio::time::sleep(delay).await;
+        Ok(())
     }
 }
 

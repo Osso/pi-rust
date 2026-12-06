@@ -1024,19 +1024,14 @@ impl SessionEntry {
     }
 
     fn set_parent_id(&mut self, parent_id: Option<JsString>) {
-        self.object_mut().insert(
-            "parentId".into(),
-            parent_id.map(JsValue::String).unwrap_or(JsValue::Null),
-        );
+        self.object_mut()
+            .insert("parentId".into(), parent_id.map_or(JsValue::Null, JsValue::String));
     }
 
     fn set_id_parent(&mut self, id: JsString, parent_id: Option<JsString>) {
         let object = self.object_mut();
         object.insert("id".into(), JsValue::String(id));
-        object.insert(
-            "parentId".into(),
-            parent_id.map(JsValue::String).unwrap_or(JsValue::Null),
-        );
+        object.insert("parentId".into(), parent_id.map_or(JsValue::Null, JsValue::String));
     }
 
     fn set_hook_role_to_custom(&mut self) {

@@ -75,12 +75,11 @@ impl Text {
     }
 
     fn pad_to_width(&self, line: &JsString, width: usize) -> JsString {
-        match &self.custom_bg_fn {
-            Some(bg_fn) => apply_background_to_line(line, width, |text| bg_fn(text)),
-            None => {
-                let padding_needed = width.saturating_sub(visible_width(line));
-                line.clone() + " ".repeat(padding_needed)
-            }
+        if let Some(bg_fn) = &self.custom_bg_fn {
+            apply_background_to_line(line, width, |text| bg_fn(text))
+        } else {
+            let padding_needed = width.saturating_sub(visible_width(line));
+            line.clone() + " ".repeat(padding_needed)
         }
     }
 

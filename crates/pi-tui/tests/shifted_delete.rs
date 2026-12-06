@@ -42,7 +42,7 @@ fn assert_edit(key: &str, expected: &str) {
 
 #[test]
 fn default_character_deletion_aliases_remove_one_grapheme_and_support_undo() {
-    let _guard = REGISTRY.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_keybindings(KeybindingsManager::new(tui_keybindings(), Vec::new()));
     for &key in BACKWARD {
         assert_edit(key, "ae\u{301}d");
@@ -54,7 +54,7 @@ fn default_character_deletion_aliases_remove_one_grapheme_and_support_undo() {
 
 #[test]
 fn configured_character_deletion_replaces_all_default_aliases_in_both_components() {
-    let _guard = REGISTRY.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     set_keybindings(KeybindingsManager::new(
         tui_keybindings(),
         vec![

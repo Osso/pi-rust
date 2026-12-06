@@ -158,9 +158,10 @@ fn find_target_session_id(
 }
 
 fn queued_message_line(id: i64, target_session_id: Option<&JsString>) -> JsString {
-    match target_session_id {
-        Some(session_id) => js_format!("queued {} for session {}\n", id, session_id),
-        None => js_format!("queued {}\n", id),
+    if let Some(session_id) = target_session_id {
+        js_format!("queued {} for session {}\n", id, session_id)
+    } else {
+        js_format!("queued {}\n", id)
     }
 }
 
@@ -218,8 +219,7 @@ fn parse_send_command(args: &[String]) -> Option<ParsedSendCommand> {
             index += 1;
             let parsed_pid = args
                 .get(index)
-                .map(|raw| pi_js_compat::number::parse_number(raw))
-                .unwrap_or(f64::NAN);
+                .map_or(f64::NAN, |raw| pi_js_compat::number::parse_number(raw));
             if parsed_pid <= 0.0 || parsed_pid.fract() != 0.0 {
                 return None;
             }

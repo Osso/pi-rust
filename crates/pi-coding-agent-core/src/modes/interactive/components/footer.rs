@@ -122,12 +122,14 @@ impl FooterComponent {
             cost: 0.0,
             latest_cache_hit_rate: None,
             context_usage,
-            session_name: session_manager.as_ref().and_then(|manager| manager.get_session_name()),
+            session_name: session_manager.as_ref().and_then(
+                pi_coding_agent_tools::core::readonly_session_manager::ReadonlySessionManager::get_session_name,
+            ),
         };
         let mut usage_totals = create_usage_totals();
         let entries = session_manager
             .as_ref()
-            .map(|manager| manager.get_entries())
+            .map(pi_coding_agent_tools::core::readonly_session_manager::ReadonlySessionManager::get_entries)
             .unwrap_or_default();
         for entry in entries {
             if let Some(KnownSessionEntry::Message(message)) = entry.known().as_deref()
@@ -152,12 +154,11 @@ impl FooterComponent {
 
 impl FooterComponent {
     pub fn render_checked(&mut self, width: usize) -> Result<Vec<JsString>, CallbackError> {
-        let (displayed_model, displayed_thinking_level) = match &self.session_override {
-            Some(view) => (view.model.clone(), view.thinking_level.clone()),
-            None => {
-                let (model, level) = self.session.agent().model_and_thinking_level();
-                (Some(model), level.as_str().into())
-            }
+        let (displayed_model, displayed_thinking_level) = if let Some(view) = &self.session_override {
+            (view.model.clone(), view.thinking_level.clone())
+        } else {
+            let (model, level) = self.session.agent().model_and_thinking_level();
+            (Some(model), level.as_str().into())
         };
         let session_data = self.get_session_data();
 

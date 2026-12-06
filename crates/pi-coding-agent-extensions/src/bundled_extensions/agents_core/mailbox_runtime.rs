@@ -651,17 +651,16 @@ fn mark_failed_mailbox_transport_message(
 ) -> Result<AgentMailboxMessage, HandlerError> {
     let error = "Runtime mailbox transport is unavailable.";
     Ok(
-        match store
+        if let Some(failed) = store
             .mark_mailbox_message_failed(&message.id, error)
             .map_err(|error| HandlerError::new(error.message))?
         {
-            Some(failed) => failed,
-            None => {
-                let mut failed = message.clone();
-                failed.error = Some(error.into());
-                failed.status = MailboxMessageStatusValue::Failed;
-                failed
-            }
+            failed
+        } else {
+            let mut failed = message.clone();
+            failed.error = Some(error.into());
+            failed.status = MailboxMessageStatusValue::Failed;
+            failed
         },
     )
 }
@@ -784,8 +783,7 @@ fn enqueue_lifecycle_runtime_mailbox_message(
     let sender_session_id = agent
         .as_ref()
         .and_then(|agent| agent.transcript.as_ref())
-        .map(|transcript| transcript.session_id.clone())
-        .unwrap_or(current_session_id);
+        .map_or(current_session_id, |transcript| transcript.session_id.clone());
     enqueue_runtime_mailbox_message(
         &control_db_path,
         &EnqueueRuntimeMailboxMessageInput {

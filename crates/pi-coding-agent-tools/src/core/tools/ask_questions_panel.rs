@@ -361,8 +361,7 @@ impl QuestionPanel {
             answer
                 .custom
                 .as_ref()
-                .map(|text| js_format!("✎ Other: {}", text))
-                .unwrap_or_else(|| "  Other".into()),
+                .map_or_else(|| "  Other".into(), |text| js_format!("✎ Other: {}", text)),
         );
         rows.into_iter()
             .enumerate()

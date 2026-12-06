@@ -283,7 +283,7 @@ pub fn get_detached_pyrun_runner_invocation(
 /// `launchDetachedPyrunRunner`.
 pub fn launch_detached_pyrun_runner(manifest_path: &JsString, cgroup: Option<&str>) -> Result<u32, JsString> {
     use crate::core::detached_runner_scope::{read_own_cgroup, runner_invocation_outside_service};
-    let cgroup = cgroup.map(str::to_owned).unwrap_or_else(read_own_cgroup);
+    let cgroup = cgroup.map_or_else(read_own_cgroup, str::to_owned);
     let invocation = get_detached_pyrun_runner_invocation(
         manifest_path,
         &DetachedPyrunRunnerInvocationOptions {
@@ -354,21 +354,18 @@ pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Optio
         inherited_process_group_id: Some(std::process::id()),
         ..manifest.data.runner_options.clone()
     };
-    let outcome = match &manifest.data.session_socket_path {
-        Some(socket_path) => {
-            let client = super::session_proxy::PyrunSessionClient::new(
-                std::path::PathBuf::from(encode_node_utf8(socket_path)),
-                manifest.data.supervisor_process_identity.clone(),
-                session_cwd(&manifest.data)?,
-            );
-            run_detached_pyrun_settlement(&manifest, &client).await
-        }
-        None => {
-            let runner = PyrunRunnerClient::new(runner_options);
-            let outcome = run_detached_pyrun_settlement(&manifest, &runner).await;
-            runner.dispose();
-            outcome
-        }
+    let outcome = if let Some(socket_path) = &manifest.data.session_socket_path {
+        let client = super::session_proxy::PyrunSessionClient::new(
+            std::path::PathBuf::from(encode_node_utf8(socket_path)),
+            manifest.data.supervisor_process_identity.clone(),
+            session_cwd(&manifest.data)?,
+        );
+        run_detached_pyrun_settlement(&manifest, &client).await
+    } else {
+        let runner = PyrunRunnerClient::new(runner_options);
+        let outcome = run_detached_pyrun_settlement(&manifest, &runner).await;
+        runner.dispose();
+        outcome
     };
     release_control_db.release();
     outcome

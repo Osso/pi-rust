@@ -167,7 +167,7 @@ fn matching_session_files(
     let mut entries = entries
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| filesystem_error(&error, "scandir", session_dir))?;
-    entries.sort_by_key(|entry| entry.file_name());
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     let mut matching = Vec::new();
     for entry in entries {
         let name = JsString::from(entry.file_name().to_string_lossy().as_ref());

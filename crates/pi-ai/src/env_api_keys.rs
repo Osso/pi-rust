@@ -51,20 +51,19 @@ impl VertexAdc {
             return Ok((self.file_exists)(&encode_node_utf8(path)));
         }
 
-        let mut cached = self.cached.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut cached = self.cached.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(value) = *cached {
             return Ok(value);
         }
 
-        let value = match process_env(GOOGLE_APPLICATION_CREDENTIALS).filter(|path| !path.is_empty()) {
-            Some(path) => (self.file_exists)(&path),
-            None => {
-                let home = encode_node_utf8(&(self.home)()?);
-                let path = std::path::Path::new(&home).join(VERTEX_ADC_DEFAULT_PATH);
-                (self.file_exists)(&encode_node_utf8(&pi_js_compat::node_fs::decode_node_path(
-                    path.as_os_str(),
-                )))
-            }
+        let value = if let Some(path) = process_env(GOOGLE_APPLICATION_CREDENTIALS).filter(|path| !path.is_empty()) {
+            (self.file_exists)(&path)
+        } else {
+            let home = encode_node_utf8(&(self.home)()?);
+            let path = std::path::Path::new(&home).join(VERTEX_ADC_DEFAULT_PATH);
+            (self.file_exists)(&encode_node_utf8(&pi_js_compat::node_fs::decode_node_path(
+                path.as_os_str(),
+            )))
         };
         *cached = Some(value);
         Ok(value)

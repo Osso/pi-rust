@@ -141,11 +141,14 @@ impl Fixture {
         control_db_path: Option<&JsString>,
     ) -> (ExtensionRunner, ExtensionContext) {
         let (mut runner, _) = self.unbound_context_with_control_db(control_db_path).await;
-        let prepare = relocate.map(relocate_callback).unwrap_or_else(|| {
-            Arc::new(|_target: &JsString| {
-                Box::pin(async { Ok(()) }) as pi_ai::request::BoxFuture<'static, Result<(), HandlerError>>
-            })
-        });
+        let prepare = relocate.map_or_else(
+            || {
+                Arc::new(|_target: &JsString| {
+                    Box::pin(async { Ok(()) }) as pi_ai::request::BoxFuture<'static, Result<(), HandlerError>>
+                })
+            },
+            relocate_callback,
+        );
         runner.set_tool_result_relocation_handlers(
             prepare,
             Arc::new(|| Box::pin(async { Ok(()) }) as pi_ai::request::BoxFuture<'static, Result<(), HandlerError>>),

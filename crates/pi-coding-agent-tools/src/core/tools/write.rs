@@ -449,19 +449,16 @@ pub fn render_result(
 fn update_write_result_component(component: &ComponentRef, output: Option<JsString>) -> Result<(), HandlerError> {
     let mut component = component.borrow_mut();
     let native = component.as_any_mut();
-    match output {
-        Some(output) => {
-            let text = native
-                .and_then(|component| component.downcast_mut::<Text>())
-                .ok_or_else(|| write_result_type_error("text.setText is not a function"))?;
-            text.set_text(output);
-        }
-        None => {
-            let container = native
-                .and_then(|component| component.downcast_mut::<pi_tui::Container>())
-                .ok_or_else(|| write_result_type_error("component.clear is not a function"))?;
-            container.clear();
-        }
+    if let Some(output) = output {
+        let text = native
+            .and_then(|component| component.downcast_mut::<Text>())
+            .ok_or_else(|| write_result_type_error("text.setText is not a function"))?;
+        text.set_text(output);
+    } else {
+        let container = native
+            .and_then(|component| component.downcast_mut::<pi_tui::Container>())
+            .ok_or_else(|| write_result_type_error("component.clear is not a function"))?;
+        container.clear();
     }
     Ok(())
 }

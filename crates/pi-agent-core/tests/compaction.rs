@@ -750,7 +750,11 @@ fn builds_session_context_with_a_compaction_entry() {
     let loaded = build_session_context(&[u1, a1, u2, a2, compaction, u3, a3]).unwrap();
     assert_eq!(loaded.messages.len(), 5);
     assert_eq!(
-        loaded.messages.iter().map(|message| message.role()).collect::<Vec<_>>(),
+        loaded
+            .messages
+            .iter()
+            .map(pi_agent_core::AgentMessage::role)
+            .collect::<Vec<_>>(),
         ["compactionSummary", "user", "assistant", "user", "assistant"]
     );
 }
@@ -1105,7 +1109,7 @@ fn scripted_responses(log: CallLog, texts: Vec<&'static str>) -> Vec<FauxRespons
                       _snapshot: FauxProviderStateSnapshot,
                       _model: Model| {
                     log.lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .push(capture_call(&context, options.as_ref()));
                     Box::pin(async move { Ok(faux_assistant_message(text, FauxAssistantMessageOptions::default())) })
                 },
@@ -1562,7 +1566,7 @@ impl Models for ScriptedModels {
         let response = self
             .responses
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pop_front()
             .expect("scripted completeSimple response must be queued");
         Box::pin(async move { Ok(response) })

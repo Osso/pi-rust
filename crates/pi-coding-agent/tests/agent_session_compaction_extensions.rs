@@ -1142,10 +1142,12 @@ async fn editing_summary_during_background_generation_prevents_stale_installatio
         Some({
             let signal_aborted = Arc::clone(&signal_aborted);
             Arc::new(move |event: &CompactionEvent| {
-                signal_aborted
-                    .lock()
-                    .expect("signals")
-                    .push(event.signal.as_ref().is_some_and(|signal| signal.aborted()));
+                signal_aborted.lock().expect("signals").push(
+                    event
+                        .signal
+                        .as_ref()
+                        .is_some_and(pi_js_compat::abort::AbortSignal::aborted),
+                );
                 Some(CompactionEventResult {
                     cancel: None,
                     compaction: Some(extension_result("Merged: Destination is Paris.", &event.preparation)),

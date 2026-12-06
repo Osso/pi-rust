@@ -188,7 +188,7 @@ fn normalize_path_options(input: JsString, options: &PathInputOptions) -> JsStri
 pub fn normalize_path(input: impl Into<JsString>, options: &PathInputOptions) -> Result<JsString, PathError> {
     let normalized = normalize_path_options(input.into(), options);
     if options.expand_tilde.unwrap_or(true) {
-        let home = options.home_dir.clone().map(Ok).unwrap_or_else(home_directory)?;
+        let home = options.home_dir.clone().map_or_else(home_directory, Ok)?;
         if normalized == "~" {
             return Ok(home);
         }

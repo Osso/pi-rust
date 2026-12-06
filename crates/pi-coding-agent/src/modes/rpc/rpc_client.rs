@@ -409,15 +409,14 @@ impl ClientInner {
 
 fn writable_stdin(sync: &mut SyncState) -> Result<mpsc::UnboundedSender<StdinWrite>, RpcClientError> {
     validate_request_state(sync)?;
-    match sync.stdin.as_ref().filter(|stdin| !stdin.is_closed()).cloned() {
-        Some(stdin) => Ok(stdin),
-        None => {
-            let error = RpcClientError::StdinNotWritable {
-                stderr: sync.stderr.clone(),
-            };
-            sync.exit_error = Some(error.clone());
-            Err(error)
-        }
+    if let Some(stdin) = sync.stdin.as_ref().filter(|stdin| !stdin.is_closed()).cloned() {
+        Ok(stdin)
+    } else {
+        let error = RpcClientError::StdinNotWritable {
+            stderr: sync.stderr.clone(),
+        };
+        sync.exit_error = Some(error.clone());
+        Err(error)
     }
 }
 

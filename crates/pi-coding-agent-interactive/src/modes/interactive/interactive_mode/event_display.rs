@@ -223,7 +223,7 @@ impl InteractiveMode {
         self.stop_tool_waiting_timer_if_idle();
         self.stop_thinking_timer();
         self.set_default_working_message("Thinking...");
-        if self.settings(|settings| settings.get_show_terminal_progress()) {
+        if self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_terminal_progress) {
             self.ui.terminal().borrow_mut().set_progress(true);
         }
         if let Some(handler) = self.interaction.retry_escape_handler.borrow_mut().take() {
@@ -475,7 +475,7 @@ impl InteractiveMode {
         self.interaction.executing_tool_names.borrow_mut().clear();
         self.interaction.executing_tool_started_at.borrow_mut().clear();
         self.stop_tool_waiting_timer_if_idle();
-        if self.settings(|settings| settings.get_show_terminal_progress()) {
+        if self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_terminal_progress) {
             self.ui.terminal().borrow_mut().set_progress(false);
         }
         self.stop_working_loader();
@@ -487,7 +487,7 @@ impl InteractiveMode {
 
     pub(super) fn handle_compaction_start_display(&self, event: &crate::core::agent_session::CompactionStartEvent) {
         self.stop_working_loader();
-        if self.settings(|settings| settings.get_show_terminal_progress()) {
+        if self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_terminal_progress) {
             self.ui.terminal().borrow_mut().set_progress(true);
         }
         let previous_escape = self.default_editor.borrow().on_escape.clone();
@@ -521,7 +521,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn handle_compaction_end_display(&self, event: &crate::core::agent_session::CompactionEndEvent) {
-        if self.settings(|settings| settings.get_show_terminal_progress()) {
+        if self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_terminal_progress) {
             self.ui.terminal().borrow_mut().set_progress(false);
         }
         if let Some(handler) = self.interaction.auto_compaction_escape_handler.borrow_mut().take() {
@@ -690,9 +690,15 @@ impl InteractiveMode {
             tool_call_id,
             args,
             ToolExecutionOptions {
-                show_images: Some(self.settings(|settings| settings.get_show_images())),
-                image_width_cells: Some(self.settings(|settings| settings.get_image_width_cells())),
-                hide_output: Some(self.settings(|settings| settings.get_hide_tool_output())),
+                show_images: Some(
+                    self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_images),
+                ),
+                image_width_cells: Some(
+                    self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_image_width_cells),
+                ),
+                hide_output: Some(
+                    self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_hide_tool_output),
+                ),
             },
             definition,
             request_render,

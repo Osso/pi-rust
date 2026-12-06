@@ -3,7 +3,10 @@ use super::*;
 impl InteractiveMode {
     pub(super) fn get_all_queued_messages(&self, visible_only: bool) -> (Vec<JsString>, Vec<JsString>) {
         use crate::modes::interactive::coordination_visibility::is_coordination_preview;
-        let hide = visible_only && self.settings(|settings| settings.get_hide_coordination_messages());
+        let hide = visible_only
+            && self.settings(
+                pi_coding_agent_core::core::settings_manager::SettingsManager::get_hide_coordination_messages,
+            );
         let session = self.session();
         let (mut steering, mut follow_up) = if hide {
             let queued = session.get_queued_message_previews();
@@ -312,7 +315,8 @@ impl InteractiveMode {
 
     pub(super) fn handle_empty_editor_escape(&self) {
         use crate::core::settings_manager::DoubleEscapeAction;
-        let action = self.settings(|settings| settings.get_double_escape_action());
+        let action =
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_double_escape_action);
         if action == DoubleEscapeAction::None {
             return;
         }
@@ -331,7 +335,7 @@ impl InteractiveMode {
 
     /// `InteractiveMode.stop`: releases the session subscription and stops the TUI.
     pub fn stop(&self) -> Result<(), CallbackError> {
-        if self.settings(|settings| settings.get_show_terminal_progress()) {
+        if self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_terminal_progress) {
             self.ui.terminal().borrow_mut().set_progress(false);
         }
         if let Some(loader) = self.loading_animation.borrow_mut().take() {

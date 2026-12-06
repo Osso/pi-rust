@@ -326,8 +326,7 @@ impl AssistantMessageComponent {
                     .error_message
                     .as_ref()
                     .filter(|error| !error.is_empty())
-                    .map(sanitize_tool_display_text)
-                    .unwrap_or_else(|| "Unknown error".into());
+                    .map_or_else(|| "Unknown error".into(), sanitize_tool_display_text);
                 Some(with_theme(|theme| {
                     theme.fg(ThemeColor::Error, js_format!("Error: {}", error))
                 }))

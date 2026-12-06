@@ -227,7 +227,7 @@ pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions)
             if let Some(rule_store) = &options.rule_store
                 && rule_store
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .has_allow_rule(event.tool_name.as_str(), &rule_content)
             {
                 return Ok(Some(unblocked_permission_result()));
@@ -278,7 +278,7 @@ pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions)
                     if let Some(rule_store) = &options.rule_store {
                         rule_store
                             .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .apply_updated_permissions(event.tool_name.as_str(), updated_permissions.as_deref())
                             .map_err(|error| HandlerError::new(error.message().clone()))?;
                     }

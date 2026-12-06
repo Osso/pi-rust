@@ -155,11 +155,11 @@ impl InteractiveMode {
         );
         self.default_editor.borrow_mut().on_action(
             "app.session.fork",
-            Self::editor_action(self, |mode| mode.show_user_message_selector()),
+            Self::editor_action(self, super::InteractiveMode::show_user_message_selector),
         );
         self.default_editor.borrow_mut().on_action(
             "app.session.resume",
-            Self::editor_action(self, |mode| mode.show_session_selector()),
+            Self::editor_action(self, super::InteractiveMode::show_session_selector),
         );
         self.default_editor.borrow_mut().on_action(
             "app.agent.select",
@@ -179,7 +179,7 @@ impl InteractiveMode {
         self.bind_callbacks();
 
         let http_idle_timeout_ms = self
-            .settings(|settings| settings.get_http_idle_timeout_ms())
+            .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_http_idle_timeout_ms)
             .map_err(CallbackError::from)?;
         let fetch = crate::core::http_dispatcher::configure_http_dispatcher(http_idle_timeout_ms as f64)?;
         *self.http_fetch.borrow_mut() = Some(fetch);
@@ -233,7 +233,7 @@ impl InteractiveMode {
         use std::io::Write;
 
         let models = self.session().scoped_models();
-        let quiet = self.settings(|settings| settings.get_quiet_startup());
+        let quiet = self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_quiet_startup);
         if models.is_empty() || (quiet && !self.options.verbose) {
             return Ok(());
         }
@@ -281,7 +281,7 @@ impl InteractiveMode {
     pub(super) fn build_header(&self) {
         let mut header = self.header_container.borrow_mut();
         header.clear();
-        let quiet = self.settings(|settings| settings.get_quiet_startup());
+        let quiet = self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_quiet_startup);
         if !self.options.verbose && quiet {
             let view = component(Text::new("", 0, 0));
             *self.built_in_header.borrow_mut() = Some(MountedHeader {

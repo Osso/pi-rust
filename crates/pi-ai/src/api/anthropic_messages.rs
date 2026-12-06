@@ -1118,8 +1118,7 @@ fn sdk_request_for_attempt(request: &SdkRequest, retry_count: usize, retry_heade
 fn max_retries(value: Option<f64>) -> usize {
     value
         .filter(|value| *value > 0.0)
-        .map(|value| value.floor() as usize)
-        .unwrap_or(0)
+        .map_or(0, |value| value.floor() as usize)
 }
 
 fn provider_request_error_message(error: ProviderRequestError<CallbackError>) -> pi_js_compat::js_json::JsString {

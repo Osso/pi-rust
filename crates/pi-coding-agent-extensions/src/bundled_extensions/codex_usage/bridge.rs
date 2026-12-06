@@ -129,7 +129,7 @@ async fn read_claude_account_rows(pi: &ExtensionApi) -> Vec<AccountUsageRow> {
 fn format_claude_account_row(value: &JsValue) -> AccountUsageRow {
     let account = value.get("account").and_then(JsValue::as_string);
     let selected = value.get("selected").and_then(JsValue::as_bool);
-    let label = account.map(sanitize_usage_text).unwrap_or_else(|| "unknown".into());
+    let label = account.map_or_else(|| "unknown".into(), sanitize_usage_text);
     let suffix = if selected == Some(true) { " *" } else { "" };
     let mut row = AccountUsageRow::new("Claude", label + suffix);
     if account.is_none_or(|account| account.trim().is_empty()) || selected.is_none() {
@@ -282,8 +282,7 @@ fn format_codex_account_row(usage: &CodexUsage, provider: &str, selected: &str) 
 }
 
 fn format_usage_percent(cell: Option<&UsageCell>) -> String {
-    cell.map(|cell| format_percent(cell.percent))
-        .unwrap_or_else(|| "-".to_owned())
+    cell.map_or_else(|| "-".to_owned(), |cell| format_percent(cell.percent))
 }
 
 pub(super) fn format_usage_reset(cell: Option<&UsageCell>) -> String {
@@ -330,8 +329,7 @@ fn format_account_row(row: &AccountUsageRow, account_width: usize) -> JsString {
     });
     let credits = row
         .reset_credits_available
-        .map(js_number_to_string)
-        .unwrap_or_else(|| "-".to_owned());
+        .map_or_else(|| "-".to_owned(), js_number_to_string);
     format_account_columns(
         [
             format_usage_percent(row.five_hour.as_ref()).into(),

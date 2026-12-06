@@ -7,7 +7,7 @@ use std::io;
 
 fn probe(api: &str, path: &JsString) -> JsValue {
     let input = pi_js_compat::js_json!({"api":api,"path":path});
-    let script = r#"const p=JSON.parse(process.argv[1]);const fs=require('node:fs');const cp=require('node:child_process');const net=require('node:net');const result=e=>console.log(JSON.stringify({name:e.name,code:e.code,message:e.message,syscall:e.syscall,path:e.path}));(async()=>{try{switch(p.api){case 'sync':fs.readFileSync(p.path);break;case 'promises':await fs.promises.readFile(p.path);break;case 'nul':fs.readFileSync(p.path);break;case 'spawn':return cp.spawn(p.path,[]).on('error',result);case 'connect':return net.connect(p.path).on('error',e=>console.log(JSON.stringify({message:e.message})));case 'listen':return net.createServer().on('error',e=>console.log(JSON.stringify({message:e.message}))).listen(p.path);}}catch(e){result(e)}})();"#;
+    let script = r"const p=JSON.parse(process.argv[1]);const fs=require('node:fs');const cp=require('node:child_process');const net=require('node:net');const result=e=>console.log(JSON.stringify({name:e.name,code:e.code,message:e.message,syscall:e.syscall,path:e.path}));(async()=>{try{switch(p.api){case 'sync':fs.readFileSync(p.path);break;case 'promises':await fs.promises.readFile(p.path);break;case 'nul':fs.readFileSync(p.path);break;case 'spawn':return cp.spawn(p.path,[]).on('error',result);case 'connect':return net.connect(p.path).on('error',e=>console.log(JSON.stringify({message:e.message})));case 'listen':return net.createServer().on('error',e=>console.log(JSON.stringify({message:e.message}))).listen(p.path);}}catch(e){result(e)}})();";
     let output = std::process::Command::new("node")
         .args(["-e", script])
         .arg(js_json::stringify_lossless(&input))

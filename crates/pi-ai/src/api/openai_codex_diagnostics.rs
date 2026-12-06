@@ -110,12 +110,11 @@ impl CodexDiagnosticObserver {
         };
         let callback = Arc::clone(&self.callback);
         let model = self.model.clone();
-        let future = match callback(event, model) {
-            Ok(future) => future,
-            Err(_) => {
-                warn_observer_failure();
-                return;
-            }
+        let future = if let Ok(future) = callback(event, model) {
+            future
+        } else {
+            warn_observer_failure();
+            return;
         };
 
         tokio::spawn(async move {

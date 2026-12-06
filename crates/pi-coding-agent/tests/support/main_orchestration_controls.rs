@@ -251,14 +251,14 @@ mod pyrun_bridge {
     use pi_js_compat::{js_json as json, js_json::JsValue};
 
     const PROBE_ENV: &str = "PI_RUST_PYRUN_BRIDGE_PROBE";
-    const RUNNER: &str = r#"
+    const RUNNER: &str = r"
 import json, sys
 for line in sys.stdin:
     request = json.loads(line)
     print(request['code'], flush=True)
     reply = json.loads(sys.stdin.readline())
     print(json.dumps({'type': 'completed', 'value': reply}), flush=True)
-"#;
+";
 
     fn run_bridge_probe(test_name: &str, test: impl Future<Output = ()>) {
         if std::env::var_os(PROBE_ENV).is_some() {

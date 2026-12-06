@@ -237,9 +237,7 @@ pub fn map_command_code_usage(
 }
 
 fn display_percent(window: Option<DeepseekWindow>) -> JsString {
-    window
-        .map(|window| super::format_percent(window.percent).into())
-        .unwrap_or_else(|| "-".into())
+    window.map_or_else(|| "-".into(), |window| super::format_percent(window.percent).into())
 }
 
 fn display_reset(window: Option<DeepseekWindow>) -> JsString {

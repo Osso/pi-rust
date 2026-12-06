@@ -71,13 +71,12 @@ fn spill_full_tool_output(
     spill: &mut ToolOutputSpill,
 ) -> Result<(TruncationResult, JsString, JsString), ToolError> {
     let truncation = truncate_tail(full_text, TruncationOptions::default());
-    let full_output_path = match spill.full_output_path.as_ref() {
-        Some(path) => path.clone(),
-        None => {
-            let path = create_full_output_path()?;
-            spill.full_output_path = Some(path.clone());
-            path
-        }
+    let full_output_path = if let Some(path) = spill.full_output_path.as_ref() {
+        path.clone()
+    } else {
+        let path = create_full_output_path()?;
+        spill.full_output_path = Some(path.clone());
+        path
     };
     std::fs::write(encode_node_utf8(&full_output_path), encode_node_utf8(full_text))
         .map_err(|error| ToolError::new(node_fs_error(&error, "open", &full_output_path)))?;

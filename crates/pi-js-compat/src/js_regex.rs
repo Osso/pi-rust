@@ -81,11 +81,7 @@ impl JsRegex {
         let unicode = flags.contains('u') || flags.contains('v');
         let points: Vec<u32> = if unicode {
             char::decode_utf16(pattern.units().iter().copied())
-                .map(|point| {
-                    point
-                        .map(u32::from)
-                        .unwrap_or_else(|error| u32::from(error.unpaired_surrogate()))
-                })
+                .map(|point| point.map_or_else(|error| u32::from(error.unpaired_surrogate()), u32::from))
                 .collect()
         } else {
             pattern.units().iter().copied().map(u32::from).collect()
@@ -217,15 +213,12 @@ fn expand_replacement(replacement: &JsString, captures: &JsCaptures) -> JsString
             index += 1;
             continue;
         }
-        match expand_substitution(replacement, index, captures) {
-            Some((text, consumed)) => {
-                output.push_str(text);
-                index += consumed;
-            }
-            None => {
-                output.push_unit(u16::from(b'$'));
-                index += 1;
-            }
+        if let Some((text, consumed)) = expand_substitution(replacement, index, captures) {
+            output.push_str(text);
+            index += consumed;
+        } else {
+            output.push_unit(u16::from(b'$'));
+            index += 1;
         }
     }
     output

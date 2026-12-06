@@ -1473,30 +1473,27 @@ fn start_theme_watcher() -> Result<(), ThemeError> {
             .get(&watched_theme_name)
             .and_then(|theme| theme.source_path.clone())
     });
-    let (theme_file, theme_directory, watched_file_name) = match registered_source_path {
-        Some(theme_file) => {
-            let theme_path = PathBuf::from(encode_node_utf8(&theme_file));
-            let Some(file_name) = theme_path.file_name() else {
-                return Ok(());
-            };
-            let theme_directory = theme_path
-                .parent()
-                .filter(|directory| !directory.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."))
-                .to_path_buf();
-            (
-                theme_file,
-                theme_directory,
-                pi_js_compat::node_fs::decode_node_path(file_name),
-            )
-        }
-        None => {
-            let custom_themes_dir = get_custom_themes_dir()?;
-            let watched_file_name = watched_theme_name.clone() + ".json";
-            let theme_file = custom_themes_dir.clone() + "/" + &watched_file_name;
-            let theme_directory = PathBuf::from(encode_node_utf8(&custom_themes_dir));
-            (theme_file, theme_directory, watched_file_name)
-        }
+    let (theme_file, theme_directory, watched_file_name) = if let Some(theme_file) = registered_source_path {
+        let theme_path = PathBuf::from(encode_node_utf8(&theme_file));
+        let Some(file_name) = theme_path.file_name() else {
+            return Ok(());
+        };
+        let theme_directory = theme_path
+            .parent()
+            .filter(|directory| !directory.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        (
+            theme_file,
+            theme_directory,
+            pi_js_compat::node_fs::decode_node_path(file_name),
+        )
+    } else {
+        let custom_themes_dir = get_custom_themes_dir()?;
+        let watched_file_name = watched_theme_name.clone() + ".json";
+        let theme_file = custom_themes_dir.clone() + "/" + &watched_file_name;
+        let theme_directory = PathBuf::from(encode_node_utf8(&custom_themes_dir));
+        (theme_file, theme_directory, watched_file_name)
     };
     if !exists_sync(&theme_file) {
         return Ok(());

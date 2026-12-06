@@ -13,7 +13,7 @@ static KEYBINDINGS_TEST_LOCK: Mutex<()> = Mutex::new(());
 fn lock_keybindings() -> MutexGuard<'static, ()> {
     KEYBINDINGS_TEST_LOCK
         .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 struct RestoreKeybindings(KeybindingsManager);

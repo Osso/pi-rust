@@ -395,11 +395,11 @@ async fn aborting_an_evaluation_kills_the_runner_and_rejects() {
     write_runner(
         &dir,
         "fake-pyrun",
-        r#"
+        r"
 import sys, time
 sys.stdin.readline()
 time.sleep(30)
-"#,
+",
     );
     let runner = runner_for(&dir);
     let controller_signal = pi_js_compat::abort::AbortController::new();

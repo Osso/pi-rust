@@ -14,10 +14,13 @@ type Timer = Arc<Mutex<Option<JoinHandle<()>>>>;
 fn read_base_title(pi: &ExtensionApi) -> Result<JsString, HandlerError> {
     let cwd = pi_js_compat::process_cwd::cwd().map_err(HandlerError::from)?;
     let basename = pi_coding_agent::utils::paths::node_basename(&cwd);
-    Ok(match pi.get_session_name()?.filter(|name| !name.is_empty()) {
-        Some(session) => js_format!("π - {} - {}", session, basename),
-        None => js_format!("π - {}", basename),
-    })
+    Ok(
+        if let Some(session) = pi.get_session_name()?.filter(|name| !name.is_empty()) {
+            js_format!("π - {} - {}", session, basename)
+        } else {
+            js_format!("π - {}", basename)
+        },
+    )
 }
 fn stop_animation(timer: &Timer, pi: &ExtensionApi, ctx: &ExtensionContext) -> Result<(), HandlerError> {
     if let Some(task) = timer.lock().unwrap().take() {

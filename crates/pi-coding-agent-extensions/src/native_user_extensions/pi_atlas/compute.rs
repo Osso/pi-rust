@@ -330,8 +330,8 @@ mod tests {
     use pi_js_compat::js_json;
     #[test]
     fn matches_frozen_summaries_for_all_ranges_and_filters() -> Result<(), JsString> {
-        let fixture =
-            js_json::parse_lossless(include_str!("fixtures/domain.json")).map_err(|error| error.into_message())?;
+        let fixture = js_json::parse_lossless(include_str!("fixtures/domain.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         let sessions = fixture["logs"]
             .as_array()
             .expect("logs")

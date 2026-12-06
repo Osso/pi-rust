@@ -289,9 +289,8 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
     }
     if input["mode"] == json!("detach-intent-observed") {
         let output = root.join("detached-jobs/session/bash_1/output.log");
-        let contains_released_output = std::fs::read_to_string(output)
-            .map(|text| text.contains("released payload output"))
-            .unwrap_or(false);
+        let contains_released_output =
+            std::fs::read_to_string(output).is_ok_and(|text| text.contains("released payload output"));
         actual["activationIntentPresentDuringRegistration"] = json!(activation_intent_observed.load(Ordering::SeqCst));
         actual["payloadOutputContainsReleased"] = json!(contains_released_output);
     }

@@ -135,7 +135,7 @@ fn delete_expired_rows_if_present(
     Ok(())
 }
 
-const EXPIRED_TERMINAL_AGENT_SQL: &str = r#"WITH active_parent AS MATERIALIZED (
+const EXPIRED_TERMINAL_AGENT_SQL: &str = r"WITH active_parent AS MATERIALIZED (
     SELECT DISTINCT session_path, json_extract(data, '$.parentId') AS agent_id FROM multi_agent_agents
     WHERE json_valid(data) AND json_extract(data, '$.parentId') IS NOT NULL
         AND json_extract(data, '$.lifecycle') NOT IN ('completed', 'failed', 'aborted')
@@ -155,7 +155,7 @@ WHERE (CASE WHEN json_valid(agent.data) THEN json_extract(agent.data, '$.updated
     AND NOT EXISTS (
         SELECT 1 FROM active_parent
         WHERE active_parent.session_path = agent.session_path AND active_parent.agent_id = agent.agent_id
-    )"#;
+    )";
 
 pub(super) const TERMINAL_AGENT_ROW_TABLES: [&str; 3] = [
     "multi_agent_terminal_outbox",

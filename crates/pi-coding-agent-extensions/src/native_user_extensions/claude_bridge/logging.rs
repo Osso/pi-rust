@@ -109,9 +109,7 @@ impl Logs {
         data.insert("realpath".into(), JsValue::String(realpath));
         data.insert(
             "claudeConfigDir".into(),
-            std::env::var("CLAUDE_CONFIG_DIR")
-                .map(|s| JsValue::String(s.into()))
-                .unwrap_or(JsValue::Null),
+            std::env::var("CLAUDE_CONFIG_DIR").map_or(JsValue::Null, |s| JsValue::String(s.into())),
         );
         self.diag("session_verify_fail", data)
     }
@@ -276,8 +274,7 @@ impl Logs {
             launch
                 .resume
                 .as_deref()
-                .map(truncate_session_id)
-                .unwrap_or_else(|| "none".into()),
+                .map_or_else(|| "none".into(), truncate_session_id),
             launch.effort.as_deref().unwrap_or("default"),
             context_files,
             if launch.provider.get("strictMcpConfig").and_then(JsValue::as_bool) == Some(false) {
@@ -363,12 +360,11 @@ pub(super) fn sdk_debug_file(env: &BTreeMap<String, String>) -> Result<Option<&'
 fn initialize_sdk_debug_path(config_dir: Option<&str>) -> Result<PathBuf, CallbackError> {
     use crate::core::tools::unicode::normalize_nfc;
     use crate::utils::paths::node_join;
-    let config_dir = match config_dir {
-        Some(dir) => dir.into(),
-        None => {
-            let home = pi_js_compat::node_os::homedir().map_err(|e| CallbackError::new(e.message))?;
-            node_join(home, ".claude")
-        }
+    let config_dir = if let Some(dir) = config_dir {
+        dir.into()
+    } else {
+        let home = pi_js_compat::node_os::homedir().map_err(|e| CallbackError::new(e.message))?;
+        node_join(home, ".claude")
     };
     let dir = node_join(normalize_nfc(&config_dir), "debug");
     let dir = PathBuf::from(encode_node_utf8(&dir));

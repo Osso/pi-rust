@@ -685,15 +685,12 @@ impl ToolExecutionComponent {
                 }
                 Some(call_renderer) => {
                     let context = self.get_render_context(self.call_renderer_component.clone());
-                    match call_renderer(&self.args, &with_theme(Clone::clone), &context) {
-                        Ok(component) => {
-                            self.call_renderer_component = Some(Rc::clone(&component));
-                            self.add_render_child(component);
-                        }
-                        Err(_) => {
-                            self.call_renderer_component = None;
-                            self.add_render_child(self.create_call_fallback());
-                        }
+                    if let Ok(component) = call_renderer(&self.args, &with_theme(Clone::clone), &context) {
+                        self.call_renderer_component = Some(Rc::clone(&component));
+                        self.add_render_child(component);
+                    } else {
+                        self.call_renderer_component = None;
+                        self.add_render_child(self.create_call_fallback());
                     }
                 }
             }
@@ -796,17 +793,14 @@ impl ToolExecutionComponent {
             is_partial: self.is_partial,
         };
         let context = self.get_render_context(self.result_renderer_last_component.clone());
-        match result_renderer(&rendered_result, &options, &with_theme(Clone::clone), &context) {
-            Ok(component) => {
-                self.result_renderer_component = Some(component.clone());
-                self.result_renderer_last_component = Some(component.clone());
-                Some(component)
-            }
-            Err(_) => {
-                self.result_renderer_last_component = None;
-                self.result_renderer_component = self.create_result_fallback();
-                self.result_renderer_component.clone()
-            }
+        if let Ok(component) = result_renderer(&rendered_result, &options, &with_theme(Clone::clone), &context) {
+            self.result_renderer_component = Some(component.clone());
+            self.result_renderer_last_component = Some(component.clone());
+            Some(component)
+        } else {
+            self.result_renderer_last_component = None;
+            self.result_renderer_component = self.create_result_fallback();
+            self.result_renderer_component.clone()
         }
     }
 

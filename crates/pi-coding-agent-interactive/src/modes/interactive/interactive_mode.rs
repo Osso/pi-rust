@@ -378,7 +378,7 @@ fn model_argument_completions(models: &[Model], prefix: &JsString) -> Option<Vec
             name: Some(model.name.clone()),
         })
         .collect();
-    let filtered = search_models(&items, prefix, |item| item.clone());
+    let filtered = search_models(&items, prefix, std::clone::Clone::clone);
     if filtered.is_empty() {
         return None;
     }
@@ -477,15 +477,15 @@ pub(crate) fn format_follow_up_preview(message: impl Into<JsString>) -> JsString
         }
     });
     let marker = "\nMessage:\n";
-    let body = message
-        .find(marker)
-        .map(|index| {
+    let body = message.find(marker).map_or_else(
+        || message.clone(),
+        |index| {
             let remainder = message.slice(index + marker.len(), message.len());
             remainder
                 .find(marker)
                 .map_or_else(|| remainder.clone(), |end| remainder.slice(0, end))
-        })
-        .unwrap_or_else(|| message.clone());
+        },
+    );
     let body = body.split('\n').next().unwrap_or_default().trim();
     let preview = if body.len() > FOLLOW_UP_BODY_PREVIEW_LENGTH {
         body.slice(0, FOLLOW_UP_BODY_PREVIEW_LENGTH) + "…"
@@ -599,7 +599,7 @@ fn loaded_theme_source_path(theme: &Theme) -> Option<&JsString> {
 pub(crate) fn format_compact_list(items: &[JsString], sort: bool) -> JsString {
     let mut labels: Vec<JsString> = items
         .iter()
-        .map(|item| item.trim())
+        .map(pi_js_compat::js_json::JsString::trim)
         .filter(|item| !item.is_empty())
         .collect();
     if sort {
@@ -1138,7 +1138,7 @@ impl Component for SharedLoginDialog {
 
 impl Focusable for SharedLoginDialog {
     fn focused(&self) -> bool {
-        self.0.try_borrow().map(|dialog| dialog.focused()).unwrap_or(false)
+        self.0.try_borrow().is_ok_and(|dialog| dialog.focused())
     }
 
     fn set_focused(&mut self, focused: bool) {
@@ -1191,7 +1191,7 @@ impl Component for SharedSessionSelector {
     }
 
     fn wants_input(&self) -> bool {
-        self.0.try_lock().map(|selector| selector.wants_input()).unwrap_or(true)
+        self.0.try_lock().map_or(true, |selector| selector.wants_input())
     }
 
     fn invalidate(&mut self) {
@@ -1207,7 +1207,7 @@ impl Component for SharedSessionSelector {
 
 impl Focusable for SharedSessionSelector {
     fn focused(&self) -> bool {
-        self.0.try_lock().map(|selector| selector.focused()).unwrap_or(false)
+        self.0.try_lock().is_ok_and(|selector| selector.focused())
     }
 
     fn set_focused(&mut self, focused: bool) {

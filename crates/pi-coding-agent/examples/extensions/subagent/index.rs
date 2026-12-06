@@ -157,8 +157,7 @@ async fn execute(
             let dir = discovery
                 .project_agents_dir
                 .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "(unknown)".into());
+                .map_or_else(|| "(unknown)".into(), |p| p.display().to_string());
             if !ctx.ui()?.confirm(&JsString::from("Run project-local agents?"),&js_format!("Agents: {}\nSource: {}\n\nProject agents are repo-controlled. Only continue for trusted repositories.", JsString::join(&names, ", "), dir),None).await? {
     return Ok(result("Canceled: project-local agents not approved.".into(),details(mode,&scope,&discovery,vec![]),false));
    }
@@ -584,7 +583,11 @@ fn apply_event(r: &mut Value, event: Value, base: &mut Value, update: &Option<Ag
                 r[key] = message[key].clone();
             }
         }
-        if r["model"].as_string().is_none_or(|s| s.is_empty()) && message["model"].is_string() {
+        if r["model"]
+            .as_string()
+            .is_none_or(pi_js_compat::js_json::JsString::is_empty)
+            && message["model"].is_string()
+        {
             r["model"] = message["model"].clone();
         }
     }

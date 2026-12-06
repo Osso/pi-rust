@@ -446,7 +446,7 @@ fn expand_group_values(input: &GroupInput<'_>, is_sequence: bool, is_alpha_seque
     let drops_empties = input.drop_empties
         && input.post.is_empty()
         && input.pre.is_empty()
-        && input.accumulated.iter().all(|value| value.is_empty());
+        && input.accumulated.iter().all(super::super::js_json::JsString::is_empty);
     match expand_options(input.body, input.max, input.max_length, drops_empties) {
         OptionValues::Single(value) => combine(
             input.accumulated,

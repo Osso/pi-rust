@@ -28,8 +28,7 @@ impl Component for TestEditor {
             .indicator
             .as_ref()
             .and_then(|indicator| indicator.frames.as_ref())
-            .map(|frames| JsString::join(frames, ""))
-            .unwrap_or_else(|| JsString::from("default"));
+            .map_or_else(|| JsString::from("default"), |frames| JsString::join(frames, ""));
         vec![js_format!(
             "{}:{}",
             if self.working { "working" } else { "idle" },
@@ -164,7 +163,9 @@ struct TestComponent {
 impl TestComponent {
     fn new(lines: &[&str]) -> Self {
         Self {
-            lines: Rc::new(RefCell::new(lines.iter().map(|line| line.to_string()).collect())),
+            lines: Rc::new(RefCell::new(
+                lines.iter().map(std::string::ToString::to_string).collect(),
+            )),
         }
     }
 }

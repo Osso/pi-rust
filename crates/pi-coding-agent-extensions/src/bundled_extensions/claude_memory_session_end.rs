@@ -70,12 +70,11 @@ fn launch_index_if_transcript_exists(
 }
 
 fn launch_index(session_path: &JsString) -> Result<(), HandlerError> {
-    let cache_home = match process_env::get("XDG_CACHE_HOME") {
-        Some(cache_home) => PathBuf::from(cache_home),
-        None => {
-            let home = pi_js_compat::node_os::homedir().map_err(|error| HandlerError::new(error.message))?;
-            PathBuf::from(encode_node_utf8(&home)).join(".cache")
-        }
+    let cache_home = if let Some(cache_home) = process_env::get("XDG_CACHE_HOME") {
+        PathBuf::from(cache_home)
+    } else {
+        let home = pi_js_compat::node_os::homedir().map_err(|error| HandlerError::new(error.message))?;
+        PathBuf::from(encode_node_utf8(&home)).join(".cache")
     };
     let log_path = cache_home.join("claude-memory").join("pi-index.log");
     launch_index_with(session_path, CLAUDE_MEMORY, &log_path)

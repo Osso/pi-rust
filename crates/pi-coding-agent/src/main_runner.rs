@@ -570,7 +570,7 @@ async fn prompt_for_missing_session_cwd(
         options,
     )
     .await
-    .map(|selected| selected.flatten())
+    .map(std::option::Option::flatten)
 }
 
 fn parent_process_id() -> u32 {
@@ -1340,7 +1340,9 @@ async fn run_started_main(
 fn configure_runtime_display(services: &AgentSessionServices) -> Result<(bool, Option<JsString>), CallbackError> {
     let settings_manager = Arc::clone(&services.settings_manager);
     let (image_auto_resize, theme, http_idle_timeout_ms) = {
-        let settings = settings_manager.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let settings = settings_manager
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         apply_global_http_proxy(&settings);
         (
             settings.get_image_auto_resize(),

@@ -191,12 +191,11 @@ fn load_skills_from_dir_internal(
     }
     let root = root.unwrap_or(dir);
     let owned_matcher;
-    let matcher = match matcher {
-        Some(matcher) => matcher,
-        None => {
-            owned_matcher = IgnoreMatcher::new(root);
-            &owned_matcher
-        }
+    let matcher = if let Some(matcher) = matcher {
+        matcher
+    } else {
+        owned_matcher = IgnoreMatcher::new(root);
+        &owned_matcher
     };
     add_ignore_rules(matcher, dir, root)?;
     // Preserve results already accumulated if directory traversal fails.

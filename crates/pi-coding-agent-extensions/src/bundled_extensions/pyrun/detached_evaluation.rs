@@ -324,7 +324,9 @@ fn consume_json_line_bytes(cursor: &mut JsonLineCursor, chunk: &[u8]) -> Result<
         line_start = index + 1;
         if !line.is_empty() {
             let text = String::from_utf8_lossy(&line);
-            values.push(js_json::parse_lossless(text.as_ref()).map_err(|error| error.into_message())?);
+            values.push(
+                js_json::parse_lossless(text.as_ref()).map_err(pi_js_compat::js_json::JsonParseError::into_message)?,
+            );
         }
     }
     cursor.fragments.extend_from_slice(&chunk[line_start..]);
@@ -646,7 +648,7 @@ fn read_complete_artifact_records(path: &JsString) -> Result<Vec<Value>, JsStrin
     };
     let mut records = Vec::new();
     for line in text[..last_newline].split('\n').filter(|line| !line.is_empty()) {
-        records.push(js_json::parse_lossless(line).map_err(|error| error.into_message())?);
+        records.push(js_json::parse_lossless(line).map_err(pi_js_compat::js_json::JsonParseError::into_message)?);
     }
     Ok(records)
 }

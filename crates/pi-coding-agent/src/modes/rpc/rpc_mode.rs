@@ -232,16 +232,13 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
             loop {
                 tokio::select! {
                     line = receiver.recv() => {
-                        match line {
-                            Some(line) => dispatch_input_line(Arc::clone(&state), line).await,
-                            None => {
-                                // Detaching the reader also closes this channel; only an
-                                // attached input subscription can report real EOF.
-                                if lock(&state.input).is_some() {
-                                    shutdown(&state, 0, None).await;
-                                }
-                                std::future::pending::<()>().await;
+                        if let Some(line) = line { dispatch_input_line(Arc::clone(&state), line).await } else {
+                            // Detaching the reader also closes this channel; only an
+                            // attached input subscription can report real EOF.
+                            if lock(&state.input).is_some() {
+                                shutdown(&state, 0, None).await;
                             }
+                            std::future::pending::<()>().await;
                         }
                     },
                     _ = state.shutdown_wake.notified() => {
@@ -1148,14 +1145,13 @@ fn subscribe_dialog_abort(
     let signal = signal?;
     let broker = dialogs.clone();
     let request_id = id.to_owned();
-    match signal.subscribe(move |_| {
+    if let Ok(subscription) = signal.subscribe(move |_| {
         broker.settle(&request_id, None);
     }) {
-        Ok(subscription) => Some(subscription),
-        Err(_) => {
-            dialogs.settle(id, None);
-            None
-        }
+        Some(subscription)
+    } else {
+        dialogs.settle(id, None);
+        None
     }
 }
 

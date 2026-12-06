@@ -196,7 +196,7 @@ fn shows_cursor_at_end_of_line_before_wrap_and_wraps_on_next_char() {
 fn reports_prompt_column_after_editor_padding() {
     let (host, _) = editor_host::fake_host(24);
     let mut theme = plain_theme();
-    theme.prompt_prefix = Some(std::rc::Rc::new(|text| text.clone()));
+    theme.prompt_prefix = Some(std::rc::Rc::new(std::clone::Clone::clone));
     let mut editor = Editor::new(
         host,
         theme,
@@ -213,7 +213,7 @@ fn reports_prompt_column_after_editor_padding() {
 fn keeps_prompt_cell_at_the_first_wrapped_editor_row() {
     let (host, state) = editor_host::fake_host(24);
     let mut theme = plain_theme();
-    theme.prompt_prefix = Some(std::rc::Rc::new(|text| text.clone()));
+    theme.prompt_prefix = Some(std::rc::Rc::new(std::clone::Clone::clone));
     let mut editor = Editor::new(host, theme, EditorOptions::default());
     editor.set_text("a long line that wraps across multiple editor rows");
     let rendered = editor.render(20);
@@ -230,7 +230,7 @@ fn keeps_prompt_cell_at_the_first_wrapped_editor_row() {
 fn does_not_write_a_prompt_cell_when_vertical_scrolling_hides_the_prompt() {
     let (host, state) = editor_host::fake_host(10);
     let mut theme = plain_theme();
-    theme.prompt_prefix = Some(std::rc::Rc::new(|text| text.clone()));
+    theme.prompt_prefix = Some(std::rc::Rc::new(std::clone::Clone::clone));
     let mut editor = Editor::new(host, theme, EditorOptions::default());
     editor.set_text(
         (0..20)
@@ -250,7 +250,7 @@ fn does_not_write_a_prompt_cell_when_vertical_scrolling_hides_the_prompt() {
 fn stops_fixed_cell_writes_after_screen_origin_is_cleared() {
     let (host, state) = editor_host::fake_host(24);
     let mut theme = plain_theme();
-    theme.prompt_prefix = Some(std::rc::Rc::new(|text| text.clone()));
+    theme.prompt_prefix = Some(std::rc::Rc::new(std::clone::Clone::clone));
     let mut editor = Editor::new(host, theme, EditorOptions::default());
     editor.render(40);
     editor.set_screen_origin(2, 1);

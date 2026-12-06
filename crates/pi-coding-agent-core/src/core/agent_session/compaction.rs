@@ -177,18 +177,17 @@ impl AgentSession {
             )
             .await?;
         let from_extension = extension_compaction.is_some();
-        let compact_result = match extension_compaction {
-            Some(compaction) => compaction,
-            None => {
-                if !settings.enabled {
-                    return Err(error(BUILT_IN_COMPACTION_DISABLED_MESSAGE));
-                }
-                let Some(auth) = auth else {
-                    return Err(error(BUILT_IN_COMPACTION_DISABLED_MESSAGE));
-                };
-                self.run_local_compaction(&preparation, &auth, custom_instructions, abort)
-                    .await?
+        let compact_result = if let Some(compaction) = extension_compaction {
+            compaction
+        } else {
+            if !settings.enabled {
+                return Err(error(BUILT_IN_COMPACTION_DISABLED_MESSAGE));
             }
+            let Some(auth) = auth else {
+                return Err(error(BUILT_IN_COMPACTION_DISABLED_MESSAGE));
+            };
+            self.run_local_compaction(&preparation, &auth, custom_instructions, abort)
+                .await?
         };
         if abort.aborted() {
             return Err(error("Compaction cancelled"));
@@ -651,10 +650,10 @@ impl AgentSession {
             return Ok(false);
         }
         let cached = self.take_background_compaction().await?;
-        let path_entries = cached
-            .as_ref()
-            .map(|cache| cache.branch_entries.clone())
-            .unwrap_or_else(|| lock(&self.inner.session_manager).get_branch(None));
+        let path_entries = cached.as_ref().map_or_else(
+            || lock(&self.inner.session_manager).get_branch(None),
+            |cache| cache.branch_entries.clone(),
+        );
         let preparation = match cached.as_ref() {
             Some(cache) => Some(cache.preparation.clone()),
             None => crate::core::compaction::prepare_compaction(&path_entries, settings)
@@ -715,8 +714,7 @@ impl AgentSession {
                 let duration_ms = cached
                     .as_ref()
                     .and_then(|cache| cache.generation_duration_ms)
-                    .map(|duration| duration as f64)
-                    .unwrap_or_else(|| (now_millis() - started_at) as f64);
+                    .map_or_else(|| (now_millis() - started_at) as f64, |duration| duration as f64);
                 self.append_compaction_result(compaction, Some(from_extension), duration_ms)
                     .map(|result| (result, false))
             }

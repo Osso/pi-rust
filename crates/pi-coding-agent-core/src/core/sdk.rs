@@ -311,14 +311,12 @@ async fn load_session_resources(
     let auth_storage = options
         .auth_storage
         .take()
-        .map(Ok)
-        .unwrap_or_else(|| AuthStorage::create(auth_path.as_ref()))
+        .map_or_else(|| AuthStorage::create(auth_path.as_ref()), Ok)
         .map_err(pi_ai::request::CallbackError::from)?;
     let model_registry = options
         .model_registry
         .take()
-        .map(Ok)
-        .unwrap_or_else(|| ModelRegistry::create(auth_storage, models_path))?;
+        .map_or_else(|| ModelRegistry::create(auth_storage, models_path), Ok)?;
 
     let settings_manager = match options.settings_manager.take() {
         Some(manager) => manager,
@@ -338,25 +336,24 @@ async fn load_session_resources(
             SessionManager::create(&cwd, Some(&session_dir), None).map_err(pi_ai::request::CallbackError::from)?
         }
     };
-    let resource_loader = match options.resource_loader.clone() {
-        Some(loader) => loader,
-        None => {
-            let rules_scope = options.rules_scope.unwrap_or_else(|| {
-                let settings = lock(&settings_manager);
-                rules_scope_for_runtime_role(options.multi_agent_runtime_role, &settings, &session_manager)
-            });
-            let loader = Arc::new(DefaultResourceLoader::new(DefaultResourceLoaderOptions {
-                cwd: cwd.clone(),
-                agent_dir: agent_dir.clone(),
-                settings_manager: Some(Arc::clone(&settings_manager)),
-                extension_factories: options.extension_factories.clone(),
-                rules_scope: Some(rules_scope),
-                ..Default::default()
-            })?);
-            loader.reload().await?;
-            crate::core::timings::time(&"resourceLoader.reload".into(), crate::core::timings::TimingLabel::Main);
-            loader
-        }
+    let resource_loader = if let Some(loader) = options.resource_loader.clone() {
+        loader
+    } else {
+        let rules_scope = options.rules_scope.unwrap_or_else(|| {
+            let settings = lock(&settings_manager);
+            rules_scope_for_runtime_role(options.multi_agent_runtime_role, &settings, &session_manager)
+        });
+        let loader = Arc::new(DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+            cwd: cwd.clone(),
+            agent_dir: agent_dir.clone(),
+            settings_manager: Some(Arc::clone(&settings_manager)),
+            extension_factories: options.extension_factories.clone(),
+            rules_scope: Some(rules_scope),
+            ..Default::default()
+        })?);
+        loader.reload().await?;
+        crate::core::timings::time(&"resourceLoader.reload".into(), crate::core::timings::TimingLabel::Main);
+        loader
     };
 
     Ok(ResolvedSessionResources {
@@ -833,7 +830,7 @@ fn build_sdk_agent(
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn block_images(message: Message) -> Message {

@@ -156,10 +156,10 @@ pub(super) async fn fetch_subscription(token: &JsString, runtime: &UsageRuntime)
                     .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
             })
             .and_then(|(_, value)| retry_after_ms(value, now));
-        let error = response
-            .as_ref()
-            .map(|r| http_error(r.status, delay, now))
-            .unwrap_or_else(|| UsageError::new("Claude usage network request failed after bounded attempts"));
+        let error = response.as_ref().map_or_else(
+            || UsageError::new("Claude usage network request failed after bounded attempts"),
+            |r| http_error(r.status, delay, now),
+        );
         let transient = response
             .as_ref()
             .is_none_or(|r| r.status == 429 || (500..600).contains(&r.status));
@@ -384,7 +384,7 @@ impl UsageService {
             .as_mut()
             .map_err(|e| e.message.clone())?
             .as_mut()
-            .map(|m| m.selected_profile())
+            .map(super::account_state::AccountManager::selected_profile)
             .transpose()
             .map_err(|e| e.message)?
             .flatten();

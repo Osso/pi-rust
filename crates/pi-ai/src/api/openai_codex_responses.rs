@@ -637,13 +637,7 @@ fn build_request_body(
         "text".into(),
         JsValue::object(vec![(
             "verbosity",
-            JsValue::String(
-                options
-                    .text_verbosity
-                    .map(TextVerbosity::as_str)
-                    .unwrap_or("low")
-                    .into(),
-            ),
+            JsValue::String(options.text_verbosity.map_or("low", TextVerbosity::as_str).into()),
         )]),
     );
     body.insert(
@@ -683,8 +677,7 @@ fn build_request_body(
                         JsValue::String(
                             options
                                 .reasoning_summary
-                                .map(ReasoningSummary::as_str)
-                                .unwrap_or("auto")
+                                .map_or("auto", ReasoningSummary::as_str)
                                 .into(),
                         ),
                     ),
@@ -844,7 +837,7 @@ fn apply_provider_headers(
         .map(|(name, value)| {
             (
                 name.as_str().into(),
-                value.clone().map(JsValue::String).unwrap_or(JsValue::Null),
+                value.clone().map_or(JsValue::Null, JsValue::String),
             )
         })
         .collect();
@@ -921,8 +914,7 @@ fn platform_arch() -> &'static str {
 
 fn platform_release() -> String {
     std::fs::read_to_string("/proc/sys/kernel/osrelease")
-        .map(|release| release.trim().to_owned())
-        .unwrap_or_else(|_| std::env::consts::OS.to_owned())
+        .map_or_else(|_| std::env::consts::OS.to_owned(), |release| release.trim().to_owned())
 }
 
 fn build_sse_headers(
@@ -1159,15 +1151,14 @@ async fn sleep_abortable(ms: f64, signal: Option<&AbortSignal>) -> Result<(), Ca
         return Err(CallbackError::new("Request was aborted"));
     }
     let delay = tokio::time::sleep(codex_timer_duration(ms));
-    match signal {
-        Some(signal) => tokio::select! {
+    if let Some(signal) = signal {
+        tokio::select! {
             () = delay => Ok(()),
             _ = signal.wait() => Err(CallbackError::new("Request was aborted")),
-        },
-        None => {
-            delay.await;
-            Ok(())
         }
+    } else {
+        delay.await;
+        Ok(())
     }
 }
 
@@ -1404,9 +1395,10 @@ async fn fetch_sse_with_retries(
         }
         attempt += 1.0;
     }
-    Err(last_error
-        .map(format_codex_callback_error)
-        .unwrap_or_else(|| CodexStreamError::Transport("Failed after retries".into())))
+    Err(last_error.map_or_else(
+        || CodexStreamError::Transport("Failed after retries".into()),
+        format_codex_callback_error,
+    ))
 }
 
 fn notify_retry(
@@ -1709,19 +1701,16 @@ impl ResponsesEventSource for SseEventSource {
                 if self.eof {
                     return Ok(None);
                 }
-                match self.read_chunk().await? {
-                    Some(bytes) => {
-                        self.buffer.push_str(&self.decoder.decode(&bytes));
-                        self.normalize_line_endings(false);
+                if let Some(bytes) = self.read_chunk().await? {
+                    self.buffer.push_str(&self.decoder.decode(&bytes));
+                    self.normalize_line_endings(false);
+                } else {
+                    self.buffer.push_str(&self.decoder.finish());
+                    self.normalize_line_endings(true);
+                    if !pi_js_compat::string::js_trim(&self.buffer).is_empty() {
+                        self.buffer.push_str("\n\n");
                     }
-                    None => {
-                        self.buffer.push_str(&self.decoder.finish());
-                        self.normalize_line_endings(true);
-                        if !pi_js_compat::string::js_trim(&self.buffer).is_empty() {
-                            self.buffer.push_str("\n\n");
-                        }
-                        self.eof = true;
-                    }
+                    self.eof = true;
                 }
             }
         })

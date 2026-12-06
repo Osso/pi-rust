@@ -26,18 +26,18 @@ where
     E: Fn() + Send + Clone + 'static,
 {
     let error_handler = on_error.clone();
-    let mut watcher = match notify::recommended_watcher(move |result: notify::Result<Event>| match result {
-        Ok(event) if matches!(event.kind, EventKind::Access(_)) => {
-            // `fs.watch` reports renames and content changes, not reads (atime).
-        }
-        Ok(event) => listener(watch_event_kind(&event.kind), event.paths.first().cloned()),
-        Err(_) => error_handler(),
-    }) {
-        Ok(watcher) => watcher,
-        Err(_) => {
-            on_error();
-            return None;
-        }
+    let mut watcher = if let Ok(watcher) =
+        notify::recommended_watcher(move |result: notify::Result<Event>| match result {
+            Ok(event) if matches!(event.kind, EventKind::Access(_)) => {
+                // `fs.watch` reports renames and content changes, not reads (atime).
+            }
+            Ok(event) => listener(watch_event_kind(&event.kind), event.paths.first().cloned()),
+            Err(_) => error_handler(),
+        }) {
+        watcher
+    } else {
+        on_error();
+        return None;
     };
 
     if watcher.watch(path, RecursiveMode::NonRecursive).is_err() {

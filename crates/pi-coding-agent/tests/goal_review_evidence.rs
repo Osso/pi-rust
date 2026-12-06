@@ -93,7 +93,7 @@ async fn run_case(steps: &Value) -> Value {
                 .consume(
                     &ctx,
                     reviewed_goal.as_ref().unwrap(),
-                    step["count"].as_f64().map(|count| count as usize).unwrap_or(count),
+                    step["count"].as_f64().map_or(count, |count| count as usize),
                 )
                 .unwrap(),
             _ => panic!("unknown op"),

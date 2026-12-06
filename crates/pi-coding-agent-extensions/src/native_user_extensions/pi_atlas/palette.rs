@@ -171,8 +171,8 @@ mod tests {
     use pi_js_compat::js_json;
     #[test]
     fn all_palette_entries_match_chalk_at_every_color_level() -> Result<(), JsString> {
-        let fixture =
-            js_json::parse_lossless(include_str!("fixtures/palette.json")).map_err(|error| error.into_message())?;
+        let fixture = js_json::parse_lossless(include_str!("fixtures/palette.json"))
+            .map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
         for case in fixture.as_array().expect("palette cases") {
             let level = Level::from_number(case["level"].as_u64().expect("level") as u8).expect("valid level");
             let actual = paint_at_level(

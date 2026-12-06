@@ -223,7 +223,7 @@ fn configure_faux(
                 .is_match(session)
             );
         }
-        calls.lock().unwrap().push(json!({"model":[model.provider,model.id],"context":context,"options":{"maxTokens":options.max_tokens.map(|n|n as u64),"cacheRetention":options.cache_retention,"sessionId":options.session_id.map(|_|"<uuid-v7>"),"aborted":options.request.signal.as_ref().is_some_and(|s|s.aborted())}}));
+        calls.lock().unwrap().push(json!({"model":[model.provider,model.id],"context":context,"options":{"maxTokens":options.max_tokens.map(|n|n as u64),"cacheRetention":options.cache_retention,"sessionId":options.session_id.map(|_|"<uuid-v7>"),"aborted":options.request.signal.as_ref().is_some_and(pi_js_compat::abort::AbortSignal::aborted)}}));
         let response = faux_assistant_message(
             FauxContent::Blocks(content.clone()),
             FauxAssistantMessageOptions {

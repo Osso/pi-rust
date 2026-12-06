@@ -35,14 +35,14 @@ fn parses_quotes_empty_arguments_and_unclosed_quotes() {
         vec!["why", "doesn't", "the", "user's", "cache", "work"]
     );
     assert_eq!(parse_command_args(r#""quoted \"text\"""#), vec!["quoted \"text\""]);
-    assert_eq!(parse_command_args(r#"'it\'s here' next"#), vec!["it's here", "next"]);
+    assert_eq!(parse_command_args(r"'it\'s here' next"), vec!["it's here", "next"]);
     assert_eq!(
         parse_command_args(r#""C:\dir\file" '\\server\share'"#),
-        vec![r#"C:\dir\file"#, r#"\\server\share"#]
+        vec![r"C:\dir\file", r"\\server\share"]
     );
     assert_eq!(parse_command_args(r#""it's" 'a\"b'"#), vec!["it's", r#"a\"b"#]);
     assert_eq!(parse_command_args(r#"say \"hi"#), vec!["say", r#"\"hi"#]);
-    assert_eq!(parse_command_args(r#"'tis the season"#), vec!["'tis", "the", "season"]);
+    assert_eq!(parse_command_args(r"'tis the season"), vec!["'tis", "the", "season"]);
     assert_eq!(
         parse_command_args(r#"say "hello world"#),
         vec!["say", "\"hello", "world"]

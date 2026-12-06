@@ -44,7 +44,7 @@ fn parse_command_args_matches_prompt_template_quote_boundaries() {
     assert_eq!(parse_command_args(r#""quoted \"text\"""#), owned(&[r#"quoted "text""#]));
     assert_eq!(
         parse_command_args(r#""C:\dir\file" next"#),
-        owned(&[r#"C:\dir\file"#, "next"])
+        owned(&[r"C:\dir\file", "next"])
     );
 }
 

@@ -46,8 +46,7 @@ fn interrupt_stops_turn(
         .created_at
         .to_utf8()
         .ok()
-        .map(|created_at| date_parse(&created_at))
-        .unwrap_or(f64::NAN);
+        .map_or(f64::NAN, |created_at| date_parse(&created_at));
     is_authorized_supervisor_interrupt(message, Some(supervisor)) && created_at >= turn_started_at
 }
 

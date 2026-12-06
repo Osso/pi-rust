@@ -28,7 +28,7 @@ pub fn regex_replace_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         execution_mode: None,
         execute: Arc::new(|_call_id, params, signal, _on_update, ctx| {
             Box::pin(async move {
-                if signal.as_ref().is_some_and(|signal| signal.aborted()) {
+                if signal.as_ref().is_some_and(pi_js_compat::abort::AbortSignal::aborted) {
                     return Err(HandlerError::new("Regex replacement cancelled before planning"));
                 }
                 let ctx = require_extension_context(ctx)?;

@@ -101,7 +101,7 @@ fn scripted_stream(log: Arc<Mutex<Vec<CapturedCall>>>, responses: Vec<AssistantM
     let responses = Arc::new(Mutex::new(responses));
     Arc::new(move |_model, context, options: SimpleStreamOptions| {
         log.lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(CapturedCall {
                 system_prompt: context.system_prompt.clone(),
                 prompt: first_user_text(&context),
@@ -112,7 +112,7 @@ fn scripted_stream(log: Arc<Mutex<Vec<CapturedCall>>>, responses: Vec<AssistantM
             });
         let message = responses
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(0);
         Box::pin(async move {
             let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
@@ -212,7 +212,7 @@ async fn materializes_native_context_and_returns_the_summary() {
             "## Goal\n\nContinue from the encrypted checkpoint."
         ))
     );
-    let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].api_key.as_ref(), Some(&JsString::from("test-key")));
     assert_eq!(calls[0].max_tokens, Some(8192.0));
@@ -279,7 +279,7 @@ async fn materialization_reports_cancellation_when_abort_arrives_during_retry_wa
     abort_task.await.expect("abort timer completes");
 
     assert_eq!(result, MaterializeCompactionSummaryResult::Aborted);
-    assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 1);
+    assert_eq!(log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1);
 }
 
 #[tokio::test]
@@ -392,7 +392,7 @@ async fn generates_a_summary_with_the_exact_request_shape() {
     .expect("summary succeeds");
 
     assert_eq!(result, "Summary");
-    let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     assert_eq!(calls[0].max_tokens, Some(1600.0));
     assert_eq!(
         calls[0].system_prompt.as_ref(),
@@ -430,7 +430,7 @@ async fn uses_the_update_prompt_with_a_previous_summary_and_custom_focus() {
     .await
     .expect("summary succeeds");
 
-    let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     assert!(
         calls[0]
             .prompt
@@ -454,11 +454,11 @@ async fn honors_provider_retry_after_for_transient_summary_failures() {
     let request = move || {
         request_times_for_call
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(tokio::time::Instant::now());
         let response = request_responses
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(0);
         async move { Ok(response) }
     };
@@ -468,7 +468,7 @@ async fn honors_provider_retry_after_for_transient_summary_failures() {
         .expect("the retry returns its successful response");
 
     assert_eq!(result.stop_reason, StopReason::Stop);
-    let request_times = request_times.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let request_times = request_times.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(request_times.len(), 2);
     assert!(request_times[1].duration_since(request_times[0]) >= std::time::Duration::from_secs(30));
 }
@@ -504,7 +504,7 @@ async fn retries_transient_summary_failures_and_returns_success() {
     .expect("transient error is retried");
 
     assert_eq!(summary, "Recovered summary");
-    assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 2);
+    assert_eq!(log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 2);
 }
 
 #[tokio::test(start_paused = true)]
@@ -540,7 +540,7 @@ async fn stops_after_four_transient_summary_attempts() {
         error.message(),
         &JsString::from(format!("Summarization failed: {CONNECTION_RESET_MESSAGE}"))
     );
-    assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 4);
+    assert_eq!(log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 4);
 }
 
 #[tokio::test(start_paused = true)]
@@ -571,7 +571,7 @@ async fn does_not_retry_rate_limits_or_deterministic_summary_errors() {
         .await
         .expect_err("non-transient provider failure remains an error");
 
-        assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 1);
+        assert_eq!(log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1);
     }
 }
 
@@ -603,13 +603,13 @@ async fn stops_retrying_when_summary_generation_is_cancelled() {
         })
         .await
     });
-    while log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_empty() {
+    while log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty() {
         tokio::task::yield_now().await;
     }
     controller.abort(None);
 
     assert!(task.await.expect("summary task").is_err());
-    assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 1);
+    assert_eq!(log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1);
 }
 
 #[tokio::test]
@@ -703,7 +703,7 @@ async fn compacts_with_file_operations_and_source_details() {
     assert_eq!(result.tokens_before, 42_000.0);
     assert!(result.duration_ms.is_some());
     assert_eq!(
-        log.lock().unwrap_or_else(|poisoned| poisoned.into_inner())[0].session_id,
+        log.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[0].session_id,
         Some(JsString::from("session-abc"))
     );
     let source = result.source.as_ref().expect("source");
@@ -786,7 +786,7 @@ async fn split_turn_compaction_combines_history_and_prefix_summaries() {
             .summary
             .starts_with("History summary\n\n---\n\n**Turn Context (split turn):**\n\nPrefix summary\n\n<read-files>")
     );
-    let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0].session_id, Some(JsString::from("session-abc")));
     assert_eq!(calls[1].session_id, Some(JsString::from("session-abc")));
@@ -841,7 +841,7 @@ async fn carries_previous_summary_when_split_turn_has_no_history() {
     assert!(!summary.contains("No prior history."));
     assert_eq!(summary.matches("<read-files>").count(), 1);
     assert_eq!(summary.matches("step-1.txt").count(), 1);
-    assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 1);
+    assert_eq!(log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1);
 }
 
 #[test]

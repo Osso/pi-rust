@@ -291,17 +291,16 @@ async fn format_match_entries(
     let mut file_cache = HashMap::new();
     for entry in entries {
         let relative = format_path(search_path, is_directory, &entry.file_path);
-        let text = match &entry.line_text {
-            Some(text) => Some(text),
-            None => {
-                let lines = match file_cache.entry(&entry.file_path) {
-                    std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(slot) => {
-                        slot.insert(read_grep_file_lines(operations, &entry.file_path).await)
-                    }
-                };
-                indexed_line(lines, entry.line_number)
-            }
+        let text = if let Some(text) = &entry.line_text {
+            Some(text)
+        } else {
+            let lines = match file_cache.entry(&entry.file_path) {
+                std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(read_grep_file_lines(operations, &entry.file_path).await)
+                }
+            };
+            indexed_line(lines, entry.line_number)
         };
         let (line, truncated) = format_grep_line(&relative, entry, text);
         lines_truncated |= truncated;

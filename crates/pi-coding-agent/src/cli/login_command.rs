@@ -155,7 +155,7 @@ impl CliOAuthCallbacks {
         });
         self.browser_cli_open_tasks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(task);
     }
 }
@@ -265,7 +265,7 @@ async fn run_login_with_prompt(
         &mut *callbacks
             .browser_cli_open_tasks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
     );
     for task in tasks {
         task.await.map_err(|error| JsString::from(error.to_string()))?;
@@ -367,8 +367,7 @@ pub async fn handle_login_command(
     }
     let auth_storage = dependencies
         .auth_storage
-        .map(Ok)
-        .unwrap_or_else(|| AuthStorage::create(None))?;
+        .map_or_else(|| AuthStorage::create(None), Ok)?;
     let exit_code = run_login_command(RunLoginCommandOptions {
         auth_storage,
         provider_id: parsed.provider_id.unwrap_or_default(),
