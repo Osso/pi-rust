@@ -195,10 +195,10 @@ async fn sends_sigkill_after_sigterm_is_ignored_and_waits_for_exit() {
         &dir,
         &format!(
             r#"import {{ writeFileSync }} from "node:fs";
-writeFileSync({pid_file:?}, String(process.pid));
 process.on("SIGTERM", () => {{
   writeFileSync({term_file:?}, "term");
 }});
+writeFileSync({pid_file:?}, String(process.pid));
 process.stdin.resume();
 setInterval(() => {{}}, 1000);
 "#,
