@@ -1,0 +1,437 @@
+use super::*;
+
+impl DefaultPackageManager {
+    pub(super) fn collect_package_resources(
+        &self,
+        package_root: &JsString,
+        accumulator: &mut ResourceAccumulator,
+        filter: Option<&PackageFilter>,
+        metadata: PathMetadata,
+    ) -> Result<bool, PackageManagerError> {
+        if let Some(filter) = filter {
+            for resource_type in ResourceType::ALL {
+                let patterns = filter_patterns(filter, resource_type);
+                if let Some(patterns) = patterns {
+                    self.apply_package_filter(package_root, patterns, resource_type, accumulator, &metadata)?;
+                } else {
+                    self.collect_default_resources(package_root, resource_type, accumulator, &metadata)?;
+                }
+            }
+            return Ok(true);
+        }
+
+        if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
+            for resource_type in ResourceType::ALL {
+                self.add_manifest_entries(
+                    resource_type.manifest_entries(&manifest),
+                    package_root,
+                    resource_type,
+                    accumulator,
+                    &metadata,
+                )?;
+            }
+            return Ok(true);
+        }
+
+        let mut has_any_dir = false;
+        for resource_type in ResourceType::ALL {
+            let dir = node_join(package_root, resource_type.directory_name());
+            if exists_sync(&dir) {
+                for file in collect_resource_files(&dir, resource_type) {
+                    add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
+                }
+                has_any_dir = true;
+            }
+        }
+        Ok(has_any_dir)
+    }
+
+    pub(super) fn collect_default_resources(
+        &self,
+        package_root: &JsString,
+        resource_type: ResourceType,
+        accumulator: &mut ResourceAccumulator,
+        metadata: &PathMetadata,
+    ) -> Result<(), PackageManagerError> {
+        if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
+            self.add_manifest_entries(
+                resource_type.manifest_entries(&manifest),
+                package_root,
+                resource_type,
+                accumulator,
+                metadata,
+            )?;
+            return Ok(());
+        }
+        let dir = node_join(package_root, resource_type.directory_name());
+        if exists_sync(&dir) {
+            for file in collect_resource_files(&dir, resource_type) {
+                add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_package_filter(
+        &self,
+        package_root: &JsString,
+        user_patterns: &[JsString],
+        resource_type: ResourceType,
+        accumulator: &mut ResourceAccumulator,
+        metadata: &PathMetadata,
+    ) -> Result<(), PackageManagerError> {
+        let all_files = self.collect_manifest_files(package_root, resource_type)?;
+        if user_patterns.is_empty() {
+            for file in &all_files {
+                add_resource(accumulator.target(resource_type), file, metadata.clone(), false);
+            }
+            return Ok(());
+        }
+        let enabled_by_user = apply_patterns(&all_files, user_patterns, package_root)?;
+        for file in &all_files {
+            add_resource(
+                accumulator.target(resource_type),
+                file,
+                metadata.clone(),
+                enabled_by_user.contains(file),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn collect_manifest_files(
+        &self,
+        package_root: &JsString,
+        resource_type: ResourceType,
+    ) -> Result<Vec<JsString>, PackageManagerError> {
+        if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
+            let empty = Vec::new();
+            let entries = resource_type.manifest_entries(&manifest).unwrap_or(&empty);
+            let all_files = self.collect_files_from_manifest_entries(entries, package_root, resource_type);
+            let manifest_patterns = get_override_patterns(entries);
+            if manifest_patterns.is_empty() {
+                return Ok(all_files);
+            }
+            let enabled = apply_patterns(&all_files, &manifest_patterns, package_root)?;
+            return Ok(all_files.into_iter().filter(|file| enabled.contains(file)).collect());
+        }
+
+        let convention_dir = node_join(package_root, resource_type.directory_name());
+        if !exists_sync(&convention_dir) {
+            return Ok(Vec::new());
+        }
+        Ok(collect_resource_files(&convention_dir, resource_type))
+    }
+
+    pub(super) fn add_manifest_entries(
+        &self,
+        entries: Option<&Vec<JsString>>,
+        root: &JsString,
+        resource_type: ResourceType,
+        accumulator: &mut ResourceAccumulator,
+        metadata: &PathMetadata,
+    ) -> Result<(), PackageManagerError> {
+        let Some(entries) = entries else {
+            return Ok(());
+        };
+        let all_files = self.collect_files_from_manifest_entries(entries, root, resource_type);
+        let patterns = get_override_patterns(entries);
+        let enabled_paths = apply_patterns(&all_files, &patterns, root)?;
+        for file in &all_files {
+            if enabled_paths.contains(file) {
+                add_resource(accumulator.target(resource_type), file, metadata.clone(), true);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn collect_files_from_manifest_entries(
+        &self,
+        entries: &[JsString],
+        root: &JsString,
+        resource_type: ResourceType,
+    ) -> Vec<JsString> {
+        let resolved: Vec<JsString> = entries
+            .iter()
+            .filter(|entry| !is_override_pattern(entry))
+            .flat_map(|entry| {
+                // Node `resolve(root, entry)`: no trimming or `~` expansion for manifest entries.
+                if !has_glob_pattern(entry) {
+                    return vec![node_resolve(root, entry).unwrap_or_else(|_| entry.clone())];
+                }
+                glob_sync(entry, root)
+                    .into_iter()
+                    .map(|matched| node_resolve(root, &matched).unwrap_or(matched))
+                    .collect()
+            })
+            .collect();
+        self.collect_files_from_paths(&resolved, resource_type)
+    }
+
+    pub(super) fn resolve_local_entries(
+        &self,
+        entries: &[JsString],
+        resource_type: ResourceType,
+        accumulator: &mut ResourceAccumulator,
+        metadata: PathMetadata,
+        base_dir: &JsString,
+    ) -> Result<(), PackageManagerError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let (plain, patterns) = split_patterns(entries);
+        let resolved_plain: Vec<JsString> = plain
+            .iter()
+            .map(|entry| resolve_input(entry, base_dir))
+            .collect::<Result<_, _>>()?;
+        let all_files = self.collect_files_from_paths(&resolved_plain, resource_type);
+        let enabled_paths = apply_patterns(&all_files, &patterns, base_dir)?;
+        for file in &all_files {
+            add_resource(
+                accumulator.target(resource_type),
+                file,
+                metadata.clone(),
+                enabled_paths.contains(file),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn add_auto_discovered_resources(
+        &self,
+        accumulator: &mut ResourceAccumulator,
+        global_settings: &PackageSettingsSnapshot,
+        project_settings: &PackageSettingsSnapshot,
+        global_base_dir: &JsString,
+        project_base_dir: &JsString,
+    ) -> Result<(), PackageManagerError> {
+        let user_metadata = PathMetadata {
+            source: JsString::from("auto"),
+            scope: SourceScope::User,
+            origin: MetadataOrigin::TopLevel,
+            base_dir: Some(global_base_dir.to_owned()),
+        };
+        let project_metadata = PathMetadata {
+            source: JsString::from("auto"),
+            scope: SourceScope::Project,
+            origin: MetadataOrigin::TopLevel,
+            base_dir: Some(project_base_dir.to_owned()),
+        };
+
+        let user_dirs = resource_dirs(global_base_dir);
+        let project_dirs = resource_dirs(project_base_dir);
+        let home = home_dir()?;
+        let user_agents_skills_dir = node_join(&home, ".agents/skills");
+        let project_trusted = self.settings.is_project_trusted();
+        let (project_agents_skill_dirs, project_tool_skill_dirs) = if project_trusted {
+            self.collect_project_skill_dirs(&home, &user_agents_skills_dir)?
+        } else {
+            (Vec::new(), Vec::new())
+        };
+
+        if project_trusted {
+            self.add_resources(
+                accumulator,
+                ResourceType::Extensions,
+                collect_auto_extension_entries(&project_dirs.extensions),
+                &project_metadata,
+                &project_settings.extensions,
+                project_base_dir,
+            )?;
+            self.add_resources(
+                accumulator,
+                ResourceType::Skills,
+                collect_auto_skill_entries(&project_dirs.skills, SkillDiscoveryMode::Pi),
+                &project_metadata,
+                &project_settings.skills,
+                project_base_dir,
+            )?;
+        }
+
+        self.add_ancestor_skill_resources(
+            accumulator,
+            &project_agents_skill_dirs,
+            SkillDiscoveryMode::Agents,
+            &project_metadata,
+            project_settings,
+        )?;
+        self.add_ancestor_skill_resources(
+            accumulator,
+            &project_tool_skill_dirs,
+            SkillDiscoveryMode::Pi,
+            &project_metadata,
+            project_settings,
+        )?;
+
+        if project_trusted {
+            self.add_resources(
+                accumulator,
+                ResourceType::Prompts,
+                collect_auto_prompt_entries(&project_dirs.prompts),
+                &project_metadata,
+                &project_settings.prompts,
+                project_base_dir,
+            )?;
+            self.add_resources(
+                accumulator,
+                ResourceType::Themes,
+                collect_auto_theme_entries(&project_dirs.themes),
+                &project_metadata,
+                &project_settings.themes,
+                project_base_dir,
+            )?;
+        }
+
+        self.add_user_auto_discovered_resources(
+            accumulator,
+            global_settings,
+            global_base_dir,
+            &user_metadata,
+            &user_dirs,
+            &user_agents_skills_dir,
+        )?;
+        Ok(())
+    }
+
+    /// Ancestor `.agents/skills` and tool skill dirs, excluding the user's own home skill dirs.
+    pub(super) fn collect_project_skill_dirs(
+        &self,
+        home: &JsString,
+        user_agents_skills_dir: &JsString,
+    ) -> Result<(Vec<JsString>, Vec<JsString>), PackageManagerError> {
+        let user_agents_resolved = resolve_input(user_agents_skills_dir, user_agents_skills_dir)?;
+        let user_tool_skill_dirs: HashSet<JsString> = [".codex/skills", ".claude/skills"]
+            .iter()
+            .map(|child| node_join(home, *child))
+            .collect();
+        let mut agents_dirs = Vec::new();
+        for dir in collect_ancestor_agents_skill_dirs(&self.cwd)? {
+            if resolve_input(&dir, &dir)? != user_agents_resolved {
+                agents_dirs.push(dir);
+            }
+        }
+        let mut tool_dirs = Vec::new();
+        for dir in collect_ancestor_tool_skill_dirs(&self.cwd)? {
+            if !user_tool_skill_dirs.contains(&resolve_input(&dir, &dir)?) {
+                tool_dirs.push(dir);
+            }
+        }
+        Ok((agents_dirs, tool_dirs))
+    }
+
+    pub(super) fn add_user_auto_discovered_resources(
+        &self,
+        accumulator: &mut ResourceAccumulator,
+        global_settings: &PackageSettingsSnapshot,
+        global_base_dir: &JsString,
+        user_metadata: &PathMetadata,
+        user_dirs: &ResourceDirs,
+        user_agents_skills_dir: &JsString,
+    ) -> Result<(), PackageManagerError> {
+        self.add_resources(
+            accumulator,
+            ResourceType::Extensions,
+            collect_auto_extension_entries(&user_dirs.extensions),
+            user_metadata,
+            &global_settings.extensions,
+            global_base_dir,
+        )?;
+        self.add_resources(
+            accumulator,
+            ResourceType::Skills,
+            collect_auto_skill_entries(&user_dirs.skills, SkillDiscoveryMode::Pi),
+            user_metadata,
+            &global_settings.skills,
+            global_base_dir,
+        )?;
+
+        let user_agents_base_dir = node_dirname(user_agents_skills_dir);
+        let agents_metadata = PathMetadata {
+            base_dir: Some(user_agents_base_dir.clone()),
+            ..user_metadata.clone()
+        };
+        self.add_resources(
+            accumulator,
+            ResourceType::Skills,
+            collect_auto_skill_entries(user_agents_skills_dir, SkillDiscoveryMode::Agents),
+            &agents_metadata,
+            &global_settings.skills,
+            &user_agents_base_dir,
+        )?;
+
+        self.add_resources(
+            accumulator,
+            ResourceType::Prompts,
+            collect_auto_prompt_entries(&user_dirs.prompts),
+            user_metadata,
+            &global_settings.prompts,
+            global_base_dir,
+        )?;
+        self.add_resources(
+            accumulator,
+            ResourceType::Themes,
+            collect_auto_theme_entries(&user_dirs.themes),
+            user_metadata,
+            &global_settings.themes,
+            global_base_dir,
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn add_ancestor_skill_resources(
+        &self,
+        accumulator: &mut ResourceAccumulator,
+        dirs: &[JsString],
+        discovery_mode: SkillDiscoveryMode,
+        project_metadata: &PathMetadata,
+        project_settings: &PackageSettingsSnapshot,
+    ) -> Result<(), PackageManagerError> {
+        for dir in dirs {
+            let base_dir = node_dirname(dir);
+            let metadata = PathMetadata {
+                base_dir: Some(base_dir.clone()),
+                ..project_metadata.clone()
+            };
+            self.add_resources(
+                accumulator,
+                ResourceType::Skills,
+                collect_auto_skill_entries(dir, discovery_mode),
+                &metadata,
+                &project_settings.skills,
+                &base_dir,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn add_resources(
+        &self,
+        accumulator: &mut ResourceAccumulator,
+        resource_type: ResourceType,
+        paths: Vec<JsString>,
+        metadata: &PathMetadata,
+        overrides: &[JsString],
+        base_dir: &JsString,
+    ) -> Result<(), PackageManagerError> {
+        for path in paths {
+            let enabled = is_enabled_by_overrides(&path, overrides, base_dir)?;
+            add_resource(accumulator.target(resource_type), &path, metadata.clone(), enabled);
+        }
+        Ok(())
+    }
+
+    pub(super) fn collect_files_from_paths(&self, paths: &[JsString], resource_type: ResourceType) -> Vec<JsString> {
+        let mut files = Vec::new();
+        for path in paths {
+            let Ok(stat) = std::fs::metadata(encode_node_utf8(path)) else {
+                continue;
+            };
+            if stat.is_file() {
+                files.push(path.clone());
+            } else if stat.is_dir() {
+                files.extend(collect_resource_files(path, resource_type));
+            }
+        }
+        files
+    }
+}

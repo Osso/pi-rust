@@ -518,7 +518,7 @@ mod tests {
     use super::*;
     fn fixtures() -> serde_json::Value {
         serde_json::from_str(include_str!(
-            "../../../pi-coding-agent/tests/data/npm-semver-7.8.0.json"
+            "../../../../pi-coding-agent/tests/data/npm-semver-7.8.0.json"
         ))
         .unwrap()
     }

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::*;
-#[path = "../../../pi-coding-agent/tests/support/executable_script.rs"]
+#[path = "../../../../pi-coding-agent/tests/support/executable_script.rs"]
 mod executable_script;
 
 fn process_test_manager(directory: &Path) -> DefaultPackageManager {
