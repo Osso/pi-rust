@@ -20,7 +20,6 @@ tokio = { version = "=1.53.3", features = ["rt", "macros", "time", "sync", "proc
 rustix = { version = "=1.1.5", features = ["fs", "process"] }
 sha2 = "=0.10.9"
 futures-util = "=0.3.34"
-tempfile = "=3.27.0"
 pi-coding-agent-base = { version = "=0.0.0", path = "../pi-coding-agent-base" }
 
 pi-coding-agent-data = { version = "=0.0.0", path = "../pi-coding-agent-data" }
@@ -28,6 +27,7 @@ pi-coding-agent-data = { version = "=0.0.0", path = "../pi-coding-agent-data" }
 pi-coding-agent-settings = { version = "=0.0.0", path = "../pi-coding-agent-settings" }
 
 [dev-dependencies]
+tempfile = "=3.27.0"
 tokio = { version = "=1.53.3", features = ["net", "rt-multi-thread", "fs", "test-util"] }
 
 [lints]

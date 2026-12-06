@@ -21,11 +21,11 @@ tokio = { version = "=1.53.3", features = ["rt", "macros", "time", "sync", "proc
 notify = "=8.2.0"
 rustix = { version = "=1.1.5", features = ["fs", "process"] }
 rusqlite = { version = "=0.37.0", features = ["bundled"] }
-tempfile = "=3.27.0"
 pi-coding-agent-core = { version = "=0.0.0", path = "../pi-coding-agent-core" }
 pi-coding-agent-extensions = { version = "=0.0.0", path = "../pi-coding-agent-extensions" }
 
 [dev-dependencies]
+tempfile = "=3.27.0"
 tokio = { version = "=1.53.3", features = ["net", "rt-multi-thread", "fs", "test-util"] }
 
 [lints]

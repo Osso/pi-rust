@@ -18,13 +18,13 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 getrandom = "=0.4.3"
 tokio = { version = "=1.53.3", features = ["rt", "macros", "time", "sync", "process", "io-util", "io-std", "fs", "signal"] }
-tempfile = "=3.27.0"
 pi-coding-agent-base = { version = "=0.0.0", path = "../pi-coding-agent-base" }
 
 
 pi-coding-agent-data = { version = "=0.0.0", path = "../pi-coding-agent-data" }
 
 [dev-dependencies]
+tempfile = "=3.27.0"
 tokio = { version = "=1.53.3", features = ["net", "rt-multi-thread", "fs", "test-util"] }
 
 [lints]
