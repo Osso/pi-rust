@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::models::models_are_equal;
 use pi_ai::types::Model;
-use pi_js_compat::minimatch::{MinimatchOptions, minimatch};
+use pi_js_compat::minimatch::{Minimatch, MinimatchOptions, compile_minimatch};
 use pi_js_compat::{js_format, js_json::JsString};
 
 use crate::core::defaults::DEFAULT_THINKING_LEVEL;
@@ -307,28 +307,29 @@ fn contains_glob_characters(pattern: &JsString) -> bool {
     ['*', '?', '['].iter().any(|unit| pattern.contains(*unit))
 }
 
-fn glob_matches(path: impl Into<JsString>, pattern: &JsString) -> bool {
-    minimatch(
-        path,
-        pattern,
-        &MinimatchOptions {
-            nocase: true,
-            ..Default::default()
-        },
-    )
+/// Model references match case-insensitively; `/` is not a path separator in references.
+fn compile_model_glob(pattern: &JsString) -> Option<Minimatch> {
+    let options = MinimatchOptions {
+        nocase: true,
+        ..Default::default()
+    };
+    compile_minimatch(pattern.replace("/", "\0"), &options)
 }
 
-fn matches_model_glob(reference: &JsString, pattern: &JsString) -> bool {
-    glob_matches(reference.replace("/", "\0"), &pattern.replace("/", "\0"))
+fn matches_model_glob(reference: &JsString, glob: &Minimatch) -> bool {
+    glob.matches(reference.replace("/", "\0"), false)
 }
 
 fn matching_glob_models<'a>(models: &'a [Model], pattern: &JsString) -> Vec<&'a Model> {
+    let Some(glob) = compile_model_glob(pattern) else {
+        return Vec::new();
+    };
     models
         .iter()
         .filter(|model| {
             let model_id = JsString::from(model.id.as_str());
-            matches_model_glob(&js_format!("{}/{}", model.provider, model.id), pattern)
-                || matches_model_glob(&model_id, pattern)
+            matches_model_glob(&js_format!("{}/{}", model.provider, model.id), &glob)
+                || matches_model_glob(&model_id, &glob)
         })
         .collect()
 }
