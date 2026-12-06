@@ -157,14 +157,18 @@ async fn runs_oauth_login_interactions_from_terminal_io_and_persists_credentials
     let storage = storage();
     let io = TestIo::new(&["typed-token", "manual-code", "2"]);
     assert_eq!(run_login_command(options(id, storage.clone(), io.clone())).await, 0);
-    for text in [
-        "https://example.invalid/login",
-        "ABCD-EFGH",
-        "Waiting for login",
-        "Credentials saved for test-cli-login",
-    ] {
-        assert!(io.output().contains(text), "{:?}", io.output());
-    }
+    assert_eq!(
+        pi_coding_agent::utils::ansi::strip_ansi(&io.output()),
+        concat!(
+            "Logging in to Test CLI Login (test-cli-login)...\n",
+            "\nOpen this URL in your browser:\nhttps://example.invalid/login\nOpen browser\n\n",
+            "\nOpen this URL in your browser:\nhttps://example.invalid/device\nEnter code: ABCD-EFGH\n\n",
+            "Waiting for login\nEnter token (token): Paste authorization code or redirect URL: ",
+            "Select account:\n  1. First Account (first)\n  2. Second Account (second)\nEnter number or id (default: first): ",
+            "Credentials saved for test-cli-login.\n",
+        )
+    );
+    assert!(io.error().is_empty());
     let stored = storage.get(id).unwrap();
     assert_eq!(
         stored.get("access").unwrap().as_string().unwrap(),
@@ -263,6 +267,8 @@ async fn prints_usage_for_help_and_unknown_flags() {
         vec!["login", "--help"],
         vec!["login", "openai-codex", "--bogus"],
         vec!["login"],
+        vec!["login", ""],
+        vec!["login", "openai-codex", "-h"],
     ] {
         let io = TestIo::new(&[]);
         let outcome = pi_coding_agent::cli::login_command::handle_login_command(
@@ -279,9 +285,13 @@ async fn prints_usage_for_help_and_unknown_flags() {
         assert!(outcome.handled);
         assert_eq!(
             outcome.exit_code,
-            Some(if argv.get(1).copied() == Some("--help") { 0 } else { 1 })
+            Some(if argv.contains(&"--help") || argv.contains(&"-h") {
+                0
+            } else {
+                1
+            })
         );
-        if argv.get(1).copied() == Some("--help") {
+        if argv.contains(&"--help") || argv.contains(&"-h") {
             assert!(io.output().starts_with("Usage: pi login <provider> [--browser-cli]"));
             assert!(io.error().is_empty());
         } else {
@@ -370,5 +380,80 @@ fn missing_browser_cli_probe_child() {
             "https://example.invalid/login".into(),
         ))
         .expect_err("browser-cli is not on PATH");
+    println!("BROWSER_CLI_ERROR:{}", error.to_utf8().unwrap());
+}
+
+#[tokio::test]
+async fn login_command_ignores_unrelated_invocations() {
+    let io = TestIo::new(&[]);
+    let outcome = pi_coding_agent::cli::login_command::handle_login_command(
+        &["other".to_owned()],
+        LoginCommandDependencies {
+            auth_storage: Some(storage()),
+            io: Some(io.clone()),
+            use_browser_cli: None,
+            open_browser_cli_url: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!outcome.handled);
+    assert_eq!(outcome.exit_code, None);
+    assert!(io.output().is_empty());
+    assert!(io.error().is_empty());
+}
+
+#[tokio::test]
+async fn piped_login_input_keeps_bare_final_carriage_return() {
+    use std::io::Write;
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    writer.write_all(b"typed\r").unwrap();
+    drop(writer);
+    let io = StdioLoginIo::from_reader(reader, false);
+    assert_eq!(io.read_line(&"Code: ".into()).await.unwrap(), "typed\r");
+    assert_eq!(io.read_line(&"Code: ".into()).await.unwrap(), "");
+}
+
+#[test]
+fn browser_cli_receives_open_and_url_and_reports_nonzero_exit() {
+    let root = tempfile::tempdir().unwrap();
+    let log = root.path().join("argv");
+    shared_executable_script::write_executable_script(
+        &root.path().join("browser-cli"),
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PI_LOGIN_BROWSER_LOG\"\nexit 7\n",
+    );
+    let output = env_probe::run_probe(
+        "browser_cli_exit_probe_child",
+        &[
+            ("PATH", root.path().as_os_str().to_owned()),
+            ("PI_LOGIN_BROWSER_LOG", log.as_os_str().to_owned()),
+        ],
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("BROWSER_CLI_ERROR:browser-cli open failed with exit code 7\n"),
+        "{stdout:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(log).unwrap(),
+        "open\nhttps://example.invalid/login\n"
+    );
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn browser_cli_exit_probe_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let error = runtime
+        .block_on(pi_coding_agent::cli::login_command::open_url_with_browser_cli(
+            "https://example.invalid/login".into(),
+        ))
+        .unwrap_err();
     println!("BROWSER_CLI_ERROR:{}", error.to_utf8().unwrap());
 }

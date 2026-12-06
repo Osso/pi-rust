@@ -613,3 +613,221 @@ fn mailbox_message_round_trips_through_serde() {
     let map: &Map = value.as_object().expect("object");
     assert!(!map.contains_key("threadId"));
 }
+
+#[tokio::test]
+async fn historical_lifecycle_trace_combines_persisted_records_in_timestamp_order() {
+    use pi_coding_agent::core::agent_lifecycle_trace::{format_agent_lifecycle_trace, read_agent_lifecycle_trace};
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("parent.jsonl");
+    let child = root.path().join("child.jsonl");
+    let db = JsString::from(root.path().join("control.sqlite").to_str().unwrap());
+    let parent_path = JsString::from(parent.to_str().unwrap());
+    let child_path = JsString::from(child.to_str().unwrap());
+    let time = "2026-06-21T00:00:00.000Z";
+    write_trace_entries(
+        &parent,
+        &[
+            json!({"type":"session","version":3,"id":"parent-session","timestamp":time,"cwd":"/repo"}),
+            json!({"type":"custom","id":"start","parentId":null,"timestamp":time,"customType":"agent_start","data":{"agentId":"a","childSessionId":"child-session","lifecycle":"running","transcriptPath":child_path}}),
+            json!({"type":"custom","id":"complete","parentId":"start","timestamp":time,"customType":"agent_complete","data":{"agentId":"a","lifecycle":"completed"}}),
+        ],
+    );
+    write_trace_child(&child, "child-session", time);
+    let mut a = parse(agent("a", None, "A", "implement", "running", 7));
+    a.transcript = Some(AgentTranscriptMetadata {
+        session_id: "child-session".into(),
+        path: Some(child_path.clone()),
+        host: None,
+    });
+    let mut b = parse(agent("b", Some("a"), "B", "implement", "completed", 7));
+    b.detached = Some(true);
+    let c = parse(agent("c", Some("b"), "C", "explore", "running", 2));
+    let unrelated = parse(agent("unrelated", None, "X", "implement", "running", 1));
+    let agents = [a.clone(), b, c, unrelated];
+    seed_persisted_trace_agents(&db, &parent_path, &agents);
+    pi_coding_agent::core::session_control_db::with_control_db(&db, |conn| {
+        conn.execute("INSERT INTO multi_agent_runtime_owners(session_path,agent_id,process_identity,owner_session_id,owner_agent_id) VALUES (?,'a',?,'owner-session',NULL)",rusqlite::params![parent_path,r#"{"pid":1e400,"startTimeTicks":1}"#])?;
+        conn.execute("INSERT INTO multi_agent_terminal_outbox(session_path,agent_id,terminal_revision,event_kind,status,attempt_count,last_error,updated_at) VALUES (?,'b',7,'completed','pending',2,'delivery failed',?)",rusqlite::params![parent_path,time])?;
+        Ok(())
+    }).unwrap();
+    let trace = read_agent_lifecycle_trace(&a, &agents, &db, &parent_path).unwrap();
+    assert_eq!(
+        trace.events,
+        vec![
+            json!({"kind":"agent_snapshot","lifecycle":"running","revision":7,"source":"control_db","timestamp":time,"timestampSource":"agent.updatedAt"}),
+            json!({"kind":"parent_agent_start","entryId":"start","childSessionId":"child-session","lifecycle":"running","source":"parent_transcript","timestamp":time,"timestampSource":"entry.timestamp","transcriptPath":child_path}),
+            json!({"kind":"descendant_admitted","agentId":"b","parentId":"a","agentType":"implement","detached":true,"source":"control_db","timestamp":time,"timestampSource":"descendant.createdAt"}),
+            json!({"kind":"descendant_admitted","agentId":"c","parentId":"b","agentType":"explore","detached":false,"source":"control_db","timestamp":time,"timestampSource":"descendant.createdAt"}),
+            json!({"kind":"descendant_snapshot","agentId":"b","parentId":"a","lifecycle":"completed","revision":7,"source":"control_db","timestamp":time,"timestampSource":"descendant.updatedAt"}),
+            json!({"kind":"descendant_snapshot","agentId":"c","parentId":"b","lifecycle":"running","revision":2,"source":"control_db","timestamp":time,"timestampSource":"descendant.updatedAt"}),
+            json!({"kind":"child_end_turn","entryId":"end","toolCallId":"end-call","reason":"completed slice","source":"child_transcript","timestamp":time,"timestampSource":"entry.timestamp"}),
+            json!({"kind":"terminal_outbox","agentId":"b","eventKind":"completed","status":"pending","terminalRevision":7,"attemptCount":2,"lastError":"delivery failed","source":"control_db","timestamp":time,"timestampSource":"outbox.updated_at"}),
+            json!({"kind":"parent_agent_complete","entryId":"complete","lifecycle":"completed","source":"parent_transcript","timestamp":time,"timestampSource":"entry.timestamp"}),
+        ]
+    );
+    let serialized = pi_js_compat::js_json::to_value(&trace).unwrap();
+    assert_eq!(
+        serialized["ownership"],
+        json!({"agentId":"a","owner":{"agentId":null,"sessionId":"owner-session"},"sessionPath":parent_path,"processIdentity":{"pid":null,"startTimeTicks":1}})
+    );
+    assert!(
+        format_agent_lifecycle_trace(&trace)
+            .contains("runtime_ownership owner=owner-session:main process=Infinity:1:legacy")
+    );
+    assert_persisted_trace_viewer(&db, &trace).await;
+    let original = trace.events;
+    for header in [Some("other-session"), None] {
+        if let Some(id) = header {
+            write_trace_child(&child, id, time);
+        } else {
+            std::fs::remove_file(&child).unwrap();
+        }
+        let trace = read_agent_lifecycle_trace(&a, &agents, &db, &parent_path).unwrap();
+        let expected: Vec<_> = original
+            .iter()
+            .filter(|event| event["kind"] != json!("child_end_turn"))
+            .cloned()
+            .collect();
+        assert_eq!(trace.events, expected);
+    }
+    let conn = rusqlite::Connection::open(db.to_utf8().unwrap()).unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM multi_agent_terminal_outbox", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+    assert_ownership_number_variants(&conn, &a, &agents, &db, &parent_path);
+    conn.execute("DELETE FROM multi_agent_runtime_owners WHERE agent_id='a'", [])
+        .unwrap();
+    let trace = read_agent_lifecycle_trace(&a, &agents, &db, &parent_path).unwrap();
+    assert!(trace.ownership.is_none());
+}
+
+fn write_trace_child(child: &std::path::Path, id: &str, time: &str) {
+    write_trace_entries(
+        child,
+        &[
+            json!({"type":"session","version":3,"id":id,"timestamp":time,"cwd":"/repo"}),
+            json!({"type":"message","id":"end","parentId":null,"timestamp":time,"message":{"role":"toolResult","toolCallId":"end-call","toolName":"end_turn","content":[],"details":{"reason":"completed slice"},"isError":false,"timestamp":0}}),
+            json!({"type":"message","id":"failed","parentId":"end","timestamp":time,"message":{"role":"toolResult","toolCallId":"failed-call","toolName":"end_turn","content":[],"isError":true,"timestamp":0}}),
+        ],
+    );
+}
+
+#[test]
+fn historical_trace_requires_store_session_id() {
+    let store = new_store();
+    let result = agent_viewer(
+        &store,
+        &AgentViewerParams {
+            agent_id: "a".into(),
+            session_id: None,
+            store_session_id: None,
+            trace: Some(true),
+        },
+        None,
+    )
+    .unwrap();
+    assert_eq!(text(&result), "Historical lifecycle trace requires storeSessionId.");
+    assert_eq!(
+        details(&result),
+        json!({"agentId":"a","error":"trace_requires_store_session"})
+    );
+}
+
+fn assert_ownership_number_variants(
+    conn: &rusqlite::Connection,
+    agent: &AgentSnapshot,
+    agents: &[AgentSnapshot],
+    db: &JsString,
+    parent: &JsString,
+) {
+    use pi_coding_agent::core::agent_lifecycle_trace::{format_agent_lifecycle_trace, read_agent_lifecycle_trace};
+    for (process, numeric, text) in [
+        (
+            r#"{"pid":100.0,"startTimeTicks":1e21}"#,
+            json!({"pid":100,"startTimeTicks":1e21}),
+            "100:1e+21:legacy",
+        ),
+        (
+            r#"{"pid":-0,"startTimeTicks":4.5}"#,
+            json!({"pid":0,"startTimeTicks":4.5}),
+            "0:4.5:legacy",
+        ),
+        (
+            r#"{"pid":1,"startTimeTicks":-1e400}"#,
+            json!({"pid":1,"startTimeTicks":null}),
+            "1:-Infinity:legacy",
+        ),
+    ] {
+        conn.execute(
+            "UPDATE multi_agent_runtime_owners SET process_identity=? WHERE agent_id='a'",
+            [process],
+        )
+        .unwrap();
+        let trace = read_agent_lifecycle_trace(agent, agents, db, parent).unwrap();
+        let serialized = pi_js_compat::js_json::to_value(&trace).unwrap();
+        assert_eq!(serialized["ownership"]["processIdentity"], numeric);
+        assert!(
+            format_agent_lifecycle_trace(&trace)
+                .contains(format!("runtime_ownership owner=owner-session:main process={text}"))
+        );
+    }
+}
+
+async fn assert_persisted_trace_viewer(
+    db: &JsString,
+    trace: &pi_coding_agent::core::agent_lifecycle_trace::AgentLifecycleTrace,
+) {
+    use crate::shared_tool_context as tool_context;
+    let context =
+        tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "viewer-session"))
+            .control_db_path(db.clone())
+            .build()
+            .await
+            .1;
+    let store = new_store();
+    let mut params = AgentViewerParams {
+        agent_id: "a".into(),
+        store_session_id: Some("parent-session".into()),
+        session_id: None,
+        trace: Some(true),
+    };
+    let result = agent_viewer(&store, &params, Some(&context)).unwrap();
+    assert_eq!(
+        pi_js_compat::js_json::stringify_lossless(&details(&result)["trace"]),
+        pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json::to_value(trace).unwrap())
+    );
+    assert!(text(&result).ends_with(pi_coding_agent::core::agent_lifecycle_trace::format_agent_lifecycle_trace(trace)));
+    params.session_id = Some("wrong".into());
+    let result = agent_viewer(&store, &params, Some(&context)).unwrap();
+    assert_eq!(text(&result), "Agent a is not attached to session wrong.");
+    assert_eq!(
+        details(&result),
+        json!({"agentId":"a","error":"session_mismatch","sessionId":"wrong"})
+    );
+    params.agent_id = "missing".into();
+    let result = agent_viewer(&store, &params, Some(&context)).unwrap();
+    assert_eq!(text(&result), "Agent not found: missing.");
+    assert_eq!(
+        details(&result),
+        json!({"agentId":"missing","error":"not_found","storeSessionId":"parent-session"})
+    );
+}
+
+fn seed_persisted_trace_agents(db: &JsString, parent: &JsString, agents: &[AgentSnapshot]) {
+    use pi_coding_agent::core::session_control_db::{bootstrap_multi_agent_agent, write_session_metadata};
+    let db_utf8 = db.to_utf8().unwrap();
+    let parent_utf8 = parent.to_utf8().unwrap();
+    let time = "2026-06-21T00:00:00.000Z";
+    write_session_metadata(&db_utf8,&pi_js_compat::js_json::from_value(&json!({"sessionPath":parent,"id":"parent-session","cwd":"/repo","createdAt":time,"modifiedAt":time,"messageCount":0,"firstMessage":""})).unwrap()).unwrap();
+    // Seed descendants first so retention sees the live child before considering its terminal parent.
+    for agent in agents.iter().rev() {
+        bootstrap_multi_agent_agent(
+            &db_utf8,
+            &parent_utf8,
+            &agent.id,
+            &pi_js_compat::js_json::to_value(agent).unwrap(),
+        )
+        .unwrap();
+    }
+}

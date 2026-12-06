@@ -294,3 +294,36 @@ async fn requests_preserve_context_unclaimed_and_rejected_futures() {
     assert!(bus.emit_request(&channel, &mut request).is_empty());
     assert!(request.response.is_none());
 }
+
+#[test]
+fn event_bus_retains_original_error_brand_and_raw_rejections() {
+    use pi_js_compat::{
+        abort::AbortReason,
+        callback_error::CallbackError,
+        js_json,
+        node_error::{NativeErrorClass, NativeNodeError},
+    };
+    let raw = JsString::from_utf16(vec![0xd800]);
+    let channel = JsString::from("event-") + &raw;
+    let cases = [
+        AbortReason::Error(
+            NativeNodeError::from_constructor(NativeErrorClass::TypeError, raw.clone())
+                .with_property("code", js_json!("E_FIXTURE")),
+        ),
+        AbortReason::Value(js_json!(raw)),
+        AbortReason::Value(JsValue::Null),
+        AbortReason::Value(js_json!({"message":raw,"code":"not-an-Error"})),
+    ];
+    for reason in cases {
+        let bus = create_event_bus();
+        let rejection = reason.clone();
+        let _subscription = bus.on_handler(&channel, move |_| Err(CallbackError::from_rejection(rejection.clone())));
+        let (calls, handler) = recorder();
+        let _later = bus.on_handler(&channel, handler("later"));
+        let failures = bus.emit(&channel, JsValue::Null);
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].channel, channel);
+        assert_eq!(failures[0].error.thrown_value(), reason);
+        assert_eq!(*calls.lock().unwrap(), ["later"]);
+    }
+}

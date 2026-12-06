@@ -58,3 +58,6 @@ pub mod shared_pty;
 pub mod shared_render_owner;
 #[path = "../../pi-tui/tests/support/virtual_terminal.rs"]
 pub mod shared_tui_virtual_terminal;
+
+#[path = "footer_provider_boundaries.rs"]
+mod footer_provider_boundaries;

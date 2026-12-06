@@ -427,3 +427,23 @@ async fn tracks_extension_statuses_and_provider_count() {
     provider.dispose();
     fs::remove_dir_all(temp).unwrap();
 }
+
+#[tokio::test]
+async fn provider_count_preserves_binary64_values() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = FooterDataProvider::new(root.path().to_str().unwrap());
+    for expected in [
+        0.0,
+        -1.5,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        9_007_199_254_740_992.0,
+        -0.0,
+    ] {
+        provider.set_available_provider_count(expected);
+        let actual = provider.get_available_provider_count();
+        assert_eq!(actual.to_bits(), expected.to_bits());
+    }
+    provider.dispose();
+}

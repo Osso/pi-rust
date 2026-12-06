@@ -1,6 +1,6 @@
 # Auth contracts
 
-Frozen `packages/ai/src/auth/types.ts:8–182` defines request credentials and auth callbacks. Native declarations live in `crates/pi-ai/src/auth/types.rs`; [traceability](../porting/traceability/auth-types.md) maps representations and proof.
+Auth contracts define request credentials and auth callbacks. Declarations live in `crates/pi-ai/src/auth/types.rs`; [traceability](../porting/traceability/auth-types.md) maps representations and proof.
 
 ## What it must do
 
@@ -14,10 +14,11 @@ Frozen `packages/ai/src/auth/types.ts:8–182` defines request credentials and a
 
 - [x] Retain OAuth credential property order across typed updates, including interleaved known/extra keys; provider construction order survives AuthStorage persistence.
 
-- [x] Preserve native UTF-16 auth names, credentials, event text and callback values; expose only auth_url/device_code/progress event shapes and the four frozen prompt kinds.
+- [x] Preserve native UTF-16 auth names, credentials, event text and callback values; expose only auth_url/device_code/progress event shapes and the four prompt kinds.
 - [x] Carry context env/file-existence rejections, notify throws and credential modifier failures through the shared native error carrier, without stringifying or silently discarding the reason.
 - [x] Preserve actual abort(undefined) defaulting to branded AbortError/code20, distinct from null and other falsy values.
-- [x] Preserve the classified Codex onAuth-before-try listener leak; caller rejection and outer manual-input abort still occur.
+- [x] Preserve the classified Codex onAuth-before-try listener leak and caller rejection.
+- [ ] The outer manual-input abort still occurs.
 
 ## How it works
 
@@ -40,14 +41,14 @@ Frozen `packages/ai/src/auth/types.ts:8–182` defines request credentials and a
 
 | Path | Contract |
 |---|---|
-| oracle/auth-types-contract.mts | Actual frozen export/type surface. |
-| crates/pi-ai/tests/auth_types_contract.rs; oracle/auth-types-errors-oracle.ts | Required model/store shape, optional callback, raw/native failures, undefined abort default and isolated listener lifetime. |
+| crates/pi-ai/tests/auth_types_contract.rs | Store API and optional callback, `context_and_notify_preserve_rejection_reasons`, `credential_store_keeps_original_modifier_rejection`, and `codex_auth_url_rejection_leaves_listener_until_process_exit`. |
 | crates/pi-ai/tests/{auth,models,provider_auth,lossless_auth_interaction}.rs | Auth values, callback/request consumers and native UTF-16. |
 | crates/pi-coding-agent/tests/{auth_storage,runtime_credentials}.rs | Backend rejection, persistence, lock protocol and runtime override behavior. |
 
 ## Known gaps (current cycle)
 
-No open interface gap after the recorded exclusions. Separate module rows and parent milestone verification remain independent work.
+- [ ] Outer manual-input abort is not directly observed by the isolated listener test.
+- TypeScript interface-key parity is obsolete after removal of the retired oracle in `5885d8c56`; native API contracts and callback behavior remain covered by Rust tests.
 
 ## Out of scope
 

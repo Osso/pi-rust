@@ -1,13 +1,13 @@
 # Footer data provider
 
-The provider supplies branch, executable, extension status and displayed-session data from common-pin `core/footer-data-provider.ts`. [Branch map](../porting/traceability/footer-data-provider.md).
+The provider supplies branch, executable, extension status and displayed-session data. [Branch map](../porting/traceability/footer-data-provider.md).
 
 ## What it must do
 
 - [x] Resolve regular/worktree/reftable metadata and executable names with exact Node path/text semantics, including raw UTF-16 and metadata-kind walk/stop rules. Native executable lookup uses the invocation path and `current_exe`, not the first user argument as a script path.
-- [x] Use frozen git arguments, stdout decoding/trim and default1MiB limits; synchronous stderr is ignored, asynchronous stderr is bounded, and overflow uses SIGTERM after captured pipes close.
+- [x] Use `git --no-optional-locks symbolic-ref --quiet --short HEAD`, stdout decoding/trim and a default 1 MiB limits; synchronous stderr is ignored, asynchronous stderr is bounded, and overflow uses SIGTERM after captured pipes close.
 - [x] Preserve lazy caching, no-change suppression,500ms debounce, pending refresh coalescing and in-flight disposal/CWD behavior.
-- [x] Use live branch-listener iteration and preserve original callback errors. Synchronous callers receive Result; actual scheduled-refresh process proof preserves raw TypeError/code and the frozen fatal exit.
+- [x] Use live branch-listener iteration and preserve original callback errors. Synchronous callers receive Result; actual scheduled-refresh process proof preserves raw TypeError/code and exit code 1.
 - [x] Match HEAD/reftable setup failure,5s retry and disposal. Only WSL Windows-mounted HEAD files are polled; compare mtimeMs/ctimeMs/size with exact environment truthiness and case-insensitive mount prefix.
 - [x] Keep ordered text/pure status callbacks evaluated on every read with the current override; omitted text does not remove the carrier.
 - [x] Expose isolated live session reads through the [readonly session view](readonly-session-manager.md), retaining only its explicit goal mutators.
@@ -21,7 +21,7 @@ The provider supplies branch, executable, extension status and displayed-session
 
 ## Implementation inventory
 
-- `pi-coding-agent-tools/src/core/footer_data_provider.rs`: provider, System git/watch backends and hidden footer-only runtime-failure injection.
+- `pi-coding-agent-tools/src/core/footer_data_provider.rs`: provider, System git/watch backends and footer runtime-failure handling.
 - `crates/pi-coding-agent/tests/bin/footer_executable_name_probe.rs`: process-boundary executable-name probe.
 - `pi-coding-agent-storage/src/core/readonly_session_manager.rs`: isolated live session view.
 - Core/default/custom footer and interactive mode adapters: use readonly snapshots, f64 counts and callback Results.
@@ -30,12 +30,15 @@ The provider supplies branch, executable, extension status and displayed-session
 ## Tests asserting this spec
 
 - Tools lib `core::footer_data_provider::{tests,tests_refresh,tests_runtime_watch}`: actual-source real watcher/poll/refresh/error/retry scenarios.
-- `differential_footer_provider.rs`, `footer_provider_numbers.rs`, `footer_git_process.rs`, `child_process_kill_signal.rs`: private source/native metadata, listener, number, process and uncaught boundaries.
-- `readonly_session_manager.rs`, `footer_data_provider.rs`, `raw_footer_statuses.rs`, `footer_callable_status.rs`, `differential_footer.rs`, `differential_default_footer.rs`, `default_footer_extension.rs`: read isolation, raw text and current render/extension consumers.
+- `crates/pi-coding-agent/tests/footer_provider_boundaries.rs`: native metadata discovery, worktree decoding, live listeners, callback rejection, scheduled fatal exit and git process arguments/limits.
+- `crates/pi-coding-agent/tests/footer_data_provider.rs`: branch watcher and `provider_count_preserves_binary64_values`.
+- `child_process_kill_signal.rs`: explicit process signal behavior.
+- `readonly_session_manager.rs`, `footer_data_provider.rs`, `raw_footer_statuses.rs`, `footer_callable_status.rs`, `default_footer_extension.rs`: read isolation, raw text and current render/extension consumers.
 
 ## Known gaps (current cycle)
 
-No unclassified or disabled native branch remains. Accepted typed/pure-callback/type-projection boundaries are explicit in the branch map; scoped gate evidence is in the [checkpoint proof](../porting/footer-data-provider-proof.md).
+- [ ] Former consumer render comparisons include raw selected-agent/session names, numeric formatting thresholds, live credential/provider switching and width/status boundaries. The remaining native footer tests cover usage, override, selected agent and truncation, but not every former render case.
+- Accepted typed/pure-callback/type-projection boundaries are explicit in the branch map; historical checkpoint evidence is in the [checkpoint proof](../porting/footer-data-provider-proof.md).
 
 ## Out of scope
 

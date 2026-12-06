@@ -1,14 +1,16 @@
 # Terminal OAuth login
 
-Port pinned `e731bb033` `cli/login-command.ts` through the public AuthStorage/OAuth registry. [Trace](../porting/traceability/login-command.md).
+Terminal OAuth login uses the public AuthStorage/OAuth registry. [Trace](../porting/traceability/login-command.md).
 
 ## What it must do
 
-- [x] Preserve dispatch/flag validation, provider ordering and exit codes, including empty provider ids; requested help writes usage to stdout while invalid invocation usage writes to stderr.
-- [x] Forward auth/device/progress/prompt/manual/select callbacks with exact text and answers; save credentials with the frozen AuthStorage spread/key order.
+- [x] Preserve dispatch/flag validation and exit codes, including empty provider ids; requested help writes usage to stdout while invalid invocation usage writes to stderr.
+- [ ] Preserve provider ordering.
+- [x] Forward auth/device/progress/prompt/manual/select callbacks with exact text and answers.
+- [ ] Save credentials with type and provider properties in their declared order.
 - [x] Preserve buffered input CRLF splitting and a final bare carriage return.
 - [x] Await optional browser opening without changing successful login on browser failure; open both OAuth auth URLs and device verification URLs. The default browser-cli argv/error text must match.
-- [x] Use frozen default-Chalk stdout color capability for both success and error text.
+- [ ] Use stdout color capability for both success and error text.
 
 ## How it works
 
@@ -22,9 +24,12 @@ Port pinned `e731bb033` `cli/login-command.ts` through the public AuthStorage/OA
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/login_command.rs` and `tests/support/login_command_oracle.rs`; the native tests assert both browser URLs and help output streams.
+- `crates/pi-coding-agent/tests/login_command.rs` — dispatch, help output streams, exact interaction text/answers, persistence, both browser URLs, default browser argv/error, and terminal/piped input including the final bare carriage return.
 
 ## Known gaps (current cycle)
+
+- [ ] Full provider-list ordering, all select answer variants and serialized credential key order at the CLI command boundary lack native assertions.
+- [ ] Stdout versus stderr TTY color authority lacks an isolated process/PTY assertion.
 
 - [x] Final Clippy and integration gates: workspace `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes (2026-12-04) and the last full sandboxed suite passed 8665/8665 at `6d9e9bcb4`.
 

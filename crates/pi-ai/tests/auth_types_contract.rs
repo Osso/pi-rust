@@ -165,3 +165,132 @@ fn codex_listener_leak_probe_child() {
     std::fs::write(path, js_json::stringify_lossless(&snapshot)).unwrap();
     // Dropping this isolated runtime closes the deliberately leaked source-bug listener.
 }
+
+#[tokio::test]
+async fn context_and_notify_preserve_rejection_reasons() {
+    let reasons = [
+        JsValue::Null,
+        JsValue::Bool(false),
+        JsValue::Number(0.0),
+        JsValue::String("".into()),
+        JsValue::String(JsString::from_utf16(vec![0xd800, 0x78])),
+        js_json!({"message":"plain","nested":[false,3]}),
+    ];
+    let controller = pi_js_compat::abort::AbortController::new();
+    controller.abort(None);
+    let default_abort = controller.signal().reason().unwrap();
+    assert_eq!(
+        default_abort.value(),
+        js_json!({"name":"AbortError","message":"This operation was aborted","code":20})
+    );
+    let cases: Vec<_> = reasons
+        .into_iter()
+        .map(AbortReason::Value)
+        .chain(std::iter::once(default_abort))
+        .collect();
+    for (operation, expected_calls) in [
+        ("env", vec!["env:ANTHROPIC_OAUTH_TOKEN"]),
+        (
+            "file",
+            vec![
+                "env:GOOGLE_CLOUD_API_KEY",
+                "env:GOOGLE_APPLICATION_CREDENTIALS",
+                "file:~/.config/gcloud/application_default_credentials.json",
+            ],
+        ),
+        ("notify", vec!["auth_url"]),
+    ] {
+        for reason in &cases {
+            let callbacks = Arc::new(RejectingCallbacks {
+                operation,
+                reason: reason.clone(),
+                calls: Mutex::new(Vec::new()),
+            });
+            let result = if operation == "notify" {
+                pi_ai::auth::oauth::anthropic::AnthropicOAuth::new()
+                    .login(callbacks.clone())
+                    .await
+                    .map(|_| ())
+            } else {
+                let provider = if operation == "env" {
+                    pi_ai::providers::anthropic::anthropic_provider()
+                } else {
+                    pi_ai::providers::google_vertex::google_vertex_provider()
+                };
+                let model = provider.get_models().unwrap().into_iter().next().unwrap();
+                provider
+                    .auth()
+                    .api_key
+                    .as_ref()
+                    .unwrap()
+                    .resolve(ApiKeyResolveInput {
+                        model: AuthModel::Chat(model),
+                        ctx: callbacks.clone(),
+                        credential: None,
+                    })
+                    .await
+                    .map(|_| ())
+            };
+            assert_eq!(&result.unwrap_err().thrown_value(), reason);
+            assert_eq!(*callbacks.calls.lock().unwrap(), expected_calls);
+            tokio::task::yield_now().await;
+        }
+    }
+}
+
+#[test]
+fn codex_auth_url_rejection_leaves_listener_until_process_exit() {
+    assert!(
+        !codex_listener_open(),
+        "fixture requires the OAuth callback port to be available"
+    );
+    let directory = std::env::temp_dir().join(format!(
+        "auth-codex-listener-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let result = directory.join("result.json");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "codex_listener_leak_probe_child", "--nocapture"])
+        .env("PI_AUTH_CODEX_LEAK_RESULT", &result)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let actual = pi_js_compat::js_json::parse_lossless(std::fs::read_to_string(result).unwrap()).unwrap();
+    assert_eq!(
+        actual,
+        js_json!({"ok":false,"thrown":false,"calls":["select","auth_url"],"listenerOpen":true})
+    );
+    assert!(!codex_listener_open());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn credential_store_keeps_original_modifier_rejection() {
+    let store = pi_ai::auth::InMemoryCredentialStore::new();
+    let raw = JsString::from_utf16(vec![0xd800]);
+    for reason in [
+        AbortReason::Value(JsValue::Null),
+        AbortReason::Value(js_json!(false)),
+        AbortReason::Value(js_json!(raw)),
+        AbortReason::Value(js_json!({"message":"plain","nested":[false,3]})),
+    ] {
+        let thrown = reason.clone();
+        let error = store
+            .modify(
+                "fixture",
+                Arc::new(move |_| {
+                    let error = AuthError::from(CallbackError::from_rejection(thrown.clone()));
+                    Box::pin(async move { Err(error) })
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.thrown_value(), reason);
+        assert_eq!(store.read("fixture").await.unwrap(), None);
+    }
+}
