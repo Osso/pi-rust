@@ -1,0 +1,126 @@
+//! Working-directory and tool-result relocation of the active session.
+
+use super::*;
+
+impl AgentSessionRuntime {
+    fn resolve_existing_directory(&self, input_path: &JsString) -> Result<JsString, CallbackError> {
+        let resolved =
+            resolve_path(input_path, self.cwd(), &PathInputOptions::default()).map_err(CallbackError::from)?;
+        let encoded = encode_node_utf8(&resolved);
+        let path = std::path::Path::new(&encoded);
+        if !path.exists() {
+            return Err((JsString::from("Directory does not exist: ") + &resolved).into());
+        }
+        if !path.is_dir() {
+            return Err((JsString::from("Not a directory: ") + &resolved).into());
+        }
+        Ok(resolved)
+    }
+
+    fn prepare_relocation(
+        &self,
+        target_cwd: &JsString,
+        project_trust_context: Option<ProjectTrustContext>,
+    ) -> Result<PreparedCwdRelocation, CallbackError> {
+        Ok(PreparedCwdRelocation {
+            project_trust_context,
+            target_cwd: self.resolve_existing_directory(target_cwd)?,
+        })
+    }
+
+    async fn activate_relocation(&self, prepared: PreparedCwdRelocation) -> Result<(), CallbackError> {
+        let outgoing_agent = self.session().agent().clone();
+        let steering = outgoing_agent.clear_steering_queue();
+        let follow_ups = outgoing_agent.clear_follow_up_queue();
+        let previous_cwd = self.cwd().to_owned();
+        let previous_session_file = self.session().session_file();
+        let (session_manager, cwd, session_file) = {
+            let session = self.session();
+            let mut session_manager = session.session_manager();
+            session_manager
+                .relocate(&prepared.target_cwd, Some(&self.services().agent_dir))
+                .map_err(CallbackError::from)?;
+            let mut details = JsObject::new();
+            details.insert("previousCwd".into(), JsValue::String(previous_cwd.clone()));
+            details.insert("cwd".into(), JsValue::String(prepared.target_cwd.clone()));
+            session_manager
+                .append_custom_message_entry(
+                    &"cwd_changed".into(),
+                    pi_agent_core::harness::messages::CustomMessageContent::Text(
+                        JsString::from("Working directory changed from ")
+                            + &previous_cwd
+                            + " to "
+                            + &prepared.target_cwd
+                            + ".",
+                    ),
+                    true,
+                    Some(JsValue::Object(details)),
+                )
+                .map_err(CallbackError::from)?;
+            let session_manager = session_manager.clone();
+            let cwd = session_manager.get_cwd().to_owned();
+            let session_file = session_manager.get_session_file().cloned();
+            (session_manager, cwd, session_file)
+        };
+        self.repair_process_working_directory(&cwd).await?;
+        self.teardown_current(SessionShutdownReason::Resume, session_file)
+            .await?;
+        let result = self
+            .create_runtime(
+                &cwd,
+                session_manager,
+                SessionStartReason::Resume,
+                previous_session_file,
+                prepared.project_trust_context,
+            )
+            .await?;
+        self.apply(result);
+        let replacement_agent = self.session().agent().clone();
+        for message in steering {
+            replacement_agent.steer(message);
+        }
+        for message in follow_ups {
+            replacement_agent.follow_up(message);
+        }
+        self.finish_session_replacement(None).await?;
+        Ok(())
+    }
+
+    /// Holds the lifecycle permit across the tool-result prepare/activate boundary.
+    pub(super) async fn prepare_tool_result_relocation_unlocked(
+        &self,
+        target_cwd: &JsString,
+    ) -> Result<(), CallbackError> {
+        if lock(&self.inner.prepared_tool_result_relocation).is_some() {
+            return Err("A tool-result working-directory relocation is already prepared".into());
+        }
+        let permit = self.inner.lifecycle.clone().lock_owned().await;
+        if lock(&self.inner.prepared_tool_result_relocation).is_some() {
+            return Err("A tool-result working-directory relocation is already prepared".into());
+        }
+        let relocation = self.prepare_relocation(target_cwd, None)?;
+        *lock(&self.inner.prepared_tool_result_relocation) = Some(PreparedToolResultRelocation { relocation, permit });
+        Ok(())
+    }
+
+    pub(super) async fn activate_tool_result_relocation_unlocked(&self) -> Result<(), CallbackError> {
+        let prepared = lock(&self.inner.prepared_tool_result_relocation).take();
+        let Some(prepared) = prepared else {
+            return Ok(());
+        };
+        let result = self.activate_relocation(prepared.relocation).await;
+        drop(prepared.permit);
+        result?;
+        self.session().continue_run().await.map_err(CallbackError::from)
+    }
+
+    /// Relocates the session to a new working directory.
+    pub(super) async fn relocate_unlocked(
+        &self,
+        target_cwd: &JsString,
+        project_trust_context: Option<ProjectTrustContext>,
+    ) -> Result<(), CallbackError> {
+        let prepared = self.prepare_relocation(target_cwd, project_trust_context)?;
+        self.activate_relocation(prepared).await
+    }
+}
