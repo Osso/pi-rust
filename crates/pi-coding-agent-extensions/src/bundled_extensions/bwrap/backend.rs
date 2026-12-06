@@ -250,46 +250,7 @@ async fn execute_bwrap_command(
     let stdout_task = tokio::spawn(forward_output(stdout, Arc::clone(&on_data)));
     let stderr_task = tokio::spawn(forward_output(stderr, on_data));
     let timeout = options.timeout.filter(|timeout| *timeout > 0.0);
-    let mut timed_out = false;
-    let status = {
-        let wait = child.wait();
-        tokio::pin!(wait);
-        match (timeout, options.signal.clone()) {
-            (Some(timeout), signal) => {
-                let deadline = tokio::time::sleep(Duration::from_secs_f64(timeout));
-                tokio::pin!(deadline);
-                tokio::select! {
-                    status = &mut wait => status,
-                    _ = &mut deadline => {
-                        timed_out = true;
-                        terminate_child_process(child_pid);
-                        wait.await
-                    }
-                    _ = async {
-                        match signal {
-                            Some(signal) => { signal.wait().await; },
-                            None => std::future::pending::<()>().await,
-                        }
-                    } => {
-                        terminate_child_process(child_pid);
-                        wait.await
-                    }
-                }
-            }
-            (None, signal) => tokio::select! {
-                status = &mut wait => status,
-                _ = async {
-                    match signal {
-                        Some(signal) => { signal.wait().await; },
-                        None => std::future::pending::<()>().await,
-                    }
-                } => {
-                    terminate_child_process(child_pid);
-                    wait.await
-                }
-            },
-        }
-    };
+    let (status, timed_out) = wait_for_bwrap_child(&mut child, child_pid, timeout, options.signal.clone()).await;
     let _ = stdout_task.await;
     let _ = stderr_task.await;
     if options.signal.as_ref().is_some_and(AbortSignal::aborted) {
@@ -302,6 +263,50 @@ async fn execute_bwrap_command(
         exit_code: status.ok().and_then(|status| status.code()).map(f64::from),
         detached: None,
     })
+}
+
+async fn wait_for_bwrap_child(
+    child: &mut tokio::process::Child,
+    child_pid: Option<u32>,
+    timeout: Option<f64>,
+    signal: Option<AbortSignal>,
+) -> (std::io::Result<std::process::ExitStatus>, bool) {
+    let wait = child.wait();
+    tokio::pin!(wait);
+    match (timeout, signal) {
+        (Some(timeout), signal) => {
+            let deadline = tokio::time::sleep(Duration::from_secs_f64(timeout));
+            tokio::pin!(deadline);
+            tokio::select! {
+                status = &mut wait => (status, false),
+                _ = &mut deadline => {
+                    terminate_child_process(child_pid);
+                    (wait.await, true)
+                }
+                _ = async {
+                    match signal {
+                        Some(signal) => { signal.wait().await; },
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    terminate_child_process(child_pid);
+                    (wait.await, false)
+                }
+            }
+        }
+        (None, signal) => tokio::select! {
+            status = &mut wait => (status, false),
+            _ = async {
+                match signal {
+                    Some(signal) => { signal.wait().await; },
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                terminate_child_process(child_pid);
+                (wait.await, false)
+            }
+        },
+    }
 }
 
 async fn forward_output(mut stream: impl tokio::io::AsyncRead + Unpin, on_data: BashDataCallback) {
@@ -636,6 +641,89 @@ fn read_canonical_path(path: &JsString) -> Result<JsString, JsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn shell_invocation(script: &str) -> BwrapInvocation {
+        BwrapInvocation {
+            argv: vec!["-c".into(), script.into()],
+            command: "/bin/sh".into(),
+            env: IndexMap::new(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn execute_bwrap_reports_exit_and_forwards_both_streams() {
+        let output = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = output.clone();
+        for timeout in [None, Some(0.0), Some(5.0)] {
+            output.lock().unwrap().clear();
+            let recorded = recorded.clone();
+            let result = execute_bwrap_command(
+                shell_invocation("printf A; printf B >&2; exit 7"),
+                BashExecOptions {
+                    on_data: Arc::new(move |bytes| {
+                        recorded.lock().unwrap().extend_from_slice(bytes);
+                        Ok(())
+                    }),
+                    signal: None,
+                    timeout,
+                    env: None,
+                    detach: None,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(result.exit_code, Some(7.0));
+            assert_eq!(result.detached, None);
+            let mut bytes = output.lock().unwrap().clone();
+            bytes.sort_unstable();
+            assert_eq!(bytes, b"AB");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn execute_bwrap_reports_timeout() {
+        let error = execute_bwrap_command(
+            shell_invocation("exec /bin/sleep 5"),
+            BashExecOptions {
+                on_data: Arc::new(|_| Ok(())),
+                signal: None,
+                timeout: Some(0.05),
+                env: None,
+                detach: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, BashOperationError::new("timeout:0.05"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn execute_bwrap_reports_abort_with_and_without_timeout() {
+        for timeout in [None, Some(10.0)] {
+            let controller = pi_js_compat::abort::AbortController::new();
+            let signal = controller.signal();
+            let error = execute_bwrap_command(
+                shell_invocation("printf ready; exec /bin/sleep 5"),
+                BashExecOptions {
+                    on_data: Arc::new(move |_| {
+                        controller.abort(None);
+                        Ok(())
+                    }),
+                    signal: Some(signal),
+                    timeout,
+                    env: None,
+                    detach: None,
+                },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error, BashOperationError::new("aborted"));
+        }
+    }
 
     #[test]
     fn invocation_keeps_raw_cwd_command_and_environment_until_spawn() {

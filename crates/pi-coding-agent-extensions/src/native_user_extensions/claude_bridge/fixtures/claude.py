@@ -132,6 +132,9 @@ if "--max-turns" in args:
         send({"type": "result", "subtype": "success", "is_error": False, "result": ""})
     elif "summary-error" in text:
         send({"type": "result", "subtype": "success", "is_error": True, "result": "summary failed \udfff"})
+    elif text == "summary-assistant-text":
+        send({"type": "assistant", "message": {"content": [{"type": "text", "text": "First "}, {"type": "thinking", "thinking": "not summary text"}, {"type": "text", "text": "second"}]}})
+        send({"type": "result", "subtype": "success", "is_error": False, "result": ""})
     elif "summary-empty" in text:
         send({"type": "result", "subtype": "success", "is_error": False, "result": ""})
     else:

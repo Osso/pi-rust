@@ -548,6 +548,12 @@ async fn claude_bridge_one_off_summary_error_preserves_quota_retry_after() {
             .unwrap();
 
         assert_eq!(output.stop_reason, StopReason::Error);
+        let error = output.error_message.unwrap();
+        assert!(
+            error.starts_with("Claude rate limit (five_hour) — resets "),
+            "{error:?}"
+        );
+        assert!(error.ends_with(": Rate limited"), "{error:?}");
         let retry_after_ms = output.retry_after_ms.expect("rate-limit retry delay");
         let resets_at: f64 = std::fs::read_to_string(dir.path().join(".fixture-summary-retry-after-reset"))
             .unwrap()
@@ -564,6 +570,25 @@ async fn claude_bridge_one_off_summary_error_preserves_quota_retry_after() {
             "{retry_after_ms} vs {expected} for {delay_seconds} seconds"
         );
     }
+}
+
+#[tokio::test]
+async fn claude_bridge_one_off_summary_reads_assistant_text_when_result_is_empty() {
+    let (dir, config, _) = setup().await;
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut opts = options(&dir);
+    opts.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    let result = bridge
+        .stream(model(&config), context("summary-assistant-text"), Some(opts))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(result.stop_reason, StopReason::Stop, "{:?}", result.error_message);
+    let [AssistantContent::Text(text)] = result.content.as_slice() else {
+        panic!("expected summary text: {:?}", result.content);
+    };
+    assert_eq!(text.text, "First second");
 }
 
 #[tokio::test]

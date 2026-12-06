@@ -232,10 +232,12 @@ async fn consume_query(
     process.initialize(launch).await?;
     process.write(&string_prompt_message(prompt.clone())).await?;
     let mut assistant = JsString::default();
-    let mut final_text = JsString::default();
-    let mut error = None;
-    let mut retry_after_ms = None;
-    let mut quota = None;
+    let mut attempt = Attempt {
+        text: JsString::default(),
+        error: None,
+        retry_after_ms: None,
+        quota: None,
+    };
     let mut rejection = None;
     let mut first = true;
     while let Some(frame) = process.read().await? {
@@ -278,36 +280,43 @@ async fn consume_query(
             }
             "result" => {
                 process.end_input();
-                let rejection = rejection.take();
-                error = result_error(&frame);
-                quota = error
-                    .as_ref()
-                    .and_then(|error| quota_rejection(error, rejection.as_ref()));
-                if let (Some(failure), Some(rejection)) = (&error, &rejection) {
-                    error = Some(super::rate_limit::label(rejection, failure));
-                    if let Some(delay) = super::rate_limit::retry_after_ms_from_rejection(rejection)? {
-                        retry_after_ms = Some(delay);
-                    }
-                }
-                if error.is_none() {
-                    let result = string(&frame, "result");
-                    final_text = if result.is_empty() { assistant.clone() } else { result };
-                }
+                attempt.record_result(&frame, rejection.take().as_ref(), &assistant)?;
             }
             _ => {}
         }
     }
     if let Err(close_error) = process.close().await
-        && quota.is_none()
+        && attempt.quota.is_none()
     {
         return Err(close_error);
     }
-    Ok(Attempt {
-        text: if final_text.is_empty() { assistant } else { final_text },
-        error,
-        retry_after_ms,
-        quota,
-    })
+    if attempt.text.is_empty() {
+        attempt.text = assistant;
+    }
+    Ok(attempt)
+}
+
+impl Attempt {
+    fn record_result(
+        &mut self,
+        frame: &JsValue,
+        rejection: Option<&JsValue>,
+        assistant: &JsString,
+    ) -> Result<(), CallbackError> {
+        self.error = result_error(frame);
+        self.quota = self.error.as_ref().and_then(|error| quota_rejection(error, rejection));
+        if let (Some(failure), Some(rejection)) = (&self.error, rejection) {
+            self.error = Some(super::rate_limit::label(rejection, failure));
+            if let Some(delay) = super::rate_limit::retry_after_ms_from_rejection(rejection)? {
+                self.retry_after_ms = Some(delay);
+            }
+        }
+        if self.error.is_none() {
+            let result = string(frame, "result");
+            self.text = if result.is_empty() { assistant.clone() } else { result };
+        }
+        Ok(())
+    }
 }
 async fn run_summary(
     bridge: &BridgeProvider,
