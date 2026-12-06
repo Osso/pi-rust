@@ -3,8 +3,8 @@ use crate::shared_extensions as support;
 
 use bundled::{Harness, HarnessOptions, test_model};
 use pi_coding_agent::core::extensions::types::{
-    BeforeProviderRequestEvent, ExtensionEvent, ModelSelectEvent, ModelSelectSource, SessionStartEvent,
-    SessionStartReason, SessionTreeEvent,
+    ExtensionEvent, ModelSelectEvent, ModelSelectSource, NotifyType, SessionStartEvent, SessionStartReason,
+    SessionTreeEvent,
 };
 use pi_coding_agent::core::extensions::{ExtensionRegistry, create_extension_runtime, load_extension_from_factory};
 use pi_coding_agent::core::session_manager::SessionManager;
@@ -34,7 +34,7 @@ async fn run_case(case: &Value) -> Value {
     );
     let factory = registry
         .get(&"<first-party:codex-daybreak>".into())
-        .expect("frozen daybreak registration")
+        .expect("daybreak registration")
         .clone();
     let extension = load_extension_from_factory(
         factory,
@@ -91,7 +91,12 @@ async fn run_case(case: &Value) -> Value {
     json!({
         "description": command.description,
         "entries": harness.actions.entries.lock().unwrap().iter().map(|(name, data)| json!([name, data])).collect::<Vec<_>>(),
-        "notifications": harness.ui.notifications().iter().map(|(text, kind)| json!([text, match kind { Some(pi_coding_agent::core::extensions::types::NotifyType::Warning) => "warning", _ => "info" }])).collect::<Vec<_>>(),
+        "notifications": harness.ui.notifications().iter().map(|(text, kind)| json!([text, match kind {
+            Some(NotifyType::Warning) => "warning",
+            Some(NotifyType::Info) => "info",
+            Some(NotifyType::Error) => "error",
+            None => "unspecified",
+        }])).collect::<Vec<_>>(),
         "statuses": harness.ui.status_calls.lock().unwrap().iter().map(|(key, value)| json!([key, value])).collect::<Vec<_>>(),
         "editor": harness.ui.editor_texts.lock().unwrap().clone(), "payloads": payloads,
     })
@@ -156,10 +161,12 @@ async fn run_daybreak_operations(
                     .expect("session tree");
             }
             "model_select" => {
+                let selected = model(&op["model"]).expect("selected model");
+                *harness.model.lock().unwrap() = Some(selected.clone());
                 handlers.model_select[0]
                     .call(
                         ModelSelectEvent {
-                            model: model(&op["model"]).expect("selected model"),
+                            model: selected,
                             previous_model: None,
                             source: ModelSelectSource::Set,
                         },
@@ -169,24 +176,275 @@ async fn run_daybreak_operations(
                     .expect("model select");
             }
             "before_provider_request" => {
-                payloads.push(
-                    handlers.before_provider_request[0]
-                        .call(
-                            BeforeProviderRequestEvent {
-                                payload: op["payload"].clone(),
-                                model: op.get("model").and_then(model).unwrap_or_else(|| request_model.clone()),
-                            },
-                            harness.context(),
-                        )
-                        .await
-                        .expect("request")
-                        .unwrap_or(Value::Null),
-                );
+                let event_model = op.get("model").and_then(model).unwrap_or_else(|| request_model.clone());
+                let payload = harness
+                    .runner
+                    .emit_before_provider_request(op["payload"].clone(), event_model)
+                    .await;
+                payloads.push(payload);
             }
             _ => panic!("unknown op"),
         }
     }
     payloads
+}
+
+#[tokio::test]
+async fn codex_daybreak_command_selects_queries_and_persists() {
+    let result = run_case(&json!({
+        "model": {"id": "gpt-6-sol", "provider": "openai-codex"},
+        "ops": [
+            {"kind": "session_start"},
+            {"kind": "command", "args": " "},
+            {"kind": "command", "args": "on"},
+            {"kind": "command", "args": " BlUe "},
+            {"kind": "command", "args": ""},
+            {"kind": "model_select", "model": {"id": "gpt-6-astra", "provider": "openai-codex"}},
+            {"kind": "command", "args": ""},
+            {"kind": "model_select", "model": {"id": "gpt-5.5", "provider": "openai-codex-gc"}},
+            {"kind": "command", "args": " OFF "},
+            {"kind": "command"}
+        ]
+    }))
+    .await;
+    assert_eq!(
+        result["description"],
+        json!("Select the OpenAI Daybreak Blue access program for eligible Codex models in this session")
+    );
+    assert_eq!(
+        result["entries"],
+        json!([
+            ["codex-daybreak", {"cyber": "daybreak_blue"}],
+            ["codex-daybreak", {"cyber": null}]
+        ])
+    );
+    assert_eq!(
+        result["notifications"],
+        json!([
+            ["Daybreak: off", "info"],
+            ["Usage: /daybreak [blue|off]", "warning"],
+            ["Daybreak: blue", "info"],
+            ["Daybreak: blue", "info"],
+            ["Daybreak: blue (not applied to gpt-6-astra)", "warning"],
+            ["Daybreak: off", "info"],
+            ["Daybreak: off", "info"]
+        ])
+    );
+    assert_eq!(
+        result["statuses"],
+        json!([
+            ["codex-daybreak", null],
+            ["codex-daybreak", "daybreak blue"],
+            ["codex-daybreak", "daybreak blue inactive"],
+            ["codex-daybreak", "daybreak blue"],
+            ["codex-daybreak", null]
+        ])
+    );
+    assert_eq!(result["editor"], json!(["", "", "", "", "", "", ""]));
+}
+
+#[tokio::test]
+async fn codex_daybreak_commands_refuse_unsupported_providers_but_allow_off() {
+    for selected in [
+        json!({"id": "gpt-6-sol", "provider": "openai"}),
+        json!({"id": "gpt-6-sol", "provider": "proxy"}),
+        Value::Null,
+    ] {
+        let case = json!({
+            "model": selected,
+            "ops": [{"kind": "command", "args": "blue"}, {"kind": "command", "args": "off"}]
+        });
+        let result = run_case(&case).await;
+        assert_eq!(
+            result["notifications"],
+            json!([
+                ["Daybreak requires a Codex provider", "warning"],
+                ["Daybreak: off", "info"]
+            ]),
+            "{case:?}"
+        );
+        assert_eq!(result["entries"], json!([["codex-daybreak", {"cyber": null}]]));
+        assert_eq!(result["statuses"], json!([["codex-daybreak", null]]));
+        assert_eq!(result["editor"], json!(["", ""]));
+    }
+}
+
+#[tokio::test]
+async fn codex_daybreak_children_refuse_commands_and_do_not_restore() {
+    for (child, requires_id) in [(Some("child"), false), (Some(""), false), (None, true)] {
+        let case = json!({
+            "model": {"id": "gpt-6-sol", "provider": "openai-codex"},
+            "child": child, "requiresId": requires_id,
+            "branch": [{"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "daybreak_blue"}}],
+            "ops": [
+                {"kind": "session_start"},
+                {"kind": "command", "args": "blue"},
+                {"kind": "command", "args": "off"},
+                {"kind": "command", "args": ""},
+                {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}},
+                {"kind": "before_provider_request", "payload": []}
+            ]
+        });
+        let result = run_case(&case).await;
+        assert_eq!(
+            result["notifications"],
+            json!([
+                ["Daybreak applies only to the main thread", "warning"],
+                ["Daybreak applies only to the main thread", "warning"],
+                ["Daybreak applies only to the main thread", "warning"]
+            ]),
+            "{case:?}"
+        );
+        assert_eq!(result["entries"], json!([]));
+        assert_eq!(result["statuses"], json!([]));
+        assert_eq!(result["editor"], json!(["", "", ""]));
+        assert_eq!(result["payloads"], json!([{"model": "gpt-6-sol"}, []]));
+    }
+}
+
+#[tokio::test]
+async fn codex_daybreak_inactive_selection_uses_request_model_id() {
+    let result = run_case(&json!({
+        "model": {"id": "gpt-6.1-sol", "provider": "openai-codex"},
+        "ops": [
+            {"kind": "command", "args": "blue"},
+            {"kind": "before_provider_request", "payload": {"model": "gpt-6.1-sol"}},
+            {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}},
+            {"kind": "command", "args": "off"},
+            {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}}
+        ]
+    }))
+    .await;
+    assert_eq!(
+        result["entries"],
+        json!([
+            ["codex-daybreak", {"cyber": "daybreak_blue"}], ["codex-daybreak", {"cyber": null}]
+        ])
+    );
+    assert_eq!(
+        result["notifications"],
+        json!([
+            ["Daybreak: blue (not applied to gpt-6.1-sol)", "warning"],
+            ["Daybreak: off", "info"]
+        ])
+    );
+    assert_eq!(
+        result["statuses"],
+        json!([["codex-daybreak", "daybreak blue inactive"], ["codex-daybreak", null]])
+    );
+    assert_eq!(
+        result["payloads"],
+        json!([
+            {"model": "gpt-6.1-sol"}, {"model": "gpt-6-sol", "access_programs": {"cyber": "daybreak_blue"}},
+            {"model": "gpt-6-sol"}
+        ])
+    );
+}
+
+#[tokio::test]
+async fn codex_daybreak_requests_merge_and_preserve_payload_values() {
+    let raw = JsString::from_utf16(vec![0xd800]);
+    let result = run_case(&json!({
+        "model": {"id": "gpt-6-sol", "provider": "openai-codex"},
+        "ops": [
+            {"kind": "command", "args": "blue"},
+            {"kind": "before_provider_request", "payload": {
+                "model": "gpt-6-sol", "input": [{"content": raw}], "stream": true,
+                "access_programs": {"other": "kept", "cyber": "old", "raw": raw}
+            }},
+            {"kind": "before_provider_request", "model": {"id": "gpt-6-luna", "provider": "openai-codex-team"},
+                "payload": {"model": "gpt-6-luna", "access_programs": [], "temperature": 0.5}},
+            {"kind": "before_provider_request", "model": {"id": "gpt-5.5", "provider": "openai-codex-gc"},
+                "payload": {"model": "gpt-5.6-sol"}},
+            {"kind": "before_provider_request", "payload": {"model": "gpt-5.5", "access_programs": "old"}}
+        ]
+    }))
+    .await;
+    assert_eq!(
+        result["payloads"],
+        json!([
+            {"model": "gpt-6-sol", "input": [{"content": raw}], "stream": true,
+                "access_programs": {"other": "kept", "cyber": "daybreak_blue", "raw": raw}},
+            {"model": "gpt-6-luna", "access_programs": {"cyber": "daybreak_blue"}, "temperature": 0.5},
+            {"model": "gpt-5.6-sol", "access_programs": {"cyber": "daybreak_blue"}},
+            {"model": "gpt-5.5", "access_programs": {"cyber": "daybreak_blue"}}
+        ])
+    );
+    assert_eq!(result["notifications"], json!([["Daybreak: blue", "info"]]));
+}
+
+#[tokio::test]
+async fn codex_daybreak_request_guards_precede_nonobject_warnings() {
+    let result = run_case(&json!({
+        "model": {"id": "gpt-6-sol", "provider": "openai-codex"},
+        "ops": [
+            {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}},
+            {"kind": "before_provider_request", "payload": []},
+            {"kind": "command", "args": "blue"},
+            {"kind": "before_provider_request", "model": {"id": "gpt-6-sol", "provider": "openai"}, "payload": []},
+            {"kind": "before_provider_request", "model": {"id": "gpt-6-sol", "provider": "proxy"}, "payload": {"model": "gpt-6-sol"}},
+            {"kind": "before_provider_request", "payload": {"model": 42}},
+            {"kind": "before_provider_request", "payload": {"input": "no model"}},
+            {"kind": "before_provider_request", "payload": {"model": "GPT-6-SOL"}},
+            {"kind": "before_provider_request", "payload": []},
+            {"kind": "before_provider_request", "payload": null}
+        ]
+    })).await;
+    assert_eq!(
+        result["payloads"],
+        json!([
+            {"model": "gpt-6-sol"}, [], [], {"model": "gpt-6-sol"}, {"model": 42},
+            {"input": "no model"}, {"model": "GPT-6-SOL"}, [], null
+        ])
+    );
+    assert_eq!(
+        result["notifications"],
+        json!([
+            ["Daybreak: blue", "info"],
+            ["Daybreak skipped: provider payload is not an object", "warning"],
+            ["Daybreak skipped: provider payload is not an object", "warning"]
+        ])
+    );
+}
+
+#[tokio::test]
+async fn codex_daybreak_restores_latest_recognized_entry_for_pooled_request() {
+    let result = run_case(&json!({
+        "model": {"id": "codex-pool", "provider": "pool"},
+        "branch": [
+            {"type": "custom", "customType": "codex-daybreak", "data": {"cyber": null}},
+            {"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "daybreak_blue"}},
+            {"type": "custom", "customType": "other", "data": {"cyber": null}},
+            {"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "unknown"}},
+            {"type": "custom", "customType": "codex-daybreak", "data": []},
+            {"type": "custom", "customType": "codex-daybreak", "data": {}},
+            {"type": "custom", "customType": "codex-daybreak", "data": {"cyber": false}}
+        ],
+        "ops": [
+            {"kind": "session_start"},
+            {"kind": "command"},
+            {"kind": "before_provider_request", "model": {"id": "gpt-6-sol", "provider": "openai-codex"}, "payload": {"model": "gpt-6-sol"}},
+            {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}},
+            {"kind": "session_tree", "branchIndex": 0},
+            {"kind": "before_provider_request", "model": {"id": "gpt-6-sol", "provider": "openai-codex"}, "payload": {"model": "gpt-6-sol"}}
+        ]
+    })).await;
+    assert_eq!(
+        result["payloads"],
+        json!([
+            {"model": "gpt-6-sol", "access_programs": {"cyber": "daybreak_blue"}},
+            {"model": "gpt-6-sol"}, {"model": "gpt-6-sol"}
+        ])
+    );
+    assert_eq!(
+        result["notifications"],
+        json!([["Daybreak: blue (not applied to codex-pool)", "warning"]])
+    );
+    assert_eq!(
+        result["statuses"],
+        json!([["codex-daybreak", "daybreak blue inactive"], ["codex-daybreak", null]])
+    );
+    assert_eq!(result["entries"], json!([]));
 }
 
 #[tokio::test]
@@ -209,7 +467,7 @@ async fn codex_daybreak_restores_selection_after_session_tree() {
     }))
     .await;
 
-    assert_eq!(result["payloads"], json!([null]));
+    assert_eq!(result["payloads"], json!([{"model": "gpt-6-sol"}]));
     assert_eq!(
         result["statuses"],
         json!([["codex-daybreak", "daybreak blue"], ["codex-daybreak", null]])
