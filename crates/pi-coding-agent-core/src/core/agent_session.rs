@@ -84,109 +84,6 @@ pub const THINKING_LEVELS: [ThinkingLevel; 5] = [
     ThinkingLevel::High,
 ];
 
-/// Failure surfaced by [`AgentSession`] operations.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AgentSessionError {
-    message: JsString,
-    original: Option<Box<AgentSessionErrorSource>>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum AgentSessionErrorSource {
-    Native(pi_js_compat::node_error::NativeNodeError),
-    Callback(pi_ai::request::CallbackError),
-}
-
-impl AgentSessionError {
-    pub fn new(message: impl Into<JsString>) -> Self {
-        Self {
-            message: message.into(),
-            original: None,
-        }
-    }
-    pub fn message(&self) -> &JsString {
-        &self.message
-    }
-}
-impl From<AgentSessionError> for pi_ai::request::CallbackError {
-    fn from(error: AgentSessionError) -> Self {
-        Self::from_error(error.message().clone(), error)
-    }
-}
-
-impl From<AgentSessionError> for crate::core::extensions::types::HandlerError {
-    fn from(error: AgentSessionError) -> Self {
-        Self::from(pi_ai::request::CallbackError::from(error))
-    }
-}
-
-impl std::fmt::Display for AgentSessionError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&encode_node_utf8(&self.message))
-    }
-}
-
-impl std::error::Error for AgentSessionError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.original.as_deref().map(|source| match source {
-            AgentSessionErrorSource::Native(error) => error as &dyn std::error::Error,
-            AgentSessionErrorSource::Callback(error) => error as &dyn std::error::Error,
-        })
-    }
-}
-
-impl From<pi_js_compat::node_error::NativeNodeError> for AgentSessionError {
-    fn from(error: pi_js_compat::node_error::NativeNodeError) -> Self {
-        Self {
-            message: error.message.clone(),
-            original: Some(Box::new(AgentSessionErrorSource::Native(error))),
-        }
-    }
-}
-impl From<pi_ai::request::CallbackError> for AgentSessionError {
-    fn from(error: pi_ai::request::CallbackError) -> Self {
-        Self {
-            message: error.message.clone(),
-            original: Some(Box::new(AgentSessionErrorSource::Callback(error))),
-        }
-    }
-}
-impl From<crate::config::ConfigError> for AgentSessionError {
-    fn from(error: crate::config::ConfigError) -> Self {
-        error.into_native_error().into()
-    }
-}
-impl From<SessionManagerError> for AgentSessionError {
-    fn from(error: SessionManagerError) -> Self {
-        match error.native_error() {
-            Some(native) => Self::from(native.clone()),
-            None => Self::new(error.message()),
-        }
-    }
-}
-
-impl From<ControlDbError> for AgentSessionError {
-    fn from(error: ControlDbError) -> Self {
-        CallbackError::from(error).into()
-    }
-}
-
-impl From<crate::core::multi_agent_store::MultiAgentStoreError> for AgentSessionError {
-    fn from(error: crate::core::multi_agent_store::MultiAgentStoreError) -> Self {
-        CallbackError::from_error(error.message.clone(), error).into()
-    }
-}
-
-impl From<AgentError> for AgentSessionError {
-    fn from(error: AgentError) -> Self {
-        pi_ai::request::CallbackError::from_error(error.message().clone(), error).into()
-    }
-}
-
-fn error(message: impl Into<JsString>) -> AgentSessionError {
-    AgentSessionError::new(message)
-}
-
 fn collect_interrupted_user_input(
     queued_messages: &[AgentMessage],
     message: &JsString,
@@ -591,177 +488,6 @@ fn add_session_message(mut total: SessionStatsTotals, message: &AgentMessage) ->
         AgentMessage::Custom(_) => {}
     }
     total
-}
-
-/// `AgentSessionEvent`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(untagged)]
-pub enum AgentSessionEvent {
-    Agent(AgentEvent),
-    Message(AgentMessageEvent),
-    AgentEnd(AgentEndEvent),
-    AgentSettled(AgentSettledEvent),
-    QueueUpdate(QueueUpdateEvent),
-    SteeringMessageQueued(SteeringMessageQueuedEvent),
-    CompactionStart(CompactionStartEvent),
-    CompactionEnd(Box<CompactionEndEvent>),
-    EntryAppended(EntryAppendedEvent),
-    BashMessagesCommitted(BashMessagesCommittedEvent),
-    SessionInfoChanged(SessionInfoChangedEvent),
-    ThinkingLevelChanged(ThinkingLevelChangedEvent),
-    AutoRetryStart(AutoRetryStartEvent),
-    AutoRetryEnd(AutoRetryEndEvent),
-    ProviderStreamRetry(ProviderStreamRetryEvent),
-}
-
-#[derive(Debug, Clone)]
-pub struct AgentMessageEvent {
-    pub event: AgentEvent,
-    pub runtime_message_marker: Option<crate::core::runtime_message_markers::RuntimeMessageMarker>,
-}
-
-impl Serialize for AgentMessageEvent {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut value = pi_js_compat::js_json::to_value(&self.event).map_err(serde::ser::Error::custom)?;
-        if let (Some(marker), JsValue::Object(object)) = (self.runtime_message_marker, &mut value) {
-            object.insert(
-                "runtimeMessageMarker".into(),
-                pi_js_compat::js_json::to_value(&marker).map_err(serde::ser::Error::custom)?,
-            );
-        }
-        value.serialize(serializer)
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentEndEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub messages: Vec<AgentMessage>,
-    pub will_retry: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_continuation: Option<crate::core::extensions::types::AgentEndSessionContinuation>,
-}
-
-impl AgentEndEvent {
-    fn new(
-        messages: Vec<AgentMessage>,
-        will_retry: bool,
-        session_continuation: Option<crate::core::extensions::types::AgentEndSessionContinuation>,
-    ) -> Self {
-        Self {
-            event_type: "agent_end",
-            messages,
-            will_retry,
-            session_continuation,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct AgentSettledEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub aborted: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct QueueUpdateEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub steering: Vec<JsString>,
-    #[serde(rename = "followUp")]
-    pub follow_up: Vec<JsString>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SteeringMessageQueuedEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompactionStartEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub reason: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_hint: Option<crate::core::compaction::CompactionSourceInfo>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompactionEndEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub reason: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<crate::core::compaction::CompactionResult>,
-    pub aborted: bool,
-    pub will_retry: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error_message: Option<JsString>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct EntryAppendedEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub entry: SessionEntry,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct BashMessagesCommittedEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub messages: Vec<AgentMessage>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SessionInfoChangedEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub name: Option<JsString>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ThinkingLevelChangedEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    #[serde(serialize_with = "serialize_thinking_level")]
-    pub level: ThinkingLevel,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AutoRetryStartEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub attempt: u64,
-    pub max_attempts: u64,
-    #[serde(serialize_with = "pi_js_compat::number::serialize")]
-    pub delay_ms: f64,
-    pub error_message: JsString,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AutoRetryEndEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub success: bool,
-    pub attempt: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub final_error: Option<JsString>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ProviderStreamRetryEvent {
-    #[serde(rename = "type")]
-    pub event_type: &'static str,
-    pub retry: ProviderRetryEvent,
 }
 
 fn read_headless_tool_auto_detach_after_ms() -> Result<Option<f64>, AgentSessionError> {
@@ -2623,17 +2349,27 @@ mod background_compaction;
 mod bash;
 mod compaction;
 mod compaction_summary;
+mod error;
 mod extension_bindings;
 mod message_persistence;
 mod model_selection;
 mod prompting;
 mod retry;
 mod runtime_mailbox;
+mod session_events;
 mod state_access;
 mod tool_approval;
 mod tool_registry;
 mod tree_navigation;
 
+pub use error::AgentSessionError;
+pub use session_events::{
+    AgentEndEvent, AgentMessageEvent, AgentSessionEvent, AgentSettledEvent, AutoRetryEndEvent, AutoRetryStartEvent,
+    BashMessagesCommittedEvent, CompactionEndEvent, CompactionStartEvent, EntryAppendedEvent, ProviderStreamRetryEvent,
+    QueueUpdateEvent, SessionInfoChangedEvent, SteeringMessageQueuedEvent, ThinkingLevelChangedEvent,
+};
+
+use error::error;
 use extension_bindings::{
     send_custom_message_from_extension, send_user_message_from_extension, tool_call_result_to_before,
 };
