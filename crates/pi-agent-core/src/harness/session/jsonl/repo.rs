@@ -1,4 +1,4 @@
-//! Frozen session/jsonl-repo.ts.
+//! JSONL session repository.
 
 use pi_js_compat::array_sort::js_array_sort;
 use pi_js_compat::date::date_parse_utf16;

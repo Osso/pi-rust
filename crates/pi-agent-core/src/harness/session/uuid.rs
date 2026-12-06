@@ -1,4 +1,4 @@
-//! Frozen agent-core/session/uuid.ts.
+//! Session UUID generation.
 
 use std::sync::{Mutex, OnceLock};
 

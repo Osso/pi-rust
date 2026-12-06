@@ -390,7 +390,7 @@ async fn read_local_file(absolute_path: &JsString) -> std::io::Result<Vec<u8>> {
         .map_err(|error| node_fs::operation_error(node_fs::node_promises_read_error(&error, absolute_path)))
 }
 
-/// Built-in tools reject an already-aborted signal with the frozen `Operation aborted` error.
+/// Built-in tools reject an already-aborted signal with `Operation aborted`.
 pub(crate) fn check_aborted(
     signal: Option<&pi_js_compat::abort::AbortSignal>,
 ) -> Result<(), pi_agent_core::agent::ToolError> {

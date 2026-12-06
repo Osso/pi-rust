@@ -1,4 +1,4 @@
-//! Frozen `core/tools/ask-questions.ts`: explicit blocking, per-UI FIFO and inbox answers.
+//! Questions with explicit blocking, per-UI FIFO ordering, and inbox answers.
 
 use super::result::{error_text_result, text_result};
 use crate::core::desktop_notification::{
@@ -949,7 +949,7 @@ pub fn notify_ask_questions_waiting(
         expire_time_ms: Some(PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS),
         urgency: Some(DesktopNotificationUrgency::Normal),
     };
-    // Frozen ask-questions.ts:296-299 catches a send failure, logs, and continues without a handle.
+    // Log notification send failure and continue without a handle.
     match notifier.notify(&notification) {
         Ok(handle) => handle,
         Err(error) => {
@@ -962,7 +962,7 @@ pub fn notify_ask_questions_waiting(
     }
 }
 pub fn close_ask_questions_notification(notification: Option<Box<dyn DesktopNotificationHandle>>) {
-    // Frozen ask-questions.ts:302-307 keeps panel settlement successful when close fails.
+    // Keep panel settlement successful if notification close fails.
     if let Some(notification) = notification
         && let Err(error) = notification.close()
     {

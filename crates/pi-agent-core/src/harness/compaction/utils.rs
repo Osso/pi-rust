@@ -320,7 +320,7 @@ pub fn truncate_for_summary(text: impl Into<JsString>, max_chars: usize) -> JsSt
     )
 }
 
-/// Return the frozen error reason for an incomplete or failed summary response.
+/// Returns the error reason for an incomplete or failed summary response.
 pub fn summarization_failure_reason(response: &AssistantMessage) -> JsString {
     if response.stop_reason == StopReason::Length {
         return "generation hit the token cap and the summary is incomplete".into();

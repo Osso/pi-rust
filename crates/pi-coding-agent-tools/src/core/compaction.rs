@@ -100,7 +100,7 @@ pub struct CompactionResult<T = Value> {
     pub details: Option<T>,
 }
 
-/// Failure surfaced by compaction helpers; mirrors the TypeScript `Error` message.
+/// Failure surfaced by compaction helpers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompactionError {
     message: JsString,
@@ -599,7 +599,7 @@ pub(crate) async fn complete_summary_once(
     result.map_err(pi_agent_core::AgentError::from)
 }
 
-/// A compaction summary request with frozen transient-failure retries (`retryTransientSummarization`).
+/// A compaction summary request with retries for transient failures.
 pub(crate) async fn complete_summarization(
     model: &Model,
     context: Context,

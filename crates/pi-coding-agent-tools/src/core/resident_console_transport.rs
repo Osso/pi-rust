@@ -135,7 +135,7 @@ pub struct ResidentConsoleServer<Entry, Event> {
     socket_path: JsString,
     state: Arc<ServerState<Entry, Event>>,
     accept_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// Per-connection readers; close() aborts them like frozen close() destroys each socket.
+    /// Per-connection readers; closing the transport aborts each reader.
     connection_tasks: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
 }
 

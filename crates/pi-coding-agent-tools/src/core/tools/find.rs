@@ -472,7 +472,7 @@ struct FdOutput {
 }
 
 async fn run_fd(fd_path: &JsString, args: &[JsString], signal: Option<&AbortSignal>) -> Result<FdOutput, ToolError> {
-    // Frozen abort before stopChild exists settles the observer but does not kill a later child.
+    // An abort before child cancellation is installed settles the observer but does not kill a later child.
     let signal = signal.filter(|signal| !signal.aborted());
     let mut child = spawn_fd(fd_path, args)?;
     let stdout = child.stdout.take().expect("fd stdout");

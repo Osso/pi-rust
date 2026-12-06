@@ -373,7 +373,7 @@ impl ExtensionRunner {
         }
     }
 
-    /// Native owned clones retain the frozen runner object's identity.
+    /// Owned clones retain the runner identity.
     pub fn same_instance(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.identity, &other.identity)
     }
@@ -455,8 +455,8 @@ impl ExtensionRunner {
     ) -> Result<(), CallbackError> {
         for registration in self.runtime.pending_provider_registrations() {
             if let Err(error) = self.register_provider(provider_actions, &registration.name, &registration.config) {
-                // Frozen runner.ts:442–455 catches only pending registrations;
-                // Error.message/String(err) conversion can itself reject.
+                // Catch pending registrations only; converting the error to a message
+                // can itself fail.
                 let message = error.error_or_string_message()?;
                 self.report_provider_registration_error(&registration.extension_path, &message);
             }
@@ -1945,7 +1945,7 @@ fn register_provider_with(
         register(name, config)?;
         return Ok(());
     }
-    // Frozen runner.ts:461–473 propagates immediate operations unchanged.
+    // Propagate immediate registration failures unchanged.
     live_model_registry(state)?.register_provider(name, config.clone())
 }
 

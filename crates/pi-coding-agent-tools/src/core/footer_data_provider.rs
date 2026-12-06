@@ -82,7 +82,7 @@ pub struct FooterSessionOverride {
 pub type ExtensionStatusCallback =
     Arc<dyn Fn(Option<FooterSessionOverride>) -> Result<Option<JsString>, CallbackError> + Send + Sync>;
 
-/// Frozen footer text or a callback evaluated when the status is read.
+/// Footer text or a callback evaluated when the status is read.
 #[derive(Clone)]
 pub enum ExtensionStatus {
     Text(JsString),

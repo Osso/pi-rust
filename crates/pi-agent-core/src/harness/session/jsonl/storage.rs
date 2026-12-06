@@ -1,4 +1,4 @@
-//! Frozen session/jsonl-storage.ts: v3 header plus raw tree entries.
+//! JSONL v3 header plus raw tree entries.
 
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_format;

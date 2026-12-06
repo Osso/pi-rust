@@ -1,4 +1,4 @@
-//! Frozen agent-core truncation: UTF-16 text, Node UTF-8 byte accounting.
+//! Truncation: UTF-16 text, Node UTF-8 byte accounting.
 
 use serde::{Deserialize, Serialize};
 
@@ -67,7 +67,7 @@ pub struct TruncatedLine {
     pub was_truncated: bool,
 }
 
-/// Formats the full frozen JavaScript number domain.
+/// Formats the full JavaScript number domain.
 pub fn format_size(bytes: f64) -> String {
     use pi_js_compat::number::{js_number_to_string, to_fixed};
     if bytes < KIBIBYTE as f64 {

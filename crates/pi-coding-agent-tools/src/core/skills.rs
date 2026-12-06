@@ -162,7 +162,7 @@ fn add_ignore_rules(matcher: &IgnoreMatcher, dir: &JsString, root: &JsString) ->
     let relative = relative_path(root, dir).map_err(|error| error.message().clone())?;
     let prefix = if relative.is_empty() { relative } else { relative + "/" };
     for filename in IGNORE_FILE_NAMES {
-        // Frozen catches each ignore-file read and ignores the unavailable file.
+        // Ignore unavailable ignore files.
         let bytes = match fs::read(encode_node_utf8(&node_join(dir, filename))) {
             Ok(bytes) => bytes,
             Err(_) => continue,
@@ -199,7 +199,7 @@ fn load_skills_from_dir_internal(
         }
     };
     add_ignore_rules(matcher, dir, root)?;
-    // Frozen catches the whole directory traversal, preserving results already accumulated.
+    // Preserve results already accumulated if directory traversal fails.
     match scan_skill_directory(dir, source, include_root, matcher, root, &mut result) {
         Ok(()) | Err(_) => Ok(result),
     }

@@ -1,4 +1,4 @@
-//! Native contracts for frozen harness/types.ts:493–839.
+//! Agent harness contracts.
 use super::compaction::CompactionPreparation;
 use super::session::{Session, SessionMetadata, SessionMetadataValue, SessionTreeEntry};
 use super::{

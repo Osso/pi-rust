@@ -1,4 +1,4 @@
-//! Frozen v3 JSONL session storage and repository.
+//! V3 JSONL session storage and repository.
 
 pub mod repo;
 pub mod storage;

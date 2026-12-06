@@ -271,7 +271,7 @@ fn collect_message_search_texts(message: &Value, content: &Value) -> Vec<JsStrin
     collect_search_texts(content)
 }
 
-/// `searchableEntry()`: reads the raw stored record, as TS does, without a typed decode.
+/// Reads the raw stored record without a typed decode.
 fn searchable_entry(entry: &SessionEntry) -> Option<SearchableSessionEntry> {
     let value = pi_js_compat::js_json::to_value(entry).expect("session entry must serialize");
     let kind = value["type"].as_string()?;

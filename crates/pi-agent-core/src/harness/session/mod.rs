@@ -1,4 +1,4 @@
-//! Frozen agent-core v3 session tree; old v4 lane records are retired.
+//! V3 session tree; old v4 lane records are retired.
 
 pub mod context;
 pub mod facade;

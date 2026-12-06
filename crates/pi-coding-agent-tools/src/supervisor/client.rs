@@ -236,7 +236,7 @@ pub async fn request_supervisor_decision(
     request_supervisor_decision_with_dependencies(input, &SupervisorClientDependencies::default()).await
 }
 
-/// Frozen optional dependency injection; the default resolves the configured Supervisor session.
+/// Optional dependencies; the default resolves the configured Supervisor session.
 pub async fn request_supervisor_decision_with_dependencies(
     input: &RequestSupervisorDecisionInput,
     dependencies: &SupervisorClientDependencies,

@@ -555,7 +555,7 @@ async fn collect_matches(
     let aborted = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let subscription = signal.and_then(|signal| {
         let aborted = aborted.clone();
-        // Err(reason) means already aborted: frozen listeners do not replay that event.
+        // Err(reason) means already aborted: listeners do not replay that event.
         signal
             .subscribe(move |_| aborted.store(true, std::sync::atomic::Ordering::Release))
             .ok()
@@ -680,7 +680,7 @@ fn check_rg_exit(
 }
 
 fn throw_rg_pipe_error(error: io::Error) -> ! {
-    // Frozen has no catch on the readline/stderr stream error events.
+    // Readline and stderr stream errors escape the tool as uncaught errors.
     crate::utils::uncaught::throw_native_uncaught(NativeNodeError::from(
         pi_js_compat::node_fs::node_stream_error_record(&error, "read"),
     ))
@@ -756,7 +756,7 @@ fn format_search_error_notice(errors: &[JsString]) -> JsString {
 fn format_path(search_path: &JsString, is_directory: bool, file_path: &JsString) -> JsString {
     if is_directory {
         let relative = relative_path(search_path, file_path).unwrap_or_else(|error| {
-            // Frozen formats inside an async close callback with no rejection handler.
+            // Formatting errors escape the close callback as uncaught errors.
             crate::utils::uncaught::throw_native_uncaught(
                 error
                     .native_error()

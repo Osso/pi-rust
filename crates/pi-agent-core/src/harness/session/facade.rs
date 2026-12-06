@@ -1,4 +1,4 @@
-//! Frozen session/session.ts facade; no lanes, sequence numbers or retained-tail records.
+//! Session tree facade; no lanes, sequence numbers or retained-tail records.
 
 use super::context::{SessionContext, build_session_context};
 use super::types::*;

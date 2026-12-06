@@ -341,7 +341,7 @@ async fn exec_local(
         tokio::select! {
             biased;
             status = &mut wait => {
-                // Frozen Promise.race leaves a started adoption running after the exit wins.
+                // Let an adoption already in progress continue after the process exits.
                 if let Some(adoption) = adoption.take() {
                     tokio::spawn(adoption);
                 }
@@ -466,8 +466,8 @@ async fn spawn_local_bash_child(
     if command_from_stdin && let Some(mut stdin) = child.stdin.take() {
         let input = encode_node_utf8(command);
         tokio::spawn(async move {
-            // Frozen stdin.end queues the write and ignores pipe errors; it must
-            // not postpone timeout/abort observation while the pipe is full.
+            // Queue the write and ignore pipe errors; a full pipe must not delay
+            // timeout or abort observation.
             let _ = stdin.write_all(input.as_bytes()).await;
             let _ = stdin.shutdown().await;
         });
@@ -511,7 +511,7 @@ fn start_local_bash_adoption(
     timeout_handle: Option<&BashTimeoutHandle>,
 ) -> BoxFuture<'static, Result<BashDetachedResult, ToolError>> {
     let process = DetachedBashProcess {
-        // Frozen's adoption object omits artifacts even when supplied.
+        // The adoption object omits artifacts even when supplied.
         artifacts: None,
         child: BashChildProcess { pid: child_pid },
         command: command.clone(),
@@ -1337,7 +1337,7 @@ struct BashDetachHandle {
 
 impl ToolDetachHandle for BashDetachHandle {
     fn detach(&self) -> Result<bool, pi_js_compat::callback_error::CallbackError> {
-        // Frozen bash.ts:737-746: this callback only aborts and returns activation state.
+        // This callback only aborts and returns activation state.
         if self.signal.signal().aborted() {
             return Ok(false);
         }
@@ -1374,7 +1374,7 @@ async fn execute_runner_owned_bash(
     cwd: &JsString,
     options: RunnerOwnedOptions,
 ) -> Result<BashRunnerResult, ToolError> {
-    // Frozen evaluates `resolveTimeoutMs(timeout)` as an argument before the runner call.
+    // Validate timeout before calling the runner.
     let timeout_ms = resolve_timeout_ms(options.timeout)?;
     let shell =
         get_shell_config(options.shell_path.as_ref()).map_err(|error| ToolError::new(error.message().clone()))?;
@@ -1555,8 +1555,7 @@ impl ForegroundBashObservation {
         options: &RunnerOwnedOptions,
     ) {
         // The detach listener runs on the aborting thread while the observer loop also polls
-        // the signal; holding the slot makes activation run once, like frozen's synchronous
-        // `activateOnDetach` guard.
+        // the signal; holding the slot makes activation run once.
         let activated = {
             let mut activation = self.activation.lock().expect("bash activation lock");
             if self.aborted.load(Ordering::SeqCst) || activation.is_some() {

@@ -17,7 +17,7 @@ use crate::utils::ansi::for_each_ansi_free_span;
 use crate::utils::paths::{PathError, PathInputOptions, resolve_path};
 use crate::utils::shell::is_shell_display_unit;
 
-/// Frozen Text reuse: incompatible prior components fail instead of silently replacing them.
+/// Text reuse fails for incompatible prior components instead of silently replacing them.
 pub(super) fn set_text_component(
     text: JsString,
     context: &crate::core::extensions::types::ToolRenderContext,
@@ -104,7 +104,7 @@ pub(super) fn render_search_location(path: Option<&JsValue>, theme: &Theme) -> R
     Ok(theme.fg(ThemeColor::ToolOutput, js_format!(" in {}", path)))
 }
 
-/// Frozen `str(args?.file_path ?? args?.path)` for tool renderers.
+/// Converts `file_path` or, if absent or null, `path` to a renderer string.
 pub(super) fn render_args_path(args: &JsValue) -> Option<JsString> {
     let path = args.get("file_path").filter(|value| !value.is_null());
     str_value(path.or_else(|| args.get("path")))

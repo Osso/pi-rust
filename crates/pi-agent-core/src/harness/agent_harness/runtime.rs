@@ -58,7 +58,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
                 .await?
             }
         };
-        // Frozen reads model/options again after the asynchronous system prompt callback.
+        // Read the current model and options after the asynchronous system prompt callback.
         let state = self.state();
         Ok(TurnState {
             messages: context.messages,

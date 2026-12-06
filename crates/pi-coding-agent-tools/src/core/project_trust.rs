@@ -64,8 +64,7 @@ pub fn format_project_trust_prompt(cwd: &JsString) -> JsString {
 
 /// `resolveProjectTrusted`.
 ///
-/// The TypeScript version rejects when the trust store cannot be read or
-/// written; the typed Rust signature surfaces that as `Err`.
+/// Returns `Err` when the trust store cannot be read or written.
 pub async fn resolve_project_trusted(options: ResolveProjectTrustedOptions<'_>) -> Result<bool, TrustError> {
     if let Some(trust_override) = options.trust_override {
         return Ok(trust_override);

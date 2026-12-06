@@ -465,7 +465,7 @@ async fn abort_and_await_evaluation(
     cancel: &pi_js_compat::abort::AbortController,
 ) {
     cancel.abort(None);
-    // Frozen awaits evaluation.catch(() => undefined), including evaluator cleanup.
+    // Wait for the evaluation, including evaluator cleanup, even on failure.
     let _ = evaluation.await;
 }
 

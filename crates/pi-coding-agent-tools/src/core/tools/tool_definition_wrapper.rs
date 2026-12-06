@@ -243,7 +243,7 @@ impl AgentTool for DefinitionTool {
     }
 }
 
-/// Frozen agent-loop.ts:845-850 projects Error.message or String(rejection).
+/// Uses the error message or converts the rejection to a string.
 pub(super) fn project_callback_tool_error(error: pi_js_compat::callback_error::CallbackError) -> ToolError {
     match error.error_or_string_message() {
         Ok(message) => ToolError::new(message),

@@ -232,7 +232,7 @@ struct ActiveRun {
     handle: Arc<RunHandle>,
 }
 
-/// Opaque native carrier of a stored message's frozen JavaScript reference identity.
+/// Opaque carrier of a stored message’s reference identity.
 #[derive(Debug, Clone)]
 pub struct AgentMessageIdentity(Arc<()>);
 impl AgentMessageIdentity {
@@ -457,7 +457,7 @@ impl Agent {
         slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
-    /// Replaces `beforeToolCall` (TypeScript's public mutable field).
+    /// Replaces the before-tool-call hook.
     pub fn set_before_tool_call(&self, hook: Option<BeforeToolCallHook>) {
         *self
             .inner
@@ -1386,8 +1386,7 @@ impl Agent {
             };
             last_id = id;
             if let Err(error) = listener(event.clone(), signal.clone()).await {
-                // Frozen `console.error(label, error)` inspects the Error as `Error: <message>`;
-                // the stack is omitted (approved deviation).
+                // Log the error as `Error: <message>` without a stack trace.
                 eprintln!("Agent event listener error ({}): Error: {error}", event.kind());
             }
             if let AgentEvent::MessageEnd { message } = &mut event

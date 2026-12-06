@@ -94,7 +94,7 @@ impl DefaultPackageManager {
                 None => true,
                 Some(patterns) => match apply_patterns(std::slice::from_ref(&resolved), patterns, &base_dir) {
                     Ok(enabled) => !patterns.is_empty() && enabled.contains(&resolved),
-                    // Frozen resolveLocalExtensionSource catches discovery/filter failures.
+                    // Discovery and filtering failures are handled per source.
                     Err(_) => return Ok(()),
                 },
             };
@@ -110,7 +110,7 @@ impl DefaultPackageManager {
             metadata.base_dir = Some(resolved.clone());
             let resources = match self.collect_package_resources(&resolved, accumulator, filter, metadata.clone()) {
                 Ok(resources) => resources,
-                // Frozen resolveLocalExtensionSource catches discovery/filter failures.
+                // Discovery and filtering failures are handled per source.
                 Err(_) => return Ok(()),
             };
             if !resources {

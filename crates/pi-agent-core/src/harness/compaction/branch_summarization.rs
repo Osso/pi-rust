@@ -1,4 +1,4 @@
-//! Frozen agent-core/harness/compaction/branch-summarization.ts.
+//! Branch summarization.
 
 use super::utils::{
     FileOperations, add_summary_file_ops, compute_file_lists, create_file_ops, extract_file_ops_from_message,

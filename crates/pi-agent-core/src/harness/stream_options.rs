@@ -1,4 +1,4 @@
-//! Frozen agent-harness.ts request-option copy and patch semantics.
+//! Request-option copy and patch semantics.
 
 use super::types::{AgentHarnessStreamOptions, AgentHarnessStreamOptionsPatch, OptionalPatch};
 use indexmap::IndexMap;

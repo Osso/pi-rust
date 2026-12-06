@@ -129,8 +129,8 @@ async fn run_code_index_command(
     })
 }
 
-/// Frozen abort: `child.kill()` (SIGTERM) and reject at once; the child may still clean up and is
-/// reaped in the background.
+/// On abort, send SIGTERM and reject at once; the child can still clean up
+/// and is reaped in the background.
 async fn wait_with_cancellation(
     mut child: tokio::process::Child,
     signal: Option<&AbortSignal>,

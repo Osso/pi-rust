@@ -1,4 +1,4 @@
-//! Frozen `core/idle-compaction.ts` prompt-cache deadline calculation.
+//! Prompt-cache deadline calculation for idle compaction.
 use crate::core::compaction::calculate_context_tokens;
 use pi_ai::AssistantMessage;
 

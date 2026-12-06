@@ -143,7 +143,7 @@ fn build_tool_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> 
     )
 }
 
-/// Builds the prompt using the current local date, like the frozen Date constructor.
+/// Builds the prompt using the current local date.
 pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> Result<JsString, crate::config::ConfigError> {
     build_system_prompt_with_clock(options, pi_js_compat::date::js_now_millis)
 }

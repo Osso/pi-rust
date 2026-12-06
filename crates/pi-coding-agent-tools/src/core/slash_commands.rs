@@ -15,7 +15,7 @@ pub enum SlashCommandSource {
 }
 
 impl SlashCommandSource {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the command source as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Extension => "extension",

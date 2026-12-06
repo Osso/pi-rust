@@ -1,4 +1,4 @@
-//! Frozen agent-core/harness/compaction/compaction.ts.
+//! Context compaction.
 
 use self::utils::{
     add_summary_file_ops, compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations,
@@ -190,7 +190,7 @@ pub fn estimate_tokens(message: &AgentMessage) -> f64 {
                 ceil_tokens(estimate_text_and_image_content_chars(TextOrImageInput::Blocks(blocks)))
             }
         },
-        // Frozen agent-core keeps its own 4-characters-per-token estimate (pi-ai moved to 3.5).
+        // Compaction uses its own estimate of four characters per token.
         AgentMessage::Assistant(assistant) => ceil_tokens(estimate_assistant_message_chars(assistant)),
         AgentMessage::ToolResult(result) => ceil_tokens(estimate_text_and_image_content_chars(
             TextOrImageInput::Blocks(&result.content),

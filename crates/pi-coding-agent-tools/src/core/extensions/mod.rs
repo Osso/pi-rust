@@ -1,7 +1,6 @@
 //! Extension system for lifecycle events and custom tools.
 //!
-//! Port of `core/extensions/index.ts`. Extensions are Rust-native; the
-//! TypeScript module loader is an approved deviation (see traceability).
+//! Extensions are Rust-native.
 
 #[cfg(test)]
 mod native_identity_tests;

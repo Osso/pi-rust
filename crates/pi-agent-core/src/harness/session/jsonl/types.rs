@@ -1,4 +1,4 @@
-//! Frozen JSONL v3 metadata and repository options.
+//! JSONL v3 metadata and repository options.
 
 use super::super::types::SessionMetadataValue;
 use crate::harness::types::FileSystem;

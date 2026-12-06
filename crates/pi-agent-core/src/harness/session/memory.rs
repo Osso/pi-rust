@@ -1,4 +1,4 @@
-//! Frozen session/memory-storage.ts and session/memory-repo.ts.
+//! In-memory session storage and repository.
 
 use indexmap::IndexMap;
 use pi_ai::request::BoxFuture;

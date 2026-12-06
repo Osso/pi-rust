@@ -336,7 +336,7 @@ pub async fn generate_branch_summary(
 
     let context = build_branch_summary_context(&messages, options)?;
     let request_options = branch_summary_request_options(options);
-    // Frozen branch summarization sends one request; only compaction retries transient failures.
+    // Branch summarization sends one request; only compaction retries transient failures.
     let response = complete_summary_once(
         options.model.clone(),
         context,
@@ -398,7 +398,7 @@ fn branch_summary_request_options(options: &GenerateBranchSummaryOptions<'_>) ->
     }
 }
 
-/// Maps aborted, failed and truncated responses to their frozen results.
+/// Maps aborted, failed and truncated responses to error results.
 fn unsuccessful_summary_result(response: &pi_ai::types::AssistantMessage) -> Option<BranchSummaryResult> {
     let error = match response.stop_reason {
         StopReason::Aborted => {

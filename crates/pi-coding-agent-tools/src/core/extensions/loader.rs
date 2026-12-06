@@ -1,8 +1,6 @@
-//! Extension registry and discovery (`core/extensions/loader.ts`).
+//! Extension registry and discovery.
 //!
-//! TypeScript extension modules are not loaded: Rust extensions are registered
-//! as factories keyed by extension id. Discovery, enabled/disabled filtering,
-//! load order, and diagnostics text follow the source loader.
+//! Native extension factories are keyed by extension id.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -560,7 +558,7 @@ pub async fn load_extensions_cached(
     load_extensions(paths, cwd, event_bus, runtime).await
 }
 
-/// TypeScript module caching has no Rust counterpart.
+/// No-op: native extensions are not cached as loaded modules.
 pub fn clear_extension_cache() {}
 
 /// `discoverAndLoadExtensions` for the default registry.

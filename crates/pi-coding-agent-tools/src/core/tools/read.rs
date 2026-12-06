@@ -213,7 +213,7 @@ impl ReadStreamReader for NodeReadStream {
     }
 }
 
-/// Frozen readLocalRange: one positioned read, followed by an explicit close even on failure.
+/// One positioned read, followed by explicit close even on failure.
 fn read_local_range(
     path: &JsString,
     start: f64,
@@ -475,7 +475,7 @@ async fn read_image(
         }),
     )
     .await;
-    // Frozen read.ts consults the live context model only after the image is processed successfully.
+    // Consult the live context model only after successful image processing.
     let model = match context {
         Some(context) if matches!(processed, ProcessImageResult::Processed { .. }) => {
             context.model().map_err(|error| ToolError::new(error.message))?
@@ -1110,7 +1110,7 @@ fn get_pi_docs_classification(absolute_path: &JsString) -> Result<Option<Compact
     {
         return Ok(None);
     }
-    // POSIX sep is '/', so frozen toPosixPath leaves literal backslashes intact.
+    // The POSIX path separator is `/`; literal backslashes remain intact.
     let label = relative_path;
     if label == "README.md" || label.starts_with("docs/") || label.starts_with("examples/") {
         return Ok(Some(CompactReadClassification {

@@ -309,7 +309,7 @@ async fn execute_edit(
 
 /// `error instanceof Error && "code" in error ? Error code: <code> : String(error)`.
 ///
-/// Inspect native code/branding before the frozen catch projects its new message.
+/// Inspect native error code and branding before constructing the new message.
 fn edit_access_error_message(error: &io::Error) -> Result<JsString, ToolError> {
     if let Some(native) = super::node_fs::operation_native_error(error) {
         if let Some(code) = native.value().get("code") {
@@ -573,7 +573,7 @@ fn request_edit_preview(
             }
             crate::utils::uncaught::throw_callback_uncaught(*error);
         }
-        // None has no successful rerender target: frozen export-html/index.ts:184-230.
+        // None has no successful rerender target.
     });
 }
 

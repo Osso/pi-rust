@@ -170,7 +170,7 @@ impl LineSelector {
 
     fn store_completed_line(&mut self) {
         let Some(line) = &mut self.current_line else { return };
-        // Frozen checks the previous totals, stores this line, then stops retaining later ones.
+        // Check the previous totals, store this line, then stop retaining later lines.
         let past_caps = self.selected_line_count > DEFAULT_MAX_LINES || self.stored_content.len() > DEFAULT_MAX_BYTES;
         if self.selected_line_count > 0 {
             self.stored_content.push('\n');

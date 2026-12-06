@@ -275,7 +275,7 @@ impl<'de> Deserialize<'de> for SessionTreeEntry {
     }
 }
 
-/// Frozen parseEntryLine validates only these common fields, not known payload shapes.
+/// Validates only these common fields, not known payload shapes.
 pub(crate) fn validate_entry(value: &JsValue) -> Result<(), &'static str> {
     validate_entry_fields(value, true)
 }

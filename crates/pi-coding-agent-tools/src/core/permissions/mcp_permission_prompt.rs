@@ -186,7 +186,7 @@ fn notify_permission_prompt(
         title: "Pi permission approval needed".into(),
         urgency: None,
     };
-    // Frozen mcp-permission-prompt.ts:131-142 logs send failure without blocking the prompt.
+    // Log notification send failure without blocking the prompt.
     match desktop_notifier.notify(&notification) {
         Ok(handle) => handle,
         Err(error) => {
@@ -246,7 +246,7 @@ pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions)
             )
             .await;
 
-            // Frozen mcp-permission-prompt.ts:145-153 catches close errors even after callTool rejects.
+            // Catch notification close errors even after the tool call fails.
             if let Some(handle) = notification_handle
                 && let Err(error) = handle.close()
             {

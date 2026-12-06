@@ -56,7 +56,7 @@ impl NodeExecutionEnv {
         }
     }
 
-    /// Frozen local environment owns no cleanup resources.
+    /// The local environment owns no cleanup resources.
     pub async fn cleanup(&self) {}
 }
 
@@ -476,7 +476,7 @@ fn prepare_stdin_write(child: &mut tokio::process::Child, command: &JsString) ->
     let mut stdin = child.stdin.take()?;
     let bytes = encode_node_utf8(command).into_bytes();
     Some(Box::pin(async move {
-        // Frozen child.stdin.on("error", () => {}) deliberately ignores EPIPE/write errors.
+        // Ignore stdin write errors, including EPIPE.
         let _ = stdin.write_all(&bytes).await;
     }))
 }

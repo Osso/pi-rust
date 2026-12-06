@@ -1,8 +1,7 @@
 //! Port of `packages/agent-core/src/proxy.ts`.
 //!
-//! The TypeScript module uses the global `fetch`. Rust takes an explicit
-//! [`Fetch`] implementation (defaulting to the shared reqwest client), which
-//! keeps the proxy stream testable without stubbing globals.
+//! An explicit [`Fetch`] implementation (defaulting to the shared reqwest client)
+//! keeps the proxy stream testable.
 
 use std::sync::Arc;
 
@@ -259,7 +258,7 @@ async fn proxy_events(
         body: Some(body),
     };
 
-    // Frozen catch: `error instanceof Error ? error.message : String(error)`.
+    // Use the error message or convert the rejection to a string.
     let mut response = fetch
         .fetch(request, options.signal.clone())
         .await
@@ -290,7 +289,7 @@ async fn read_proxy_error_body(
         match chunk {
             Ok(chunk) => body_bytes.extend(chunk),
             Err(_) => {
-                // Frozen response.json() failures preserve the HTTP status,
+                // JSON parsing failures preserve the HTTP status,
                 // even if an earlier chunk contained a parseable error body.
                 body_bytes.clear();
                 break;
@@ -604,7 +603,7 @@ fn process_toolcall_delta(
     delta: JsString,
 ) -> Result<AssistantMessageEvent, String> {
     let call = tool_call_mut(&mut state.message.content, content_index, "toolcall_delta")?;
-    // Frozen += coerces the deleted property to the literal string "undefined".
+    // Appending to a missing property starts with the literal string "undefined".
     let mut partial_json = call.partial_json.take().unwrap_or_else(|| "undefined".into());
     partial_json.push_str(delta.clone());
     call.arguments = streaming_arguments(&partial_json);

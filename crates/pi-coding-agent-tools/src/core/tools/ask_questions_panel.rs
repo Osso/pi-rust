@@ -1,4 +1,4 @@
-//! Frozen tabbed `ask-questions-panel.ts`; UI-local state, no session/global IO.
+//! Tabbed question panel with UI-local state and no session or global IO.
 use super::ask_questions::{PanelResult, Question, QuestionRace, panel_result_to_value};
 use crate::core::extensions::types::{ExtensionUiComponent, ExtensionUiDone, ExtensionUiFactoryContext};
 use crate::modes::interactive::theme::{Theme, ThemeBg, ThemeColor};
@@ -159,7 +159,7 @@ impl QuestionPanel {
         state.finished = true;
         let mut answers = Map::new();
         for (question, answer) in self.questions.iter().zip(&state.answers) {
-            // Frozen collects with assignment on {}, whose inherited __proto__ setter
+            // Match object assignment semantics: the inherited `__proto__` setter
             // ignores string values instead of creating an own answer property.
             if question.question != "__proto__" && (!cancelled || answer.has_answer()) {
                 answers.insert(question.question.clone(), Value::String(answer.format(question)));

@@ -15,8 +15,8 @@ fn is_truthy_env_flag(value: Option<&str>) -> bool {
 
 /// Whether install telemetry is enabled.
 ///
-/// `telemetry_env` mirrors the TypeScript default parameter: `None` reads
-/// `PI_TELEMETRY` from the environment, `Some` uses the provided value.
+/// `None` reads `PI_TELEMETRY` from the environment;
+/// `Some` uses the provided value.
 pub fn is_install_telemetry_enabled(settings: &SettingsManager, telemetry_env: Option<&str>) -> bool {
     match telemetry_env {
         Some(value) => is_truthy_env_flag(Some(value)),

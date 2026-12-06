@@ -1,4 +1,4 @@
-//! Frozen session/session.ts:21–85 context construction over a root-to-leaf path.
+//! Context construction over a root-to-leaf path.
 
 use super::types::{KnownSessionEntry, SessionError, SessionErrorCode, SessionTreeEntry};
 use crate::agent::AgentMessage;

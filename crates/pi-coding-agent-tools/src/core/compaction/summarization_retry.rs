@@ -1,4 +1,4 @@
-//! Retry transient provider failures during compaction summarization (frozen branch summarization does not retry).
+//! Retry transient provider failures during compaction, not branch summarization.
 
 use std::future::Future;
 use std::time::Duration;

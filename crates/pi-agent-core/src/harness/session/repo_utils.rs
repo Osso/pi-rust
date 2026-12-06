@@ -1,4 +1,4 @@
-//! Frozen session/repo-utils.ts.
+//! Session repository utilities.
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;

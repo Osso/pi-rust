@@ -790,7 +790,7 @@ async fn consume_assistant_stream(
                 }
                 partial_message = Some(partial.clone());
                 handle_stream_update(context, partial, &event, emit).await?;
-                // Frozen order: the hook runs only once a block boundary yields interrupted content.
+                // The hook runs only once a block boundary yields interrupted content.
                 if let Some(interrupted_content) = interrupted_content_after_block(&event, partial)
                     && should_interrupt_after_block
                         .as_ref()
@@ -1582,8 +1582,8 @@ async fn emit_event(emit: &FinalizingEventSink, event: AgentEvent) -> Result<(),
     Ok(())
 }
 
-/// Frozen agent-loop.ts:109/162 `await emit({ type: "agent_start" })` yields to the caller after listeners run,
-/// so a caller that starts a run without awaiting it (idle steer) resumes before `turn_start`.
+/// Yields after `agent_start` listeners run, so a caller that starts a run
+/// without awaiting it (idle steer) resumes before `turn_start`.
 async fn emit_agent_start(emit: &FinalizingEventSink) -> Result<(), AgentError> {
     emit_event(emit, AgentEvent::AgentStart).await?;
     tokio::task::yield_now().await;

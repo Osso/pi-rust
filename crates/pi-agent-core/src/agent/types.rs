@@ -1,7 +1,6 @@
-//! Port of `packages/agent-core/src/types.ts`.
+//! Agent message and tool types.
 //!
-//! TypeScript declaration-merging extension of `AgentMessage` maps to
-//! [`AgentMessage::Custom`], which keeps the full JSON object (including its
+//! [`AgentMessage::Custom`] keeps the full JSON object (including its
 //! `role`) so higher layers can parse their typed messages from it.
 
 use std::fmt;
@@ -322,7 +321,7 @@ pub type AgentToolPrepareExecution = Arc<
 pub trait AgentTool: Send + Sync {
     fn name(&self) -> &str;
     fn description(&self) -> JsString;
-    /// JSON Schema for the tool arguments (TypeBox `TSchema` in TypeScript).
+    /// JSON Schema for the tool arguments.
     fn parameters(&self) -> &Value;
     /// Human-readable label for UI display.
     fn label(&self) -> JsString;
@@ -332,15 +331,13 @@ pub trait AgentTool: Send + Sync {
     }
     /// Compatibility shim for raw tool-call arguments before schema validation.
     ///
-    /// A failure is returned to the model as an error tool result, matching the
-    /// TypeScript agent loop's `prepareArguments` catch.
+    /// A failure is returned to the model as an error tool result.
     fn prepare_arguments(&self, args: JsValue) -> Result<JsValue, ToolError> {
         Ok(args)
     }
     /// Prepare durable execution metadata before the assistant tool call is persisted.
     ///
-    /// A failure aborts the run, matching the TypeScript agent loop, which awaits
-    /// `prepareExecution` without a catch.
+    /// A failure aborts the run.
     fn prepare_execution(&self) -> Option<AgentToolPrepareExecution> {
         None
     }
@@ -440,8 +437,8 @@ impl AgentEvent {
 pub struct BeforeToolCallContext {
     pub assistant_message: AssistantMessage,
     pub tool_call: AgentToolCall,
-    /// Validated arguments. Shared so the hook can mutate them in place, matching
-    /// the TypeScript object-reference semantics; the loop does not revalidate.
+    /// Validated arguments. Shared so the hook can mutate them in place;
+    /// the loop does not revalidate.
     pub args: Arc<Mutex<JsValue>>,
     pub context: AgentContext,
 }
@@ -497,7 +494,7 @@ pub struct ShouldStopAfterTurnContext {
     pub new_messages: Vec<AgentMessage>,
 }
 
-/// Alias matching the TypeScript `PrepareNextTurnContext`.
+/// Context passed to the next-turn preparation hook.
 pub type PrepareNextTurnContext = ShouldStopAfterTurnContext;
 
 /// Replacement runtime state used before starting another provider request.

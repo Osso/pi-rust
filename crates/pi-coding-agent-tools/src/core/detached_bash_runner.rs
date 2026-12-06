@@ -89,7 +89,7 @@ pub struct DetachedBashLaunchManifest {
 /// `DetachedBashForegroundCompletion`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-/// Field order is the frozen marker byte order (`{ ...exit, cancelReason, timedOut }`).
+/// Field order defines the marker byte order (`{ ...exit, cancelReason, timedOut }`).
 pub struct DetachedBashForegroundCompletion {
     pub exit_code: Option<i32>,
     pub signal: Option<JsString>,

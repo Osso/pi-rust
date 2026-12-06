@@ -1267,7 +1267,7 @@ fn package_spawn_error(error: &std::io::Error, command: &JsString, args: &[JsStr
     }
 }
 
-// Frozen getEnv restores the launch environment only when the modeled env is empty.
+// Restore the launch environment only when the modeled environment is empty.
 fn read_package_command_env() -> Vec<(String, JsString)> {
     let env: Vec<_> = pi_js_compat::process_env::vars()
         .into_iter()

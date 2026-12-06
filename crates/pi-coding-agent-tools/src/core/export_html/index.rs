@@ -106,8 +106,7 @@ pub struct RenderedToolResult {
 
 /// Renders custom tools to HTML using their TUI renderers.
 ///
-/// `ComponentRef` is `Rc`-based, so the renderer is single-threaded like the
-/// TypeScript object it replaces.
+/// `ComponentRef` is `Rc`-based, so the renderer is single-threaded.
 pub trait ToolHtmlRenderer {
     fn render_call(&self, tool_call_id: &str, tool_name: &str, args: &JsValue) -> Option<JsString>;
     fn render_result(

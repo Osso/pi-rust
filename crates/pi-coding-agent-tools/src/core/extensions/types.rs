@@ -1,8 +1,6 @@
-//! Extension contracts (`core/extensions/types.ts`).
+//! Extension contracts.
 //!
-//! Rust-native extensions replace the TypeScript jiti-loaded extension files.
-//! The event payloads, handler ordering, and result merging match the source;
-//! the extension entry point is a Rust factory receiving [`ExtensionApi`].
+//! The extension entry point is a Rust factory receiving [`ExtensionApi`].
 
 use std::cell::RefCell;
 use std::future::Future;
@@ -131,7 +129,7 @@ pub type ReplacedSendUserMessageCallback = Arc<
 >;
 pub type ContextShortcutHandler =
     Arc<dyn Fn(ExtensionContext) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>;
-// Frozen extensions/runner.ts:461–473 propagates immediate provider failures.
+// Propagate immediate provider registration failures.
 pub type RegisterProviderCallback = Arc<dyn Fn(&str, &ProviderConfig) -> Result<(), CallbackError> + Send + Sync>;
 pub type UnregisterProviderCallback = Arc<dyn Fn(&str) -> Result<(), CallbackError> + Send + Sync>;
 pub type RegisterProviderHandler =
@@ -388,7 +386,7 @@ impl pi_tui::components::editor::EditorHost for ExtensionUiTui {
     }
 }
 
-/// Theme source passed to extension components, like the TypeScript theme proxy.
+/// Theme source passed to extension components.
 #[derive(Clone)]
 pub enum ExtensionUiTheme {
     /// Read the active theme on the owning UI thread.
@@ -436,7 +434,7 @@ pub type ExtensionUiComponentFactory =
 /// Optional source `setExpanded` function; retained on the UI owner, never sent across threads.
 pub type HeaderExpansionHandler = Rc<dyn Fn(bool) -> Result<(), pi_ai::request::CallbackError>>;
 
-/// Header registration preserves the frozen component's optional `setExpanded` shape.
+/// Header registration with optional expansion control.
 pub struct ExtensionUiHeader {
     pub component: Box<dyn ExtensionUiComponent>,
     pub set_expanded: Option<HeaderExpansionHandler>,
@@ -806,13 +804,11 @@ pub type EditorFactory = Arc<
 
 /// `SessionMutationTarget`: the session a multi-agent selection points at.
 ///
-/// TypeScript declares a plain object with a getter pair and mutators; Rust
-/// models it as a trait so the resolver can hand out a live handle.
+/// The resolver can hand out a live handle through this trait.
 pub trait SessionMutationTarget: Send + Sync {
     fn model(&self) -> Option<Model>;
     fn thinking_level(&self) -> pi_agent_core::harness::types::ThinkingLevel;
-    /// Applies the model. The source target method returns `Promise<void>`;
-    /// command-context adaptation handles its frozen `true` result separately.
+    /// Applies the model; the command context reports success separately.
     fn set_model(&self, model: Model) -> BoxFuture<'static, Result<bool, HandlerError>>;
     fn set_thinking_level(&self, level: pi_agent_core::harness::types::ThinkingLevel) -> Result<(), HandlerError>;
 }
@@ -924,9 +920,7 @@ pub struct SwitchSessionOptions {
 
 /// Live runner state backing every [`ExtensionContext`] member.
 ///
-/// TypeScript's `createContext()` returns getters that call
-/// `runner.assertActive()` and then read current runner fields. Rust contexts
-/// hold this shared state and expose the same members as fallible methods.
+/// Context methods validate that the runner is active and then read its current state.
 pub type SupervisorReviewCancellationHandler = Arc<dyn Fn() + Send + Sync>;
 pub type RegisterSupervisorReviewCancellation = Arc<
     dyn Fn(SupervisorReviewCancellationHandler) -> Result<SupervisorReviewCancellationHandler, CallbackError>
@@ -1075,7 +1069,7 @@ impl ExtensionContextState {
 /// Context passed to extension event handlers and tools.
 ///
 /// Every runner-backed member is a method that asserts the runner is still
-/// active and reads the current shared state, matching the TypeScript getters.
+/// active and reads the current shared state.
 #[derive(Clone)]
 pub struct ExtensionContext {
     pub tool_execution_started_at: Option<f64>,
@@ -1174,7 +1168,7 @@ impl ExtensionContext {
         self.read(|state| state.cwd.clone())
     }
 
-    /// Live readonly session access with isolated snapshots and the frozen goal mutators.
+    /// Live readonly session access with isolated snapshots and goal mutators.
     pub fn session_manager(
         &self,
     ) -> Result<crate::core::readonly_session_manager::ReadonlySessionManager, HandlerError> {
@@ -1406,7 +1400,7 @@ impl std::ops::Deref for ExtensionCommandContext {
 }
 
 impl ExtensionCommandContext {
-    /// Frozen command context returns true after a viewed target's setter resolves.
+    /// Returns true after a viewed target’s setter resolves.
     pub fn set_model(&self, model: Model) -> BoxFuture<'static, Result<bool, HandlerError>> {
         match self.context.viewed_session_target() {
             Ok(Some(target)) => Box::pin(async move {
@@ -1750,7 +1744,7 @@ pub enum RenderShell {
     SelfRender,
 }
 
-/// Rust method adapter for the executable fields of frozen `ToolDefinition`.
+/// Method adapter for the executable fields of `ToolDefinition`.
 /// Stored extension definitions remain the `ToolDefinition` record below.
 pub trait ContextTool<TContext>: Send + Sync {
     fn name(&self) -> &str;
@@ -2288,8 +2282,7 @@ pub enum StreamingBehavior {
 
 /// Input images with reference identity.
 ///
-/// TypeScript compares `currentImages !== images`, so a handler that returns
-/// the same array produces no transform. Handlers preserve identity by
+/// A handler that returns the same array produces no transform. Handlers preserve identity by
 /// cloning the event images (`event.images.clone()`); a freshly built
 /// [`InputImages`] is a new reference.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -3401,7 +3394,7 @@ impl ExtensionApi {
         }
     }
 
-    /// Working directory captured for this extension runtime (frozen ExtensionAPI.cwd).
+    /// Working directory captured for this extension runtime.
     pub fn cwd(&self) -> &JsString {
         &self.cwd
     }

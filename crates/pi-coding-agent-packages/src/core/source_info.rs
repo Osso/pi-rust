@@ -13,7 +13,7 @@ pub enum SourceScope {
 }
 
 impl SourceScope {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the scope as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::User => "user",
@@ -33,7 +33,7 @@ pub enum SourceOrigin {
 }
 
 impl SourceOrigin {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the origin as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Package => "package",
@@ -84,7 +84,7 @@ pub fn create_source_info(path: &JsString, metadata: &PathMetadata) -> SourceInf
     }
 }
 
-/// Approved Rust carrier for the anonymous TypeScript synthetic-source options shape.
+/// Options for creating synthetic source metadata.
 #[derive(Debug)]
 pub struct SyntheticSourceInfoOptions {
     pub source: JsString,
@@ -93,7 +93,7 @@ pub struct SyntheticSourceInfoOptions {
     pub base_dir: Option<JsString>,
 }
 
-/// Creates source metadata with the TypeScript synthetic-source defaults.
+/// Creates source metadata using synthetic-source defaults.
 pub fn create_synthetic_source_info(path: &JsString, options: &SyntheticSourceInfoOptions) -> SourceInfo {
     SourceInfo {
         path: path.to_owned(),

@@ -1,4 +1,4 @@
-//! Frozen shell capture: raw-byte spill threshold and whole-chunk UTF-16 retention.
+//! Shell capture: raw-byte spill threshold and whole-chunk UTF-16 retention.
 
 use indexmap::IndexMap;
 use std::collections::VecDeque;
@@ -34,7 +34,7 @@ pub struct ShellCaptureResult {
     pub full_output_path: Option<JsString>,
 }
 
-/// Filters frozen control ranges without changing any other UTF-16 units.
+/// Filters control ranges without changing any other UTF-16 units.
 pub fn sanitize_binary_output(input: impl Into<JsString>) -> JsString {
     let input = input.into();
     JsString::from_utf16(input.encode_utf16().filter(|&unit| keep_output_unit(unit)).collect())
@@ -68,7 +68,7 @@ impl CaptureState {
         }
         self.retained_units += text.len();
         self.chunks.push_back(text);
-        // DISCREPANCY: frozen calls this outputBytes but counts UTF-16 units, not bytes.
+        // Retention counts UTF-16 units, not bytes.
         // Keep enough older output for truncate_tail to fill its retained suffix.
         let max_retained_units = DEFAULT_MAX_BYTES * 2;
         while self.chunks.len() > 1 {

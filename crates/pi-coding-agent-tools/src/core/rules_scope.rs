@@ -14,7 +14,7 @@ pub enum RulesScope {
 pub const RULES_SCOPE_DIRECTORIES: [&[&str]; 4] = [&[], &["main"], &["sub-agent"], &["main", "supervisor"]];
 
 impl RulesScope {
-    /// Returns the exact TypeScript scope literal.
+    /// Returns the scope as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Shared => "shared",

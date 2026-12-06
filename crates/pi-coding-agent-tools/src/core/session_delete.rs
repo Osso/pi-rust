@@ -1,4 +1,4 @@
-//! Frozen `session-delete.ts`: batch trash, unlink remaining files, clean removed control data.
+//! Batch trash, unlink remaining files, and clean removed control data.
 use std::process::Stdio;
 
 use pi_js_compat::js_format;

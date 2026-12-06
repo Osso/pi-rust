@@ -1,4 +1,4 @@
-//! Adapter for the frozen core's `pi-ai/compat` default stream function.
+//! Adapter for the default stream function.
 
 use std::sync::Arc;
 

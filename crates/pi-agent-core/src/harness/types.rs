@@ -78,7 +78,7 @@ pub enum ToolExecutionMode {
 }
 
 impl ToolExecutionMode {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the value as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Sequential => "sequential",
@@ -96,7 +96,7 @@ pub enum QueueMode {
 }
 
 impl QueueMode {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the value as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::All => "all",
@@ -120,7 +120,7 @@ pub enum ThinkingLevel {
 }
 
 impl ThinkingLevel {
-    /// Every level, lowest first (TypeScript `VALID_THINKING_LEVELS` order).
+    /// Every level, lowest first.
     pub const ALL: [Self; 8] = [
         Self::Off,
         Self::Minimal,
@@ -132,7 +132,7 @@ impl ThinkingLevel {
         Self::Ultra,
     ];
 
-    /// Returns the exact TypeScript source literal.
+    /// Returns the value as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -146,7 +146,7 @@ impl ThinkingLevel {
         }
     }
 
-    /// Parses an exact TypeScript source literal; any other text is `None`.
+    /// Parses a thinking level; any other text is `None`.
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|level| level.as_str() == value)
     }
@@ -175,7 +175,7 @@ pub enum FileKind {
 }
 
 impl FileKind {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the value as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::File => "file",
@@ -209,7 +209,7 @@ pub enum FileErrorCode {
 }
 
 impl FileErrorCode {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the value as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Aborted => "aborted",
@@ -275,7 +275,7 @@ pub enum ExecutionErrorCode {
 }
 
 impl ExecutionErrorCode {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the value as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Aborted => "aborted",
@@ -334,7 +334,7 @@ pub enum CompactionErrorCode {
 }
 
 impl CompactionErrorCode {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the value as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Aborted => "aborted",
@@ -390,7 +390,7 @@ pub enum BranchSummaryErrorCode {
 }
 
 impl BranchSummaryErrorCode {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the value as a string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Aborted => "aborted",
