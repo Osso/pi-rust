@@ -431,6 +431,13 @@ fn collect_runtime_creation_diagnostics(
         &mut settings_manager.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
         "runtime creation",
     ));
+    diagnostics.extend(
+        services
+            .auth_storage
+            .drain_errors()
+            .into_iter()
+            .map(auth_storage_diagnostic),
+    );
     diagnostics.extend(resource_loader.get_extensions().errors.into_iter().map(|error| {
         AgentSessionRuntimeDiagnostic {
             diagnostic_type: "error".to_owned(),
@@ -439,6 +446,20 @@ fn collect_runtime_creation_diagnostics(
     }));
 
     diagnostics
+}
+
+/// JSON.parse messages can quote file contents, so a malformed auth.json never reaches stderr verbatim.
+fn auth_storage_diagnostic(error: crate::core::auth_storage::StorageError) -> AgentSessionRuntimeDiagnostic {
+    let error = error.into_callback();
+    let detail = if error.name == "SyntaxError" {
+        JsString::from("Auth storage is not valid JSON")
+    } else {
+        error.message
+    };
+    AgentSessionRuntimeDiagnostic {
+        diagnostic_type: "warning".to_owned(),
+        message: js_format!("(runtime creation, auth) {}", detail),
+    }
 }
 
 async fn resolve_runtime_session_options(

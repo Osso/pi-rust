@@ -1046,6 +1046,46 @@ fn provider_without_model_reports_error_before_print_dispatch() {
 }
 
 #[test]
+fn startup_warns_once_about_unreadable_auth_storage_without_echoing_it() {
+    let fixture = fixture();
+    for (content, expected) in [
+        (
+            r#"{"openai":{"type":"api_key","key":"sk-fixture-secret""#,
+            "Warning: (runtime creation, auth) Auth storage is not valid JSON\n",
+        ),
+        (
+            "sk-fixture-secret",
+            "Warning: (runtime creation, auth) Auth storage is not valid JSON\n",
+        ),
+        (
+            "[]",
+            "Warning: (runtime creation, auth) Auth storage must be a JSON object\n",
+        ),
+    ] {
+        std::fs::write(fixture.agent_dir.join("auth.json"), content).unwrap();
+        let output = run_rust(
+            &fixture,
+            &[
+                "--list-models",
+                "not-a-real-model-4b17",
+                "--offline",
+                "--no-supervisor",
+                "--no-session",
+            ],
+        );
+        assert_eq!(output.code, 0, "{content}: {}", output.stderr);
+        assert_eq!(
+            output.stderr.matches(expected).count(),
+            1,
+            "{content}: {}",
+            output.stderr
+        );
+        assert!(!output.stderr.contains("sk-fixture-secret"), "{}", output.stderr);
+        assert!(!output.stdout.contains("sk-fixture-secret"), "{}", output.stdout);
+    }
+}
+
+#[test]
 fn startup_reports_runtime_diagnostics_once_for_list_and_print() {
     let fixture = fixture();
     std::fs::write(fixture.agent_dir.join("models.json"), "{").unwrap();
