@@ -1,6 +1,6 @@
 # Interactive session import
 
-Match frozen `interactive-mode.ts:7237–7313` path parsing and import control flow. [Source/proof map](../porting/traceability/interactive-mode.md#path-arguments-and-import-command-2026-10-25).
+Parse import and export paths, and confirm and perform session imports. [Historical source/proof map](../porting/traceability/interactive-mode.md#path-arguments-and-import-command-2026-10-25).
 
 ## What it must do
 
@@ -25,12 +25,17 @@ Match frozen `interactive-mode.ts:7237–7313` path parsing and import control f
 
 ## Tests asserting this spec
 
-- `tests/support/interactive_path_commands.rs` / `oracle/interactive-path-command-oracle.mts` — 26 actual-source argument cases, including quoted UTF-16.
-- `tests/support/interactive_startup.rs` / `oracle/interactive-startup-oracle.mts` — actual mode/runtime processes, dialog/chat/status frames, imported messages/file-copy state, retry rejection and exit codes.
+`crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests_commands.rs`:
+
+- `import_export_path_arguments` — 26 explicit argument cases, including quoted unpaired UTF-16 and quoted empty arguments.
+- `import_confirmation_cancellation_and_recovery` — isolated runtime/dialog processes, initial and retry cancellation, recoverable missing file, usage, and status preservation/clearing.
+- `import_success_and_retry_restore_messages` — imported user message, copied JSONL bytes, unchanged source file, and successful fallback retry.
+- `import_fatal_errors_and_rejected_retry` — normal exit 1 for ordinary errors, raw object/string rejection and in-memory empty-directory failure; retry rejection with exit 0. The process fixture is `tests/support/interactive_startup.rs`.
 
 ## Known gaps (current cycle)
 
-All realistic branches in this bounded command slice have source/native proof. Whole interactive-mode acceptance remains separate.
+- The cancellation cases assert status and messages, but not the current session identity. The in-memory failure case does not assert that runtime callbacks were never invoked, and the loader stop is not independently observed.
+- Full fatal frame byte comparison with the retired implementation is obsolete (5885d8c56); native tests assert fatal message content and exit code. Whole interactive-mode acceptance remains separate.
 
 ## Out of scope
 

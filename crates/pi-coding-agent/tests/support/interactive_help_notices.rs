@@ -26,7 +26,9 @@ async fn help_notices_child() {
         let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS.iter().map(|name| ((*name).into(),crate::modes::interactive::theme::ColorValue::Index(0.0))).collect();
         crate::modes::interactive::theme::set_theme_instance(Arc::new(Theme::new(&colors,&colors,crate::modes::interactive::theme::ColorMode::Color256,None,None).unwrap()));
         let requests = Arc::new(Mutex::new(Vec::new()));
-        *mode.http_fetch.borrow_mut() = Some(Arc::new(HelpRecordingFetch { requests: requests.clone(), fail: case == "telemetry-failure" }));
+        let signals = Arc::new(Mutex::new(Vec::new()));
+        *mode.http_fetch.borrow_mut() = Some(Arc::new(HelpRecordingFetch { requests: requests.clone(), signals: signals.clone(), fail: case == "telemetry-failure" }));
+        if case == "telemetry-timeout" { tokio::time::pause(); }
         let markdown = match case.as_str() { "notice-empty" => Some(JsString::default()), "notice-fallback" => Some("No version header\n- Fallback".into()), value if value.starts_with("notice") => Some("  ## [9.8.7]\n- Notice\n\n```txt\ncode\n```\n  ".into()), _ => None };
         *mode.changelog_markdown.borrow_mut() = markdown.clone();
         let existing = case == "notice-full";
@@ -42,7 +44,18 @@ async fn help_notices_child() {
         for _ in 0..3 { tokio::task::yield_now().await; }
         frames.push(help_frames(&mode));
         let requests = requests.lock().unwrap().iter().map(|request: &HttpRequest| pi_js_compat::js_json!({"url":request.url,"method":request.method,"headers":request.headers})).collect::<Vec<_>>();
-        let output = pi_js_compat::js_json!({"frames":frames,"markdown":display,"seen":mode.settings(|settings| settings.get_last_changelog_version().cloned()),"requests":requests,"shown":mode.startup_notices_shown.get()});
+        let timeout = if case == "telemetry-timeout" {
+            let signal = signals.lock().unwrap()[0].clone().expect("fetch abort signal");
+            let initially_aborted = signal.aborted();
+            tokio::time::advance(Duration::from_millis(4999)).await;
+            tokio::task::yield_now().await;
+            let early_abort = signal.aborted();
+            // Tokio's millisecond timer wheel can deliver at the next tick.
+            tokio::time::advance(Duration::from_millis(2)).await;
+            tokio::task::yield_now().await;
+            Some([initially_aborted, early_abort, signal.aborted()])
+        } else { None };
+        let output = pi_js_compat::js_json!({"frames":frames,"markdown":display,"seen":mode.settings(|settings| settings.get_last_changelog_version().cloned()),"requests":requests,"shown":mode.startup_notices_shown.get(),"timeout":timeout});
         println!("HELP_RESULT {}", pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json!({"request":request,"output":output})));
         mode.stop().unwrap();
     }).await;
@@ -63,15 +76,17 @@ fn help_frames(mode: &InteractiveMode) -> Vec<Vec<Vec<u16>>> {
 }
 struct HelpRecordingFetch {
     requests: Arc<Mutex<Vec<HttpRequest>>>,
+    signals: Arc<Mutex<Vec<Option<pi_js_compat::abort::AbortSignal>>>>,
     fail: bool,
 }
 impl Fetch for HelpRecordingFetch {
     fn fetch(
         &self,
         request: HttpRequest,
-        _signal: Option<pi_js_compat::abort::AbortSignal>,
+        signal: Option<pi_js_compat::abort::AbortSignal>,
     ) -> pi_ai::request::BoxFuture<'_, Result<pi_ai::request::HttpResponse, CallbackError>> {
         self.requests.lock().unwrap().push(request);
+        self.signals.lock().unwrap().push(signal);
         Box::pin(async move {
             if self.fail {
                 Err(CallbackError::new("fixture network rejection"))

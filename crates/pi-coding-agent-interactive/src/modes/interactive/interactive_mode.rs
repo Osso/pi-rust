@@ -3375,6 +3375,9 @@ mod ui_tests_models;
 mod ui_tests_overlay;
 
 #[cfg(test)]
+mod ui_tests_commands;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

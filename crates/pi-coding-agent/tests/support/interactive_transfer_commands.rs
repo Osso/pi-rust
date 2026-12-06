@@ -108,13 +108,15 @@ fn write_transfer_fixture_programs(root: &Path, case: &str) -> (PathBuf, PathBuf
             "#!/bin/sh\ntest \"$1\" = wl-copy\n"
         },
     );
-    write_transfer_program(
-        &bin.join("wl-copy"),
-        &format!(
+    let clipboard_script = if case == "copy-error" {
+        "#!/bin/sh\nexit 1\n".to_owned()
+    } else {
+        format!(
             "#!/usr/bin/python3\nimport pathlib, sys\npathlib.Path({:?}).write_bytes(sys.stdin.buffer.read())\n",
             root.join("clipboard").to_str().unwrap()
-        ),
-    );
+        )
+    };
+    write_transfer_program(&bin.join("wl-copy"), &clipboard_script);
     (gh, tmp)
 }
 
