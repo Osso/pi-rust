@@ -11,6 +11,7 @@ The frozen `coding-agent/src/core/agent-session-tool-approval.ts` module routes 
 - [x] Preserve handler input rewrites. A blocking result stops later handlers; otherwise, delegated review allows the tool without running ordinary approval policy.
 - [x] Missing, empty, conflicting, unloaded, handler-less, or throwing authorities fail closed, including under auto-approve. No registration keeps existing policy behavior.
 - [x] Preserve approval-review behavior for permission-prompt tools, registered reviewers, human choices, read-only LLM auto-approval, Supervisor requests, and escalation.
+- [x] Dismiss a pending human approval dialog when the run aborts, so `abort` settles the turn without running the tool.
 - [x] Omit absent optional Supervisor payload fields; preserve an empty `currentUserRequest` value and the frozen approval timeout.
 
 ## How it works
@@ -20,7 +21,7 @@ The frozen `coding-agent/src/core/agent-session-tool-approval.ts` module routes 
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-core/src/core/agent_session.rs` — approval sequencing, reviewer construction, request payloads, and thinking-timeout deadline.
+- `crates/pi-coding-agent-core/src/core/agent_session/tool_approval.rs` — approval sequencing, reviewer construction, request payloads, and thinking-timeout deadline.
 - `crates/pi-coding-agent-tools/src/core/extensions/types.rs` — live authority registration state and `ExtensionApi` method.
 - `crates/pi-coding-agent-tools/src/core/extensions/loader.rs` — registration initialization and shared path options.
 - `crates/pi-coding-agent-tools/src/core/extensions/runner/emission.rs` — target lookup and handler dispatch.
@@ -28,6 +29,7 @@ The frozen `coding-agent/src/core/agent-session-tool-approval.ts` module routes 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agent_session.rs::pending_human_approval_does_not_count_against_thinking_phase_timeout`
+- `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_abort_cancels_a_pending_tool_approval`
 - `crates/pi-coding-agent/tests/agent_session.rs::human_allow_always_spawns_the_permission_config_agent`
 - `crates/pi-coding-agent/tests/agent_session.rs::human_approval_ui_errors_abort_the_tool_call`
 - `crates/pi-coding-agent/tests/agent_session.rs::human_denial_blocks_tool_execution`

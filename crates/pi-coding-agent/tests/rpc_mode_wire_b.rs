@@ -643,6 +643,29 @@ fn rpc_get_messages_uses_assistant_entry_append_time_for_tool_starts() {
 }
 
 #[test]
+fn rpc_abort_cancels_a_pending_tool_approval() {
+    let mut s = Session::start_with_responses(
+        &[("PI_HARNESS_BASH_TOOL", "1")],
+        r#"[{"tool":{"name":"bash","arguments":{"command":"touch aborted-marker"},"id":"bash-abort"}},{"text":"Ran it.","endTurn":"done","toolId":"finish-abort"}]"#,
+    );
+    assert_eq!(s.prompt("prompt", "Run one command")["success"], true);
+    let approval = decode(&s.rpc.wait_for(|line| line.contains("\"method\":\"select\"")));
+    assert!(approval["title"].as_str().unwrap().starts_with("Approve bash?"));
+    let started = std::time::Instant::now();
+    let abort = s.command(json!({"id":"abort","type":"abort"}));
+    assert_eq!(abort["success"], true, "{abort}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    s.settled();
+    assert!(!s.root.path().join("cwd").join("aborted-marker").exists());
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+#[test]
 fn rpc_tree_commands_restore_state_and_navigation() {
     let mut s = Session::start_with_responses(
         &[],

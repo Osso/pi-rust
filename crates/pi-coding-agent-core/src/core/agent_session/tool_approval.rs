@@ -263,11 +263,15 @@ impl AgentSession {
                 let input = pi_js_compat::js_json::stringify_lossless_pretty(&JsValue::Object(event.input.clone()));
                 let title =
                     JsString::from(format!("Approve {}?", event.tool_name.as_str())) + reason_text + "\n" + input;
+                let options = crate::core::extensions::types::ExtensionUiDialogOptions {
+                    signal: session.inner.agent.signal(),
+                    ..Default::default()
+                };
                 let selection = ui
                     .select(
                         &title,
                         &["Allow once".into(), "Allow always".into(), "Deny".into()],
-                        None,
+                        Some(&options),
                     )
                     .await
                     .map_err(crate::core::extensions::types::HandlerError::from)?;
