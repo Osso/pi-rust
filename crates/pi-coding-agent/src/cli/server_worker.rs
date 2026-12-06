@@ -354,7 +354,7 @@ async fn send_rpc_command(worker: &SharedWorker, mut command: JsObject, until_ex
         let unbounded = until_exit
             || matches!(
                 kind.to_utf8_lossy().as_str(),
-                "prompt" | "steer" | "follow_up" | "materialize_compaction_summary"
+                "prompt" | "steer" | "follow_up" | "compact" | "materialize_compaction_summary"
             );
         command.insert("id".into(), JsValue::String(id.clone()));
         let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -1091,24 +1091,25 @@ mod tests {
         assert!(child.kill().await, "fixture process stops");
     }
 
+    /// Both commands wait for a model-written summary, which often takes longer than 30 s.
+    /// 2026-12-06: Desktop's /compact reported a timeout while the worker went on to compact.
     #[tokio::test(start_paused = true)]
-    async fn materialize_summary_waits_past_normal_rpc_deadline() {
-        let worker = fixture_worker("silent").await;
-        worker.lock().unwrap().session_id = "fixture-session".into();
-        let event_receiver = attach_event_client(&worker).await;
-        let pending_worker = Arc::clone(&worker);
-        let pending =
-            tokio::spawn(
-                async move { rpc_command(&pending_worker, rpc_frame("materialize_compaction_summary")).await },
-            );
-        event_receiver.await.unwrap();
-        tokio::time::advance(Duration::from_secs(32)).await;
-        tokio::task::yield_now().await;
-        let still_waiting = !pending.is_finished();
-        let child = worker.lock().unwrap().child.clone().unwrap();
-        assert!(child.kill().await);
-        let _ = pending.await;
-        assert!(still_waiting, "materialization timed out before its worker answered");
+    async fn summary_commands_wait_past_normal_rpc_deadline() {
+        for kind in ["compact", "materialize_compaction_summary"] {
+            let worker = fixture_worker("silent").await;
+            worker.lock().unwrap().session_id = "fixture-session".into();
+            let event_receiver = attach_event_client(&worker).await;
+            let pending_worker = Arc::clone(&worker);
+            let pending = tokio::spawn(async move { rpc_command(&pending_worker, rpc_frame(kind)).await });
+            event_receiver.await.unwrap();
+            tokio::time::advance(Duration::from_secs(32)).await;
+            tokio::task::yield_now().await;
+            let still_waiting = !pending.is_finished();
+            let child = worker.lock().unwrap().child.clone().unwrap();
+            assert!(child.kill().await);
+            let _ = pending.await;
+            assert!(still_waiting, "{kind} timed out before its worker answered");
+        }
     }
 
     #[test]
