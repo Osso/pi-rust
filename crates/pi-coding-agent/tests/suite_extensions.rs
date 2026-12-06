@@ -19,8 +19,6 @@ pub mod bwrap_repin;
 pub mod bundled_commands;
 #[path = "bundled_extensions_tools.rs"]
 pub mod bundled_extensions_tools;
-#[path = "claude_bash_hook_extension.rs"]
-pub mod claude_bash_hook_extension;
 #[path = "codex_daybreak.rs"]
 pub mod codex_daybreak;
 #[path = "codex_usage_extension.rs"]

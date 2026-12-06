@@ -184,7 +184,6 @@ async fn registers_all_small_extensions_under_source_ids() {
         "<first-party:approval-controls>",
         "<first-party:ask-secret>",
         "<first-party:browser-cli>",
-        "<first-party:claude-bash-hook>",
         "<first-party:claude-memory-enrich>",
         "<first-party:claude-memory-session-end>",
         "<first-party:codex-daybreak>",

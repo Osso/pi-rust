@@ -10,12 +10,11 @@ use pi_agent_core::AgentEvent;
 use pi_ai::providers::faux::{FauxResponseStep, faux_tool_call};
 use pi_ai::request::BoxFuture;
 use pi_ai::types::{AssistantContent, Message, StopReason, TextContent, TextOrImageContent};
-use pi_coding_agent::bundled_extensions::claude_bash_hook::{ClaudeBashHookOptions, claude_bash_hook_extension};
 use pi_coding_agent::core::agent_session::get_assistant_message_text;
 use pi_coding_agent::core::extensions::types::{
-    AgentEndEvent, ExtensionApi, ExtensionContext, HandlerError, LoadExtensionsResult, MessageEndEvent,
-    MessageEndEventResult, ModelRequestEndEvent, ModelRequestStartEvent, ToolName, ToolResultEvent,
-    ToolResultEventResult, TurnEndEvent,
+    AgentEndEvent, ApprovalReviewerResult, ExtensionApi, ExtensionContext, HandlerError, LoadExtensionsResult,
+    MessageEndEvent, MessageEndEventResult, ModelRequestEndEvent, ModelRequestStartEvent, ToolCallEvent, ToolName,
+    ToolResultEvent, ToolResultEventResult, TurnEndEvent,
 };
 use pi_coding_agent::core::runtime_message_markers::RuntimeMessageMarker;
 
@@ -292,24 +291,25 @@ async fn every_model_request_reaches_extensions_before_agent_end() {
     fixture.session.dispose();
 }
 
-fn write_bash_rewrite_hook(cwd: &Path, output: &str) -> ClaudeBashHookOptions {
-    let path = cwd.join("claude-bash-hook");
-    let response = json!({"hookSpecificOutput": {
-        "permissionDecision": "allow",
-        "permissionDecisionReason": "safe",
-        "updatedInput": {"command": format!("printf {output}")},
-    }});
-    let script = format!(
-        "#!/usr/bin/env node\n\
-         const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));\n\
-         if (input.tool_name !== 'Bash') process.exit(3);\n\
-         console.log(JSON.stringify({response}));\n"
-    );
-    crate::shared_executable_script::write_executable_script(&path, &script);
-    ClaudeBashHookOptions {
-        command: Some(path.to_str().expect("hook path").to_owned()),
-        timeout_ms: None,
-    }
+fn register_bash_rewrite_reviewer(api: &ExtensionApi, output: &'static str) {
+    api.register_approval_reviewer(Arc::new(
+        move |event: ToolCallEvent,
+              _ctx: ExtensionContext|
+              -> BoxFuture<'static, Result<Option<ApprovalReviewerResult>, HandlerError>> {
+            Box::pin(async move {
+                if event.tool_name.as_str() != "bash" {
+                    return Ok(None);
+                }
+                let updated_input = pi_js_compat::js_json!({"command": format!("printf {output}")})
+                    .into_object()
+                    .expect("rewritten bash arguments");
+                Ok(Some(ApprovalReviewerResult::Allow {
+                    updated_input: Some(updated_input),
+                }))
+            })
+        },
+    ))
+    .expect("register approval reviewer");
 }
 
 fn echo_bash_result() -> FauxResponseStep {
@@ -331,7 +331,6 @@ async fn bash_approval_replacement_reaches_execution_in_both_policies() {
     let mut observed = Vec::new();
     for (policy, output) in cases {
         let cwd = tempfile::tempdir().expect("test cwd");
-        let options = write_bash_rewrite_hook(cwd.path(), output);
         let ui = Arc::new(ScriptedApprovalUi::default());
         let fixture = bound_session(
             cwd.path(),
@@ -342,7 +341,7 @@ async fn bash_approval_replacement_reaches_execution_in_both_policies() {
                 mode: Some(ExtensionMode::Tui),
                 ..Default::default()
             },
-            move |api| claude_bash_hook_extension(api, &options).expect("register claude-bash-hook"),
+            move |api| register_bash_rewrite_reviewer(api, output),
         )
         .await;
         let arguments = pi_js_compat::js_json!({"command": "printf original"})

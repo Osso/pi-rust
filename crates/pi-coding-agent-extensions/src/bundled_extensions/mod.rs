@@ -15,7 +15,6 @@ pub mod approval_controls;
 pub mod ask_secret;
 pub mod browser_cli;
 pub mod bwrap;
-pub mod claude_bash_hook;
 pub mod claude_memory_enrich;
 pub mod claude_memory_session_end;
 pub mod codex_daybreak;
@@ -82,14 +81,6 @@ fn register_approval_and_claude_extensions(registry: &mut ExtensionRegistry) {
         "<first-party:browser-cli>",
         Arc::new(|pi| {
             let result = browser_cli::browser_cli_extension(pi, browser_cli::BrowserCliExtensionOptions::default());
-            Box::pin(async move { result })
-        }),
-    );
-    registry.register(
-        "<first-party:claude-bash-hook>",
-        Arc::new(|pi| {
-            let result =
-                claude_bash_hook::claude_bash_hook_extension(pi, &claude_bash_hook::ClaudeBashHookOptions::default());
             Box::pin(async move { result })
         }),
     );

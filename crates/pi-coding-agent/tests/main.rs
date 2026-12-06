@@ -797,17 +797,14 @@ fn diagnostics_are_serialized_with_the_ts_type_field() {
 }
 
 fn expected_first_party_extension_names() -> Vec<JsString> {
-    use pi_coding_agent::bundled_extensions::{claude_bash_hook, pyrun};
+    use pi_coding_agent::bundled_extensions::pyrun;
     use pi_coding_agent::utils::executable::is_executable_available;
 
     let has_executable = |command: JsString| is_executable_available(&command, &Default::default()).unwrap();
     let browser_cli = has_executable("browser-cli".into());
-    let claude_bash_hook = claude_bash_hook::resolve_claude_bash_hook_command(&Default::default())
-        .is_some_and(|command| has_executable(command.into()));
     let pyrun = has_executable(pyrun::runner::resolve_pyrun_runner_command(None));
     let available = FIRST_PARTY_EXTENSION_NAMES.iter().copied().filter(|&name| match name {
         "browser-cli" => browser_cli,
-        "claude-bash-hook" => claude_bash_hook,
         "pyrun" => pyrun,
         _ => true,
     });

@@ -150,7 +150,6 @@ pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "approval-controls",
     "ask-secret",
     "browser-cli",
-    "claude-bash-hook",
     "claude-bridge",
     "claude-memory-enrich",
     "claude-memory-session-end",

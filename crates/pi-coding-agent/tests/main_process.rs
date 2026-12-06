@@ -743,7 +743,7 @@ fn extensions_command_lists_the_ported_first_party_extensions() {
 
 #[test]
 fn extensions_command_omits_each_unavailable_optional_factory() {
-    for missing in ["browser-cli", "claude-bash-hook", "pyrun"] {
+    for missing in ["browser-cli", "pyrun"] {
         assert_extension_inventory(Some(missing));
     }
 }
@@ -793,7 +793,6 @@ fn run_extensions_with_optional_executables(fixture: &Fixture, missing: Option<&
         .arg("extensions")
         .current_dir(&fixture.work)
         .env("PATH", &bin)
-        .env("PI_CLAUDE_BASH_HOOK", configured_command("claude-bash-hook"))
         .env("PI_PYRUN_RUNNER_COMMAND", configured_command("pyrun"));
     run(&mut command, &environment(fixture, &fixture.package_dir))
 }

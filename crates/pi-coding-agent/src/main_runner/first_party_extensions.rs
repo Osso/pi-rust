@@ -148,19 +148,13 @@ fn select_first_party_extension_factories(
 }
 
 fn first_party_factory_is_enabled(name: &str, orchestration_enabled: bool) -> Result<bool, CallbackError> {
-    use crate::bundled_extensions::{claude_bash_hook, pyrun};
+    use crate::bundled_extensions::pyrun;
 
     let command = match name {
         "agents-core" | "agent-viewer" | "agents-mailbox" | "agents-status" | "goal" => {
             return Ok(orchestration_enabled);
         }
         "browser-cli" => name.into(),
-        "claude-bash-hook" => {
-            let Some(command) = claude_bash_hook::resolve_claude_bash_hook_command(&Default::default()) else {
-                return Ok(false);
-            };
-            command.into()
-        }
         "pyrun" => pyrun::runner::resolve_pyrun_runner_command(None),
         _ => return Ok(true),
     };
