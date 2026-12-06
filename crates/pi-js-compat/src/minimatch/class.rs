@@ -57,33 +57,26 @@ pub(crate) fn parse_class(glob: &[u16], position: usize) -> ParsedClass {
             index += 1;
             continue;
         }
-        if character == OPEN_BRACKET && !escaping {
-            let mut matched = false;
-            for (name, replacement, needs_uflag, negated) in POSIX_CLASSES {
-                let name_chars: Vec<u16> = name.encode_utf16().collect();
-                if glob[index..].starts_with(&name_chars) {
-                    if range_start.is_some() {
-                        return ParsedClass {
-                            source: JsString::from("$."),
-                            needs_uflag: false,
-                            consumed: glob.len() - position,
-                            magic: true,
-                        };
-                    }
-                    index += name_chars.len();
-                    if *negated {
-                        negs.push(JsString::from(*replacement));
-                    } else {
-                        ranges.push(JsString::from(*replacement));
-                    }
-                    uflag = uflag || *needs_uflag;
-                    matched = true;
-                    break;
-                }
+        if character == OPEN_BRACKET
+            && !escaping
+            && let Some(posix) = find_posix_class(&glob[index..])
+        {
+            if range_start.is_some() {
+                return ParsedClass {
+                    source: JsString::from("$."),
+                    needs_uflag: false,
+                    consumed: glob.len() - position,
+                    magic: true,
+                };
             }
-            if matched {
-                continue;
+            index += posix.consumed;
+            if posix.negated {
+                negs.push(JsString::from(posix.replacement));
+            } else {
+                ranges.push(JsString::from(posix.replacement));
             }
+            uflag = uflag || posix.needs_uflag;
+            continue;
         }
         escaping = false;
         if let Some(start) = range_start {
@@ -129,6 +122,27 @@ pub(crate) fn parse_class(glob: &[u16], position: usize) -> ParsedClass {
         end_position - position,
         glob.len() - position,
     )
+}
+
+struct PosixClass {
+    consumed: usize,
+    replacement: &'static str,
+    needs_uflag: bool,
+    negated: bool,
+}
+
+fn find_posix_class(glob: &[u16]) -> Option<PosixClass> {
+    POSIX_CLASSES
+        .iter()
+        .find_map(|&(name, replacement, needs_uflag, negated)| {
+            let name_chars: Vec<u16> = name.encode_utf16().collect();
+            glob.starts_with(&name_chars).then_some(PosixClass {
+                consumed: name_chars.len(),
+                replacement,
+                needs_uflag,
+                negated,
+            })
+        })
 }
 
 fn render_class(
@@ -205,5 +219,44 @@ fn render_class(
         needs_uflag: uflag,
         consumed,
         magic: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_class;
+
+    #[test]
+    fn parses_posix_classes_with_literal_ranges_and_flags() {
+        for (pattern, source, needs_uflag, consumed, magic) in [
+            ("[[:ascii:]]x", r"[\x00-\x7f]", false, 11, true),
+            (
+                "[[:alpha:][:graph:]a]x",
+                r"([\p{L}\p{Nl}a]|[^\p{Z}\p{C}])",
+                true,
+                21,
+                true,
+            ),
+            ("[![:graph:]]x", r"[\p{Z}\p{C}]", true, 12, true),
+            ("[[:foo:]]", r"[\[:foo:]", false, 8, true),
+            (r"[\[:alpha:]]", r"[\[:alpha:]", false, 11, true),
+        ] {
+            let units: Vec<u16> = pattern.encode_utf16().collect();
+            let parsed = parse_class(&units, 0);
+            assert_eq!(parsed.source, source, "{pattern}");
+            assert_eq!(parsed.needs_uflag, needs_uflag, "{pattern}");
+            assert_eq!(parsed.consumed, consumed, "{pattern}");
+            assert_eq!(parsed.magic, magic, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn rejects_posix_class_as_range_end_and_consumes_remaining_units() {
+        let units: Vec<u16> = "pre[a-[:digit:]]tail".encode_utf16().collect();
+        let parsed = parse_class(&units, 3);
+        assert_eq!(parsed.source, "$.");
+        assert!(!parsed.needs_uflag);
+        assert_eq!(parsed.consumed, 17);
+        assert!(parsed.magic);
     }
 }

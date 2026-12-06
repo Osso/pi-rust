@@ -197,13 +197,7 @@ pub fn parse_args(args: &[String]) -> Args {
             result.print != Some(true) && result.messages.is_empty() && result.file_args.is_empty();
 
         if arg == "--" {
-            for positional in args.iter().skip(index) {
-                if positional.starts_with('@') {
-                    result.file_args.push(positional.clone());
-                } else {
-                    result.messages.push(positional.clone());
-                }
-            }
+            append_positional_tail(&args[index..], &mut result);
             break;
         }
 
@@ -252,6 +246,16 @@ pub fn parse_args(args: &[String]) -> Args {
         result.diagnostics.extend(collect_terminal_export_diagnostics(&result));
     }
     result
+}
+
+fn append_positional_tail(args: &[String], result: &mut Args) {
+    for positional in args {
+        if positional.starts_with('@') {
+            result.file_args.push(positional.clone());
+        } else {
+            result.messages.push(positional.clone());
+        }
+    }
 }
 
 fn parse_required_value(arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {
@@ -813,4 +817,24 @@ Extensions can register additional flags (e.g., --plan from plan-mode extension)
         environment = bold("Environment Variables:"),
         tools = bold("Built-in Tool Names:"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_args;
+
+    #[test]
+    fn appends_end_of_options_tail_to_existing_positionals() {
+        let args = ["first", "@before", "--", "@after", "--help", "--", "last"].map(str::to_owned);
+        let parsed = parse_args(&args);
+        assert_eq!(parsed.messages, ["first", "--help", "--", "last"]);
+        assert_eq!(parsed.file_args, ["@before", "@after"]);
+        assert_eq!(parsed.help, None);
+        assert!(parsed.diagnostics.is_empty());
+
+        let parsed = parse_args(&["--".to_owned()]);
+        assert!(parsed.messages.is_empty());
+        assert!(parsed.file_args.is_empty());
+        assert!(parsed.diagnostics.is_empty());
+    }
 }
