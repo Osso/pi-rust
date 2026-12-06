@@ -263,7 +263,8 @@ async fn context_tool_arguments_use_javascript_json_in_visible_text() {
         text.find("\"1\": 1,").unwrap() < text.find("\"2\": 2").unwrap(),
         "{text:?}"
     );
-    assert!(!text.contains("2.0"), "{text:?}");
+    // Check the argument value only: entry timestamps such as `…:52.095Z` also contain "2.0".
+    assert!(!text.contains("\"2\": 2.0"), "{text:?}");
 }
 
 #[tokio::test]
