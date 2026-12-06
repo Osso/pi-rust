@@ -102,7 +102,8 @@ impl InteractiveMode {
         let on_label_change: crate::modes::interactive::components::tree_selector::LabelEditHandler =
             Rc::new(move |entry_id: &JsString, label: Option<&JsString>| {
                 with_mode(mode_id, |mode| {
-                    if let Err(error) = mode.session().session_manager().append_label_change(entry_id, label) {
+                    let appended = mode.session().session_manager().append_label_change(entry_id, label);
+                    if let Err(error) = appended {
                         mode.show_error(error.message());
                     }
                     mode.ui.request_render();

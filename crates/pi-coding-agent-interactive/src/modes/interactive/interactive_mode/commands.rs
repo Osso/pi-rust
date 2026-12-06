@@ -438,11 +438,8 @@ impl InteractiveMode {
         let name = args.trim();
         let session = self.session();
         if name.is_empty() {
-            if let Some(current) = session
-                .session_manager()
-                .get_session_name()
-                .filter(|name| !name.is_empty())
-            {
+            let current = session.session_manager().get_session_name();
+            if let Some(current) = current.filter(|name| !name.is_empty()) {
                 self.append_command_output(with_theme(|theme| {
                     theme.fg(ThemeColor::Dim, &js_format!("Session name: {}", current))
                 }));
