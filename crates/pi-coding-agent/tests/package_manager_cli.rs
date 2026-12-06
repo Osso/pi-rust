@@ -81,6 +81,33 @@ fn update_conflicts_are_reported_once() {
 }
 
 #[test]
+fn update_only_flags_are_unknown_for_other_commands() {
+    for (input, option, command) in [
+        (&["install", "npm:x", "--self"][..], "--self", "install"),
+        (&["remove", "npm:x", "--extensions"][..], "--extensions", "remove"),
+        (&["list", "--all"][..], "--all", "list"),
+        (&["install", "npm:x", "--force"][..], "--force", "install"),
+        (
+            &["install", "npm:x", "--extension", "npm:y"][..],
+            "--extension",
+            "install",
+        ),
+        (&["update", "--local"][..], "--local", "update"),
+    ] {
+        let outcome = handle_package_command(&args(input)).unwrap();
+        assert_eq!(outcome.exit_code, Some(1), "{input:?}");
+        assert_eq!(
+            outcome.stderr[0],
+            format!(r#"Unknown option {option} for "{command}"."#),
+            "{input:?}"
+        );
+    }
+    // The value after a repeated --extension is consumed, not taken as a second source.
+    let options = parse_package_command(&args(&["update", "--extension", "a", "--extension", "b"])).unwrap();
+    assert_eq!(options.invalid_argument, None);
+}
+
+#[test]
 fn help_wins_over_validation_errors() {
     let outcome = handle_package_command(&args(&["install", "--help", "--bogus"])).unwrap();
     assert_eq!(outcome.exit_code, None);
