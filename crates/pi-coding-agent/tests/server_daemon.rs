@@ -225,15 +225,17 @@ async fn server_fork_and_clone_preserve_running_source() {
     )["session"]
         .clone();
     let original = std::fs::read(&path).unwrap();
-    for (command, count) in [("fork_session", 2), ("clone_session", 4)] {
+    for (command, entry, text, count) in [
+        ("fork_session", Some("third"), Some("Edit this prompt"), 2),
+        ("clone_session", None, None, 4),
+        ("fork_session", Some("first"), Some("Fixture prompt"), 0),
+    ] {
         let mut request = json!({"id":command,"type":command,"sessionId":"branch-source"});
-        if command == "fork_session" {
-            request["entryId"] = json!("third");
+        if let Some(entry) = entry {
+            request["entryId"] = json!(entry);
         }
         let data = daemon_data(daemon_request(&mut client, request).await);
-        if command == "fork_session" {
-            assert_eq!(data["text"], "Edit this prompt");
-        }
+        assert_eq!(data["text"].as_str(), text);
         let session = &data["session"];
         assert_ne!(session["sessionId"], source["sessionId"]);
         assert_eq!(session["cwd"], source["cwd"]);
@@ -246,8 +248,10 @@ async fn server_fork_and_clone_preserve_running_source() {
             .filter(|entry| entry["type"] == "message")
             .collect();
         assert_eq!(messages.len(), count);
-        assert_eq!(messages[0]["message"]["content"], "Fixture prompt");
-        assert_eq!(messages[1]["message"]["content"][0]["text"], "Done.");
+        if count > 0 {
+            assert_eq!(messages[0]["message"]["content"], "Fixture prompt");
+            assert_eq!(messages[1]["message"]["content"][0]["text"], "Done.");
+        }
         if count == 4 {
             assert_eq!(messages[2]["message"]["content"], "Edit this prompt");
             assert_eq!(messages[3]["message"]["content"][0]["text"], "Second answer.");
