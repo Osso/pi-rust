@@ -179,7 +179,7 @@ pub(super) async fn run_agent_loop_continue_finalizing(
         &mut current_context,
         &mut new_messages,
         &mut continuation_config,
-        &signal,
+        signal.as_ref(),
         &emit,
     )
     .await?
@@ -208,7 +208,7 @@ async fn resume_pending_tool_batch(
     current_context: &mut AgentContext,
     new_messages: &mut Vec<AgentMessage>,
     config: &mut AgentLoopConfig,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
 ) -> Result<ResumeOutcome, AgentError> {
     let Some(pending_tool_message) = restored_pending_tool_message(&current_context.messages) else {
@@ -334,18 +334,18 @@ async fn run_loop(
         continuation_instruction_pending: false,
         new_messages,
     };
-    throw_if_aborted(&signal)?;
+    throw_if_aborted(signal.as_ref())?;
     let mut pending_messages = poll_steering(&state.config).await?;
 
     loop {
         let mut has_more_tool_calls = true;
 
         while has_more_tool_calls || !pending_messages.is_empty() {
-            throw_if_aborted(&signal)?;
+            throw_if_aborted(signal.as_ref())?;
             start_turn(&mut state, emit).await?;
             inject_pending_messages(&mut state, &mut pending_messages, emit).await?;
 
-            let message = request_assistant_message(&mut state, &signal, emit, &stream_fn).await?;
+            let message = request_assistant_message(&mut state, signal.as_ref(), emit, &stream_fn).await?;
             state.new_messages.push(message.clone().into());
 
             if is_terminal_stop(&message) {
@@ -360,16 +360,19 @@ async fn run_loop(
                 return finish_agent(state.new_messages, emit).await;
             }
 
-            let turn_tools = run_turn_tools(&state.current_context, &message, &state.config, &signal, emit).await?;
+            let turn_tools =
+                run_turn_tools(&state.current_context, &message, &state.config, signal.as_ref(), emit).await?;
             has_more_tool_calls = turn_tools.has_more;
             state.continuation_instruction_pending = turn_tools.continuation_pending;
             append_tool_results(&mut state, &turn_tools.results);
 
-            if let Some(messages) = finish_turn(&mut state, &message, &turn_tools.results, &signal, emit).await? {
+            if let Some(messages) =
+                finish_turn(&mut state, &message, &turn_tools.results, signal.as_ref(), emit).await?
+            {
                 return Ok(messages);
             }
 
-            throw_if_aborted(&signal)?;
+            throw_if_aborted(signal.as_ref())?;
             pending_messages = poll_steering(&state.config).await?;
         }
 
@@ -430,7 +433,7 @@ async fn inject_pending_messages(
 
 async fn request_assistant_message(
     state: &mut LoopState,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
     stream_fn: &StreamFn,
 ) -> Result<AssistantMessage, AgentError> {
@@ -461,7 +464,7 @@ async fn run_turn_tools(
     context: &AgentContext,
     message: &AssistantMessage,
     config: &AgentLoopConfig,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
 ) -> Result<TurnToolOutcome, AgentError> {
     if tool_calls_of(message).is_empty() {
@@ -492,7 +495,7 @@ async fn finish_turn(
     state: &mut LoopState,
     message: &AssistantMessage,
     tool_results: &[ToolResultMessage],
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
 ) -> Result<Option<Vec<AgentMessage>>, AgentError> {
     emit_event(
@@ -593,13 +596,13 @@ async fn should_stop_after_turn(
 async fn stream_assistant_response(
     context: &mut AgentContext,
     config: &AgentLoopConfig,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
     stream_fn: &StreamFn,
     runtime_continuation_message: Option<UserMessage>,
 ) -> Result<AssistantMessage, AgentError> {
     let messages = match &config.transform_context {
-        Some(transform) => transform(context.messages.clone(), signal.clone()).await?,
+        Some(transform) => transform(context.messages.clone(), signal.cloned()).await?,
         None => context.messages.clone(),
     };
     let mut request_messages = (config.convert_to_llm)(messages).await?;
@@ -619,7 +622,7 @@ async fn stream_assistant_response(
         None => None,
     };
     let request_controller = AbortController::new();
-    let request_signal = signal.as_ref().map_or_else(
+    let request_signal = signal.map_or_else(
         || request_controller.signal(),
         |signal| AbortSignal::any(&[signal.clone(), request_controller.signal()]),
     );
@@ -635,7 +638,7 @@ async fn stream_assistant_response(
         context,
         signal,
         &request_controller,
-        &config.should_interrupt_after_block,
+        config.should_interrupt_after_block.as_ref(),
         emit,
         &mut should_close,
     )
@@ -659,7 +662,7 @@ async fn stream_assistant_response(
 
 async fn close_assistant_iterator(
     response: &AssistantMessageEventStream,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
 ) -> Result<(), AgentError> {
     let Some(close) = response
         .return_iterator()
@@ -669,7 +672,7 @@ async fn close_assistant_iterator(
     };
     // JS promises keep running when awaitWithAbort stops waiting for them.
     let close = tokio::spawn(close);
-    if signal.as_ref().is_some_and(AbortSignal::aborted) {
+    if signal.is_some_and(AbortSignal::aborted) {
         return Ok(());
     }
     let result = await_with_abort(close, signal)
@@ -740,9 +743,9 @@ fn assistant_event_partial(event: &AssistantMessageEvent) -> Option<&AssistantMe
 async fn consume_assistant_stream(
     response: &mut AssistantMessageEventStream,
     context: &mut AgentContext,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     request_controller: &AbortController,
-    should_interrupt_after_block: &Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    should_interrupt_after_block: Option<&Arc<dyn Fn() -> bool + Send + Sync>>,
     emit: &FinalizingEventSink,
     should_close: &mut bool,
 ) -> Result<StreamedAssistant, AgentError> {
@@ -758,7 +761,7 @@ async fn consume_assistant_stream(
                 None
             }
             failed => {
-                *should_close = signal.as_ref().is_some_and(AbortSignal::aborted);
+                *should_close = signal.is_some_and(AbortSignal::aborted);
                 return Err(match failed {
                     Err(error) => error,
                     Ok(Some(Err(error))) => AgentError::new(error.message()),
@@ -817,7 +820,7 @@ async fn consume_assistant_stream(
 
 async fn finish_assistant_message(
     context: &mut AgentContext,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
     provider_message: AssistantMessage,
     added_partial: bool,
@@ -852,7 +855,7 @@ async fn finish_assistant_message(
 async fn prepare_assistant_tool_executions(
     mut message: AssistantMessage,
     tools: Option<&[Arc<dyn AgentTool>]>,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
 ) -> Result<AssistantMessage, AgentError> {
     let Some(tools) = tools else {
         return Ok(message);
@@ -873,7 +876,7 @@ async fn prepare_assistant_tool_executions(
         let Some(prepare_execution) = tool.prepare_execution() else {
             continue;
         };
-        let execution = await_with_abort(prepare_execution(call.id.clone(), signal.clone()), signal).await?;
+        let execution = await_with_abort(prepare_execution(call.id.clone(), signal.cloned()), signal).await?;
         if let Some(execution) = execution? {
             call.execution = Some(execution);
         }
@@ -962,7 +965,7 @@ async fn execute_tool_calls(
     current_context: &AgentContext,
     assistant_message: &AssistantMessage,
     config: &AgentLoopConfig,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let tool_calls = tool_calls_of(assistant_message);
@@ -983,7 +986,7 @@ async fn execute_tool_calls_sequential(
     assistant_message: &AssistantMessage,
     tool_calls: &[ToolCall],
     config: &AgentLoopConfig,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let mut finalized_calls: Vec<FinalizedToolCallOutcome> = Vec::new();
@@ -1031,7 +1034,7 @@ async fn execute_tool_calls_parallel(
     assistant_message: &AssistantMessage,
     tool_calls: &[ToolCall],
     config: &AgentLoopConfig,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let mut entries: Vec<FinalizedEntry> = Vec::new();
@@ -1058,7 +1061,7 @@ async fn build_parallel_entry(
     assistant_message: &AssistantMessage,
     tool_call: &ToolCall,
     config: &AgentLoopConfig,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
 ) -> Result<FinalizedEntry, AgentError> {
     let preparation = prepare_tool_call(current_context, assistant_message, tool_call, config, signal).await;
@@ -1079,24 +1082,25 @@ async fn build_parallel_entry(
             let current_context = current_context.clone();
             let assistant_message = assistant_message.clone();
             let config = config.clone();
-            let signal = signal.clone();
+            let signal = signal.cloned();
             let emit = Arc::clone(emit);
             Ok(FinalizedEntry::Pending(Box::pin(async move {
-                let finalized = if is_aborted(&signal) {
+                let finalized = if is_aborted(signal.as_ref()) {
                     FinalizedToolCallOutcome {
                         tool_call: prepared.tool_call.clone(),
                         result: create_error_tool_result("Operation aborted"),
                         is_error: true,
                     }
                 } else {
-                    let executed = execute_prepared_tool_call(prepared.clone(), &signal, &emit, started_at).await?;
+                    let executed =
+                        execute_prepared_tool_call(prepared.clone(), signal.as_ref(), &emit, started_at).await?;
                     finalize_executed_tool_call(
                         &current_context,
                         &assistant_message,
                         prepared,
                         executed,
                         &config,
-                        &signal,
+                        signal.as_ref(),
                     )
                     .await
                 };
@@ -1177,7 +1181,7 @@ async fn prepare_tool_call(
     assistant_message: &AssistantMessage,
     tool_call: &ToolCall,
     config: &AgentLoopConfig,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
 ) -> Preparation {
     if is_aborted(signal) {
         return immediate_error("Operation aborted", original_arguments(tool_call));
@@ -1224,7 +1228,7 @@ async fn apply_before_tool_call(
     tool_call: &ToolCall,
     current_context: &AgentContext,
     validated_args: Value,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
 ) -> Result<Value, Box<Preparation>> {
     let Some(before_tool_call) = &config.before_tool_call else {
         return Ok(validated_args);
@@ -1237,7 +1241,7 @@ async fn apply_before_tool_call(
         args: Arc::clone(&args_cell),
         context: current_context.clone(),
     };
-    let before_result = before_tool_call(before_context, signal.clone())
+    let before_result = before_tool_call(before_context, signal.cloned())
         .await
         .map_err(|error| Box::new(immediate_error(error.message().clone(), original_arguments(tool_call))))?;
     let validated_args = args_cell
@@ -1271,7 +1275,7 @@ type UpdateTask = JoinHandle<Result<Option<AgentMessage>, AgentError>>;
 
 async fn execute_prepared_tool_call(
     prepared: PreparedToolCall,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
     started_at: f64,
 ) -> Result<ExecutedToolCallOutcome, AgentError> {
@@ -1329,7 +1333,7 @@ async fn dispatch_tool_updates(
 
 async fn run_prepared_tool(
     prepared: PreparedToolCall,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
     on_update: AgentToolUpdateCallback,
     started_at: f64,
 ) -> ExecutedToolCallOutcome {
@@ -1344,7 +1348,7 @@ async fn run_prepared_tool(
     let execution_future = prepared.tool.execute(
         prepared.tool_call.id.clone(),
         prepared.args.clone(),
-        signal.clone(),
+        signal.cloned(),
         on_update,
         Some(execution),
     );
@@ -1370,7 +1374,7 @@ async fn run_prepared_tool(
 /// observer consumes task panics rather than leaving a failed JoinHandle unread.
 async fn await_tool_execution<T: Send + 'static>(
     execution: impl Future<Output = T> + Send + 'static,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
 ) -> Result<T, AgentError> {
     let mut task = tokio::spawn(execution);
     match await_with_abort(&mut task, signal).await {
@@ -1416,7 +1420,7 @@ async fn finalize_executed_tool_call(
     prepared: PreparedToolCall,
     executed: ExecutedToolCallOutcome,
     config: &AgentLoopConfig,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
 ) -> FinalizedToolCallOutcome {
     let (result, is_error) = match &config.after_tool_call {
         Some(after_tool_call) => {
@@ -1446,7 +1450,7 @@ async fn apply_after_tool_call(
     assistant_message: &AssistantMessage,
     prepared: &PreparedToolCall,
     executed: ExecutedToolCallOutcome,
-    signal: &Option<AbortSignal>,
+    signal: Option<&AbortSignal>,
 ) -> (AgentToolResult, bool) {
     let after_context = AfterToolCallContext {
         assistant_message: assistant_message.clone(),
@@ -1456,7 +1460,7 @@ async fn apply_after_tool_call(
         is_error: executed.is_error,
         context: current_context.clone(),
     };
-    match after_tool_call(after_context, signal.clone()).await {
+    match after_tool_call(after_context, signal.cloned()).await {
         Ok(Some(after_result)) => apply_after_tool_call_result(executed, after_result),
         Ok(None) => (executed.result, executed.is_error),
         Err(error) => (create_error_tool_result(error.message().clone()), true),
@@ -1590,11 +1594,11 @@ async fn emit_agent_start(emit: &FinalizingEventSink) -> Result<(), AgentError> 
     Ok(())
 }
 
-fn is_aborted(signal: &Option<AbortSignal>) -> bool {
-    signal.as_ref().is_some_and(AbortSignal::aborted)
+fn is_aborted(signal: Option<&AbortSignal>) -> bool {
+    signal.is_some_and(AbortSignal::aborted)
 }
 
-fn throw_if_aborted(signal: &Option<AbortSignal>) -> Result<(), AgentError> {
+fn throw_if_aborted(signal: Option<&AbortSignal>) -> Result<(), AgentError> {
     if is_aborted(signal) {
         Err(AgentError::run_aborted())
     } else {
@@ -1602,7 +1606,7 @@ fn throw_if_aborted(signal: &Option<AbortSignal>) -> Result<(), AgentError> {
     }
 }
 
-async fn await_with_abort<T>(future: impl Future<Output = T>, signal: &Option<AbortSignal>) -> Result<T, AgentError> {
+async fn await_with_abort<T>(future: impl Future<Output = T>, signal: Option<&AbortSignal>) -> Result<T, AgentError> {
     let Some(signal) = signal else {
         return Ok(future.await);
     };
