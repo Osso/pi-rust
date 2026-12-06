@@ -295,6 +295,24 @@ async fn crashed_session_workers_are_logged_restarted_and_then_given_up() {
 }
 
 #[tokio::test]
+async fn daemon_shutdown_does_not_treat_terminated_workers_as_crashed() {
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("shutdown-session");
+    let owned = serde_json::json!([{"sessionId":"shutdown-session","cwd":fixture.path("work")}]);
+    std::fs::write(fixture.path("agent/server-sessions.json"), owned.to_string()).unwrap();
+    let (mut server, _client) = fixture.start().await;
+    session_worker_pid(&server, "shutdown-session").await;
+    fixture.stop(&mut server).await;
+    let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap_or_default();
+    assert!(!log.contains("exited unexpectedly"), "{log}");
+    let owned = std::fs::read_to_string(fixture.path("agent/server-sessions.json")).unwrap();
+    assert!(
+        owned.contains("shutdown-session"),
+        "shutdown keeps the session for the next start: {owned}"
+    );
+}
+
+#[tokio::test]
 async fn server_fork_and_clone_preserve_running_source() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();

@@ -882,15 +882,21 @@ fn report_worker_crash(
 }
 
 /// Restarts crashed owned sessions with backoff; a session that keeps crashing is forgotten instead.
+/// Pending restarts belong to this task, so aborting it cancels them.
 pub async fn restart_crashed_sessions(
     state: Arc<ServerState>,
     mut crashed_sessions: tokio::sync::mpsc::UnboundedReceiver<CrashedSession>,
 ) {
     let mut crashes: IndexMap<JsString, Vec<std::time::Instant>> = IndexMap::new();
+    let mut restarts = tokio::task::JoinSet::new();
     while let Some(crashed) = crashed_sessions.recv().await {
+        while restarts.try_join_next().is_some() {}
         let now = std::time::Instant::now();
+        crashes.retain(|_, history| {
+            history.retain(|crash| now.duration_since(*crash) < CRASH_RESTART_WINDOW);
+            !history.is_empty()
+        });
         let history = crashes.entry(crashed.session_id.clone()).or_default();
-        history.retain(|crash| now.duration_since(*crash) < CRASH_RESTART_WINDOW);
         history.push(now);
         let Some(delay) = CRASH_RESTART_DELAYS.get(history.len() - 1).copied() else {
             crashes.shift_remove(&crashed.session_id);
@@ -898,7 +904,7 @@ pub async fn restart_crashed_sessions(
             continue;
         };
         let state = Arc::clone(&state);
-        tokio::spawn(async move {
+        restarts.spawn(async move {
             tokio::time::sleep(delay).await;
             restart_crashed_session(&state, &crashed).await;
         });
