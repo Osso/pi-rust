@@ -1,0 +1,457 @@
+//! Runner-owned execution: the detached bash runner owns the process; the tool observes its files and lifecycle.
+
+use super::*;
+
+#[derive(Clone)]
+pub(super) struct RunnerOwnedOptions {
+    pub(super) detach: BashDetachOptions,
+    pub(super) env: IndexMap<JsString, Option<JsString>>,
+    pub(super) lifecycle: Arc<DetachedJobLifecycleController>,
+    pub(super) on_activated: Arc<dyn Fn() + Send + Sync>,
+    pub(super) on_data: BashDataCallback,
+    pub(super) shell_path: Option<JsString>,
+    pub(super) signal: Option<AbortSignal>,
+    pub(super) timeout: Option<f64>,
+    pub(super) tool_call_id: String,
+}
+
+#[derive(Clone)]
+pub(super) struct BashRunnerResult {
+    pub(super) exit_code: JsValue,
+    pub(super) detached: Option<BashDetachedResult>,
+}
+
+pub(super) async fn execute_runner_owned_bash(
+    command: &JsString,
+    cwd: &JsString,
+    options: RunnerOwnedOptions,
+) -> Result<BashRunnerResult, ToolError> {
+    // Validate timeout before calling the runner.
+    let timeout_ms = resolve_timeout_ms(options.timeout)?;
+    let shell =
+        get_shell_config(options.shell_path.as_ref()).map_err(|error| ToolError::new(error.message().clone()))?;
+    if shell.command_transport == CommandTransport::Stdin {
+        return Err(ToolError::new(
+            "Detached Bash runner does not support stdin shell transport",
+        ));
+    }
+    if let Some(restored) = wait_for_restored_bash_job(&options).await? {
+        return Ok(restored);
+    }
+    let mut args = shell.args.clone();
+    args.push(command.clone());
+    let runner = options
+        .lifecycle
+        .launch_bash(&LaunchDetachedBashInput {
+            args,
+            command: shell.shell,
+            cwd: cwd.to_owned(),
+            env: ordered_bash_environment(&options.env)
+                .into_iter()
+                .filter_map(|(name, value)| value.as_ref().map(|value| (name.clone(), value.clone())))
+                .collect(),
+            timeout_ms,
+            tool_call_id: Some(options.tool_call_id.clone().into()),
+        })
+        .map_err(|error| ToolError::new(error.to_string()))?;
+    observe_foreground_bash_runner(runner, cwd, &options).await
+}
+
+async fn wait_for_restored_bash_job(options: &RunnerOwnedOptions) -> Result<Option<BashRunnerResult>, ToolError> {
+    let restored_job = options
+        .lifecycle
+        .find_bash_job_by_tool_call_id(&JsString::from(&options.tool_call_id))
+        .map_err(|error| ToolError::new(error.to_string()))?;
+    let Some(mut restored_state) = restored_job else {
+        return Ok(None);
+    };
+    while is_active_lifecycle(restored_state.lifecycle) {
+        restored_state = options
+            .lifecycle
+            .observe(&restored_state.id)
+            .map_err(|error| ToolError::new(error.to_string()))?
+            .unwrap_or(restored_state);
+        if is_active_lifecycle(restored_state.lifecycle) {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+    if restored_state.lifecycle == AgentLifecycle::Failed
+        && restored_state.error.as_ref().and_then(|error| error.code.as_deref()) == Some("lost_runtime")
+    {
+        return Ok(None);
+    }
+    let output_path = restored_state
+        .result
+        .as_ref()
+        .and_then(|result| result.file_refs.as_ref())
+        .and_then(|file_refs| {
+            file_refs
+                .iter()
+                .find(|file_ref| file_ref.label.as_ref().is_some_and(|label| label == "Bash output"))
+                .map(|file_ref| file_ref.path.clone())
+        });
+    if let Some(output_path) = output_path.filter(|path| !path.is_empty())
+        && exists_sync(&output_path)
+    {
+        let output = std::fs::read(encode_node_utf8(&output_path))
+            .map_err(|error| ToolError::new(pi_js_compat::node_fs::node_read_error(&error, &output_path)))?;
+        (options.on_data)(&output).map_err(|error| ToolError::new(error.message))?;
+    }
+    result_from_terminal_bash_agent(&restored_state, false, options.timeout).map(Some)
+}
+
+fn result_from_terminal_bash_agent(
+    agent: &crate::core::multi_agent_store::AgentSnapshot,
+    aborted: bool,
+    timeout: Option<f64>,
+) -> Result<BashRunnerResult, ToolError> {
+    if aborted || agent.lifecycle == AgentLifecycle::Aborted {
+        return Err(ToolError::new("aborted"));
+    }
+    if agent.lifecycle == AgentLifecycle::Failed
+        && agent
+            .error
+            .as_ref()
+            .is_some_and(|error| error.message.contains("timed out"))
+    {
+        return Err(ToolError::new(format!(
+            "timeout:{}",
+            timeout.map_or_else(|| "undefined".to_owned(), js_number_to_string)
+        )));
+    }
+    Ok(BashRunnerResult {
+        exit_code: Value::Number(if agent.lifecycle == AgentLifecycle::Completed {
+            0.0
+        } else {
+            1.0
+        }),
+        detached: None,
+    })
+}
+
+#[derive(Default)]
+pub(super) struct ForegroundBashObservation {
+    pub(super) output_offset: AtomicU64,
+    pub(super) aborted: AtomicBool,
+    pub(super) activation: Mutex<Option<Result<BashRunnerResult, ToolError>>>,
+}
+
+impl ForegroundBashObservation {
+    fn subscribe_cancellation(
+        self: &Arc<Self>,
+        signal: Option<&AbortSignal>,
+        runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+    ) -> Option<pi_js_compat::abort::AbortSubscription> {
+        let signal = signal?;
+        let cancel = self.clone();
+        let runner_for_cancel = runner.clone();
+        match signal.subscribe(move |_| cancel.request_cancellation(&runner_for_cancel)) {
+            Ok(subscription) => Some(subscription),
+            Err(_already_aborted_reason) => {
+                self.request_cancellation(runner);
+                None
+            }
+        }
+    }
+
+    fn subscribe_detach(
+        self: &Arc<Self>,
+        runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+        cwd: &JsString,
+        options: &RunnerOwnedOptions,
+    ) -> Option<pi_js_compat::abort::AbortSubscription> {
+        let activate = self.clone();
+        let runner = runner.clone();
+        let cwd = cwd.clone();
+        let settings = options.clone();
+        // An already-aborted reason is not an execution failure: addEventListener
+        // does not replay, and the observer loop handles the pre-aborted detach.
+        options
+            .detach
+            .signal
+            .subscribe(move |_| activate.activate_on_detach(&runner, &cwd, &settings))
+            .ok()
+    }
+
+    pub(super) fn activation_result(&self) -> Option<Result<BashRunnerResult, ToolError>> {
+        self.activation.lock().expect("bash activation lock").clone()
+    }
+
+    fn request_cancellation(&self, runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob) {
+        if self.activation_result().is_some_and(|result| result.is_ok()) {
+            return;
+        }
+        self.aborted.store(true, Ordering::SeqCst);
+        if let Err(error) = request_detached_bash_foreground_cancellation(&runner.artifacts.directory) {
+            let mut activation = self.activation.lock().expect("bash activation lock");
+            if activation.is_none() {
+                *activation = Some(Err(ToolError::new(error.message().clone())));
+            }
+        }
+    }
+
+    fn forward_output(
+        &self,
+        runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+        on_data: &BashDataCallback,
+    ) -> Result<(), CallbackError> {
+        forward_bash_runner_output(runner, &self.output_offset, on_data)
+    }
+
+    pub(super) fn activate_on_detach(
+        &self,
+        runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+        cwd: &JsString,
+        options: &RunnerOwnedOptions,
+    ) {
+        // The detach listener runs on the aborting thread while the observer loop also polls
+        // the signal; holding the slot makes activation run once.
+        let activated = {
+            let mut activation = self.activation.lock().expect("bash activation lock");
+            if self.aborted.load(Ordering::SeqCst) || activation.is_some() {
+                return;
+            }
+            match activate_detached_bash_runner(self, runner, cwd, options) {
+                Ok(Some((_ownership, result))) => {
+                    *activation = Some(Ok(result));
+                    true
+                }
+                Ok(None) => return,
+                Err(error) => {
+                    *activation = Some(Err(error));
+                    false
+                }
+            }
+        };
+        if activated {
+            (options.on_activated)();
+        } else {
+            self.request_cancellation(runner);
+        }
+    }
+}
+
+pub(super) async fn observe_foreground_bash_runner(
+    runner: crate::core::detached_job_runner::LaunchedDetachedBashJob,
+    cwd: &JsString,
+    options: &RunnerOwnedOptions,
+) -> Result<BashRunnerResult, ToolError> {
+    let observation = Arc::new(ForegroundBashObservation::default());
+    let _abort_subscription = observation.subscribe_cancellation(options.signal.as_ref(), &runner);
+    let _detach_subscription = observation.subscribe_detach(&runner, cwd, options);
+    loop {
+        if let Some(activation) = observation.activation_result() {
+            return activation;
+        }
+        observation
+            .forward_output(&runner, &options.on_data)
+            .map_err(|error| ToolError::new(error.message))?;
+        if let Some(completion) = drain_and_settle_foreground_bash_runner(
+            &observation,
+            &runner,
+            &options.on_data,
+            observation.aborted.load(Ordering::SeqCst),
+            options.timeout,
+        )? {
+            return Ok(completion);
+        }
+        if options.detach.signal.aborted() {
+            observation.activate_on_detach(&runner, cwd, options);
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+fn read_bash_runner_file(path: &JsString) -> Result<Vec<u8>, Box<NativeNodeError>> {
+    std::fs::read(encode_node_utf8(path)).map_err(|error| {
+        Box::new(NativeNodeError::from(pi_js_compat::node_fs::node_read_error_record(
+            &error,
+            path,
+            pi_js_compat::node_fs::NodeReadApi::ReadFileSync,
+        )))
+    })
+}
+
+fn read_bash_runner_text(path: &JsString) -> Result<JsString, Box<NativeNodeError>> {
+    let bytes = read_bash_runner_file(path)?;
+    // readFileSync(path, "utf8") repairs OS bytes like Buffer.toString, retaining BOM.
+    Ok(JsString::from(String::from_utf8_lossy(&bytes).as_ref()))
+}
+
+fn forward_bash_runner_output(
+    runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+    output_offset: &AtomicU64,
+    on_data: &BashDataCallback,
+) -> Result<(), CallbackError> {
+    let path = &runner.artifacts.output_path;
+    if !exists_sync(path) {
+        return Ok(());
+    }
+    let output = read_bash_runner_file(path).map_err(|error| CallbackError::from(*error))?;
+    let offset = output_offset.load(Ordering::SeqCst);
+    if output.len() as u64 <= offset {
+        return Ok(());
+    }
+    output_offset.store(output.len() as u64, Ordering::SeqCst);
+    on_data(&output[offset as usize..])
+}
+
+fn result_from_foreground_bash_completion(
+    completion: &JsValue,
+    aborted: bool,
+    timeout: Option<f64>,
+) -> Result<BashRunnerResult, ToolError> {
+    if completion.get("timedOut").is_some_and(pi_js_compat::js_json::is_truthy) {
+        return Err(ToolError::new(format!(
+            "timeout:{}",
+            timeout.map_or_else(|| "undefined".to_owned(), js_number_to_string)
+        )));
+    }
+    if aborted
+        || completion
+            .get("cancelReason")
+            .is_some_and(pi_js_compat::js_json::is_truthy)
+    {
+        return Err(ToolError::new("aborted"));
+    }
+    let signal_number = completion
+        .get("signal")
+        .and_then(|value| value.as_string())
+        .filter(|signal| !signal.is_empty())
+        .and_then(|signal| signal.to_utf8().ok())
+        .and_then(|signal| node_signal_number(&signal));
+    let fallback_exit_code = signal_number.map_or(Value::Number(1.0), |signal| Value::Number(f64::from(128 + signal)));
+    Ok(BashRunnerResult {
+        exit_code: completion
+            .get("exitCode")
+            .filter(|value| !value.is_null())
+            .cloned()
+            .unwrap_or(fallback_exit_code),
+        detached: None,
+    })
+}
+
+fn drain_and_settle_foreground_bash_runner(
+    observation: &ForegroundBashObservation,
+    runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+    on_data: &BashDataCallback,
+    aborted: bool,
+    timeout: Option<f64>,
+) -> Result<Option<BashRunnerResult>, ToolError> {
+    let path = &runner.foreground_completion_path;
+    let mut completion = read_foreground_bash_completion(path);
+    if completion.is_none() {
+        if is_process_identity_alive(&runner.process_identity) {
+            return Ok(None);
+        }
+        // The runner can publish its receipt between the first read and the exit check.
+        completion = read_foreground_bash_completion(path);
+    }
+    if let Some(completion) = completion {
+        observation
+            .forward_output(runner, on_data)
+            .map_err(|error| ToolError::new(error.message))?;
+        return result_from_foreground_bash_completion(&completion, aborted, timeout).map(Some);
+    }
+    let runner_error_path = js_format!("{}.runner-error", runner.manifest_path);
+    if exists_sync(&runner_error_path) {
+        let message = read_bash_runner_text(&runner_error_path).map_err(|error| ToolError::new(error.message))?;
+        return Err(ToolError::new(message.trim()));
+    }
+    if aborted {
+        return Err(ToolError::new("aborted"));
+    }
+    Err(ToolError::new("Detached Bash runner exited without producing a result"))
+}
+
+fn read_foreground_bash_completion(path: &JsString) -> Option<JsValue> {
+    if !exists_sync(path) {
+        return None;
+    }
+    let text = read_bash_runner_text(path).ok()?;
+    let completion = pi_js_compat::js_json::parse_lossless(text).ok()?;
+    is_valid_foreground_bash_completion(&completion).then_some(completion)
+}
+
+fn is_valid_foreground_bash_completion(value: &JsValue) -> bool {
+    if value.as_object().is_none() {
+        return false;
+    }
+    matches!(
+        (
+            value.get("timedOut"),
+            value.get("exitCode"),
+            value.get("signal"),
+            value.get("cancelReason"),
+        ),
+        (
+            Some(JsValue::Bool(_)),
+            Some(JsValue::Null | JsValue::Number(_)),
+            Some(JsValue::Null | JsValue::String(_)),
+            None | Some(JsValue::String(_)),
+        )
+    )
+}
+
+fn activate_detached_bash_runner(
+    observation: &ForegroundBashObservation,
+    runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+    cwd: &JsString,
+    options: &RunnerOwnedOptions,
+) -> Result<Option<(DetachedJobOwnership, BashRunnerResult)>, ToolError> {
+    with_detached_bash_activation_intent(&runner.activation_path, || {
+        activate_detached_bash_runner_with_intent(observation, runner, cwd, options)
+    })
+    .map_err(|error| ToolError::new(error.message().clone()))
+}
+
+fn activate_detached_bash_runner_with_intent(
+    observation: &ForegroundBashObservation,
+    runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+    cwd: &JsString,
+    options: &RunnerOwnedOptions,
+) -> Result<Option<(DetachedJobOwnership, BashRunnerResult)>, DetachedBashRunnerError> {
+    if read_foreground_bash_completion(&runner.foreground_completion_path).is_some() {
+        return Ok(None);
+    }
+    observation
+        .forward_output(runner, &options.on_data)
+        .map_err(|error| DetachedBashRunnerError::new(error.message))?;
+    if observation.aborted.load(Ordering::SeqCst) || !is_process_identity_alive(&runner.process_identity) {
+        return Ok(None);
+    }
+    let ownership = register_detached_bash_runner_job(runner, cwd, options)?;
+    write_detached_bash_activation(&runner.activation_path, &ownership.identity)?;
+    Ok(Some((
+        ownership,
+        BashRunnerResult {
+            exit_code: Value::Null,
+            detached: Some(BashDetachedResult {
+                job_id: runner.job_id.clone(),
+                message: js_format!("Detached bash command as background job {}.", runner.job_id),
+                log_path: Some(runner.artifacts.output_path.clone()),
+            }),
+        },
+    )))
+}
+
+fn register_detached_bash_runner_job(
+    runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+    cwd: &JsString,
+    options: &RunnerOwnedOptions,
+) -> Result<DetachedJobOwnership, DetachedBashRunnerError> {
+    options
+        .lifecycle
+        .register(&RegisterDetachedJobInput {
+            agent_type: DetachedJobAgentType::Bash,
+            cwd: cwd.to_owned(),
+            display_name: "Bash command".into(),
+            job_id: runner.job_id.clone(),
+            process_identity: runner.process_identity.clone(),
+            worker_handle_id: runner.runner_pid.to_string().into(),
+            tool_call_id: Some(options.tool_call_id.clone().into()),
+            detached: Some(true),
+            file_refs: None,
+        })
+        .map_err(|error| DetachedBashRunnerError::new(error.to_string()))
+}

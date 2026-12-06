@@ -3,7 +3,8 @@ use std::process::Command;
 
 #[tokio::test(flavor = "current_thread")]
 async fn failed_preaborted_detach_activation_returns_before_reading_completion() {
-    use super::{BashDetachOptions, RunnerOwnedOptions, observe_foreground_bash_runner};
+    use super::BashDetachOptions;
+    use super::runner_owned::{RunnerOwnedOptions, observe_foreground_bash_runner};
     use crate::core::detached_job_runner::{
         DetachedJobArtifacts, DetachedJobLifecycleController, DetachedJobLifecycleControllerOptions,
         LaunchedDetachedBashJob,
@@ -110,7 +111,8 @@ async fn failed_preaborted_detach_activation_returns_before_reading_completion()
 /// never cancel the runner the winner activated.
 #[test]
 fn concurrent_detach_activations_register_one_job_and_never_cancel() {
-    use super::{BashDetachOptions, ForegroundBashObservation, RunnerOwnedOptions};
+    use super::BashDetachOptions;
+    use super::runner_owned::{ForegroundBashObservation, RunnerOwnedOptions};
     use crate::core::runtime_process::read_process_identity;
     use pi_js_compat::abort::AbortController;
     use pi_js_compat::js_json::JsString;
