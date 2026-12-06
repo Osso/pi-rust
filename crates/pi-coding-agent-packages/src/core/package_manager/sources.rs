@@ -20,7 +20,7 @@ impl DefaultPackageManager {
 
             if let ParsedSource::Local(local) = &parsed {
                 let base_dir = self.get_base_dir_for_scope(*scope)?;
-                self.resolve_local_extension_source(local, accumulator, filter, &mut metadata, &base_dir)?;
+                Self::resolve_local_extension_source(local, accumulator, filter, &mut metadata, &base_dir)?;
                 continue;
             }
 
@@ -45,7 +45,7 @@ impl DefaultPackageManager {
                 ParsedSource::Npm(npm) => {
                     let mut installed_path = self.get_npm_install_path(&npm, *scope)?;
                     let needs_install = !exists_sync(&installed_path)
-                        || !self.installed_npm_matches_configured_version(&npm, &installed_path);
+                        || !Self::installed_npm_matches_configured_version(&npm, &installed_path);
                     if needs_install {
                         let installed = install_missing(source_str, parsed.clone(), *scope).await?;
                         if !installed {
@@ -54,7 +54,7 @@ impl DefaultPackageManager {
                         installed_path = self.get_npm_install_path(&npm, *scope)?;
                     }
                     metadata.base_dir = Some(installed_path.clone());
-                    self.collect_package_resources(&installed_path, accumulator, filter, metadata)?;
+                    Self::collect_package_resources(&installed_path, accumulator, filter, metadata)?;
                 }
                 ParsedSource::Git(git) => {
                     let installed_path = self.get_git_install_path(&git, *scope)?;
@@ -67,7 +67,7 @@ impl DefaultPackageManager {
                         self.refresh_temporary_git_source(&git, &source_str).await;
                     }
                     metadata.base_dir = Some(installed_path.clone());
-                    self.collect_package_resources(&installed_path, accumulator, filter, metadata)?;
+                    Self::collect_package_resources(&installed_path, accumulator, filter, metadata)?;
                 }
                 ParsedSource::Local(_) => {}
             }
@@ -76,7 +76,6 @@ impl DefaultPackageManager {
     }
 
     pub(super) fn resolve_local_extension_source(
-        &self,
         source: &LocalSource,
         accumulator: &mut ResourceAccumulator,
         filter: Option<&PackageFilter>,
@@ -108,7 +107,7 @@ impl DefaultPackageManager {
         }
         if stat.is_dir() {
             metadata.base_dir = Some(resolved.clone());
-            let resources = match self.collect_package_resources(&resolved, accumulator, filter, metadata.clone()) {
+            let resources = match Self::collect_package_resources(&resolved, accumulator, filter, metadata.clone()) {
                 Ok(resources) => resources,
                 // Discovery and filtering failures are handled per source.
                 Err(_) => return Ok(()),

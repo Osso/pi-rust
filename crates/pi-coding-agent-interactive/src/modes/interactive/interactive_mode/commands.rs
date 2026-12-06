@@ -9,7 +9,7 @@ impl InteractiveMode {
         if let Some((session, id)) = self.unsubscribe.borrow_mut().take() {
             session.unsubscribe(id);
         }
-        self.cancel_partial_update_render();
+        Self::cancel_partial_update_render();
         self.apply_runtime_settings()?;
         if render_before_bind {
             self.render_current_session_state();
@@ -96,7 +96,7 @@ impl InteractiveMode {
         }
         self.reset_extension_ui()
             .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-        let reload_box = self.build_reload_box();
+        let reload_box = Self::build_reload_box();
         let previous_editor = self.editor_handle.borrow().clone();
         self.mount_reload_editor(reload_box);
         self.ui.request_render_force();
@@ -214,7 +214,7 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
-    pub(super) fn build_reload_box(&self) -> ComponentRef {
+    pub(super) fn build_reload_box() -> ComponentRef {
         let border_color = Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Border, text)));
         let mut reload_box = Container::new();
         reload_box.add_child(component(pi_tui::components::dynamic_border::DynamicBorder::new(

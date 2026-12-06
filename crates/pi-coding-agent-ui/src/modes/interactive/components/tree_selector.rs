@@ -719,11 +719,11 @@ impl TreeList {
         }
     }
 
-    fn matches_search(&self, flat_node: &FlatNode, search_tokens: &[JsString]) -> bool {
+    fn matches_search(flat_node: &FlatNode, search_tokens: &[JsString]) -> bool {
         if search_tokens.is_empty() {
             return true;
         }
-        let node_text = self.get_searchable_text(&flat_node.node).to_lowercase();
+        let node_text = Self::get_searchable_text(&flat_node.node).to_lowercase();
         search_tokens.iter().all(|token| node_text.contains(token))
     }
 
@@ -747,7 +747,7 @@ impl TreeList {
                 let flat = &self.flat_nodes[*index];
                 !self.should_hide_tool_only_assistant(flat)
                     && self.matches_filter_mode(flat)
-                    && self.matches_search(flat, &search_tokens)
+                    && Self::matches_search(flat, &search_tokens)
             })
             .collect();
 
@@ -896,7 +896,7 @@ impl TreeList {
         self.visible_children_map = visible_children;
     }
 
-    fn get_searchable_text(&self, node: &SessionTreeNode) -> JsString {
+    fn get_searchable_text(node: &SessionTreeNode) -> JsString {
         let entry = &node.entry;
         let mut parts: Vec<JsString> = Vec::new();
         if let Some(label) = &node.label {
@@ -1899,7 +1899,7 @@ impl TreeSelectorComponent {
         component
     }
 
-    fn wire_label_edit(&mut self) {
+    fn wire_label_edit(&self) {
         let tree_list = self.tree_list.clone();
         let label_input = self.label_input.clone();
         let label_input_container = self.label_input_container.clone();

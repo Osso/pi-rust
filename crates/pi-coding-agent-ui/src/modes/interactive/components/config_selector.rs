@@ -286,7 +286,7 @@ fn origin_name(origin: MetadataOrigin) -> &'static str {
 struct ConfigSelectorHeader;
 
 impl ConfigSelectorHeader {
-    fn render_lines(&self, width: usize) -> Vec<JsString> {
+    fn render_lines(width: usize) -> Vec<JsString> {
         with_theme(|theme| {
             let title = theme.bold("Resource Configuration");
             let separator = theme.fg(ThemeColor::Muted, " · ");
@@ -653,7 +653,7 @@ impl ResourceList {
         }
     }
 
-    fn toggle_resource(&mut self, item: &ResourceItem, enabled: bool) {
+    fn toggle_resource(&self, item: &ResourceItem, enabled: bool) {
         if item.metadata.origin == MetadataOrigin::TopLevel {
             self.toggle_top_level_resource(item, enabled);
         } else {
@@ -661,7 +661,7 @@ impl ResourceList {
         }
     }
 
-    fn toggle_top_level_resource(&mut self, item: &ResourceItem, enabled: bool) {
+    fn toggle_top_level_resource(&self, item: &ResourceItem, enabled: bool) {
         let scope = item.metadata.scope;
         let array_key = item.resource_type.as_str();
         let current = self.settings_array(scope, array_key);
@@ -687,7 +687,7 @@ impl ResourceList {
         updated
     }
 
-    fn toggle_package_resource(&mut self, item: &ResourceItem, enabled: bool) {
+    fn toggle_package_resource(&self, item: &ResourceItem, enabled: bool) {
         let scope = item.metadata.scope;
         let mut packages = self.get_packages(scope);
         let Some(package_index) = packages
@@ -696,7 +696,7 @@ impl ResourceList {
         else {
             return;
         };
-        let pattern = self.get_package_resource_pattern(item);
+        let pattern = Self::get_package_resource_pattern(item);
         let package = &mut packages[package_index];
         let filter = Self::ensure_filter(package);
         let current = Self::filter_array_ref(filter, item.resource_type).unwrap_or_default();
@@ -830,7 +830,7 @@ impl ResourceList {
             .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught("Error", error.message().clone()))
     }
 
-    fn get_package_resource_pattern(&self, item: &ResourceItem) -> JsString {
+    fn get_package_resource_pattern(item: &ResourceItem) -> JsString {
         let base_dir = item
             .metadata
             .base_dir
@@ -872,7 +872,6 @@ impl Component for ResourceList {
 
 /// Config selector dialog for global/project resources.
 pub struct ConfigSelectorComponent {
-    header: ConfigSelectorHeader,
     resource_list: ResourceList,
 
     focused: bool,
@@ -923,7 +922,6 @@ impl ConfigSelectorComponent {
         bottom.add_child(component(dynamic_border()));
 
         Ok(Self {
-            header: ConfigSelectorHeader,
             resource_list,
 
             focused: false,
@@ -951,7 +949,7 @@ impl Focusable for ConfigSelectorComponent {
 impl Component for ConfigSelectorComponent {
     fn render(&mut self, width: usize) -> Vec<JsString> {
         let mut lines = self.top.render_children(width);
-        lines.extend(self.header.render_lines(width));
+        lines.extend(ConfigSelectorHeader::render_lines(width));
         lines.push(JsString::default());
         lines.extend(self.resource_list.render(width));
         lines.extend(self.bottom.render_children(width));

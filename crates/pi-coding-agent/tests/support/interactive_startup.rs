@@ -455,7 +455,7 @@ async fn startup_capture_child() {
         terminal.borrow_mut().columns = 120;
         terminal.borrow_mut().rows = 40;
         let terminal_trait: Rc<RefCell<dyn Terminal>> = terminal.clone();
-        let mode = InteractiveMode::new(initial.runtime.clone(), InteractiveModeOptions { verbose: request["verbose"].as_bool().unwrap(), ..Default::default() }, Some(terminal_trait)).await.unwrap();
+        let mode = InteractiveMode::new(initial.runtime.clone(), InteractiveModeOptions { verbose: request["verbose"].as_bool().unwrap(), ..Default::default() }, Some(terminal_trait)).unwrap();
         println!("\nSTARTUP_BEGIN");
         mode.init().await.unwrap();
         println!("STARTUP_END");
@@ -479,7 +479,7 @@ async fn startup_capture_child() {
             }
             request["events"] = serde_json::to_value(&events).unwrap();
             for event in events {
-                mode.handle_event(event).await;
+                mode.handle_event(event);
                 event_frames.push(capture_event_display_frame(&mode, &terminal));
             }
             event_frames.extend(drive_editor_display_fixture(&mode,&terminal,&case,&mut request).await);

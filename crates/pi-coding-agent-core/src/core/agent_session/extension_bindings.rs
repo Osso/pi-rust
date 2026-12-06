@@ -167,9 +167,8 @@ impl AgentSession {
         Ok(())
     }
 
-    pub(super) fn create_internal_commands(
-        &self,
-    ) -> indexmap::IndexMap<String, crate::core::extensions::types::InternalCommandHandler> {
+    pub(super) fn create_internal_commands()
+    -> indexmap::IndexMap<String, crate::core::extensions::types::InternalCommandHandler> {
         let handler: crate::core::extensions::types::InternalCommandHandler =
             Arc::new(move |args: JsString, ctx: ExtensionCommandContext| {
                 let model_reference = args.trim();
@@ -851,10 +850,10 @@ fn extension_context_actions(weak: Weak<Inner>) -> ExtensionContextActions {
 
     ExtensionContextActions {
         get_model,
-        get_thinking_level,
-        set_thinking_level,
-        get_scoped_models,
-        get_footer_data,
+        get_thinking_level: Some(get_thinking_level),
+        set_thinking_level: Some(set_thinking_level),
+        get_scoped_models: Some(get_scoped_models),
+        get_footer_data: Some(get_footer_data),
         is_idle,
         has_active_retry,
         is_project_trusted,
@@ -863,7 +862,7 @@ fn extension_context_actions(weak: Weak<Inner>) -> ExtensionContextActions {
         has_pending_messages,
         shutdown,
         restart,
-        get_control_db_path,
+        get_control_db_path: Some(get_control_db_path),
         get_context_usage,
         get_multi_agent_agent_id: Some(Arc::new({
             let weak = weak.clone();
@@ -902,7 +901,7 @@ fn extension_context_actions(weak: Weak<Inner>) -> ExtensionContextActions {
         })),
         compact,
         get_system_prompt,
-        get_system_prompt_options,
+        get_system_prompt_options: Some(get_system_prompt_options),
     }
 }
 
@@ -910,36 +909,36 @@ fn extension_context_get_model(weak: Weak<Inner>) -> Arc<dyn Fn() -> Option<Mode
     Arc::new(move || weak.upgrade().map(|inner| AgentSession { inner }.model()))
 }
 
-fn extension_context_get_thinking_level(weak: Weak<Inner>) -> Option<Arc<dyn Fn() -> ThinkingLevel + Send + Sync>> {
-    Some(Arc::new(move || match weak.upgrade() {
+fn extension_context_get_thinking_level(weak: Weak<Inner>) -> Arc<dyn Fn() -> ThinkingLevel + Send + Sync> {
+    Arc::new(move || match weak.upgrade() {
         Some(inner) => AgentSession { inner }.thinking_level(),
         None => ThinkingLevel::Off,
-    }))
+    })
 }
 
-fn extension_context_set_thinking_level(weak: Weak<Inner>) -> Option<SetThinkingLevelHandler> {
-    Some(Arc::new(move |level| {
+fn extension_context_set_thinking_level(weak: Weak<Inner>) -> SetThinkingLevelHandler {
+    Arc::new(move |level| {
         let inner = weak.upgrade().ok_or_else(|| HandlerError::new("Session is disposed"))?;
         AgentSession { inner }
             .set_thinking_level(level)
             .map_err(|error| HandlerError::new(error.message()))
-    }))
+    })
 }
 
-fn extension_context_get_scoped_models(weak: Weak<Inner>) -> Option<Arc<dyn Fn() -> Vec<ScopedModel> + Send + Sync>> {
-    Some(Arc::new(move || match weak.upgrade() {
+fn extension_context_get_scoped_models(weak: Weak<Inner>) -> Arc<dyn Fn() -> Vec<ScopedModel> + Send + Sync> {
+    Arc::new(move || match weak.upgrade() {
         Some(inner) => AgentSession { inner }.scoped_models(),
         None => Vec::new(),
-    }))
+    })
 }
 
 fn extension_context_get_footer_data(
     weak: Weak<Inner>,
-) -> Option<Arc<dyn Fn() -> Option<Arc<FooterDataProvider>> + Send + Sync>> {
-    Some(Arc::new(move || match weak.upgrade() {
+) -> Arc<dyn Fn() -> Option<Arc<FooterDataProvider>> + Send + Sync> {
+    Arc::new(move || match weak.upgrade() {
         Some(inner) => lock(&inner.extension_footer_data).clone(),
         None => None,
-    }))
+    })
 }
 
 fn extension_context_is_idle(weak: Weak<Inner>) -> Arc<dyn Fn() -> bool + Send + Sync> {
@@ -1031,14 +1030,14 @@ fn extension_context_restart(weak: Weak<Inner>) -> crate::core::extensions::type
     })
 }
 
-fn extension_context_get_control_db_path(weak: Weak<Inner>) -> Option<Arc<dyn Fn() -> Option<JsString> + Send + Sync>> {
-    Some(Arc::new(move || {
+fn extension_context_get_control_db_path(weak: Weak<Inner>) -> Arc<dyn Fn() -> Option<JsString> + Send + Sync> {
+    Arc::new(move || {
         weak.upgrade().and_then(|inner| {
             lock(&inner.extension_control_db_path)
                 .clone()
                 .or_else(|| inner.control_db_path.clone())
         })
-    }))
+    })
 }
 
 fn extension_context_get_context_usage(
@@ -1090,12 +1089,12 @@ fn extension_context_get_system_prompt(weak: Weak<Inner>) -> Arc<dyn Fn() -> JsS
 
 fn extension_context_get_system_prompt_options(
     weak: Weak<Inner>,
-) -> Option<Arc<dyn Fn() -> BuildSystemPromptOptions + Send + Sync>> {
-    Some(Arc::new(move || {
+) -> Arc<dyn Fn() -> BuildSystemPromptOptions + Send + Sync> {
+    Arc::new(move || {
         weak.upgrade()
             .and_then(|inner| lock(&inner.base_system_prompt_options).clone())
             .unwrap_or_default()
-    }))
+    })
 }
 
 fn extension_provider_actions(weak: Weak<Inner>) -> ProviderActions {

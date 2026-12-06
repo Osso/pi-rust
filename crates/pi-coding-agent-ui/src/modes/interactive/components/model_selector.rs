@@ -163,7 +163,7 @@ impl ModelSelectorComponent {
             )));
         } else {
             let scope = Rc::new(RefCell::new(Text::new(self.get_scope_text(), 0, 0)));
-            let hint = Rc::new(RefCell::new(Text::new(self.get_scope_hint_text(), 0, 0)));
+            let hint = Rc::new(RefCell::new(Text::new(Self::get_scope_hint_text(), 0, 0)));
             self.container.add_child(scope.clone());
             self.container.add_child(hint.clone());
             self.scope_text = Some(scope);
@@ -249,7 +249,7 @@ impl ModelSelectorComponent {
             )
         })
     }
-    fn get_scope_hint_text(&self) -> JsString {
+    fn get_scope_hint_text() -> JsString {
         key_hint("tui.input.tab", "scope") + with_theme(|theme| theme.fg(ThemeColor::Muted, " (all/scoped)"))
     }
     fn set_scope(&mut self, scope: ModelScope) {
@@ -264,7 +264,7 @@ impl ModelSelectorComponent {
             text.borrow_mut().set_text(self.get_scope_text());
         }
     }
-    fn filter_models(&mut self, query: &JsString) {
+    fn filter_models(&self, query: &JsString) {
         let filtered = if query.is_empty() {
             self.active_models().to_vec()
         } else {
@@ -304,7 +304,7 @@ impl ModelSelectorComponent {
         })
     }
 
-    fn update_list(&mut self) {
+    fn update_list(&self) {
         let selection = self.selection.borrow();
         let mut list = self.list_container.borrow_mut();
         list.clear();
@@ -403,7 +403,7 @@ impl Component for ModelSelectorComponent {
                     ModelScope::All
                 });
                 if let Some(text) = &self.scope_hint_text {
-                    text.borrow_mut().set_text(self.get_scope_hint_text());
+                    text.borrow_mut().set_text(Self::get_scope_hint_text());
                 }
             }
             return;

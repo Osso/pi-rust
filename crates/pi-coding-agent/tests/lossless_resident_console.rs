@@ -95,5 +95,5 @@ async fn socket_prompt_preserves_unpaired_units_and_correlates_raw_id() {
         )]
     );
     drop(write);
-    server.close().await.unwrap();
+    server.close().unwrap();
 }

@@ -418,7 +418,7 @@ impl ArchitectConsoleServer for SharedArchitectConsoleServer {
 
     fn close(&self) -> BoxFuture<'static, Result<(), JsString>> {
         let server = Arc::clone(&self.server);
-        Box::pin(async move { server.close().await })
+        Box::pin(async move { server.close() })
     }
 }
 

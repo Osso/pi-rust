@@ -319,8 +319,7 @@ fn migrate(home: &Path, name: &str, dir: &Path) -> Result<()> {
             },
             "prepare",
             Some(source_kind),
-        )
-        .map_err(|_| ProfileError::Message("Cannot write Claude authentication trace"))?;
+        );
         atomic_write(&dir.join(".credentials.json"), &content)?;
         atomic_write(&owner, b"shared-v1\n")
     })();
@@ -370,8 +369,7 @@ pub fn prepare_profile(home: &Path, name: &str) -> std::result::Result<PathBuf, 
             },
             "prepared",
             Some("isolated"),
-        )
-        .map_err(|_| ProfileError::Message("Cannot write Claude authentication trace"))?;
+        );
         Ok(dir)
     })();
     match prepared {

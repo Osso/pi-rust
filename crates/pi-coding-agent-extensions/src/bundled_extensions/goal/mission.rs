@@ -310,7 +310,7 @@ impl MissionController {
         self.update_footer_status(ctx)
     }
 
-    fn show_mission(&self, mission: Option<Mission>, ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
+    fn show_mission(mission: Option<Mission>, ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
         let message = match mission {
             Some(mission) if mission_is_paused(&mission) => JsString::from("Mission paused: ") + &mission.objective,
             Some(mission) => JsString::from("Mission: ") + &mission.objective,
@@ -336,15 +336,15 @@ impl MissionController {
             return self.set_mission(objective, ctx, pi, goal_work);
         }
         if !rest.is_empty() {
-            return self.notify_command_usage(ctx);
+            return Self::notify_command_usage(ctx);
         }
         if action.is_empty() {
-            return self.show_mission(mission, ctx);
+            return Self::show_mission(mission, ctx);
         }
         self.dispatch_lifecycle_action(&action, mission, ctx, pi, goal_work)
     }
 
-    fn notify_command_usage(&self, ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
+    fn notify_command_usage(ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
         ctx.ui()?.notify(
             &"Use /mission set <objective> to set a mission".into(),
             Some(NotifyType::Error),
@@ -388,7 +388,7 @@ impl MissionController {
                 }
             };
         }
-        self.notify_command_usage(ctx)
+        Self::notify_command_usage(ctx)
     }
 
     fn execute_registered_command(

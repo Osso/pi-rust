@@ -218,7 +218,7 @@ fn report_fast_mode(ui: &dyn ExtensionUiContext, authority: &FastModeAuthority) 
     Ok(())
 }
 
-pub async fn handle_fast_command(
+pub fn handle_fast_command(
     args: impl Into<JsString>,
     ctx: &ExtensionCommandContext,
     pi: &ExtensionApi,
@@ -284,7 +284,7 @@ pub fn codex_fast_extension(pi: &ExtensionApi, options: &CodexFastOptions) -> Re
             Arc::new(move |args, ctx| {
                 let authority = authority.clone();
                 let pi = pi.clone();
-                Box::pin(async move { handle_fast_command(&args, &ctx, &pi, &authority).await })
+                Box::pin(async move { handle_fast_command(&args, &ctx, &pi, &authority) })
             })
         },
     )

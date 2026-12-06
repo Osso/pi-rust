@@ -142,7 +142,7 @@ impl DefaultPackageManager {
     ) -> Result<bool, PackageManagerError> {
         let installed_path = self.get_managed_npm_install_path(source, scope.into())?;
         let installed_version = exists_sync(&installed_path)
-            .then(|| self.get_installed_npm_version(&installed_path))
+            .then(|| Self::get_installed_npm_version(&installed_path))
             .flatten();
         let Some(installed_version) = installed_version else {
             return Ok(true);
@@ -202,7 +202,7 @@ impl DefaultPackageManager {
         scope: InstalledScope,
     ) -> Result<(), PackageManagerError> {
         let install_root = self.get_npm_install_root(scope.into(), false)?;
-        self.ensure_npm_project(&install_root)?;
+        Self::ensure_npm_project(&install_root)?;
         let args = self.get_npm_install_args(specs, &install_root);
         self.run_npm_command(&args, None).await
     }

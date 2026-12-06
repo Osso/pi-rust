@@ -24,6 +24,6 @@ async fn wake_socket_retains_raw_path_until_bind_and_connect() {
     .await
     .unwrap();
     assert!(server.current_generation() > observed);
-    server.close().await.unwrap();
+    server.close().unwrap();
     assert!(!exists_sync(&socket));
 }

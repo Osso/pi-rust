@@ -127,7 +127,7 @@ impl CustomEditor {
     }
 
     fn record_newest_history_entry(
-        &mut self,
+        &self,
         previous_history: &[JsString],
     ) -> Result<(), crate::core::session_control_db::ControlDbError> {
         let history = self.editor.get_history();

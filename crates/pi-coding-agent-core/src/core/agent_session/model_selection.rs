@@ -56,14 +56,14 @@ impl AgentSession {
 
     /// Cycles to the next/previous scoped model.
     pub async fn cycle_model(&self, direction: CycleDirection) -> Result<Option<ModelCycleResult>, AgentSessionError> {
-        let scoped_models = self.get_scoped_models_for_cycle().await?;
+        let scoped_models = self.get_scoped_models_for_cycle()?;
         if scoped_models.is_empty() {
             return Ok(None);
         }
         self.cycle_scoped_model(direction, &scoped_models).await
     }
 
-    pub(super) async fn get_scoped_models_for_cycle(&self) -> Result<Vec<ScopedModel>, AgentSessionError> {
+    pub(super) fn get_scoped_models_for_cycle(&self) -> Result<Vec<ScopedModel>, AgentSessionError> {
         let configured = lock(&self.inner.scoped_models).clone();
         if !configured.is_empty() {
             return Ok(configured);
@@ -72,11 +72,11 @@ impl AgentSession {
         let Some(enabled_models) = enabled_models.filter(|models| !models.is_empty()) else {
             return Ok(Vec::new());
         };
-        let resolved = resolve_model_scope(&enabled_models, &self.inner.model_registry, None).await?;
-        self.filter_narrow_model_scope(resolved).await
+        let resolved = resolve_model_scope(&enabled_models, &self.inner.model_registry, None)?;
+        self.filter_narrow_model_scope(resolved)
     }
 
-    pub(super) async fn filter_narrow_model_scope(
+    pub(super) fn filter_narrow_model_scope(
         &self,
         models: Vec<ScopedModel>,
     ) -> Result<Vec<ScopedModel>, AgentSessionError> {

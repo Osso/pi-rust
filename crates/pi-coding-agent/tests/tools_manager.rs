@@ -8,7 +8,7 @@ async fn path_lookup_probes_suppress_output_and_ignore_managed_binaries() {
         let tool = if tool == "fd" { Tool::Fd } else { Tool::Rg };
         println!("PROBE START");
         let found = get_tool_path(tool);
-        let ensured = ensure_tool(tool, std::env::var("TEST_TOOLS_MANAGER_SILENT").unwrap() == "1").await;
+        let ensured = ensure_tool(tool, std::env::var("TEST_TOOLS_MANAGER_SILENT").unwrap() == "1");
         println!(
             "PROBE RESULT:{}|{}",
             found

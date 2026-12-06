@@ -989,7 +989,7 @@ async fn handle_stdout_line(
     let (parsed, message_type) = match parse_pyrun_runner_line(line) {
         Ok(parsed) => parsed,
         Err(error) => {
-            reject_request_and_continue(Arc::clone(state), request_id, error).await;
+            reject_request_and_continue(Arc::clone(state), request_id, error);
             return;
         }
     };
@@ -1013,7 +1013,7 @@ async fn apply_pyrun_line_action(
             if let Some(callback) = callback {
                 let outcome = callback(CanonicalPyrunProgressUpdate { raw }).await;
                 if let Err(error) = outcome {
-                    reject_request_and_continue(Arc::clone(state), request_id, error).await;
+                    reject_request_and_continue(Arc::clone(state), request_id, error);
                 }
             }
         }
@@ -1029,7 +1029,7 @@ async fn apply_pyrun_line_action(
     }
 }
 
-async fn reject_request_and_continue(state: Arc<Mutex<RunnerState>>, request_id: u64, error: PyrunRunnerError) {
+fn reject_request_and_continue(state: Arc<Mutex<RunnerState>>, request_id: u64, error: PyrunRunnerError) {
     let next_write = {
         let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         complete_request_locked(&mut state, request_id, Err(error))

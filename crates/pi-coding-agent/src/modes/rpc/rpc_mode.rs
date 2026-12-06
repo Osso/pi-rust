@@ -178,12 +178,8 @@ impl RpcState {
         }
     }
 
-    fn output(&self, value: &JsValue) {
-        write_json_line(value);
-    }
-
-    fn output_response(&self, response: &RpcResponse) {
-        self.output(&js_json::to_value(response).expect("rpc responses must serialize"));
+    fn output_response(response: &RpcResponse) {
+        write_json_line(&js_json::to_value(response).expect("rpc responses must serialize"));
     }
 }
 
@@ -211,7 +207,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
         input: Mutex::new(None),
     });
 
-    set_rebind_session(&state).await;
+    set_rebind_session(&state);
 
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
     let startup_input = Arc::new(input::StartupInput::new(state.dialogs.clone(), sender));
@@ -291,7 +287,7 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
     let parsed = match js_json::parse_lossless(&line) {
         Ok(value) => value,
         Err(error) => {
-            state.output_response(&RpcResponse::error(
+            RpcState::output_response(&RpcResponse::error(
                 None,
                 "parse",
                 format!("Failed to parse command: {error}"),
@@ -302,7 +298,7 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
     };
 
     if parsed.get("type").and_then(JsValue::as_string).is_none() {
-        state.output_response(&RpcResponse::error(
+        RpcState::output_response(&RpcResponse::error(
             None,
             "parse",
             "Failed to parse command: expected JSON object with string type",
@@ -319,7 +315,7 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
     state.commands_in_flight.fetch_add(1, Ordering::SeqCst);
     match input::handle_command(state, &parsed).await {
         Ok(Some(response)) => {
-            state.output(&response);
+            write_json_line(&response);
             wait_for_raw_stdout_backpressure().await;
         }
         Ok(None) => {}
@@ -328,7 +324,7 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
             let response = input::command_response(&parsed, false, Some(("error", JsValue::String(message))))
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            state.output(&response);
+            write_json_line(&response);
             wait_for_raw_stdout_backpressure().await;
         }
     }
@@ -421,8 +417,8 @@ fn start_prompt(
                 return;
             }
             preflight_flag.store(true, Ordering::SeqCst);
-            if let Some(state) = preflight_state.upgrade() {
-                state.output(&input::response(
+            if let Some(_state) = preflight_state.upgrade() {
+                write_json_line(&input::response(
                     preflight_id.clone(),
                     Some(JsValue::String("prompt".into())),
                     true,
@@ -440,7 +436,7 @@ fn start_prompt(
     tokio::task::spawn_local(async move {
         if let Err(error) = session.prompt(&message, options).await
             && !error_flag.load(Ordering::SeqCst)
-            && let Some(state) = error_state.upgrade()
+            && let Some(_state) = error_state.upgrade()
         {
             let thrown = match CallbackError::from(error).thrown_value() {
                 pi_js_compat::abort::AbortReason::Error(error)
@@ -450,7 +446,7 @@ fn start_prompt(
             let message = input::property(&thrown, "message")
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
                 .cloned();
-            state.output(&input::response(
+            write_json_line(&input::response(
                 error_id,
                 Some(JsValue::String("prompt".into())),
                 false,
@@ -485,14 +481,14 @@ fn forward_agent_updates(state: &Arc<RpcState>) {
     };
     let weak_state = Arc::downgrade(state);
     let subscription = subscribe_agent_updates(&agents.store, move |event| {
-        if let Some(state) = weak_state.upgrade() {
-            state.output(&event);
+        if let Some(_state) = weak_state.upgrade() {
+            write_json_line(&event);
         }
     });
     *lock(&state.agent_subscription) = Some(subscription);
 }
 
-async fn set_rebind_session(state: &Arc<RpcState>) {
+fn set_rebind_session(state: &Arc<RpcState>) {
     let handler_state = Arc::downgrade(state);
     let handler: crate::core::agent_session_runtime::RebindSessionHandler = Arc::new(move |session| {
         let handler_state = handler_state.clone();
@@ -517,7 +513,7 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
         let Some(state) = listener_state.upgrade() else {
             return;
         };
-        state.output(&js_json::to_value(event).expect("session event must serialize"));
+        write_json_line(&js_json::to_value(event).expect("session event must serialize"));
         if matches!(event, AgentSessionEvent::AgentSettled(_)) {
             state.shutdown_wake.notify_one();
         } else if matches!(event, AgentSessionEvent::SteeringMessageQueued(_))
@@ -567,8 +563,8 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
                 }
             })),
             on_error: Some(Arc::new(move |error: &ExtensionError| {
-                if let Some(state) = error_state.upgrade() {
-                    state.output(&pi_js_compat::js_json!({
+                if let Some(_state) = error_state.upgrade() {
+                    write_json_line(&pi_js_compat::js_json!({
                         "type": "extension_error",
                         "extensionPath": error.extension_path,
                         "event": error.event,
@@ -798,14 +794,9 @@ impl ExtensionUiContext for RpcUiContext {
             let Some(state) = state else {
                 return Ok(None);
             };
-            create_dialog_promise(
-                &state.dialogs,
-                |value| state.output(value),
-                opts,
-                Ok(None),
-                request,
-                |response| parse_dialog_value(response, "select"),
-            )
+            create_dialog_promise(&state.dialogs, write_json_line, opts, Ok(None), request, |response| {
+                parse_dialog_value(response, "select")
+            })
             .await?
             .map_err(CallbackError::from)
         })
@@ -830,7 +821,7 @@ impl ExtensionUiContext for RpcUiContext {
             };
             create_dialog_promise(
                 &state.dialogs,
-                |value| state.output(value),
+                write_json_line,
                 opts,
                 Ok(false),
                 request,
@@ -859,14 +850,9 @@ impl ExtensionUiContext for RpcUiContext {
             let Some(state) = state else {
                 return Ok(None);
             };
-            create_dialog_promise(
-                &state.dialogs,
-                |value| state.output(value),
-                opts,
-                Ok(None),
-                request,
-                |response| parse_dialog_value(response, "input"),
-            )
+            create_dialog_promise(&state.dialogs, write_json_line, opts, Ok(None), request, |response| {
+                parse_dialog_value(response, "input")
+            })
             .await?
             .map_err(CallbackError::from)
         })
@@ -877,16 +863,13 @@ impl ExtensionUiContext for RpcUiContext {
         message: &JsString,
         notify_type: Option<NotifyType>,
     ) -> Result<(), pi_js_compat::callback_error::CallbackError> {
-        let Some(state) = self.state() else {
+        let Some(_state) = self.state() else {
             return Ok(());
         };
-        output_ui_request(
-            &state,
-            RpcExtensionUiRequestPayload::Notify {
-                message: message.clone(),
-                notify_type,
-            },
-        )
+        output_ui_request(RpcExtensionUiRequestPayload::Notify {
+            message: message.clone(),
+            notify_type,
+        })
     }
 
     fn set_status(&self, key: &JsString, text: Option<ExtensionStatus>) -> Result<(), CallbackError> {
@@ -901,13 +884,10 @@ impl ExtensionUiContext for RpcUiContext {
             statuses.shift_remove(key);
         }
         drop(statuses);
-        output_ui_request(
-            &state,
-            RpcExtensionUiRequestPayload::SetStatus {
-                status_key: key.clone(),
-                status_text: text,
-            },
-        )
+        output_ui_request(RpcExtensionUiRequestPayload::SetStatus {
+            status_key: key.clone(),
+            status_text: text,
+        })
     }
 
     fn set_widget(
@@ -916,24 +896,21 @@ impl ExtensionUiContext for RpcUiContext {
         content: Option<&[JsString]>,
         options: Option<&ExtensionWidgetOptions>,
     ) -> Result<(), CallbackError> {
-        let Some(state) = self.state() else {
+        let Some(_state) = self.state() else {
             return Ok(());
         };
-        output_ui_request(
-            &state,
-            RpcExtensionUiRequestPayload::SetWidget {
-                widget_key: key.clone(),
-                widget_lines: content.map(<[JsString]>::to_vec),
-                widget_placement: options.and_then(|options| options.placement),
-            },
-        )
+        output_ui_request(RpcExtensionUiRequestPayload::SetWidget {
+            widget_key: key.clone(),
+            widget_lines: content.map(<[JsString]>::to_vec),
+            widget_placement: options.and_then(|options| options.placement),
+        })
     }
 
     fn set_title(&self, title: &JsString) -> Result<(), CallbackError> {
-        let Some(state) = self.state() else {
+        let Some(_state) = self.state() else {
             return Ok(());
         };
-        output_ui_request(&state, RpcExtensionUiRequestPayload::SetTitle { title: title.clone() })
+        output_ui_request(RpcExtensionUiRequestPayload::SetTitle { title: title.clone() })
     }
 
     fn paste_to_editor(&self, text: &JsString) -> Result<(), CallbackError> {
@@ -941,13 +918,10 @@ impl ExtensionUiContext for RpcUiContext {
     }
 
     fn set_editor_text(&self, text: &JsString) -> Result<(), CallbackError> {
-        let Some(state) = self.state() else {
+        let Some(_state) = self.state() else {
             return Ok(());
         };
-        output_ui_request(
-            &state,
-            RpcExtensionUiRequestPayload::SetEditorText { text: text.clone() },
-        )
+        output_ui_request(RpcExtensionUiRequestPayload::SetEditorText { text: text.clone() })
     }
 
     fn editor<'a>(
@@ -964,14 +938,9 @@ impl ExtensionUiContext for RpcUiContext {
             let Some(state) = state else {
                 return Ok(None);
             };
-            create_dialog_promise(
-                &state.dialogs,
-                |value| state.output(value),
-                None,
-                Ok(None),
-                request,
-                |response| parse_dialog_value(response, "editor"),
-            )
+            create_dialog_promise(&state.dialogs, write_json_line, None, Ok(None), request, |response| {
+                parse_dialog_value(response, "editor")
+            })
             .await?
             .map_err(CallbackError::from)
         })
@@ -1000,7 +969,7 @@ impl ExtensionUiContext for RpcUiContext {
             };
             create_dialog_promise(
                 &state.dialogs,
-                |value| state.output(value),
+                write_json_line,
                 opts,
                 Ok(default),
                 request,
@@ -1024,11 +993,10 @@ impl ExtensionUiContext for RpcUiContext {
     }
 
     fn set_working_message(&self, message: Option<&JsString>) {
-        let Some(state) = self.state() else {
+        let Some(_state) = self.state() else {
             return;
         };
-        output_working_status(&state, message)
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+        output_working_status(message).unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
     }
 
     fn set_working_visible(&self, _visible: bool) {}
@@ -1047,13 +1015,13 @@ fn reject_rpc_theme_switch() -> ThemeSetResult {
     }
 }
 
-fn output_ui_request(state: &RpcState, payload: RpcExtensionUiRequestPayload) -> Result<(), CallbackError> {
+fn output_ui_request(payload: RpcExtensionUiRequestPayload) -> Result<(), CallbackError> {
     let request = RpcExtensionUiRequest {
         kind: ExtensionUiRequestTag::ExtensionUiRequest,
         id: random_uuid()?.into(),
         payload,
     };
-    state.output(&js_json::to_value(&request).expect("extension UI request must serialize"));
+    write_json_line(&js_json::to_value(&request).expect("extension UI request must serialize"));
     Ok(())
 }
 
@@ -1097,13 +1065,13 @@ fn parse_dialog_questions(response: &JsValue) -> Result<ExtensionUiQuestionsResu
     }
 }
 
-fn output_working_status(state: &RpcState, message: Option<&JsString>) -> Result<(), CallbackError> {
+fn output_working_status(message: Option<&JsString>) -> Result<(), CallbackError> {
     let event = RpcWorkingStatusEvent {
         kind: "working_status",
         message: message.cloned(),
     };
     let value = js_json::to_value(&event).map_err(|error| CallbackError::from(error.to_string()))?;
-    state.output(&value);
+    write_json_line(&value);
     Ok(())
 }
 

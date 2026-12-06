@@ -478,12 +478,12 @@ fn process_proxy_event(
             process_toolcall_delta(state, content_index, delta).map(Some)
         }
         ProxyAssistantMessageEvent::ToolcallEnd { content_index } => Ok(process_toolcall_end(state, content_index)),
-        ProxyAssistantMessageEvent::Done { reason, usage } => process_done(state, reason, usage).map(Some),
+        ProxyAssistantMessageEvent::Done { reason, usage } => Ok(Some(process_done(state, reason, usage))),
         ProxyAssistantMessageEvent::Error {
             reason,
             error_message,
             usage,
-        } => process_error(state, reason, error_message, usage).map(Some),
+        } => Ok(Some(process_error(state, reason, error_message, usage))),
         ProxyAssistantMessageEvent::Unknown { kind } => {
             eprintln!(
                 "Unhandled proxy event type: {}",
@@ -627,13 +627,13 @@ fn process_toolcall_end(state: &mut PartialState, content_index: usize) -> Optio
     })
 }
 
-fn process_done(state: &mut PartialState, reason: DoneReason, usage: Usage) -> Result<AssistantMessageEvent, String> {
+fn process_done(state: &mut PartialState, reason: DoneReason, usage: Usage) -> AssistantMessageEvent {
     state.message.stop_reason = stop_reason_for_done(reason);
     state.message.usage = usage;
-    Ok(AssistantMessageEvent::Done {
+    AssistantMessageEvent::Done {
         reason,
         message: state.message.clone(),
-    })
+    }
 }
 
 fn process_error(
@@ -641,14 +641,14 @@ fn process_error(
     reason: ErrorReason,
     error_message: Option<JsString>,
     usage: Usage,
-) -> Result<AssistantMessageEvent, String> {
+) -> AssistantMessageEvent {
     state.message.stop_reason = stop_reason_for_error(reason);
     state.message.error_message = error_message;
     state.message.usage = usage;
-    Ok(AssistantMessageEvent::Error {
+    AssistantMessageEvent::Error {
         reason,
         error: state.message.clone(),
-    })
+    }
 }
 
 fn streaming_arguments(partial_json: &JsString) -> JsObject {

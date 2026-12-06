@@ -659,7 +659,7 @@ impl SessionList {
         canonicalize(Some(path)).unwrap_or_else(|| path.to_owned()) == *current
     }
 
-    fn build_tree_prefix(&self, node: &FlatSessionNode) -> JsString {
+    fn build_tree_prefix(node: &FlatSessionNode) -> JsString {
         if node.depth == 0 {
             return JsString::default();
         }
@@ -796,7 +796,7 @@ impl SessionList {
         let is_selected = index as isize == self.selected_index;
         let is_confirming_delete = Some(session.path.clone()) == self.confirming_delete_path;
         let is_current = self.is_current_session_path(&session.path);
-        let prefix = self.build_tree_prefix(node);
+        let prefix = Self::build_tree_prefix(node);
         let has_name = session.name.as_ref().is_some_and(|name| !name.is_empty());
         let display_text = session.name.clone().unwrap_or_else(|| session.first_message.clone());
         let normalized_message = JsString::from_utf16(
@@ -1120,7 +1120,7 @@ impl SessionSelectorComponent {
         selector
     }
 
-    fn install_list_callbacks(&mut self) {
+    fn install_list_callbacks(&self) {
         let mut list = self.session_list.borrow_mut();
         let events = self.events.clone();
         list.callbacks.on_select = Some(Rc::new(move |path| events.borrow_mut().select = Some(path)));

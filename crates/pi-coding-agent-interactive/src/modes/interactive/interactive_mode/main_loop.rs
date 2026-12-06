@@ -69,7 +69,7 @@ impl InteractiveMode {
         loop {
             tokio::select! {
                 Some(event) = event_receiver.recv() => {
-                    self.handle_event(event).await;
+                    self.handle_event(event);
                 }
                 _ = self.drive_editor_autocomplete() => {}
                 () = poll_fn(|cx| self.poll_editor_submit_callbacks(cx)) => {}

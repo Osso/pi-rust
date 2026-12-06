@@ -104,7 +104,6 @@ async fn wayland_reads_wl_paste_and_never_touches_the_native_clipboard() {
     }
 
     let image = read_clipboard_image(&child.environment, Some(&PanickingClipboard))
-        .await
         .expect("clipboard read")
         .expect("clipboard image");
     assert_eq!(image.mime_type, "image/png");
@@ -126,7 +125,6 @@ async fn wayland_falls_back_to_xclip_when_wl_paste_is_missing() {
     };
 
     let image = read_clipboard_image(&child.environment, None)
-        .await
         .expect("clipboard read")
         .expect("clipboard image");
     assert_eq!(image.mime_type, "image/png");
@@ -161,7 +159,6 @@ async fn wsl_uses_powershell_with_the_quoted_windows_path() {
     };
 
     let image = read_clipboard_image(&child.environment, None)
-        .await
         .expect("clipboard read")
         .expect("clipboard image");
     assert_eq!(image.mime_type, "image/png");
@@ -179,7 +176,6 @@ async fn non_wayland_reads_the_native_clipboard_without_spawning_tools() {
     };
 
     let image = read_clipboard_image(&child.environment, Some(&native_image(vec![7])))
-        .await
         .expect("clipboard read")
         .expect("clipboard image");
     assert_eq!(image.mime_type, "image/png");
@@ -202,7 +198,6 @@ async fn non_wayland_does_not_fall_back_to_xclip_when_the_native_clipboard_has_n
 
     assert!(
         read_clipboard_image(&child.environment, Some(&native_without_image()))
-            .await
             .expect("clipboard read")
             .is_none()
     );
@@ -230,7 +225,6 @@ async fn xclip_requests_only_the_advertised_image_type() {
 
     assert!(
         read_clipboard_image(&child.environment, Some(&native_without_image()))
-            .await
             .expect("clipboard read")
             .is_none()
     );
@@ -269,7 +263,6 @@ exit 0
 
         assert!(
             read_clipboard_image(&child.environment, None)
-                .await
                 .expect("clipboard read")
                 .is_none()
         );
@@ -302,7 +295,6 @@ exit 1
 
     assert!(
         read_clipboard_image(&child.environment, None)
-            .await
             .expect("clipboard read")
             .is_none()
     );
@@ -325,7 +317,6 @@ async fn converts_unsupported_clipboard_formats_to_png() {
     };
 
     let image = read_clipboard_image(&child.environment, None)
-        .await
         .expect("clipboard read")
         .expect("clipboard image");
     assert_eq!(image.mime_type, "image/png");
@@ -344,7 +335,6 @@ async fn returns_none_when_no_clipboard_source_has_an_image() {
 
     assert!(
         read_clipboard_image(&child.environment, None)
-            .await
             .expect("clipboard read")
             .is_none()
     );
@@ -372,7 +362,6 @@ async fn termux_never_reads_the_clipboard() {
 
     assert!(
         read_clipboard_image(&child.environment, Some(&native_image(vec![1])))
-            .await
             .expect("clipboard read")
             .is_none()
     );

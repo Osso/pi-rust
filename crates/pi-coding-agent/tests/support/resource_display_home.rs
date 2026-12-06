@@ -204,9 +204,7 @@ fn reload_home_child() {
             let runtime = create_agent_session_runtime(factory, &cwd, &agent_dir, manager, None, None)
                 .await
                 .unwrap();
-            let mode = InteractiveMode::new(runtime, InteractiveModeOptions::default(), None)
-                .await
-                .unwrap();
+            let mode = InteractiveMode::new(runtime, InteractiveModeOptions::default(), None).unwrap();
             mode.run().await.unwrap();
         }));
 }

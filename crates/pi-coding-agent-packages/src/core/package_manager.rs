@@ -785,7 +785,7 @@ impl DefaultPackageManager {
         let project_base_dir = node_join(&self.cwd, &config::package_config().config_dir_name);
 
         for resource_type in ResourceType::ALL {
-            self.resolve_local_entries(
+            Self::resolve_local_entries(
                 project_settings.resource_entries(resource_type),
                 resource_type,
                 &mut accumulator,
@@ -797,7 +797,7 @@ impl DefaultPackageManager {
                 },
                 &project_base_dir,
             )?;
-            self.resolve_local_entries(
+            Self::resolve_local_entries(
                 global_settings.resource_entries(resource_type),
                 resource_type,
                 &mut accumulator,
@@ -989,7 +989,7 @@ impl DefaultPackageManager {
         capture_exit_result(command, args, status, output)
     }
 
-    fn run_command_sync(&self, command: &JsString, args: &[JsString]) -> Result<JsString, PackageManagerError> {
+    fn run_command_sync(command: &JsString, args: &[JsString]) -> Result<JsString, PackageManagerError> {
         let env = read_package_command_env();
         validate_command_arguments(command, args, None, &env)?;
         let output = std::process::Command::new(encode_node_utf8(command))

@@ -351,9 +351,7 @@ async fn scope_can_include_unauthenticated_models_and_empty_patterns_skip_regist
     let models = mock_models();
     let mut runtime = stub(models.clone(), vec![]);
     runtime.available = Some(Vec::new());
-    let authenticated = resolve_model_scope_with_diagnostics(&["sonnet".into()], &runtime, None)
-        .await
-        .unwrap();
+    let authenticated = resolve_model_scope_with_diagnostics(&["sonnet".into()], &runtime, None).unwrap();
     assert!(authenticated.scoped_models.is_empty());
 
     let unfiltered = resolve_model_scope_with_diagnostics(
@@ -363,12 +361,11 @@ async fn scope_can_include_unauthenticated_models_and_empty_patterns_skip_regist
             include_unauthenticated: true,
         }),
     )
-    .await
     .unwrap();
     assert_eq!(unfiltered.scoped_models.len(), 1);
     assert_eq!(unfiltered.scoped_models[0].model.id, "claude-sonnet-4-5");
 
-    let empty = resolve_model_scope_with_diagnostics(&[], &runtime, None).await.unwrap();
+    let empty = resolve_model_scope_with_diagnostics(&[], &runtime, None).unwrap();
     assert!(empty.scoped_models.is_empty());
     assert!(empty.diagnostics.is_empty());
 }
@@ -454,7 +451,6 @@ async fn full_registry_resolves_authenticated_default_and_unconfigured_explicit_
         },
         &registry,
     )
-    .await
     .unwrap();
     assert_eq!(initial.model, registry.find("anthropic", "claude-opus-4-8"));
     assert!(initial.model.is_some());
@@ -1141,7 +1137,6 @@ async fn initial_model_prefers_openai_codex_over_openai() {
         },
         &runtime,
     )
-    .await
     .unwrap();
     let model = result.model.unwrap();
     assert_eq!(model.provider, "openai-codex");
@@ -1161,7 +1156,6 @@ async fn initial_model_accepts_explicit_provider_custom_ids() {
         },
         &runtime,
     )
-    .await
     .unwrap();
     let model = result.model.unwrap();
     assert_eq!(model.provider, "openrouter");
@@ -1180,7 +1174,6 @@ async fn initial_model_selects_ai_gateway_default() {
         },
         &runtime,
     )
-    .await
     .unwrap();
     let model = result.model.unwrap();
     assert_eq!(model.provider, "vercel-ai-gateway");
@@ -1231,7 +1224,6 @@ async fn initial_model_ignores_unauthenticated_saved_default() {
         },
         &runtime,
     )
-    .await
     .unwrap();
     let model = result.model.unwrap();
     assert_eq!(model.provider, "spark-two");
@@ -1250,7 +1242,6 @@ async fn initial_model_uses_first_scoped_model_unless_continuing() {
         },
         &runtime,
     )
-    .await
     .unwrap();
     assert_eq!(result.model.unwrap().id, "claude-sonnet-4-5");
     assert_eq!(result.thinking_level, ThinkingLevel::High);
@@ -1263,7 +1254,6 @@ async fn initial_model_uses_first_scoped_model_unless_continuing() {
         },
         &runtime,
     )
-    .await
     .unwrap();
     assert!(result.model.is_none());
     assert_eq!(

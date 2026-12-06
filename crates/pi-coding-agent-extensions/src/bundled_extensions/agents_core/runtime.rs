@@ -404,7 +404,7 @@ impl MultiAgentPiRequestHandler {
                 let result = super::viewer::list_agents(&self.runtime.store, &params)?;
                 Ok(result.details.unwrap_or(Value::Null))
             }
-            Ok("agents.current") => select_current_agent(&self.runtime.store),
+            Ok("agents.current") => Ok(select_current_agent(&self.runtime.store)),
             Ok("agents.select") => {
                 let view_is_user_owned = self.runtime.options.is_agent_view_user_owned.load(Ordering::SeqCst);
                 select_agent(&self.runtime.store, &params, view_is_user_owned).await
@@ -452,15 +452,15 @@ fn is_supervisor_only_agent_request(method: &JsString) -> bool {
     *method == "agents.spawn" || *method == "agents.attachSession" || *method == "agents.wait"
 }
 
-fn select_current_agent(store: &MultiAgentStore) -> Result<Value, HandlerError> {
+fn select_current_agent(store: &MultiAgentStore) -> Value {
     let selected = store
         .get_selected_agent_id()
         .and_then(|agent_id| store.get_agent(&agent_id))
         .filter(|agent| is_active_lifecycle(agent.lifecycle));
-    Ok(match selected {
+    match selected {
         Some(agent) => json!({"agent": agent}),
         None => json!({"agent": create_main_thread_snapshot()}),
-    })
+    }
 }
 
 fn select_agent<'a>(

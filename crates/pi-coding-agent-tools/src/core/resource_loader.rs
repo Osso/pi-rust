@@ -857,7 +857,7 @@ impl DefaultResourceLoader {
         ))
     }
 
-    fn is_extension_factory_disabled_with(&self, disabled: &HashSet<JsString>, extension_path: &JsString) -> bool {
+    fn is_extension_factory_disabled_with(disabled: &HashSet<JsString>, extension_path: &JsString) -> bool {
         if disabled.is_empty() {
             return false;
         }
@@ -1241,7 +1241,7 @@ impl DefaultResourceLoader {
                 .await;
             extensions_result.extensions.extend(inline_extensions);
             extensions_result.errors.extend(inline_errors);
-            self.add_extension_conflict_diagnostics(&mut extensions_result);
+            Self::add_extension_conflict_diagnostics(&mut extensions_result);
             return Ok(extensions_result);
         };
 
@@ -1280,7 +1280,7 @@ impl DefaultResourceLoader {
             .filter(|extension| {
                 let registration = extension.read();
                 registration.path.starts_with('<')
-                    && !self.is_extension_factory_disabled_with(&disabled, &registration.path)
+                    && !Self::is_extension_factory_disabled_with(&disabled, &registration.path)
             })
             .cloned()
             .collect();
@@ -1300,11 +1300,11 @@ impl DefaultResourceLoader {
             errors,
             runtime: pre_trust.runtime.clone(),
         };
-        self.add_extension_conflict_diagnostics(&mut extensions_result);
+        Self::add_extension_conflict_diagnostics(&mut extensions_result);
         Ok(extensions_result)
     }
 
-    fn add_extension_conflict_diagnostics(&self, extensions_result: &mut LoadExtensionsResult) {
+    fn add_extension_conflict_diagnostics(extensions_result: &mut LoadExtensionsResult) {
         let conflicts = detect_extension_conflicts(&extensions_result.extensions);
         for conflict in conflicts {
             extensions_result
@@ -1606,7 +1606,7 @@ impl DefaultResourceLoader {
                 node_join(node_join(&self.cwd, &package_config().config_dir_name), "themes"),
             ];
             for dir in default_dirs {
-                self.load_themes_from_dir(&dir, &mut themes, &mut diagnostics);
+                Self::load_themes_from_dir(&dir, &mut themes, &mut diagnostics);
             }
         }
 
@@ -1632,9 +1632,9 @@ impl DefaultResourceLoader {
                 continue;
             };
             if metadata.is_dir() {
-                self.load_themes_from_dir(&resolved, &mut themes, &mut diagnostics);
+                Self::load_themes_from_dir(&resolved, &mut themes, &mut diagnostics);
             } else if metadata.is_file() && resolved.ends_with(".json") {
-                self.load_theme_from_file(&resolved, &mut themes, &mut diagnostics);
+                Self::load_theme_from_file(&resolved, &mut themes, &mut diagnostics);
             } else {
                 diagnostics.push(ResourceDiagnostic {
                     diagnostic_type: ResourceDiagnosticType::Warning,
@@ -1648,7 +1648,7 @@ impl DefaultResourceLoader {
         Ok((themes, diagnostics))
     }
 
-    fn load_themes_from_dir(&self, dir: &JsString, themes: &mut Vec<Theme>, diagnostics: &mut Vec<ResourceDiagnostic>) {
+    fn load_themes_from_dir(dir: &JsString, themes: &mut Vec<Theme>, diagnostics: &mut Vec<ResourceDiagnostic>) {
         if !exists_sync(dir) {
             return;
         }
@@ -1681,16 +1681,11 @@ impl DefaultResourceLoader {
             if !entry.file_name().to_string_lossy().ends_with(".json") {
                 continue;
             }
-            self.load_theme_from_file(&entry_path, themes, diagnostics);
+            Self::load_theme_from_file(&entry_path, themes, diagnostics);
         }
     }
 
-    fn load_theme_from_file(
-        &self,
-        file_path: &JsString,
-        themes: &mut Vec<Theme>,
-        diagnostics: &mut Vec<ResourceDiagnostic>,
-    ) {
+    fn load_theme_from_file(file_path: &JsString, themes: &mut Vec<Theme>, diagnostics: &mut Vec<ResourceDiagnostic>) {
         match load_theme_from_path(file_path, None) {
             Ok(theme) => themes.push(theme),
             Err(error) => diagnostics.push(ResourceDiagnostic {
@@ -1716,7 +1711,7 @@ impl DefaultResourceLoader {
 
         for (index, input) in self.extension_factories.iter().enumerate() {
             let extension_path = input.extension_path(index);
-            if self.is_extension_factory_disabled_with(&disabled, &extension_path) {
+            if Self::is_extension_factory_disabled_with(&disabled, &extension_path) {
                 continue;
             }
             let resolved_path = if extension_path == CLAUDE_BRIDGE_EXTENSION_PATH {

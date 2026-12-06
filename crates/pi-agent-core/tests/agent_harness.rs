@@ -56,12 +56,10 @@ async fn rejected_before_provider_request_is_persisted_as_exact_failure_message(
 #[tokio::test]
 async fn unpaired_header_name_rejects_before_provider_dispatch() {
     let harness = harness();
-    harness
-        .set_stream_options(AgentHarnessStreamOptions {
-            headers: Some([(JsString::from_utf16(vec![0xd800]), "value".into())].into()),
-            ..Default::default()
-        })
-        .await;
+    harness.set_stream_options(AgentHarnessStreamOptions {
+        headers: Some([(JsString::from_utf16(vec![0xd800]), "value".into())].into()),
+        ..Default::default()
+    });
     let result = harness.prompt("hello".into(), None).await.unwrap();
     assert_eq!(result.stop_reason, StopReason::Error);
     assert!(result.error_message.unwrap().to_utf8().unwrap().contains("surrogate"));
@@ -295,12 +293,10 @@ async fn request_snapshot_refreshes_after_turn_and_defers_pending_mutations() {
             })
             .collect(),
     );
-    harness
-        .set_stream_options(AgentHarnessStreamOptions {
-            timeout_ms: Some(1.25),
-            ..Default::default()
-        })
-        .await;
+    harness.set_stream_options(AgentHarnessStreamOptions {
+        timeout_ms: Some(1.25),
+        ..Default::default()
+    });
     let once = Arc::new(Mutex::new(false));
     let modify = harness.clone();
     let _remove = harness.on(
@@ -310,12 +306,10 @@ async fn request_snapshot_refreshes_after_turn_and_defers_pending_mutations() {
             let first = !std::mem::replace(&mut *once.lock().unwrap(), true);
             Box::pin(async move {
                 if first {
-                    harness
-                        .set_stream_options(AgentHarnessStreamOptions {
-                            timeout_ms: Some(7.5),
-                            ..Default::default()
-                        })
-                        .await;
+                    harness.set_stream_options(AgentHarnessStreamOptions {
+                        timeout_ms: Some(7.5),
+                        ..Default::default()
+                    });
                     harness.set_thinking_level(ThinkingLevel::High).await?;
                     harness
                         .append_message(pi_agent_core::AgentMessage::from(pi_ai::types::UserMessage {

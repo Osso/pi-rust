@@ -257,18 +257,17 @@ enum LineMatcher {
 }
 
 impl LineMatcher {
-    fn is_match(&self, line: impl Into<JsString>) -> Result<bool, JsString> {
+    fn is_match(&self, line: impl Into<JsString>) -> bool {
         let line = line.into();
         match self {
             Self::Literal { needle, ignore_case } => {
-                let matched = if *ignore_case {
+                if *ignore_case {
                     line.to_lowercase().contains(needle.to_lowercase())
                 } else {
                     line.contains(needle)
-                };
-                Ok(matched)
+                }
             }
-            Self::Regex(regex) => Ok(regex.is_match(line)),
+            Self::Regex(regex) => regex.is_match(line),
         }
     }
 }
@@ -352,23 +351,23 @@ fn format_grep_file(
     options: &GrepOptions,
     matcher: &LineMatcher,
     limit: usize,
-) -> Result<GrepFileResult, JsString> {
+) -> GrepFileResult {
     let relative_path = relative_grep_path(file_path, options);
     let mut match_indexes = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         if match_indexes.len() >= limit {
             break;
         }
-        if matcher.is_match(line)? {
+        if matcher.is_match(line) {
             match_indexes.push(index);
         }
     }
     let (text, lines_truncated) = format_grep_matches(&relative_path, lines, &match_indexes, options.context);
-    Ok(GrepFileResult {
+    GrepFileResult {
         count: match_indexes.len(),
         lines_truncated,
         text,
-    })
+    }
 }
 
 fn read_grep_lines(file_path: &Path) -> Result<Option<Vec<String>>, String> {
@@ -401,7 +400,7 @@ fn collect_grep_results(
         let Some(lines) = read_grep_lines(file_path)? else {
             continue;
         };
-        let file_result = format_grep_file(file_path, &lines, options, matcher, options.limit - match_count)?;
+        let file_result = format_grep_file(file_path, &lines, options, matcher, options.limit - match_count);
         match_count += file_result.count;
         lines_truncated |= file_result.lines_truncated;
         if !file_result.text.is_empty() {

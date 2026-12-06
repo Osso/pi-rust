@@ -89,17 +89,11 @@ impl AgentSession {
             }
             return Ok(None);
         };
-        if self
-            .queue_prompt_if_streaming(&text, images.as_deref(), options, mailbox_messages)
-            .await?
-        {
+        if self.queue_prompt_if_streaming(&text, images.as_deref(), options, mailbox_messages)? {
             return Ok(None);
         }
         self.prepare_prompt_turn().await?;
-        if self
-            .queue_prompt_if_streaming(&text, images.as_deref(), options, mailbox_messages)
-            .await?
-        {
+        if self.queue_prompt_if_streaming(&text, images.as_deref(), options, mailbox_messages)? {
             return Ok(None);
         }
         let messages = self.build_prompt_messages(&text, images.as_deref(), options).await;
@@ -160,7 +154,7 @@ impl AgentSession {
         self.save_codex_restriction_user_request(text)
     }
 
-    pub(super) async fn queue_prompt_if_streaming(
+    pub(super) fn queue_prompt_if_streaming(
         &self,
         text: &JsString,
         images: Option<&[ImageContent]>,
@@ -179,10 +173,10 @@ impl AgentSession {
         }
         match options.streaming_behavior {
             Some(StreamingBehavior::FollowUp) => {
-                self.queue_follow_up(text, images, options.source).await;
+                self.queue_follow_up(text, images, options.source);
             }
             Some(StreamingBehavior::Steer) => {
-                self.queue_steer(text, images, options.source).await;
+                self.queue_steer(text, images, options.source);
             }
             None => {
                 return Err(error(
@@ -195,7 +189,7 @@ impl AgentSession {
 
     pub(super) async fn prepare_prompt_turn(&self) -> Result<(), AgentSessionError> {
         self.flush_pending_run_messages();
-        self.validate_model_authentication().await?;
+        self.validate_model_authentication()?;
         if let Some((last_assistant, identity)) = self.find_last_assistant_message_with_identity() {
             self.check_compaction(&last_assistant, Some(&identity), false).await?;
         }
@@ -393,11 +387,11 @@ impl AgentSession {
         let images = images.as_slice();
         let guard = self.inner.turn_start_lock.lock().await;
         if self.is_streaming() {
-            self.queue_steer(&expanded, images, Some(source)).await;
+            self.queue_steer(&expanded, images, Some(source));
             return Ok(());
         }
-        self.validate_model_authentication().await?;
-        self.queue_steer(&expanded, images, Some(source)).await;
+        self.validate_model_authentication()?;
+        self.queue_steer(&expanded, images, Some(source));
         let start_messages = self.apply_continuation_before_agent_start().await;
         let session = self.clone();
         let mut continuation = Box::pin(async move {
@@ -435,7 +429,7 @@ impl AgentSession {
             .prepare_queued_input(&text.into(), images, StreamingBehavior::FollowUp, source)
             .await?
         {
-            self.queue_follow_up(&expanded, &images, Some(source)).await;
+            self.queue_follow_up(&expanded, &images, Some(source));
         }
         Ok(())
     }
@@ -458,7 +452,7 @@ impl AgentSession {
         Ok(())
     }
 
-    pub(super) async fn queue_steer(&self, text: &JsString, images: &[ImageContent], source: Option<InputSource>) {
+    pub(super) fn queue_steer(&self, text: &JsString, images: &[ImageContent], source: Option<InputSource>) {
         lock(&self.inner.steering_messages).push(QueuedMessagePreview {
             text: text.clone(),
             input_source: source,
@@ -471,7 +465,7 @@ impl AgentSession {
         }));
     }
 
-    pub(super) async fn queue_follow_up(&self, text: &JsString, images: &[ImageContent], source: Option<InputSource>) {
+    pub(super) fn queue_follow_up(&self, text: &JsString, images: &[ImageContent], source: Option<InputSource>) {
         lock(&self.inner.follow_up_messages).push(QueuedMessagePreview {
             text: text.clone(),
             input_source: source,

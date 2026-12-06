@@ -128,9 +128,7 @@ async fn interactive_temp_consumers_child() {
         pi_js_compat::process_env::set("WSL_DISTRO_NAME", "fixture");
         set_interactive_test_tmpdir(&after);
         let environment = crate::utils::clipboard_image::ClipboardEnvironment::from_process();
-        let result = crate::utils::clipboard_image::read_clipboard_image(&environment, None)
-            .await
-            .unwrap();
+        let result = crate::utils::clipboard_image::read_clipboard_image(&environment, None).unwrap();
         assert!(result.is_none());
         let observed = read_tmpdir_consumer_report(&report);
         let staged = PathBuf::from(observed["path"].as_str().unwrap());
@@ -148,7 +146,7 @@ async fn interactive_temp_consumers_child() {
             let _events = start(&mode).await;
             set_interactive_test_tmpdir(&after);
             if operation == "image" {
-                mode.handle_clipboard_paste().await;
+                mode.handle_clipboard_paste();
                 let text = mode.editor().borrow().get_text().unwrap();
                 let path = PathBuf::from(encode_node_utf8(&text));
                 assert_eq!(path.parent(), Some(after.as_path()));
@@ -959,7 +957,6 @@ async fn resume_selector_rename_of_the_active_session_updates_the_live_session_l
                 },
                 Some(terminal),
             )
-            .await
             .unwrap();
             let active = mode.session().session_manager().get_session_file().cloned().unwrap();
             mode.rename_session_from_selector(&active, Some(&JsString::from("after")))
@@ -1051,11 +1048,11 @@ async fn worker_relocation_rebinds_interactive_session_on_ui_owner() {
 async fn agent_log_preview_replaces_invalid_utf8() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let (mode, _terminal, _faux, temp) = build_mode().await;
+            let (_mode, _terminal, _faux, temp) = build_mode().await;
             let path = temp.path().join("agent.log");
             std::fs::write(&path, b"before\xe2\x82after\xff end").unwrap();
             assert_eq!(
-                mode.read_agent_log_preview(&path.to_str().unwrap().into()),
+                InteractiveMode::read_agent_log_preview(&path.to_str().unwrap().into()),
                 JsString::from("before\u{fffd}after\u{fffd} end")
             );
         })
@@ -1369,7 +1366,6 @@ async fn build_mode_with_extra_providers(
         },
         Some(terminal_trait),
     )
-    .await
     .expect("interactive mode");
     (mode, terminal, faux, temp)
 }
@@ -1407,7 +1403,7 @@ async fn pump(
         mode.poll_multi_agent_updates();
         while let Ok(event) = events.try_recv() {
             handled += 1;
-            mode.handle_event(event).await;
+            mode.handle_event(event);
         }
         mode.handle_ui_requests().await;
         mode.drain_actions().await;
@@ -1786,7 +1782,6 @@ async fn reload_warns_with_node_fs_error_for_readonly_trust_store() {
                 },
                 Some(terminal),
             )
-            .await
             .unwrap();
             mode.settings_mut(|settings| settings.set_project_trusted(true));
             mode.bind_extensions().await.unwrap();
@@ -4572,11 +4567,7 @@ async fn resume_failure_case(case: &str) {
     registry.unregister_provider("faux").unwrap();
     let expected_error = crate::core::auth_guidance::format_no_api_key_found_message("faux").unwrap();
     assert_eq!(
-        mode.session()
-            .validate_model_authentication()
-            .await
-            .unwrap_err()
-            .message(),
+        mode.session().validate_model_authentication().unwrap_err().message(),
         &expected_error
     );
 
@@ -5440,8 +5431,7 @@ async fn branch_summary_failure_preserves_concurrent_compaction_status() {
                     reason: "manual".to_owned(),
                     source_hint: None,
                 },
-            ))
-            .await;
+            ));
             assert!(status_text(&mode).contains("Compacting context"));
 
             release_summary.notify_one();
@@ -5465,8 +5455,7 @@ async fn branch_summary_failure_preserves_concurrent_compaction_status() {
                     will_retry: false,
                     error_message: None,
                 },
-            )))
-            .await;
+            )));
             mode.stop().unwrap();
         })
         .await;
@@ -5984,11 +5973,9 @@ async fn completed_thinking_duration_survives_model_request_end_before_tool_call
             let clock = FakeClock::new(1_000_000.0);
             clock.install(&mode);
 
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart));
             clock.advance(6_000.0);
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd));
 
             let mut assistant = faux_assistant_message("", Default::default());
             assistant.content = vec![pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
@@ -6000,10 +5987,8 @@ async fn completed_thinking_duration_survives_model_request_end_before_tool_call
             let message = AgentMessage::Assistant(Box::new(assistant));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
                 message: message.clone(),
-            }))
-            .await;
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }))
-                .await;
+            }));
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }));
 
             let chat = chat_text(&mode);
             assert!(chat.contains("Thought for 6s"), "{chat:?}");
@@ -6021,11 +6006,9 @@ async fn wait_agent_only_turn_omits_thinking_duration() {
             let clock = FakeClock::new(1_000_000.0);
             clock.install(&mode);
 
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart));
             clock.advance(6_000.0);
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd));
 
             let mut assistant = faux_assistant_message("", Default::default());
             assistant.content = vec![pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
@@ -6037,10 +6020,8 @@ async fn wait_agent_only_turn_omits_thinking_duration() {
             let message = AgentMessage::Assistant(Box::new(assistant));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
                 message: message.clone(),
-            }))
-            .await;
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }))
-                .await;
+            }));
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }));
 
             let chat = chat_text(&mode);
             assert!(!chat.contains("Thought for 6s"), "{chat:?}");
@@ -7052,8 +7033,7 @@ async fn thinking_and_tool_waiting_timers_update_the_working_loader() {
             *mode.interaction.working_loader_view.borrow_mut() = Some(WorkingLoaderView::Main);
             mode.status_container.borrow_mut().add_child(loader);
 
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart));
             let status = status_text(&mode);
             assert!(status.contains("Thinking... 0s"), "{status:?}");
 
@@ -7062,8 +7042,7 @@ async fn thinking_and_tool_waiting_timers_update_the_working_loader() {
             let status = status_text(&mode);
             assert!(status.contains("Thinking... 2s"), "{status:?}");
 
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd));
             clock.advance(2_000.0);
             mode.poll_timers();
             let status = status_text(&mode);
@@ -7074,8 +7053,7 @@ async fn thinking_and_tool_waiting_timers_update_the_working_loader() {
                 tool_name: "bash".to_owned(),
                 args: JsValue::from(serde_json::json!({"command": "sleep 10"})),
                 started_at: clock.0.get(),
-            }))
-            .await;
+            }));
             let status = status_text(&mode);
             assert!(status.contains("Waiting for command..."), "{status:?}");
             mode.pending_tools.borrow_mut().clear();
@@ -7128,8 +7106,7 @@ async fn hidden_main_tool_wait_timer_updates_after_returning_from_child_view() {
                 tool_name: "bash".into(),
                 args: JsValue::from(serde_json::json!({"command": "sleep 10"})),
                 started_at: clock.0.get(),
-            }))
-            .await;
+            }));
 
             clock.advance(2_000.0);
             mode.poll_timers();
@@ -7197,15 +7174,13 @@ async fn hidden_main_event_prepass_updates_notification_and_streaming_status() {
             let notification_closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
             *mode.interaction.response_complete_notification.borrow_mut() =
                 Some(Box::new(RecordingNotificationHandle(Arc::clone(&notification_closed))));
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::AgentStart))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::AgentStart));
             assert!(
                 notification_closed.load(std::sync::atomic::Ordering::SeqCst),
                 "a hidden main-session start must close the completion notification"
             );
 
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart));
             clock.advance(2_000.0);
             let partial = faux_assistant_message(faux_text("visible"), Default::default());
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageUpdate {
@@ -7215,8 +7190,7 @@ async fn hidden_main_event_prepass_updates_notification_and_streaming_status() {
                     delta: "visible".into(),
                     partial,
                 }),
-            }))
-            .await;
+            }));
 
             clock.advance(2_000.0);
             mode.poll_timers();
@@ -7388,7 +7362,7 @@ async fn abort_during_auto_retry_shows_retry_count_in_chat() {
                 .await
                 .expect("retry provider request starts");
             while let Ok(event) = events.try_recv() {
-                mode.handle_event(event).await;
+                mode.handle_event(event);
             }
             assert_eq!(mode.session().retry_attempt(), 1);
             assert!(mode.session().is_streaming());
@@ -7403,7 +7377,7 @@ async fn abort_during_auto_retry_shows_retry_count_in_chat() {
                 .unwrap();
             assert_eq!(mode.session().retry_attempt(), 0);
             while let Ok(event) = events.try_recv() {
-                mode.handle_event(event).await;
+                mode.handle_event(event);
             }
 
             let chat = encode_node_utf8(&chat_text(&mode));
@@ -7436,8 +7410,7 @@ async fn retry_loader_counts_down_and_reports_final_failure() {
                     delay_ms: 3_000.0,
                     error_message: "boom".into(),
                 },
-            ))
-            .await;
+            ));
             let status = status_text(&mode);
             assert!(
                 status.contains("Retrying (1/3) in 3s... (escape to cancel)"),
@@ -7463,8 +7436,7 @@ async fn retry_loader_counts_down_and_reports_final_failure() {
                     attempt: 3,
                     final_error: None,
                 },
-            ))
-            .await;
+            ));
             let status = status_text(&mode);
             assert!(!status.contains("Retrying ("), "{status:?}");
             let chat = chat_text(&mode);
@@ -7638,8 +7610,7 @@ async fn compaction_start_renders_the_source_loader_and_binds_escape() {
                     reason: "manual".to_owned(),
                     source_hint: Some(source_hint.clone()),
                 },
-            ))
-            .await;
+            ));
 
             let status = status_text(&mode);
             assert!(
@@ -7669,8 +7640,7 @@ async fn compaction_start_renders_the_source_loader_and_binds_escape() {
                     will_retry: false,
                     error_message: None,
                 },
-            )))
-            .await;
+            )));
 
             assert!(mode.interaction.auto_compaction_loader.borrow().is_none());
             assert!(status_text(&mode).is_empty());
@@ -7710,8 +7680,7 @@ async fn compaction_end_reports_the_source_and_reason_specific_failures() {
                         "qwen3:4b-instruct-128k",
                     )),
                 },
-            ))
-            .await;
+            ));
             mode.handle_event(AgentSessionEvent::CompactionEnd(Box::new(
                 crate::core::agent_session::CompactionEndEvent {
                     event_type: "compaction_end",
@@ -7723,8 +7692,7 @@ async fn compaction_end_reports_the_source_and_reason_specific_failures() {
                         "Auto-compaction failed: Turn prefix summarization failed: Request timed out.".into(),
                     ),
                 },
-            )))
-            .await;
+            )));
             let chat = chat_text(&mode);
             let normalized = JsString::join(chat.split('\n').map(|text| text.trim()), "\n");
             assert!(
@@ -7747,8 +7715,7 @@ async fn compaction_end_reports_the_source_and_reason_specific_failures() {
                     reason: "manual".to_owned(),
                     source_hint: None,
                 },
-            ))
-            .await;
+            ));
             mode.handle_event(AgentSessionEvent::CompactionEnd(Box::new(
                 crate::core::agent_session::CompactionEndEvent {
                     event_type: "compaction_end",
@@ -7758,8 +7725,7 @@ async fn compaction_end_reports_the_source_and_reason_specific_failures() {
                     will_retry: false,
                     error_message: Some("Compaction failed: boom".into()),
                 },
-            )))
-            .await;
+            )));
             let chat = chat_text(&mode);
             let normalized = JsString::join(chat.split('\n').map(|text| text.trim()), "\n");
             assert!(
@@ -7789,8 +7755,7 @@ async fn assert_successful_compaction_source(mode: &Rc<InteractiveMode>) {
             reason: "manual".to_owned(),
             source_hint: Some(local_source.clone()),
         },
-    ))
-    .await;
+    ));
     mode.handle_event(AgentSessionEvent::CompactionEnd(Box::new(
         crate::core::agent_session::CompactionEndEvent {
             event_type: "compaction_end",
@@ -7800,8 +7765,7 @@ async fn assert_successful_compaction_source(mode: &Rc<InteractiveMode>) {
             will_retry: false,
             error_message: None,
         },
-    )))
-    .await;
+    )));
     let chat = chat_text(mode);
     assert!(
         chat.contains("Compaction completed (anthropic/claude-sonnet-4-5)"),
@@ -7858,12 +7822,10 @@ async fn hidden_thinking_label_relabels_displayed_messages() {
             );
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
                 message: AgentMessage::Assistant(Box::new(message.clone())),
-            }))
-            .await;
+            }));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd {
                 message: AgentMessage::Assistant(Box::new(message)),
-            }))
-            .await;
+            }));
             assert!(chat_text(&mode).contains("Thinking..."), "{:?}", chat_text(&mode));
             mode.handle_ui_request(UiRequest::SetHiddenThinkingLabel(Some("Reviewing...".into())))
                 .await;
@@ -7888,8 +7850,7 @@ async fn signed_thinking_end_refreshes_hidden_public_narration() {
             )];
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
                 message: AgentMessage::Assistant(Box::new(partial.clone())),
-            }))
-            .await;
+            }));
             let tail = || JsString::join(mode.transcript_tail_container.borrow_mut().render(80), "\n");
             assert!(tail().contains("PRIVATE"));
             for (index, signature) in [(0, None), (9, Some("Eg0KC0IJbmFycmF0aW9u"))] {
@@ -7905,8 +7866,7 @@ async fn signed_thinking_end_refreshes_hidden_public_narration() {
                         content: "PUBLIC".into(),
                         partial: ignored,
                     }),
-                }))
-                .await;
+                }));
                 assert!(tail().contains("PRIVATE"));
             }
             let pi_ai::types::AssistantContent::Thinking(thinking) = &mut partial.content[0] else {
@@ -7920,8 +7880,7 @@ async fn signed_thinking_end_refreshes_hidden_public_narration() {
                     content: "PUBLIC".into(),
                     partial,
                 }),
-            }))
-            .await;
+            }));
             let output = tail();
             assert!(
                 output.contains("PUBLIC"),
@@ -7944,8 +7903,7 @@ async fn changing_thinking_visibility_updates_the_streaming_component() {
             )];
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
                 message: AgentMessage::Assistant(Box::new(partial)),
-            }))
-            .await;
+            }));
             let tail = || JsString::join(mode.transcript_tail_container.borrow_mut().render(80), "\n");
             assert!(tail().contains("secret reasoning"));
 
@@ -7974,13 +7932,11 @@ async fn message_end_moves_the_streaming_component_into_the_chat_container() {
             )));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
                 message: message.clone(),
-            }))
-            .await;
+            }));
             assert_eq!(mode.transcript_tail_container.borrow().children().len(), 1);
             assert!(mode.chat_container.borrow().children().is_empty());
 
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }));
             assert!(mode.transcript_tail_container.borrow().children().is_empty());
             assert_eq!(mode.chat_container.borrow().children().len(), 1);
             assert!(chat_text(&mode).contains("streamed answer"));
@@ -9901,8 +9857,7 @@ async fn entry_appended_renders_registered_custom_entries() {
                     event_type: "entry_appended",
                     entry: SessionEntry::Known(KnownSessionEntry::Custom(custom_entry("appended entry"))),
                 },
-            ))
-            .await;
+            ));
             let chat = chat_text(&mode);
             assert!(chat.contains("appended entry"), "{chat:?}");
         })
@@ -10227,12 +10182,10 @@ async fn message_end_ignores_removed_cache_notice_setting() {
             current.usage.cost.total = 0.4125;
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
                 message: AgentMessage::Assistant(Box::new(current.clone())),
-            }))
-            .await;
+            }));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd {
                 message: AgentMessage::Assistant(Box::new(current)),
-            }))
-            .await;
+            }));
             let chat = chat_text(&mode);
             assert!(chat.contains("current"), "{chat:?}");
             assert!(
@@ -10267,8 +10220,7 @@ async fn render_session_entries_excludes_marked_duplicate_assistant_turn() {
                     },
                     runtime_message_marker: Some(RuntimeMessageMarker::DuplicateTurnAssistant),
                 },
-            ))
-            .await;
+            ));
             mode.chat_container.borrow_mut().clear();
             mode.rebuild_chat_from_messages();
 
@@ -10352,8 +10304,7 @@ async fn text_only_partial_tool_result_requests_render_before_the_next_event() {
                 tool_name: "stream_text".to_owned(),
                 args: args.clone(),
                 started_at: mode.now_millis(),
-            }))
-            .await;
+            }));
             mode.handle_ui_requests().await;
             mode.ui.flush_pending().unwrap();
             terminal.borrow_mut().writes.clear();
@@ -10363,8 +10314,7 @@ async fn text_only_partial_tool_result_requests_render_before_the_next_event() {
                 tool_name: "stream_text".to_owned(),
                 args,
                 partial_result: pi_agent_core::agent::types::AgentToolResult::text("fresh partial result"),
-            }))
-            .await;
+            }));
             mode.handle_ui_requests().await;
             mode.ui.flush_pending().unwrap();
             let output = terminal.borrow().output();
@@ -10397,8 +10347,7 @@ async fn rebuilding_chat_preserves_live_tool_output_and_stops_timer_after_comple
                 tool_name: "bash".to_owned(),
                 args,
                 started_at: clock.0.get(),
-            }))
-            .await;
+            }));
             let tool = mode
                 .pending_tools
                 .borrow()
@@ -10463,8 +10412,7 @@ async fn rebuilding_chat_preserves_live_tool_output_and_stops_timer_after_comple
                 is_error: false,
                 started_at: 1_000_000.0,
                 finished_at,
-            }))
-            .await;
+            }));
 
             let completed_chat = chat_text(&mode);
             assert!(completed_chat.contains("final live output"), "{completed_chat:?}");
@@ -10715,7 +10663,7 @@ async fn command_restart_always_restarts_the_process_and_propagates_errors() {
                 mode.ui.flush_pending().unwrap();
                 mode.poll_timers();
                 while let Ok(event) = events.try_recv() {
-                    mode.handle_event(event).await;
+                    mode.handle_event(event);
                 }
                 mode.handle_ui_requests().await;
                 mode.drain_actions().await;
@@ -11042,8 +10990,7 @@ async fn disabling_terminal_progress_clears_the_active_indicator() {
             }));
             let (mode, terminal, _temp) = build_mode_for_stop(settings).await;
             let _events = start(&mode).await;
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::AgentStart))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::AgentStart));
             assert_eq!(terminal.borrow().progress.last(), Some(&true));
 
             mode.show_settings_selector();
@@ -11573,7 +11520,6 @@ async fn startup_header_hints_respect_expansion_quiet_verbose_and_keybindings() 
                     },
                     Some(terminal),
                 )
-                .await
                 .unwrap();
                 mode.settings_mut(|settings| settings.set_quiet_startup(quiet));
                 mode.tool_output_expanded.set(expanded);

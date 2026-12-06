@@ -1277,7 +1277,7 @@ impl SessionManager {
         Ok(manager)
     }
 
-    fn timestamp(&self) -> JsString {
+    fn timestamp() -> JsString {
         iso_time::now_iso_string().into()
     }
 

@@ -199,7 +199,7 @@ where
         Ok(())
     }
 
-    pub async fn close(&self) -> Result<(), JsString> {
+    pub fn close(&self) -> Result<(), JsString> {
         if let Some(task) = self.accept_task().take() {
             task.abort();
         }
@@ -264,19 +264,19 @@ where
             let _ = owner.sender.send(None);
         }
     }
+}
 
-    fn write(&self, sender: &LineSender, message: Value) {
-        let _ = sender.send(Some(message));
-    }
+fn write_message(sender: &LineSender, message: Value) {
+    let _ = sender.send(Some(message));
+}
 
-    fn send_error(&self, sender: &LineSender, code: &str, message: impl Into<JsString>, id: Option<&JsString>) {
-        let message = message.into();
-        let mut payload = json!({"type": "error", "code": code, "message": message});
-        if let Some(id) = id {
-            payload["id"] = json!(id);
-        }
-        self.write(sender, payload);
+fn send_error(sender: &LineSender, code: &str, message: impl Into<JsString>, id: Option<&JsString>) {
+    let message = message.into();
+    let mut payload = json!({"type": "error", "code": code, "message": message});
+    if let Some(id) = id {
+        payload["id"] = json!(id);
     }
+    write_message(sender, payload);
 }
 
 async fn serve_connection<Entry, Event>(state: Arc<ServerState<Entry, Event>>, stream: UnixStream)
@@ -335,11 +335,11 @@ fn dispatch_line<Entry, Event>(
     Event: Serialize + Send + Sync + 'static,
 {
     let Ok(message) = js_json::parse_lossless(line) else {
-        state.send_error(sender, "invalid_message", "Invalid resident console message", None);
+        send_error(sender, "invalid_message", "Invalid resident console message", None);
         return;
     };
     if message.as_object().is_none() {
-        state.send_error(sender, "invalid_message", "Invalid resident console message", None);
+        send_error(sender, "invalid_message", "Invalid resident console message", None);
         return;
     }
     match message["type"].as_string() {
@@ -348,7 +348,7 @@ fn dispatch_line<Entry, Event>(
                 return;
             }
             if kind == "probe" {
-                state.write(sender, snapshot_message("probed", &state.host.get_snapshot()));
+                write_message(sender, snapshot_message("probed", &state.host.get_snapshot()));
             } else {
                 attach(state, connection_id, sender);
             }
@@ -363,7 +363,7 @@ where
     Event: Serialize + Send + Sync + 'static,
 {
     if message["version"].as_u64() != Some(u64::from(RESIDENT_CONSOLE_PROTOCOL_VERSION)) {
-        state.send_error(
+        send_error(
             sender,
             "version_mismatch",
             "Resident console protocol version mismatch",
@@ -373,7 +373,7 @@ where
     }
     let service = js_json::from_value::<ResidentConsoleService>(&message["service"]).ok();
     if service != Some(state.service) {
-        state.send_error(sender, "service_mismatch", "Resident console service mismatch", None);
+        send_error(sender, "service_mismatch", "Resident console service mismatch", None);
         return false;
     }
     true
@@ -392,7 +392,7 @@ where
         unsubscribe: None,
         marker: PhantomData,
     });
-    state.write(sender, snapshot_message("attached", &snapshot));
+    write_message(sender, snapshot_message("attached", &snapshot));
     let sequence = Arc::clone(&state.sequence);
     let event_sender = sender.clone();
     let unsubscribe = state.host.subscribe(Arc::new(move |event: Event| {
@@ -429,7 +429,7 @@ fn dispatch_owned_message<Entry, Event>(
         .as_ref()
         .is_some_and(|owner| owner.connection_id == connection_id);
     if !is_owner {
-        state.send_error(sender, "missing_attach", "Resident console attach is required", None);
+        send_error(sender, "missing_attach", "Resident console attach is required", None);
         return;
     }
     match message["type"].as_string() {
@@ -438,16 +438,16 @@ fn dispatch_owned_message<Entry, Event>(
         }
         Some(kind) if kind == "prompt" => {
             let (Some(id), Some(text)) = (message["id"].as_string(), message["text"].as_string()) else {
-                state.send_error(sender, "invalid_message", "Invalid resident console message", None);
+                send_error(sender, "invalid_message", "Invalid resident console message", None);
                 return;
             };
             if id.is_empty() || text.is_empty() {
-                state.send_error(sender, "invalid_message", "Invalid resident console message", None);
+                send_error(sender, "invalid_message", "Invalid resident console message", None);
                 return;
             }
             enqueue_prompt(state, sender.clone(), id.to_owned(), text.to_owned());
         }
-        _ => state.send_error(sender, "invalid_message", "Invalid resident console message", None),
+        _ => send_error(sender, "invalid_message", "Invalid resident console message", None),
     }
 }
 
@@ -464,9 +464,9 @@ fn enqueue_prompt<Entry, Event>(
     let mut reply = Box::pin(async move {
         match state.host.enqueue_prompt(text, id.clone()).await {
             Ok(()) => {
-                state.write(&sender, json!({"type": "prompt_accepted", "id": id}));
+                write_message(&sender, json!({"type": "prompt_accepted", "id": id}));
             }
-            Err(message) => state.send_error(&sender, "prompt_rejected", message, Some(&id)),
+            Err(message) => send_error(&sender, "prompt_rejected", message, Some(&id)),
         }
     });
     // Queue immediate host replies before EOF, without delaying close for pending work.

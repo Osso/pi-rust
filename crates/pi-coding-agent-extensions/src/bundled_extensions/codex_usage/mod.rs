@@ -525,10 +525,7 @@ fn redact_codex_token(error: HandlerError, token: &JsString) -> HandlerError {
     HandlerError::new(error.message.replace(token, "[redacted]"))
 }
 
-async fn read_stored_codex_email(
-    ctx: &ExtensionCommandContext,
-    provider_id: &str,
-) -> Result<Option<JsString>, HandlerError> {
+fn read_stored_codex_email(ctx: &ExtensionCommandContext, provider_id: &str) -> Result<Option<JsString>, HandlerError> {
     let stored = ctx.model_registry()?.auth_storage().get(provider_id);
     Ok(stored.and_then(|credential| truthy_claim(credential.get("email"))))
 }
@@ -556,7 +553,7 @@ async fn read_codex_usage_with_token(
     token: &JsString,
 ) -> Result<CodexUsage, HandlerError> {
     let account_info = resolve_codex_account_info(token).map_err(HandlerError::new)?;
-    let stored_email = read_stored_codex_email(ctx, provider_id).await?;
+    let stored_email = read_stored_codex_email(ctx, provider_id)?;
     let payload = fetch_codex_usage_payload(fetch, token).await?;
     let mut usage = map_codex_usage_payload(&payload);
     usage.account_id = Some(account_info.account_id);

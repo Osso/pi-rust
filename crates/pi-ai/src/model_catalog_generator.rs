@@ -196,7 +196,7 @@ impl<'a> Generator<'a> {
         pi_js_compat::js_json::parse_lossless(&response.body)
             .map_err(|error| class_error(NativeErrorClass::SyntaxError, error.to_string()))
     }
-    fn fetch_models(&mut self, gateway: bool) -> Result<JsValue, GeneratorError> {
+    fn fetch_models(&mut self, gateway: bool) -> JsValue {
         let label = if gateway { "Vercel AI Gateway" } else { "OpenRouter" };
         let url = if gateway {
             "https://ai-gateway.vercel.sh/v1/models"
@@ -211,19 +211,19 @@ impl<'a> Generator<'a> {
             Ok(models) => {
                 let count = models.as_array().expect("model array").len();
                 self.log("log", &format!("Fetched {count} tool-capable models from {label}"));
-                Ok(models)
+                models
             }
             Err(error) => {
                 self.log_error(&format!("Failed to fetch {label} models:"), &error);
-                Ok(JsValue::Array(vec![]))
+                JsValue::Array(vec![])
             }
         }
     }
     pub fn fetch_open_router_models(&mut self) -> Result<JsValue, GeneratorError> {
-        self.fetch_models(false)
+        Ok(self.fetch_models(false))
     }
     pub fn fetch_ai_gateway_models(&mut self) -> Result<JsValue, GeneratorError> {
-        self.fetch_models(true)
+        Ok(self.fetch_models(true))
     }
 }
 fn round_cost(value: f64) -> f64 {

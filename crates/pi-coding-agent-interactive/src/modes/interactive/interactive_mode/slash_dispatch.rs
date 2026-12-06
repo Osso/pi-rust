@@ -42,7 +42,7 @@ impl InteractiveMode {
                 self.show_settings_selector();
             }
             "scoped-models" => {
-                self.show_models_selector().await?;
+                self.show_models_selector()?;
             }
             "model" => {
                 let search = (!args.is_empty()).then(|| args.to_owned());
@@ -75,12 +75,12 @@ impl InteractiveMode {
             "trust" => self.show_trust_selector(),
             "login" => {
                 if args.is_empty() {
-                    self.show_oauth_selector(false).await;
+                    self.show_oauth_selector(false);
                 } else {
                     self.handle_login_command(args).await;
                 }
             }
-            "logout" => self.show_oauth_selector(true).await,
+            "logout" => self.show_oauth_selector(true),
             "new" => self.handle_clear_command().await,
             "continue" => {
                 if self.session().is_streaming() {

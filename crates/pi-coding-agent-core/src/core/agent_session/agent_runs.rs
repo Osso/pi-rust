@@ -240,7 +240,7 @@ impl AgentSession {
     }
 
     /// Validates that the active model has configured auth.
-    pub async fn validate_model_authentication(&self) -> Result<(), AgentSessionError> {
+    pub fn validate_model_authentication(&self) -> Result<(), AgentSessionError> {
         let model = self.inner.agent.model();
         let has_configured_auth = self.inner.model_registry.has_configured_auth(&model)?;
         if has_configured_auth {
@@ -289,7 +289,7 @@ impl AgentSession {
         if self.inner.agent.message_count() == 0 {
             return Ok(());
         }
-        self.validate_model_authentication().await?;
+        self.validate_model_authentication()?;
         if let Some((last_assistant, identity)) = self.find_last_assistant_message_with_identity() {
             self.check_compaction(&last_assistant, Some(&identity), false).await?;
         }

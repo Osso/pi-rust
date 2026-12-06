@@ -2,7 +2,7 @@ use super::*;
 
 impl InteractiveMode {
     /// `getAutocompleteSourceTag`.
-    pub(super) fn get_autocomplete_source_tag(&self, source_info: Option<&SourceInfo>) -> Option<JsString> {
+    pub(super) fn get_autocomplete_source_tag(source_info: Option<&SourceInfo>) -> Option<JsString> {
         let source_info = source_info?;
         let scope_prefix = match source_info.scope {
             SourceScope::User => "u",
@@ -34,11 +34,10 @@ impl InteractiveMode {
 
     /// `prefixAutocompleteDescription`.
     pub(super) fn prefix_autocomplete_description(
-        &self,
         description: Option<&JsString>,
         source_info: Option<&SourceInfo>,
     ) -> Option<JsString> {
-        let Some(tag) = self.get_autocomplete_source_tag(source_info) else {
+        let Some(tag) = Self::get_autocomplete_source_tag(source_info) else {
             return description.cloned();
         };
         Some(match description {
@@ -94,7 +93,7 @@ impl InteractiveMode {
         {
             let mut slash = SlashCommand::new(&template.name);
             slash.description =
-                self.prefix_autocomplete_description(Some(&template.description), Some(&template.source_info));
+                Self::prefix_autocomplete_description(Some(&template.description), Some(&template.source_info));
             slash.argument_hint = template.argument_hint;
             commands.push(CommandEntry::Command(slash));
         }
@@ -102,7 +101,7 @@ impl InteractiveMode {
         for command in extension_commands {
             let mut slash = SlashCommand::new(&command.invocation_name);
             slash.description =
-                self.prefix_autocomplete_description(command.description.as_ref(), Some(&command.source_info));
+                Self::prefix_autocomplete_description(command.description.as_ref(), Some(&command.source_info));
             if let Some(completions) = command.get_argument_completions.clone() {
                 slash.get_argument_completions = Some(Box::new(move |prefix: &JsString| {
                     completions(prefix)
@@ -130,7 +129,7 @@ impl InteractiveMode {
             for skill in skills.skills {
                 let mut slash = SlashCommand::new(js_format!("skill:{}", skill.name));
                 slash.description =
-                    self.prefix_autocomplete_description(Some(&skill.description), Some(&skill.source_info));
+                    Self::prefix_autocomplete_description(Some(&skill.description), Some(&skill.source_info));
                 commands.push(CommandEntry::Command(slash));
             }
         }
@@ -272,7 +271,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn render_widgets(&self) {
-        self.render_widget_container(
+        Self::render_widget_container(
             &self.widget_container_above,
             &self.interaction.extension_widgets_above.borrow(),
             true,
@@ -285,7 +284,7 @@ impl InteractiveMode {
                 .borrow_mut()
                 .add_child(component(AgentSelectionBannerComponent::new(Some(Arc::clone(store)))));
         }
-        self.render_widget_container(
+        Self::render_widget_container(
             &self.widget_container_below,
             &self.interaction.extension_widgets_below.borrow(),
             false,
@@ -294,7 +293,6 @@ impl InteractiveMode {
     }
 
     pub(super) fn render_widget_container(
-        &self,
         container: &Rc<RefCell<Container>>,
         widgets: &IndexMap<JsString, ExtensionWidget>,
         spacer_when_empty: bool,

@@ -150,7 +150,7 @@ impl ExtensionEditorComponent {
             })
     }
 
-    fn handle_open_external_editor(&mut self) {
+    fn handle_open_external_editor(&self) {
         let command = self.get_external_editor_command();
         let content = self.editor.borrow().get_expanded_text();
         let tui = Rc::clone(&self.tui);

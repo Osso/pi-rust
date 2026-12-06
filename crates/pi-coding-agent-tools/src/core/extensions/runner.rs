@@ -400,7 +400,7 @@ impl ExtensionRunner {
         self.runtime.set_actions(actions);
     }
 
-    fn bind_context_actions(&mut self, actions: ExtensionContextActions, set_model: SetModelHandler) {
+    fn bind_context_actions(&self, actions: ExtensionContextActions, set_model: SetModelHandler) {
         let mut state = self.live();
         state.get_model = actions.get_model;
         state.set_model_fn = set_model;
@@ -1001,11 +1001,7 @@ impl ExtensionRunner {
         }
     }
 
-    async fn emit_session_before_switch(
-        &self,
-        event: &mut SessionBeforeSwitchEvent,
-        ctx: &ExtensionContext,
-    ) -> EmitResult {
+    async fn emit_session_before_switch(&self, event: &SessionBeforeSwitchEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
         for extension in &self.extensions {
             let mut callback_index = 0;
@@ -1032,7 +1028,7 @@ impl ExtensionRunner {
         }
     }
 
-    async fn emit_session_before_fork(&self, event: &mut SessionBeforeForkEvent, ctx: &ExtensionContext) -> EmitResult {
+    async fn emit_session_before_fork(&self, event: &SessionBeforeForkEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
         for extension in &self.extensions {
             let mut callback_index = 0;
@@ -1061,7 +1057,7 @@ impl ExtensionRunner {
 
     async fn emit_session_before_compact(
         &self,
-        event: &mut SessionBeforeCompactEvent,
+        event: &SessionBeforeCompactEvent,
         ctx: &ExtensionContext,
     ) -> EmitResult {
         let mut result = None;
@@ -1094,7 +1090,7 @@ impl ExtensionRunner {
         }
     }
 
-    async fn emit_session_before_tree(&self, event: &mut SessionBeforeTreeEvent, ctx: &ExtensionContext) -> EmitResult {
+    async fn emit_session_before_tree(&self, event: &SessionBeforeTreeEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
         for extension in &self.extensions {
             let mut callback_index = 0;
@@ -1121,7 +1117,7 @@ impl ExtensionRunner {
         }
     }
 
-    async fn emit_compaction(&self, event: &mut CompactionEvent, ctx: &ExtensionContext) -> EmitResult {
+    async fn emit_compaction(&self, event: &CompactionEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
         for extension in &self.extensions {
             let mut callback_index = 0;

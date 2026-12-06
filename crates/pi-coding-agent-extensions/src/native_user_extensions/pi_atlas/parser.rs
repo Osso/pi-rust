@@ -123,7 +123,7 @@ fn parse_message(
     } else if role == "toolResult" {
         session.tool_results = 1.0;
     } else if role == "assistant" {
-        parse_assistant(message, session, state, warnings)?;
+        parse_assistant(message, session, state, warnings);
     }
     Ok(())
 }
@@ -164,12 +164,7 @@ fn tool_arguments(block: &JsValue, warnings: &mut Vec<JsString>) -> Option<JsVal
     }
 }
 
-fn parse_assistant(
-    message: &JsValue,
-    session: &mut Session,
-    state: &mut SkillState,
-    warnings: &mut Vec<JsString>,
-) -> Result<(), JsString> {
+fn parse_assistant(message: &JsValue, session: &mut Session, state: &mut SkillState, warnings: &mut Vec<JsString>) {
     let blocks = message
         .get("content")
         .and_then(JsValue::as_array)
@@ -190,7 +185,7 @@ fn parse_assistant(
     }
     let name = text(message, "model");
     if name.is_empty() {
-        return Ok(());
+        return;
     }
     let provider = text(message, "provider");
     let mut model = ModelUsage {
@@ -212,7 +207,6 @@ fn parse_assistant(
         }
     }
     session.models.entry(provider).or_default().insert(name, model);
-    Ok(())
 }
 
 fn discover_skill(blocks: &[JsValue], state: &mut SkillState, warnings: &mut Vec<JsString>) {

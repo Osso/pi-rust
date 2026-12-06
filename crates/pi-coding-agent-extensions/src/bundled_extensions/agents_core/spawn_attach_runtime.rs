@@ -194,7 +194,7 @@ pub async fn spawn_agent(input: SpawnAgentRuntimeInput<'_>) -> Result<AgentToolR
         SpawnCommit::Rejected(result) => return Ok(*result),
     };
     record_runtime_ownership(&valid, &committed);
-    let (result, dispatched_agent_id) = dispatch_spawned_agent(&valid, committed)?;
+    let (result, dispatched_agent_id) = dispatch_spawned_agent(&valid, committed);
     drop(valid.consultation_reservation.take());
     wait_for_consultation_dispatch(&valid, &dispatched_agent_id).await?;
     Ok(result)
@@ -670,10 +670,7 @@ fn record_runtime_ownership(input: &ValidSpawnInput, committed: &CommittedSpawn)
         .insert(committed.running_agent.id.clone(), Arc::clone(&committed.runtime));
 }
 
-fn dispatch_spawned_agent(
-    input: &ValidSpawnInput,
-    spawn: CommittedSpawn,
-) -> Result<(AgentToolResult, JsString), HandlerError> {
+fn dispatch_spawned_agent(input: &ValidSpawnInput, spawn: CommittedSpawn) -> (AgentToolResult, JsString) {
     let restore_generation = input.store.get_restore_generation();
     let store = Arc::clone(&input.store);
     let factory = input.create_child_session.clone();
@@ -713,7 +710,7 @@ fn dispatch_spawned_agent(
         .as_ref()
         .map(|host| js_format!(", host: {}", host))
         .unwrap_or_default();
-    Ok((
+    (
         tool_result(
             JsString::from("Spawned ")
                 + &agent.display_name
@@ -727,7 +724,7 @@ fn dispatch_spawned_agent(
             json!({"agent": agent, "dispatched": true, "prompt": input.params.prompt}),
         ),
         dispatched_agent_id,
-    ))
+    )
 }
 
 fn context_name(context: SpawnContext) -> &'static str {

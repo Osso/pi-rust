@@ -628,10 +628,10 @@ pub async fn start_worker(
         command.arg("--subagent-of").arg(encode_node_utf8(parent));
     }
 
-    spawn_worker_command(&mut command, cwd, name, mapped.map(|(_, launch)| launch)).await
+    spawn_worker_command(&mut command, cwd, name, mapped.map(|(_, launch)| launch))
 }
 
-async fn spawn_worker_command(
+fn spawn_worker_command(
     command: &mut Command,
     cwd: JsString,
     name: Option<JsString>,
@@ -934,7 +934,6 @@ mod tests {
             .env("PI_SERVER_WORKER_FIXTURE", mode)
             .current_dir(&cwd);
         spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None, None)
-            .await
             .expect("fixture worker starts")
     }
 
@@ -944,7 +943,6 @@ mod tests {
         let mut command = Command::new("/pi-missing-worker");
         command.current_dir(&cwd);
         let worker = spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None, None)
-            .await
             .expect("a failed spawn still yields a worker");
         let response = rpc_command(&worker, rpc_frame("get_state"))
             .await
@@ -1022,7 +1020,6 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", "exec 0<&-; sleep 30"]).current_dir(&cwd);
         let worker = spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None, None)
-            .await
             .expect("worker starts");
         let frame = JsValue::Object(rpc_frame("get_state"));
         let error = tokio::time::timeout(Duration::from_secs(10), async {
@@ -1052,7 +1049,6 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", "read -r line; exit 0"]).current_dir(&cwd);
         let worker = spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None, None)
-            .await
             .expect("worker starts");
         let response = rpc_command(&worker, rpc_frame("get_commands"))
             .await

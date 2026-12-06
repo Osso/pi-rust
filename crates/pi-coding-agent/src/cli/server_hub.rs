@@ -246,7 +246,7 @@ impl ServerHub {
             self.sample_initial_load()?;
         }
         let mut machines = vec![self.own_machine()?];
-        machines.extend(self.links.values().map(|link| self.machine(link)));
+        machines.extend(self.links.values().map(Self::machine));
         Ok(machines)
     }
 
@@ -493,7 +493,7 @@ impl ServerHub {
         Some(link.host_id.clone())
     }
 
-    fn machine(&self, link: &HubLink) -> JsValue {
+    fn machine(link: &HubLink) -> JsValue {
         let mut fields = vec![
             ("hostId", JsValue::String(link.host_id.clone().into())),
             (
@@ -518,7 +518,7 @@ impl ServerHub {
         if let Some(link) = self.links.get(host_id) {
             self.publish(frame_object([
                 ("type", JsValue::String("machine_updated".into())),
-                ("machine", self.machine(link)),
+                ("machine", Self::machine(link)),
             ]));
         }
     }

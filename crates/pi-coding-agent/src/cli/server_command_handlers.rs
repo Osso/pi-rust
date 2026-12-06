@@ -67,7 +67,7 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
         .get("hostId")
         .is_some_and(|host| host != &JsValue::String(local_host))
     {
-        forward_to_spoke(&mut context);
+        forward_to_spoke(&context);
         return;
     }
 
@@ -76,7 +76,7 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     }
 }
 
-fn forward_to_spoke(context: &mut CommandContext<'_>) {
+fn forward_to_spoke(context: &CommandContext<'_>) {
     let hub_client = context.client.lock().expect("client lock").hub_client.clone();
     let Some(hub_client) = hub_client else {
         context.fail("not_hub", "Only the hub forwards frames to other machines");
@@ -147,7 +147,7 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
     }
 }
 
-fn handle_hello(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+fn handle_hello(context: &CommandContext<'_>) -> Result<(), JsString> {
     if context.frame.get("version") != Some(&JsValue::Number(PROTOCOL_VERSION as f64)) {
         context.fail("unsupported_version", "Supported protocol version is 1");
         return Ok(());
@@ -188,7 +188,7 @@ fn feature_list(is_hub: bool) -> JsValue {
     JsValue::Array(features)
 }
 
-fn handle_list_sessions(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+fn handle_list_sessions(context: &CommandContext<'_>) -> Result<(), JsString> {
     context.publish_updates();
     subscribe(context.client, Subscription::Sessions);
     let workers = worker_snapshot(context.state);
@@ -419,7 +419,7 @@ fn read_tool_owner(frame: &JsObject) -> Option<ToolOwner> {
     (owner.process.pid != 0 && owner.process.start_time_ticks != 0 && !owner.host_id.is_empty()).then_some(owner)
 }
 
-async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+async fn handle_start_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     let tool_session = context.frame.get("toolSession") == Some(&JsValue::Bool(true));
     let Ok(grant_hash) = read_start_grant_hash(context, tool_session) else {
         refuse_remote_execution(context);
@@ -812,7 +812,7 @@ async fn reopen_owned_session(state: &ServerState, session_id: &JsString, cwd: &
     Ok(())
 }
 
-async fn handle_stop_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+async fn handle_stop_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     let lookup_id = frame_string(context.frame.get("sessionId"))?;
     let Some(worker) = find_worker(context.state, &lookup_id) else {
         context.fail("not_managed", "Session is not owned by this server");
@@ -853,7 +853,7 @@ fn respond_stopped_session(context: &CommandContext<'_>, running: Option<JsObjec
     context.respond(object_with_entry("session", last));
 }
 
-async fn handle_delete_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+async fn handle_delete_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     let sessions = session_summaries(&worker_snapshot(context.state)).map_err(|error| error.message().clone())?;
     let Some(session) = find_summary(&sessions, context.frame.get("sessionId").unwrap_or(&JsValue::Null)) else {
         context.fail("not_found", "Session is not in the session directory");
@@ -881,7 +881,7 @@ async fn handle_delete_session(context: &mut CommandContext<'_>) -> Result<(), J
     Ok(())
 }
 
-async fn handle_attach_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+async fn handle_attach_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     let lookup_id = frame_string(context.frame.get("sessionId"))?;
     let Some(worker) = find_attachable_worker(context, &lookup_id)? else {
         return Ok(());
@@ -1056,7 +1056,7 @@ fn attach_response(
     JsValue::Object(data)
 }
 
-fn handle_detach_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+fn handle_detach_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     let session_id = frame_string(context.frame.get("sessionId"))?;
     let Some(worker) = find_worker(context.state, &session_id) else {
         context.fail("not_attached", "Client is not attached to this session");
@@ -1093,7 +1093,7 @@ struct SessionRpcRequest {
     command_type: JsString,
 }
 
-async fn handle_session_rpc(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+async fn handle_session_rpc(context: &CommandContext<'_>) -> Result<(), JsString> {
     let Some(request) = validate_session_rpc(context)? else {
         return Ok(());
     };
@@ -1266,7 +1266,7 @@ fn rpc_response_with_original_id(response: JsValue, command: &JsObject) -> Resul
     Ok(response)
 }
 
-fn handle_list_questions(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+fn handle_list_questions(context: &CommandContext<'_>) -> Result<(), JsString> {
     context.publish_updates();
     subscribe(context.client, Subscription::Questions);
     let workers = worker_snapshot(context.state);
@@ -1288,7 +1288,7 @@ fn handle_list_questions(context: &mut CommandContext<'_>) -> Result<(), JsStrin
     Ok(())
 }
 
-fn handle_list_machines(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+fn handle_list_machines(context: &CommandContext<'_>) -> Result<(), JsString> {
     let machines = {
         let mut hub = context.state.hub.lock().expect("server hub lock");
         let Some(hub) = hub.as_mut() else {

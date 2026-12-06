@@ -107,7 +107,8 @@ impl Editor {
         current_visual_line: &VisualLine,
     ) -> Option<usize> {
         let current_cursor_col = self.snapped_from_cursor_col.unwrap_or(self.state.cursor_col);
-        let source_index = self.find_visual_line_at(visual_lines, current_visual_line.logical_line, current_cursor_col);
+        let source_index =
+            Self::find_visual_line_at(visual_lines, current_visual_line.logical_line, current_cursor_col);
         let (source_visual_line, _, _) = self.visual_line_data(visual_lines, source_index)?;
         let source_line = self.state.lines.get(current_visual_line.logical_line)?;
         let current_visual_col = visible_width(source_line.slice(source_visual_line.start_col, current_cursor_col));

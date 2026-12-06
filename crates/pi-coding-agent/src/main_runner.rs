@@ -1540,7 +1540,7 @@ async fn run_main_interactive(
             use crate::modes::interactive::interactive_mode::{
                 ResolvedMutationTarget, bind_interactive_mode_session_mutation_target_resolver,
             };
-            let mode = InteractiveMode::new(runtime, options, None).await?;
+            let mode = InteractiveMode::new(runtime, options, None)?;
             let user_owned_view = orchestration
                 .as_ref()
                 .map(|orchestration| Arc::clone(&orchestration.is_agent_view_user_owned));

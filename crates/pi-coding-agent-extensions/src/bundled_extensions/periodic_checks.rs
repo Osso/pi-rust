@@ -204,7 +204,7 @@ impl PeriodicChecks {
                 return;
             }
             if let Err(error) = self.dispatch_audit_tick(ctx.clone(), audit.clone()) {
-                self.notify_refused_audit(&ctx, &audit, error);
+                Self::notify_refused_audit(&ctx, &audit, error);
             }
         }
     }
@@ -217,7 +217,7 @@ impl PeriodicChecks {
         state.next_tick
     }
 
-    fn notify_refused_audit(&self, ctx: &ExtensionContext, audit: &ScheduledAudit, error: RootQueryError) {
+    fn notify_refused_audit(ctx: &ExtensionContext, audit: &ScheduledAudit, error: RootQueryError) {
         let cause = error
             .cause
             .as_deref()

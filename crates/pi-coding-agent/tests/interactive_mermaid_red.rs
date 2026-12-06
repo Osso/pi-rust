@@ -167,7 +167,7 @@ fn mermaid_interactive_child() {
             let _event_subscription = runtime
                 .session()
                 .subscribe(Arc::new(emit_mermaid_test_completion_marker));
-            let mode = InteractiveMode::new(runtime, InteractiveModeOptions::default(), None).await.unwrap();
+            let mode = InteractiveMode::new(runtime, InteractiveModeOptions::default(), None).unwrap();
             mode.run().await.unwrap();
         })
     );

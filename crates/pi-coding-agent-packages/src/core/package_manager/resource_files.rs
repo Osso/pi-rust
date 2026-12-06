@@ -330,10 +330,10 @@ pub(super) fn collect_resource_files(dir: &JsString, resource_type: ResourceType
     }
 }
 
-fn skill_parent_paths(file_path: &JsString) -> Option<(JsString, JsString, JsString)> {
+fn skill_parent_paths(file_path: &JsString) -> (JsString, JsString, JsString) {
     let parent_dir = node_dirname(file_path);
     let parent_name = node_basename(&parent_dir);
-    Some((parent_dir.clone(), to_posix_path(&parent_dir), parent_name))
+    (parent_dir.clone(), to_posix_path(&parent_dir), parent_name)
 }
 
 fn matches_any_pattern(file_path: &JsString, patterns: &[JsString], base_dir: &JsString) -> bool {
@@ -341,7 +341,7 @@ fn matches_any_pattern(file_path: &JsString, patterns: &[JsString], base_dir: &J
     let name = node_basename(file_path);
     let file_path_posix = to_posix_path(file_path);
     let is_skill_file = name == "SKILL.md";
-    let parent = is_skill_file.then(|| skill_parent_paths(file_path)).flatten();
+    let parent = is_skill_file.then(|| skill_parent_paths(file_path));
 
     patterns.iter().any(|pattern| {
         let normalized_pattern = to_posix_path(pattern);
@@ -388,7 +388,7 @@ fn matches_any_exact_pattern(file_path: &JsString, patterns: &[JsString], base_d
     let name = node_basename(file_path);
     let file_path_posix = to_posix_path(file_path);
     let is_skill_file = name == "SKILL.md";
-    let parent = is_skill_file.then(|| skill_parent_paths(file_path)).flatten();
+    let parent = is_skill_file.then(|| skill_parent_paths(file_path));
 
     patterns.iter().any(|normalized| {
         if normalized == &rel || normalized == &file_path_posix {

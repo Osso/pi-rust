@@ -869,7 +869,7 @@ struct ForegroundBridgeRequests {
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
-async fn respond_to_pending_foreground_bridge_requests(
+fn respond_to_pending_foreground_bridge_requests(
     input: &DurablePyrunEvaluationInput,
     runner: &LaunchedRunner,
     requests: &mut ForegroundBridgeRequests,
@@ -986,7 +986,7 @@ async fn observe_detachable_pyrun_evaluation(
     let mut cancel_applied = false;
     let loop_result = async {
         loop {
-            service_pyrun_foreground_bridge(&input, &runner, &mut bridge_requests, &detach_state).await?;
+            service_pyrun_foreground_bridge(&input, &runner, &mut bridge_requests, &detach_state)?;
             let artifact_read = read_pyrun_progress(
                 &runner,
                 &mut output_cursor,
@@ -1039,7 +1039,7 @@ async fn observe_detachable_pyrun_evaluation(
     loop_result.map_err(|error| with_streamed_console(error, &report_progress))
 }
 
-async fn service_pyrun_foreground_bridge(
+fn service_pyrun_foreground_bridge(
     input: &DurablePyrunEvaluationInput,
     runner: &LaunchedRunner,
     bridge_requests: &mut ForegroundBridgeRequests,
@@ -1047,7 +1047,7 @@ async fn service_pyrun_foreground_bridge(
 ) -> Result<(), HandlerError> {
     let ownership = detach_state.ownership();
     if ownership.is_none() {
-        respond_to_pending_foreground_bridge_requests(input, runner, bridge_requests, false).await?;
+        respond_to_pending_foreground_bridge_requests(input, runner, bridge_requests, false)?;
     }
     if let Some(error) = bridge_requests
         .failure

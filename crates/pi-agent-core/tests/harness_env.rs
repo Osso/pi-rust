@@ -638,7 +638,7 @@ async fn returns_an_aborted_result_for_aborted_commands() {
 async fn cleanup_is_best_effort() {
     let root = temp_dir();
     let env = env_at(root.path());
-    env.cleanup().await;
+    env.cleanup();
 }
 
 #[tokio::test]

@@ -150,7 +150,7 @@ impl TrustSelectorComponent {
         saved_decision.decision == decision && &saved_decision.path == saved_path
     }
 
-    fn update_list(&mut self) {
+    fn update_list(&self) {
         let mut list_container = self.list_container.borrow_mut();
         list_container.clear();
         for (index, option) in self.trust_options.iter().enumerate() {

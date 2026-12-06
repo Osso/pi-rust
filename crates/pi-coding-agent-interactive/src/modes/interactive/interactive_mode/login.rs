@@ -20,7 +20,7 @@ impl InteractiveMode {
             };
             match event {
                 AuthUiEvent::Notify(event) => {
-                    self.notify_auth_dialog(&dialog, event, manual_code, uses_callback_server)
+                    Self::notify_auth_dialog(&dialog, event, manual_code, uses_callback_server)
                 }
                 AuthUiEvent::Prompt(prompt, respond) => self.show_auth_prompt(&dialog, prompt, respond),
             }
@@ -40,7 +40,6 @@ impl InteractiveMode {
     }
 
     pub(super) fn notify_auth_dialog(
-        &self,
         dialog: &Rc<RefCell<LoginDialogComponent>>,
         event: AuthEvent,
         manual_code: ManualCodePromise,
@@ -239,7 +238,7 @@ impl InteractiveMode {
         )));
     }
 
-    pub(super) async fn show_oauth_selector(&self, logout: bool) {
+    pub(super) fn show_oauth_selector(&self, logout: bool) {
         if !logout {
             self.show_login_auth_type_selector();
             return;

@@ -99,7 +99,7 @@ impl SupervisorRequestWakeServer {
         }
     }
 
-    pub async fn close(&self) -> Result<(), JsString> {
+    pub fn close(&self) -> Result<(), JsString> {
         // Resolve only the current waiters and accept loop (request-wake.ts:60-75); later
         // waits observe a fresh signal and stay pending until the next wake.
         {

@@ -426,7 +426,7 @@ impl ToolExecutionComponent {
         self.maybe_convert_images_for_kitty();
     }
 
-    fn maybe_convert_images_for_kitty(&mut self) {
+    fn maybe_convert_images_for_kitty(&self) {
         if get_capabilities().images != Some(ImageProtocol::Kitty) {
             return;
         }
@@ -513,7 +513,7 @@ impl ToolExecutionComponent {
             .unwrap_or_default()
     }
 
-    fn render_self_shell(&mut self, width: usize) -> Vec<JsString> {
+    fn render_self_shell(&self, width: usize) -> Vec<JsString> {
         let content_lines = self.self_render_container.borrow_mut().render(width);
         if content_lines.is_empty() && self.image_components.is_empty() {
             return Vec::new();
@@ -579,7 +579,7 @@ impl ToolExecutionComponent {
         self.hide_output && self.tool_name == "pyrun_eval"
     }
 
-    fn render_compact_row(&mut self, width: usize) -> Vec<JsString> {
+    fn render_compact_row(&self, width: usize) -> Vec<JsString> {
         const PADDING_X: usize = 1;
         let content_width = width.saturating_sub(PADDING_X * 2);
         let margin = JsString::from(" ".repeat(PADDING_X.min(width)));
@@ -810,7 +810,7 @@ impl ToolExecutionComponent {
         }
     }
 
-    fn add_render_child(&mut self, component: ComponentRef) {
+    fn add_render_child(&self, component: ComponentRef) {
         if self.get_render_shell() == RenderShell::SelfRender {
             self.self_render_container.borrow_mut().add_child(component);
         } else {

@@ -87,7 +87,7 @@ impl InteractiveMode {
         self.show_status("Model selection saved to settings");
     }
 
-    pub(super) async fn show_models_selector(&self) -> Result<(), CallbackError> {
+    pub(super) fn show_models_selector(&self) -> Result<(), CallbackError> {
         let session = self.session();
         let runtime = session.model_registry().clone();
         // Propagate refresh errors before discovering models.

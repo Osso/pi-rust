@@ -81,7 +81,7 @@ fn register_agent_settled_handler(
                         Some(NotifyType::Warning),
                     )?;
                 }
-                if !plan_exists || !submit_next_plan_item(&plan, &ctx, &end_api, true).await? {
+                if !plan_exists || !submit_next_plan_item(&plan, &ctx, &end_api, true)? {
                     *active_plan.lock().unwrap() = None;
                     persist_active_plan(&end_api, None)?;
                 }
@@ -118,7 +118,7 @@ fn register_run_plan_command(
             let command_api = command_api.clone();
             Box::pin(async move {
                 let had_active_plan = active_plan.lock().unwrap().is_some();
-                let plan = run_plan(&args, &ctx, &command_api).await?;
+                let plan = run_plan(&args, &ctx, &command_api)?;
                 *active_plan.lock().unwrap() = plan.clone();
                 if had_active_plan && plan.is_none() {
                     persist_active_plan(&command_api, None)?;
@@ -236,7 +236,7 @@ fn export_plan_environment(plan: &ActivePlan) {
     process_env::set("PI_PLAN_PATH", &encode_node_utf8(&plan.path));
 }
 
-async fn submit_next_plan_item(
+fn submit_next_plan_item(
     plan: &ActivePlan,
     ctx: &ExtensionContext,
     pi: &ExtensionApi,
@@ -270,7 +270,7 @@ async fn submit_next_plan_item(
     Ok(true)
 }
 
-async fn run_plan(
+fn run_plan(
     args: &JsString,
     ctx: &ExtensionCommandContext,
     pi: &ExtensionApi,
@@ -280,7 +280,7 @@ async fn run_plan(
     }
 
     let plan = resolve_plan_file(&ctx.cwd()?, args)?;
-    if !submit_next_plan_item(&plan, ctx, pi, false).await? {
+    if !submit_next_plan_item(&plan, ctx, pi, false)? {
         return Ok(None);
     }
 

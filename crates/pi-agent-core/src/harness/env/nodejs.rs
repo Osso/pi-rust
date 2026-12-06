@@ -57,7 +57,7 @@ impl NodeExecutionEnv {
     }
 
     /// The local environment owns no cleanup resources.
-    pub async fn cleanup(&self) {}
+    pub fn cleanup(&self) {}
 }
 
 impl FileSystem for NodeExecutionEnv {

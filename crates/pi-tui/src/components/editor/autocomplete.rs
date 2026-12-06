@@ -23,7 +23,7 @@ impl Editor {
         self.is_in_slash_command_context(text_before_cursor) && !text_before_cursor.trim_start().contains(" ")
     }
 
-    pub(super) fn get_best_autocomplete_match_index(&self, items: &[AutocompleteItem], prefix: &JsString) -> isize {
+    pub(super) fn get_best_autocomplete_match_index(items: &[AutocompleteItem], prefix: &JsString) -> isize {
         if prefix.is_empty() {
             return -1;
         }
@@ -296,7 +296,7 @@ impl Editor {
     pub(super) fn apply_autocomplete_suggestions(&mut self, suggestions: &AutocompleteSuggestions, force: bool) {
         self.autocomplete_prefix = suggestions.prefix.clone();
         self.autocomplete_list = Some(self.create_autocomplete_list(&suggestions.prefix, &suggestions.items));
-        let best = self.get_best_autocomplete_match_index(&suggestions.items, &suggestions.prefix);
+        let best = Self::get_best_autocomplete_match_index(&suggestions.items, &suggestions.prefix);
         if best >= 0
             && let Some(list) = self.autocomplete_list.as_mut()
         {

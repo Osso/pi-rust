@@ -31,7 +31,7 @@ impl Editor {
         visual_lines
     }
 
-    pub(super) fn find_visual_line_at(&self, visual_lines: &[VisualLine], line: usize, col: usize) -> usize {
+    pub(super) fn find_visual_line_at(visual_lines: &[VisualLine], line: usize, col: usize) -> usize {
         for (index, visual_line) in visual_lines.iter().enumerate() {
             if visual_line.logical_line != line {
                 continue;
@@ -49,7 +49,7 @@ impl Editor {
     }
 
     pub(super) fn find_current_visual_line(&self, visual_lines: &[VisualLine]) -> usize {
-        self.find_visual_line_at(visual_lines, self.state.cursor_line, self.state.cursor_col)
+        Self::find_visual_line_at(visual_lines, self.state.cursor_line, self.state.cursor_col)
     }
 
     pub(super) fn move_cursor(&mut self, delta_line: isize, delta_col: isize) {

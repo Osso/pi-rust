@@ -736,7 +736,7 @@ fn append_move_completion(described: &mut JsObject, setup: &MoveSetup, completio
     }
 }
 
-async fn execute_move(context: &mut CommandContext<'_>) -> Result<(), MoveError> {
+async fn execute_move(context: &CommandContext<'_>) -> Result<(), MoveError> {
     let setup = plan_move_request(context).await?;
     let mut described = describe_move(&setup);
     if setup.request_args.dry_run {
@@ -750,7 +750,7 @@ async fn execute_move(context: &mut CommandContext<'_>) -> Result<(), MoveError>
 }
 
 /// Checks, plans, streams, and archives an idle session on another machine.
-pub async fn handle_move_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+pub async fn handle_move_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     match execute_move(context).await {
         Ok(()) => Ok(()),
         Err(error) => {

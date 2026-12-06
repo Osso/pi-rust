@@ -276,7 +276,7 @@ fn replace_if_changed(value: &Value, next: Option<Value>) -> Conversion {
     }
 }
 
-fn convert_literal(constant: &Value, value: &mut Value) -> Conversion {
+fn convert_literal(constant: &Value, value: &Value) -> Conversion {
     if js_equal(constant, value) {
         return Conversion::InPlace;
     }
@@ -292,7 +292,7 @@ fn convert_literal(constant: &Value, value: &mut Value) -> Conversion {
     }
 }
 
-fn convert_enum(members: &[Value], value: &mut Value) -> Conversion {
+fn convert_enum(members: &[Value], value: &Value) -> Conversion {
     if members.iter().any(|member| js_equal(member, value)) {
         return Conversion::InPlace;
     }
@@ -306,7 +306,7 @@ fn convert_enum(members: &[Value], value: &mut Value) -> Conversion {
     Conversion::InPlace
 }
 
-fn convert_union(members: &[Value], union_schema: &Value, value: &mut Value, context: &JsObject) -> Conversion {
+fn convert_union(members: &[Value], union_schema: &Value, value: &Value, context: &JsObject) -> Conversion {
     if members.iter().any(|member| check(member, value)) {
         return Conversion::InPlace;
     }
@@ -604,7 +604,7 @@ fn coerce_primitive(types: &[String], value: &mut Value) {
     }
 }
 
-fn coerce_union(schemas: &[Value], value: &mut Value) -> Conversion {
+fn coerce_union(schemas: &[Value], value: &Value) -> Conversion {
     for schema in schemas {
         let mut candidate = value.clone();
         coerce_in_place(&mut candidate, schema);

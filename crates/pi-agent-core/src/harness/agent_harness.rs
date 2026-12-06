@@ -142,19 +142,19 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
     pub fn get_stream_options(&self) -> AgentHarnessStreamOptions {
         self.state().stream_options.clone()
     }
-    pub async fn set_stream_options(&self, options: AgentHarnessStreamOptions) {
+    pub fn set_stream_options(&self, options: AgentHarnessStreamOptions) {
         self.state().stream_options = options;
     }
     pub fn get_steering_mode(&self) -> QueueMode {
         self.state().steering_mode
     }
-    pub async fn set_steering_mode(&self, mode: QueueMode) {
+    pub fn set_steering_mode(&self, mode: QueueMode) {
         self.state().steering_mode = mode;
     }
     pub fn get_follow_up_mode(&self) -> QueueMode {
         self.state().follow_up_mode
     }
-    pub async fn set_follow_up_mode(&self, mode: QueueMode) {
+    pub fn set_follow_up_mode(&self, mode: QueueMode) {
         self.state().follow_up_mode = mode;
     }
     pub async fn set_resources(&self, resources: AgentHarnessResources) -> Result<(), AgentHarnessError> {

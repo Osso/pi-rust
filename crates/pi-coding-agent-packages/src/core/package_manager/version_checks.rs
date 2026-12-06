@@ -1,12 +1,8 @@
 use super::*;
 
 impl DefaultPackageManager {
-    pub(super) fn installed_npm_matches_configured_version(
-        &self,
-        source: &NpmSource,
-        installed_path: &JsString,
-    ) -> bool {
-        let Some(installed_version) = self.get_installed_npm_version(installed_path) else {
+    pub(super) fn installed_npm_matches_configured_version(source: &NpmSource, installed_path: &JsString) -> bool {
+        let Some(installed_version) = Self::get_installed_npm_version(installed_path) else {
             return false;
         };
         match source.range.as_ref() {
@@ -19,7 +15,7 @@ impl DefaultPackageManager {
         if is_offline_mode_enabled() {
             return false;
         }
-        let Some(installed_version) = self.get_installed_npm_version(installed_path) else {
+        let Some(installed_version) = Self::get_installed_npm_version(installed_path) else {
             return false;
         };
         let spec = if source.version.is_some() {
@@ -33,7 +29,7 @@ impl DefaultPackageManager {
         }
     }
 
-    pub(super) fn get_installed_npm_version(&self, installed_path: &JsString) -> Option<JsString> {
+    pub(super) fn get_installed_npm_version(installed_path: &JsString) -> Option<JsString> {
         let package_json_path = node_join(installed_path, "package.json");
         if !exists_sync(&package_json_path) {
             return None;

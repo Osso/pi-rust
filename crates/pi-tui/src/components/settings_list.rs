@@ -289,7 +289,7 @@ impl SettingsList {
         }
     }
 
-    fn activate_item(&mut self) {
+    fn activate_item(&self) {
         let selected_index = self.state.borrow().selected_index;
         let display_indices = self.display_indices(&self.state.borrow());
         let Some(item_index) = display_indices.get(selected_index).copied() else {
@@ -345,7 +345,7 @@ impl SettingsList {
         }
     }
 
-    fn apply_filter(&mut self, query: &JsString) {
+    fn apply_filter(&self, query: &JsString) {
         let filtered_indices = {
             let state = self.state.borrow();
             let items = &state.items;

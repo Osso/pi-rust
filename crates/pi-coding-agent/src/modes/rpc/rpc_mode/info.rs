@@ -39,7 +39,7 @@ pub(super) async fn dispatch_info(
         "share_session" => share_session_response(command, session).await?,
         "get_keybindings" => get_keybindings_response(state, command, session)?,
         "get_scoped_models" => scoped_models_response(command, session)?,
-        "set_scoped_models" => set_scoped_models_response(command, session).await?,
+        "set_scoped_models" => set_scoped_models_response(command, session)?,
         "continue" => continue_session(session, command).await?,
         "reload" => reload_session(state, session, command).await?,
         "import_session" => import_session(state, command).await?,
@@ -70,7 +70,7 @@ async fn call_tool_response(command: &JsValue, session: &AgentSession) -> Result
         .call_active_tool(&tool_name, params, None, Some(call_id.to_owned()))
         .await
         .map_err(|error| CallbackError::from(error.message))?;
-    success_response(command, pi_js_compat::js_json!({"result": result}))
+    Ok(success_response(command, pi_js_compat::js_json!({"result": result})))
 }
 
 fn get_tools_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {
@@ -84,7 +84,7 @@ fn get_tools_response(command: &JsValue, session: &AgentSession) -> Result<JsVal
             description: tool.description,
         })
         .collect();
-    success_response(command, serialize(&ToolsData { tools })?)
+    Ok(success_response(command, serialize(&ToolsData { tools })?))
 }
 
 fn get_extensions_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {
@@ -104,7 +104,10 @@ fn get_extensions_response(command: &JsValue, session: &AgentSession) -> Result<
             error: error.error,
         })
         .collect();
-    success_response(command, serialize(&ExtensionsData { extensions, errors })?)
+    Ok(success_response(
+        command,
+        serialize(&ExtensionsData { extensions, errors })?,
+    ))
 }
 
 fn get_changelog_response(command: &JsValue) -> Result<JsValue, CallbackError> {
@@ -123,7 +126,10 @@ fn get_changelog_response(command: &JsValue) -> Result<JsValue, CallbackError> {
             .collect::<Vec<_>>()
             .join("\n\n")
     };
-    success_response(command, pi_js_compat::js_json!({"changelog":changelog}))
+    Ok(success_response(
+        command,
+        pi_js_compat::js_json!({"changelog":changelog}),
+    ))
 }
 
 fn get_keybindings_response(
@@ -138,7 +144,7 @@ fn get_keybindings_response(
         ("keybindings".into(), serialize_keybindings(keybindings)),
         ("shortcuts".into(), serialize_shortcuts(shortcuts)),
     ]);
-    success_response(command, JsValue::Object(data))
+    Ok(success_response(command, JsValue::Object(data)))
 }
 
 fn serialize_keybindings(keybindings: KeybindingsConfig) -> JsValue {
@@ -173,15 +179,15 @@ fn serialize_shortcut(shortcut: ExtensionShortcut) -> JsValue {
 }
 
 fn scoped_models_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {
-    success_response(
+    Ok(success_response(
         command,
         serialize(&ScopedModelsData {
             models: scoped_models_data(&session.scoped_models()),
         })?,
-    )
+    ))
 }
 
-async fn set_scoped_models_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {
+fn set_scoped_models_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {
     let Some(models) = command
         .get("models")
         .and_then(JsValue::as_array)
@@ -194,9 +200,7 @@ async fn set_scoped_models_response(command: &JsValue, session: &AgentSession) -
         .filter_map(JsValue::as_string)
         .cloned()
         .collect::<Vec<_>>();
-    let scoped_models = resolve_model_scope(&patterns, session.model_registry(), None)
-        .await
-        .map_err(CallbackError::from)?;
+    let scoped_models = resolve_model_scope(&patterns, session.model_registry(), None).map_err(CallbackError::from)?;
     session.set_scoped_models(scoped_models);
     scoped_models_response(command, session)
 }
@@ -228,7 +232,7 @@ fn project_trust_response(
     let entry = store
         .get_entry(&cwd)
         .map_err(|error| CallbackError::from(error.message().clone()))?;
-    success_response(command, project_trust_data(cwd, entry))
+    Ok(success_response(command, project_trust_data(cwd, entry)))
 }
 
 fn project_trust_store(state: &RpcState) -> Result<Option<ProjectTrustStore>, CallbackError> {
@@ -275,7 +279,10 @@ async fn import_session(state: &RpcState, command: &JsValue) -> Result<JsValue, 
         return Ok(error_response(command, "path must be a non-empty string".into()));
     }
     let result = state.runtime.import_from_jsonl(&path, None).await?;
-    success_response(command, pi_js_compat::js_json!({"cancelled":result.cancelled}))
+    Ok(success_response(
+        command,
+        pi_js_compat::js_json!({"cancelled":result.cancelled}),
+    ))
 }
 
 async fn set_cwd(state: &RpcState, session: &AgentSession, command: &JsValue) -> Result<JsValue, CallbackError> {
@@ -286,12 +293,15 @@ async fn set_cwd(state: &RpcState, session: &AgentSession, command: &JsValue) ->
     let current_cwd = session.session_manager().get_cwd().clone();
     let target = resolve_path(&cwd, &current_cwd, &PathInputOptions::default()).map_err(CallbackError::from)?;
     state.runtime.relocate(&target, None).await?;
-    success_response(command, pi_js_compat::js_json!({"cwd":state.runtime.cwd()}))
+    Ok(success_response(
+        command,
+        pi_js_compat::js_json!({"cwd":state.runtime.cwd()}),
+    ))
 }
 
 async fn share_session_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {
     let gist = create_session_gist(session, None).await?;
-    success_response(command, pi_js_compat::js_json!({"url":gist.url}))
+    Ok(success_response(command, pi_js_compat::js_json!({"url":gist.url})))
 }
 
 async fn continue_session(session: &AgentSession, command: &JsValue) -> Result<JsValue, CallbackError> {
@@ -401,13 +411,13 @@ fn success_without_data(command: &JsValue) -> JsValue {
     input::response(command.get("id").cloned(), command.get("type").cloned(), true, None)
 }
 
-fn success_response(command: &JsValue, data: JsValue) -> Result<JsValue, CallbackError> {
-    Ok(input::response(
+fn success_response(command: &JsValue, data: JsValue) -> JsValue {
+    input::response(
         command.get("id").cloned(),
         command.get("type").cloned(),
         true,
         Some(("data", data)),
-    ))
+    )
 }
 
 #[derive(Serialize)]

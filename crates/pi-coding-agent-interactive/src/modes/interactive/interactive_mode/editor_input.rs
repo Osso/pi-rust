@@ -244,11 +244,11 @@ impl InteractiveMode {
     }
 
     /// `handleClipboardImagePaste`: insert image paths only, never clipboard text.
-    pub(super) async fn handle_clipboard_paste(&self) {
+    pub(super) fn handle_clipboard_paste(&self) {
         let environment = crate::utils::clipboard_image::ClipboardEnvironment::from_process();
         let native = crate::utils::clipboard_native::clipboard();
         let native = native.as_deref();
-        if let Ok(Some(image)) = crate::utils::clipboard_image::read_clipboard_image(&environment, native).await {
+        if let Ok(Some(image)) = crate::utils::clipboard_image::read_clipboard_image(&environment, native) {
             // Catch clipboard UUID and write errors.
             let Ok(uuid) = pi_ai::utils::random_uuid::random_uuid() else {
                 return;
@@ -364,7 +364,7 @@ impl InteractiveMode {
             subscription.unsubscribe();
         }
         *self.multi_agent_updates.borrow_mut() = None;
-        self.cancel_partial_update_render();
+        Self::cancel_partial_update_render();
         self.dispose_active_bash_components();
         self.clear_pending_tool_components();
         self.close_response_complete_notification();
@@ -403,7 +403,7 @@ impl InteractiveMode {
 
     /// `cancelPartialUpdateRender`: the Rust render loop keeps the throttle in
     /// `tokio::select!` instead of a stored timeout, so nothing to cancel.
-    pub(super) fn cancel_partial_update_render(&self) {}
+    pub(super) fn cancel_partial_update_render() {}
 
     /// `disposeActiveBashComponents`: drops the active bash execution views.
     pub(super) fn dispose_active_bash_components(&self) {

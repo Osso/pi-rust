@@ -51,7 +51,7 @@ async fn wakes_waiters_and_advances_the_generation_on_each_request() {
         .expect("waiter must wake")
         .unwrap();
     assert_eq!(generation, 1);
-    server.close().await.unwrap();
+    server.close().unwrap();
     assert!(!Path::new(&socket_file(&path)).exists());
 }
 
@@ -77,7 +77,7 @@ async fn returns_immediately_for_already_observed_generations_and_aborts() {
     tokio::time::timeout(Duration::from_secs(1), server.wait_for_wake_after(generation, &signal))
         .await
         .expect("an aborted signal must resolve immediately");
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -91,7 +91,7 @@ async fn recovers_a_stale_socket_file() {
     let server = Arc::new(SupervisorRequestWakeServer::new(&control_db));
     server.start().await.expect("a stale socket must be replaced");
     assert!(UnixStream::connect(&path).await.is_ok());
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -109,7 +109,7 @@ async fn refuses_to_replace_an_active_socket() {
             socket_file(&path)
         ))
     );
-    first.close().await.unwrap();
+    first.close().unwrap();
 }
 
 #[tokio::test]
@@ -119,7 +119,7 @@ async fn start_is_idempotent() {
     server.start().await.unwrap();
     server.start().await.unwrap();
     assert_eq!(server.current_generation(), 0);
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -132,7 +132,7 @@ async fn close_resolves_pending_waiters() {
         async move { server.wait_for_wake_after(0, &AbortSignal::default()).await }
     });
     tokio::time::sleep(Duration::from_millis(20)).await;
-    server.close().await.unwrap();
+    server.close().unwrap();
     tokio::time::timeout(Duration::from_secs(2), waiter)
         .await
         .expect("close must resolve waiters")
@@ -171,7 +171,7 @@ async fn historical_wake_does_not_resolve_a_wait_for_the_current_generation() {
     ping_and_wait_for_accept(&server).await;
     waiter.await;
     assert_eq!(server.current_generation(), 2);
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -181,7 +181,7 @@ async fn close_then_start_reopens_the_listener_without_resetting_generation() {
     server.start().await.unwrap();
     ping_and_wait_for_accept(&server).await;
     assert_eq!(server.current_generation(), 1);
-    server.close().await.unwrap();
+    server.close().unwrap();
     server.start().await.unwrap();
 
     ping_and_wait_for_accept(&server).await;
@@ -189,7 +189,7 @@ async fn close_then_start_reopens_the_listener_without_resetting_generation() {
     // The EOF handshake above lets the accept loop run before the next connection.
     ping_and_wait_for_accept(&server).await;
     assert_eq!(server.current_generation(), 3);
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 /// request-wake.ts:60-75 resolves only the waiters present at close; a wait created
@@ -200,7 +200,7 @@ async fn a_wait_created_after_close_stays_pending_until_the_next_wake() {
     let server = SupervisorRequestWakeServer::new(&path);
     server.start().await.unwrap();
     ping_and_wait_for_accept(&server).await;
-    server.close().await.unwrap();
+    server.close().unwrap();
 
     let signal = AbortSignal::default();
     let waiter = server.wait_for_wake_after(1, &signal);
@@ -213,7 +213,7 @@ async fn a_wait_created_after_close_stays_pending_until_the_next_wake() {
     ping_and_wait_for_accept(&server).await;
     waiter.await;
     assert_eq!(server.current_generation(), 2);
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -237,7 +237,7 @@ async fn dropping_a_rejected_candidate_preserves_the_active_owners_socket() {
         "rejected candidate must not unlink the owner's socket"
     );
     ping_and_wait_for_accept(&owner).await;
-    owner.close().await.unwrap();
+    owner.close().unwrap();
 }
 
 #[test]

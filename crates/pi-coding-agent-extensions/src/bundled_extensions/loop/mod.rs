@@ -541,14 +541,14 @@ pub fn loop_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         None,
         Arc::new(move |args, ctx: ExtensionCommandContext| {
             let controller = controller.clone();
-            Box::pin(async move { handle_loop_command(&args, &ctx, &controller).await })
+            Box::pin(async move { handle_loop_command(&args, &ctx, &controller) })
         }),
     )
     .map_err(HandlerError::from)?;
     Ok(())
 }
 
-async fn handle_loop_command(
+fn handle_loop_command(
     args: &JsString,
     ctx: &ExtensionCommandContext,
     controller: &LoopController,

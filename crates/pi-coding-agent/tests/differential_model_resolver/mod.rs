@@ -84,7 +84,6 @@ async fn continuing_session_does_not_choose_an_arbitrary_available_model() {
             },
             &registry,
         )
-        .await
         .unwrap();
         assert!(result.model.is_none());
         assert_eq!(result.fallback_message, Some(JsString::from(expected_message)));
@@ -99,7 +98,6 @@ async fn continuing_session_does_not_choose_an_arbitrary_available_model() {
         },
         &registry,
     )
-    .await
     .unwrap();
     assert_eq!(result.model, registry.available.first().cloned());
     assert!(result.fallback_message.is_none());

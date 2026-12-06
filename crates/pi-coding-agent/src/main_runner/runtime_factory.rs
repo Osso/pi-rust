@@ -178,7 +178,7 @@ async fn create_runtime(
 
     let mut diagnostics = collect_runtime_creation_diagnostics(&services, &project_trust_diagnostics);
     let (session_options, cli_thinking_from_model) =
-        resolve_runtime_session_options(parsed, &services, &session_manager, &mut diagnostics).await?;
+        resolve_runtime_session_options(parsed, &services, &session_manager, &mut diagnostics)?;
 
     let result = create_agent_session_from_services(CreateAgentSessionFromServicesOptions {
         no_supervisor: options.parsed.no_supervisor,
@@ -463,7 +463,7 @@ fn auth_storage_diagnostic(error: crate::core::auth_storage::StorageError) -> Ag
     }
 }
 
-async fn resolve_runtime_session_options(
+fn resolve_runtime_session_options(
     parsed: &Args,
     services: &AgentSessionServices,
     session_manager: &SessionManager,
@@ -490,7 +490,6 @@ async fn resolve_runtime_session_options(
                     include_unauthenticated: parsed.api_key.as_deref().is_some_and(|key| !key.is_empty()),
                 }),
             )
-            .await
             .map_err(|error| error.message)?;
             diagnostics.extend(
                 scope

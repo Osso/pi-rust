@@ -38,11 +38,10 @@ impl SessionManager {
         let Some(session_file) = self.session_file.as_ref() else {
             return Ok(());
         };
-        self.write_entries(session_file, entries, false)
+        Self::write_entries(session_file, entries, false)
     }
 
     pub(super) fn write_entries(
-        &self,
         file_path: &JsString,
         entries: &[FileEntry],
         create_new: bool,
@@ -103,7 +102,7 @@ impl SessionManager {
         if self.flushed {
             self.append_to_file(&session_file, entry)?;
         } else if self.has_conversation() {
-            self.write_entries(&session_file, &self.file_entries, true)?;
+            Self::write_entries(&session_file, &self.file_entries, true)?;
             self.flushed = true;
         }
         Ok(())

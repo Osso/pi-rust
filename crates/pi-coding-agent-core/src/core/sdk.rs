@@ -184,8 +184,7 @@ async fn create_agent_session_internal(
         &model_registry,
         existing_session.model.as_ref(),
         has_existing_session,
-    )
-    .await?;
+    )?;
 
     let SessionToolSelection {
         allowed_tool_names,
@@ -425,7 +424,7 @@ fn build_initial_model_options(
     })
 }
 
-async fn select_session_model(
+fn select_session_model(
     explicit_model: Option<Model>,
     saved_model: Option<SessionModel>,
     settings_manager: &Mutex<SettingsManager>,
@@ -440,7 +439,7 @@ async fn select_session_model(
     }
 
     let options = build_initial_model_options(settings_manager, has_existing_session)?;
-    let result = find_initial_model(&options, model_registry).await?;
+    let result = find_initial_model(&options, model_registry)?;
     let fallback_message = if result.model.is_none() {
         Some(match result.fallback_message {
             Some(message) => message,
@@ -474,7 +473,7 @@ fn resolve_session_thinking_level(
     }
 }
 
-async fn resolve_session_model(
+fn resolve_session_model(
     options: &CreateAgentSessionOptions,
     settings_manager: &Mutex<SettingsManager>,
     session_manager: &SessionManager,
@@ -505,8 +504,7 @@ async fn resolve_session_model(
         settings_manager,
         model_registry,
         has_existing_session,
-    )
-    .await?;
+    )?;
 
     let default_thinking_level = lock(settings_manager).get_default_thinking_level();
     let persisted_thinking_level = persisted_settings

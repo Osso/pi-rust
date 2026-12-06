@@ -1717,7 +1717,7 @@ impl TuiRenderer {
         if rendered_lines.len() < rect.height {
             return None;
         }
-        let tail_lines = self.prepare_flow_render_region_lines(&rendered_lines, rect.width)?;
+        let tail_lines = Self::prepare_flow_render_region_lines(&rendered_lines, rect.width)?;
         let height_delta = tail_lines.len() as i64 - rect.height as i64;
         let flow_end_row = layout.flow_end_row + height_delta;
         let bottom_row = flow_end_row.max(layout.viewport_height - layout.bottom_height);
@@ -1754,7 +1754,7 @@ impl TuiRenderer {
             &frame.previous_lines[tail_end.min(frame.previous_lines.len())..flow_end.min(frame.previous_lines.len())],
         );
         let mut gap_lines: Vec<JsString> = vec![JsString::default(); (bottom_row - flow_end_row).max(0) as usize];
-        self.base.apply_line_resets(&mut gap_lines);
+        TuiBase::apply_line_resets(&mut gap_lines);
         result.extend(gap_lines);
         result.extend_from_slice(&frame.previous_lines[bottom_start.min(frame.previous_lines.len())..]);
         result
@@ -1787,7 +1787,7 @@ impl TuiRenderer {
         let Some(cursor_position) = cursor_position else {
             return Some(None);
         };
-        let row = self.shift_flow_row(cursor_position.row as i64, layout, height_delta, bottom_delta)?;
+        let row = Self::shift_flow_row(cursor_position.row as i64, layout, height_delta, bottom_delta)?;
         Some(Some(CursorPosition {
             row: row.max(0) as usize,
             ..cursor_position
@@ -1836,7 +1836,7 @@ impl TuiRenderer {
             let shifted_rect = if Rc::ptr_eq(&state, current_state) {
                 next_rect
             } else {
-                self.shift_render_region_rect(rect, layout, height_delta, bottom_delta)?
+                Self::shift_render_region_rect(rect, layout, height_delta, bottom_delta)?
             };
             let shifted_flow_layout = flow_layout.map(|flow| FlowRenderRegionLayout {
                 rect: shifted_rect,
@@ -1854,7 +1854,6 @@ impl TuiRenderer {
     }
 
     fn shift_render_region_rect(
-        &self,
         rect: RenderRegionRect,
         layout: FlowRenderRegionLayout,
         height_delta: i64,
@@ -1900,19 +1899,13 @@ impl TuiRenderer {
             let Some(row) = row else {
                 continue;
             };
-            let shifted = self.shift_flow_row(row, layout, height_delta, bottom_delta)?;
+            let shifted = Self::shift_flow_row(row, layout, height_delta, bottom_delta)?;
             updates.push(FixedCellPlacementUpdate { state, row: shifted });
         }
         Some(updates)
     }
 
-    fn shift_flow_row(
-        &self,
-        row: i64,
-        layout: FlowRenderRegionLayout,
-        height_delta: i64,
-        bottom_delta: i64,
-    ) -> Option<i64> {
+    fn shift_flow_row(row: i64, layout: FlowRenderRegionLayout, height_delta: i64, bottom_delta: i64) -> Option<i64> {
         let tail_start = layout.rect.row;
         let tail_bottom = tail_start + layout.rect.height as i64;
         if row < tail_start {
@@ -1961,7 +1954,7 @@ impl TuiRenderer {
         has_valid_rows.then_some(layout)
     }
 
-    fn prepare_flow_render_region_lines(&self, lines: &[JsString], width: usize) -> Option<Vec<JsString>> {
+    fn prepare_flow_render_region_lines(lines: &[JsString], width: usize) -> Option<Vec<JsString>> {
         if lines
             .iter()
             .any(|line| line.contains(CURSOR_MARKER) || is_image_line(line) || visible_width(line) > width)
@@ -1969,7 +1962,7 @@ impl TuiRenderer {
             return None;
         }
         let mut lines = lines.to_vec();
-        self.base.apply_line_resets(&mut lines);
+        TuiBase::apply_line_resets(&mut lines);
         Some(lines)
     }
 
@@ -2057,7 +2050,7 @@ impl TuiRenderer {
             return None;
         }
         let mut lines = self.apply_fixed_cells_to_region(lines, rect.row);
-        self.base.apply_line_resets(&mut lines);
+        TuiBase::apply_line_resets(&mut lines);
         Some(lines)
     }
 
@@ -2135,8 +2128,8 @@ impl RendererApi for TuiRenderer {
         if self.base.has_overlay_entries() {
             new_lines = self.base.composite_overlays(new_lines, width, height);
         }
-        let cursor_pos = self.base.extract_cursor_position(&mut new_lines, height);
-        self.base.apply_line_resets(&mut new_lines);
+        let cursor_pos = TuiBase::extract_cursor_position(&mut new_lines, height);
+        TuiBase::apply_line_resets(&mut new_lines);
         if commit_rendered_frame(
             &self.base,
             &self.frame,

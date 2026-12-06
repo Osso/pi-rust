@@ -427,7 +427,7 @@ fn push_unique(scoped_models: &mut Vec<ScopedModel>, model: Model, thinking_leve
 }
 
 /// Resolves scope patterns against available models, or the full catalog when requested.
-pub async fn resolve_model_scope_with_diagnostics(
+pub fn resolve_model_scope_with_diagnostics(
     patterns: &[JsString],
     registry: &dyn ModelResolverRegistry,
     options: Option<ResolveModelScopeOptions>,
@@ -444,14 +444,12 @@ pub async fn resolve_model_scope_with_diagnostics(
 }
 
 /// Resolves scope patterns without printing; startup owns diagnostic presentation.
-pub async fn resolve_model_scope(
+pub fn resolve_model_scope(
     patterns: &[JsString],
     registry: &dyn ModelResolverRegistry,
     options: Option<ResolveModelScopeOptions>,
 ) -> Result<Vec<ScopedModel>, NativeNodeError> {
-    Ok(resolve_model_scope_with_diagnostics(patterns, registry, options)
-        .await?
-        .scoped_models)
+    Ok(resolve_model_scope_with_diagnostics(patterns, registry, options)?.scoped_models)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1015,7 +1013,7 @@ fn continuing_session_fallback_message(options: &FindInitialModelOptions) -> JsS
 /// Picks a CLI, scoped, or saved-default model; only new sessions may use any available model.
 ///
 /// Returns CLI resolution errors so the CLI owns process termination with exit status 1.
-pub async fn find_initial_model(
+pub fn find_initial_model(
     options: &FindInitialModelOptions,
     registry: &dyn ModelResolverRegistry,
 ) -> Result<InitialModelResult, NativeNodeError> {

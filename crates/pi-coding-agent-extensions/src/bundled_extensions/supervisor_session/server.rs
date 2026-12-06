@@ -103,7 +103,7 @@ impl SupervisorSessionServer {
     }
 
     pub async fn start(self: &Arc<Self>, context: ExtensionContext) -> Result<(), HandlerError> {
-        self.stop().await?;
+        self.stop()?;
         if !is_supervisor_session(&context)? {
             return Ok(());
         }
@@ -131,7 +131,7 @@ impl SupervisorSessionServer {
                 .serve(context.clone(), control_db_path, wake_server, signal)
                 .await
             {
-                server.notify_error(
+                Self::notify_error(
                     &context,
                     js_format!("Supervisor request loop stopped: {}", error.message),
                 );
@@ -140,7 +140,7 @@ impl SupervisorSessionServer {
         Ok(())
     }
 
-    pub async fn stop(&self) -> Result<(), HandlerError> {
+    pub fn stop(&self) -> Result<(), HandlerError> {
         let (controller, wake_server) = {
             let mut state = lock(&self.state);
             (state.abort_controller.take(), state.wake_server.take())
@@ -150,7 +150,7 @@ impl SupervisorSessionServer {
         }
         self.release_turn_waiters();
         match wake_server {
-            Some(wake_server) => wake_server.close().await.map_err(HandlerError::new),
+            Some(wake_server) => wake_server.close().map_err(HandlerError::new),
             None => Ok(()),
         }
     }
@@ -461,7 +461,7 @@ impl SupervisorSessionServer {
         }
     }
 
-    fn notify_error(&self, context: &ExtensionContext, message: JsString) {
+    fn notify_error(context: &ExtensionContext, message: JsString) {
         match context.ui() {
             Ok(ui) => notify_ui_error(ui.as_ref(), message),
             Err(error) => eprintln!("Supervisor extension notification failed: {error}"),

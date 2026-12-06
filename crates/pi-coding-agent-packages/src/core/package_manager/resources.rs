@@ -2,7 +2,6 @@ use super::*;
 
 impl DefaultPackageManager {
     pub(super) fn collect_package_resources(
-        &self,
         package_root: &JsString,
         accumulator: &mut ResourceAccumulator,
         filter: Option<&PackageFilter>,
@@ -12,9 +11,9 @@ impl DefaultPackageManager {
             for resource_type in ResourceType::ALL {
                 let patterns = filter_patterns(filter, resource_type);
                 if let Some(patterns) = patterns {
-                    self.apply_package_filter(package_root, patterns, resource_type, accumulator, &metadata)?;
+                    Self::apply_package_filter(package_root, patterns, resource_type, accumulator, &metadata)?;
                 } else {
-                    self.collect_default_resources(package_root, resource_type, accumulator, &metadata)?;
+                    Self::collect_default_resources(package_root, resource_type, accumulator, &metadata)?;
                 }
             }
             return Ok(true);
@@ -22,7 +21,7 @@ impl DefaultPackageManager {
 
         if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
             for resource_type in ResourceType::ALL {
-                self.add_manifest_entries(
+                Self::add_manifest_entries(
                     resource_type.manifest_entries(&manifest),
                     package_root,
                     resource_type,
@@ -47,14 +46,13 @@ impl DefaultPackageManager {
     }
 
     pub(super) fn collect_default_resources(
-        &self,
         package_root: &JsString,
         resource_type: ResourceType,
         accumulator: &mut ResourceAccumulator,
         metadata: &PathMetadata,
     ) -> Result<(), PackageManagerError> {
         if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
-            self.add_manifest_entries(
+            Self::add_manifest_entries(
                 resource_type.manifest_entries(&manifest),
                 package_root,
                 resource_type,
@@ -73,14 +71,13 @@ impl DefaultPackageManager {
     }
 
     pub(super) fn apply_package_filter(
-        &self,
         package_root: &JsString,
         user_patterns: &[JsString],
         resource_type: ResourceType,
         accumulator: &mut ResourceAccumulator,
         metadata: &PathMetadata,
     ) -> Result<(), PackageManagerError> {
-        let all_files = self.collect_manifest_files(package_root, resource_type)?;
+        let all_files = Self::collect_manifest_files(package_root, resource_type)?;
         if user_patterns.is_empty() {
             for file in &all_files {
                 add_resource(accumulator.target(resource_type), file, metadata.clone(), false);
@@ -100,14 +97,13 @@ impl DefaultPackageManager {
     }
 
     pub(super) fn collect_manifest_files(
-        &self,
         package_root: &JsString,
         resource_type: ResourceType,
     ) -> Result<Vec<JsString>, PackageManagerError> {
         if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
             let empty = Vec::new();
             let entries = resource_type.manifest_entries(&manifest).unwrap_or(&empty);
-            let all_files = self.collect_files_from_manifest_entries(entries, package_root, resource_type);
+            let all_files = Self::collect_files_from_manifest_entries(entries, package_root, resource_type);
             let manifest_patterns = get_override_patterns(entries);
             if manifest_patterns.is_empty() {
                 return Ok(all_files);
@@ -124,7 +120,6 @@ impl DefaultPackageManager {
     }
 
     pub(super) fn add_manifest_entries(
-        &self,
         entries: Option<&Vec<JsString>>,
         root: &JsString,
         resource_type: ResourceType,
@@ -134,7 +129,7 @@ impl DefaultPackageManager {
         let Some(entries) = entries else {
             return Ok(());
         };
-        let all_files = self.collect_files_from_manifest_entries(entries, root, resource_type);
+        let all_files = Self::collect_files_from_manifest_entries(entries, root, resource_type);
         let patterns = get_override_patterns(entries);
         let enabled_paths = apply_patterns(&all_files, &patterns, root)?;
         for file in &all_files {
@@ -146,7 +141,6 @@ impl DefaultPackageManager {
     }
 
     pub(super) fn collect_files_from_manifest_entries(
-        &self,
         entries: &[JsString],
         root: &JsString,
         resource_type: ResourceType,
@@ -165,11 +159,10 @@ impl DefaultPackageManager {
                     .collect()
             })
             .collect();
-        self.collect_files_from_paths(&resolved, resource_type)
+        Self::collect_files_from_paths(&resolved, resource_type)
     }
 
     pub(super) fn resolve_local_entries(
-        &self,
         entries: &[JsString],
         resource_type: ResourceType,
         accumulator: &mut ResourceAccumulator,
@@ -184,7 +177,7 @@ impl DefaultPackageManager {
             .iter()
             .map(|entry| resolve_input(entry, base_dir))
             .collect::<Result<_, _>>()?;
-        let all_files = self.collect_files_from_paths(&resolved_plain, resource_type);
+        let all_files = Self::collect_files_from_paths(&resolved_plain, resource_type);
         let enabled_paths = apply_patterns(&all_files, &patterns, base_dir)?;
         for file in &all_files {
             add_resource(
@@ -230,7 +223,7 @@ impl DefaultPackageManager {
         };
 
         if project_trusted {
-            self.add_resources(
+            Self::add_resources(
                 accumulator,
                 ResourceType::Extensions,
                 collect_auto_extension_entries(&project_dirs.extensions),
@@ -238,7 +231,7 @@ impl DefaultPackageManager {
                 &project_settings.extensions,
                 project_base_dir,
             )?;
-            self.add_resources(
+            Self::add_resources(
                 accumulator,
                 ResourceType::Skills,
                 collect_auto_skill_entries(&project_dirs.skills, SkillDiscoveryMode::Pi),
@@ -248,14 +241,14 @@ impl DefaultPackageManager {
             )?;
         }
 
-        self.add_ancestor_skill_resources(
+        Self::add_ancestor_skill_resources(
             accumulator,
             &project_agents_skill_dirs,
             SkillDiscoveryMode::Agents,
             &project_metadata,
             project_settings,
         )?;
-        self.add_ancestor_skill_resources(
+        Self::add_ancestor_skill_resources(
             accumulator,
             &project_tool_skill_dirs,
             SkillDiscoveryMode::Pi,
@@ -264,7 +257,7 @@ impl DefaultPackageManager {
         )?;
 
         if project_trusted {
-            self.add_resources(
+            Self::add_resources(
                 accumulator,
                 ResourceType::Prompts,
                 collect_auto_prompt_entries(&project_dirs.prompts),
@@ -272,7 +265,7 @@ impl DefaultPackageManager {
                 &project_settings.prompts,
                 project_base_dir,
             )?;
-            self.add_resources(
+            Self::add_resources(
                 accumulator,
                 ResourceType::Themes,
                 collect_auto_theme_entries(&project_dirs.themes),
@@ -282,7 +275,7 @@ impl DefaultPackageManager {
             )?;
         }
 
-        self.add_user_auto_discovered_resources(
+        Self::add_user_auto_discovered_resources(
             accumulator,
             global_settings,
             global_base_dir,
@@ -320,7 +313,6 @@ impl DefaultPackageManager {
     }
 
     pub(super) fn add_user_auto_discovered_resources(
-        &self,
         accumulator: &mut ResourceAccumulator,
         global_settings: &PackageSettingsSnapshot,
         global_base_dir: &JsString,
@@ -328,7 +320,7 @@ impl DefaultPackageManager {
         user_dirs: &ResourceDirs,
         user_agents_skills_dir: &JsString,
     ) -> Result<(), PackageManagerError> {
-        self.add_resources(
+        Self::add_resources(
             accumulator,
             ResourceType::Extensions,
             collect_auto_extension_entries(&user_dirs.extensions),
@@ -336,7 +328,7 @@ impl DefaultPackageManager {
             &global_settings.extensions,
             global_base_dir,
         )?;
-        self.add_resources(
+        Self::add_resources(
             accumulator,
             ResourceType::Skills,
             collect_auto_skill_entries(&user_dirs.skills, SkillDiscoveryMode::Pi),
@@ -350,7 +342,7 @@ impl DefaultPackageManager {
             base_dir: Some(user_agents_base_dir.clone()),
             ..user_metadata.clone()
         };
-        self.add_resources(
+        Self::add_resources(
             accumulator,
             ResourceType::Skills,
             collect_auto_skill_entries(user_agents_skills_dir, SkillDiscoveryMode::Agents),
@@ -359,7 +351,7 @@ impl DefaultPackageManager {
             &user_agents_base_dir,
         )?;
 
-        self.add_resources(
+        Self::add_resources(
             accumulator,
             ResourceType::Prompts,
             collect_auto_prompt_entries(&user_dirs.prompts),
@@ -367,7 +359,7 @@ impl DefaultPackageManager {
             &global_settings.prompts,
             global_base_dir,
         )?;
-        self.add_resources(
+        Self::add_resources(
             accumulator,
             ResourceType::Themes,
             collect_auto_theme_entries(&user_dirs.themes),
@@ -379,7 +371,6 @@ impl DefaultPackageManager {
     }
 
     pub(super) fn add_ancestor_skill_resources(
-        &self,
         accumulator: &mut ResourceAccumulator,
         dirs: &[JsString],
         discovery_mode: SkillDiscoveryMode,
@@ -392,7 +383,7 @@ impl DefaultPackageManager {
                 base_dir: Some(base_dir.clone()),
                 ..project_metadata.clone()
             };
-            self.add_resources(
+            Self::add_resources(
                 accumulator,
                 ResourceType::Skills,
                 collect_auto_skill_entries(dir, discovery_mode),
@@ -405,7 +396,6 @@ impl DefaultPackageManager {
     }
 
     pub(super) fn add_resources(
-        &self,
         accumulator: &mut ResourceAccumulator,
         resource_type: ResourceType,
         paths: Vec<JsString>,
@@ -420,7 +410,7 @@ impl DefaultPackageManager {
         Ok(())
     }
 
-    pub(super) fn collect_files_from_paths(&self, paths: &[JsString], resource_type: ResourceType) -> Vec<JsString> {
+    pub(super) fn collect_files_from_paths(paths: &[JsString], resource_type: ResourceType) -> Vec<JsString> {
         let mut files = Vec::new();
         for path in paths {
             let Ok(stat) = std::fs::metadata(encode_node_utf8(path)) else {

@@ -850,7 +850,8 @@ fn dispatch_pyrun_session_reply(
         return Err(error);
     }
     if message_type == "pi_request" {
-        return start_pyrun_session_pi_reply(message, writer, on_pi_request, failure);
+        start_pyrun_session_pi_reply(message, writer, on_pi_request, failure);
+        return Ok(());
     }
     if let Some(callback) = on_progress {
         callback(CanonicalPyrunProgressUpdate { raw: message }).map_err(|error| error.message().clone())?;
@@ -863,7 +864,7 @@ fn start_pyrun_session_pi_reply(
     writer: &SharedWriter,
     on_pi_request: Option<&PiRequestHandler>,
     failure: &Arc<Mutex<Option<JsString>>>,
-) -> Result<(), JsString> {
+) {
     let method = message
         .get("method")
         .and_then(Value::as_string)
@@ -888,7 +889,6 @@ fn start_pyrun_session_pi_reply(
             failure.get_or_insert(error);
         }
     });
-    Ok(())
 }
 
 #[cfg(test)]

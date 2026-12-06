@@ -33,13 +33,13 @@ pub fn approval_controls_extension(pi: &ExtensionApi) -> Result<(), HandlerError
         Some("Select or set sandbox profile".into()),
         None,
         Arc::new(|args: pi_js_compat::js_json::JsString, ctx: ExtensionCommandContext| {
-            Box::pin(async move { handle_sandbox_command(&args, &ctx).await })
+            Box::pin(async move { handle_sandbox_command(&args, &ctx) })
         }),
     )
     .map_err(HandlerError::new)
 }
 
-async fn handle_sandbox_command(
+fn handle_sandbox_command(
     args: &pi_js_compat::js_json::JsString,
     ctx: &ExtensionCommandContext,
 ) -> Result<(), HandlerError> {

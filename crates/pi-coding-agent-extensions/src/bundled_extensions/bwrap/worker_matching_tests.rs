@@ -16,21 +16,21 @@ fn regex_matcher_preserves_legacy_units_and_literal_lowercase() {
         root_is_directory: false,
         root_path: PathBuf::from("."),
     };
-    assert!(compile_matcher(&options).unwrap().is_match("😀").unwrap());
+    assert!(compile_matcher(&options).unwrap().is_match("😀"));
     let options = GrepOptions {
         pattern: raw(&[0xd800]),
         ..options
     };
-    assert!(!compile_matcher(&options).unwrap().is_match(raw(&[0xdc00])).unwrap());
-    assert!(compile_matcher(&options).unwrap().is_match(raw(&[0xd800])).unwrap());
+    assert!(!compile_matcher(&options).unwrap().is_match(raw(&[0xdc00])));
+    assert!(compile_matcher(&options).unwrap().is_match(raw(&[0xd800])));
     let options = GrepOptions {
         literal: true,
         ignore_case: true,
         pattern: raw(&[65, 0xd800]),
         ..options
     };
-    assert!(compile_matcher(&options).unwrap().is_match(raw(&[97, 0xd800])).unwrap());
-    assert!(!compile_matcher(&options).unwrap().is_match(raw(&[97, 0xdc00])).unwrap());
+    assert!(compile_matcher(&options).unwrap().is_match(raw(&[97, 0xd800])));
+    assert!(!compile_matcher(&options).unwrap().is_match(raw(&[97, 0xdc00])));
 }
 
 #[test]

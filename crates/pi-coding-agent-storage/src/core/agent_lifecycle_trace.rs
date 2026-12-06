@@ -150,27 +150,27 @@ fn descendant_trace_events(agent: &AgentSnapshot) -> [JsValue; 2] {
         }),
     ]
 }
-fn parse_process_identity(serialized: &JsString) -> Result<Option<TraceProcessIdentity>, ControlDbError> {
+fn parse_process_identity(serialized: &JsString) -> Option<TraceProcessIdentity> {
     let Ok(value) = js_json::parse_lossless(serialized) else {
-        return Ok(None);
+        return None;
     };
     let JsValueParts::Object(process) = value.into_parts() else {
-        return Ok(None);
+        return None;
     };
     let (Some(JsValue::Number(pid)), Some(JsValue::Number(ticks))) =
         (process.get("pid"), process.get("startTimeTicks"))
     else {
-        return Ok(None);
+        return None;
     };
     let incarnation = match process.get("incarnation") {
         Some(JsValue::String(value)) => Some(value.clone()),
         _ => None,
     };
-    Ok(Some(TraceProcessIdentity {
+    Some(TraceProcessIdentity {
         incarnation,
         pid: *pid,
         start_time_ticks: *ticks,
-    }))
+    })
 }
 fn read_runtime_ownership(
     db: &Connection,
@@ -199,7 +199,7 @@ fn read_runtime_ownership(
         return Ok(None);
     };
     let process_identity = match process_identity.filter(|serialized| !serialized.is_empty()) {
-        Some(serialized) => parse_process_identity(&serialized)?,
+        Some(serialized) => parse_process_identity(&serialized),
         None => None,
     };
     Ok(Some(TraceOwnership {

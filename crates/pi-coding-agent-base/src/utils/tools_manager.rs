@@ -58,7 +58,7 @@ pub fn get_tool_path(tool: Tool) -> Option<JsString> {
 }
 
 /// Discover a tool without installation; optionally print the install hint.
-pub async fn ensure_tool(tool: Tool, silent: bool) -> Option<JsString> {
+pub fn ensure_tool(tool: Tool, silent: bool) -> Option<JsString> {
     if let Some(path) = get_tool_path(tool) {
         return Some(path);
     }

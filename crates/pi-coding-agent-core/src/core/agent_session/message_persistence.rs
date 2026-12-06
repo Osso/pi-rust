@@ -58,10 +58,9 @@ impl AgentSession {
         *lock(&self.inner.last_assistant_message) = Some((message.clone(), identity));
         self.write_last_assistant_control_message(message);
         self.persist_current_session_model();
-        let mut message = message.clone();
-        self.track_duplicate_assistant_turn(&mut message);
+        self.track_duplicate_assistant_turn(message);
         let context_window = self.inner.agent.model().context_window;
-        let is_context_overflow = pi_ai::utils::overflow::is_context_overflow(&message, Some(context_window));
+        let is_context_overflow = pi_ai::utils::overflow::is_context_overflow(message, Some(context_window));
         if message.stop_reason != StopReason::Error && !is_context_overflow {
             self.inner.overflow_recovery_attempted.store(false, Ordering::SeqCst);
         }

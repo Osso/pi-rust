@@ -1971,7 +1971,7 @@ impl AgentSession {
                 .upgrade()
                 .and_then(|inner| AgentSession { inner }.get_detached_job_lifecycle_controller())
         }));
-        runner.set_internal_commands(self.create_internal_commands());
+        runner.set_internal_commands(Self::create_internal_commands());
         self.bind_extension_core(&mut runner)?;
         let previous_runner = std::mem::replace(&mut *lock(&self.inner.extension_runner), runner.clone());
         if let Some(reference) = &self.inner.extension_runner_ref {

@@ -23,7 +23,7 @@ impl AgentSession {
         lock(&self.inner.last_assistant_turn_fingerprint).as_deref() == Some(fingerprint.as_str())
     }
 
-    pub(super) fn track_duplicate_assistant_turn(&self, message: &mut AssistantMessage) {
+    pub(super) fn track_duplicate_assistant_turn(&self, message: &AssistantMessage) {
         if message.stop_reason == StopReason::Aborted {
             if !self.inner.duplicate_turn_guard_injected.load(Ordering::SeqCst) {
                 self.reset_duplicate_turn_guard();
@@ -256,7 +256,7 @@ impl AgentSession {
         };
         let ownership = self.current_agent_activity_owner();
         match event {
-            AgentEvent::AgentStart => self.publish_agent_activity(
+            AgentEvent::AgentStart => Self::publish_agent_activity(
                 store,
                 agent_id,
                 Some(AgentCurrentActivity::Thinking {
@@ -265,7 +265,7 @@ impl AgentSession {
                 ownership.as_ref(),
             ),
             AgentEvent::ToolExecutionStart { .. } => match self.sole_active_tool_activity() {
-                Some(activity) => self.publish_agent_activity(store, agent_id, Some(activity), ownership.as_ref()),
+                Some(activity) => Self::publish_agent_activity(store, agent_id, Some(activity), ownership.as_ref()),
                 None => Ok(()),
             },
             AgentEvent::ToolExecutionEnd { finished_at, .. } => {
@@ -274,9 +274,9 @@ impl AgentSession {
                     .unwrap_or_else(|| AgentCurrentActivity::Thinking {
                         started_at: crate::utils::iso_time::format_iso_millis(*finished_at as i64).into(),
                     });
-                self.publish_agent_activity(store, agent_id, Some(activity), ownership.as_ref())
+                Self::publish_agent_activity(store, agent_id, Some(activity), ownership.as_ref())
             }
-            AgentEvent::AgentEnd { .. } => self.publish_agent_activity(store, agent_id, None, ownership.as_ref()),
+            AgentEvent::AgentEnd { .. } => Self::publish_agent_activity(store, agent_id, None, ownership.as_ref()),
             _ => Ok(()),
         }
     }
@@ -360,7 +360,6 @@ impl AgentSession {
     }
 
     pub(super) fn publish_agent_activity(
-        &self,
         store: &Arc<crate::core::multi_agent_store::MultiAgentStore>,
         agent_id: &JsString,
         activity: Option<crate::core::multi_agent_store::AgentCurrentActivity>,

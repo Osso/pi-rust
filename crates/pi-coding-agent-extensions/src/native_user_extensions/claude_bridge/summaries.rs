@@ -371,7 +371,7 @@ async fn run_summary(
             prompt.len()
         ))?;
         let attempt = consume(&launch, &prompt, &signal, model, terminal_logged).await;
-        trace_summary_attempt(&launch, &attempt)?;
+        trace_summary_attempt(&launch, &attempt);
         let attempt = attempt?;
         if let (Some(error), Some(reset), Some(name)) = (&attempt.error, attempt.quota, &launch.account_profile) {
             let next = {
@@ -408,21 +408,17 @@ async fn run_summary(
     }
 }
 
-fn trace_summary_attempt(
-    launch: &LaunchOptions,
-    attempt: &Result<Attempt, CallbackError>,
-) -> Result<(), CallbackError> {
+fn trace_summary_attempt(launch: &LaunchOptions, attempt: &Result<Attempt, CallbackError>) {
     if let Some(profile) = launch.cli_debug.as_ref().and_then(|d| d.profile.as_ref()) {
         let error = match attempt {
             Ok(attempt) => attempt.error.as_ref(),
             Err(error) => Some(&error.message),
         };
         if let Some(error) = error {
-            super::auth_trace::record_failure(profile, error)?;
+            super::auth_trace::record_failure(profile, error);
         }
-        super::auth_trace::record(profile, "settled", Some("isolated"))?;
+        super::auth_trace::record(profile, "settled", Some("isolated"));
     }
-    Ok(())
 }
 
 fn finish_summary_attempt(

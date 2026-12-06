@@ -88,7 +88,7 @@ impl InteractiveMode {
         }
     }
 
-    pub(super) async fn handle_event(&self, event: AgentSessionEvent) {
+    pub(super) fn handle_event(&self, event: AgentSessionEvent) {
         let (event, runtime_message_marker) = match event {
             AgentSessionEvent::Message(message) => {
                 (AgentSessionEvent::Agent(message.event), message.runtime_message_marker)

@@ -64,7 +64,7 @@ impl UserSide {
         }
         Ok(())
     }
-    fn key(&self) -> Result<JsValue, CallbackError> {
+    fn key(&self) -> JsValue {
         let mut results = self.results.clone();
         results.sort_by(|a, b| {
             let left = a
@@ -81,11 +81,11 @@ impl UserSide {
                 .unwrap_or_default();
             pi_js_compat::collator::locale_compare_utf16(left, right)
         });
-        Ok(JsValue::object([
+        JsValue::object([
             ("results", JsValue::Array(results)),
             ("text", JsValue::String(JsString::join(&self.texts, "\n"))),
             ("images", JsValue::Number(self.images as f64)),
-        ]))
+        ])
     }
 }
 
@@ -138,7 +138,7 @@ impl UnitBuilder {
         side.add(content)?;
         let unit = Unit {
             role: "user",
-            key: side.key()?,
+            key: side.key(),
             tools: false,
             end,
         };

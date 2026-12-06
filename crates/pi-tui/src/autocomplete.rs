@@ -377,7 +377,7 @@ impl CombinedAutocompleteProvider {
         let parsed = parse_path_prefix(prefix);
         let mut expanded_prefix = parsed.raw_prefix.clone();
         if expanded_prefix.starts_with("~") {
-            expanded_prefix = match self.expand_home_path(&expanded_prefix) {
+            expanded_prefix = match Self::expand_home_path(&expanded_prefix) {
                 Ok(path) => path,
                 Err(_) => return Vec::new(),
             };
@@ -515,7 +515,7 @@ impl CombinedAutocompleteProvider {
                     entry.path.clone()
                 };
                 let display_path = match &scoped_query {
-                    Some(scoped) => self.scoped_path_for_display(&scoped.display_base, &path_without_slash),
+                    Some(scoped) => Self::scoped_path_for_display(&scoped.display_base, &path_without_slash),
                     None => path_without_slash.clone(),
                 };
                 let entry_name = posix_basename(&path_without_slash);
@@ -538,7 +538,7 @@ impl CombinedAutocompleteProvider {
             .collect()
     }
 
-    fn expand_home_path(&self, path: &JsString) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
+    fn expand_home_path(path: &JsString) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
         if let Some(rest) = path.strip_prefix("~/") {
             let expanded_path = posix_join(&[pi_js_compat::node_os::homedir()?, rest]);
             return Ok(if path.ends_with("/") && !expanded_path.ends_with("/") {
@@ -565,7 +565,7 @@ impl CombinedAutocompleteProvider {
         let query = normalized_query.slice(slash_index + 1, normalized_query.len());
 
         let base_dir = if display_base.starts_with("~/") {
-            self.expand_home_path(&display_base)?
+            Self::expand_home_path(&display_base)?
         } else if display_base.starts_with("/") {
             display_base.clone()
         } else {
@@ -582,7 +582,7 @@ impl CombinedAutocompleteProvider {
         }))
     }
 
-    fn scoped_path_for_display(&self, display_base: &JsString, relative_path: &JsString) -> JsString {
+    fn scoped_path_for_display(display_base: &JsString, relative_path: &JsString) -> JsString {
         let normalized_relative_path = to_display_path(relative_path);
         if display_base == "/" {
             return JsString::from("/") + normalized_relative_path;

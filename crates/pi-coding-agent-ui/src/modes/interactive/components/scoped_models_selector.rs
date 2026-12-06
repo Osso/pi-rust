@@ -30,20 +30,20 @@ fn is_enabled(enabled_ids: &EnabledIds, id: &JsString) -> bool {
     }
 }
 
-fn toggle(enabled_ids: &EnabledIds, id: &JsString) -> EnabledIds {
+fn toggle(enabled_ids: &EnabledIds, id: &JsString) -> Vec<JsString> {
     let Some(ids) = enabled_ids else {
-        return Some(vec![id.to_owned()]);
+        return vec![id.to_owned()];
     };
     match ids.iter().position(|enabled| enabled == id) {
         Some(index) => {
             let mut result = ids.clone();
             result.remove(index);
-            Some(result)
+            result
         }
         None => {
             let mut result = ids.clone();
             result.push(id.to_owned());
-            Some(result)
+            result
         }
     }
 }
@@ -63,13 +63,13 @@ fn enable_all(enabled_ids: &EnabledIds, all_ids: &[JsString], target_ids: Option
     }
 }
 
-fn clear_all(enabled_ids: &EnabledIds, all_ids: &[JsString], target_ids: Option<&[JsString]>) -> EnabledIds {
+fn clear_all(enabled_ids: &EnabledIds, all_ids: &[JsString], target_ids: Option<&[JsString]>) -> Vec<JsString> {
     let Some(target_ids) = target_ids else {
-        return Some(Vec::new());
+        return Vec::new();
     };
     let targets: HashSet<_> = target_ids.iter().collect();
     let enabled = enabled_ids.as_deref().unwrap_or(all_ids);
-    Some(enabled.iter().filter(|id| !targets.contains(id)).cloned().collect())
+    enabled.iter().filter(|id| !targets.contains(id)).cloned().collect()
 }
 
 #[derive(Clone)]
@@ -254,7 +254,7 @@ impl ScopedModelsSelectorComponent {
         (self.callbacks.on_change)(self.enabled_ids.clone());
     }
 
-    fn update_list(&mut self) {
+    fn update_list(&self) {
         let mut list_container = self.list_container.borrow_mut();
         list_container.clear();
 
@@ -374,7 +374,7 @@ impl ScopedModelsSelectorComponent {
             return;
         };
         let full_id = item.full_id.clone();
-        self.enabled_ids = toggle(&self.enabled_ids, &full_id);
+        self.enabled_ids = Some(toggle(&self.enabled_ids, &full_id));
         self.is_dirty = true;
         self.refresh();
         self.notify_change();
@@ -401,7 +401,7 @@ impl ScopedModelsSelectorComponent {
             .collect();
         let all_enabled = provider_ids.iter().all(|id| is_enabled(&self.enabled_ids, id));
         self.enabled_ids = if all_enabled {
-            clear_all(&self.enabled_ids, &self.all_ids, Some(&provider_ids))
+            Some(clear_all(&self.enabled_ids, &self.all_ids, Some(&provider_ids)))
         } else {
             enable_all(&self.enabled_ids, &self.all_ids, Some(&provider_ids))
         };
@@ -484,7 +484,7 @@ impl Component for ScopedModelsSelectorComponent {
 
         if keybindings.matches(data, "app.models.clearAll") {
             let target_ids = self.target_ids();
-            self.enabled_ids = clear_all(&self.enabled_ids, &self.all_ids, target_ids.as_deref());
+            self.enabled_ids = Some(clear_all(&self.enabled_ids, &self.all_ids, target_ids.as_deref()));
             self.is_dirty = true;
             self.refresh();
             self.notify_change();

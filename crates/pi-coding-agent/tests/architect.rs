@@ -931,7 +931,7 @@ async fn console_server_exposes_the_architect_snapshot_and_prompt_queue() {
         })
     );
     client.close().await;
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 use crate::shared_scripted_registry as scripted_registry;

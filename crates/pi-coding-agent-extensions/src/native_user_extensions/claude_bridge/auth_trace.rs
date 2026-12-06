@@ -13,14 +13,13 @@ pub(super) fn fingerprint(token: &JsString) -> String {
     let text = pi_js_compat::js_json::encode_node_utf8(token);
     crate::core::detached_job_runner::sha256_hex(text.as_bytes())[..16].into()
 }
-pub(super) fn record(profile: &AuthProfile, event: &str, source: Option<&str>) -> Result<(), CallbackError> {
+pub(super) fn record(profile: &AuthProfile, event: &str, source: Option<&str>) {
     append_trace(profile, event, source, None)
 }
-pub(super) fn record_failure(profile: &AuthProfile, text: &JsString) -> Result<(), CallbackError> {
+pub(super) fn record_failure(profile: &AuthProfile, text: &JsString) {
     if let Some(failure) = classify_failure(text) {
-        append_trace(profile, "oauth_failure", None, Some(failure))?;
+        append_trace(profile, "oauth_failure", None, Some(failure));
     }
-    Ok(())
 }
 fn classify_failure(text: &JsString) -> Option<JsValue> {
     use std::sync::LazyLock;
@@ -169,12 +168,7 @@ fn profile_files(profile: &AuthProfile) -> JsValue {
         ("active", active),
     ])
 }
-fn append_trace(
-    profile: &AuthProfile,
-    event: &str,
-    source: Option<&str>,
-    failure: Option<JsValue>,
-) -> Result<(), CallbackError> {
+fn append_trace(profile: &AuthProfile, event: &str, source: Option<&str>, failure: Option<JsValue>) {
     use pi_js_compat::js_json::{self, JsObject};
     use std::sync::{LazyLock, Mutex};
     static OBSERVATIONS: LazyLock<Mutex<std::collections::HashMap<String, String>>> =
@@ -228,7 +222,6 @@ fn append_trace(
             .unwrap_or_else(|| "unknown".into());
         eprintln!("Cannot write Claude authentication trace ({code})");
     }
-    Ok(())
 }
 fn append_private(path: &std::path::Path, value: &JsValue) -> std::io::Result<()> {
     use std::io::Write;

@@ -617,7 +617,7 @@ impl InteractiveMode {
     }
 
     /// `findReadableAgentLogPath`.
-    pub(super) fn find_readable_agent_log_path(&self, agent: &AgentSnapshot) -> Option<JsString> {
+    pub(super) fn find_readable_agent_log_path(agent: &AgentSnapshot) -> Option<JsString> {
         let known_output = find_readable_agent_file_path(agent, &JsString::from("Pyrun output"))
             .or_else(|| find_readable_agent_file_path(agent, &JsString::from("Bash output")));
         if known_output.is_some() {
@@ -638,8 +638,8 @@ impl InteractiveMode {
     }
 
     /// `readAgentLogPreview`.
-    pub(super) fn read_agent_log_preview(&self, log_path: &JsString) -> JsString {
-        self.read_agent_log_preview_unchecked(log_path).unwrap_or_else(|error| {
+    pub(super) fn read_agent_log_preview(log_path: &JsString) -> JsString {
+        Self::read_agent_log_preview_unchecked(log_path).unwrap_or_else(|error| {
             js_format!(
                 "Unable to read log: {}",
                 crate::core::tools::node_fs::node_read_error(&error, log_path)
@@ -648,7 +648,7 @@ impl InteractiveMode {
     }
 
     /// `readAgentLogPreviewUnchecked`.
-    pub(super) fn read_agent_log_preview_unchecked(&self, log_path: &JsString) -> std::io::Result<JsString> {
+    pub(super) fn read_agent_log_preview_unchecked(log_path: &JsString) -> std::io::Result<JsString> {
         let log_size = std::fs::metadata(encode_node_utf8(log_path))?.len() as usize;
         if log_size <= MAX_AGENT_LOG_VIEW_BYTES {
             // readFileSync(logPath, "utf8")
@@ -684,7 +684,7 @@ impl InteractiveMode {
             |path| js_format!("Transcript file has not been written yet: {}", path),
         );
         let script_path = find_readable_agent_file_path(agent, &JsString::from("Pyrun script"));
-        let log_path = self.find_readable_agent_log_path(agent);
+        let log_path = Self::find_readable_agent_log_path(agent);
         let chat = Rc::clone(&self.chat_container);
         chat.borrow_mut().clear();
         chat.borrow_mut().add_child(component(Text::new(
@@ -721,7 +721,7 @@ impl InteractiveMode {
                 0,
             )));
             chat.borrow_mut()
-                .add_child(component(Text::new(self.read_agent_log_preview(&script_path), 1, 0)));
+                .add_child(component(Text::new(Self::read_agent_log_preview(&script_path), 1, 0)));
         }
         if let Some(log_path) = log_path {
             chat.borrow_mut().add_child(component(Spacer::new(1)));
@@ -731,7 +731,7 @@ impl InteractiveMode {
                 0,
             )));
             chat.borrow_mut()
-                .add_child(component(Text::new(self.read_agent_log_preview(&log_path), 1, 0)));
+                .add_child(component(Text::new(Self::read_agent_log_preview(&log_path), 1, 0)));
         }
     }
 

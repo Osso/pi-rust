@@ -188,7 +188,7 @@ impl BashExecutionComponent {
         self.next_timer_tick
     }
 
-    fn stop_loader(&mut self) {
+    fn stop_loader(&self) {
         if let Some(loader) = self
             .loader
             .borrow_mut()
@@ -217,7 +217,7 @@ impl BashExecutionComponent {
         self.stop_timer();
     }
 
-    fn update_display(&mut self) {
+    fn update_display(&self) {
         let full_output = JsString::join(&self.output_lines, "\n");
         let context_truncation = truncate_tail(
             &full_output,

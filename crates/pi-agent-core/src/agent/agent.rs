@@ -453,7 +453,7 @@ impl Agent {
             .retain(|(listener_id, _)| *listener_id != id);
     }
 
-    fn hook<T: Clone>(&self, slot: &Mutex<Option<T>>) -> Option<T> {
+    fn hook<T: Clone>(slot: &Mutex<Option<T>>) -> Option<T> {
         slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
@@ -495,17 +495,17 @@ impl Agent {
 
     /// Returns the currently installed `shouldStopAfterTurn` hook.
     pub fn should_stop_after_turn_hook(&self) -> Option<ShouldStopAfterTurnHook> {
-        self.hook(&self.inner.should_stop_after_turn)
+        Self::hook(&self.inner.should_stop_after_turn)
     }
 
     /// Returns the currently installed `prepareNextTurnWithContext` hook.
     pub fn prepare_next_turn_with_context_hook(&self) -> Option<PrepareNextTurnContextHook> {
-        self.hook(&self.inner.prepare_next_turn_with_context)
+        Self::hook(&self.inner.prepare_next_turn_with_context)
     }
 
     /// Returns the currently installed legacy `prepareNextTurn` hook.
     pub fn prepare_next_turn_hook(&self) -> Option<PrepareNextTurnSignalHook> {
-        self.hook(&self.inner.prepare_next_turn)
+        Self::hook(&self.inner.prepare_next_turn)
     }
 
     /// The configured stream function (`streamFn`).
@@ -811,19 +811,19 @@ impl Agent {
     }
 
     pub fn steering_mode(&self) -> QueueMode {
-        self.queue_lock(&self.inner.steering_queue).mode
+        Self::queue_lock(&self.inner.steering_queue).mode
     }
 
     pub fn set_steering_mode(&self, mode: QueueMode) {
-        self.queue_lock(&self.inner.steering_queue).mode = mode;
+        Self::queue_lock(&self.inner.steering_queue).mode = mode;
     }
 
     pub fn follow_up_mode(&self) -> QueueMode {
-        self.queue_lock(&self.inner.follow_up_queue).mode
+        Self::queue_lock(&self.inner.follow_up_queue).mode
     }
 
     pub fn set_follow_up_mode(&self, mode: QueueMode) {
-        self.queue_lock(&self.inner.follow_up_queue).mode = mode;
+        Self::queue_lock(&self.inner.follow_up_queue).mode = mode;
     }
 
     pub fn tool_execution(&self) -> ToolExecutionMode {
@@ -852,7 +852,7 @@ impl Agent {
 
     /// Queues a steering message and ends an interruptible content block before stopping the request.
     pub fn steer(&self, message: AgentMessage) {
-        self.queue_lock(&self.inner.steering_queue).enqueue(message);
+        Self::queue_lock(&self.inner.steering_queue).enqueue(message);
         let should_abort_request = {
             let mut storage = self.state_lock();
             if !storage.is_model_request_active || storage.response_ended {
@@ -872,15 +872,15 @@ impl Agent {
 
     /// Queues a message to run only after the agent would otherwise stop.
     pub fn follow_up(&self, message: AgentMessage) {
-        self.queue_lock(&self.inner.follow_up_queue).enqueue(message);
+        Self::queue_lock(&self.inner.follow_up_queue).enqueue(message);
     }
 
     pub fn clear_steering_queue(&self) -> Vec<AgentMessage> {
-        self.queue_lock(&self.inner.steering_queue).clear()
+        Self::queue_lock(&self.inner.steering_queue).clear()
     }
 
     pub fn clear_follow_up_queue(&self) -> Vec<AgentMessage> {
-        self.queue_lock(&self.inner.follow_up_queue).clear()
+        Self::queue_lock(&self.inner.follow_up_queue).clear()
     }
 
     pub fn clear_all_queues(&self) -> Vec<AgentMessage> {
@@ -890,8 +890,8 @@ impl Agent {
     }
 
     pub fn has_queued_messages(&self) -> bool {
-        self.queue_lock(&self.inner.steering_queue).has_items()
-            || self.queue_lock(&self.inner.follow_up_queue).has_items()
+        Self::queue_lock(&self.inner.steering_queue).has_items()
+            || Self::queue_lock(&self.inner.follow_up_queue).has_items()
     }
 
     /// Active abort signal for the current run.
@@ -965,12 +965,12 @@ impl Agent {
 
         let process_queued_first = process_queued_messages_first || last_is_assistant;
         if !has_pending_tool_calls && process_queued_first {
-            let queued_steering = self.queue_lock(&self.inner.steering_queue).drain();
+            let queued_steering = Self::queue_lock(&self.inner.steering_queue).drain();
             let skip_initial_steering_poll = !queued_steering.is_empty();
             let mut queued_messages = if skip_initial_steering_poll {
                 queued_steering
             } else {
-                self.queue_lock(&self.inner.follow_up_queue).drain()
+                Self::queue_lock(&self.inner.follow_up_queue).drain()
             };
             if !queued_messages.is_empty() || !start_messages.is_empty() {
                 queued_messages.extend(start_messages);
@@ -980,9 +980,7 @@ impl Agent {
             }
         }
 
-        let start_batch = self
-            .queue_lock(&self.inner.steering_queue)
-            .enqueue_batch(start_messages);
+        let start_batch = Self::queue_lock(&self.inner.steering_queue).enqueue_batch(start_messages);
         if !has_messages {
             return Err(AgentError::no_messages_to_continue());
         }
@@ -1028,7 +1026,7 @@ impl Agent {
         }
         .await;
         if let Some(identity) = start_batch {
-            self.queue_lock(&self.inner.steering_queue).remove_batch(&identity);
+            Self::queue_lock(&self.inner.steering_queue).remove_batch(&identity);
         }
         result
     }
@@ -1163,9 +1161,9 @@ impl Agent {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
-            transform_context: self.hook(&self.inner.transform_context),
-            get_api_key: self.hook(&self.inner.get_api_key),
-            should_stop_after_turn: self.hook(&self.inner.should_stop_after_turn),
+            transform_context: Self::hook(&self.inner.transform_context),
+            get_api_key: Self::hook(&self.inner.get_api_key),
+            should_stop_after_turn: Self::hook(&self.inner.should_stop_after_turn),
             prepare_next_turn: self.build_prepare_next_turn_hook(),
             get_steering_messages,
             get_follow_up_messages,
@@ -1178,8 +1176,8 @@ impl Agent {
                 .tool_execution
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
-            before_tool_call: self.hook(&self.inner.before_tool_call),
-            after_tool_call: self.hook(&self.inner.after_tool_call),
+            before_tool_call: Self::hook(&self.inner.before_tool_call),
+            after_tool_call: Self::hook(&self.inner.after_tool_call),
         }
     }
 
@@ -1214,15 +1212,15 @@ impl Agent {
     }
 
     fn build_prepare_next_turn_hook(&self) -> Option<PrepareNextTurnHook> {
-        if self.hook(&self.inner.prepare_next_turn_with_context).is_none()
-            && self.hook(&self.inner.prepare_next_turn).is_none()
+        if Self::hook(&self.inner.prepare_next_turn_with_context).is_none()
+            && Self::hook(&self.inner.prepare_next_turn).is_none()
         {
             return None;
         }
         let agent = self.clone();
         Some(Arc::new(move |context: PrepareNextTurnContext| {
-            let with_context = agent.hook(&agent.inner.prepare_next_turn_with_context);
-            let signal_only = agent.hook(&agent.inner.prepare_next_turn);
+            let with_context = Self::hook(&agent.inner.prepare_next_turn_with_context);
+            let signal_only = Self::hook(&agent.inner.prepare_next_turn);
             let signal = agent.signal();
             Box::pin(async move {
                 if let Some(hook) = with_context {
@@ -1404,7 +1402,7 @@ impl Agent {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn queue_lock<'a>(&self, queue: &'a Mutex<PendingMessageQueue>) -> MutexGuard<'a, PendingMessageQueue> {
+    fn queue_lock(queue: &Mutex<PendingMessageQueue>) -> MutexGuard<'_, PendingMessageQueue> {
         queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 

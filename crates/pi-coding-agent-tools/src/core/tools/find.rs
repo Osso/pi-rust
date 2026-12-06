@@ -233,7 +233,7 @@ async fn execute_fd_find(
     effective_limit: f64,
     signal: Option<&AbortSignal>,
 ) -> Result<AgentToolResult, ToolError> {
-    let fd_path = ensure_tool(Tool::Fd, true).await;
+    let fd_path = ensure_tool(Tool::Fd, true);
     check_aborted(signal)?;
     let Some(fd_path) = fd_path else {
         return Err(ToolError::new("fd is not available on PATH"));

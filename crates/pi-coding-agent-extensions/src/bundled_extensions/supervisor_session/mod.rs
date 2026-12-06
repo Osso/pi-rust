@@ -94,7 +94,7 @@ fn register_session_lifecycle(
             let due_tasks = Arc::clone(&shutdown_due_tasks);
             Box::pin(async move {
                 due_tasks.stop();
-                server.stop().await?;
+                server.stop()?;
                 Ok(None)
             })
         },

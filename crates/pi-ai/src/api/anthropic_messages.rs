@@ -682,7 +682,7 @@ fn build_params(
     is_oauth: bool,
     anthropic: &AnthropicOptions,
     options: &StreamOptions,
-) -> Result<JsValue, pi_js_compat::js_json::JsString> {
+) -> JsValue {
     let cache_control =
         get_cache_control(model, options.cache_retention, options.request.env.as_ref()).map(JsValue::from);
     let compat = anthropic_compat(model);
@@ -723,7 +723,7 @@ fn build_params(
     insert_metadata_param(&mut params, options);
     insert_tool_choice_param(&mut params, anthropic);
 
-    Ok(JsValue::Object(params))
+    JsValue::Object(params)
 }
 
 fn insert_system_param(params: &mut JsObject, context: &Context, is_oauth: bool, cache_control: Option<&JsValue>) {
@@ -1033,7 +1033,7 @@ async fn drive_stream(
         .then_some(options.session_id.as_ref())
         .flatten();
     let client = create_client_headers(model, context, options, anthropic, api_key, is_oauth, session_id);
-    let params = build_params(model, context, is_oauth, anthropic, options)?;
+    let params = build_params(model, context, is_oauth, anthropic, options);
     let mut params = apply_on_payload(options, model, params).await?;
     // Force streaming after the payload callback.
     if let JsValue::Object(params) = &mut params {

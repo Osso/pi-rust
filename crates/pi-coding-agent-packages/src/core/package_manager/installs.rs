@@ -60,7 +60,7 @@ impl DefaultPackageManager {
         let npm = self.get_npm_command()?;
         let mut full_args = npm.args;
         full_args.extend(args.iter().cloned());
-        self.run_command_sync(&npm.command, &full_args)
+        Self::run_command_sync(&npm.command, &full_args)
     }
 
     pub(super) fn get_npm_install_args(&self, specs: &[JsString], install_root: &JsString) -> Vec<JsString> {
@@ -106,7 +106,7 @@ impl DefaultPackageManager {
         temporary: bool,
     ) -> Result<(), PackageManagerError> {
         let install_root = self.get_npm_install_root(scope, temporary)?;
-        self.ensure_npm_project(&install_root)?;
+        Self::ensure_npm_project(&install_root)?;
         let args = self.get_npm_install_args(std::slice::from_ref(&source.spec), &install_root);
         self.run_npm_command(&args, None).await
     }
@@ -161,7 +161,7 @@ impl DefaultPackageManager {
                 .await;
         }
         if let Some(git_root) = self.get_git_install_root(scope)? {
-            self.ensure_git_ignore(&git_root)?;
+            Self::ensure_git_ignore(&git_root)?;
         }
         std::fs::create_dir_all(encode_node_utf8(&node_dirname(&target_dir)))?;
 
@@ -206,7 +206,7 @@ impl DefaultPackageManager {
             .await
     }
 
-    pub(super) fn has_missing_git_dependencies(&self, target_dir: &JsString) -> Result<bool, PackageManagerError> {
+    pub(super) fn has_missing_git_dependencies(target_dir: &JsString) -> Result<bool, PackageManagerError> {
         let package_json_path = node_join(target_dir, "package.json");
         if !exists_sync(&package_json_path) {
             return Ok(false);
@@ -262,7 +262,7 @@ impl DefaultPackageManager {
             )
             .await?;
         let current = local_head.trim() == target_head.trim();
-        if current && !self.has_missing_git_dependencies(target_dir)? {
+        if current && !Self::has_missing_git_dependencies(target_dir)? {
             return Ok(());
         }
         if !current {
@@ -311,11 +311,11 @@ impl DefaultPackageManager {
             ))
         })?;
         let git_root = self.get_git_install_root(scope)?;
-        self.prune_empty_git_parents(&target_dir, git_root.as_ref());
+        Self::prune_empty_git_parents(&target_dir, git_root.as_ref());
         Ok(())
     }
 
-    pub(super) fn prune_empty_git_parents(&self, target_dir: &JsString, install_root: Option<&JsString>) {
+    pub(super) fn prune_empty_git_parents(target_dir: &JsString, install_root: Option<&JsString>) {
         let Some(install_root) = install_root else {
             return;
         };
@@ -339,12 +339,12 @@ impl DefaultPackageManager {
         }
     }
 
-    pub(super) fn ensure_npm_project(&self, install_root: &JsString) -> Result<(), PackageManagerError> {
+    pub(super) fn ensure_npm_project(install_root: &JsString) -> Result<(), PackageManagerError> {
         if !exists_sync(install_root) {
             std::fs::create_dir_all(encode_node_utf8(install_root))?;
         }
         mark_path_ignored_by_cloud_sync(install_root).map_err(|error| PackageManagerError::from(*error))?;
-        self.ensure_git_ignore(install_root)?;
+        Self::ensure_git_ignore(install_root)?;
         let package_json_path = node_join(install_root, "package.json");
         if !exists_sync(&package_json_path) {
             let package_json = pi_js_compat::js_json!({"name": "pi-extensions", "private": true});
@@ -357,7 +357,7 @@ impl DefaultPackageManager {
         Ok(())
     }
 
-    pub(super) fn ensure_git_ignore(&self, dir: &JsString) -> Result<(), PackageManagerError> {
+    pub(super) fn ensure_git_ignore(dir: &JsString) -> Result<(), PackageManagerError> {
         if !exists_sync(dir) {
             std::fs::create_dir_all(encode_node_utf8(dir))?;
         }
@@ -504,7 +504,7 @@ impl DefaultPackageManager {
         let install_root = self
             .get_git_install_root(scope)?
             .ok_or_else(|| PackageManagerError::new("Missing git install root"))?;
-        self.resolve_managed_path(&install_root, &[&source.host, &source.path])
+        Self::resolve_managed_path(&install_root, &[&source.host, &source.path])
     }
 
     pub(super) fn get_git_install_root(&self, scope: SourceScope) -> Result<Option<JsString>, PackageManagerError> {
@@ -528,7 +528,7 @@ impl DefaultPackageManager {
         reference: Option<&JsString>,
     ) -> Result<JsString, PackageManagerError> {
         let temp_folder = get_extension_temp_folder(&self.agent_dir)?;
-        let root = self.resolve_managed_path(&temp_folder, &[prefix])?;
+        let root = Self::resolve_managed_path(&temp_folder, &[prefix])?;
         let suffix = suffix.cloned().unwrap_or_default();
         let reference = reference.filter(|reference| !reference.is_empty());
         let hash_input = match reference {
@@ -539,14 +539,10 @@ impl DefaultPackageManager {
         hasher.update(encode_node_utf8(&hash_input).as_bytes());
         let hash = JsString::from(format!("{:x}", hasher.finalize()));
         let hash = hash.slice(0, 8);
-        self.resolve_managed_path(&root, &[&hash, &suffix])
+        Self::resolve_managed_path(&root, &[&hash, &suffix])
     }
 
-    pub(super) fn resolve_managed_path(
-        &self,
-        root: &JsString,
-        parts: &[&JsString],
-    ) -> Result<JsString, PackageManagerError> {
+    pub(super) fn resolve_managed_path(root: &JsString, parts: &[&JsString]) -> Result<JsString, PackageManagerError> {
         let resolved_root = resolve_input(root, root)?;
         let resolved_path = parts
             .iter()

@@ -388,12 +388,12 @@ impl Markdown {
         if let Some(prefix) = self.default_style_prefix.borrow().as_ref() {
             return prefix.clone();
         }
-        let prefix = self.style_prefix(&|text| self.apply_default_style(text));
+        let prefix = Self::style_prefix(&|text| self.apply_default_style(text));
         *self.default_style_prefix.borrow_mut() = Some(prefix.clone());
         prefix
     }
 
-    fn style_prefix(&self, style: &dyn Fn(&JsString) -> JsString) -> JsString {
+    fn style_prefix(style: &dyn Fn(&JsString) -> JsString) -> JsString {
         let sentinel = "\u{0}";
         let styled = style(&JsString::from(sentinel));
         match styled.find(sentinel) {
@@ -422,7 +422,7 @@ impl Markdown {
                 };
                 let context = InlineStyleContext {
                     apply_text: &heading_style,
-                    style_prefix: self.style_prefix(&heading_style),
+                    style_prefix: Self::style_prefix(&heading_style),
                 };
                 let heading_text = self.render_inline_tokens(tokens, Some(&context));
                 let styled = if *depth >= 3 {
@@ -507,7 +507,7 @@ impl Markdown {
         lines: &mut Vec<JsString>,
     ) {
         let quote_style = |text: &JsString| self.theme.quote(&self.theme.italic(text));
-        let quote_style_prefix = self.style_prefix(&quote_style);
+        let quote_style_prefix = Self::style_prefix(&quote_style);
         let apply_quote_style = |line: &JsString| {
             if quote_style_prefix.is_empty() {
                 quote_style(line)
@@ -722,9 +722,9 @@ impl Markdown {
     fn list_item_marker(&self, item: &ListItem, ordered: bool, start_number: usize, index: usize) -> JsString {
         let numbered_marker = || JsString::from((start_number + index).to_string()) + JsString::from(". ");
         let bullet = match (ordered, self.options.preserve_ordered_list_markers) {
-            (true, true) => self.ordered_list_marker(item).unwrap_or_else(numbered_marker),
+            (true, true) => Self::ordered_list_marker(item).unwrap_or_else(numbered_marker),
             (true, false) => numbered_marker(),
-            (false, true) => self.unordered_list_marker(item).unwrap_or_else(|| JsString::from("- ")),
+            (false, true) => Self::unordered_list_marker(item).unwrap_or_else(|| JsString::from("- ")),
             (false, false) => JsString::from("- "),
         };
         let task_marker = if item.task {
@@ -735,7 +735,7 @@ impl Markdown {
         bullet + task_marker
     }
 
-    fn ordered_list_marker(&self, item: &ListItem) -> Option<JsString> {
+    fn ordered_list_marker(item: &ListItem) -> Option<JsString> {
         let bytes = item.raw.units();
         let mut index = 0;
         while index < MAX_LIST_MARKER_INDENT && bytes.get(index) == Some(&(b' ' as u16)) {
@@ -766,7 +766,7 @@ impl Markdown {
         has_separator.then(|| item.raw.slice(digits_start, index) + JsString::from(" "))
     }
 
-    fn unordered_list_marker(&self, item: &ListItem) -> Option<JsString> {
+    fn unordered_list_marker(item: &ListItem) -> Option<JsString> {
         let bytes = item.raw.units();
         let mut index = 0;
         while index < MAX_LIST_MARKER_INDENT && bytes.get(index) == Some(&(b' ' as u16)) {
@@ -807,7 +807,7 @@ impl Markdown {
         widest
     }
 
-    fn wrap_cell_text(&self, text: &JsString, max_width: usize, style_prefix: Option<&JsString>) -> Vec<JsString> {
+    fn wrap_cell_text(text: &JsString, max_width: usize, style_prefix: Option<&JsString>) -> Vec<JsString> {
         let mut lines = wrap_text_with_ansi(text, max_width.max(1));
         let last_line = lines.len().saturating_sub(1);
         for (index, line) in lines.iter_mut().enumerate() {
@@ -835,7 +835,7 @@ impl Markdown {
             .enumerate()
             .map(|(index, cell)| {
                 let text = self.render_inline_tokens(&cell.tokens, style_context);
-                self.wrap_cell_text(
+                Self::wrap_cell_text(
                     &text,
                     column_widths[index],
                     style_context.map(|context| &context.style_prefix),

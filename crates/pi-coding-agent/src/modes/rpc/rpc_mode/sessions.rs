@@ -9,7 +9,7 @@ use crate::core::session_manager::{SessionInfo, SessionManager};
 
 use super::{RpcState, input};
 
-pub(super) async fn dispatch_list_sessions(
+pub(super) fn dispatch_list_sessions(
     state: &RpcState,
     session: &AgentSession,
     command: &JsValue,

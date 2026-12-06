@@ -329,7 +329,7 @@ impl PartialParser<'_> {
         self.parse_unterminated_string(start, escape)
     }
 
-    fn parse_unterminated_string(&mut self, start: usize, escape: bool) -> Result<JsValue, PartialJsonError> {
+    fn parse_unterminated_string(&self, start: usize, escape: bool) -> Result<JsValue, PartialJsonError> {
         let end = self.index - usize::from(escape);
         let mut fragment = JsString::from_utf16(self.characters[start..end].to_vec());
         fragment.push_unit(0x22);
@@ -435,7 +435,7 @@ impl PartialParser<'_> {
         parse_json_value(&retry).ok_or(PartialJsonError::Malformed("invalid number literal"))
     }
 
-    fn parse_whole_input_number(&mut self) -> Result<JsValue, PartialJsonError> {
+    fn parse_whole_input_number(&self) -> Result<JsValue, PartialJsonError> {
         let whole = JsString::from_utf16(self.characters.to_vec());
         if whole == "-" {
             return Err(PartialJsonError::Malformed("not sure what '-' is"));

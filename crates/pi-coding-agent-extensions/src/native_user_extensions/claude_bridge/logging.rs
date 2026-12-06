@@ -424,10 +424,10 @@ impl CliDebug {
                 } else {
                     line
                 };
-                super::auth_trace::record_failure(profile, &line)?;
+                super::auth_trace::record_failure(profile, &line);
             }
             if !tail.is_empty() {
-                super::auth_trace::record_failure(profile, &tail)?;
+                super::auth_trace::record_failure(profile, &tail);
             }
             *pending = tail.slice(tail.len().saturating_sub(4096), tail.len());
         }

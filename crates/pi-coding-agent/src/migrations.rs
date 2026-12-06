@@ -395,11 +395,11 @@ pub async fn show_deprecation_warnings(warnings: &[JsString]) {
     write_console_line(&chalk.yellow(js_format!("Migration guide: {}", MIGRATION_GUIDE_URL)));
     write_console_line(&chalk.yellow(js_format!("Documentation: {}", EXTENSIONS_DOC_URL)));
 
-    wait_for_deprecation_keypress().await;
+    wait_for_deprecation_keypress();
     write_raw_stdout("\n");
 }
 
-async fn wait_for_deprecation_keypress() {
+fn wait_for_deprecation_keypress() {
     if !std::io::stdin().is_terminal() {
         return;
     }

@@ -787,7 +787,7 @@ impl AuthStorage {
     ) -> Result<Option<JsString>, StorageError> {
         match self.refresh_oauth_token_with_lock(provider_id).await {
             Ok(Some(result)) => Ok(Some(result.api_key)),
-            Ok(None) => self.get_api_key_fallback(provider_id, options),
+            Ok(None) => Self::get_api_key_fallback(provider_id, options),
             Err(error) => self.recover_oauth_refresh_failure(provider_id, provider, options, error),
         }
     }
@@ -829,11 +829,7 @@ impl AuthStorage {
         Ok(None)
     }
 
-    fn get_api_key_fallback(
-        &self,
-        provider_id: &str,
-        options: GetApiKeyOptions,
-    ) -> Result<Option<JsString>, StorageError> {
+    fn get_api_key_fallback(provider_id: &str, options: GetApiKeyOptions) -> Result<Option<JsString>, StorageError> {
         if !options.include_fallback {
             return Ok(None);
         }
@@ -881,7 +877,7 @@ impl AuthStorage {
                 _ => {}
             }
         }
-        self.get_api_key_fallback(provider_id, options)
+        Self::get_api_key_fallback(provider_id, options)
     }
 }
 

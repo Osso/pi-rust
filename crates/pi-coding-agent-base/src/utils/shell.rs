@@ -107,7 +107,7 @@ pub fn get_shell_config(custom_shell_path: Option<&JsString>) -> Result<ShellCon
     if cfg!(windows) {
         return windows_shell_config();
     }
-    unix_shell_config()
+    Ok(unix_shell_config())
 }
 
 fn custom_shell_config(custom: &JsString) -> Result<ShellConfig, ShellError> {
@@ -147,18 +147,18 @@ fn missing_windows_bash_error(searched: &[JsString]) -> ShellError {
     }
 }
 
-fn unix_shell_config() -> Result<ShellConfig, ShellError> {
+fn unix_shell_config() -> ShellConfig {
     if Path::new("/bin/bash").exists() {
-        return Ok(get_bash_shell_config("/bin/bash"));
+        return get_bash_shell_config("/bin/bash");
     }
     if let Some(bash_on_path) = find_bash_on_path() {
-        return Ok(get_bash_shell_config(&bash_on_path));
+        return get_bash_shell_config(&bash_on_path);
     }
-    Ok(ShellConfig {
+    ShellConfig {
         shell: "sh".into(),
         args: vec!["-c".into()],
         command_transport: CommandTransport::Argv,
-    })
+    }
 }
 
 /// `getShellEnv`: the process environment with the managed binary directory on `PATH`.

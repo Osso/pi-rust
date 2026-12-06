@@ -15,12 +15,10 @@ async fn native_audit_live_empty_assistant_error_completes_pending_tool_with_err
             message.error_message = Some(JsString::default());
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
                 message: message.clone().into(),
-            }))
-            .await;
+            }));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd {
                 message: message.into(),
-            }))
-            .await;
+            }));
             let output = JsString::join(view.borrow_mut().render(100), "\n");
             assert!(output.contains("Error"), "{output:?}");
         })
@@ -68,8 +66,7 @@ async fn native_audit_prepared_user_transit_and_duplicate_guard_visibility() {
             mode.render_prepared_user_message(&user);
             let pending = JsString::join(mode.chat_container.borrow_mut().render(100), "\n");
             assert!(pending.contains("⧗ sending…"), "{pending:?}");
-            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart { message: user }))
-                .await;
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart { message: user }));
             let started = JsString::join(mode.chat_container.borrow_mut().render(100), "\n");
             assert!(!started.contains("⧗ sending…"));
             let guard: AgentMessage = pi_js_compat::js_json::from_value(
@@ -83,8 +80,7 @@ async fn native_audit_prepared_user_transit_and_duplicate_guard_visibility() {
                         crate::core::runtime_message_markers::RuntimeMessageMarker::DuplicateTurnGuard,
                     ),
                 },
-            ))
-            .await;
+            ));
             assert_eq!(
                 JsString::join(mode.chat_container.borrow_mut().render(100), "\n"),
                 started

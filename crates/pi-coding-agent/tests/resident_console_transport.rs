@@ -140,7 +140,7 @@ async fn sends_snapshot_before_events_emitted_during_subscription() {
     let second: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
     assert_eq!(first["type"], "attached");
     assert_eq!(second, json!({"type":"event", "sequence":1,"event":{"type":"ready"}}));
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -157,7 +157,7 @@ async fn rejects_new_prompts_after_remote_disconnect() {
     let _unsubscribe = client.on_disconnect(Arc::new(move |error| {
         sent.send(error).unwrap();
     }));
-    server.close().await.unwrap();
+    server.close().unwrap();
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(2), received.recv())
             .await
@@ -277,7 +277,7 @@ async fn attaches_to_the_existing_resident_and_receives_its_full_snapshot() {
             .expect("client must attach");
     assert_eq!(client.snapshot(), &snapshot());
     client.close().await;
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -322,7 +322,7 @@ async fn submits_prompts_and_receives_monotonic_events() {
         ]
     );
     client.close().await;
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -352,7 +352,7 @@ async fn transfers_writable_ownership_to_the_newest_console_client() {
         .await
         .expect("new owner may prompt");
     second.close().await;
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -397,7 +397,7 @@ async fn rejects_protocol_and_service_mismatches() {
         serde_json::from_str::<Value>(&line).unwrap(),
         json!({"type": "error", "code": "service_mismatch", "message": "Resident console service mismatch"})
     );
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -429,7 +429,7 @@ async fn requires_attach_and_rejects_invalid_messages() {
     assert_eq!(lines[3]["message"], "Invalid resident console message");
     assert_eq!(lines[4]["type"], "attached");
     assert_eq!(lines[5]["code"], "invalid_message");
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -459,7 +459,7 @@ async fn reports_prompt_rejections_and_rejects_duplicate_ids() {
         client.prompt("p3", "text").await.expect_err("closed client"),
         "Resident console is closed"
     );
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -473,14 +473,14 @@ async fn rejects_an_active_socket_and_recovers_a_stale_one() {
         second.start().await.expect_err("active socket"),
         format!("Resident console socket is already active: {path}")
     );
-    first.close().await.unwrap();
+    first.close().unwrap();
 
     std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
     let stale = std::os::unix::net::UnixListener::bind(&path).unwrap();
     drop(stale);
     let third = ResidentConsoleServer::new(options(&path, Arc::clone(&host)));
     third.start().await.expect("stale socket must be replaced");
-    third.close().await.unwrap();
+    third.close().unwrap();
 }
 
 #[tokio::test]
@@ -563,7 +563,7 @@ async fn final_resident_prompt_is_acknowledged_before_socket_eof() {
         0,
         "socket closes after acknowledgement"
     );
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -600,7 +600,7 @@ async fn sends_a_prompt_when_utf8_is_split_between_socket_reads() {
         "prompt_accepted"
     );
     assert_eq!(host.prompts(), vec![(JsString::from("split"), JsString::from("café"))]);
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[tokio::test]
@@ -678,7 +678,7 @@ async fn notifies_disconnect_listeners_registered_after_the_client_closed() {
         .expect("disconnect callback must send its result");
 
     assert_eq!(error, None);
-    server.close().await.unwrap();
+    server.close().unwrap();
 }
 
 #[test]
@@ -704,7 +704,7 @@ async fn close_destroys_open_connections_so_they_cannot_submit_prompts() {
     assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["type"], "attached");
 
     // Frozen close() destroys every socket: the connection must not keep serving the closed server.
-    server.close().await.unwrap();
+    server.close().unwrap();
     let stream = reader.get_mut();
     let _ = stream.write_all(attach).await;
     let _ = stream

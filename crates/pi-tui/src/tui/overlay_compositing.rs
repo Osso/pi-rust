@@ -27,12 +27,12 @@ impl TuiBase {
                 let entry = entry.borrow();
                 (entry.component.clone(), entry.options.clone())
             };
-            let first = self.resolve_overlay_layout(options.as_ref(), 0, term_width, term_height);
+            let first = Self::resolve_overlay_layout(options.as_ref(), 0, term_width, term_height);
             let mut overlay_lines = component.borrow_mut().render(first.width);
             if overlay_lines.len() > first.max_height {
                 overlay_lines.truncate(first.max_height);
             }
-            let layout = self.resolve_overlay_layout(options.as_ref(), overlay_lines.len(), term_width, term_height);
+            let layout = Self::resolve_overlay_layout(options.as_ref(), overlay_lines.len(), term_width, term_height);
             min_lines_needed = min_lines_needed.max((layout.row as usize) + overlay_lines.len());
             rendered.push((overlay_lines, layout.row, layout.col, first.width));
         }
@@ -60,7 +60,6 @@ impl TuiBase {
     }
 
     pub(super) fn resolve_overlay_layout(
-        &self,
         options: Option<&OverlayOptions>,
         overlay_height: usize,
         term_width: usize,
@@ -131,7 +130,7 @@ impl TuiBase {
         }
     }
 
-    pub(crate) fn apply_line_resets(&self, lines: &mut [JsString]) {
+    pub(crate) fn apply_line_resets(lines: &mut [JsString]) {
         for line in lines.iter_mut() {
             if !is_image_line(&*line) {
                 let without_cursor_markers = line.replace(CURSOR_MARKER, "");
@@ -140,7 +139,7 @@ impl TuiBase {
         }
     }
 
-    pub(crate) fn extract_cursor_position(&self, lines: &mut [JsString], height: usize) -> Option<CursorPosition> {
+    pub(crate) fn extract_cursor_position(lines: &mut [JsString], height: usize) -> Option<CursorPosition> {
         let viewport_top = lines.len().saturating_sub(height);
         for row in (viewport_top..lines.len()).rev() {
             let line = &lines[row];

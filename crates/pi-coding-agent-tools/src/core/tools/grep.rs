@@ -249,7 +249,7 @@ async fn execute_grep(
 ) -> Result<AgentToolResult, ToolError> {
     let input = parse_grep_input(&params)?;
     check_aborted(signal.as_ref())?;
-    let Some(rg_path) = ensure_tool(Tool::Rg, true).await else {
+    let Some(rg_path) = ensure_tool(Tool::Rg, true) else {
         return Err(ToolError::new("ripgrep (rg) is not available on PATH"));
     };
     let search = prepare_grep_search(input, cwd, operations.as_ref()).await?;

@@ -74,7 +74,7 @@ impl InteractiveMode {
         self.default_editor.borrow_mut().on_paste_image = Some(Rc::new(move || {
             let mode = Rc::clone(&paste_mode);
             tokio::task::spawn_local(async move {
-                mode.handle_clipboard_paste().await;
+                mode.handle_clipboard_paste();
             });
         }));
         self.default_editor.borrow_mut().on_action(
@@ -186,10 +186,8 @@ impl InteractiveMode {
 
         // Load changelog (only show new entries, skip for resumed sessions).
         *self.changelog_markdown.borrow_mut() = self.get_changelog_for_display().map_err(CallbackError::from)?;
-        let (fd_path, _rg_path) = tokio::join!(
-            crate::utils::tools_manager::ensure_tool(crate::utils::tools_manager::Tool::Fd, false),
-            crate::utils::tools_manager::ensure_tool(crate::utils::tools_manager::Tool::Rg, false),
-        );
+        let fd_path = crate::utils::tools_manager::ensure_tool(crate::utils::tools_manager::Tool::Fd, false);
+        crate::utils::tools_manager::ensure_tool(crate::utils::tools_manager::Tool::Rg, false);
         *self.fd_path.borrow_mut() = fd_path;
         self.print_model_scope()?;
         self.render_widgets();
@@ -319,7 +317,7 @@ impl InteractiveMode {
                 ),
             )
         });
-        let expanded_instructions = self.expanded_startup_instructions();
+        let expanded_instructions = Self::expanded_startup_instructions();
         let onboarding = with_theme(|theme| {
             theme.fg(
                 ThemeColor::Dim,
@@ -362,7 +360,7 @@ impl InteractiveMode {
         header.add_child(component(Spacer::new(1)));
     }
 
-    pub(super) fn expanded_startup_instructions(&self) -> JsString {
+    pub(super) fn expanded_startup_instructions() -> JsString {
         JsString::join(
             [
                 key_hint("app.interrupt", "to interrupt"),

@@ -40,7 +40,7 @@ impl CompactionSummaryMessageComponent {
         self.container.clear();
 
         let token_summary = format_compaction_token_summary(&self.message);
-        let duration_text = self.message.duration_ms.and_then(format_compaction_duration);
+        let duration_text = self.message.duration_ms.map(format_compaction_duration);
         let duration_suffix = duration_text.map_or_else(JsString::default, |text| js_format!(" in {}", text));
         let remote_result_suffix = self
             .message
@@ -86,14 +86,11 @@ fn format_token_count(tokens: f64) -> JsString {
     js_format!("{}k", to_fixed(tokens / 1000.0, 1))
 }
 
-fn format_compaction_duration(duration_ms: f64) -> Option<JsString> {
+fn format_compaction_duration(duration_ms: f64) -> JsString {
     if duration_ms < 1000.0 {
-        return Some(js_format!(
-            "{}ms",
-            pi_js_compat::number::js_number_to_string(duration_ms)
-        ));
+        return js_format!("{}ms", pi_js_compat::number::js_number_to_string(duration_ms));
     }
-    Some(js_format!("{}s", to_fixed(duration_ms / 1000.0, 1)))
+    js_format!("{}s", to_fixed(duration_ms / 1000.0, 1))
 }
 
 impl Component for CompactionSummaryMessageComponent {

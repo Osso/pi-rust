@@ -123,7 +123,7 @@ pub async fn run_print_mode(runtime: AgentSessionRuntime, options: PrintModeOpti
         shutdown_result: Mutex::new(None),
     });
     let signal_tasks = register_signal_handlers(Arc::clone(&state))?;
-    set_rebind_session(&state).await;
+    set_rebind_session(&state);
 
     let outcome = run_print_body(&state, &options).await;
     state.dispose_and_flush().await?;
@@ -288,7 +288,7 @@ fn write_json_line<T: serde::Serialize>(value: &T) {
     write_raw_stdout(&line);
 }
 
-async fn set_rebind_session(state: &Arc<PrintState>) {
+fn set_rebind_session(state: &Arc<PrintState>) {
     let handler_state = Arc::downgrade(state);
     let handler: crate::core::agent_session_runtime::RebindSessionHandler = Arc::new(move |session| {
         let handler_state = handler_state.clone();

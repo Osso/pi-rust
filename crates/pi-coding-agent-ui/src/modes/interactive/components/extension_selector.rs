@@ -78,7 +78,7 @@ impl ExtensionSelectorComponent {
             component(dynamic_border()),
         ]);
 
-        let mut selector = Self {
+        let selector = Self {
             options,
             selected_index: 0,
             container,
@@ -93,7 +93,7 @@ impl ExtensionSelectorComponent {
         selector
     }
 
-    fn update_list(&mut self) {
+    fn update_list(&self) {
         let mut list_container = self.list_container.borrow_mut();
         list_container.clear();
         let start = self

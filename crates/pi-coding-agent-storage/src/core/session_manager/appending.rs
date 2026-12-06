@@ -22,7 +22,7 @@ impl SessionManager {
             mailbox_store_refs,
             id: generate_id(&self.by_id)?,
             parent_id: self.leaf_id.clone(),
-            timestamp: self.timestamp(),
+            timestamp: Self::timestamp(),
             message: Box::new(message),
         }));
         self.append_entry(entry)
@@ -32,7 +32,7 @@ impl SessionManager {
         let entry = SessionEntry::Known(KnownSessionEntry::ThinkingLevelChange(ThinkingLevelChangeEntry {
             id: generate_id(&self.by_id)?,
             parent_id: self.leaf_id.clone(),
-            timestamp: self.timestamp(),
+            timestamp: Self::timestamp(),
             thinking_level: thinking_level.to_owned(),
         }));
         self.append_entry(entry)
@@ -46,7 +46,7 @@ impl SessionManager {
         let entry = SessionEntry::Known(KnownSessionEntry::ModelChange(ModelChangeEntry {
             id: generate_id(&self.by_id)?,
             parent_id: self.leaf_id.clone(),
-            timestamp: self.timestamp(),
+            timestamp: Self::timestamp(),
             provider: provider.to_owned(),
             model_id: model_id.to_owned(),
         }));
@@ -64,7 +64,7 @@ impl SessionManager {
         let entry = SessionEntry::Known(KnownSessionEntry::Compaction(CompactionEntry {
             id: generate_id(&self.by_id)?,
             parent_id: self.leaf_id.clone(),
-            timestamp: self.timestamp(),
+            timestamp: Self::timestamp(),
             summary: summary.to_owned(),
             first_kept_entry_id: first_kept_entry_id.to_owned(),
             tokens_before,
@@ -137,7 +137,7 @@ impl SessionManager {
             data,
             id: generate_id(&self.by_id)?,
             parent_id: self.leaf_id.clone(),
-            timestamp: self.timestamp(),
+            timestamp: Self::timestamp(),
         }));
         self.append_entry(entry)
     }
@@ -156,7 +156,7 @@ impl SessionManager {
             details,
             id: generate_id(&self.by_id)?,
             parent_id: self.leaf_id.clone(),
-            timestamp: self.timestamp(),
+            timestamp: Self::timestamp(),
         }));
         self.append_entry(entry)
     }
@@ -169,7 +169,7 @@ impl SessionManager {
         if !self.by_id.contains_key(target_id) {
             return Err(error(JsString::from("Entry ") + target_id + " not found"));
         }
-        let timestamp = self.timestamp();
+        let timestamp = Self::timestamp();
         let entry = SessionEntry::Known(KnownSessionEntry::Label(LabelEntry {
             id: generate_id(&self.by_id)?,
             parent_id: self.leaf_id.clone(),

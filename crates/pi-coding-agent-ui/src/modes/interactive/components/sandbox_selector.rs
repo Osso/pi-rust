@@ -185,7 +185,7 @@ impl SandboxSelectorComponent {
         self.update_list();
     }
 
-    fn update_list(&mut self) {
+    fn update_list(&self) {
         let mut list_container = self.list_container.borrow_mut();
         list_container.clear();
         list_container.add_child(component(Text::new(

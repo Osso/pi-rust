@@ -196,7 +196,7 @@ pub(super) fn persist_multi_agent_steering_mutation(
         message: Box::new(build_steering_mailbox_message(
             input,
             &JsString::from(format!("message_{message_number}")),
-        )?),
+        )),
     }))
 }
 
@@ -257,8 +257,8 @@ pub(super) fn compare_and_persist_steering_agent(
 pub(super) fn build_steering_mailbox_message(
     input: &CommitMultiAgentSteeringMutationInput,
     message_id: &JsString,
-) -> Result<AgentMailboxMessage, ControlDbError> {
-    Ok(AgentMailboxMessage {
+) -> AgentMailboxMessage {
+    AgentMailboxMessage {
         extra: js_json::JsObject::new(),
         body: Some(input.body.clone()),
         created_at: input.updated_at.clone().into(),
@@ -273,13 +273,13 @@ pub(super) fn build_steering_mailbox_message(
         to_agent_id: input.agent_id.clone(),
         updated_at: Some(input.updated_at.clone().into()),
         error: None,
-    })
+    }
 }
 
 pub(super) fn prepare_steering_mailbox_message(
     input: &CommitMultiAgentSteeringMutationInput,
 ) -> Result<PreparedSteeringMailboxMessage, ControlDbError> {
-    let message = build_steering_mailbox_message(input, &JsString::from(STEERING_MESSAGE_ID_PLACEHOLDER))?;
+    let message = build_steering_mailbox_message(input, &JsString::from(STEERING_MESSAGE_ID_PLACEHOLDER));
     let message_value = js_json::to_value(&message).map_err(|error| ControlDbError::new(error.to_string()))?;
     let mailbox_input = EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: None,

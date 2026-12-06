@@ -85,7 +85,7 @@ pub fn extension_for_image_mime_type(mime_type: impl Into<JsString>) -> Option<&
 
 /// Native clipboard failures and synchronous argument-validation throws reject.
 /// Failed command results and unsupported conversion failures return no image.
-pub async fn read_clipboard_image(
+pub fn read_clipboard_image(
     environment: &ClipboardEnvironment,
     native: Option<&dyn ClipboardModule>,
 ) -> Result<Option<ClipboardImage>, CallbackError> {

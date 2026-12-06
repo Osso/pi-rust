@@ -709,7 +709,7 @@ impl BridgeProvider {
         .map_err(CallbackError::new)
     }
 
-    fn mcp_manifest(&self, context: &Context) -> Result<Option<JsValue>, CallbackError> {
+    fn mcp_manifest(context: &Context) -> Result<Option<JsValue>, CallbackError> {
         let tools: Vec<_> = context
             .tools
             .as_deref()
@@ -772,7 +772,7 @@ impl BridgeProvider {
                         .as_ref()
                         .is_some_and(|tools| tools.iter().any(|tool| tool.name == "read")),
                 )?,
-            mcp_manifest: self.mcp_manifest(context)?,
+            mcp_manifest: Self::mcp_manifest(context)?,
             cli_debug: Some(logs.cli(tag, profile)?),
             executable: self.executable.clone()?,
             cwd,
@@ -1644,13 +1644,9 @@ fn persist_query_session(
     Ok(())
 }
 
-fn record_query_attempt_auth(
-    launch: &LaunchOptions,
-    actor: &QueryActor,
-    attempt: &Result<(), CallbackError>,
-) -> Result<(), CallbackError> {
+fn record_query_attempt_auth(launch: &LaunchOptions, actor: &QueryActor, attempt: &Result<(), CallbackError>) {
     let Some(profile) = launch.cli_debug.as_ref().and_then(|debug| debug.profile.as_ref()) else {
-        return Ok(());
+        return;
     };
     let error = actor
         .decoder
@@ -1658,11 +1654,10 @@ fn record_query_attempt_auth(
         .error_message
         .as_ref()
         .or_else(|| attempt.as_ref().err().map(|error| &error.message));
-    super::auth_trace::record(profile, "settled", Some("isolated"))?;
+    super::auth_trace::record(profile, "settled", Some("isolated"));
     if let Some(error) = error {
-        super::auth_trace::record_failure(profile, error)?;
+        super::auth_trace::record_failure(profile, error);
     }
-    Ok(())
 }
 
 fn can_replay_quota_rejection(actor: &QueryActor, options: &SimpleStreamOptions) -> bool {
@@ -1731,10 +1726,8 @@ async fn run_with_quota_replay(
     };
 
     loop {
-        let mut attempt = actor.run(&launch, context, options).await;
-        if let Err(error) = record_query_attempt_auth(&launch, actor, &attempt) {
-            attempt = Err(error);
-        }
+        let attempt = actor.run(&launch, context, options).await;
+        record_query_attempt_auth(&launch, actor, &attempt);
         if !can_replay_quota_rejection(actor, options) {
             return (attempt, launch.preserve_shared_session);
         }

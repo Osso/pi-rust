@@ -90,7 +90,10 @@ fn read_realpath(mut path: JsString) -> Result<JsString, PathError> {
             known_hard.insert(base);
             continue;
         }
-        let identity = link_identity(&metadata);
+        #[cfg(unix)]
+        let identity = Some(link_identity(&metadata));
+        #[cfg(not(unix))]
+        let identity = None;
         let target = if let Some(target) = identity.and_then(|identity| seen_links.get(&identity)) {
             target.clone()
         } else {
@@ -111,17 +114,10 @@ fn read_realpath(mut path: JsString) -> Result<JsString, PathError> {
     Ok(path)
 }
 
-fn link_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Some((metadata.dev(), metadata.ino()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-        None
-    }
+#[cfg(unix)]
+fn link_identity(metadata: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (metadata.dev(), metadata.ino())
 }
 
 fn is_pipe_or_socket(metadata: &std::fs::Metadata) -> bool {

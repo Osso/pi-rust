@@ -177,7 +177,7 @@ impl SessionManager {
         let entry = SessionEntry::Known(KnownSessionEntry::BranchSummary(BranchSummaryEntry {
             id: generate_id(&self.by_id)?,
             parent_id: branch_from_id.cloned(),
-            timestamp: self.timestamp(),
+            timestamp: Self::timestamp(),
             from_id,
             summary: summary.to_owned(),
             details,
@@ -227,7 +227,7 @@ impl SessionManager {
         let path_without_labels = rechain_path_without_labels(&path);
 
         let new_session_id: JsString = uuidv7().into();
-        let timestamp = self.timestamp();
+        let timestamp = Self::timestamp();
         let new_session_file = fork_session_file_path(&self.session_dir, &timestamp, &new_session_id);
         let header = SessionHeader::new(
             new_session_id.clone(),
@@ -283,7 +283,7 @@ impl SessionManager {
         let Some(session_file) = self.session_file.clone() else {
             return Ok(());
         };
-        self.write_entries(&session_file, &self.file_entries, true)?;
+        Self::write_entries(&session_file, &self.file_entries, true)?;
         self.flushed = true;
         Ok(())
     }

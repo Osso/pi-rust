@@ -212,7 +212,7 @@ fn bash_execution_message_to_llm(object: &JsObject) -> Result<Option<Message>, A
         timestamp: timestamp_field(object)?,
         exclude_from_context: None,
     };
-    Ok(Some(text_message(bash_execution_to_text(&message), &message)?))
+    Ok(Some(text_message(bash_execution_to_text(&message), &message)))
 }
 
 fn custom_content_message(object: &JsObject) -> Result<Message, AgentError> {
@@ -262,14 +262,14 @@ fn compaction_summary_message(object: &JsObject) -> Result<Message, AgentError> 
     }))
 }
 
-fn text_message(text: JsString, message: &BashExecutionMessage) -> Result<Message, AgentError> {
-    Ok(Message::User(UserMessage {
+fn text_message(text: JsString, message: &BashExecutionMessage) -> Message {
+    Message::User(UserMessage {
         role: UserRole::Tag,
         content: UserContent::Blocks(vec![TextOrImageContent::Text(TextContent::new(text))]),
         input_source: None,
         provider_native: None,
         timestamp: message.timestamp,
-    }))
+    })
 }
 
 /// `typeof content === "string" ? [{ type: "text", text: content }] : content`.

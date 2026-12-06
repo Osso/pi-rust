@@ -3,7 +3,7 @@ use super::*;
 impl InteractiveMode {
     /// Builds the interactive mode. Must run inside a tokio runtime context
     /// because [`FooterDataProvider`] captures the current runtime handle.
-    pub async fn new(
+    pub fn new(
         runtime: AgentSessionRuntime,
         options: InteractiveModeOptions,
         terminal: Option<Rc<RefCell<dyn Terminal>>>,
