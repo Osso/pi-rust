@@ -19,7 +19,7 @@ Flag defaults follow extension ownership and final load order. [Traceability](..
 - `crates/pi-coding-agent-tools/src/core/extensions/flag_defaults.rs`: final-order default application.
 - `crates/pi-coding-agent-tools/src/core/extensions/extension_runtime.rs`: registered-name ownership, value removal, and rollback snapshots.
 - `crates/pi-coding-agent-tools/src/core/extensions/types.rs`: records flag definitions and registration-time ownership.
-- `crates/pi-coding-agent-tools/src/core/resource_loader.rs`: applies defaults after rebuilding the final pre-trust extension order.
+- `crates/pi-coding-agent-tools/src/core/resource_loader/extension_sets.rs`: applies defaults after rebuilding the final pre-trust extension order.
 
 ## Tests asserting this spec
 
