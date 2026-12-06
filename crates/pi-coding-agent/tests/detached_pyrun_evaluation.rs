@@ -802,6 +802,54 @@ async fn detaches_to_a_handle_while_the_runner_keeps_running() {
     runner.wait().expect("reap runner");
 }
 
+/// A session restart re-runs a tool call that never saved its result. If that call had already detached,
+/// its live runner is owned by a background job: resuming must report the job, not observe the runner
+/// again and later fail to register it a second time with `agent_exists`.
+#[tokio::test]
+async fn resuming_an_already_detached_live_runner_reports_its_background_job() {
+    let fixture = fixture("resume-detached").await;
+    let artifact = write_artifact(&fixture, "pyrun_1", Some("detach-call"), "original code", "");
+    let mut runner = spawn_live_runner(&artifact, "import time\ntime.sleep(30)\n");
+    let runner_identity = read_process_identity(runner.id()).expect("runner identity");
+    set_runner_process_identity(&artifact, runner_identity.clone());
+    let registry = Arc::new(ToolDetachRegistry::new());
+    let mut input = evaluation_input(&fixture, "pyrun_1", "original code", Some("detach-call"));
+    input.detach_registry = Arc::clone(&registry);
+    let evaluation = tokio::spawn(run_durable_detachable_pyrun_evaluation(input));
+    wait_for(|| registry.has_running(), "foreground observation").await;
+    assert!(registry.detach_running().expect("first detach"));
+    evaluation.await.expect("join").expect("detached");
+
+    let resumed_registry = Arc::new(ToolDetachRegistry::new());
+    let mut resumed = evaluation_input(&fixture, "pyrun_1", "original code", Some("detach-call"));
+    resumed.detach_registry = Arc::clone(&resumed_registry);
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        run_durable_detachable_pyrun_evaluation(resumed),
+    )
+    .await;
+    let runner_alive = runner.try_wait().unwrap().is_none();
+    let agent = read_multi_agent_agent(&fixture.control_db_path, &fixture.session_path, "pyrun_1")
+        .expect("read")
+        .expect("agent");
+    let _ = pi_coding_agent::core::detached_bash_runner::terminate_foreground_runner(
+        runner_identity.pid,
+        rustix::process::Signal::KILL,
+    );
+    runner.wait().expect("reap runner");
+
+    let result = result
+        .expect("resume must not observe the detached runner")
+        .expect("resumed");
+    let details = result.details.as_ref().expect("details");
+    assert_eq!(details["type"], json!("detached"));
+    assert_eq!(details["backgroundJobId"], json!("pyrun_1"));
+    assert!(!resumed_registry.has_running());
+    assert!(runner_alive);
+    assert_eq!(agent.lifecycle, AgentLifecycle::Running);
+    assert_eq!(agent.revision, 1);
+}
+
 #[tokio::test]
 async fn aborts_a_foreground_runner_when_the_signal_aborted() {
     let fixture = fixture("abort-live").await;

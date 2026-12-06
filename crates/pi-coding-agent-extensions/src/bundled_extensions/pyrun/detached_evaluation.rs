@@ -634,6 +634,10 @@ pub async fn run_durable_detachable_pyrun_evaluation(
         Some(RestoredRunner::Lost(records, output_path)) => {
             return format_lost_pyrun_runtime(&input.params, &records, &output_path);
         }
+        Some(RestoredRunner::Detached { output_path }) => {
+            let job_id = input.agent_id.clone().unwrap_or_default();
+            return Ok(detached_result(&input.params, &job_id, &output_path));
+        }
         Some(RestoredRunner::Resume(runner)) => *runner,
         None => {
             let socket_path = ensure_pyrun_session_proxy(&input).await?;

@@ -1877,7 +1877,9 @@ async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session(
             .to_string()
             .contains("Pyrun runner exited before producing a result")
     );
-    let already_finished = context.to_string().contains("job-finished");
+    // Shutdown detached the call, so the resumed call reports its background job unless the job already
+    // finished; the detached result echoes the code, so look for the detach notice, not the output.
+    let already_finished = !context.to_string().contains("moved to background");
     reply_with_tool(
         request,
         "resumed",

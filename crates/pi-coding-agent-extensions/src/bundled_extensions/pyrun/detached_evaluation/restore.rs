@@ -79,6 +79,10 @@ pub(super) enum RestoredRunner {
         result: Box<CanonicalPyrunEvalResult>,
     },
     Lost(Vec<Value>, JsString),
+    /// The call already detached: its live runner belongs to a background job.
+    Detached {
+        output_path: JsString,
+    },
     Resume(Box<LaunchedRunner>),
 }
 
@@ -188,6 +192,12 @@ pub(super) fn restore_pyrun_candidate(
     }
     if !is_process_identity_alive(&manifest.data.runner_process_identity) {
         return Ok(RestoredRunner::Lost(records, manifest.data.artifacts.output_path));
+    }
+    // The activation is written only after the job's ownership is registered.
+    if exists_sync(&manifest.data.activation_path) {
+        return Ok(RestoredRunner::Detached {
+            output_path: manifest.data.artifacts.output_path,
+        });
     }
     let script_path = node_join(&candidate.directory, "script.py");
     if !exists_sync(&script_path) {
