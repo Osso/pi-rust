@@ -23,7 +23,7 @@ The frozen `coding-agent/src/core/agent-session-tool-approval.ts` module routes 
 - `crates/pi-coding-agent-core/src/core/agent_session.rs` — approval sequencing, reviewer construction, request payloads, and thinking-timeout deadline.
 - `crates/pi-coding-agent-tools/src/core/extensions/types.rs` — live authority registration state and `ExtensionApi` method.
 - `crates/pi-coding-agent-tools/src/core/extensions/loader.rs` — registration initialization and shared path options.
-- `crates/pi-coding-agent-tools/src/core/extensions/runner.rs` — target lookup and handler dispatch.
+- `crates/pi-coding-agent-tools/src/core/extensions/runner/emission.rs` — target lookup and handler dispatch.
 
 ## Tests asserting this spec
 

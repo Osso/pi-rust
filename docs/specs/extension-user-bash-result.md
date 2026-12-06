@@ -15,7 +15,7 @@ See the [porting traceability map](../porting/traceability/user-bash-result.md).
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-tools/src/core/extensions/runner.rs` — validate results, report failures, and return handler errors.
+- `crates/pi-coding-agent-tools/src/core/extensions/runner.rs` and `runner/emission.rs` — validate results, report failures, and return handler errors.
 - `crates/pi-coding-agent-tools/src/core/extensions/types.rs` — typed `UserBashEventResult` carrier.
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs` — stop command handling after a reported routing failure.
 - `crates/pi-coding-agent/tests/support/interactive_audit_native.rs` — interactive failure, invalid-result, and missing-`exitCode` behavior.

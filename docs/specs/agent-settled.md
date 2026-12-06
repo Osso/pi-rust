@@ -18,7 +18,7 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 
 - `crates/pi-coding-agent-core/src/core/agent_session.rs`: session event, final dispatch boundary, and extension-event request.
 - `crates/pi-coding-agent-tools/src/core/extensions/types.rs`: extension event payload, registration, and handler list.
-- `crates/pi-coding-agent-tools/src/core/extensions/runner.rs`: extension event dispatch.
+- `crates/pi-coding-agent-tools/src/core/extensions/runner/emission.rs`: extension event dispatch.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: unchanged generic session-event serialization.
 
 ## Tests asserting this spec
