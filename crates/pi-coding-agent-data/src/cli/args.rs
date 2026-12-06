@@ -658,6 +658,8 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
   {app} extensions                List extensions loaded for the current session
   {app} config                    Open TUI to enable/disable package resources
   {app} <command> --help          Show help for install/remove/uninstall/update/list
+  Other commands must come first: after an option, `sessions archive` is a message.
+  tools, extensions and login also work after options.
 
 {options}
   --provider <name>              Provider to search for --model (requires --model)

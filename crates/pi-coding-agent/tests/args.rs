@@ -65,6 +65,21 @@ fn command_words_are_positional_after_messages_files_or_print() {
 }
 
 #[test]
+fn subcommands_other_than_metadata_commands_are_messages_after_options() {
+    let archive = parse(&["--offline", "sessions", "archive"]);
+    assert_eq!(archive.offline, Some(true));
+    assert_eq!(archive.messages, messages(&["sessions", "archive"]));
+
+    let tools = parse(&["--offline", "tools"]);
+    assert_eq!(tools.list_tools, Some(true));
+    assert!(tools.messages.is_empty());
+
+    let help = print_help(&[]);
+    assert!(help.contains("Other commands must come first: after an option, `sessions archive` is a message."));
+    assert!(help.contains("tools, extensions and login also work after options."));
+}
+
+#[test]
 fn parses_login_provider_and_missing_provider() {
     let login = parse(&["login", "openai-codex-gc"]);
     assert_eq!(login.login_provider.as_deref(), Some("openai-codex-gc"));
