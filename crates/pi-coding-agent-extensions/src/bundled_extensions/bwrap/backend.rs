@@ -129,6 +129,11 @@ fn build_bwrap_arguments(
     for path in options.extra_read_only_paths.as_deref().unwrap_or_default() {
         arguments.extend(build_read_only_mount_arguments(path, cwd)?);
     }
+    arguments.extend(build_git_mount_arguments(
+        cwd,
+        options.profile,
+        options.home_dir.as_ref(),
+    )?);
     arguments.extend(build_workspace_mount_arguments(cwd, options.profile));
     // The sandbox root is a tmpfs; without this, writes outside the mounts succeed and vanish on exit.
     arguments.extend(["--remount-ro", "/"].into_iter().map(JsString::from));
@@ -594,6 +599,57 @@ fn build_workspace_mount_arguments(workspace: &JsString, profile: BwrapSandboxPr
     let mut arguments = create_parent_directory_arguments(workspace);
     arguments.extend([bind_mode.into(), workspace.clone(), workspace.clone()]);
     arguments
+}
+
+/// Binds the git common dir of a worktree or subdirectory cwd with the workspace's mode, so git works there.
+/// `workspace-write` also binds `~/.worktrees` writable, so worktrees can be created and used.
+fn build_git_mount_arguments(
+    cwd: &JsString,
+    profile: BwrapSandboxProfile,
+    home_dir: Option<&JsString>,
+) -> Result<Vec<JsString>, JsString> {
+    let writable = profile.0 == SandboxProfileName::WorkspaceWrite;
+    let mut mounts = Vec::new();
+    if let Some(common_dir) = find_git_common_dir(Path::new(&encode_node_utf8(cwd))) {
+        mounts.push(common_dir);
+    }
+    if writable {
+        let home = match home_dir {
+            Some(home) => home.clone(),
+            None => pi_js_compat::node_os::homedir().map_err(|error| error.message)?,
+        };
+        let worktrees = Path::new(&encode_node_utf8(&home)).join(".worktrees");
+        if worktrees.is_dir() {
+            mounts.push(worktrees);
+        }
+    }
+    let bind_mode = if writable { "--bind" } else { "--ro-bind" };
+    let mut arguments = Vec::new();
+    for mount in mounts.iter().filter(|mount| !mount.starts_with(encode_node_utf8(cwd))) {
+        let mount = JsString::from(mount.to_string_lossy().into_owned());
+        arguments.extend(create_parent_directory_arguments(&mount));
+        arguments.extend([bind_mode.into(), mount.clone(), mount]);
+    }
+    Ok(arguments)
+}
+
+/// Resolves the nearest `.git` above `cwd` to the directory holding refs and objects:
+/// the `.git` directory itself, or for a worktree/submodule `.git` file its gitdir's `commondir`.
+fn find_git_common_dir(cwd: &Path) -> Option<std::path::PathBuf> {
+    let dot_git = cwd
+        .ancestors()
+        .map(|directory| directory.join(".git"))
+        .find(|path| path.exists())?;
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    let content = std::fs::read_to_string(&dot_git).ok()?;
+    let git_dir = dot_git.parent()?.join(content.strip_prefix("gitdir:")?.trim());
+    let common_dir = match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(relative) => git_dir.join(relative.trim()),
+        Err(_) => git_dir,
+    };
+    std::fs::canonicalize(common_dir).ok()
 }
 
 fn create_parent_directory_arguments(path: &JsString) -> Vec<JsString> {
