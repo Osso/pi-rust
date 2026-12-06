@@ -67,7 +67,9 @@ async fn real_fixture_process_and_native_tui_exchange_rpc_and_clean_up() {
     let terminal = Rc::new(RefCell::new(TerminalFixture::default()));
     let input = terminal.clone();
     let driver = async move {
-        tokio::time::sleep(std::time::Duration::from_millis(850)).await;
+        // Type only once the input dialog is shown; a fixed delay lost the keystrokes under load
+        // and left the fixture blocked on stdin.
+        wait_for_terminal_text(&input, "Fixture name").await;
         input
             .borrow_mut()
             .events
@@ -105,7 +107,8 @@ async fn real_fixture_process_and_native_tui_exchange_rpc_and_clean_up() {
 }
 
 async fn wait_for_terminal_text(terminal: &Rc<RefCell<TerminalFixture>>, text: &str) {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    // Hang guard only: the fixture processes start slowly when the whole suite runs.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     while !terminal.borrow().written.contains(text) {
         assert!(
             tokio::time::Instant::now() < deadline,

@@ -123,7 +123,9 @@ async fn daemon_request(
 }
 
 async fn daemon_response(client: &mut tokio::io::BufReader<UnixStream>, id: &serde_json::Value) -> serde_json::Value {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    // Hang guard only. Same budget as `daemon_event`: responses also carry the
+    // 9.6 MB attach snapshot, which took >20 s in debug builds at 96 test threads.
+    tokio::time::timeout(Duration::from_secs(120), async {
         loop {
             let mut line = String::new();
             assert_ne!(client.read_line(&mut line).await.unwrap(), 0);
