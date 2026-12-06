@@ -25,7 +25,7 @@ Preserve valid runtime output properties from pinned Anthropic Messages, shared 
 
 - `crates/pi-ai/src/types.rs`: optional content fields and constructor absence.
 - `crates/pi-ai/src/api/anthropic_messages.rs`: source-matching scratch lifecycle.
-- `crates/pi-ai/src/api/openai_responses_shared.rs`: native tool scratch authority and start/delta/done lifecycle.
+- `crates/pi-ai/src/api/openai_responses_shared/stream.rs`: native tool scratch authority and start/delta/done lifecycle.
 - `crates/pi-ai/src/api/openai_responses.rs` and `crates/pi-ai/src/api/openai_codex_responses.rs`: failure cleanup at the owning provider boundary.
 - Existing workspace struct literals: mechanical `None` initialization only.
 

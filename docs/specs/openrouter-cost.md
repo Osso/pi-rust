@@ -18,7 +18,7 @@ This feature applies OpenRouter-reported billing totals to streamed OpenAI-compa
 ## Implementation inventory
 
 - `crates/pi-ai/src/utils/openrouter_cost.rs` — reported-cost selection and validation.
-- `crates/pi-ai/src/api/openai_completions.rs` — applies reported accounting to streamed usage.
+- `crates/pi-ai/src/api/openai_completions/stream.rs` — applies reported accounting to streamed usage.
 
 ## Tests asserting this spec
 

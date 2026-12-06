@@ -18,7 +18,7 @@ The frozen `coding-agent/src/core/agent-session-tool-call.ts` implements the `pi
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-core/src/core/agent_session.rs` — checks call eligibility, prepares the synthetic call, runs hooks, executes the tool, and merges the after-hook result.
+- `crates/pi-coding-agent-core/src/core/agent_session/active_tool_call.rs` — checks call eligibility, prepares the synthetic call, runs hooks, executes the tool, and merges the after-hook result.
 - `crates/pi-coding-agent/tests/agent_session_tool_call.rs` — tests the programmatic call boundary and hook lifecycle.
 - `crates/pi-coding-agent/tests/agent_session.rs` — includes the focused tests and supplies the session fixture.
 

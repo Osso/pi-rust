@@ -18,7 +18,7 @@ The event bus delivers channel events to matching listeners. Extension listeners
 ## Implementation inventory
 
 - `crates/pi-coding-agent-data/src/core/event_bus.rs`: shared channel dispatch, reloadable listener generations, subscriptions, and error logging.
-- `crates/pi-coding-agent-tools/src/core/extensions/types.rs`: per-extension event wrapper.
+- `crates/pi-coding-agent-tools/src/core/extensions/types/actions.rs`: per-extension event wrapper (`ExtensionEventBus`).
 - `crates/pi-coding-agent-tools/src/core/extensions/extension_runtime.rs`: optional error reporter.
 - `crates/pi-coding-agent-tools/src/core/extensions/runner.rs`: binds the reporter to extension error listeners.
 - `crates/pi-coding-agent-tools/src/core/resource_loader.rs`: renews extension-listener generations after each successful extension-set load.

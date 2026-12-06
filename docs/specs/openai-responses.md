@@ -42,7 +42,7 @@ The direct Azure OpenAI adapter is not part of this contract. See the [direct-pr
 ## Implementation inventory
 
 - `crates/pi-ai/src/api/openai_responses.rs` — OpenAI Responses request, stream, pricing, and failure handling.
-- `crates/pi-ai/src/api/openai_responses_shared.rs` — shared conversion and stream state, including usage mapping, reasoning-signature backfill/replay, and unfinished-call settlement.
+- `crates/pi-ai/src/api/openai_responses_shared.rs` with `messages.rs` and `stream.rs` — shared conversion and stream state, including usage mapping, reasoning-signature backfill/replay, and unfinished-call settlement.
 - `crates/pi-ai/src/types/compat.rs` — Responses compat record.
 - `crates/pi-ai/src/types.rs` — assistant retry delay field and serialization.
 - `crates/pi-ai/src/api/simple_options.rs` — reasoning-level names.

@@ -19,7 +19,7 @@ Frozen `packages/coding-agent/src/core/session-export.ts` at `258073c32` exports
 ## Implementation inventory
 
 - `crates/pi-coding-agent-storage/src/core/session_export.rs` — path resolution, full-branch assembly and JSONL publication.
-- `crates/pi-coding-agent-core/src/core/agent_session.rs` — public `AgentSession::export_to_jsonl` caller.
+- `crates/pi-coding-agent-core/src/core/agent_session/state_access.rs` — public `AgentSession::export_to_jsonl` caller.
 - `crates/pi-coding-agent/src/lib.rs` — root re-export.
 
 ## Tests asserting this spec

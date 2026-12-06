@@ -49,7 +49,7 @@ The Bash tool executes shell commands and can detach running jobs. [Module map](
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-tools/src/core/tools/bash.rs`: definition/execution, local/runner adapters and renderers.
+- `crates/pi-coding-agent-tools/src/core/tools/bash.rs`: definition and execution; `bash/local_exec.rs`, `bash/runner_owned.rs` and `bash/render.rs`: local and runner adapters and renderers.
 - `crates/pi-coding-agent-tools/src/core/bash_executor.rs`: sanitized streaming, spill/error/cancellation result.
 - [Output accumulator](../porting/traceability/output-accumulator.md): default accumulator behavior consumed by bash; configurable API is separately scoped.
 - [Child process](../porting/traceability/child-process.md): shared capture, callbacks, error and deferred spawn boundaries.

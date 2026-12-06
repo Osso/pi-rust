@@ -30,7 +30,7 @@ This spec covers the internal `/model` command, viewed-session command contexts,
 ## Implementation inventory
 
 - `crates/pi-coding-agent-core/src/core/agent_session.rs` — registers `/model`, binds viewed-session resolution, records handled command history, and creates command contexts.
-- `crates/pi-coding-agent-tools/src/core/extensions/types.rs` — provides the command-context model setter and viewed-session accessors.
+- `crates/pi-coding-agent-tools/src/core/extensions/types/context.rs` — provides the command-context model setter and viewed-session accessors.
 - `crates/pi-coding-agent-storage/src/core/session_control_db/sessions.rs` — writes prompt-history entries.
 
 ## Tests asserting this spec
