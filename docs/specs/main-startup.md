@@ -34,7 +34,7 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent/src/main.rs`: startup orchestration and runtime factory.
+- `crates/pi-coding-agent/src/main_runner.rs` and `main_runner/runtime_factory.rs`: startup orchestration and runtime factory.
 - `crates/pi-coding-agent/src/cli/session_picker.rs`: startup picker validation and selection.
 
 ## Tests asserting this spec

@@ -8,7 +8,6 @@ pub mod cli_entry;
 pub use pi_coding_agent_base::{config, utils};
 pub use pi_coding_agent_core::core;
 pub mod internal_runner;
-#[path = "main.rs"]
 pub mod main_runner;
 pub mod migrations;
 pub mod modes;

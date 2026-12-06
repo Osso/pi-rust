@@ -17,7 +17,7 @@ The bundled Daybreak extension follows the [common source pin](../porting/source
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_daybreak.rs` — command, state, persistence and request hook.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/mod.rs` — first-party factory registration.
-- `crates/pi-coding-agent/src/main.rs` — first-party name inventory.
+- `crates/pi-coding-agent/src/main_runner.rs` — first-party name inventory.
 
 ## Tests asserting this spec
 

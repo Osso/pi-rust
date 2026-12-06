@@ -38,7 +38,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/interrupt_session_tool.rs`: local and relay-routed Supervisor interrupt tool.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs`: request prompt summary and renderer.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs`: due-task polling and delivery through `pi_ai::request::Fetch`.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/mod.rs` and `crates/pi-coding-agent/src/main.rs`: first-party factory registration.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/mod.rs` and `crates/pi-coding-agent/src/main_runner/first_party_extensions.rs`: first-party factory registration.
 
 ## Tests asserting this spec
 

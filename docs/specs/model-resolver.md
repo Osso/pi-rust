@@ -27,7 +27,7 @@ Built-in defaults apply only to retained providers; see the [direct-provider rem
 
 - `crates/pi-coding-agent-models/src/core/model_resolver.rs` — matching, scope resolution, CLI resolution, and initial selection.
 - `crates/pi-coding-agent-models/src/core/model_registry.rs` — model availability, auth, and disabled-model predicates.
-- `crates/pi-coding-agent/src/main.rs` — CLI scope options and diagnostics.
+- `crates/pi-coding-agent/src/main_runner.rs` — CLI scope options and diagnostics.
 
 ## Tests asserting this spec
 

@@ -18,7 +18,7 @@ Agent-session prompt images follow frozen `agent-session.ts`: omission and an ex
 
 - `crates/pi-coding-agent-core/src/core/agent_session.rs`: optional prompt images and extension-event propagation.
 - `crates/pi-coding-agent/src/modes/{rpc/rpc_mode.rs,rpc/rpc_mode/input.rs,print_mode.rs}`: RPC and print boundaries.
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs` and `crates/pi-coding-agent/src/main.rs`: initial-image propagation.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs` and `crates/pi-coding-agent/src/main_runner.rs`: initial-image propagation.
 
 ## Tests asserting this spec
 

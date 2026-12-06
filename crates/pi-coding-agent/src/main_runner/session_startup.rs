@@ -1,0 +1,409 @@
+use super::*;
+
+fn report_session_error(error: &SessionManagerError) -> MainFailure {
+    console_error(Chalk::stdout().red(js_format!("Error: {}", error.message())));
+    MainFailure::Exit(MainExit(1))
+}
+
+fn assert_session_transcript_available(path: &JsString) -> Result<(), SessionManagerError> {
+    let transcript_path = crate::core::session_transcript::read_session_transcript_path(path);
+    if !exists_sync(&transcript_path) {
+        return Err(SessionManagerError::new(js_format!(
+            "Session transcript is missing: {}",
+            path
+        )));
+    }
+    Ok(())
+}
+
+fn open_session_or_exit(
+    path: &JsString,
+    cwd: &JsString,
+    session_dir: Option<&JsString>,
+    control_db_path: Option<&JsString>,
+    require_transcript: bool,
+) -> MainResult<SessionManager> {
+    if require_transcript {
+        assert_session_transcript_available(path).map_err(|error| report_session_error(&error))?;
+    }
+    let restored = match control_db_path {
+        Some(db) => crate::core::session_archive_storage::restore_archived_session(db, path)
+            .map_err(|error| report_session_error(&error))?,
+        None => path.clone(),
+    };
+    let transcript_path = crate::core::session_transcript::read_session_transcript_path(&restored);
+    let cwd_override = (!exists_sync(&transcript_path)).then_some(cwd);
+    SessionManager::open_with_control_db(&restored, session_dir, cwd_override, control_db_path)
+        .map_err(|error| report_session_error(&error))
+}
+
+fn fork_session_or_exit(
+    source_path: &JsString,
+    cwd: &JsString,
+    session_dir: Option<&JsString>,
+    session_id: Option<&JsString>,
+) -> MainResult<SessionManager> {
+    SessionManager::fork_from(
+        source_path,
+        cwd,
+        session_dir,
+        session_id.map(|id| NewSessionOptions {
+            id: Some(id.clone()),
+            ..Default::default()
+        }),
+        None,
+    )
+    .map_err(|error| report_session_error(&error))
+}
+
+/// Session loader used by the `--resume` picker.
+struct MainSessionsLoader {
+    cwd: JsString,
+    session_dir: Option<JsString>,
+    control_db_path: Option<JsString>,
+    scope: MainSessionsScope,
+}
+
+#[derive(Clone, Copy)]
+enum MainSessionsScope {
+    Current,
+    All,
+    Archived,
+}
+
+impl crate::cli::session_picker::SessionLoader for MainSessionsLoader {
+    fn load<'a>(
+        &'a self,
+        on_progress: Option<crate::cli::session_picker::SessionListProgress<'a>>,
+    ) -> crate::cli::session_picker::SessionListFuture<'a, Result<Vec<SessionInfo>, JsString>> {
+        Box::pin(async move {
+            let session_dir = self.session_dir.as_ref();
+            let control_db_path = self.control_db_path.as_ref();
+            match self.scope {
+                MainSessionsScope::Current => {
+                    SessionManager::list(&self.cwd, session_dir, on_progress, control_db_path)
+                        .map_err(|error| error.message().clone())
+                }
+                MainSessionsScope::All => SessionManager::list_all(session_dir, on_progress, control_db_path)
+                    .map_err(|error| error.message().clone()),
+                MainSessionsScope::Archived => {
+                    SessionManager::list_archived(session_dir, control_db_path).map_err(|error| error.message().clone())
+                }
+            }
+        })
+    }
+}
+
+fn open_picker_selection(
+    path: &JsString,
+    session_dir: Option<&JsString>,
+    control_db_path: Option<&JsString>,
+) -> Result<SessionManager, JsString> {
+    let restored = match control_db_path {
+        Some(db) => crate::core::session_archive_storage::restore_archived_session(db, path)
+            .map_err(|error| error.message().clone())?,
+        None => path.clone(),
+    };
+    assert_session_transcript_available(&restored).map_err(|error| error.message().clone())?;
+    let session = SessionManager::open_with_control_db(&restored, session_dir, None, control_db_path)
+        .map_err(|error| error.message().clone())?;
+    if let Some(db) = control_db_path {
+        crate::core::session_control_db::assert_main_session_runtime_available(db, session.get_session_id())
+            .map_err(|error| error.message().clone())?;
+    }
+    Ok(session)
+}
+
+/// `selectSession(...)` with the process terminal and environment.
+async fn select_session_for_process(
+    cwd: &JsString,
+    session_dir: Option<&JsString>,
+    settings_manager: &SettingsManager,
+    control_db_path: Option<&JsString>,
+) -> Result<crate::cli::session_picker::SelectSessionOutcome<SessionManager>, CallbackError> {
+    let loader = |scope| {
+        Arc::new(MainSessionsLoader {
+            cwd: cwd.clone(),
+            session_dir: session_dir.cloned(),
+            control_db_path: control_db_path.cloned(),
+            scope,
+        }) as Arc<dyn crate::cli::session_picker::SessionLoader>
+    };
+    let selection_dir = session_dir.cloned();
+    let selection_db = control_db_path.cloned();
+    let validate_selection =
+        Arc::new(move |path: &JsString| open_picker_selection(path, selection_dir.as_ref(), selection_db.as_ref()));
+    let env: BTreeMap<String, String> = pi_js_compat::process_env::vars().into_iter().collect();
+    let terminal = if is_stdout_taken_over() {
+        pi_tui::terminal::ProcessTerminal::with_output(Box::new(std::io::stderr()))
+    } else {
+        pi_tui::terminal::ProcessTerminal::new()
+    };
+    crate::cli::session_picker::select_session(
+        loader(MainSessionsScope::Current),
+        loader(MainSessionsScope::All),
+        crate::cli::session_picker::SelectSessionOptions {
+            settings_manager,
+            terminal: Rc::new(RefCell::new(terminal)),
+            env: &env,
+            control_db_path,
+            archived_sessions_loader: Some(loader(MainSessionsScope::Archived)),
+            validate_selection,
+        },
+    )
+    .await
+}
+
+// =============================================================================
+// Session manager creation
+// =============================================================================
+
+/// `createSessionManager`.
+pub async fn create_session_manager(
+    parsed: &Args,
+    cwd: &JsString,
+    session_dir: Option<&JsString>,
+    settings_manager: &SettingsManager,
+    control_db_path: Option<&JsString>,
+) -> MainResult<SessionManager> {
+    let session_id = parsed.session_id.as_deref().map(JsString::from);
+    if parsed.no_session.is_some_and(|value| value)
+        || parsed.help.is_some_and(|value| value)
+        || parsed.list_models.is_some()
+        || parsed.list_tools.is_some_and(|value| value)
+        || parsed.list_extensions.is_some_and(|value| value)
+    {
+        let options = session_id.clone().map(|id| NewSessionOptions {
+            id: Some(id),
+            ..Default::default()
+        });
+        return SessionManager::in_memory(Some(cwd), options).map_err(|error| report_session_error(&error));
+    }
+
+    if let Some(fork) = non_empty(&parsed.fork).map(JsString::from) {
+        if let Some(session_id) = &session_id
+            && let Ok(Some(ResolvedSession::Local(_))) =
+                find_local_session_by_exact_id(session_id, cwd, session_dir, control_db_path)
+        {
+            console_error(Chalk::stdout().red(js_format!("Session already exists with id '{}'", session_id)));
+            return Err(MainExit(1).into());
+        }
+
+        let resolved = resolve_session_path(&fork, cwd, session_dir, control_db_path).map_err(|error| {
+            console_error(Chalk::stdout().red(js_format!("Error: {}", error)));
+            MainExit(1)
+        })?;
+
+        return match resolved {
+            ResolvedSession::Path(path) | ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => {
+                fork_session_or_exit(&path, cwd, session_dir, session_id.as_ref())
+            }
+            ResolvedSession::NotFound(arg) => {
+                console_error(Chalk::stdout().red(js_format!("No session found matching '{}'", arg)));
+                Err(MainExit(1).into())
+            }
+        };
+    }
+
+    if let Some(session) = parsed.session.clone().filter(|session| !session.is_empty()) {
+        let resolved = resolve_session_path(&session, cwd, session_dir, control_db_path).map_err(|error| {
+            console_error(Chalk::stdout().red(js_format!("Error: {}", error)));
+            MainExit(1)
+        })?;
+
+        return match resolved {
+            ResolvedSession::Path(path) => open_session_or_exit(&path, cwd, session_dir, control_db_path, false),
+            ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => {
+                open_session_or_exit(&path, cwd, session_dir, control_db_path, true)
+            }
+            ResolvedSession::NotFound(arg) => {
+                console_error(Chalk::stdout().red(js_format!("No session found matching '{}'", arg)));
+                Err(MainExit(1).into())
+            }
+        };
+    }
+
+    if parsed.resume.is_some_and(|value| value) {
+        if !std::io::stdin().is_terminal() {
+            return Err(
+                CallbackError::from("--resume needs an interactive terminal; pass --session <id> instead").into(),
+            );
+        }
+        let outcome = select_session_for_process(cwd, session_dir, settings_manager, control_db_path).await;
+        stop_theme_watcher();
+        return match outcome? {
+            crate::cli::session_picker::SelectSessionOutcome::Selected(session) => Ok(session),
+            crate::cli::session_picker::SelectSessionOutcome::Cancelled => {
+                console_log(Chalk::stdout().dim("No session selected"));
+                Err(MainExit(0).into())
+            }
+            crate::cli::session_picker::SelectSessionOutcome::Exited => Err(MainExit(0).into()),
+        };
+    }
+
+    if parsed.continue_session.is_some_and(|value| value) {
+        return SessionManager::continue_recent(cwd, session_dir).map_err(|error| report_session_error(&error));
+    }
+
+    if let Some(session_id) = &session_id
+        && let Ok(Some(ResolvedSession::Local(path))) =
+            find_local_session_by_exact_id(session_id, cwd, session_dir, control_db_path)
+    {
+        return SessionManager::open_with_control_db(&path, session_dir, None, control_db_path)
+            .map_err(|error| report_session_error(&error));
+    }
+    let mut options = NewSessionOptions {
+        id: session_id,
+        ..Default::default()
+    };
+    if let Some(parent) = parsed.subagent_of.as_deref().filter(|parent| !parent.is_empty()) {
+        options.parent_session = Some(JsString::from(parent));
+        options.is_subagent = true;
+        options.subagent_name = parsed.name.as_deref().map(JsString::from);
+    }
+    SessionManager::create(cwd, session_dir, Some(options)).map_err(|error| report_session_error(&error))
+}
+
+// =============================================================================
+// Session options
+// =============================================================================
+
+/// `buildSessionOptions` result.
+pub struct SessionOptionsBuild {
+    pub options: CreateAgentSessionOptions,
+    pub cli_thinking_from_model: bool,
+    pub diagnostics: Vec<AgentSessionRuntimeDiagnostic>,
+}
+
+/// `buildSessionOptions`.
+pub fn build_session_options(
+    parsed: &Args,
+    scoped_models: &[ScopedModel],
+    has_existing_session: bool,
+    model_registry: &ModelRegistry,
+    settings_manager: &SettingsManager,
+) -> Result<SessionOptionsBuild, pi_js_compat::node_error::NativeNodeError> {
+    let mut options = CreateAgentSessionOptions {
+        no_supervisor: parsed.no_supervisor,
+        ..Default::default()
+    };
+    let mut diagnostics = Vec::new();
+    let mut cli_thinking_from_model = false;
+
+    if let Some(provider) = parsed.provider.as_deref().filter(|provider| !provider.is_empty())
+        && !parsed.model.as_deref().is_some_and(|model| !model.is_empty())
+    {
+        let example = format!("--provider {provider} --model <pattern>");
+        diagnostics.push(AgentSessionRuntimeDiagnostic {
+            diagnostic_type: "error".to_owned(),
+            message: format!("--provider requires --model (for example: {example})").into(),
+        });
+    }
+
+    if let Some(cli_model) = parsed.model.as_deref().filter(|model| !model.is_empty()) {
+        let resolved = resolve_cli_model(
+            &ResolveCliModelOptions {
+                cli_provider: parsed.provider.clone(),
+                cli_model: Some(cli_model.into()),
+                cli_thinking: parsed.thinking,
+                inline_api_key: parsed.api_key.as_deref().is_some_and(|key| !key.is_empty()),
+            },
+            model_registry,
+        )?;
+        if let Some(warning) = resolved.warning {
+            diagnostics.push(AgentSessionRuntimeDiagnostic {
+                diagnostic_type: "warning".to_owned(),
+                message: warning,
+            });
+        }
+        if let Some(error) = resolved.error {
+            diagnostics.push(AgentSessionRuntimeDiagnostic {
+                diagnostic_type: "error".to_owned(),
+                message: error,
+            });
+        }
+        if let Some(model) = resolved.model {
+            options.model = Some(model);
+            if parsed.thinking.is_none()
+                && let Some(thinking_level) = resolved.thinking_level
+            {
+                options.thinking_level = Some(thinking_level);
+                cli_thinking_from_model = true;
+            }
+        }
+    }
+
+    if options.model.is_none() && !scoped_models.is_empty() && !has_existing_session {
+        apply_scoped_model_defaults(&mut options, parsed, scoped_models, model_registry, settings_manager);
+    }
+
+    if let Some(thinking) = parsed.thinking {
+        options.thinking_level = Some(thinking);
+    }
+
+    if !scoped_models.is_empty() {
+        options.scoped_models = scoped_models
+            .iter()
+            .map(|scoped| ScopedModel {
+                model: scoped.model.clone(),
+                thinking_level: scoped.thinking_level,
+            })
+            .collect();
+    }
+
+    if parsed.no_tools.is_some_and(|value| value) {
+        options.no_tools = Some(NoTools::All);
+    } else if parsed.no_builtin_tools.is_some_and(|value| value) {
+        options.no_tools = Some(NoTools::Builtin);
+    }
+    if let Some(tools) = &parsed.tools {
+        options.tools = Some(tools.clone());
+    }
+    if let Some(exclude_tools) = &parsed.exclude_tools {
+        options.exclude_tools = Some(exclude_tools.clone());
+    }
+    if let Some(permission_prompt_tool) = non_empty(&parsed.permission_prompt_tool) {
+        options.permission_prompt_tool = Some(permission_prompt_tool.to_owned());
+    }
+
+    Ok(SessionOptionsBuild {
+        options,
+        cli_thinking_from_model,
+        diagnostics,
+    })
+}
+
+fn apply_scoped_model_defaults(
+    options: &mut CreateAgentSessionOptions,
+    parsed: &Args,
+    scoped_models: &[ScopedModel],
+    model_registry: &ModelRegistry,
+    settings_manager: &SettingsManager,
+) {
+    let saved_provider = settings_manager.get_default_provider();
+    let saved_model_id = settings_manager.get_default_model();
+    let saved_model = match (saved_provider, saved_model_id) {
+        (Some(provider), Some(model_id)) => model_registry.find(provider, model_id),
+        _ => None,
+    };
+    let saved_in_scope = saved_model.as_ref().and_then(|saved| {
+        scoped_models
+            .iter()
+            .find(|scoped| models_are_equal(Some(&scoped.model), Some(saved)))
+    });
+    if let Some(scoped) = saved_in_scope {
+        options.model = Some(scoped.model.clone());
+        if parsed.thinking.is_none()
+            && let Some(thinking_level) = scoped.thinking_level
+        {
+            options.thinking_level = Some(thinking_level);
+        }
+    } else {
+        options.model = Some(scoped_models[0].model.clone());
+        if parsed.thinking.is_none()
+            && let Some(thinking_level) = scoped_models[0].thinking_level
+        {
+            options.thinking_level = Some(thinking_level);
+        }
+    }
+}

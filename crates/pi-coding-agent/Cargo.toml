@@ -7,8 +7,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-# `src/main.rs` is the ported `main.ts` library module; the executable target is
-# declared explicitly as `pi`.
+# Executable targets are declared explicitly (`pi` and test fixtures).
 autobins = false
 default-run = "pi"
 

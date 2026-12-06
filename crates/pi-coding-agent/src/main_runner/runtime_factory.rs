@@ -1,0 +1,528 @@
+use super::*;
+
+/// Captured state for the `createRuntime` closure in `main.ts`.
+#[derive(Clone)]
+pub struct RuntimeFactoryOptions {
+    pub parsed: Args,
+    pub agent_dir: JsString,
+    pub startup_default_project_trust: DefaultProjectTrust,
+    pub startup_ui: Option<Arc<dyn crate::cli::project_trust::ProjectTrustStartupUi>>,
+    pub trust_store: Arc<ProjectTrustStore>,
+    pub trust_prompt_mode: AppMode,
+    pub app_mode: AppMode,
+    pub project_trust_by_cwd: Arc<Mutex<HashMap<JsString, bool>>>,
+    pub additional_extension_paths: Vec<JsString>,
+    pub additional_skill_paths: Vec<JsString>,
+    pub additional_prompt_template_paths: Vec<JsString>,
+    pub additional_theme_paths: Vec<JsString>,
+    pub extension_factories: Vec<InlineExtension>,
+    pub orchestration: Option<FirstPartyOrchestration>,
+}
+
+pub(super) struct InteractiveOrchestrationControls {
+    pub(super) wake_wait_agents_after_steering: Option<Arc<dyn Fn() + Send + Sync>>,
+    pub(super) steer_multi_agent: SteerMultiAgent,
+    pub(super) cancel_multi_agent: Option<CancelMultiAgent>,
+}
+
+pub(super) fn create_interactive_orchestration_controls(
+    orchestration: Option<&FirstPartyOrchestration>,
+    control_db_path: JsString,
+    runtime: AgentSessionRuntime,
+) -> InteractiveOrchestrationControls {
+    let Some(orchestration) = orchestration else {
+        return InteractiveOrchestrationControls {
+            wake_wait_agents_after_steering: None,
+            steer_multi_agent: Arc::new(|_, _, _| Box::pin(async { Err("Agent steering is unavailable".into()) })),
+            cancel_multi_agent: None,
+        };
+    };
+    let wake_handles = orchestration.runtime_handles.clone();
+    let store = Arc::clone(&orchestration.store);
+    let handles = orchestration.runtime_handles.clone();
+    let steer_runtime = runtime.clone();
+    let steer_multi_agent: SteerMultiAgent = Arc::new(move |agent_id, message, _session_id| {
+        let store = Arc::clone(&store);
+        let handles = handles.clone();
+        let control_db_path = control_db_path.clone();
+        let session_id = steer_runtime.session().session_id();
+        Box::pin(async move {
+            if control_db_path.is_empty() {
+                return Err("Agent steering is unavailable".into());
+            }
+            crate::bundled_extensions::agents_core::control_runtime::request_interactive_agent_steering(
+                &store,
+                &handles,
+                &agent_id,
+                &message,
+                &crate::bundled_extensions::agents_core::control_runtime::AgentSteeringRuntimeBinding {
+                    actor_agent_id: None,
+                    control_db_path,
+                    session_id,
+                },
+            )
+        })
+    });
+    let store = Arc::clone(&orchestration.store);
+    let handles = orchestration.runtime_handles.clone();
+    let cancel_runtime = runtime;
+    let cancel_multi_agent: CancelMultiAgent = Arc::new(move |agent_id| {
+        let store = Arc::clone(&store);
+        let handles = handles.clone();
+        let owner_session_id = cancel_runtime.session().session_id();
+        Box::pin(async move {
+            crate::bundled_extensions::agents_core::control_runtime::cancel_owned_agent_runtime(
+                &store,
+                &handles,
+                &agent_id,
+                &owner_session_id,
+                Some(&"cancelled interactively".into()),
+            )
+            .await
+            .map(|cancelled| match cancelled {
+                crate::bundled_extensions::agents_core::control_runtime::CancelReservedAgentResult::Ok { agent } => {
+                    Ok(agent.lifecycle)
+                }
+                crate::bundled_extensions::agents_core::control_runtime::CancelReservedAgentResult::Err {
+                    error,
+                    ..
+                } => Err(error.as_str().into()),
+            })
+            .map_err(|error| error.message)
+        })
+    });
+    InteractiveOrchestrationControls {
+        wake_wait_agents_after_steering: Some(Arc::new(move || {
+            crate::bundled_extensions::agents_core::control_runtime::wake_wait_agents_after_steering(&wake_handles)
+        })),
+        steer_multi_agent,
+        cancel_multi_agent: Some(cancel_multi_agent),
+    }
+}
+
+/// Frozen `shouldResolve ? false : (cached ?? override ?? trustStore.get(cwd) ?? !hasTrustRequiringResources)`.
+pub(super) fn startup_project_trusted(
+    store: &ProjectTrustStore,
+    cwd: &JsString,
+    should_resolve_project_trust: bool,
+    preset: Option<bool>,
+    has_trust_requiring_resources: bool,
+) -> Result<bool, JsString> {
+    if should_resolve_project_trust {
+        return Ok(false);
+    }
+    if let Some(trusted) = preset {
+        return Ok(trusted);
+    }
+    match store.get(cwd).map_err(|error| error.message().clone())? {
+        ProjectTrustDecision::Trusted => Ok(true),
+        ProjectTrustDecision::Untrusted => Ok(false),
+        ProjectTrustDecision::Unknown => Ok(!has_trust_requiring_resources),
+    }
+}
+
+fn project_trust_context(
+    cwd: &JsString,
+    mode: AppMode,
+    has_ui: bool,
+    startup_ui: Option<Arc<dyn crate::cli::project_trust::ProjectTrustStartupUi>>,
+) -> crate::core::extensions::types::ProjectTrustContext {
+    create_project_trust_context(CreateProjectTrustContextOptions {
+        cwd: cwd.clone(),
+        mode,
+        has_ui,
+        startup_ui,
+    })
+}
+
+async fn create_runtime(
+    options: &RuntimeFactoryOptions,
+    request: CreateAgentSessionRuntimeOptions,
+    auth_storage: crate::core::auth_storage::AuthStorage,
+) -> Result<CreateAgentSessionRuntimeResult, CallbackError> {
+    let mut session_manager = request.session_manager;
+    let parsed = &options.parsed;
+    session_manager
+        .set_metadata_control_db_path(
+            Some(&get_control_db_path(&get_user_state_root()?)),
+            crate::core::session_manager::SetMetadataControlDbPathOptions {
+                index_message_text: None,
+                cwd_override: None,
+            },
+        )
+        .map_err(CallbackError::from)?;
+    if let Some(orchestration) = &options.orchestration {
+        orchestration
+            .store
+            .restore_from_session_manager(&session_manager)
+            .map_err(CallbackError::from)?;
+    }
+
+    let is_initial_runtime = request
+        .session_start_event
+        .as_ref()
+        .is_none_or(|event| event.reason == crate::core::extensions::types::SessionStartReason::Startup);
+    let project_trust_diagnostics = Arc::new(Mutex::new(Vec::new()));
+    let cwd = request.cwd.clone();
+    let services = load_runtime_services(
+        options,
+        &session_manager,
+        auth_storage,
+        &cwd,
+        is_initial_runtime,
+        request.project_trust_context,
+        &project_trust_diagnostics,
+    )
+    .await?;
+
+    let mut diagnostics = collect_runtime_creation_diagnostics(&services, &project_trust_diagnostics);
+    let (session_options, cli_thinking_from_model) =
+        resolve_runtime_session_options(parsed, &services, &session_manager, &mut diagnostics).await?;
+
+    let result = create_agent_session_from_services(CreateAgentSessionFromServicesOptions {
+        no_supervisor: options.parsed.no_supervisor,
+        services: AgentSessionServices {
+            cwd: services.cwd.clone(),
+            agent_dir: services.agent_dir.clone(),
+            model_registry: services.model_registry.clone(),
+            auth_storage: services.auth_storage.clone(),
+            settings_manager: Arc::clone(&services.settings_manager),
+            resource_loader: Arc::clone(&services.resource_loader),
+            diagnostics: services.diagnostics.clone(),
+        },
+        session_manager,
+        model: session_options.model,
+        thinking_level: session_options.thinking_level,
+        scoped_models: session_options.scoped_models,
+        tools: session_options.tools,
+        exclude_tools: session_options.exclude_tools,
+        no_tools: session_options.no_tools,
+        permission_prompt_tool: session_options.permission_prompt_tool,
+        multi_agent_runtime_role: (parsed.no_supervisor != Some(true)).then_some(MultiAgentRuntimeRole::Orchestrator),
+        multi_agent_execution_capability: (parsed.no_supervisor != Some(true))
+            .then(create_multi_agent_execution_capability),
+        custom_tools: Vec::new(),
+        base_tools: Vec::new(),
+        multi_agent_store: options
+            .orchestration
+            .as_ref()
+            .map(|orchestration| Arc::clone(&orchestration.store)),
+        on_shared_channel_message_delivered: options.orchestration.as_ref().map(|orchestration| {
+            let handles = orchestration.runtime_handles.clone();
+            Arc::new(move |prompt: JsString| {
+                crate::bundled_extensions::agents_core::runtime::wake_wait_agents_after_coordination(&handles, &prompt);
+            }) as Arc<dyn Fn(JsString) + Send + Sync>
+        }),
+        session_start_event: request.session_start_event,
+    })
+    .await?;
+
+    bind_main_runtime_mutation_target(&result.session, options.orchestration.clone());
+
+    let cli_thinking_override = parsed.thinking.is_some() || cli_thinking_from_model;
+    if cli_thinking_override {
+        // set_thinking_level saves only on change; the session already started at this level.
+        let level = result.session.thinking_level();
+        result
+            .session
+            .session_manager()
+            .set_session_thinking_level(&level.as_str().into())
+            .map_err(|error| error.to_string())?;
+    }
+
+    let model_fallback_message = result.model_fallback_message;
+    if !is_initial_runtime && let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref()) {
+        diagnostics.push(diagnostic);
+    }
+    Ok(CreateAgentSessionRuntimeResult {
+        session: result.session,
+        services,
+        diagnostics,
+        model_fallback_message,
+    })
+}
+
+fn bind_main_runtime_mutation_target(
+    session: &crate::core::agent_session::AgentSession,
+    orchestration: Option<FirstPartyOrchestration>,
+) {
+    bind_agent_session_mutation_target_resolver(
+        session,
+        Arc::new(move || match &orchestration {
+            Some(orchestration) => {
+                crate::bundled_extensions::agents_core::runtime::resolve_selected_session_mutation_target(
+                    &orchestration.store,
+                    &orchestration.runtime_handles,
+                )
+            }
+            None => Ok(None),
+        }),
+    );
+}
+
+async fn load_runtime_services(
+    options: &RuntimeFactoryOptions,
+    session_manager: &SessionManager,
+    auth_storage: crate::core::auth_storage::AuthStorage,
+    cwd: &JsString,
+    is_initial_runtime: bool,
+    project_trust_context: Option<crate::core::extensions::types::ProjectTrustContext>,
+    project_trust_diagnostics: &Arc<Mutex<Vec<AgentSessionRuntimeDiagnostic>>>,
+) -> Result<AgentSessionServices, CallbackError> {
+    let parsed = &options.parsed;
+    let cached_project_trust = options
+        .project_trust_by_cwd
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(cwd)
+        .copied();
+    let has_trust_requiring_resources = has_trust_requiring_project_resources(cwd).map_err(CallbackError::from)?;
+    let should_resolve_project_trust =
+        parsed.project_trust_override.is_none() && cached_project_trust.is_none() && has_trust_requiring_resources;
+    let project_trusted = startup_project_trusted(
+        &options.trust_store,
+        cwd,
+        should_resolve_project_trust,
+        cached_project_trust.or(parsed.project_trust_override),
+        has_trust_requiring_resources,
+    )?;
+
+    let runtime_settings_manager = SettingsManager::create(
+        cwd,
+        Some(&options.agent_dir),
+        SettingsManagerCreateOptions {
+            project_trusted: Some(project_trusted),
+        },
+    )
+    .map_err(CallbackError::from)?;
+
+    let reload_options = make_runtime_trust_resolver(
+        options,
+        cwd,
+        should_resolve_project_trust,
+        is_initial_runtime,
+        project_trust_context,
+        project_trust_diagnostics,
+    );
+
+    let resource_loader_options = DefaultResourceLoaderOptions {
+        additional_extension_paths: options.additional_extension_paths.clone(),
+        additional_skill_paths: options.additional_skill_paths.clone(),
+        additional_prompt_template_paths: options.additional_prompt_template_paths.clone(),
+        additional_theme_paths: options.additional_theme_paths.clone(),
+        extension_factories: options.extension_factories.clone(),
+        extension_registry: Some(native_user_extension_registry()),
+        rules_scope: Some(crate::core::sdk::main_session_rules_scope(
+            &runtime_settings_manager,
+            session_manager,
+        )),
+        no_extensions: parsed.no_extensions.is_some_and(|value| value),
+        no_skills: parsed.no_skills.is_some_and(|value| value),
+        no_prompt_templates: parsed.no_prompt_templates.is_some_and(|value| value),
+        no_themes: parsed.no_themes.is_some_and(|value| value),
+        no_context_files: parsed.no_context_files.is_some_and(|value| value),
+        system_prompt: parsed.system_prompt.as_deref().map(JsString::from),
+        append_system_prompt: parsed
+            .append_system_prompt
+            .as_ref()
+            .map(|prompts| prompts.iter().map(|prompt| JsString::from(prompt.as_str())).collect()),
+        ..Default::default()
+    };
+
+    create_agent_session_services(CreateAgentSessionServicesOptions {
+        cwd: cwd.clone(),
+        agent_dir: Some(options.agent_dir.clone()),
+        settings_manager: Some(runtime_settings_manager),
+        model_registry: None,
+        auth_storage: Some(auth_storage),
+        extension_flag_values: Some(parsed.unknown_flags.clone()),
+        resource_loader_options: Some(resource_loader_options),
+        resource_loader: None,
+        resource_loader_reload_options: reload_options,
+    })
+    .await
+}
+
+fn make_runtime_trust_resolver(
+    options: &RuntimeFactoryOptions,
+    cwd: &JsString,
+    should_resolve_project_trust: bool,
+    is_initial_runtime: bool,
+    provided_trust_context: Option<crate::core::extensions::types::ProjectTrustContext>,
+    project_trust_diagnostics: &Arc<Mutex<Vec<AgentSessionRuntimeDiagnostic>>>,
+) -> Option<crate::core::resource_loader::ResolveProjectTrust> {
+    if should_resolve_project_trust {
+        let trust_store = Arc::clone(&options.trust_store);
+        let project_trust_by_cwd = Arc::clone(&options.project_trust_by_cwd);
+        let diagnostics = Arc::clone(project_trust_diagnostics);
+        let trust_override = options.parsed.project_trust_override;
+        let default_project_trust = options.startup_default_project_trust;
+        let startup_ui = options.startup_ui.clone();
+        let trust_prompt_mode = options.trust_prompt_mode;
+        let app_mode = options.app_mode;
+        let resolver_cwd = cwd.clone();
+        Some(Arc::new(
+            move |extensions_result: crate::core::extensions::types::LoadExtensionsResult| {
+                let trust_store = Arc::clone(&trust_store);
+                let project_trust_by_cwd = Arc::clone(&project_trust_by_cwd);
+                let diagnostics = Arc::clone(&diagnostics);
+                let cwd = resolver_cwd.clone();
+                let provided_trust_context = provided_trust_context.clone();
+                let startup_ui = startup_ui.clone();
+                Box::pin(async move {
+                    let mode = if is_initial_runtime {
+                        trust_prompt_mode
+                    } else {
+                        app_mode
+                    };
+                    let context = provided_trust_context.unwrap_or_else(|| {
+                        project_trust_context(
+                            &cwd,
+                            mode,
+                            is_initial_runtime && trust_prompt_mode == AppMode::Interactive,
+                            startup_ui,
+                        )
+                    });
+                    let on_extension_error = |message: JsString| {
+                        diagnostics
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .push(AgentSessionRuntimeDiagnostic {
+                                diagnostic_type: "warning".to_owned(),
+                                message,
+                            });
+                    };
+                    let trusted = resolve_project_trusted(ResolveProjectTrustedOptions {
+                        cwd: &cwd,
+                        trust_store: &trust_store,
+                        trust_override,
+                        default_project_trust: Some(default_project_trust),
+                        extensions_result: Some(&extensions_result),
+                        project_trust_context: &context,
+                        on_extension_error: Some(&on_extension_error),
+                    })
+                    .await
+                    .map_err(|error| error.message().clone())?;
+                    project_trust_by_cwd
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .insert(cwd, trusted);
+                    Ok(trusted)
+                }) as pi_ai::request::BoxFuture<'static, Result<bool, JsString>>
+            },
+        ) as crate::core::resource_loader::ResolveProjectTrust)
+    } else {
+        None
+    }
+}
+
+fn collect_runtime_creation_diagnostics(
+    services: &AgentSessionServices,
+    project_trust_diagnostics: &Mutex<Vec<AgentSessionRuntimeDiagnostic>>,
+) -> Vec<AgentSessionRuntimeDiagnostic> {
+    let settings_manager = Arc::clone(&services.settings_manager);
+    let resource_loader = Arc::clone(&services.resource_loader);
+    let mut diagnostics = project_trust_diagnostics
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    diagnostics.extend(services.diagnostics.clone());
+    diagnostics.extend(collect_settings_diagnostics(
+        &mut settings_manager.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+        "runtime creation",
+    ));
+    diagnostics.extend(resource_loader.get_extensions().errors.into_iter().map(|error| {
+        AgentSessionRuntimeDiagnostic {
+            diagnostic_type: "error".to_owned(),
+            message: js_format!("Failed to load extension \"{}\": {}", error.path, error.error),
+        }
+    }));
+
+    diagnostics
+}
+
+async fn resolve_runtime_session_options(
+    parsed: &Args,
+    services: &AgentSessionServices,
+    session_manager: &SessionManager,
+    diagnostics: &mut Vec<AgentSessionRuntimeDiagnostic>,
+) -> Result<(CreateAgentSessionOptions, bool), CallbackError> {
+    let settings_manager = Arc::clone(&services.settings_manager);
+    let model_registry = services.model_registry.clone();
+    let model_patterns = parsed
+        .models
+        .as_ref()
+        .map(|models| models.iter().map(|model| JsString::from(model.as_str())).collect())
+        .or_else(|| {
+            settings_manager
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get_enabled_models()
+        });
+    let scoped_models = match model_patterns.filter(|patterns| !patterns.is_empty()) {
+        Some(patterns) => {
+            let scope = resolve_model_scope_with_diagnostics(
+                &patterns,
+                &model_registry,
+                Some(ResolveModelScopeOptions {
+                    include_unauthenticated: parsed.api_key.as_deref().is_some_and(|key| !key.is_empty()),
+                }),
+            )
+            .await
+            .map_err(|error| error.message)?;
+            diagnostics.extend(
+                scope
+                    .diagnostics
+                    .into_iter()
+                    .map(|diagnostic| AgentSessionRuntimeDiagnostic {
+                        diagnostic_type: diagnostic.diagnostic_type.to_owned(),
+                        message: diagnostic.message,
+                    }),
+            );
+            scope.scoped_models
+        }
+        None => Vec::new(),
+    };
+
+    let has_existing_session = !session_manager.build_session_context().messages.is_empty();
+    let (session_options, cli_thinking_from_model, option_diagnostics) = {
+        let settings_guard = settings_manager.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let built = build_session_options(
+            parsed,
+            &scoped_models,
+            has_existing_session,
+            &model_registry,
+            &settings_guard,
+        )
+        .map_err(|error| error.message)?;
+        (built.options, built.cli_thinking_from_model, built.diagnostics)
+    };
+    diagnostics.extend(option_diagnostics);
+
+    if let Some(api_key) = non_empty(&parsed.api_key) {
+        match session_options.model.as_ref() {
+            None => diagnostics.push(AgentSessionRuntimeDiagnostic {
+                diagnostic_type: "error".to_owned(),
+                message: "--api-key requires a model to be specified via --model, --provider/--model, or --models"
+                    .into(),
+            }),
+            Some(model) => {
+                model_registry
+                    .auth_storage()
+                    .set_runtime_api_key(&model.provider, &JsString::from(api_key));
+            }
+        }
+    }
+
+    Ok((session_options, cli_thinking_from_model))
+}
+
+/// Builds the `createRuntime` factory captured by `main`.
+pub fn create_runtime_factory(options: RuntimeFactoryOptions) -> CreateAgentSessionRuntimeFactory {
+    let auth_storage = crate::core::auth_storage::AuthStorage::create(None).map_err(CallbackError::from);
+    Arc::new(move |request| {
+        let options = options.clone();
+        let auth_storage = auth_storage.clone();
+        Box::pin(async move { create_runtime(&options, request, auth_storage?).await })
+    })
+}

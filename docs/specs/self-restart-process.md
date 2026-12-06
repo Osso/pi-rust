@@ -44,7 +44,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 
 - `crates/pi-coding-agent-storage/src/core/self_restart.rs`: one dependency carrier, source dispatch and native process boundaries.
 - `crates/pi-coding-agent-core/src/core/agent_session_runtime.rs`: built-in process restarter selects the source exec-first function.
-- `crates/pi-coding-agent/src/main.rs`: maps a consumed startup handoff to the restart lifecycle event.
+- `crates/pi-coding-agent/src/main_runner.rs`: maps a consumed startup handoff to the restart lifecycle event.
 - `crates/pi-coding-agent-storage/src/core/self_restart/native_execve.rs`: supplementary Node POSIX errno/stdio boundary.
 
 ## Tests asserting this spec
@@ -53,7 +53,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - `crates/pi-coding-agent/tests/self_restart_exec_env.rs`: explicit-environment exec safety and non-Unicode environment spawn.
 - `crates/pi-coding-agent/tests/support/runtime_restart.rs`: constructor-default process restart and isolated systemd command boundary.
 - `crates/pi-coding-agent/tests/self_restart_sighup_process.rs`: held-turn continuation, restart after executable replacement, and repeated in-memory SIGHUP.
-- `crates/pi-coding-agent/src/main.rs`: restart lifecycle event mapping test.
+- `crates/pi-coding-agent/src/main_runner.rs`: restart lifecycle event mapping test.
 - `crates/pi-coding-agent-storage/src/core/self_restart.rs` (`process_tests`): real spawn backend failures.
 
 - `crates/pi-coding-agent/tests/self_restart/process.rs::restart_exec_replaces_pid_and_handles_return_and_rejections`: current PID replaces supplied PID; native and raw rejections and the unexpected-return error survive exec.

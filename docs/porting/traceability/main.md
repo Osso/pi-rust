@@ -1,7 +1,7 @@
 # Coding-agent main
 
 Frozen: `packages/coding-agent/src/main.ts` at `258073c32` (1,420 lines).
-Native: `crates/pi-coding-agent/src/main.rs`, binary `src/bin/pi.rs`.
+Native: `crates/pi-coding-agent/src/main_runner.rs`, binary `src/bin/pi.rs`.
 
 **Baseline audit:** parity with `4f9e6f8a4` was established on 2026-10-25. [Contracts](../../specs/main-startup.md), [session cwd](../../specs/session-cwd.md), [HTTP authority](http-dispatcher.md).
 

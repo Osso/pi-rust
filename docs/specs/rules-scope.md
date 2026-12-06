@@ -19,7 +19,7 @@ Runtime rule scopes select the `rules/` directories loaded for a session. The fr
 - `crates/pi-coding-agent-tools/src/core/rules_scope.rs` — scope literals and directory mapping.
 - `crates/pi-coding-agent-tools/src/core/resource_loader.rs` — shared and scoped rule loading.
 - `crates/pi-coding-agent-core/src/core/sdk.rs` — runtime-role and Supervisor-session selection.
-- `crates/pi-coding-agent/src/main.rs` — main CLI startup scope selection.
+- `crates/pi-coding-agent/src/main_runner.rs` — main CLI startup scope selection.
 
 ## Tests asserting this spec
 

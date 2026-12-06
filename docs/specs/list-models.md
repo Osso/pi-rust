@@ -17,7 +17,7 @@ Port pinned `cli/list-models.ts` at `e731bb033`. [Traceability](../porting/trace
 ## Implementation inventory
 
 - `crates/pi-coding-agent/src/cli/list_models.rs`: literal ordered console writes through the existing CLI IO-trait pattern, synchronous registry reads and table formatting.
-- `crates/pi-coding-agent/src/main.rs`: production StdioListModelsIo caller; preserves NativeNodeError through CallbackError.
+- `crates/pi-coding-agent/src/main_runner.rs`: production StdioListModelsIo caller; preserves NativeNodeError through CallbackError.
 
 ## Tests asserting this spec
 
