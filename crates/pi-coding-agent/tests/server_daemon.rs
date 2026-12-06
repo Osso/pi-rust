@@ -201,6 +201,83 @@ async fn start_daemon_session(
 }
 
 #[tokio::test]
+async fn server_fork_and_clone_preserve_running_source() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.seed_ended_session("branch-source");
+    let mut records = std::fs::read_to_string(&path).unwrap();
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let millis = pi_js_compat::date::date_parse_millis(&now).unwrap();
+    records.push_str(&format!("{}\n", json!({"type":"message","id":"third","parentId":"second","timestamp":now,"message":{"role":"user","content":"Edit this prompt","timestamp":millis}})));
+    std::fs::write(&path, records).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let source = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"resume","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":"branch-source"}),
+        )
+        .await,
+    )["session"]
+        .clone();
+    let original = std::fs::read(&path).unwrap();
+    for (command, count) in [("fork_session", 2), ("clone_session", 3)] {
+        let mut request = json!({"id":command,"type":command,"sessionId":"branch-source"});
+        if command == "fork_session" {
+            request["entryId"] = json!("third");
+        }
+        let data = daemon_data(daemon_request(&mut client, request).await);
+        if command == "fork_session" {
+            assert_eq!(data["text"], "Edit this prompt");
+        }
+        let session = &data["session"];
+        assert_ne!(session["sessionId"], source["sessionId"]);
+        assert_eq!(session["cwd"], source["cwd"]);
+        assert_eq!(session["owner"], "server");
+        assert_eq!(session["attachment"], "rpc");
+        let transcript = std::fs::read_to_string(session["sessionPath"].as_str().unwrap()).unwrap();
+        let messages: Vec<_> = transcript
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|entry| entry["type"] == "message")
+            .collect();
+        assert_eq!(messages.len(), count);
+        assert_eq!(messages[0]["message"]["content"], "Fixture prompt");
+        assert_eq!(messages[1]["message"]["content"][0]["text"], "Done.");
+        if count == 3 {
+            assert_eq!(messages[2]["message"]["content"], "Edit this prompt");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn server_fork_and_clone_validate_requests() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("branch-source");
+    let (mut server, mut client) = fixture.start().await;
+    for (mut request, code) in [
+        (
+            json!({"type":"fork_session","sessionId":"branch-source","entryId":"missing"}),
+            "not_found",
+        ),
+        (json!({"type":"clone_session","sessionId":"unknown"}), "not_found"),
+        (
+            json!({"type":"fork_session","sessionId":"branch-source"}),
+            "invalid_request",
+        ),
+        (json!({"type":"clone_session"}), "invalid_request"),
+    ] {
+        request["id"] = json!("invalid");
+        let reply = daemon_request(&mut client, request).await;
+        assert_eq!(reply["success"], false, "{reply}");
+        assert_eq!(reply["error"]["code"], code, "{reply}");
+    }
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn native_gap_observer_rpc_policy() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();
@@ -220,6 +297,7 @@ async fn native_gap_observer_rpc_policy() {
         "get_agents",
         "get_commands",
         "get_tree",
+        "get_fork_messages",
         "get_entries",
         "get_last_assistant_text",
         "get_session_stats",

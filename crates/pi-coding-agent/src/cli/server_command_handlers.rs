@@ -122,6 +122,8 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "hello" => handle_hello(context),
         "list_sessions" => handle_list_sessions(context),
         "start_session" => handle_start_session(context).await,
+        "fork_session" => handle_branch_session(context, true).await,
+        "clone_session" => handle_branch_session(context, false).await,
         "stop_session" => handle_stop_session(context).await,
         "delete_session" => handle_delete_session(context).await,
         "rename_session" => handle_rename_session(context).await,
@@ -459,6 +461,125 @@ async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), Js
     }
     context.respond(JsValue::Object(data));
     // Listings hid the session while it started; subscribers see it as server-owned now.
+    context.publish_updates();
+    Ok(())
+}
+
+async fn handle_branch_session(context: &CommandContext<'_>, fork: bool) -> Result<(), JsString> {
+    let Some(session_id) = required_branch_field(context, "sessionId") else {
+        return Ok(());
+    };
+    let entry_id = if fork {
+        let Some(entry_id) = required_branch_field(context, "entryId") else {
+            return Ok(());
+        };
+        Some(entry_id)
+    } else {
+        None
+    };
+    let Some(source) = find_session_summary(context.state, &session_id)? else {
+        context.fail("not_found", "Source session was not found");
+        return Ok(());
+    };
+    let Some(path) = source.get("sessionPath").and_then(JsValue::as_string) else {
+        context.fail("not_found", "Source session has no persisted file");
+        return Ok(());
+    };
+    let cwd = source
+        .get("cwd")
+        .and_then(JsValue::as_string)
+        .ok_or("Source session has no cwd")?;
+    let Some((manager, text)) = write_session_branch(context, path, cwd, entry_id.as_ref())? else {
+        return Ok(());
+    };
+    start_branched_worker(context, manager, text).await
+}
+
+fn required_branch_field(context: &CommandContext<'_>, field: &str) -> Option<JsString> {
+    let value = context
+        .frame
+        .get(field)
+        .and_then(JsValue::as_string)
+        .filter(|value| !value.is_empty());
+    if value.is_none() {
+        context.fail("invalid_request", js_format!("{} must be a non-empty string", field));
+    }
+    value.cloned()
+}
+
+fn write_session_branch(
+    context: &CommandContext<'_>,
+    path: &JsString,
+    cwd: &JsString,
+    entry_id: Option<&JsString>,
+) -> Result<Option<(crate::core::session_manager::SessionManager, Option<JsString>)>, JsString> {
+    use crate::core::session_manager::SessionManager;
+    let db = control_db_path().map_err(|error| error.message().clone())?;
+    let mut manager = SessionManager::open_read_only_with_control_db(path, None, Some(&db))
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let (leaf, text) = if let Some(entry_id) = entry_id {
+        let entry = manager
+            .read_history_entry(entry_id)
+            .map_err(|error| JsString::from(error.to_string()))?;
+        let Some(entry) = entry else {
+            context.fail("not_found", "Fork entry was not found");
+            return Ok(None);
+        };
+        let Some(text) = fork_entry_text(entry) else {
+            context.fail("not_found", "Fork entry is not a user message");
+            return Ok(None);
+        };
+        (entry.parent_id().cloned(), Some(text))
+    } else {
+        (manager.get_leaf_id().cloned(), None)
+    };
+    let branch = manager
+        .persist_snapshot_branch(cwd, leaf.as_ref())
+        .map_err(|error| JsString::from(error.to_string()))?;
+    Ok(Some((branch, text)))
+}
+
+fn fork_entry_text(entry: &crate::core::session_manager::SessionEntry) -> Option<JsString> {
+    use pi_agent_core::agent::types::AgentMessage;
+    use pi_ai::types::{UserContent, UserContentBlock};
+    let AgentMessage::User(user) = entry.as_message()?.message.as_ref() else {
+        return None;
+    };
+    Some(match &user.content {
+        UserContent::Text(text) => text.clone(),
+        UserContent::Blocks(blocks) => JsString::join(
+            blocks.iter().filter_map(|block| match block {
+                UserContentBlock::Text(text) => Some(&text.text),
+                UserContentBlock::Image(_) => None,
+            }),
+            "",
+        ),
+    })
+}
+
+async fn start_branched_worker(
+    context: &CommandContext<'_>,
+    manager: crate::core::session_manager::SessionManager,
+    text: Option<JsString>,
+) -> Result<(), JsString> {
+    let session_id = manager.get_session_id().clone();
+    let worker = start_worker(
+        &context.state.default_worker_executable,
+        manager.get_cwd().clone(),
+        manager.get_session_file().cloned(),
+        None,
+        None,
+        None,
+    )
+    .await?;
+    let session_id = register_started_worker(context.state, worker, Some(&session_id)).await?;
+    let session = find_session_summary(context.state, &session_id)?.ok_or("Started branch was not listed")?;
+    let mut data = JsObject::new();
+    data.insert("session".into(), JsValue::Object(session));
+    if let Some(text) = text {
+        data.insert("text".into(), JsValue::String(text));
+    }
+    context.respond(JsValue::Object(data));
     context.publish_updates();
     Ok(())
 }
@@ -1093,6 +1214,7 @@ fn is_read_only_rpc(command_type: &JsString) -> bool {
         "get_agents",
         "get_commands",
         "get_tree",
+        "get_fork_messages",
         "get_entries",
         "get_last_assistant_text",
         "get_session_stats",

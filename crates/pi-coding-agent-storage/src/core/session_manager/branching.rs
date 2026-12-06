@@ -187,6 +187,35 @@ impl SessionManager {
         self.append_entry(entry)
     }
 
+    /// Read an entry from persisted history, including entries before the active slice.
+    pub fn read_history_entry(&mut self, entry_id: &JsString) -> Result<Option<&SessionEntry>, SessionManagerError> {
+        self.load_full_history_for_entry(entry_id)?;
+        Ok(self.get_entry(entry_id))
+    }
+
+    /// Materialize a branch from a read-only snapshot, without writing to the source.
+    pub fn persist_snapshot_branch(
+        mut self,
+        cwd: &JsString,
+        leaf_id: Option<&JsString>,
+    ) -> Result<Self, SessionManagerError> {
+        if self.persist || self.session_file.is_none() {
+            return Err(error("Expected a read-only persisted session snapshot"));
+        }
+        self.cwd = cwd.clone();
+        self.persist = true;
+        if let Some(leaf_id) = leaf_id {
+            self.create_branched_session(leaf_id)?;
+        } else {
+            self.new_session(Some(NewSessionOptions {
+                parent_session: self.session_file.clone(),
+                ..NewSessionOptions::default()
+            }))?;
+        }
+        self.persist_for_recovery()?;
+        Ok(self)
+    }
+
     /// Create a new session file containing only the path to `leaf_id`.
     pub fn create_branched_session(&mut self, leaf_id: &JsString) -> Result<Option<JsString>, SessionManagerError> {
         self.load_full_history_for_entry(leaf_id)?;
