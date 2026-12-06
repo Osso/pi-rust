@@ -44,7 +44,7 @@ Registered raw/simple callbacks preserve synchronous throws according to the sha
 
 ## Implementation inventory
 
-`crates/pi-coding-agent-models/src/core/model_registry.rs`, `model_registry/schema.rs`, and `model_pool.rs`: catalog, configuration, pool models, request auth and extension registration. `crates/pi-coding-agent-core/src/core/sdk.rs` routes pool members through the normal per-model SDK path; `crates/pi-ai/src/types/model_properties.rs` stores runtime pool ownership.
+`crates/pi-coding-agent-models/src/core/model_registry.rs`, `model_registry/{schema,loading,custom_config,request_auth,provider_registration}.rs`, and `model_pool.rs`: catalog, configuration, pool models, request auth and extension registration. `crates/pi-coding-agent-core/src/core/sdk.rs` routes pool members through the normal per-model SDK path; `crates/pi-ai/src/types/model_properties.rs` stores runtime pool ownership.
 
 ## Tests asserting this spec
 

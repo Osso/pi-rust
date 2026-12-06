@@ -28,7 +28,7 @@ Model pools expose an ordered set of configured provider models as one selectabl
 ## Implementation inventory
 
 - `crates/pi-coding-agent-models/src/core/model_pool.rs` — pool configuration, model metadata, auth, cooldowns, and stream routing.
-- `crates/pi-coding-agent-models/src/core/model_registry.rs` — load pool configuration and expose synthetic models.
+- `crates/pi-coding-agent-models/src/core/model_registry.rs`, `model_registry/loading.rs` and `model_registry/custom_config.rs` — load pool configuration and expose synthetic models.
 - `crates/pi-coding-agent-models/src/core/model_registry/schema.rs` — validate the pool configuration shape.
 - `crates/pi-coding-agent-core/src/core/sdk.rs` — route member streams through per-model SDK behavior.
 - `crates/pi-ai/src/types/model_properties.rs` — retain registry ownership metadata for synthetic models.
