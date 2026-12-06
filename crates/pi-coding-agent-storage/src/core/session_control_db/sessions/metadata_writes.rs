@@ -1,0 +1,370 @@
+//! Session metadata writes: full rows, model, thinking level, sandbox profile and goal.
+
+use super::*;
+
+struct SessionMetadataWriteValues {
+    name: Option<JsString>,
+    name_revision: i64,
+    archived_at: Option<String>,
+    is_subagent: bool,
+    subagent_name: Option<JsString>,
+    model_provider: Option<String>,
+    model_id: Option<String>,
+    thinking_level: Option<String>,
+}
+
+const UPSERT_SESSION_METADATA_SQL: &str = "
+	INSERT INTO session_metadata (
+		session_path,
+		id,
+		cwd,
+		name,
+		name_revision,
+		parent_session_path,
+		archived_at,
+		goal_json,
+		is_subagent,
+		subagent_name,
+		model_provider,
+		model_id,
+		thinking_level,
+		created_at,
+		modified_at,
+		message_count,
+		first_message,
+		updated_at
+	)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(session_path) DO UPDATE SET
+		id = excluded.id,
+		cwd = excluded.cwd,
+		name = CASE WHEN excluded.name_revision > 0 THEN excluded.name ELSE session_metadata.name END,
+		name_revision = session_metadata.name_revision + excluded.name_revision,
+		parent_session_path = excluded.parent_session_path,
+		archived_at = excluded.archived_at,
+		is_subagent = excluded.is_subagent,
+		subagent_name = excluded.subagent_name,
+		model_provider = excluded.model_provider,
+		model_id = excluded.model_id,
+		thinking_level = excluded.thinking_level,
+		created_at = excluded.created_at,
+		modified_at = excluded.modified_at,
+		message_count = excluded.message_count,
+		first_message = excluded.first_message,
+		updated_at = excluded.updated_at
+";
+
+/// `writeSessionMetadata`.
+pub fn write_session_metadata(
+    control_db_path: impl Into<JsString>,
+    metadata: &WritableSessionMetadata,
+) -> Result<(), ControlDbError> {
+    with_control_db(&control_db_path.into(), |db| {
+        let values = read_session_metadata_write_values(db, metadata)?;
+        write_session_metadata_row(db, metadata, &values)
+    })
+}
+
+fn read_session_metadata_write_values(
+    db: &Connection,
+    metadata: &WritableSessionMetadata,
+) -> Result<SessionMetadataWriteValues, ControlDbError> {
+    type PreservedSessionMetadataRow = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let preserved: Option<PreservedSessionMetadataRow> = db
+        .query_row(
+            "SELECT name, archived_at, goal_json, is_subagent, subagent_name, model_provider, model_id, thinking_level
+			 FROM session_metadata WHERE session_path = ?",
+            params![encode_node_utf8(&metadata.session_path)],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                ))
+            },
+        )
+        .optional()?;
+    let preserved_is_subagent = preserved.as_ref().is_some_and(|values| values.3 == 1);
+    Ok(SessionMetadataWriteValues {
+        name: metadata
+            .name
+            .as_ref()
+            .map(|name| normalize_session_name(Some(name)).unwrap_or_default()),
+        name_revision: i64::from(metadata.name.is_some()),
+        archived_at: metadata
+            .archived_at
+            .clone()
+            .or_else(|| preserved.as_ref().and_then(|values| values.1.clone())),
+        is_subagent: metadata.is_subagent.unwrap_or(preserved_is_subagent),
+        subagent_name: metadata.subagent_name.clone().or_else(|| {
+            preserved
+                .as_ref()
+                .and_then(|values| values.4.clone())
+                .map(JsString::from)
+        }),
+        model_provider: metadata
+            .model_provider
+            .clone()
+            .or_else(|| preserved.as_ref().and_then(|values| values.5.clone())),
+        model_id: metadata
+            .model_id
+            .clone()
+            .or_else(|| preserved.as_ref().and_then(|values| values.6.clone())),
+        thinking_level: metadata
+            .thinking_level
+            .clone()
+            .or_else(|| preserved.as_ref().and_then(|values| values.7.clone())),
+    })
+}
+
+fn write_session_metadata_row(
+    db: &Connection,
+    metadata: &WritableSessionMetadata,
+    values: &SessionMetadataWriteValues,
+) -> Result<(), ControlDbError> {
+    db.execute(
+        UPSERT_SESSION_METADATA_SQL,
+        params![
+            encode_node_utf8(&metadata.session_path),
+            encode_node_utf8(&metadata.id),
+            encode_node_utf8(&metadata.cwd),
+            values.name.as_ref().map(encode_node_utf8),
+            values.name_revision,
+            metadata.parent_session_path.as_ref().map(encode_node_utf8),
+            values.archived_at,
+            Option::<String>::None,
+            if values.is_subagent { 1 } else { 0 },
+            values.subagent_name.as_ref().map(encode_node_utf8),
+            values.model_provider,
+            values.model_id,
+            values.thinking_level,
+            encode_node_utf8(&metadata.created_at),
+            encode_node_utf8(&metadata.modified_at),
+            metadata.message_count,
+            encode_node_utf8(&metadata.first_message),
+            crate::utils::iso_time::now_iso_string()
+        ],
+    )?;
+    Ok(())
+}
+
+/// `writeSessionModel`.
+pub fn write_session_model(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    provider: &str,
+    model_id: &str,
+) -> Result<(), ControlDbError> {
+    let session_path = encode_node_utf8(&session_path.into());
+    with_control_db(&control_db_path.into(), |db| {
+        db.execute(
+            "
+			UPDATE session_metadata
+			SET model_provider = ?, model_id = ?, updated_at = ?
+			WHERE session_path = ? AND (model_provider IS NOT ? OR model_id IS NOT ?)
+			",
+            params![
+                provider,
+                model_id,
+                crate::utils::iso_time::now_iso_string(),
+                session_path,
+                provider,
+                model_id,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// `writeSessionThinkingLevel`.
+pub fn write_session_thinking_level(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    thinking_level: &str,
+) -> Result<(), ControlDbError> {
+    let session_path = encode_node_utf8(&session_path.into());
+    with_control_db(&control_db_path.into(), |db| {
+        db.execute(
+            "
+			UPDATE session_metadata
+			SET thinking_level = ?, updated_at = ?
+			WHERE session_path = ?
+			",
+            params![thinking_level, crate::utils::iso_time::now_iso_string(), session_path],
+        )?;
+        Ok(())
+    })
+}
+
+fn assert_session_metadata_identity(
+    db: &Connection,
+    session_path: &JsString,
+    session_id: &JsString,
+) -> Result<(), ControlDbError> {
+    let row: Option<String> = db
+        .query_row(
+            "SELECT id FROM session_metadata WHERE session_path = ?",
+            params![encode_node_utf8(session_path)],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(row) = row else {
+        return Err(ControlDbError::new(js_format!(
+            "Session metadata is missing for {}",
+            session_path
+        )));
+    };
+    if *session_id != row {
+        return Err(ControlDbError::new(js_format!(
+            "Session identity mismatch for {}: expected {}, received {}",
+            session_path,
+            row,
+            session_id
+        )));
+    }
+    Ok(())
+}
+
+/// `writeSessionSandboxProfile`.
+pub fn write_session_sandbox_profile(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    session_id: impl Into<JsString>,
+    profile: SandboxProfileName,
+) -> Result<(), ControlDbError> {
+    let session_path = session_path.into();
+    let session_id = session_id.into();
+    with_control_db(&control_db_path.into(), |db| {
+        assert_session_metadata_identity(db, &session_path, &session_id)?;
+        db.execute(
+            "INSERT INTO session_sandbox_profiles (session_path, session_id, profile, updated_at)
+			 VALUES (?, ?, ?, ?)
+			 ON CONFLICT(session_path) DO UPDATE SET
+				session_id = excluded.session_id,
+				profile = excluded.profile,
+				updated_at = excluded.updated_at",
+            params![
+                encode_node_utf8(&session_path),
+                encode_node_utf8(&session_id),
+                profile.as_str(),
+                crate::utils::iso_time::now_iso_string()
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// `clearSessionSandboxProfile`.
+pub fn clear_session_sandbox_profile(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    session_id: impl Into<JsString>,
+) -> Result<(), ControlDbError> {
+    let session_path = session_path.into();
+    let session_id = session_id.into();
+    with_control_db(&control_db_path.into(), |db| {
+        assert_session_metadata_identity(db, &session_path, &session_id)?;
+        db.execute(
+            "DELETE FROM session_sandbox_profiles WHERE session_path = ? AND session_id = ?",
+            params![encode_node_utf8(&session_path), encode_node_utf8(&session_id)],
+        )?;
+        Ok(())
+    })
+}
+
+/// `readSessionSandboxProfile`.
+pub fn read_session_sandbox_profile(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    session_id: impl Into<JsString>,
+) -> Result<Option<SandboxProfileName>, ControlDbError> {
+    let session_path = session_path.into();
+    let session_id = session_id.into();
+    with_control_db(&control_db_path.into(), |db| {
+        let row: Option<(String, String)> = db
+            .query_row(
+                "SELECT session_id, profile FROM session_sandbox_profiles WHERE session_path = ?",
+                params![encode_node_utf8(&session_path)],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((stored_session_id, profile)) = row else {
+            return Ok(None);
+        };
+        assert_session_metadata_identity(db, &session_path, &session_id)?;
+        if session_id != stored_session_id {
+            return Err(ControlDbError::new(js_format!(
+                "Session identity mismatch for {}: stored {}, received {}",
+                &session_path,
+                stored_session_id,
+                &session_id
+            )));
+        }
+        let Some(profile) = SandboxProfileName::parse(&profile) else {
+            return Err(ControlDbError::new(js_format!(
+                "Invalid sandbox profile '{}' for session {}",
+                profile,
+                &session_id
+            )));
+        };
+        Ok(Some(profile))
+    })
+}
+
+/// `writeSessionGoal`.
+pub fn write_session_goal(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    goal_json: Option<&JsString>,
+) -> Result<(), ControlDbError> {
+    let session_path = encode_node_utf8(&session_path.into());
+    let goal_json = goal_json.map(encode_node_utf8);
+    with_control_db(&control_db_path.into(), |db| {
+        db.execute(
+            "
+			UPDATE session_metadata
+			SET goal_json = ?, updated_at = ?
+			WHERE session_path = ?
+			",
+            params![goal_json, crate::utils::iso_time::now_iso_string(), session_path],
+        )?;
+        Ok(())
+    })
+}
+
+/// `readSessionGoal`.
+pub fn read_session_goal(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+) -> Result<Option<JsString>, ControlDbError> {
+    let session_path = encode_node_utf8(&session_path.into());
+    with_control_db(&control_db_path.into(), |db| {
+        Ok(db
+            .query_row(
+                "
+				SELECT goal_json
+				FROM session_metadata
+				WHERE session_path = ?
+				",
+                params![session_path],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .map(JsString::from))
+    })
+}
