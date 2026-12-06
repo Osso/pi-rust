@@ -121,6 +121,7 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "start_session" => handle_start_session(context).await,
         "fork_session" => handle_branch_session(context, true).await,
         "clone_session" => handle_branch_session(context, false).await,
+        "import_session" => handle_import_session(context).await,
         "stop_session" => handle_stop_session(context).await,
         "delete_session" => handle_delete_session(context).await,
         "rename_session" => handle_rename_session(context).await,
@@ -496,6 +497,101 @@ async fn handle_branch_session(context: &CommandContext<'_>, fork: bool) -> Resu
     start_branched_worker(context, manager, text).await
 }
 
+async fn handle_import_session(context: &CommandContext<'_>) -> Result<(), JsString> {
+    use crate::core::session_manager::{SessionManager, read_session_header};
+    let Some(path) = validate_import_path(context)? else {
+        return Ok(());
+    };
+    let Some(header) = read_session_header(&path) else {
+        context.fail("invalid_request", js_format!("Invalid session file: {}", path));
+        return Ok(());
+    };
+    if let Err(error) = SessionManager::open_read_only(&path, None) {
+        context.fail(
+            "invalid_request",
+            js_format!("Invalid session file: {}", error.to_string()),
+        );
+        return Ok(());
+    }
+    let Some(cwd) = import_cwd(context, header.cwd())? else {
+        return Ok(());
+    };
+    if find_session_summary(context.state, header.id())?.is_some() {
+        context.fail("invalid_request", "Session ID already exists on this machine");
+        return Ok(());
+    }
+    let manager = write_import_copy(&path, &cwd)?;
+    start_branched_worker(context, manager, None).await
+}
+
+fn import_cwd(context: &CommandContext<'_>, header_cwd: Option<&JsString>) -> Result<Option<JsString>, JsString> {
+    if context.frame.contains_key("cwd") {
+        return validate_session_cwd(context);
+    }
+    let Some(cwd) = header_cwd.filter(|cwd| is_directory(cwd)) else {
+        context.fail("invalid_cwd", "Session header cwd is not a directory on this machine");
+        return Ok(None);
+    };
+    Ok(Some(cwd.clone()))
+}
+
+fn validate_import_path(context: &CommandContext<'_>) -> Result<Option<JsString>, JsString> {
+    let Some(path) = required_branch_field(context, "path") else {
+        return Ok(None);
+    };
+    let native = encode_node_utf8(&path);
+    let native_path = std::path::Path::new(&native);
+    if !native_path.is_absolute() || !path.ends_with(".jsonl") {
+        context.fail(
+            "invalid_request",
+            "path must be an absolute .jsonl path on this machine",
+        );
+        return Ok(None);
+    }
+    match std::fs::metadata(native_path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => {
+            context.fail("invalid_request", "path must be a session file");
+            return Ok(None);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            context.fail("not_found", js_format!("Session file not found: {}", path));
+            return Ok(None);
+        }
+        Err(error) => return Err(error.to_string().into()),
+    }
+    crate::utils::paths::node_resolve("", path)
+        .map(Some)
+        .map_err(|error| error.message().clone())
+}
+
+fn write_import_copy(
+    path: &JsString,
+    cwd: &JsString,
+) -> Result<crate::core::session_manager::SessionManager, JsString> {
+    use crate::core::agent_session_runtime::{copy_session_for_import, import_destination_path};
+    use crate::core::session_manager::{SessionManager, SetMetadataControlDbPathOptions};
+    let directory = crate::cli::server_move_target::session_dir_for(cwd)?;
+    let destination =
+        import_destination_path(path, &directory, false).map_err(|error| JsString::from(error.to_string()))?;
+    let resolved = crate::utils::paths::node_resolve("", &destination).map_err(|error| error.message().clone())?;
+    let db = control_db_path().map_err(|error| error.message().clone())?;
+    copy_session_for_import(path, &destination, &resolved, Some(&db))
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let mut manager = SessionManager::open_with_control_db(&destination, Some(&directory), Some(cwd), Some(&db))
+        .map_err(|error| JsString::from(error.to_string()))?;
+    manager
+        .set_metadata_control_db_path(
+            Some(&db),
+            SetMetadataControlDbPathOptions {
+                cwd_override: Some(cwd.clone()),
+                ..Default::default()
+            },
+        )
+        .map_err(|error| JsString::from(error.to_string()))?;
+    Ok(manager)
+}
+
 fn required_branch_field(context: &CommandContext<'_>, field: &str) -> Option<JsString> {
     let value = context
         .frame
@@ -575,7 +671,7 @@ async fn start_branched_worker(
     )
     .await?;
     let session_id = register_started_worker(context.state, worker, Some(&session_id)).await?;
-    let session = find_session_summary(context.state, &session_id)?.ok_or("Started branch was not listed")?;
+    let session = find_session_summary(context.state, &session_id)?.ok_or("Started session was not listed")?;
     let mut data = JsObject::new();
     data.insert("session".into(), JsValue::Object(session));
     if let Some(text) = text {
@@ -1206,7 +1302,8 @@ fn client_attachment_mode(client: &Arc<std::sync::Mutex<Client>>, session_id: &J
 }
 
 fn is_identity_change(command_type: &JsString) -> bool {
-    ["new_session", "switch_session", "fork", "clone"].contains(&command_type.to_utf8_lossy().as_str())
+    ["new_session", "switch_session", "fork", "clone", "import_session"]
+        .contains(&command_type.to_utf8_lossy().as_str())
 }
 
 fn is_read_only_rpc(command_type: &JsString) -> bool {

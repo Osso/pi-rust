@@ -34,6 +34,7 @@ use crate::utils::paths::{
 
 mod fork;
 mod import;
+pub use import::{copy_session_for_import, import_destination_path};
 mod relocation;
 
 /// Result returned by runtime creation.

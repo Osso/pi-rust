@@ -66,7 +66,7 @@ fn transfers() -> &'static Mutex<HashMap<JsString, Vec<ReceivingFile>>> {
     TRANSFERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn session_dir_for(cwd: &JsString) -> Result<JsString, JsString> {
+pub(super) fn session_dir_for(cwd: &JsString) -> Result<JsString, JsString> {
     let env_directory =
         pi_js_compat::process_env::get(&crate::config::env_session_dir()).filter(|directory| !directory.is_empty());
     let configured = if let Some(directory) = env_directory {

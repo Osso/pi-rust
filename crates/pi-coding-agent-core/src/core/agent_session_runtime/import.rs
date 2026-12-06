@@ -22,7 +22,7 @@ impl AgentSessionRuntime {
         if !exists_sync(&session_dir) {
             create_import_session_directory(&session_dir)?;
         }
-        let destination_path = import_destination_path(&resolved, &session_dir)?;
+        let destination_path = import_destination_path(&resolved, &session_dir, true)?;
         if self
             .emit_before_switch(SessionSwitchReason::Resume, Some(destination_path.clone()))
             .await
@@ -39,8 +39,13 @@ impl AgentSessionRuntime {
             },
         )
         .map_err(CallbackError::from)?;
-        self.copy_imported_session(&resolved, &destination_path, &resolved_destination)?;
         let control_db_path = self.session().session_manager().get_metadata_control_db_path().cloned();
+        copy_session_for_import(
+            &resolved,
+            &destination_path,
+            &resolved_destination,
+            control_db_path.as_ref(),
+        )?;
         let session_manager = SessionManager::open_with_control_db(
             &destination_path,
             Some(&session_dir),
@@ -71,32 +76,32 @@ impl AgentSessionRuntime {
         self.finish_session_replacement(None).await?;
         Ok(SessionTransitionResult { cancelled: false })
     }
-
-    /// `copyImportedSession`: copy the imported file and drop any metadata
-    /// that the destination path inherited from an earlier session.
-    fn copy_imported_session(
-        &self,
-        source: &JsString,
-        destination: &JsString,
-        resolved_destination: &JsString,
-    ) -> Result<(), CallbackError> {
-        if resolved_destination == source {
-            return Ok(());
-        }
-        copy_imported_session(source, destination)?;
-        let control_db_path = self.session().session_manager().get_metadata_control_db_path().cloned();
-        if let Some(control_db_path) = control_db_path {
-            crate::core::session_control_db::remove_session_metadata(&control_db_path, destination)
-                .map_err(CallbackError::from)?;
-        }
-        Ok(())
-    }
 }
 
-/// Copies an imported session file. `copyFileSync` treats source and destination
-/// that name the same file as a no-op, which is reachable once the caller
-/// compares lexical `path.resolve` paths instead of canonical paths.
-fn import_destination_path(source: &JsString, session_dir: &JsString) -> Result<JsString, CallbackError> {
+/// Copy the imported file and drop metadata inherited from an earlier session.
+pub fn copy_session_for_import(
+    source: &JsString,
+    destination: &JsString,
+    resolved_destination: &JsString,
+    control_db_path: Option<&JsString>,
+) -> Result<(), CallbackError> {
+    if resolved_destination == source {
+        return Ok(());
+    }
+    copy_imported_session(source, destination)?;
+    if let Some(control_db_path) = control_db_path {
+        crate::core::session_control_db::remove_session_metadata(control_db_path, destination)
+            .map_err(CallbackError::from)?;
+    }
+    Ok(())
+}
+
+/// Choose the import filename, adding a numeric suffix when it already exists.
+pub fn import_destination_path(
+    source: &JsString,
+    session_dir: &JsString,
+    reuse_source: bool,
+) -> Result<JsString, CallbackError> {
     let file_name = node_basename(source);
     let extension = node_extname(&file_name);
     let name = file_name.slice(0, file_name.len() - extension.len());
@@ -105,7 +110,7 @@ fn import_destination_path(source: &JsString, session_dir: &JsString) -> Result<
 
     loop {
         let resolved_destination = node_resolve("", destination.clone()).map_err(CallbackError::from)?;
-        if resolved_destination == *source || !exists_sync(&destination) {
+        if (reuse_source && resolved_destination == *source) || !exists_sync(&destination) {
             return Ok(destination);
         }
         destination = node_join(
