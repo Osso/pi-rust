@@ -674,82 +674,87 @@ impl SessionList {
 
     pub fn handle_input(&mut self, key_data: &JsString) {
         let keybindings = get_keybindings();
-
         if self.confirming_delete_path.is_some() {
-            if keybindings.matches(key_data, "tui.select.confirm") {
-                if let Some(path) = self.confirming_delete_path.take() {
-                    self.set_confirming_delete_path(None);
-                    if let Some(on_delete) = &self.callbacks.on_delete_session {
-                        on_delete(path);
-                    }
-                }
-                return;
-            }
-            if keybindings.matches(key_data, "tui.select.cancel") {
-                self.set_confirming_delete_path(None);
-                return;
-            }
-            return;
+            self.handle_delete_confirmation_input(&keybindings, key_data);
+        } else if !self.handle_session_action_key(&keybindings, key_data) {
+            self.handle_list_key(&keybindings, key_data);
         }
+    }
 
+    /// While a delete awaits confirmation, only confirm and cancel act; other keys are ignored.
+    fn handle_delete_confirmation_input(
+        &mut self,
+        keybindings: &pi_tui::keybindings::KeybindingsManager,
+        key_data: &JsString,
+    ) {
+        if keybindings.matches(key_data, "tui.select.confirm") {
+            if let Some(path) = self.confirming_delete_path.take() {
+                self.set_confirming_delete_path(None);
+                if let Some(on_delete) = &self.callbacks.on_delete_session {
+                    on_delete(path);
+                }
+            }
+        } else if keybindings.matches(key_data, "tui.select.cancel") {
+            self.set_confirming_delete_path(None);
+        }
+    }
+
+    /// Scope, sort, filter, path and session-mutation keys; returns whether the key was handled.
+    fn handle_session_action_key(
+        &mut self,
+        keybindings: &pi_tui::keybindings::KeybindingsManager,
+        key_data: &JsString,
+    ) -> bool {
         if keybindings.matches(key_data, "tui.input.tab") {
             if let Some(callback) = &self.callbacks.on_toggle_scope {
                 callback();
             }
-            return;
-        }
-        if keybindings.matches(key_data, "app.session.toggleSort") {
+        } else if keybindings.matches(key_data, "app.session.toggleSort") {
             if let Some(callback) = &self.callbacks.on_toggle_sort {
                 callback();
             }
-            return;
-        }
-        if self.keybindings.matches(key_data, "app.session.toggleNamedFilter") {
+        } else if self.keybindings.matches(key_data, "app.session.toggleNamedFilter") {
             if let Some(callback) = &self.callbacks.on_toggle_name_filter {
                 callback();
             }
-            return;
-        }
-        if keybindings.matches(key_data, "app.session.togglePath") {
+        } else if keybindings.matches(key_data, "app.session.togglePath") {
             self.show_path = !self.show_path;
             if let Some(callback) = &self.callbacks.on_toggle_path {
                 callback(self.show_path);
             }
-            return;
-        }
-        if keybindings.matches(key_data, "app.session.archive") {
+        } else if keybindings.matches(key_data, "app.session.archive") {
             self.request_archive_for_selected_session();
-            return;
-        }
-        if keybindings.matches(key_data, "app.session.delete") {
+        } else if keybindings.matches(key_data, "app.session.delete") {
             self.start_delete_confirmation_for_selected_session();
-            return;
-        }
-        if keybindings.matches(key_data, "app.session.rename") {
+        } else if keybindings.matches(key_data, "app.session.rename") {
             if let Some(selected) = self.selected_node()
                 && let Some(callback) = &self.callbacks.on_rename_session
             {
                 callback(selected.session.path.clone());
             }
-            return;
-        }
-        if keybindings.matches(key_data, "app.session.deleteNoninvasive") {
-            if !self.search_input.get_value().is_empty() {
+        } else if keybindings.matches(key_data, "app.session.deleteNoninvasive") {
+            if self.search_input.get_value().is_empty() {
+                self.start_delete_confirmation_for_selected_session();
+            } else {
                 self.handle_search_input(key_data);
-                return;
             }
-            self.start_delete_confirmation_for_selected_session();
-            return;
+        } else {
+            return false;
         }
+        true
+    }
+
+    /// Selection movement, confirm/cancel, and search typing.
+    fn handle_list_key(&mut self, keybindings: &pi_tui::keybindings::KeybindingsManager, key_data: &JsString) {
+        let last_index = self.filtered_sessions.len() as isize - 1;
         if keybindings.matches(key_data, "tui.select.up") {
             self.selected_index = (self.selected_index - 1).max(0);
         } else if keybindings.matches(key_data, "tui.select.down") {
-            self.selected_index = (self.selected_index + 1).min(self.filtered_sessions.len() as isize - 1);
+            self.selected_index = (self.selected_index + 1).min(last_index);
         } else if keybindings.matches(key_data, "tui.select.pageUp") {
             self.selected_index = (self.selected_index - self.max_visible as isize).max(0);
         } else if keybindings.matches(key_data, "tui.select.pageDown") {
-            self.selected_index =
-                (self.selected_index + self.max_visible as isize).min(self.filtered_sessions.len() as isize - 1);
+            self.selected_index = (self.selected_index + self.max_visible as isize).min(last_index);
         } else if keybindings.matches(key_data, "tui.select.confirm") {
             if let Some(selected) = self.selected_node()
                 && let Some(on_select) = &self.callbacks.on_select
