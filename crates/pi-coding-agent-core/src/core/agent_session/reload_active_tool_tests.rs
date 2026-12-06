@@ -143,6 +143,44 @@ async fn reload_keeps_the_active_tool_selection() {
     session.dispose();
 }
 
+#[tokio::test]
+async fn registered_tool_prompt_metadata_is_normalized_and_omits_blank_entries() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(directory.path().to_str().unwrap());
+    let model = faux_provider(Default::default()).get_model(None).unwrap();
+    let mut echo = echo_test_definition();
+    echo.prompt_snippet = Some("  Print\n  a test message.  ".into());
+    echo.prompt_guidelines = Some(vec![
+        "  First echo instruction.  ".into(),
+        "\t".into(),
+        "First echo instruction.".into(),
+        "Second echo instruction.".into(),
+    ]);
+    let mut blank = echo_test_definition();
+    blank.name = "blank_test".to_owned();
+    blank.prompt_snippet = Some(" \t\n ".into());
+    blank.prompt_guidelines = Some(vec!["  ".into()]);
+    let session = create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd),
+        model: Some(model),
+        no_supervisor: Some(true),
+        tools: Some(vec!["echo_test".to_owned(), "blank_test".to_owned()]),
+        custom_tool_definitions: vec![echo, blank],
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session;
+    assert_eq!(session.get_active_tool_names(), ["echo_test", "blank_test", "end_turn"]);
+    let prompt = String::from_utf16_lossy(session.system_prompt().units());
+    assert!(prompt.contains("- echo_test: Print a test message.\n"));
+    assert!(!prompt.contains("- blank_test:"));
+    assert!(prompt.contains("- First echo instruction.\n- Second echo instruction.\n"));
+    assert_eq!(prompt.matches("First echo instruction.").count(), 1);
+    session.dispose();
+}
+
 fn echo_test_definition() -> ToolDefinition {
     ToolDefinition {
         name: "echo_test".to_owned(),

@@ -85,17 +85,7 @@ impl AgentSession {
             merge_tool_definition_entry(&mut definition_registry, entry.definition.name.clone(), entry.clone());
         }
 
-        let mut snippets = HashMap::new();
-        let mut guidelines = HashMap::new();
-        for (_, entry) in &definition_registry {
-            if let Some(snippet) = normalize_prompt_snippet(entry.definition.prompt_snippet.as_ref()) {
-                snippets.insert(entry.definition.name.clone(), snippet);
-            }
-            let normalized = normalize_prompt_guidelines(&entry.definition.prompt_guidelines);
-            if !normalized.is_empty() {
-                guidelines.insert(entry.definition.name.clone(), normalized);
-            }
-        }
+        let (snippets, guidelines) = collect_tool_prompt_metadata(&definition_registry);
 
         let tool_registry = definition_registry
             .iter()
@@ -307,4 +297,21 @@ impl AgentSession {
         *lock(&self.inner.base_system_prompt_options) = Some(options);
         Ok(prompt)
     }
+}
+
+fn collect_tool_prompt_metadata(
+    definition_registry: &[(String, ToolDefinitionEntry)],
+) -> (HashMap<String, JsString>, HashMap<String, Vec<JsString>>) {
+    let mut snippets = HashMap::new();
+    let mut guidelines = HashMap::new();
+    for (_, entry) in definition_registry {
+        if let Some(snippet) = normalize_prompt_snippet(entry.definition.prompt_snippet.as_ref()) {
+            snippets.insert(entry.definition.name.clone(), snippet);
+        }
+        let normalized = normalize_prompt_guidelines(&entry.definition.prompt_guidelines);
+        if !normalized.is_empty() {
+            guidelines.insert(entry.definition.name.clone(), normalized);
+        }
+    }
+    (snippets, guidelines)
 }
