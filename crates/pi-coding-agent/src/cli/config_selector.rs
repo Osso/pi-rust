@@ -37,10 +37,7 @@ pub enum SelectConfigOutcome {
 
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-/// `selectConfig`: show the TUI and return when it closes.
-///
-/// The TypeScript TUI owns its event loop; Rust's `TUI` is driven by
-/// the caller, so this function polls events until a close/exit callback fires.
+/// Show the TUI and poll events until a close or exit callback fires.
 pub fn select_config(
     options: ConfigSelectorOptions,
     terminal: Rc<RefCell<dyn Terminal>>,

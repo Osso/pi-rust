@@ -1,8 +1,5 @@
-//! Bundled first-party extensions, ported from
-//! `packages/coding-agent/extensions/*` as Rust-native modules.
-//!
-//! Each extension is registered under the same `<first-party:<name>>` id that
-//! the TypeScript `main.ts` registers.
+//! Bundled first-party extensions. Each is registered under its
+//! `<first-party:<name>>` id.
 
 use std::sync::Arc;
 

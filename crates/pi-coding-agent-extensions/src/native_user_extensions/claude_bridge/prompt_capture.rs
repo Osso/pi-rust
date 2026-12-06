@@ -1,4 +1,4 @@
-//! Source prompt-capture.ts and agents-md.ts; captures never forward Pi's harness.
+//! Prompt captures never forward Pi's harness.
 use crate::core::skills::{Skill, format_skills_for_prompt};
 use crate::core::system_prompt::{BuildSystemPromptOptions, ContextFile};
 use indexmap::IndexMap;
@@ -51,7 +51,7 @@ pub(super) fn shared_captures(logs: Result<super::logging::Logs, CallbackError>)
         .clone()
 }
 
-// Approved mapping (2026-10-25): frozen pi's rulesContent occupies the source sections slot.
+// Store rules content in the capture sections under user_rules.
 fn capture_input(options: &BuildSystemPromptOptions) -> CaptureInput {
     let mut sections = JsObject::new();
     if let Some(rules) = &options.rules_content {

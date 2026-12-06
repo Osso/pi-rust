@@ -86,7 +86,7 @@ fn save_goal_json(session: &ReadonlySessionManager, goal: &Goal) -> Result<(), H
         .map_err(|error| HandlerError::new(error.message().clone()))
 }
 
-/// TS wraps read + parse in `try { ... } catch { return null; }`, so every failure is `None`.
+/// Return `None` on any read or parse failure.
 fn load_goal_file(file: &JsString) -> Option<Goal> {
     if !file_exists(file) {
         return None;

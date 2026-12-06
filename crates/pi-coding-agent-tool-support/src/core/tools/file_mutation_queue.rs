@@ -84,7 +84,7 @@ fn next_generation() -> u64 {
 }
 
 /// One registered mutation. Dropping it releases the next mutation; a mutation dropped while it
-/// still waits keeps the chain, like a frozen promise whose caller stopped awaiting it.
+/// still waits keeps the chain intact.
 struct QueueSlot {
     key: JsString,
     generation: u64,

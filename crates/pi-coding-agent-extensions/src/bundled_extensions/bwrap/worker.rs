@@ -1,10 +1,5 @@
-//! Port of `packages/coding-agent/extensions/bwrap/src/fs-worker.cjs` as an
-//! internal pi process mode.
-//!
-//! Deviation (approved 2026-10-18): the TypeScript extension runs this worker
-//! with Node. Rust has no Node runtime, so bwrap invokes the pi executable with
-//! `--internal-bwrap-fs-worker`; operations, payloads, stdout, and exit
-//! behavior are identical.
+//! Filesystem worker for the bwrap extension. bwrap invokes the pi executable
+//! with `--internal-bwrap-fs-worker` to perform filesystem operations.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -55,7 +50,7 @@ fn is_designated_skill_file(path: &Path, read_only_skill: Option<&JsString>) -> 
     Path::new(&skill_path) == path
 }
 
-/// Node `fs.promises` error text for `syscall` on `path` (the frozen worker reports `error.message`).
+/// Node `fs.promises` error message for `syscall` on `path`, as reported by the worker.
 fn fs_error<'a>(syscall: &'static str, path: &'a Path) -> impl FnOnce(std::io::Error) -> String + 'a {
     move |error| {
         pi_js_compat::node_fs::node_fs_error(
@@ -197,8 +192,8 @@ fn matches_glob(file_path: impl Into<JsString>, pattern: &JsString) -> Result<bo
     if pattern.len() > 64 * 1024 {
         return Err(JsString::from("TypeError: pattern is too long"));
     }
-    // Frozen worker uses path.posix.matchesGlob on Linux: Node's matcher treats
-    // backslashes in the pattern as separators, not backslashes in the path.
+    // Node's POSIX glob matcher treats backslashes in the pattern as separators,
+    // not backslashes in the path.
     let normalized = file_path.into();
     let base = normalized
         .split('/')
@@ -385,7 +380,7 @@ fn read_grep_lines(file_path: &Path) -> Result<Option<Vec<String>>, String> {
     }
 }
 
-/// Frozen `collectGrepResults` recursion, as a loop: files in order until the match limit.
+/// Collect grep results from files in order until the match limit.
 fn collect_grep_results(
     files: &[PathBuf],
     options: &GrepOptions,

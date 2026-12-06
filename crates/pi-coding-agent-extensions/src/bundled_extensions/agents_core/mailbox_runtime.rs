@@ -92,7 +92,7 @@ pub fn contact_parent_schema() -> serde_json::Value {
     })
 }
 
-/// `contact_parent` fields plus the target fields, in frozen key order.
+/// `contact_parent` fields followed by the target fields in schema order.
 pub fn send_agent_message_schema() -> serde_json::Value {
     let mut schema = contact_parent_schema();
     schema["required"]
@@ -162,7 +162,7 @@ pub fn send_agent_message(
             "Federated messages require a nonempty body.".into(),
         );
     }
-    // Frozen routing uses truthiness at every toSessionId branch.
+    // Treat an empty toSessionId the same as an absent one at each routing branch.
     let params = SendAgentMessageParams {
         to_host,
         to_session_id: params.to_session_id.clone().filter(|id| !id.is_empty()),

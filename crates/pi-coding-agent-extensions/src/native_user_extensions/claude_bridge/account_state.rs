@@ -356,8 +356,8 @@ impl AccountManager {
             true
         })
     }
-    /// `prepareProviderAccount`: an account without a usable login is rejected without a reset
-    /// time and the next account is tried; `on_skip` receives the frozen debug line.
+    /// An account without a usable login is rejected without a reset time and the next
+    /// account is tried; `on_skip` receives the debug message.
     pub fn prepare_selected(
         &mut self,
         now: f64,

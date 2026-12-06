@@ -1,9 +1,6 @@
-//! Ported from `packages/tui/src/tui.ts`.
-//!
-//! The frozen `Container` and `TUI` are represented by [`TuiBase`] and
-//! [`TuiRenderer`], with [`RendererApi`] as an internal lifecycle seam. Components
-//! are `Rc<RefCell<dyn Component>>` handles, which preserves the object identity
-//! the source relies on for focus, overlays, fixed cells, and render regions.
+//! [`TuiBase`] and [`TuiRenderer`] share [`RendererApi`] for lifecycle operations.
+//! Components are `Rc<RefCell<dyn Component>>` handles, preserving object identity
+//! for focus, overlays, fixed cells, and render regions.
 
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json::JsString;
@@ -76,7 +73,7 @@ pub trait Component {
 
     fn invalidate(&mut self) {}
 
-    /// Optional frozen component lifecycle hook.
+    /// Optional component lifecycle hook.
     fn dispose(&mut self) {}
 
     fn as_focusable_mut(&mut self) -> Option<&mut dyn Focusable> {

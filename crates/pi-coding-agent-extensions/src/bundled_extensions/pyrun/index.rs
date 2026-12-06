@@ -727,7 +727,7 @@ fn agent_message_tool(method: &JsString) -> Option<&'static str> {
     }
 }
 
-/// Frozen dispatcher: a failed tool result or a failed message status throws the joined text content.
+/// Return the joined text content as an error for a failed tool result or message status.
 fn agent_message_result(result: AgentToolResult) -> Result<Option<Value>, HandlerError> {
     let failed_status = result
         .details

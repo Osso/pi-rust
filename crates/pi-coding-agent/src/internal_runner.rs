@@ -63,7 +63,7 @@ pub async fn run_internal_detached_runner(
     if mode != DETACHED_BASH_RUNNER_MODE && mode != DETACHED_PYRUN_RUNNER_MODE {
         return Ok(None);
     }
-    // Frozen `if (!manifestPath)`: an empty argument is missing too.
+    // An empty argument is missing too.
     let Some(manifest_path) = args.get(1).filter(|path| !path.is_empty()) else {
         return Err(format!(
             "Internal detached runner {mode} requires a launch manifest path"

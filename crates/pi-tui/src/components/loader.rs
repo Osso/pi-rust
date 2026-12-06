@@ -1,9 +1,6 @@
-//! Ported from `packages/tui/src/components/loader.ts`.
-//!
-//! The TypeScript loader owns a `setInterval` timer. The Rust port keeps the
-//! timer driver-owned (matching `stdin_buffer.rs`): [`Loader::poll`] advances the
-//! frame when the caller reports that the deadline passed, so tests are
-//! deterministic and no background thread is created.
+//! The driver owns the loader timer: [`Loader::poll`] advances the frame when
+//! the caller reports that the deadline passed, so tests are deterministic
+//! and no background thread is created.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};

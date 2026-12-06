@@ -1,4 +1,4 @@
-//! Opt-in audited read override. Logging failures intentionally match the TS example.
+//! Opt-in audited read override. Read operations continue even if logging fails.
 use pi_agent_core::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent::{
@@ -78,7 +78,7 @@ let ctx = pi_coding_agent::core::extensions::types::require_extension_context(ct
         Arc::new(move |_, ctx| {
             let log = log.clone();
             Box::pin(async move {
-                // Frozen tool-override.ts:135-142 catches reading AND the first notification.
+                // Handle both log-read and first-notification failures.
                 let shown = (|| -> Result<(), pi_js_compat::callback_error::CallbackError> {
                     let bytes = std::fs::read(encode_node_utf8(&log))?;
                     let content = String::from_utf8_lossy(&bytes);
@@ -135,7 +135,7 @@ async fn log_access(path: &JsString, absolute: &JsString, denied: bool, millis: 
     let status = if denied { "BLOCKED" } else { "ALLOWED" };
     let reason = if denied { " (matches blocked pattern)" } else { "" };
     let line = js_format!("[{}] {}: {}{}\n", date::to_iso_string(millis), status, absolute, reason);
-    // Source explicitly ignores both queue and append failures; read must continue.
+    // Read operations continue even on queue or append failure.
     if let Ok(Ok(())) = with_file_mutation_queue(path, || async {
         let mut file = std::fs::OpenOptions::new()
             .append(true)

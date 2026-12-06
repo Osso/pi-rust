@@ -58,7 +58,7 @@ pub fn doom_overlay_extension(
                     return Ok(());
                 };
                 if let Err(error) = show_game(&*ui, &active, &load_engine, wad).await {
-                    // Frozen doom-overlay/index.ts:40-78 uses String(error) in this catch.
+                    // Display the string form of the error, including its error name.
                     let message = match error.thrown_value() {
                         pi_js_compat::abort::AbortReason::Error(error)
                         | pi_js_compat::abort::AbortReason::DomException(error) => error.string_value(),

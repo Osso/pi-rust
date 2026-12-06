@@ -1,4 +1,4 @@
-//! Early read-only terminal-export startup path from frozen `main.ts`.
+//! Early read-only terminal-export startup path.
 
 use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};

@@ -1,8 +1,5 @@
-//! Port of `packages/coding-agent/src/modes/rpc/rpc-mode.ts`.
-//!
 //! Reads JSON commands on stdin and writes responses, extension UI requests, and
-//! session events on stdout. The TypeScript mode never resolves; shutdown exits
-//! the process exactly like `process.exit`.
+//! session events on stdout. Shutdown exits the process.
 
 mod agents;
 mod info;
@@ -242,8 +239,8 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
                         match line {
                             Some(line) => dispatch_input_line(Arc::clone(&state), line).await,
                             None => {
-                                // Frozen detachInput removes onInputEnd. Detaching our reader also closes
-                                // this channel; only an attached input subscription can report real EOF.
+                                // Detaching the reader also closes this channel; only an
+                                // attached input subscription can report real EOF.
                                 if lock(&state.input).is_some() {
                                     shutdown(&state, 0, None).await;
                                 }
@@ -779,7 +776,7 @@ impl RpcUiContext {
 }
 
 impl ExtensionUiContext for RpcUiContext {
-    // Frozen RPC sandbox selection reports this error after saving the profile.
+    // RPC sandbox selection reports this error after saving the profile.
     fn theme(&self) -> Result<Arc<crate::modes::interactive::theme::Theme>, CallbackError> {
         crate::modes::interactive::theme::try_current_theme().map_err(CallbackError::from)
     }

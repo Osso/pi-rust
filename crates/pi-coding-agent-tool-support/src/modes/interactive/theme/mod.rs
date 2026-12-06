@@ -1,11 +1,8 @@
-//! Ported from `packages/coding-agent/src/modes/interactive/theme/theme.ts`.
-//!
 //! Theme JSON parsing/validation, ANSI color resolution, the process-global
 //! theme instance, terminal background detection, and the TUI theme adapters.
 //!
-//! Typed Rust API exclusions (August 12, 2026 decision): `ThemeColor`/`ThemeBg`
-//! are enums, so the TypeScript `Unknown theme color` throw is unreachable for
-//! callers; a missing entry in a hand-built [`Theme`] panics instead.
+//! `ThemeColor` and `ThemeBg` restrict lookups to known colors; a missing entry
+//! in a hand-built [`Theme`] panics.
 
 mod error;
 mod theme_controller;
@@ -1335,8 +1332,8 @@ fn process_env() -> BTreeMap<String, String> {
 // Global Theme Instance
 // ============================================================================
 
-/// Theme lookup used by components. An uninitialized theme is an uncaught
-/// TypeScript throw (`theme` proxy), so it reaches the process-level handler.
+/// Theme lookup used by components. An uninitialized theme reaches the
+/// process-level uncaught error handler.
 pub fn current_theme() -> Arc<Theme> {
     try_current_theme()
         .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message()))
@@ -1377,8 +1374,8 @@ fn set_global_theme(theme: Arc<Theme>) {
 
 /// Initialize the global theme, falling back to `dark` on load failure.
 ///
-/// The fallback can fail too (missing built-in themes); TypeScript lets that
-/// second throw escape `initTheme`, so the error is returned to the caller.
+/// If loading the fallback fails too (e.g. missing built-in themes),
+/// return that error to the caller.
 pub fn init_theme(theme_name: Option<&JsString>, enable_watcher: bool) -> Result<(), ThemeError> {
     let name = theme_name
         .cloned()
@@ -1408,8 +1405,7 @@ pub struct SetThemeResult {
 
 /// Switch the global theme, falling back to `dark` and reporting the failure.
 ///
-/// The dark fallback is loaded outside the `try` in TypeScript, so its failure
-/// escapes `setTheme` and is returned here.
+/// If loading the dark fallback fails, return that error to the caller.
 pub fn set_theme(name: &JsString, enable_watcher: bool) -> Result<SetThemeResult, ThemeError> {
     with_state(|state| state.current_theme_name = Some(name.to_owned()));
     let result = crate::utils::uncaught::catch_panics(|| {

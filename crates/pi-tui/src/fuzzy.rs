@@ -1,8 +1,8 @@
 //! Fuzzy matching utilities.
 //!
 //! Matches if all query characters appear in order (not necessarily consecutive).
-//! Lower score is better. Ported from `packages/tui/src/fuzzy.ts`; scoring runs
-//! over UTF-16 code units so astral characters keep the TypeScript index weights.
+//! Lower score is better. Scoring uses UTF-16 indices, so astral characters
+//! contribute two code units.
 
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::string::is_js_whitespace_unit;
@@ -19,7 +19,7 @@ const NO_MATCH: FuzzyMatch = FuzzyMatch {
     score: 0.0,
 };
 
-/// Match `query` against `text` using the TypeScript algorithm.
+/// Find an ordered subsequence match and score it; lower scores are better.
 pub fn fuzzy_match(query: impl Into<JsString>, text: impl Into<JsString>) -> FuzzyMatch {
     match_folded(&fold_case(&query.into()), &fold_case(&text.into()))
 }

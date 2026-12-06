@@ -8,11 +8,10 @@ pub fn first_party_extension_factory(name: &str, factory: ExtensionFactory) -> I
     }
 }
 
-/// `createFirstPartyExtensionFactories`. The shared store, runtime handles,
-/// fast-mode authority, and global fetch handle are supplied by `main`.
+/// Create first-party extension factories using the shared store, runtime handles,
+/// fast-mode authority, and global fetch handle supplied by `main`.
 ///
-/// The factories are registered under their source ids and then emitted in
-/// `main.ts` order, so loading order matches the TypeScript list.
+/// Register factories under their extension ids and emit them in loading order.
 #[derive(Clone)]
 pub struct FirstPartyOrchestration {
     pub store: Arc<MultiAgentStore>,

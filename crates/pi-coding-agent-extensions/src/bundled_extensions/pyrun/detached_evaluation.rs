@@ -359,7 +359,7 @@ impl DetachState {
 
 fn detach_state_fn(state: &DetachState) -> Result<bool, pi_js_compat::callback_error::CallbackError> {
     // The registry's auto-detach timer and an explicit detach can call concurrently; holding
-    // the slot keeps frozen's one-at-a-time check-then-register.
+    // the slot serializes the check and registration.
     let mut ownership_slot = state
         .ownership
         .lock()
@@ -381,7 +381,7 @@ fn detach_state_fn(state: &DetachState) -> Result<bool, pi_js_compat::callback_e
             path: state.script_path.clone(),
         }]),
     });
-    // Frozen detached-evaluation.ts:465-478 registers outside the activation catch.
+    // Propagate registration failures separately from activation failures.
     let ownership =
         ownership.map_err(|error| pi_js_compat::callback_error::CallbackError::from_error(error.message(), error))?;
     if write_detached_pyrun_activation(&state.activation_path, &ownership.identity).is_err() {
@@ -847,8 +847,7 @@ async fn restore_foreground_pyrun_runner(
             candidate.manifest_path
         )));
     }
-    // TypeScript template interpolation renders a missing tool call id as
-    // `undefined` in the collision message.
+    // Render a missing tool call id as `undefined` in the collision message.
     let tool_call_id = input.tool_call_id.clone().unwrap_or_else(|| "undefined".into());
     if let Some(agent) = settle_cancelled_pyrun_candidate(persistence, &candidate, &tool_call_id, &agent_id).await? {
         return Ok(Some(RestoredRunner::Aborted(Box::new(agent))));

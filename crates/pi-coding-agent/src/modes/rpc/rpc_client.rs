@@ -36,7 +36,7 @@ use crate::modes::rpc::rpc_types::{
     QueueMode, RpcCommand, RpcCommandBody, RpcExtensionUiResponse, RpcSessionState, RpcSlashCommand,
 };
 
-/// Default wait used by `waitForIdle` and `collectEvents` in TypeScript.
+/// Default wait used for idle detection and event collection.
 pub const DEFAULT_EVENT_TIMEOUT: f64 = 60_000.0;
 const STARTUP_DELAY: Duration = Duration::from_millis(100);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -52,7 +52,7 @@ pub type RpcEventListener = Arc<dyn Fn(&JsValue) -> Result<(), pi_ai::request::C
 /// Options for [`RpcClient::start`].
 #[derive(Debug, Clone, Default)]
 pub struct RpcClientOptions {
-    /// Runtime executable, defaulting to node (frozen executablePath).
+    /// Runtime executable, defaulting to node.
     pub executable_path: Option<JsString>,
     /// Path to the CLI entry point (default: `dist/cli.js`).
     pub cli_path: Option<JsString>,
@@ -766,8 +766,8 @@ impl RpcClient {
         request: PendingRequest,
         command_type: &str,
     ) -> Result<JsValue, RpcClientError> {
-        // Frozen's timer deletes the pending entry even when the caller stops awaiting; dropping this
-        // future (timeout or caller cancellation) releases the correlation so late replies become events.
+        // Dropping this future (timeout or caller cancellation) releases the pending
+        // correlation so late replies become events.
         let _release = PendingRelease {
             inner: &self.inner,
             id: &request.id,

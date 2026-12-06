@@ -236,7 +236,7 @@ impl WaitAgentsWakeWatcher {
                     Ok(id) => id,
                     Err(error) => pi_js_compat::callback_error::throw_callback_uncaught(error.into()),
                 };
-                // Frozen runtime.ts:2244-2253 reuses this reconciliation's nowIso.
+                // Reuse this reconciliation's timestamp.
                 let outbox_now = now_iso.clone();
                 if let Err(error) = deliver_terminal_outbox_projections(&DeliverTerminalOutboxOptions {
                     artifact_root,

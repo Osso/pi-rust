@@ -1,9 +1,7 @@
 //! Stdin buffering for partial escape sequences.
 //!
-//! Ported from `packages/tui/src/stdin-buffer.ts`. TypeScript schedules a
-//! `setTimeout` internally; the Rust port exposes the pending deadline through
-//! [`StdinBuffer::next_deadline`] and flushes via [`StdinBuffer::poll`] so the
-//! terminal driver owns timer execution.
+//! Exposes the pending deadline through [`StdinBuffer::next_deadline`] and
+//! flushes via [`StdinBuffer::poll`] so the terminal driver owns timer execution.
 
 use std::time::{Duration, Instant};
 

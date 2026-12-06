@@ -1,4 +1,4 @@
-//! The versioned cache is shared with the TypeScript extension.
+//! Versioned cache compatible with existing cache files.
 use super::{data, parser};
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use pi_js_compat::node_fs::{decode_node_path, node_fs_error};

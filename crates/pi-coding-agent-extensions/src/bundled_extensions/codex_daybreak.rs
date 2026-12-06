@@ -1,4 +1,4 @@
-//! Frozen Codex Daybreak Blue command, session state, and request payload hook.
+//! Codex Daybreak Blue command, session state, and request payload hook.
 
 use pi_js_compat::js_json::JsValueParts;
 use std::sync::{Arc, Mutex};

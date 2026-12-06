@@ -1,4 +1,4 @@
-//! Frozen built-in Promise observers: abort settles the observer, not its producer.
+//! Abortable observers: abort settles the observer, not its producer.
 
 use pi_agent_core::agent::{AgentToolResult, ToolError};
 use pi_js_compat::abort::AbortSignal;

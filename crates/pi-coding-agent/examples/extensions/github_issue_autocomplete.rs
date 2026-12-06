@@ -58,8 +58,8 @@ pub fn github_issue_autocomplete_extension(pi: &ExtensionApi) -> Result<(), Hand
                     .shared();
                 let preload = issues.clone();
                 tokio::spawn(async move {
-                    // Same eager one-shot promise as the source; requests share its outcome.
-                    // Frozen github-issue-autocomplete.ts:183 leaves the eager promise uncaught.
+                    // Requests share the eager preload's outcome; preload failures also
+                    // reach the uncaught callback handler.
                     preload
                         .await
                         .unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_callback_uncaught(error));

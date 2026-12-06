@@ -96,7 +96,7 @@ pub struct AutocompleteSuggestions {
 /// Options for [`CombinedAutocompleteProvider::get_suggestions`].
 #[derive(Default)]
 pub struct SuggestionsOptions<'a> {
-    /// Cancellation signal, mapping the TypeScript `AbortSignal`.
+    /// Cancellation signal for the autocomplete request.
     pub signal: Option<&'a AbortSignal>,
     /// Force path extraction even when the text does not look path-like.
     pub force: bool,
@@ -379,7 +379,7 @@ impl CombinedAutocompleteProvider {
         if expanded_prefix.starts_with("~") {
             expanded_prefix = match self.expand_home_path(&expanded_prefix) {
                 Ok(path) => path,
-                Err(_) => return Vec::new(), // Frozen getFileSuggestions catch.
+                Err(_) => return Vec::new(),
             };
         }
 
@@ -478,7 +478,7 @@ impl CombinedAutocompleteProvider {
 
         let scoped_query = match self.resolve_scoped_fuzzy_query(query) {
             Ok(query) => query,
-            Err(_) => return Vec::new(), // Frozen getFuzzyFileSuggestions catch.
+            Err(_) => return Vec::new(),
         };
         let fd_base_dir = scoped_query
             .as_ref()
@@ -770,7 +770,7 @@ fn path_wrapper_closer(unit: u16) -> Option<u16> {
     Some(closer as u16)
 }
 
-/// Approved TS delta `matchingTokenSuffixLength` (5893d781e, 9ef1b03bc): length of the filename
+/// Length of the filename
 /// suffix already after the cursor, excluding closers of the prose wrappers before the token.
 fn matching_token_suffix_length(
     value: &JsString,

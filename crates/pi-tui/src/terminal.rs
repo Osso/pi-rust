@@ -1,9 +1,6 @@
-//! Ported from `packages/tui/src/terminal.ts`.
-//!
-//! The TypeScript `Terminal` interface installs input/resize callbacks. The Rust
-//! port uses a typed event queue ([`TerminalEvent`]) instead: the terminal never
-//! calls back into the TUI while it is borrowed, and `ProcessTerminal` reads stdin
-//! on a worker thread that forwards bytes over a channel. Callers drive the queue
+//! The terminal uses a typed event queue ([`TerminalEvent`]) so it never calls
+//! back into the TUI while it is borrowed. `ProcessTerminal` reads stdin on a
+//! worker thread that forwards bytes over a channel. Callers drive the queue
 //! with [`Terminal::poll_events`].
 
 use pi_js_compat::callback_error::CallbackError;

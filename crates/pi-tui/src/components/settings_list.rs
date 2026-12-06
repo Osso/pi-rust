@@ -1,8 +1,6 @@
-//! Ported from `packages/tui/src/components/settings-list.ts`.
-//!
-//! Settings list with optional fuzzy search and submenus. The TypeScript class
-//! mutates items in place; Rust keeps the mutable list plus submenu state behind
-//! a shared `RefCell` so submenu `done` callbacks can update the item later.
+//! Settings list with optional fuzzy search and submenus. The mutable list
+//! and submenu state share a `RefCell` so submenu `done` callbacks can update
+//! the item later.
 
 use pi_js_compat::js_json::JsString;
 use std::cell::RefCell;

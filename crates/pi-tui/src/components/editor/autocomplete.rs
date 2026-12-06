@@ -176,8 +176,8 @@ impl Editor {
     /// Start deferred autocomplete work whose debounce deadline has elapsed,
     /// leaving the request future pending for the driver.
     pub fn begin_autocomplete_request(&mut self) {
-        // Frozen startAutocompleteRequest awaits the previous provider task,
-        // even after its signal aborts; poll_autocomplete drains that task first.
+        // Wait for the previous provider task even after its signal aborts;
+        // poll_autocomplete drains that task first.
         if !self.autocomplete_cancelled.is_empty() {
             return;
         }

@@ -234,8 +234,7 @@ pub fn read_detached_pyrun_launch_manifest(path: &JsString) -> Result<DetachedPy
     js_json::from_value(&original).map_err(|error| JsString::from(error.to_string()))
 }
 
-/// Rust replacement for the TypeScript entry-script invocation. The compiled
-/// binary dispatches [`DETACHED_PYRUN_RUNNER_MODE`] itself.
+/// Construct the invocation of [`DETACHED_PYRUN_RUNNER_MODE`] in the pi binary.
 pub type DetachedPyrunRunnerInvocation = crate::core::detached_runner_scope::RunnerInvocation;
 
 /// `getDetachedPyrunRunnerInvocation` options.
@@ -695,7 +694,7 @@ async fn dispatch_foreground_pyrun_bridge_request(
     std::future::pending().await
 }
 
-/// `claimForegroundBridgeRequest` (identical in both TypeScript modules).
+/// Claim a foreground bridge request by exclusively creating its claim file.
 pub(crate) fn claim_foreground_bridge_request(directory: &JsString, request_id: &JsString) -> Result<bool, JsString> {
     let path = node_join(directory, js_format!("bridge-claim-{}", request_id));
     let mut options = std::fs::OpenOptions::new();

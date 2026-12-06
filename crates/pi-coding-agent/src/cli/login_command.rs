@@ -1,4 +1,4 @@
-//! Frozen `cli/login-command.ts`: OAuth login through AuthStorage.
+//! OAuth login through AuthStorage.
 use std::io::IsTerminal;
 use std::sync::{Arc, Mutex};
 
@@ -21,8 +21,7 @@ pub trait LoginIo: Send + Sync {
 }
 
 /// Terminal input for login prompts. A dedicated reader thread owns stdin, so a
-/// pending prompt never blocks the async runtime or its shutdown (frozen readline
-/// is closed in `finally` when the browser callback wins).
+/// pending prompt never blocks the async runtime or its shutdown.
 pub struct StdioLoginIo {
     lines: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Result<JsString, JsString>>>,
 }
@@ -32,7 +31,7 @@ impl StdioLoginIo {
     }
 
     /// TTY input answers each prompt with the next line; piped input is collected
-    /// until EOF first (frozen `collectInputLines`).
+    /// until EOF first.
     pub fn from_reader(reader: impl std::io::Read + Send + 'static, is_tty: bool) -> Self {
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
         std::thread::spawn(move || {

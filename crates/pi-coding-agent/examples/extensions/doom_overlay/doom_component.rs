@@ -110,7 +110,7 @@ impl ExtensionUiComponent for DoomOverlayComponent {
     }
 
     fn handle_input(&self, data: &pi_js_compat::js_json::JsString) {
-        // Throw only after releasing the engine lock: a TS throw does not poison it.
+        // Release the engine lock before throwing to avoid poisoning it.
         let quit = self
             .send_input(data)
             .unwrap_or_else(|error| throw_uncaught(ERROR, error));

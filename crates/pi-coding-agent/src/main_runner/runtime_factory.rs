@@ -100,7 +100,8 @@ pub(super) fn create_interactive_orchestration_controls(
     }
 }
 
-/// Frozen `shouldResolve ? false : (cached ?? override ?? trustStore.get(cwd) ?? !hasTrustRequiringResources)`.
+/// When resolution is required, return false; otherwise prefer the trust preset,
+/// then the trust store, then whether no resources require trust.
 pub(super) fn startup_project_trusted(
     store: &ProjectTrustStore,
     cwd: &JsString,

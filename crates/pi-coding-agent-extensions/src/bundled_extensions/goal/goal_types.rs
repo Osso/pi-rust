@@ -18,8 +18,7 @@ pub enum GoalReviewEvidenceEvent {
 
 /// Durable goal state.
 ///
-/// Field order matches the TypeScript object literal because the goal is stored
-/// as JSON in the session metadata row.
+/// Preserve field order in goal JSON stored in the session metadata row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Goal {
@@ -45,7 +44,7 @@ pub struct Goal {
     pub mission: Option<bool>,
 }
 
-/// The frozen goal decision union, including its optional grouped display ID.
+/// Goal decisions, including the optional grouped display ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GoalSupervisorResponse {

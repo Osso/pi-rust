@@ -1,4 +1,4 @@
-// Offline source oracle. Arguments: byte-identical pinned convert.ts copy, cc-session-io, input.json.
+// Generate session fixtures offline. Arguments: pinned convert.ts copy, cc-session-io, input.json.
 // Originals remain read-only. No account or network is used.
 import { readFileSync } from "node:fs";
 import crypto from "node:crypto";

@@ -73,7 +73,7 @@ fn get_debug_socket_path(agent_dir: &JsString, pid: u32) -> JsString {
     node_join(node_join(agent_dir, "debug"), js_format!("{}.sock", pid))
 }
 
-/// `handleDebugCommand`. A control-DB read failure throws in TS and propagates here.
+/// Handle the debug command, propagating control-DB read failures.
 pub async fn handle_debug_command(
     args: &[String],
     dependencies: &dyn DebugCommandDependencies,
@@ -190,7 +190,7 @@ where
 {
     let mut buffer = [0_u8; SOCKET_READ_BUFFER_SIZE];
     let mut rejection = None;
-    // Frozen `socket.once("data")`: only the first chunk can carry the handshake rejection.
+    // Only the first chunk can carry the handshake rejection.
     let mut first_chunk = true;
     loop {
         match socket.read(&mut buffer) {

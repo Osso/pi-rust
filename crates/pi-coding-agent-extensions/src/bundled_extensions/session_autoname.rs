@@ -1,4 +1,4 @@
-//! Frozen `session-autoname`: the model names persisted main sessions through a tool.
+//! The model names persisted main sessions through a tool.
 
 use std::sync::Arc;
 

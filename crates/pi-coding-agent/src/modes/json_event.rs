@@ -1,4 +1,4 @@
-//! Print-only JSON shaping from frozen `modes/json-event.ts`; subscribed session/RPC events stay untouched.
+//! Print-only JSON shaping; subscribed session/RPC events stay untouched.
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use serde::Serialize;
 

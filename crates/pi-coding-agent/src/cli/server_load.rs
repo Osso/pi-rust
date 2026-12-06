@@ -61,7 +61,7 @@ impl Default for MachineLoadSampler {
     }
 }
 
-/// Encodes a machine's load with the frozen wire keys.
+/// Encodes a machine's load using the server protocol field names.
 pub fn load_frame(load: MachineLoad) -> JsValue {
     frame_object([
         ("cpu", JsValue::Number(load.cpu)),

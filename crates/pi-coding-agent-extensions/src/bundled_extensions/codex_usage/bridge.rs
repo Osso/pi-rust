@@ -1,4 +1,4 @@
-//! Claude bridge requests and the frozen `/usage all` report.
+//! Claude bridge requests and the `/usage all` report.
 
 use std::sync::{Arc, LazyLock};
 

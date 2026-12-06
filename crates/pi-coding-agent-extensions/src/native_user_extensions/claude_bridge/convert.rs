@@ -1,4 +1,4 @@
-//! Source convert.ts and the used cc-session-io tool-pair repair behavior.
+//! Message conversion and cc-session-io tool-pair repair.
 use super::stream::{MCP_PREFIX, string};
 use crate::core::assistant_narration::get_raw_assistant_content_text;
 use pi_ai::types::{Message, Tool};

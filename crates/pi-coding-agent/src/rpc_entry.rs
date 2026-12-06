@@ -1,10 +1,5 @@
-//! RPC entry point (`rpc-entry.ts`).
-//!
-//! TypeScript sets `process.title`, suppresses Node warnings, configures the
-//! global fetch dispatcher, and calls `main` without awaiting it. The Rust port
-//! keeps the environment write and the `--mode rpc` prefix, returns the
-//! configured fetch, and propagates `main` errors; the platform-specific steps
-//! are documented gaps shared with [`crate::cli_entry`].
+//! RPC entry point. Sets the environment, prefixes arguments with `--mode rpc`,
+//! configures the HTTP dispatcher, and propagates main action errors.
 
 use std::sync::Arc;
 
@@ -13,7 +8,7 @@ use pi_ai::request::{BoxFuture, Fetch};
 use crate::cli_entry::{CLI_PROCESS_ENV, apply_process_env};
 use crate::core::http_dispatcher::{DEFAULT_HTTP_IDLE_TIMEOUT_MS, configure_http_dispatcher};
 
-/// Environment the TypeScript RPC entry point sets before running `main`.
+/// Environment set before running the RPC main action.
 pub const RPC_PROCESS_ENV: [(&str, &str); 1] = CLI_PROCESS_ENV;
 
 /// Arguments prepended to the process arguments.

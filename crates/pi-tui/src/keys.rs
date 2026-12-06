@@ -1209,10 +1209,7 @@ pub fn is_key_repeat(data: impl Into<JsString>) -> bool {
     .any(|marker| data.contains(*marker))
 }
 
-/// Typed key-identifier helpers, mirroring the source `Key` object.
-///
-/// TypeScript builds the identifiers with a const object; Rust exposes them as
-/// associated constants and functions on a namespace type.
+/// Typed key identifiers exposed as associated constants and functions.
 pub struct Key;
 
 impl Key {

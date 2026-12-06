@@ -268,9 +268,8 @@ fn spawn_pyrun_session_proxy(
 ) -> Result<Child, JsString> {
     use crate::core::detached_runner_scope::{RunnerInvocation, read_own_cgroup, runner_invocation_outside_service};
     let session_directory = node_dirname(&target.session_path);
-    // Rust-only (approved 2026-12-05): like the detached runners, a proxy started by a systemd
-    // user service runs in its own scope, so a service restart keeps named Python contexts and
-    // the evaluations detached runners are still streaming. Frozen leaves it in the service cgroup.
+    // Like the detached runners, a proxy started by a systemd user service runs in its own
+    // scope so a service restart preserves named Python contexts and streaming evaluations.
     let invocation = runner_invocation_outside_service(
         RunnerInvocation {
             executable: pi_js_compat::node_fs::decode_node_path(executable.as_os_str()),
@@ -797,7 +796,7 @@ async fn read_pyrun_session_replies(
         read_replies.await
     };
     if result.is_err() {
-        // Frozen `fail` destroys the socket; pending Pi replies must not keep it open, or the
+        // Pending Pi replies must not keep the socket open on failure, or the
         // proxy never sees the close that cancels the Python evaluation.
         let _closed = writer.lock().await.shutdown().await;
     }

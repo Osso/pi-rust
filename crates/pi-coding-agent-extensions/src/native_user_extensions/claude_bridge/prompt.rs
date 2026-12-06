@@ -1,4 +1,4 @@
-//! Source index.ts trailing-user-turn and image-preserving prompt extraction.
+//! Trailing-user-turn and image-preserving prompt extraction.
 use super::stream::string;
 use pi_ai::types::{Context, Message};
 use pi_js_compat::js_json::JsValueParts;

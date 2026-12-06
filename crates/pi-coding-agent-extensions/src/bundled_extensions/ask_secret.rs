@@ -37,7 +37,7 @@ pub struct AskSecretBrowserField {
 pub struct AskSecretProvisionRequest {
     pub record: JsString,
     pub fields: Vec<AskSecretBrowserField>,
-    /// Frozen `JSON.stringify(request.fields)`: the caller's field objects with their key order.
+    /// Serialized request fields, preserving the caller's object key order.
     #[serde(skip)]
     pub fields_json: String,
 }

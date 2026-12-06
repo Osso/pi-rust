@@ -166,7 +166,7 @@ fn grapheme_width(segment: &[u16]) -> usize {
     }
 
     let mut width = east_asian_width(first);
-    // TS slices one UTF-16 unit from the original segment, not its stripped base.
+    // Slice one UTF-16 unit from the original segment, not its stripped base.
     for value in char::decode_utf16(segment[1..].iter().copied()).filter_map(Result::ok) {
         let next = value as u32;
         if (0xff00..=0xffef).contains(&next) {

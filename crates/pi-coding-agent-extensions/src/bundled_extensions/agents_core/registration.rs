@@ -844,7 +844,7 @@ fn notify_background_dispatch(
             crate::utils::uncaught::throw_callback_uncaught(pi_js_compat::callback_error::CallbackError::new(error))
         });
         handles.lock().expect("sessions").remove(&agent.id);
-        // Frozen runtime.ts:412-422 has no catch on the notification's promise continuation.
+        // Notification failures propagate to the uncaught callback handler.
         let ui = ctx
             .ui()
             .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error.into()));

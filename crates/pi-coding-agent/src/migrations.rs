@@ -1,12 +1,9 @@
-//! One-time startup migrations (`migrations.ts`).
+//! One-time startup migrations.
 //!
-//! Every migration takes an explicit agent directory in addition to the
-//! TypeScript-shaped no-argument wrapper so tests and the differential oracle can
-//! share one fixture tree without mutating process environment.
+//! Every migration accepts an explicit agent directory so tests can use a
+//! fixture tree without mutating process environment.
 //!
-//! Gap: the TTY keypress wait in [`show_deprecation_warnings`] needs a raw-mode
-//! terminal. The non-TTY path is ported; the raw-mode read is deferred until the
-//! interactive terminal is wired into the binary (see traceability).
+//! The TTY keypress wait in [`show_deprecation_warnings`] still needs a raw-mode terminal.
 
 use pi_js_compat::js_json::JsValueParts;
 use std::fs;
@@ -46,8 +43,7 @@ impl MigrationOutput for StdoutOutput {
     }
 }
 
-/// `console.log(text)`: stdout is the UTF-8 boundary. While stdout is taken over (json/rpc/print
-/// modes) frozen output-guard routes console writes to stderr.
+/// Write UTF-8 text to stdout, or to stderr when json/rpc/print mode owns stdout.
 fn write_console_line(text: &JsString) {
     let line = format!("{}\n", encode_node_utf8(text));
     if is_stdout_taken_over() {

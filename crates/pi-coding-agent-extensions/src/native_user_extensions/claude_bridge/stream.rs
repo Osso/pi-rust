@@ -1,4 +1,4 @@
-//! Claude stream-json -> Pi assistant events (source index.ts streaming paths).
+//! Decode Claude stream-json into Pi assistant events.
 use indexmap::IndexMap;
 use pi_ai::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, DoneReason, ErrorReason, Model, StopReason, TextContent,
@@ -574,7 +574,7 @@ mod tests {
             cache_write: 12.5,
         };
         let mut decoder = StreamDecoder::new(&model);
-        // Exact costs from TS usage.ts updateUsage with these rates and successive frames.
+        // Expected costs with these rates and successive frames.
         let cases = [
             (
                 r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg-cost","usage":{"input_tokens":100}}}}"#,

@@ -1,8 +1,5 @@
-//! Ported from `packages/tui/src/keybindings.ts`.
-//!
-//! The TypeScript registry keys definitions by string and stores user bindings in
-//! a `Record`. The Rust port keeps both in insertion order (`Vec` pairs) because
-//! conflict order is observable through [`KeybindingsManager::get_conflicts`].
+//! The keybinding registry keeps definitions and user bindings in insertion order
+//! because conflict order is observable through [`KeybindingsManager::get_conflicts`].
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -16,10 +13,8 @@ pub type KeyId = JsString;
 /// Keybinding name (`Keybinding = keyof Keybindings`).
 pub type Keybinding = JsString;
 
-/// Keybinding registry (`Keybindings`): definitions in declaration order.
-///
-/// TypeScript's registry is an interface populated through declaration merging;
-/// Rust carries the definition list returned by [`tui_keybindings`].
+/// Keybinding registry: definitions in declaration order, including those
+/// returned by [`tui_keybindings`].
 pub type Keybindings = Vec<(JsString, KeybindingDefinition)>;
 
 /// `KeybindingDefinitions` (`Record<string, KeybindingDefinition>`).
@@ -34,8 +29,7 @@ pub struct KeybindingDefinition {
 
 /// User overrides as ordered id/keys pairs. Absent ids keep defaults.
 ///
-/// The TypeScript source uses an object literal; Rust keeps the pairs ordered so
-/// conflict reporting preserves the same claimant order.
+/// Keep the pairs ordered so conflict reporting preserves claimant order.
 pub type KeybindingsConfig = Vec<(JsString, Vec<KeyId>)>;
 
 /// A key claimed by more than one user binding.

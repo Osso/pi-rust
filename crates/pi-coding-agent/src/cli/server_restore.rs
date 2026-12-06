@@ -9,7 +9,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless_pretty};
 use pi_js_compat::node_fs::{node_file_write_error_record, node_fs_dest_error, node_fs_error, node_read_error};
 
-// The frozen synchronous read/modify/write cannot interleave with another daemon command.
+// The read/modify/write must not interleave with another daemon command.
 static OWNED_SESSIONS_WRITE: Mutex<()> = Mutex::new(());
 
 pub fn owned_sessions_path() -> Result<JsString, JsString> {

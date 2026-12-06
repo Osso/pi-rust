@@ -589,7 +589,7 @@ struct LineSpan {
     end: usize,
 }
 
-/// Frozen `getLineSpans` parts: `split("\n")` with endings restored, keeping a final part even
+/// Split on newlines with endings restored, keeping a final part even
 /// when empty, so a normalized whitespace-only last line still counts as a line.
 fn split_line_parts(content: &JsString) -> Vec<JsString> {
     let mut parts: Vec<JsString> = content.split_inclusive('\n').collect();

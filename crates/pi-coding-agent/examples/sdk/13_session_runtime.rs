@@ -126,8 +126,7 @@ pub async fn bind_session<W: Write + Send + 'static>(
                 ))
             );
             if let Err(error) = result {
-                // Frozen AgentSession._emit catches subscriber errors and reports on stderr.
-                // V8 stack frames are excluded; retain the Error name/message and prefix.
+                // Report subscriber errors on stderr with the Error name/message and prefix.
                 eprintln!("Session event listener error (queue_update): Error: {error}");
             }
         }

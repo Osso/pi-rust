@@ -1,8 +1,8 @@
-//! RPC protocol wire types (`modes/rpc/rpc-types.ts`).
+//! RPC protocol wire types.
 //!
 //! Commands arrive as JSON lines on stdin; responses, extension UI requests and
-//! session events leave as JSON lines on stdout. Field order follows the
-//! TypeScript object literals so serialized lines stay byte-identical.
+//! session events leave as JSON lines on stdout. Preserve field order so serialized
+//! lines stay byte-identical.
 
 use crate::core::agent_session::CycleDirection;
 use crate::core::extensions::types::{ExtensionUiQuestion, ExtensionUiQuestionReview};
@@ -23,8 +23,7 @@ pub type RpcSlashCommandSource = SlashCommandSource;
 
 /// An RPC command body, i.e. `RpcCommand` without the correlation id.
 ///
-/// `DistributiveOmit<RpcCommand, "id">` in TypeScript: the client sends these
-/// bodies and appends `id` after the body fields.
+/// The client sends these bodies and appends `id` after the body fields.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum RpcCommandBody {
@@ -354,7 +353,7 @@ fn decode_session_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody,
 }
 
 impl RpcCommandBody {
-    /// The TypeScript `command.type` discriminator.
+    /// The `command.type` discriminator.
     pub const fn command_type(&self) -> &'static str {
         match self {
             Self::Prompt { .. } => "prompt",
@@ -537,9 +536,8 @@ pub enum RpcResponseTag {
 
 /// One stdout response line.
 ///
-/// The TypeScript type is a discriminated union over `command`; the wire shape
-/// only carries an opaque `data` payload, so the Rust envelope keeps it as JSON
-/// and typed client accessors deserialize the payload.
+/// The wire shape carries an opaque `data` payload with `command` as its discriminator.
+/// Typed client accessors deserialize the JSON payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RpcResponse {

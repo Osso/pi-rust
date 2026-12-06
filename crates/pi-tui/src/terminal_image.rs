@@ -100,9 +100,8 @@ pub struct RenderedImage {
 
 /// Environment values consulted by capability detection.
 ///
-/// The TypeScript function reads `process.env` directly. Rust exposes this
-/// snapshot so callers and tests can supply values without mutating process
-/// environment.
+/// The snapshot lets callers and tests supply values without mutating
+/// the process environment.
 #[derive(Debug, Clone, Default)]
 pub struct TerminalEnvironment {
     pub term_program: Option<String>,

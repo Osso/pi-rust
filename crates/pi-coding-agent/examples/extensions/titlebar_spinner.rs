@@ -40,8 +40,7 @@ fn start_animation(timer: &Timer, pi: &ExtensionApi, ctx: &ExtensionContext) -> 
             match read_base_title(&api) {
                 Ok(base) => {
                     if let Err(error) = ui.set_title(&js_format!("{} {}", FRAMES[frame % FRAMES.len()], base)) {
-                        // Frozen titlebar-spinner.ts:37-43 has no catch around the interval callback.
-                        // Actual-source process probe: uuid_source_boundaries.
+                        // Forward interval callback failures to the uncaught error handler.
                         pi_js_compat::callback_error::throw_callback_uncaught(error);
                     }
                 }

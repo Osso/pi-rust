@@ -1,4 +1,4 @@
-// Offline pinned bridge/cc-session-io oracle. Args: convert.ts, cc-session-io dist/index.js.
+// Generate repair fixtures offline. Args: convert.ts, cc-session-io dist/index.js.
 import { pathToFileURL } from 'node:url';
 import crypto from 'node:crypto';
 import { syncBuiltinESMExports } from 'node:module';

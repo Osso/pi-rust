@@ -1,4 +1,4 @@
-// Offline oracle: copied convert.ts, extract-tool-results.ts and parsePartialJson.ts.
+// Generate stream fixtures offline using convert.ts, extract-tool-results.ts and parsePartialJson.ts.
 // The last file contains the unchanged helper extracted from source index.ts.
 // Run with tsx and the source extension's node_modules in a scratch ESM directory.
 import { pathToFileURL } from "node:url";

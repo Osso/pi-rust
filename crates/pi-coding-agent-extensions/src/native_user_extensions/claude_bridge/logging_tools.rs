@@ -1,4 +1,4 @@
-//! Source index.ts extraction/delivery diagnostics, without changing actor maps.
+//! Extraction and delivery diagnostics, without changing actor maps.
 use super::{logging::Logs, stream::string};
 use indexmap::IndexMap;
 use pi_ai::types::{Context, Message, ToolResultMessage};

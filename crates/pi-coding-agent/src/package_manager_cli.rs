@@ -1102,7 +1102,7 @@ impl PackageCommandOutput {
     fn progress_sink(&self) -> PackageProgressSink {
         let stdout = Arc::clone(&self.stdout);
         let chalk = Chalk::stdout();
-        // Frozen progress uses stdout.write(chalk.dim(message + "\n")), not console.log.
+        // Write dimmed progress to stdout followed by a newline.
         Arc::new(move |message| stdout(chalk.dim(message + "\n")))
     }
 }
@@ -1158,11 +1158,9 @@ pub trait PackageCommandEffects {
     ) -> LocalBoxFuture<'a, Result<(), JsString>>;
 }
 
-/// `executePackageCommand`: the execution half of `handlePackageCommand`.
-///
-/// Writes output immediately and returns the exit code, or `None` for an unhandled command.
-/// `Err` carries an exception that escapes the TypeScript function (settings
-/// creation and trust-store failures).
+/// Execute a package command and write output immediately. Returns the exit code,
+/// or `None` for an unhandled command. Settings creation and trust-store failures
+/// propagate as `Err`.
 pub async fn execute_package_command(
     args: &[JsString],
     effects: &dyn PackageCommandEffects,

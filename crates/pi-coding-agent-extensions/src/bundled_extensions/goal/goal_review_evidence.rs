@@ -196,7 +196,7 @@ fn active_agents_value(agents: Vec<ActiveAgentEvidence>) -> JsValue {
     )
 }
 
-/// Frozen key order: input, userMessages, openQuestions, active-agent evidence, conversationEvents.
+/// Key order: input, userMessages, openQuestions, active-agent evidence, conversationEvents.
 fn assemble_review_payload(
     mut payload: JsObject,
     user: UserReviewContext,
@@ -248,7 +248,7 @@ fn create_evidence_review(
                 .get(&session.get_session_id())
                 .cloned()
                 .unwrap_or_default();
-            // Frozen order: agent evidence is awaited before the persisted conversation evidence is loaded.
+            // Await agent evidence before loading persisted conversation evidence.
             let agents = list_active_agents().await;
             let conversation_events = load_or_migrate_active_goal(&cwd, &session)?
                 .and_then(|goal| goal.review_evidence)

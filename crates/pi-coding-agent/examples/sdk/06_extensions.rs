@@ -41,7 +41,7 @@ pub async fn run(
     let mut loader_options = resources::options(&options)?;
     loader_options.extensions_override = None;
     loader_options.extension_registry = Some(registry);
-    // Native registry IDs replace dynamic TypeScript loading (approved native API).
+    // Resolve these extension IDs using the native registry.
     loader_options.additional_extension_paths =
         vec!["./my-logging-extension.ts".into(), "./my-safety-extension.ts".into()];
     loader_options.extension_factories = vec![InlineExtension::Factory {

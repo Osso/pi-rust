@@ -1,4 +1,4 @@
-//! Frozen `extensions/session-archive/src/index.ts`: destructive work runs only at quit.
+//! Session archiving. Destructive work runs only at quit.
 use std::sync::{Arc, Mutex};
 
 use pi_js_compat::js_format;

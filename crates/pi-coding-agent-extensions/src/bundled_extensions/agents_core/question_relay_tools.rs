@@ -1,4 +1,4 @@
-//! Whole frozen `agents-core/src/question-relay-tools.ts` module.
+//! Question relay tools for parent and child agents.
 
 use super::mailbox_runtime::{ContactParentParams, contact_parent, current_message_sender_id};
 use super::registration::tool_definition;

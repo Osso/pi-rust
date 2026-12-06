@@ -1,9 +1,7 @@
-//! Port of `packages/coding-agent/extensions/pyrun/src/runner.ts`.
-//!
 //! The canonical Pyrun runner is an external process speaking one JSON object
-//! per line. This client mirrors the TypeScript `PyrunRunnerClient`: one
-//! long-lived child per client, FIFO request/response correlation, progress
-//! updates, `pi_request` round-trips, and process-group termination.
+//! per line. Each client owns one long-lived child, with FIFO request/response
+//! correlation, progress updates, `pi_request` round-trips, and
+//! process-group termination.
 
 use pi_js_compat::js_json::JsValueParts;
 use std::collections::VecDeque;
@@ -379,8 +377,7 @@ impl std::fmt::Display for PyrunRunnerError {
 
 impl std::error::Error for PyrunRunnerError {}
 
-/// `onProgress`: a callback failure rejects the pending evaluation, like the
-/// TypeScript `try`/`catch` around `pending.onProgress?.(message)`.
+/// A progress callback failure rejects the pending evaluation.
 pub type PyrunProgressCallback =
     Arc<dyn Fn(CanonicalPyrunProgressUpdate) -> Result<(), PyrunRunnerError> + Send + Sync>;
 

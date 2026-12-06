@@ -1,4 +1,4 @@
-//! Frozen `extensions/agents-status/src/index.ts` tree and status rendering.
+//! Agent tree and status rendering.
 
 use crate::core::extensions::types::ExtensionUiTheme;
 use crate::core::multi_agent_store::{AgentCurrentActivity, AgentLifecycle, AgentSnapshot, is_active_lifecycle};

@@ -78,8 +78,8 @@ pub(crate) fn snake_extension_with_random(pi: &ExtensionApi, random: Random) -> 
                     .map(serde_json::from_value)
                     .transpose()
                     .map_err(|e| HandlerError::new(e.to_string()))?;
-                // appendEntry is infallible in the TS callback. Surface native write errors
-                // through the command rather than discarding them in the component callback.
+                // Surface write errors through the command rather than discarding them
+                // in the component callback.
                 let error = Arc::new(Mutex::new(None));
                 let captured = error.clone();
                 let save: Save = Arc::new(move |state| {

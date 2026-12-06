@@ -1,21 +1,9 @@
-//! CLI entry point (`cli.ts`).
+//! CLI entry point.
 //!
-//! Three TypeScript steps have no direct Rust equivalent and are documented
-//! deviations:
-//!
-//! - `process.title = APP_NAME` needs a platform-specific call and a new
-//!   dependency.
-//! - `process.emitWarning = () => {}` has no Rust analogue (Rust does not emit
-//!   Node warnings).
-//! - The process environment write (`PI_CODING_AGENT`) goes through
-//!   [`pi_js_compat::process_env`]: edition 2024 makes `std::env::set_var` unsafe
-//!   and this workspace denies unsafe code.
-//!
-//! `configureHttpDispatcher()` patches `globalThis.fetch` in TypeScript; Rust has
-//! no global fetch, so [`run_cli_main`] configures the process-wide dispatcher.
-//!
-//! `runCliActionOrReportError` lives in `main.ts`; callers pass its exit code
-//! through [`CliMain`].
+//! The `PI_CODING_AGENT` environment write goes through [`pi_js_compat::process_env`]:
+//! edition 2024 makes `std::env::set_var` unsafe and this workspace denies unsafe code.
+//! [`run_cli_main`] configures the process-wide HTTP dispatcher. Callers pass
+//! the main action's exit code through [`CliMain`].
 
 use std::future::Future;
 use std::pin::Pin;
@@ -25,7 +13,7 @@ use crate::internal_runner::{
     DetachedRunnerHost, PYRUN_SESSION_PROXY_MODE, run_internal_bwrap_fs_worker, run_internal_detached_runner,
 };
 
-/// Environment the TypeScript entry point sets before running `main`.
+/// Environment set before running the CLI main action.
 pub const CLI_PROCESS_ENV: [(&str, &str); 1] = [("PI_CODING_AGENT", "true")];
 
 /// Applies `process.env` writes to the [`pi_js_compat::process_env`] overlay.

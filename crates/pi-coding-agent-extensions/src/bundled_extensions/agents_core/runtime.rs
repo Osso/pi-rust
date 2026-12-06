@@ -74,8 +74,7 @@ static DEFAULT_BROWSER_AGENT_CONFIG_ROOT: std::sync::OnceLock<
     Result<JsString, pi_js_compat::node_error::NativeNodeError>,
 > = std::sync::OnceLock::new();
 
-/// Frozen module-evaluation state: snapshot HOME once, before CLI dispatch.
-/// Browser child read-tool wiring is tracked separately in agents-core traceability.
+/// Snapshot HOME once, before CLI dispatch.
 pub fn default_browser_agent_config_root() -> Result<&'static JsString, pi_js_compat::node_error::NativeNodeError> {
     DEFAULT_BROWSER_AGENT_CONFIG_ROOT
         .get_or_init(|| {

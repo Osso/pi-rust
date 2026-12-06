@@ -238,7 +238,7 @@ pub async fn cancel_agent(
     }
 }
 
-/// Frozen `{ agent, reason: params.reason }`: an absent reason is `undefined`, omitted from the JSON details.
+/// Omit an absent cancellation reason from the JSON details.
 fn cancellation_details(mut details: JsValue, reason: Option<&JsString>) -> JsValue {
     if let (Some(reason), Some(object)) = (reason, details.as_object_mut()) {
         object.insert("reason".into(), JsValue::String(reason.clone()));

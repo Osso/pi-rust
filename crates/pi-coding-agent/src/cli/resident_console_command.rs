@@ -1,9 +1,4 @@
-//! Resident console command (`cli/resident-console-command.ts`).
-//!
-//! `parseResidentConsoleArgs`, `runResidentConsoleCommand`, and
-//! `ResidentConsoleUi` are ported. The TypeScript TUI owns its render loop;
-//! the Rust runner pumps `process_events`/`flush_pending` every 5 ms, matching
-//! the startup-selector deviation.
+//! Resident console command. The runner pumps TUI events and pending renders every 5 ms.
 
 use pi_ai::request::CallbackError;
 use std::cell::{Cell, RefCell};

@@ -1,4 +1,4 @@
-//! Source log-paths.ts and index.ts debug/diagnostic sinks.
+//! Debug and diagnostic log paths and sinks.
 use pi_js_compat::{
     callback_error::CallbackError,
     js_json::{self, JsObject, JsString, JsValue, encode_node_utf8},

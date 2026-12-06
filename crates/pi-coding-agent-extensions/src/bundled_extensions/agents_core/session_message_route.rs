@@ -1,4 +1,4 @@
-//! Frozen `agents-core/src/session-message-route.ts`.
+//! Session message routing across local and federated sessions.
 use super::mailbox_runtime::SendAgentMessageParams;
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::federation::{local_federation_user, parse_federated_address, parse_federation_settings};

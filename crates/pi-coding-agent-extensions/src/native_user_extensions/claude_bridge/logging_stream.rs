@@ -1,4 +1,4 @@
-//! Source index.ts stream diagnostics; these observers do not alter decoded output.
+//! Stream diagnostics; these observers do not alter decoded output.
 use super::{
     logging::Logs,
     stream::{StreamDecoder, string},

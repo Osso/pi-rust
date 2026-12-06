@@ -18,7 +18,7 @@ enum HandlerErrorSource {
     Callback(pi_ai::request::CallbackError),
 }
 impl HandlerError {
-    /// Frozen catch policy: Error.message, otherwise String(rejection).
+    /// Use Error.message for errors and String(rejection) for other rejection values.
     pub fn caught_message(&self) -> JsString {
         pi_ai::request::CallbackError::from(self.clone())
             .error_or_string_message()

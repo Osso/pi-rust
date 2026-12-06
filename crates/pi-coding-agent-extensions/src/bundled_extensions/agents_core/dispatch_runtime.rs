@@ -831,7 +831,7 @@ fn notify_waiting_agent(
         title: "Pi agent needs input".into(),
         urgency: None,
     };
-    // Frozen agents-core/src/runtime.ts:2840-2851 logs notifier failure and returns no handle.
+    // Log notifier failure and return no handle.
     match desktop_notifier.notify(&notification) {
         Ok(handle) => handle,
         Err(error) => {
@@ -897,7 +897,7 @@ pub fn close_waiting_desktop_notification(
         return;
     };
     drop(registration.unsubscribe_transition);
-    // Frozen agents-core/src/runtime.ts:2894-2908 catches close errors after removing the registration.
+    // Handle close errors after removing the registration.
     if let Err(error) = registration.handle.close() {
         crate::core::desktop_notification::report_callback_error(
             "Failed to close agent input-needed desktop notification:",

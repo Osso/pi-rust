@@ -1,8 +1,7 @@
 //! Generic undo stack with clone-on-push semantics.
 //!
 //! Stores clones of state snapshots. Popped snapshots are returned directly
-//! because they are already detached. TypeScript uses `structuredClone`; Rust
-//! callers supply the equivalent deep copy through [`Clone`].
+//! because they are already detached. Callers supply a deep copy through [`Clone`].
 
 /// Last-in-first-out stack of cloned state snapshots.
 #[derive(Debug, Default)]

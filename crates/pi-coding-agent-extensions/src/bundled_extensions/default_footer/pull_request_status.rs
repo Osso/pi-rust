@@ -287,7 +287,7 @@ impl PullRequestStatus {
 
     pub(super) fn branch_changed(&self) {
         self.observe_branch(current_pull_request_branch((self.get_branch)()));
-        // Like frozen `refresh()`, a change during a read does not queue another read;
+        // A change during a read does not queue another read;
         // the finishing read retries if the branch still differs.
         if !self.lock_state().reading {
             self.refresh_requested.notify_one();

@@ -1,4 +1,4 @@
-//! Native pi-claude-bridge, frozen source pin 258073c32.
+//! Native pi-claude-bridge extension.
 pub mod account_profiles;
 pub mod account_state;
 mod auth_trace;

@@ -1,4 +1,4 @@
-//! Literal JSON ingress for the frozen RPC server. Typed client DTOs are not an input filter.
+//! Literal JSON ingress for the RPC server. Typed client DTOs are not an input filter.
 
 use super::*;
 use pi_js_compat::abort::AbortReason;
@@ -182,8 +182,8 @@ pub(super) fn core_field<T: DeserializeOwned>(
     js_json::from_value(value).map_err(|_| boundary_error(field, expected))
 }
 
-/// A string-choice field: missing or unknown strings get the frozen `{invalid}: {value}` error;
-/// wrong-typed values stay a typed-boundary error (recorded gap).
+/// A string-choice field: missing or unknown strings get the `{invalid}: {value}` error;
+/// wrong-typed values get a typed-boundary error.
 fn core_choice_field<T: DeserializeOwned>(
     command: &JsValue,
     key: &str,

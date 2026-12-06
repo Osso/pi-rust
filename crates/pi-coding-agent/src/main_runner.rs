@@ -1,7 +1,4 @@
-//! Port of `packages/coding-agent/src/main.ts`.
-//!
-//! This module mirrors the startup path of the pinned TypeScript entry point.
-//! See `docs/porting/traceability/main.md` for the current mapping and gaps.
+//! Application startup and mode dispatch.
 
 use pi_ai::request::CallbackError;
 use std::cell::RefCell;
@@ -539,8 +536,7 @@ fn extension_flags_from_loader(resource_loader: &Arc<dyn ResourceLoader>) -> Vec
         .collect()
 }
 
-/// `readPipedStdin`: `setEncoding("utf8")` decodes with replacement, so the text is well-formed.
-/// A stream error is uncaught in TS and terminates the process; it propagates here.
+/// Decode piped stdin as UTF-8 with replacement. Stream errors propagate to the caller.
 async fn read_piped_stdin() -> Result<Option<String>, JsString> {
     if std::io::stdin().is_terminal() {
         return Ok(None);
@@ -1082,7 +1078,8 @@ fn resolve_startup_session_dir(
     )
 }
 
-/// Frozen `--session-dir ?? PI_CODING_AGENT_SESSION_DIR ?? settings.sessionDir`, where empty strings are falsy.
+/// Resolve the session directory from the CLI, environment, then settings.
+/// Ignore empty CLI and environment values.
 pub(crate) fn choose_startup_session_dir(
     cli_session_dir: Option<&str>,
     env_session_dir: Option<String>,
@@ -1383,7 +1380,7 @@ async fn handle_runtime_metadata_commands(
             .bind_extensions(ExtensionBindings::default())
             .await
             .map_err(CallbackError::from)?;
-        // After binding, like frozen main.ts: binding can report diagnostics too.
+        // Binding can report diagnostics too, so collect them afterward.
         write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
         if parsed.list_tools == Some(true) {
             let tools: Vec<crate::core::extensions::types::ToolInfo> = session
