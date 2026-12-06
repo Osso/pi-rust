@@ -351,7 +351,11 @@ async fn send_rpc_command(worker: &SharedWorker, mut command: JsObject, until_ex
         }
         worker.request_number = worker.request_number.wrapping_add(1);
         let id = pi_js_compat::js_format!("server-{}", worker.request_number);
-        let unbounded = until_exit || matches!(kind.to_utf8_lossy().as_str(), "prompt" | "steer" | "follow_up");
+        let unbounded = until_exit
+            || matches!(
+                kind.to_utf8_lossy().as_str(),
+                "prompt" | "steer" | "follow_up" | "materialize_compaction_summary"
+            );
         command.insert("id".into(), JsValue::String(id.clone()));
         let (sender, receiver) = tokio::sync::oneshot::channel();
         worker.pending.insert(id.clone(), sender);
@@ -1085,6 +1089,26 @@ mod tests {
             .clone()
             .expect("worker process handle");
         assert!(child.kill().await, "fixture process stops");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn materialize_summary_waits_past_normal_rpc_deadline() {
+        let worker = fixture_worker("silent").await;
+        worker.lock().unwrap().session_id = "fixture-session".into();
+        let event_receiver = attach_event_client(&worker).await;
+        let pending_worker = Arc::clone(&worker);
+        let pending =
+            tokio::spawn(
+                async move { rpc_command(&pending_worker, rpc_frame("materialize_compaction_summary")).await },
+            );
+        event_receiver.await.unwrap();
+        tokio::time::advance(Duration::from_secs(32)).await;
+        tokio::task::yield_now().await;
+        let still_waiting = !pending.is_finished();
+        let child = worker.lock().unwrap().child.clone().unwrap();
+        assert!(child.kill().await);
+        let _ = pending.await;
+        assert!(still_waiting, "materialization timed out before its worker answered");
     }
 
     #[test]

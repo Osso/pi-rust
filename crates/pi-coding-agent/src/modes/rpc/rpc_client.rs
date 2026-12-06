@@ -742,16 +742,19 @@ impl RpcClient {
             inner: &self.inner,
             id: &request.id,
         };
-        match tokio::time::timeout(REQUEST_TIMEOUT, request.receiver).await {
-            Ok(Ok(response)) => response,
-            Ok(Err(_)) => Err(RpcClientError::Stopped {
-                stderr: self.inner.stderr(),
-            }),
-            Err(_) => Err(RpcClientError::RequestTimeout {
-                command: command_type.to_owned(),
-                stderr: self.inner.stderr(),
-            }),
-        }
+        let received = if command_type == "materialize_compaction_summary" {
+            request.receiver.await
+        } else {
+            tokio::time::timeout(REQUEST_TIMEOUT, request.receiver)
+                .await
+                .map_err(|_| RpcClientError::RequestTimeout {
+                    command: command_type.to_owned(),
+                    stderr: self.inner.stderr(),
+                })?
+        };
+        received.map_err(|_| RpcClientError::Stopped {
+            stderr: self.inner.stderr(),
+        })?
     }
 
     // =========================================================================
