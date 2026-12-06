@@ -106,7 +106,7 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - `crates/pi-coding-agent/tests/lifecycle_coordinator.rs`: cancellation rollback when mailbox insertion fails and recovery of dead children from prior incarnations.
 - `crates/pi-coding-agent/tests/lossless_runtime_identity.rs`: lossless incarnation persistence.
 
-- `crates/pi-coding-agent-storage/src/core/session_control_db/mod.rs`: process-instance key order and live process identity.
+- `crates/pi-coding-agent-storage/src/core/session_control_db/runtime_identity.rs`: process-instance key order and live process identity.
 - `crates/pi-coding-agent-storage/src/core/session_control_db/agents.rs`: terminal replay distinguishes null and missing payload; cancellation preserves raw fields and reason.
 
 - `crates/pi-coding-agent/tests/session_control_db.rs`: schema migration, metadata, mailbox, channel, supervisor requests, agent lifecycle and ownership.
