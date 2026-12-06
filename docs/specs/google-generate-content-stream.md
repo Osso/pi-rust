@@ -52,7 +52,7 @@ The Google Generative AI and Google Vertex adapters build GenerateContent reques
 ## Implementation inventory
 
 - `crates/pi-ai/src/api/google_shared.rs` — history conversion, signature validation and replay.
-- `crates/pi-ai/src/api/google_client.rs` — Google stream chunk decoding, part reduction, finish handling, prompt feedback, and header merging.
+- `crates/pi-ai/src/api/google_client.rs` and `google_client/chunks.rs` — Google stream chunk decoding, part reduction, finish handling, prompt feedback, and header merging.
 - `crates/pi-ai/src/api/google_generative_ai.rs` — Google Generative AI stream completion.
 - `crates/pi-ai/src/api/google_vertex.rs` — Google Vertex stream completion.
 

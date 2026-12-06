@@ -23,7 +23,7 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 - [Shared tool-result image transformation](transform-messages.md)
 
 ## Implementation inventory
-- `crates/pi-ai/src/api/anthropic_messages.rs` — request conversion, stream event handling, and provider error mapping.
+- `crates/pi-ai/src/api/anthropic_messages.rs` with `messages.rs`, `params.rs` and `events.rs` — request conversion, stream event handling, and provider error mapping.
 - `crates/pi-ai/src/api/transform_messages.rs` — shared errored-tool image relocation.
 - `crates/pi-ai/tests/anthropic_messages.rs` — native request, usage, stop-reason, and retry behavior tests.
 
