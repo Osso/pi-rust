@@ -232,7 +232,7 @@ fn project_trust_response(
     let entry = store
         .get_entry(&cwd)
         .map_err(|error| CallbackError::from(error.message().clone()))?;
-    Ok(success_response(command, project_trust_data(cwd, entry)))
+    Ok(success_response(command, project_trust_data(&cwd, entry)))
 }
 
 fn project_trust_store(state: &RpcState) -> Result<Option<ProjectTrustStore>, CallbackError> {
@@ -253,7 +253,7 @@ fn write_project_trust(store: &ProjectTrustStore, cwd: &JsString, trusted: bool)
         .map_err(|error| CallbackError::from(error.message().clone()))
 }
 
-fn project_trust_data(cwd: JsString, entry: Option<ProjectTrustStoreEntry>) -> JsValue {
+fn project_trust_data(cwd: &JsString, entry: Option<ProjectTrustStoreEntry>) -> JsValue {
     let (decision, path) = entry.map_or((JsValue::Null, JsValue::Null), |entry| {
         let decision = match entry.decision {
             ProjectTrustDecision::Trusted => JsValue::Bool(true),

@@ -102,7 +102,7 @@ impl AgentSession {
             }
             state.recovery_used = ThinkingTimeoutRecovery::Retry;
         }
-        self.emit(AgentSessionEvent::AutoRetryStart(AutoRetryStartEvent {
+        self.emit(&AgentSessionEvent::AutoRetryStart(AutoRetryStartEvent {
             event_type: "auto_retry_start",
             attempt: 1,
             max_attempts: 1,
@@ -170,7 +170,7 @@ impl AgentSession {
                         .and_then(|message| message.error_message)
                 })
             };
-            self.emit(AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
+            self.emit(&AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
                 event_type: "auto_retry_end",
                 success: reported_error.is_none(),
                 attempt: 1,
@@ -204,7 +204,7 @@ impl AgentSession {
             aborted,
         };
         runner
-            .emit_agent_settled_before(|| self.emit(AgentSessionEvent::AgentSettled(event)))
+            .emit_agent_settled_before(|| self.emit(&AgentSessionEvent::AgentSettled(event)))
             .await;
     }
 
@@ -265,7 +265,7 @@ impl AgentSession {
         if attempt == 0 {
             return;
         }
-        self.emit(AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
+        self.emit(&AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
             event_type: "auto_retry_end",
             success: false,
             attempt,

@@ -51,7 +51,7 @@ fn append_user_rules_section(prompt: &JsString, rules_content: Option<&JsString>
     js_format!("{}{}<user_rules>\n{}\n</user_rules>", prompt, separator, rules_content)
 }
 
-fn append_date_and_cwd(prompt: JsString, date: &str, cwd: &JsString) -> JsString {
+fn append_date_and_cwd(prompt: &JsString, date: &str, cwd: &JsString) -> JsString {
     js_format!("{}\nCurrent date: {}\nCurrent working directory: {}", prompt, date, cwd)
 }
 
@@ -177,7 +177,7 @@ pub fn build_system_prompt_with_clock(
             prompt.push_str(format_skills_for_prompt(skills));
         }
 
-        return Ok(append_date_and_cwd(prompt, &date, &prompt_cwd));
+        return Ok(append_date_and_cwd(&prompt, &date, &prompt_cwd));
     }
 
     let readme_path = get_readme_path()?;
@@ -242,5 +242,5 @@ Pi documentation (read only when the user asks about pi itself, its SDK, extensi
         prompt.push_str(format_skills_for_prompt(skills));
     }
 
-    Ok(append_date_and_cwd(prompt, &date, &prompt_cwd))
+    Ok(append_date_and_cwd(&prompt, &date, &prompt_cwd))
 }

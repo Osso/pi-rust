@@ -370,8 +370,8 @@ pub struct PyrunProgressReporter {
 }
 
 impl PyrunProgressReporter {
-    pub fn report(&self, update: CanonicalPyrunProgressUpdate) -> Result<(), HandlerError> {
-        let bounded_update = bound_progress_update(&update);
+    pub fn report(&self, update: &CanonicalPyrunProgressUpdate) -> Result<(), HandlerError> {
+        let bounded_update = bound_progress_update(update);
         let formatted_progress_text = format_progress_text(&bounded_update);
         let progress_text = if bounded_update.message_type() == "console" {
             let mut streamed = self
@@ -398,14 +398,14 @@ impl PyrunProgressReporter {
 
     pub fn callback(&self) -> Arc<dyn Fn(CanonicalPyrunProgressUpdate) -> Result<(), HandlerError> + Send + Sync> {
         let reporter = self.clone();
-        Arc::new(move |update| reporter.report(update))
+        Arc::new(move |update| reporter.report(&update))
     }
 
     pub fn runner_callback(&self) -> PyrunProgressCallback {
         let reporter = self.clone();
         Arc::new(move |update| {
             reporter
-                .report(update)
+                .report(&update)
                 .map_err(|error| PyrunRunnerError::new(error.message))
         })
     }

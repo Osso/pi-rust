@@ -204,7 +204,7 @@ impl PeriodicChecks {
                 return;
             }
             if let Err(error) = self.dispatch_audit_tick(ctx.clone(), audit.clone()) {
-                Self::notify_refused_audit(&ctx, &audit, error);
+                Self::notify_refused_audit(&ctx, &audit, &error);
             }
         }
     }
@@ -217,7 +217,7 @@ impl PeriodicChecks {
         state.next_tick
     }
 
-    fn notify_refused_audit(ctx: &ExtensionContext, audit: &ScheduledAudit, error: RootQueryError) {
+    fn notify_refused_audit(ctx: &ExtensionContext, audit: &ScheduledAudit, error: &RootQueryError) {
         let cause = error
             .cause
             .as_deref()
@@ -315,7 +315,7 @@ impl PeriodicChecks {
         Ok(None)
     }
 
-    fn run_manual_audit(&self, ctx: ExtensionContext) -> Result<(), HandlerError> {
+    fn run_manual_audit(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         let scheduled = self.lock().scheduled_audit.clone();
         let reason = if let Some(audit) = scheduled {
             self.dispatch_audit(ctx.clone(), audit, true)
@@ -325,7 +325,7 @@ impl PeriodicChecks {
         };
         if let Some(reason) = reason {
             notify(
-                &ctx,
+                ctx,
                 &format!("Cannot run periodic audit: {reason}"),
                 NotifyType::Warning,
             )?;
@@ -443,7 +443,7 @@ fn register_status_command(pi: &ExtensionApi, periodic: PeriodicChecks) -> Resul
             Box::pin(async move {
                 let action = args.trim();
                 if action == "run" {
-                    return periodic.run_manual_audit(ctx.context);
+                    return periodic.run_manual_audit(&ctx.context);
                 }
                 if !action.is_empty() && action != "status" {
                     return notify(&ctx.context, "Usage: /periodic-checks status|run", NotifyType::Warning);
@@ -684,13 +684,13 @@ fn query_project_root(cwd: &JsString) -> Result<PathBuf, RootQueryError> {
         message: format!("Cannot discover Git project root at {}", encode_node_string(cwd)),
         cause: Some(cause),
     })?;
-    project_root_from_git_output(cwd, cwd_path, output)
+    project_root_from_git_output(cwd, cwd_path, &output)
 }
 
 fn project_root_from_git_output(
     cwd: &JsString,
     cwd_path: PathBuf,
-    output: GitOutput,
+    output: &GitOutput,
 ) -> Result<PathBuf, RootQueryError> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     if output.status.success() {

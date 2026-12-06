@@ -65,7 +65,7 @@ fn read_current_session_and_notify(
     Ok(Some(CurrentSession { db, path }))
 }
 
-fn unarchive_current_session(session: CurrentSession, ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
+fn unarchive_current_session(session: &CurrentSession, ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
     let archived = read_session_metadata(&session.db, &session.path)
         .map_err(|error| HandlerError::new(error.message().clone()))?
         .is_some_and(|row| row.is_archived == Some(true));
@@ -186,7 +186,7 @@ async fn execute_session_command(
         return Ok(());
     };
     if command == "unarchive" {
-        return unarchive_current_session(session, &ctx);
+        return unarchive_current_session(&session, &ctx);
     }
     if command == "delete" {
         let running = read_running_child_agents(&ctx)?.len();

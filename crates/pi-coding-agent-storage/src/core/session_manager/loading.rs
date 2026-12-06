@@ -21,7 +21,7 @@ pub fn get_default_session_dir(cwd: &JsString, agent_dir: Option<&JsString>) -> 
     let session_dir = get_default_session_dir_path(cwd, &agent_dir)?;
     if !exists_sync(&session_dir) {
         fs::create_dir_all(encode_node_utf8(&session_dir))
-            .map_err(|cause| filesystem_error(cause, "mkdir", &session_dir))?;
+            .map_err(|cause| filesystem_error(&cause, "mkdir", &session_dir))?;
     }
     Ok(session_dir)
 }
@@ -51,9 +51,9 @@ pub(super) fn scan_for_previous_newline(
         let length = usize::try_from(end - start)
             .map_err(|_| SessionManagerError::new("session line length exceeds addressable memory"))?;
         file.seek(SeekFrom::Start(start))
-            .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+            .map_err(|cause| filesystem_error(&cause, "read", file_path))?;
         file.read_exact(&mut chunk[..length])
-            .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+            .map_err(|cause| filesystem_error(&cause, "read", file_path))?;
         if let Some(newline) = chunk[..length].iter().rposition(|byte| *byte == b'\n') {
             let newline_end = u64::try_from(newline + 1)
                 .map_err(|_| SessionManagerError::new("session line offset exceeds file size"))?;
@@ -74,9 +74,9 @@ pub(super) fn find_trailing_line_start(
     };
     let mut last_byte = [0_u8; 1];
     file.seek(SeekFrom::Start(last_byte_offset))
-        .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+        .map_err(|cause| filesystem_error(&cause, "read", file_path))?;
     file.read_exact(&mut last_byte)
-        .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+        .map_err(|cause| filesystem_error(&cause, "read", file_path))?;
     if last_byte[0] == b'\n' {
         return Ok(None);
     }
@@ -97,9 +97,9 @@ pub(super) fn read_trailing_line(
         .map_err(|cause| SessionManagerError::new(cause.to_string()))?;
     trailing.resize(length, 0);
     file.seek(SeekFrom::Start(line_start))
-        .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+        .map_err(|cause| filesystem_error(&cause, "read", file_path))?;
     file.read_exact(&mut trailing)
-        .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+        .map_err(|cause| filesystem_error(&cause, "read", file_path))?;
     Ok(trailing)
 }
 
@@ -108,9 +108,9 @@ pub(super) fn append_trailing_newline(file_path: &JsString) -> Result<(), Sessio
         .append(true)
         .create(true)
         .open(encode_node_utf8(file_path))
-        .map_err(|cause| filesystem_error(cause, "open", file_path))?;
+        .map_err(|cause| filesystem_error(&cause, "open", file_path))?;
     file.write_all(b"\n")
-        .map_err(|cause| filesystem_error(cause, "write", file_path))?;
+        .map_err(|cause| filesystem_error(&cause, "write", file_path))?;
     Ok(())
 }
 
@@ -118,21 +118,21 @@ pub(super) fn truncate_trailing_line(file_path: &JsString, line_start: u64) -> R
     let file = OpenOptions::new()
         .write(true)
         .open(encode_node_utf8(file_path))
-        .map_err(|cause| filesystem_error(cause, "open", file_path))?;
+        .map_err(|cause| filesystem_error(&cause, "open", file_path))?;
     file.set_len(line_start)
-        .map_err(|cause| filesystem_error(cause, "truncate", file_path))
+        .map_err(|cause| filesystem_error(&cause, "truncate", file_path))
 }
 
 pub(super) fn terminate_trailing_line(file_path: &JsString) -> Result<(), SessionManagerError> {
     let encoded_path = encode_node_utf8(file_path);
     let size = fs::metadata(&encoded_path)
-        .map_err(|cause| filesystem_error(cause, "stat", file_path))?
+        .map_err(|cause| filesystem_error(&cause, "stat", file_path))?
         .len();
     if size == 0 {
         return Ok(());
     }
 
-    let mut file = File::open(encoded_path).map_err(|cause| filesystem_error(cause, "open", file_path))?;
+    let mut file = File::open(encoded_path).map_err(|cause| filesystem_error(&cause, "open", file_path))?;
     let Some(line_start) = find_trailing_line_start(&mut file, size, file_path)? else {
         return Ok(());
     };
@@ -197,10 +197,10 @@ pub(super) fn for_each_entry_in_file(
         return Ok(());
     }
     super::super::session_transcript_spool::with_seekable_session_transcript(&source, |plain| {
-        let file = File::open(encode_node_utf8(plain)).map_err(|cause| filesystem_error(cause, "open", plain))?;
+        let file = File::open(encode_node_utf8(plain)).map_err(|cause| filesystem_error(&cause, "open", plain))?;
         let mut has_valid_header = None;
         for line in BufReader::with_capacity(SESSION_READ_BUFFER_SIZE, file).split(b'\n') {
-            let line = line.map_err(|cause| filesystem_error(cause, "read", plain))?;
+            let line = line.map_err(|cause| filesystem_error(&cause, "read", plain))?;
             let Some(entry) = parse_session_entry_line(&decode_utf8_lossy(&line)) else {
                 continue;
             };
@@ -424,7 +424,7 @@ pub(super) fn cwd_from_changed_entry(entry: &SessionEntry) -> Option<JsString> {
     object.get("details")?.get("cwd")?.as_string().cloned()
 }
 
-pub(super) fn scan_session_entry_reverse(scan: &mut ReverseSessionScan, entry: SessionEntry) -> bool {
+pub(super) fn scan_session_entry_reverse(scan: &mut ReverseSessionScan, entry: &SessionEntry) -> bool {
     let entry_id = entry.id().unwrap_or_else(|| empty_js_string()).to_owned();
     let parent_id = entry.parent_id().cloned();
 
@@ -453,7 +453,7 @@ pub(super) fn scan_session_entry_reverse(scan: &mut ReverseSessionScan, entry: S
         return scan.found_first_kept_entry && scan.has_authoritative_cwd;
     }
 
-    scan.preceding_cwd = cwd_from_changed_entry(&entry);
+    scan.preceding_cwd = cwd_from_changed_entry(entry);
     scan.preceding_cwd.is_some()
 }
 
@@ -493,7 +493,7 @@ pub(super) fn scan_complete_reverse_lines(
         let bytes = &pending[newline_index + 1..line_end];
         if !skip_line_past_cutoff(scan, bytes)
             && let Some(entry) = parse_reverse_session_entry(scan, &decode_utf8_lossy(bytes), file_path)?
-            && scan_session_entry_reverse(scan, entry)
+            && scan_session_entry_reverse(scan, &entry)
         {
             return Ok((Vec::new(), Some(scan.loaded_active_slice())));
         }
@@ -562,7 +562,7 @@ pub(super) fn read_current_version_session_entries(
 
     if !skip_line_past_cutoff(&mut scan, &pending)
         && let Some(entry) = parse_reverse_session_entry(&mut scan, &decode_utf8_lossy(&pending), file_path)?
-        && scan_session_entry_reverse(&mut scan, entry)
+        && scan_session_entry_reverse(&mut scan, &entry)
     {
         return Ok(Some(scan.loaded_active_slice()));
     }

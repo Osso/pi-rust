@@ -48,7 +48,7 @@ async fn await_file_io<T>(
     let result = if let Some(abort) = abort {
         tokio::select! {
             biased;
-            reason = abort.wait() => return Err(aborted_io_error(path, reason)),
+            reason = abort.wait() => return Err(aborted_io_error(path, &reason)),
             result = future => result,
         }
     } else {

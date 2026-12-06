@@ -1281,7 +1281,7 @@ fn format_bash_execution_result(
     match result {
         Ok(result) if result.detached.is_some() => {
             let detached = result.detached.expect("detached result");
-            Ok(format_detached_output(output, snapshot, detached))
+            Ok(format_detached_output(output, &snapshot, &detached))
         }
         Ok(result) => {
             let (text, details) = format_output(output, &snapshot, "(no output)");
@@ -1910,10 +1910,10 @@ fn append_status(text: impl Into<JsString>, status: impl Into<JsString>) -> JsSt
 
 fn format_detached_output(
     output: &Arc<Mutex<OutputAccumulator>>,
-    snapshot: super::output_accumulator::OutputSnapshot,
-    detached: BashDetachedResult,
+    snapshot: &super::output_accumulator::OutputSnapshot,
+    detached: &BashDetachedResult,
 ) -> AgentToolResult {
-    let (text, _) = format_output(output, &snapshot, "");
+    let (text, _) = format_output(output, snapshot, "");
     let text = text.trim_end();
     let mut details = Map::new();
     details.insert("backgroundJobId".into(), Value::String(detached.job_id.clone()));

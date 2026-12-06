@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `vercel_ai_gateway_provider()`.
 pub fn vercel_ai_gateway_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "vercel-ai-gateway",
             name: "Vercel AI Gateway",
             base_url: Some("https://ai-gateway.vercel.sh"),

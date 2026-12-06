@@ -19,7 +19,7 @@ fn create_args(messages: &[&str]) -> Args {
 #[test]
 fn merges_piped_stdin_with_the_first_cli_message_into_one_prompt() {
     let mut parsed = create_args(&["Summarize the text given"]);
-    let result = build_initial_message(InitialMessageInput {
+    let result = build_initial_message(&mut InitialMessageInput {
         parsed: &mut parsed,
         file_text: None,
         file_images: None,
@@ -37,7 +37,7 @@ fn merges_piped_stdin_with_the_first_cli_message_into_one_prompt() {
 #[test]
 fn separates_trimmed_stdin_from_the_first_cli_message() {
     let mut parsed = create_args(&["explain", "Second message"]);
-    let result = build_initial_message(InitialMessageInput {
+    let result = build_initial_message(&mut InitialMessageInput {
         parsed: &mut parsed,
         file_text: None,
         file_images: None,
@@ -51,7 +51,7 @@ fn separates_trimmed_stdin_from_the_first_cli_message() {
 #[test]
 fn uses_stdin_as_the_initial_prompt_when_no_cli_message_is_present() {
     let mut parsed = create_args(&[]);
-    let result = build_initial_message(InitialMessageInput {
+    let result = build_initial_message(&mut InitialMessageInput {
         parsed: &mut parsed,
         file_text: None,
         file_images: None,
@@ -65,7 +65,7 @@ fn uses_stdin_as_the_initial_prompt_when_no_cli_message_is_present() {
 #[test]
 fn combines_stdin_file_text_and_first_cli_message_in_one_prompt() {
     let mut parsed = create_args(&["Explain it", "Second message"]);
-    let result = build_initial_message(InitialMessageInput {
+    let result = build_initial_message(&mut InitialMessageInput {
         parsed: &mut parsed,
         stdin_content: Some("stdin\n"),
         file_text: Some(&text("file\n")),
@@ -79,7 +79,7 @@ fn combines_stdin_file_text_and_first_cli_message_in_one_prompt() {
 #[test]
 fn empty_inputs_produce_no_message_and_keep_images_optional() {
     let mut parsed = create_args(&[]);
-    let result = build_initial_message(InitialMessageInput {
+    let result = build_initial_message(&mut InitialMessageInput {
         parsed: &mut parsed,
         file_text: Some(&text("")),
         file_images: None,
@@ -91,7 +91,7 @@ fn empty_inputs_produce_no_message_and_keep_images_optional() {
     let mut parsed = create_args(&["First"]);
     let image = ImageContent::new("data", "image/png");
     let images = vec![image];
-    let result = build_initial_message(InitialMessageInput {
+    let result = build_initial_message(&mut InitialMessageInput {
         parsed: &mut parsed,
         file_text: None,
         file_images: Some(&images),
@@ -104,7 +104,7 @@ fn empty_inputs_produce_no_message_and_keep_images_optional() {
 fn file_text_lone_surrogates_reach_the_initial_prompt_unchanged() {
     let mut parsed = create_args(&["Explain"]);
     let file_text = JsString::from_utf16(vec![u16::from(b'a'), 0xD800, u16::from(b'\n')]);
-    let result = build_initial_message(InitialMessageInput {
+    let result = build_initial_message(&mut InitialMessageInput {
         parsed: &mut parsed,
         file_text: Some(&file_text),
         file_images: None,

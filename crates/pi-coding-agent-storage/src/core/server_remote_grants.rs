@@ -159,7 +159,7 @@ impl RemoteGrantStore {
 
     fn read_issued_paths(&self) -> io::Result<Vec<PathBuf>> {
         let entries = missing_as_none(fs::read_dir(self.issued_dir()))
-            .map_err(|error| storage_error("read the issued remote grant directory", error))?;
+            .map_err(|error| storage_error("read the issued remote grant directory", &error))?;
         let Some(entries) = entries else {
             return Ok(Vec::new());
         };
@@ -169,7 +169,7 @@ impl RemoteGrantStore {
                 entry => Some(entry.map(|entry| entry.path())),
             })
             .collect::<io::Result<Vec<_>>>()
-            .map_err(|error| storage_error("scan the issued remote grant directory", error))?;
+            .map_err(|error| storage_error("scan the issued remote grant directory", &error))?;
         // Node's readdirSync scans in filename order on this platform.
         paths.sort_unstable();
         Ok(paths)
@@ -214,18 +214,18 @@ fn missing_as_none<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-fn storage_error(action: &str, error: io::Error) -> io::Error {
+fn storage_error(action: &str, error: &io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("Could not {action}: {error}"))
 }
 
 fn remove_grant_file(path: &Path) -> io::Result<()> {
     missing_as_none(fs::remove_file(path))
         .map(|_| ())
-        .map_err(|error| storage_error("remove a remote grant record", error))
+        .map_err(|error| storage_error("remove a remote grant record", &error))
 }
 
 fn read_grant_json(path: &Path) -> io::Result<JsValue> {
-    let bytes = fs::read(path).map_err(|error| storage_error("read a remote grant record", error))?;
+    let bytes = fs::read(path).map_err(|error| storage_error("read a remote grant record", &error))?;
     let json = String::from_utf8_lossy(&bytes);
     // JSON parse diagnostics can include file contents; do not propagate them.
     js_json::parse_lossless(json.as_ref())
@@ -261,20 +261,20 @@ fn write_private_json(directory: &Path, filename: &str, value: &JsValue) -> io::
     builder.mode(0o700);
     builder
         .create(directory)
-        .map_err(|error| storage_error("create a remote grant directory", error))?;
+        .map_err(|error| storage_error("create a remote grant directory", &error))?;
 
     // A new private sibling avoids reusing a leftover file and replaces the destination in one rename.
     let mut temporary = tempfile::Builder::new()
         .suffix(".tmp")
         .tempfile_in(directory)
-        .map_err(|error| storage_error("create a private remote grant temporary file", error))?;
+        .map_err(|error| storage_error("create a private remote grant temporary file", &error))?;
     let mut json = js_json::stringify_lossless_pretty(value);
     json.push('\n');
     temporary
         .write_all(json.as_bytes())
-        .map_err(|error| storage_error("write a remote grant record", error))?;
+        .map_err(|error| storage_error("write a remote grant record", &error))?;
     temporary
         .persist(directory.join(filename))
-        .map_err(|error| storage_error("replace a remote grant record", error.error))?;
+        .map_err(|error| storage_error("replace a remote grant record", &error.error))?;
     Ok(())
 }

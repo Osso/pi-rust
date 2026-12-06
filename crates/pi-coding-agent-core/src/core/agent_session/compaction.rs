@@ -23,7 +23,7 @@ impl AgentSession {
         let abort = controller_abort.signal();
         *lock(&self.inner.compaction_abort_controller) = Some(controller_abort.clone());
         let source_hint = self.get_compaction_source_hint("manual", false).await;
-        self.emit(AgentSessionEvent::CompactionStart(CompactionStartEvent {
+        self.emit(&AgentSessionEvent::CompactionStart(CompactionStartEvent {
             event_type: "compaction_start",
             reason: "manual".to_owned(),
             source_hint,
@@ -42,7 +42,7 @@ impl AgentSession {
         match result {
             Ok((compaction_result, should_continue)) => {
                 *lock(&self.inner.compaction_abort_controller) = None;
-                self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+                self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
                     event_type: "compaction_end",
                     reason: "manual".to_owned(),
                     result: Some(compaction_result.clone()),
@@ -63,7 +63,7 @@ impl AgentSession {
                 if !aborted {
                     self.record_compaction_failure(error.message());
                 }
-                self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+                self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
                     event_type: "compaction_end",
                     reason: "manual".to_owned(),
                     result: None,
@@ -594,7 +594,7 @@ impl AgentSession {
             return self.run_auto_compaction("overflow", false, false).await;
         }
         if self.inner.overflow_recovery_attempted.load(Ordering::SeqCst) {
-            self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+            self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
                 event_type: "compaction_end",
                 reason: "overflow".to_owned(),
                 result: None,
@@ -667,7 +667,7 @@ impl AgentSession {
         let controller_abort = AbortController::new();
         let abort = controller_abort.signal();
         *lock(&self.inner.auto_compaction_abort_controller) = Some(controller_abort.clone());
-        self.emit(AgentSessionEvent::CompactionStart(CompactionStartEvent {
+        self.emit(&AgentSessionEvent::CompactionStart(CompactionStartEvent {
             event_type: "compaction_start",
             reason: reason.to_owned(),
             source_hint,
@@ -780,7 +780,7 @@ impl AgentSession {
                 self.clear_compaction_failure();
                 self.emit_session_compact_event(&compaction_result.summary, from_extension, reason, will_retry)
                     .await;
-                self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+                self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
                     event_type: "compaction_end",
                     reason: reason.to_owned(),
                     result: Some(compaction_result),
@@ -802,7 +802,7 @@ impl AgentSession {
                 if !aborted {
                     self.record_compaction_failure(error.message());
                 }
-                self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+                self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
                     event_type: "compaction_end",
                     reason: reason.to_owned(),
                     result: None,
@@ -822,7 +822,7 @@ impl AgentSession {
     }
 
     pub(super) fn cancel_auto_compaction(&self, reason: &str, controller_abort: &AbortController) {
-        self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+        self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
             event_type: "compaction_end",
             reason: reason.to_owned(),
             result: None,

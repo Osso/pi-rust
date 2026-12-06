@@ -25,7 +25,7 @@ impl SessionManager {
             timestamp: Self::timestamp(),
             message: Box::new(message),
         }));
-        self.append_entry(entry)
+        self.append_entry(&entry)
     }
 
     pub fn append_thinking_level_change(&mut self, thinking_level: &JsString) -> Result<JsString, SessionManagerError> {
@@ -35,7 +35,7 @@ impl SessionManager {
             timestamp: Self::timestamp(),
             thinking_level: thinking_level.to_owned(),
         }));
-        self.append_entry(entry)
+        self.append_entry(&entry)
     }
 
     pub fn append_model_change(
@@ -50,7 +50,7 @@ impl SessionManager {
             provider: provider.to_owned(),
             model_id: model_id.to_owned(),
         }));
-        self.append_entry(entry)
+        self.append_entry(&entry)
     }
 
     /// Append a compaction summary entry.
@@ -77,7 +77,7 @@ impl SessionManager {
             from_hook: options.from_hook,
             first_kept_entry_index: None,
         }));
-        self.append_entry(entry)
+        self.append_entry(&entry)
     }
 
     /// Update a compaction summary in place and rewrite the file.
@@ -139,7 +139,7 @@ impl SessionManager {
             parent_id: self.leaf_id.clone(),
             timestamp: Self::timestamp(),
         }));
-        self.append_entry(entry)
+        self.append_entry(&entry)
     }
 
     pub fn append_custom_message_entry(
@@ -158,7 +158,7 @@ impl SessionManager {
             parent_id: self.leaf_id.clone(),
             timestamp: Self::timestamp(),
         }));
-        self.append_entry(entry)
+        self.append_entry(&entry)
     }
 
     pub fn append_label_change(
@@ -177,7 +177,7 @@ impl SessionManager {
             target_id: target_id.to_owned(),
             label: label.cloned(),
         }));
-        let id = self.append_entry(entry)?;
+        let id = self.append_entry(&entry)?;
         match label {
             Some(label) if !label.is_empty() => self.set_label(target_id, label, &timestamp),
             _ => self.remove_label(target_id),

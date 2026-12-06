@@ -223,10 +223,10 @@ pub(super) struct ConversionStats {
     pub sanitized_ids: indexmap::IndexMap<JsString, JsString>,
 }
 impl ConversionStats {
-    fn sanitize(&mut self, id: JsString) -> JsString {
+    fn sanitize(&mut self, id: &JsString) -> JsString {
         self.sanitized_ids
             .entry(id.clone())
-            .or_insert_with(|| sanitize_tool_id(&id))
+            .or_insert_with(|| sanitize_tool_id(id))
             .clone()
     }
 }
@@ -263,7 +263,7 @@ fn assistant_content(
         } else if kind == "toolCall" {
             output.push(JsValue::object([
                 ("type", text("tool_use")),
-                ("id", text(stats.sanitize(string(block, "id")))),
+                ("id", text(stats.sanitize(&string(block, "id")))),
                 ("name", text(sdk_name(&string(block, "name"), custom_tool_names)?)),
                 (
                     "input",
@@ -326,7 +326,7 @@ pub(super) fn convert_messages_report(
             Message::ToolResult(_) => {
                 let block = JsValue::object([
                     ("type", text("tool_result")),
-                    ("tool_use_id", text(stats.sanitize(string(&raw, "toolCallId")))),
+                    ("tool_use_id", text(stats.sanitize(&string(&raw, "toolCallId")))),
                     ("content", result_content(content)),
                     ("is_error", raw.get("isError").cloned().unwrap_or(JsValue::Bool(false))),
                 ]);

@@ -102,11 +102,11 @@ async fn read_openai_platform_row(
     let api_key = match read_openai_api_key(ctx, provider).await {
         Ok(Some(api_key)) if !api_key.is_empty() => api_key,
         Ok(_) => return row.with_status("not logged in"),
-        Err(error) => return error_row(row, error),
+        Err(error) => return error_row(row, &error),
     };
     let email = match read_openai_account_email(fetch, &api_key).await {
         Ok(email) => email,
-        Err(error) => return error_row(row, error),
+        Err(error) => return error_row(row, &error),
     };
     let row = OpenAiPlatformRow {
         account: bridge::sanitize_usage_text(&email.unwrap_or_else(|| provider.into())),
@@ -116,11 +116,11 @@ async fn read_openai_platform_row(
     let admin_key = match read_optional_text(&admin_key_path) {
         Ok(Some(admin_key)) => admin_key,
         Ok(None) => return row.with_status(JsString::from("no admin key: ") + admin_key_path),
-        Err(error) => return error_row(row, error),
+        Err(error) => return error_row(row, &error),
     };
     let (today, month) = match read_openai_spend(fetch, &admin_key, pi_js_compat::date::js_now_millis).await {
         Ok(spend) => spend,
-        Err(error) => return error_row(row, error),
+        Err(error) => return error_row(row, &error),
     };
     OpenAiPlatformRow {
         today: Some(today),
@@ -140,7 +140,7 @@ async fn read_openai_spend(
     Ok((format_usd(spend.0), format_usd(spend.1)))
 }
 
-fn error_row(row: OpenAiPlatformRow, error: HandlerError) -> OpenAiPlatformRow {
+fn error_row(row: OpenAiPlatformRow, error: &HandlerError) -> OpenAiPlatformRow {
     row.with_status(JsString::from("error: ") + bridge::sanitize_usage_text(&error.message))
 }
 

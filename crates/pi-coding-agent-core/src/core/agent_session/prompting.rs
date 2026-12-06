@@ -460,7 +460,7 @@ impl AgentSession {
         });
         self.emit_queue_update();
         self.steer_agent(create_user_message(text, images, source));
-        self.emit(AgentSessionEvent::SteeringMessageQueued(SteeringMessageQueuedEvent {
+        self.emit(&AgentSessionEvent::SteeringMessageQueued(SteeringMessageQueuedEvent {
             event_type: "steering_message_queued",
         }));
     }
@@ -598,13 +598,13 @@ impl AgentSession {
                 crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
             }
         }
-        self.emit(AgentSessionEvent::Message(AgentMessageEvent {
+        self.emit(&AgentSessionEvent::Message(AgentMessageEvent {
             event: AgentEvent::MessageStart {
                 message: app_message.clone(),
             },
             runtime_message_marker: None,
         }));
-        self.emit(AgentSessionEvent::Message(AgentMessageEvent {
+        self.emit(&AgentSessionEvent::Message(AgentMessageEvent {
             event: AgentEvent::MessageEnd {
                 message: app_message.clone(),
             },

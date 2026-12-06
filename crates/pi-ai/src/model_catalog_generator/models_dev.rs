@@ -83,7 +83,7 @@ fn source_model(
         ),
         (
             "input",
-            literal(if image {
+            literal(&if image {
                 json!(["text", "image"])
             } else {
                 json!(["text"])
@@ -102,7 +102,7 @@ fn source_model(
 }
 fn base_openai_compat() -> JsValue {
     literal(
-        json!({"supportsStore":false,"supportsDeveloperRole":false,"supportsReasoningEffort":false,"maxTokensField":"max_tokens","supportsStrictMode":false,"supportsLongCacheRetention":false}),
+        &json!({"supportsStore":false,"supportsDeveloperRole":false,"supportsReasoningEffort":false,"maxTokensField":"max_tokens","supportsStrictMode":false,"supportsLongCacheRetention":false}),
     )
 }
 
@@ -256,7 +256,7 @@ fn append_primary(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Gener
                 insert_before(
                     &mut model,
                     "input",
-                    literal(json!({"thinkingLevelMap":{"minimal":null}})),
+                    literal(&json!({"thinkingLevelMap":{"minimal":null}})),
                 );
             }
             if provider == "google-vertex" {
@@ -271,7 +271,7 @@ fn append_primary(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Gener
                 set(
                     &mut model,
                     "compat",
-                    literal(json!({"sendSessionAffinityHeaders":true})),
+                    literal(&json!({"sendSessionAffinityHeaders":true})),
                 );
             }
             models.push(model);
@@ -329,7 +329,7 @@ fn gateway_model(id: &JsString, source: &JsValue) -> Result<Option<JsValue>, Gen
         set(
             &mut model,
             "compat",
-            literal(json!({"sendSessionAffinityHeaders":true})),
+            literal(&json!({"sendSessionAffinityHeaders":true})),
         );
     }
     Ok(Some(model))
@@ -349,11 +349,11 @@ fn append_zai(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Generator
                     &mut model,
                     "input",
                     literal(
-                        json!({"thinkingLevelMap":{"minimal":null,"low":"high","medium":"high","high":"high","xhigh":"max"}}),
+                        &json!({"thinkingLevelMap":{"minimal":null,"low":"high","medium":"high","high":"high","xhigh":"max"}}),
                     ),
                 );
             }
-            let mut compat = literal(json!({"supportsDeveloperRole":false,"thinkingFormat":"zai"}));
+            let mut compat = literal(&json!({"supportsDeveloperRole":false,"thinkingFormat":"zai"}));
             if glm52 {
                 set(&mut compat, "supportsReasoningEffort", JsValue::Bool(true));
             }
@@ -389,14 +389,14 @@ fn append_huggingface_fireworks(data: &JsValue, models: &mut Vec<JsValue>) -> Re
                 insert_before(
                     &mut model,
                     "contextWindow",
-                    literal(json!({"compat":{"supportsDeveloperRole":false}})),
+                    literal(&json!({"compat":{"supportsDeveloperRole":false}})),
                 );
             } else {
                 set(
                     &mut model,
                     "compat",
                     literal(
-                        json!({"sendSessionAffinityHeaders":true,"supportsEagerToolInputStreaming":false,"supportsCacheControlOnTools":false,"supportsLongCacheRetention":false}),
+                        &json!({"sendSessionAffinityHeaders":true,"supportsEagerToolInputStreaming":false,"supportsCacheControlOnTools":false,"supportsLongCacheRetention":false}),
                     ),
                 );
             }
@@ -438,7 +438,7 @@ fn append_nvidia(
         insert_before(
             &mut model,
             "reasoning",
-            literal(json!({"headers":{"NVCF-POLL-SECONDS":"3600"}})),
+            literal(&json!({"headers":{"NVCF-POLL-SECONDS":"3600"}})),
         );
         insert_before(&mut model, "contextWindow", object([("compat", base_openai_compat())]));
         models.push(model);
@@ -479,7 +479,7 @@ fn append_together(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Gene
             } else {
                 json!({"minimal":null,"low":null,"medium":null})
             };
-            insert_before(&mut model, "input", literal(json!({"thinkingLevelMap":map})));
+            insert_before(&mut model, "input", literal(&json!({"thinkingLevelMap":map})));
             if effort || both {
                 set(&mut compat, "supportsReasoningEffort", JsValue::Bool(true));
             }
@@ -614,7 +614,7 @@ fn append_minimax_kimi(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), 
         insert_before(
             &mut model,
             "reasoning",
-            literal(json!({"headers":{"User-Agent":"KimiCLI/1.5"}})),
+            literal(&json!({"headers":{"User-Agent":"KimiCLI/1.5"}})),
         );
         models.push(model);
     }
@@ -633,7 +633,7 @@ fn append_moonshot_xiaomi(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(
                 &mut model,
                 "compat",
                 literal(
-                    json!({"supportsStore":false,"supportsDeveloperRole":false,"supportsReasoningEffort":false,"maxTokensField":"max_tokens","supportsStrictMode":false,"thinkingFormat":"deepseek"}),
+                    &json!({"supportsStore":false,"supportsDeveloperRole":false,"supportsReasoningEffort":false,"maxTokensField":"max_tokens","supportsStrictMode":false,"thinkingFormat":"deepseek"}),
                 ),
             );
             models.push(model);
@@ -656,7 +656,7 @@ fn append_moonshot_xiaomi(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(
                 &mut model,
                 "reasoning",
                 literal(
-                    json!({"compat":{"requiresReasoningContentOnAssistantMessages":true,"thinkingFormat":"deepseek"}}),
+                    &json!({"compat":{"requiresReasoningContentOnAssistantMessages":true,"thinkingFormat":"deepseek"}}),
                 ),
             );
             models.push(model);

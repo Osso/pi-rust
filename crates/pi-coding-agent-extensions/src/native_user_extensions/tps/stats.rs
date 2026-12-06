@@ -71,7 +71,7 @@ impl Loop {
         )
     }
 
-    pub fn format_stats(&self, elapsed: i64, usage: Totals) -> String {
+    pub fn format_stats(&self, elapsed: i64, usage: &Totals) -> String {
         let tool_ms = union_ms(&self.tools, &[]);
         let other_ms = elapsed - union_ms(&self.requests, &self.tools);
         let mut parts = vec![self.throughput()];

@@ -563,10 +563,10 @@ async fn finish_child_construction(
                 Ok(()) => SPAWN_ABORTED_DURING_CHILD_CONSTRUCTION.into(),
                 Err(error) => error,
             };
-            return commit_failed_spawn_construction(input, &spawn, error);
+            return commit_failed_spawn_construction(input, &spawn, &error);
         }
         Ok(child_session) => child_session,
-        Err(error) => return commit_failed_spawn_construction(input, &spawn, error),
+        Err(error) => return commit_failed_spawn_construction(input, &spawn, &error),
     };
     let mut prepared = spawn.prepared.clone();
     if let Some(transcript) = child_session.transcript() {
@@ -588,7 +588,7 @@ fn subscribe_to_parent_abort(signal: &AbortSignal, controller: &AbortController)
 fn commit_failed_spawn_construction(
     input: &ValidSpawnInput,
     spawn: &PreparedSpawn,
-    error: JsString,
+    error: &JsString,
 ) -> Result<SpawnConstruction, HandlerError> {
     let runtime_error = AgentError {
         code: Some("runtime_spawn_failed".to_owned()),
@@ -606,7 +606,7 @@ fn commit_failed_spawn_construction(
         crate::core::session_control_db::CreateFailedMultiAgentChildResult::Err { .. } => spawn.prepared.clone(),
     };
     Ok(SpawnConstruction::Failed(Box::new(tool_result(
-        JsString::from("spawn_agent failed to construct child session: ") + &error,
+        JsString::from("spawn_agent failed to construct child session: ") + error,
         json!({"agent": agent, "dispatched": false, "prompt": input.params.prompt}),
     ))))
 }
@@ -807,12 +807,12 @@ pub async fn attach_session_agent(input: &AttachSessionAgentRuntimeInput) -> Res
             ));
         }
     };
-    dispatch_attached_agent(input, agent, prompt.as_ref())
+    dispatch_attached_agent(input, &agent, prompt.as_ref())
 }
 
 fn dispatch_attached_agent(
     input: &AttachSessionAgentRuntimeInput,
-    agent: AgentSnapshot,
+    agent: &AgentSnapshot,
     prompt: Option<&JsString>,
 ) -> Result<AgentToolResult, HandlerError> {
     let Some(prompt) = prompt else {

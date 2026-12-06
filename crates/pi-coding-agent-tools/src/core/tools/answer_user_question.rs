@@ -78,7 +78,7 @@ pub fn send_remote_user_question_answer(
     let message_id = generate_remote_message_id(params.id)?;
     let body = serialize_answer_body(params);
     let created_at = current_iso_timestamp();
-    let input = build_remote_mailbox_input(supervisor, message_id, body, created_at);
+    let input = build_remote_mailbox_input(supervisor, &message_id, &body, &created_at);
     enqueue_stored_runtime_mailbox_message(control_db_path.clone(), &input)
         .map_err(|error| ToolError::new(error.to_string()))?;
     Ok(())
@@ -104,9 +104,9 @@ fn current_iso_timestamp() -> JsString {
 
 fn build_remote_mailbox_input(
     supervisor: &RemoteUserQuestionSupervisor,
-    message_id: JsString,
-    body: JsString,
-    created_at: JsString,
+    message_id: &JsString,
+    body: &JsString,
+    created_at: &JsString,
 ) -> EnqueueStoredRuntimeMailboxMessageInput {
     EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: Some(supervisor.host.clone()),
@@ -176,13 +176,13 @@ impl ContextTool<Option<ExtensionContext>> for AnswerUserQuestionTool {
         Box::pin(async move {
             let params: AnswerUserQuestionToolInput =
                 js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;
-            execute_answer_user_question(params, context)
+            execute_answer_user_question(&params, context)
         })
     }
 }
 
 fn execute_answer_user_question(
-    params: AnswerUserQuestionToolInput,
+    params: &AnswerUserQuestionToolInput,
     context: Option<ExtensionContext>,
 ) -> Result<AgentToolResult, ToolError> {
     if is_blank_answer(&params.answer) {
@@ -197,8 +197,8 @@ fn execute_answer_user_question(
         .ok_or_else(|| ToolError::new("answer_user_question requires a control database"))?;
     let supervisor = read_supervisor_settings(&context)?;
     match supervisor_route(&supervisor)? {
-        None => record_local_answer(&control_db_path, &params)?,
-        Some(supervisor) => send_remote_user_question_answer(&control_db_path, &supervisor, &params)?,
+        None => record_local_answer(&control_db_path, params)?,
+        Some(supervisor) => send_remote_user_question_answer(&control_db_path, &supervisor, params)?,
     }
     Ok(super::result::text_result(
         js_format!("Recorded answer to user question {}.", js_number_to_string(params.id)),
@@ -305,7 +305,7 @@ pub fn render_result(
 
 pub fn create_answer_user_question_tool_definition() -> ToolDefinition {
     let mut definition =
-        crate::core::extensions::wrapper::context_tool_definition(Arc::new(AnswerUserQuestionTool::new()));
+        crate::core::extensions::wrapper::context_tool_definition(&Arc::new(AnswerUserQuestionTool::new()));
     definition.prompt_snippet = Some(PROMPT_SNIPPET.into());
     definition.render_call = Some(Arc::new(render_call));
     definition.render_result = Some(Arc::new(render_result));

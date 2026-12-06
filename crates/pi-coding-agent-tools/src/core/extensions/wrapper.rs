@@ -38,12 +38,12 @@ pub fn wrap_registered_tools(
 ///
 /// First-party coordination tools implement this Rust method adapter; the definition
 /// shape is what `createAllToolDefinitions` exposes to renderers and extensions.
-pub fn context_tool_definition<T>(tool: Arc<T>) -> ToolDefinition
+pub fn context_tool_definition<T>(tool: &Arc<T>) -> ToolDefinition
 where
     T: super::types::ContextTool<Option<ExtensionContext>> + 'static,
 {
-    let execute_tool = Arc::clone(&tool);
-    let arguments_tool = Arc::clone(&tool);
+    let execute_tool = Arc::clone(tool);
+    let arguments_tool = Arc::clone(tool);
     ToolDefinition {
         name: tool.name().to_owned(),
         label: tool.label(),

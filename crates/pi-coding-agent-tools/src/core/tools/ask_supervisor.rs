@@ -196,7 +196,7 @@ pub fn render_result(
 
 /// `create_ask_supervisor_tool_definition()`.
 pub fn create_ask_supervisor_tool_definition() -> ToolDefinition {
-    let mut definition = crate::core::extensions::wrapper::context_tool_definition(Arc::new(AskSupervisorTool::new()));
+    let mut definition = crate::core::extensions::wrapper::context_tool_definition(&Arc::new(AskSupervisorTool::new()));
     definition.prompt_snippet = Some(PROMPT_SNIPPET.into());
     definition.prompt_guidelines = Some(PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect());
     definition.render_call = Some(Arc::new(render_call));

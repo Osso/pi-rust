@@ -180,8 +180,8 @@ impl From<pi_js_compat::date::InvalidTimeValue> for SessionManagerError {
     }
 }
 
-fn filesystem_error(cause: std::io::Error, syscall: &str, path: &JsString) -> SessionManagerError {
-    let record = pi_js_compat::node_fs::node_fs_error_record(&cause, syscall, path);
+fn filesystem_error(cause: &std::io::Error, syscall: &str, path: &JsString) -> SessionManagerError {
+    let record = pi_js_compat::node_fs::node_fs_error_record(cause, syscall, path);
     Box::new(pi_js_compat::node_error::NativeNodeError::from(record)).into()
 }
 
@@ -1266,7 +1266,7 @@ impl SessionManager {
         };
         if persist && !manager.session_dir.is_empty() && !exists_sync(&manager.session_dir) {
             fs::create_dir_all(encode_node_utf8(&manager.session_dir))
-                .map_err(|cause| filesystem_error(cause, "mkdir", &manager.session_dir))?;
+                .map_err(|cause| filesystem_error(&cause, "mkdir", &manager.session_dir))?;
         }
         match session_file {
             Some(path) => manager.set_session_file(path)?,
@@ -1383,7 +1383,7 @@ impl SessionManager {
             && let Some(old) = old_session_file.as_ref()
             && exists_sync(old)
         {
-            fs::remove_file(encode_node_utf8(old)).map_err(|cause| filesystem_error(cause, "unlink", old))?;
+            fs::remove_file(encode_node_utf8(old)).map_err(|cause| filesystem_error(&cause, "unlink", old))?;
         }
         self.write_metadata_snapshot()
     }

@@ -745,7 +745,7 @@ fn spawn_runner_exit_observer(
         reject_generation_locked(
             &mut state,
             generation,
-            PyrunRunnerError::new(js_format!("Pyrun runner exited with {}{}", reason, suffix)),
+            &PyrunRunnerError::new(js_format!("Pyrun runner exited with {}{}", reason, suffix)),
         );
     });
 }
@@ -844,7 +844,7 @@ fn reject_request_locked(state: &mut RunnerState, request_id: u64, error: PyrunR
     }
 }
 
-fn reject_generation_locked(state: &mut RunnerState, generation: u64, error: PyrunRunnerError) {
+fn reject_generation_locked(state: &mut RunnerState, generation: u64, error: &PyrunRunnerError) {
     let mut rejected = Vec::new();
     let mut index = 0;
     while index < state.pending.len() {
@@ -944,7 +944,7 @@ fn find_pyrun_line_action(
     state: &Mutex<RunnerState>,
     request_id: u64,
     parsed: Value,
-    message_type: JsString,
+    message_type: &JsString,
 ) -> Option<PyrunLineAction> {
     let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let index = state.pending.iter().position(|request| request.id == request_id)?;
@@ -993,7 +993,7 @@ async fn handle_stdout_line(
             return;
         }
     };
-    let Some(action) = find_pyrun_line_action(state, request_id, parsed, message_type) else {
+    let Some(action) = find_pyrun_line_action(state, request_id, parsed, &message_type) else {
         return;
     };
     apply_pyrun_line_action(action, state, stdin, request_id).await;

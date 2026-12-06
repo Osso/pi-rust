@@ -42,12 +42,12 @@ impl InteractiveMode {
 
     pub(super) fn show_selector(&self, selector: ComponentRef) {
         let focus = Rc::clone(&selector);
-        self.show_selector_with_focus(selector, focus);
+        self.show_selector_with_focus(&selector, focus);
     }
 
-    pub(super) fn show_selector_with_focus(&self, selector: ComponentRef, focus: ComponentRef) {
+    pub(super) fn show_selector_with_focus(&self, selector: &ComponentRef, focus: ComponentRef) {
         self.editor_container.borrow_mut().clear();
-        self.editor_container.borrow_mut().add_child(Rc::clone(&selector));
+        self.editor_container.borrow_mut().add_child(Rc::clone(selector));
         self.ui.set_focus(Some(focus));
         self.ui.request_render();
     }

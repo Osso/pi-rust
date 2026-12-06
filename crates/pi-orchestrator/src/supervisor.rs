@@ -55,7 +55,7 @@ pub struct OrchestratorSupervisor {
 }
 
 impl OrchestratorSupervisor {
-    pub fn new(storage: Storage, radius: Arc<RadiusPresence>, options: SupervisorOptions) -> Arc<Self> {
+    pub fn new(storage: Storage, radius: &Arc<RadiusPresence>, options: SupervisorOptions) -> Arc<Self> {
         let supervisor = Arc::new(Self {
             storage,
             radius: radius.clone(),
@@ -101,7 +101,7 @@ impl OrchestratorSupervisor {
         };
         self.storage.upsert_instance(record)
     }
-    fn persist_updates(&self, live: &Live, updates: Value) -> Result<(), JsString> {
+    fn persist_updates(&self, live: &Live, updates: &Value) -> Result<(), JsString> {
         let record = {
             let mut live = live.lock().unwrap();
             for (key, value) in updates.as_object().ok_or("updates must be an object")? {
@@ -174,7 +174,7 @@ impl OrchestratorSupervisor {
         live.lock().unwrap().process = None;
         if live.lock().unwrap().radius_id.is_some() {
             match self.radius.disconnect_pi_with_status(&record).await {
-                Ok(()) => self.persist_updates(&live, json!({"radiusPiId":null}))?,
+                Ok(()) => self.persist_updates(&live, &json!({"radiusPiId":null}))?,
                 Err(error) => eprintln!(
                     "{}",
                     encode_node_utf8(&js_format!(
@@ -191,18 +191,18 @@ impl OrchestratorSupervisor {
     async fn sync_record(&self, live: &Live) -> Result<(), JsString> {
         let process = live.lock().unwrap().process.clone();
         let Some(process) = process else {
-            return self.persist_updates(live, json!({}));
+            return self.persist_updates(live, &json!({}));
         };
         let response = process.send(json!({"type":"get_state"})).await?;
         if response["success"] != json!(true)
             || response["command"] != json!("get_state")
             || response.get("data").is_none()
         {
-            return self.persist_updates(live, json!({}));
+            return self.persist_updates(live, &json!({}));
         }
         self.persist_updates(
             live,
-            json!({"sessionId":response["data"]["sessionId"],"sessionFile":response["data"]["sessionFile"]}),
+            &json!({"sessionId":response["data"]["sessionId"],"sessionFile":response["data"]["sessionFile"]}),
         )
     }
     async fn cleanup_resources(&self, live: &Live) -> Result<(), JsString> {
@@ -316,7 +316,7 @@ impl OrchestratorSupervisor {
         self.sync_record(live).await?;
         let record = live.lock().unwrap().record.clone();
         let registered = self.radius.register_pi(record).await?;
-        self.persist_updates(live, json!({"radiusPiId":registered["radiusPiId"]}))?;
+        self.persist_updates(live, &json!({"radiusPiId":registered["radiusPiId"]}))?;
         self.persist_status(live, "online")
     }
     pub async fn stop_instance(&self, id: &JsString) -> Result<Option<Value>, JsString> {

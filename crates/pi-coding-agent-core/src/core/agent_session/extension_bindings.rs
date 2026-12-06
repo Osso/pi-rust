@@ -491,14 +491,14 @@ fn start_extension_send(
 pub(super) fn send_custom_message_from_extension(
     session: &AgentSession,
     message: crate::core::extensions::types::CustomMessagePayload,
-    options: Option<crate::core::extensions::types::SendMessageOptions>,
+    options: Option<&crate::core::extensions::types::SendMessageOptions>,
 ) -> Result<(), crate::core::extensions::types::HandlerError> {
     let content = match message.content {
         crate::core::extensions::types::CustomMessageContent::Text(text) => CustomMessageContent::Text(text),
         crate::core::extensions::types::CustomMessageContent::Blocks(blocks) => CustomMessageContent::Blocks(blocks),
     };
-    let trigger_turn = options.as_ref().and_then(|options| options.trigger_turn);
-    let deliver_as = options.as_ref().and_then(|options| options.deliver_as);
+    let trigger_turn = options.and_then(|options| options.trigger_turn);
+    let deliver_as = options.and_then(|options| options.deliver_as);
     if deliver_as == Some(MessageDelivery::NextTurn) {
         session.send_custom_message_next_turn(&message.custom_type, content, message.display, message.details);
         return Ok(());
@@ -527,21 +527,19 @@ pub(super) fn send_custom_message_from_extension(
 pub(super) fn send_user_message_from_extension(
     session: &AgentSession,
     content: UserMessageContent,
-    options: Option<crate::core::extensions::types::SendUserMessageOptions>,
+    options: Option<&crate::core::extensions::types::SendUserMessageOptions>,
 ) -> Result<(), crate::core::extensions::types::HandlerError> {
     let content = match content {
         UserMessageContent::Text(text) => UserContent::Text(text),
         UserMessageContent::Blocks(blocks) => UserContent::Blocks(blocks),
     };
     let deliver_as = options
-        .as_ref()
         .and_then(|options| options.deliver_as)
         .map(|delivery| match delivery {
             UserMessageDelivery::Steer => StreamingBehavior::Steer,
             UserMessageDelivery::FollowUp => StreamingBehavior::FollowUp,
         });
     let expand = options
-        .as_ref()
         .and_then(|options| options.expand_prompt_templates)
         .unwrap_or(false);
     let runner = session.extension_runner();
@@ -599,7 +597,7 @@ fn extension_action_send_message(weak: Weak<Inner>) -> crate::core::extensions::
                 return Ok(());
             };
             let session = AgentSession { inner };
-            send_custom_message_from_extension(&session, message, options)
+            send_custom_message_from_extension(&session, message, options.as_ref())
         },
     )
 }
@@ -611,7 +609,7 @@ fn extension_action_send_user_message(weak: Weak<Inner>) -> crate::core::extensi
                 return Ok(());
             };
             let session = AgentSession { inner };
-            send_user_message_from_extension(&session, content, options)
+            send_user_message_from_extension(&session, content, options.as_ref())
         },
     )
 }
@@ -628,7 +626,7 @@ fn extension_action_append_entry(weak: Weak<Inner>) -> crate::core::extensions::
             .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
         let entry = session.session_manager().get_entry(&entry_id).cloned();
         if let Some(entry) = entry {
-            session.emit(AgentSessionEvent::EntryAppended(EntryAppendedEvent {
+            session.emit(&AgentSessionEvent::EntryAppended(EntryAppendedEvent {
                 event_type: "entry_appended",
                 entry,
             }));

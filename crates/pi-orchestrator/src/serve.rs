@@ -32,7 +32,7 @@ impl RunningOrchestrator {
     pub(crate) async fn start_with_radius_options(config: Config, options: RadiusOptions) -> Result<Self, JsString> {
         let storage = Storage(config.dir.clone());
         let radius = RadiusPresence::new(storage.clone(), pi_ai::http::default_fetch(), options);
-        let supervisor = OrchestratorSupervisor::new(storage, radius.clone(), SupervisorOptions::default());
+        let supervisor = OrchestratorSupervisor::new(storage, &radius, SupervisorOptions::default());
         Self::start(config, supervisor, radius).await
     }
     pub async fn start(

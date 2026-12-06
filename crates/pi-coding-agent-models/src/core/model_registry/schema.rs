@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 
 /// `Type.Record(Type.String(), schema)`.
-fn record(schema: Value) -> Value {
+fn record(schema: &Value) -> Value {
     json!({"type": "object", "patternProperties": {"^.*$": schema}})
 }
 
@@ -140,7 +140,7 @@ fn openai_completions_compat_schema() -> Value {
                 string_literal("qwen"), string_literal("chat-template"), string_literal("qwen-chat-template"),
                 string_literal("string-thinking"), string_literal("ant-ling")
             ]},
-            "chatTemplateKwargs": record(chat_template_kwarg_schema()),
+            "chatTemplateKwargs": record(&chat_template_kwarg_schema()),
             "cacheControlFormat": string_literal("anthropic"),
             "openRouterRouting": openrouter_routing_schema(),
             "vercelGatewayRouting": {"type": "object", "properties": {
@@ -202,7 +202,7 @@ fn model_definition_schema() -> Value {
             "cost": cost_schema(),
             "contextWindow": {"type": "number"},
             "maxTokens": {"type": "number"},
-            "headers": record(json!({"type": "string"})),
+            "headers": record(&json!({"type": "string"})),
             "compat": provider_compat_schema()
         },
         "required": ["id"]
@@ -220,7 +220,7 @@ fn model_override_schema() -> Value {
             "cost": optional_cost_schema(),
             "contextWindow": {"type": "number"},
             "maxTokens": {"type": "number"},
-            "headers": record(json!({"type": "string"})),
+            "headers": record(&json!({"type": "string"})),
             "compat": provider_compat_schema()
         }
     })
@@ -234,13 +234,13 @@ fn provider_config_schema() -> Value {
             "baseUrl": {"type": "string", "minLength": 1},
             "apiKey": {"type": "string", "minLength": 1},
             "api": {"type": "string", "minLength": 1},
-            "headers": record(json!({"type": "string"})),
+            "headers": record(&json!({"type": "string"})),
             "compat": provider_compat_schema(),
             "authHeader": {"type": "boolean"},
             "disabled": {"type": "boolean"},
             "disabledModels": {"type": "array", "items": {"type": "string", "minLength": 1}},
             "models": {"type": "array", "items": model_definition_schema()},
-            "modelOverrides": record(model_override_schema())
+            "modelOverrides": record(&model_override_schema())
         }
     })
 }
@@ -250,8 +250,8 @@ pub(super) fn models_config_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "providers": record(provider_config_schema()),
-            "pools": record(json!({"type": "array", "items": {"type": "string"}}))
+            "providers": record(&provider_config_schema()),
+            "pools": record(&json!({"type": "array", "items": {"type": "string"}}))
         },
         "required": ["providers"]
     })

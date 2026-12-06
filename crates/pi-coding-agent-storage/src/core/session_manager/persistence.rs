@@ -55,7 +55,7 @@ impl SessionManager {
         }
         let mut file = options
             .open(encode_node_utf8(file_path))
-            .map_err(|cause| filesystem_error(cause, "open", file_path))?;
+            .map_err(|cause| filesystem_error(&cause, "open", file_path))?;
         for entry in entries {
             let line = serialize_session_entry_for_persistence(entry)?;
             writeln!(file, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))?;
@@ -87,8 +87,8 @@ impl SessionManager {
             .append(true)
             .create(true)
             .open(encode_node_utf8(session_file))
-            .map_err(|cause| filesystem_error(cause, "open", session_file))?;
-        writeln!(file, "{line}").map_err(|cause| filesystem_error(cause, "write", session_file))?;
+            .map_err(|cause| filesystem_error(&cause, "open", session_file))?;
+        writeln!(file, "{line}").map_err(|cause| filesystem_error(&cause, "write", session_file))?;
         Ok(())
     }
 
@@ -108,8 +108,8 @@ impl SessionManager {
         Ok(())
     }
 
-    pub(super) fn append_entry(&mut self, entry: SessionEntry) -> Result<JsString, SessionManagerError> {
-        let affects_info = affects_session_info(&entry);
+    pub(super) fn append_entry(&mut self, entry: &SessionEntry) -> Result<JsString, SessionManagerError> {
+        let affects_info = affects_session_info(entry);
         if affects_info {
             self.initialize_session_info_accumulator()?;
         }
@@ -122,7 +122,7 @@ impl SessionManager {
         let position = self.file_entries.len() - 1;
         self.by_id.insert(id.clone(), position);
         self.leaf_id = Some(id.clone());
-        if let Err(error) = self.persist_entry(&entry) {
+        if let Err(error) = self.persist_entry(entry) {
             self.file_entries.pop();
             self.by_id.remove(&id);
             if entry.entry_type() == "message" {
@@ -133,7 +133,7 @@ impl SessionManager {
         }
         if affects_info {
             if let Some(accumulator) = &mut self.session_info_accumulator {
-                apply_session_info_entry(accumulator, &entry);
+                apply_session_info_entry(accumulator, entry);
             }
             self.write_metadata_snapshot()?;
         }

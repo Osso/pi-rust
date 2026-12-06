@@ -197,7 +197,7 @@ pub fn border_box(style: &BoxStyle, children: Vec<JsString>, width: usize, paint
     result
 }
 
-pub fn grid(children: Vec<Vec<JsString>>, widths: &[usize]) -> Vec<JsString> {
+pub fn grid(children: &[Vec<JsString>], widths: &[usize]) -> Vec<JsString> {
     let height = children.iter().map(Vec::len).max().unwrap_or(0);
     (0..height)
         .map(|row| {

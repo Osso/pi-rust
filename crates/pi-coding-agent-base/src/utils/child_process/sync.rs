@@ -97,7 +97,7 @@ pub fn spawn_sync(
         Ok(child) => child,
         Err(error) => return Ok(SpawnSyncResult::failed(spawn_error(program, arguments, &error))),
     };
-    Ok(capture_sync_child(child, program, arguments, options))
+    Ok(capture_sync_child(child, program, arguments, &options))
 }
 
 #[derive(Clone, Copy)]
@@ -237,14 +237,14 @@ fn capture_sync_child(
     mut child: Child,
     program: &JsString,
     arguments: &[JsString],
-    options: SpawnSyncOptions<'_>,
+    options: &SpawnSyncOptions<'_>,
 ) -> SpawnSyncResult {
     let pid = child.id();
     let (sender, receiver) = mpsc::sync_channel(16);
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let stdin = child.stdin.take();
-    let mut capture = SyncCapture::new(&options, Instant::now());
+    let mut capture = SyncCapture::new(options, Instant::now());
     // Detached I/O threads: after a timeout or maxBuffer kill, libuv closes the stdio pipes and
     // returns even if a grandchild still holds them open; a blocked thread ends at that EOF later.
     if let Some(stdout) = stdout {
@@ -261,7 +261,7 @@ fn capture_sync_child(
         std::thread::spawn(move || write_pipe(stdin, &input, sender));
     }
     drop(sender);
-    let status = wait_sync_child(&mut child, &receiver, &mut capture, &options);
+    let status = wait_sync_child(&mut child, &receiver, &mut capture, options);
     capture.into_result(pid, status, program, arguments)
 }
 

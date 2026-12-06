@@ -288,7 +288,7 @@ async fn watch_question_replies(
     while let Some(reply) = watcher.recv().await {
         match read_question_reply(&reply) {
             Ok(Some(result)) => {
-                race.settle(result);
+                race.settle(&result);
             }
             Ok(None) => {
                 notify_escalation(&ui, &reply);

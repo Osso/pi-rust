@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `together_provider()`.
 pub fn together_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "together",
             name: "Together",
             base_url: Some("https://api.together.ai/v1"),

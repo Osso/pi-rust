@@ -189,11 +189,11 @@ fn kpi_cards(summary: &StatsSummary, width: usize, paint: &dyn Paint) -> Vec<JsS
         ("Avg/Day", format_cost(summary.avg_cost_per_day), ThemeColor::Border),
     ];
     layout::grid(
-        values
+        &values
             .into_iter()
             .zip(&widths)
             .map(|((label, value, color), width)| layout::stat_card(label, value, color, *width, paint))
-            .collect(),
+            .collect::<Vec<_>>(),
         &widths,
     )
 }
@@ -270,7 +270,7 @@ fn top_cards(summary: &StatsSummary, width: usize, paint: &dyn Paint) -> Vec<JsS
         )
     };
     layout::grid(
-        vec![
+        &[
             layout::border_box(
                 &language_style,
                 text(language.map(|item| item.language.clone()), widths[0]),
@@ -304,7 +304,7 @@ fn token_cards(summary: &StatsSummary, width: usize, paint: &dyn Paint) -> Vec<J
         ("Cache Write", summary.total_cache_write_tokens),
     ];
     let cards = layout::grid(
-        values
+        &values
             .into_iter()
             .enumerate()
             .map(|(index, (label, value))| {
@@ -316,7 +316,7 @@ fn token_cards(summary: &StatsSummary, width: usize, paint: &dyn Paint) -> Vec<J
                     paint,
                 )
             })
-            .collect(),
+            .collect::<Vec<_>>(),
         &widths,
     );
     let style = BoxStyle {

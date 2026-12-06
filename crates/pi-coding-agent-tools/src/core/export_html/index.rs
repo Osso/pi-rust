@@ -474,8 +474,8 @@ fn session_output_path(
     Ok(resolve_path(output_path, cwd.clone(), &PathInputOptions::default())?)
 }
 
-fn write_html(output_path: &JsString, html: JsString) -> Result<(), ExportError> {
-    std::fs::write(encode_node_utf8(output_path), encode_node_utf8(&html))
+fn write_html(output_path: &JsString, html: &JsString) -> Result<(), ExportError> {
+    std::fs::write(encode_node_utf8(output_path), encode_node_utf8(html))
         .map_err(|error| ExportError::Message(pi_js_compat::node_fs::node_fs_error(&error, "open", output_path)))?;
     Ok(())
 }
@@ -533,7 +533,7 @@ fn write_session_html(
     let html = generate_html(&session_data, options.theme_name.as_ref())?;
 
     let output_path = session_output_path(options.output_path, sm.get_cwd(), &session_file)?;
-    write_html(&output_path, html)?;
+    write_html(&output_path, &html)?;
     Ok(output_path)
 }
 
@@ -567,7 +567,7 @@ pub async fn export_from_file(input_path: &JsString, options: Option<ExportOptio
     let html = generate_html(&session_data, options.theme_name.as_ref())?;
 
     let output_path = output_path_or_default(options.output_path, &resolved_input_path)?;
-    write_html(&output_path, html)?;
+    write_html(&output_path, &html)?;
     Ok(output_path)
 }
 
@@ -583,7 +583,7 @@ mod lossless_tests {
             + "/"
             + JsString::from_utf16(vec![0xd800]);
         std::fs::create_dir_all(encode_node_utf8(&path)).unwrap();
-        let error = write_html(&path, "content".into()).unwrap_err();
+        let error = write_html(&path, &"content".into()).unwrap_err();
         // Node fs errors report the UTF-8-repaired path (pi_js_compat::node_fs format_fs_error_record).
         assert!(error.message().contains(JsString::from(encode_node_utf8(&path))));
     }

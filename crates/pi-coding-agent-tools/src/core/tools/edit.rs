@@ -480,11 +480,11 @@ fn fill_edit_call_component(
 
 fn set_edit_preview(
     state: &crate::core::extensions::types::ToolRenderState,
-    preview: EditPreview,
-    args_key: Option<JsString>,
+    preview: &EditPreview,
+    args_key: Option<&JsString>,
 ) -> bool {
     let current = preview_from_state(&state.get());
-    let changed = match (&current, &preview) {
+    let changed = match (&current, preview) {
         (None, _) => true,
         (Some(EditPreview::Error(current)), EditPreview::Error(next)) => current != next,
         (Some(EditPreview::Diff { .. }), EditPreview::Error(_)) => true,
@@ -504,8 +504,8 @@ fn set_edit_preview(
         let Value::Object(state) = state else {
             return;
         };
-        state.insert(PREVIEW_KEY.to_owned().into(), preview_to_state(&preview));
-        match &args_key {
+        state.insert(PREVIEW_KEY.to_owned().into(), preview_to_state(preview));
+        match args_key {
             Some(key) => state.insert(PREVIEW_ARGS_KEY.to_owned().into(), Value::String(key.clone())),
             None => state.shift_remove(PREVIEW_ARGS_KEY),
         };
@@ -594,7 +594,7 @@ fn apply_edit_preview_completion(
     if preview_args_key_from_state(&state.get()) != args_key {
         return;
     }
-    set_edit_preview(state, preview, args_key);
+    set_edit_preview(state, &preview, args_key.as_ref());
     invalidate();
 }
 
@@ -726,11 +726,11 @@ pub fn render_result(
                 .map(|line| line as usize);
             changed = set_edit_preview(
                 &context.state,
-                EditPreview::Diff {
+                &EditPreview::Diff {
                     diff: result_diff.to_owned(),
                     first_changed_line,
                 },
-                args_key,
+                args_key.as_ref(),
             ) || changed;
         }
         let settled_error = context

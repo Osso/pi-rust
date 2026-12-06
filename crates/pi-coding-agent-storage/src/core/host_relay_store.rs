@@ -307,7 +307,7 @@ pub fn import_relay_mailbox_for_link(
         .clone();
     data.insert("senderHost".into(), JsValue::String(sender_host.clone()));
     if data.get("recipientHost").and_then(JsValue::as_string) != Some(host) {
-        return forward_relay_mailbox(path, peer, message, JsValue::Object(data), &sender_host, link);
+        return forward_relay_mailbox(path, peer, message, &JsValue::Object(data), &sender_host, link);
     }
     data.shift_remove(&JsString::from("recipientHost"));
     let inbound = parse_inbound_relay_mailbox(message, JsValue::Object(data))?;
@@ -361,7 +361,7 @@ fn forward_relay_mailbox(
     path: &JsString,
     peer: &JsString,
     message: &RelayMailbox,
-    data: JsValue,
+    data: &JsValue,
     sender_host: &JsString,
     link: MailboxLinkKind,
 ) -> Result<(), ControlDbError> {
@@ -376,7 +376,7 @@ fn forward_relay_mailbox(
                 data.get("createdAt").and_then(JsValue::as_string),
                 pi_js_compat::date::js_now_millis(),
             ) {
-                enqueue_forwarded_mailbox(db, message, &data, sender_host, recipient_host)?;
+                enqueue_forwarded_mailbox(db, message, data, sender_host, recipient_host)?;
             }
             write_counter(db, &key, message.seq)
         })

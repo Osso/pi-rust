@@ -32,7 +32,7 @@ fn create(storage: Storage) -> Arc<OrchestratorSupervisor> {
     let radius = disabled_radius(storage.clone());
     OrchestratorSupervisor::new(
         storage,
-        radius,
+        &radius,
         SupervisorOptions {
             now: Arc::new(|| "2026-10-21T00:00:00.000Z".into()),
             id: Arc::new(|| Ok("instance".into())),
@@ -127,7 +127,7 @@ async fn handler_stream_delivers_events_dialogs_and_command_response() {
     let storage = Storage(dir.path().join("state").to_str().unwrap().into());
     let supervisor = OrchestratorSupervisor::new(
         storage.clone(),
-        disabled_radius(storage),
+        &disabled_radius(storage),
         SupervisorOptions {
             now: Arc::new(|| "2026-10-21T00:00:00.000Z".into()),
             id: Arc::new(|| Ok("instance".into())),

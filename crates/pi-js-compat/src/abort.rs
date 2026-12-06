@@ -65,7 +65,7 @@ impl AbortController {
     }
     /// None is JavaScript's omitted/undefined reason, not null or another falsey value.
     pub fn abort(&self, reason: Option<AbortReason>) {
-        abort_inner(&self.signal.inner, reason.unwrap_or_else(default_abort_reason));
+        abort_inner(&self.signal.inner, &reason.unwrap_or_else(default_abort_reason));
     }
 }
 impl std::fmt::Debug for AbortController {
@@ -162,7 +162,7 @@ impl AbortSignal {
             match subscribe_forwarded_abort(source, &signal.inner) {
                 Ok(subscription) => attach_dependency(&signal.inner, subscription),
                 Err(reason) => {
-                    abort_inner(&signal.inner, reason);
+                    abort_inner(&signal.inner, &reason);
                     break;
                 }
             }
@@ -180,7 +180,7 @@ impl AbortSignal {
         let timer = tokio::spawn(async move {
             tokio::time::sleep(delay).await;
             if let Some(target) = target.upgrade() {
-                abort_inner(&target, timeout_reason());
+                abort_inner(&target, &timeout_reason());
             }
         });
         *signal.inner.timer.lock().expect("abort timer lock") = Some(timer.abort_handle());
@@ -257,7 +257,7 @@ fn subscribe_forwarded_abort(source: &AbortSignal, target: &Arc<Inner>) -> Resul
     let target = Arc::downgrade(target);
     source.subscribe(move |reason| {
         if let Some(target) = target.upgrade() {
-            abort_inner(&target, reason.clone());
+            abort_inner(&target, reason);
         }
     })
 }
@@ -270,7 +270,7 @@ fn attach_dependency(target: &Arc<Inner>, subscription: AbortSubscription) {
     drop(state);
     drop(subscription);
 }
-fn abort_inner(inner: &Arc<Inner>, reason: AbortReason) {
+fn abort_inner(inner: &Arc<Inner>, reason: &AbortReason) {
     let (listeners, dependencies) = {
         let mut state = inner.state.lock().expect("abort state lock");
         if state.reason.is_some() {
@@ -285,7 +285,7 @@ fn abort_inner(inner: &Arc<Inner>, reason: AbortReason) {
     drop(dependencies);
     for listener in listeners.into_values() {
         if listener.active.swap(false, Ordering::AcqRel) {
-            (listener.callback)(&reason);
+            (listener.callback)(reason);
         }
     }
     inner.changed.notify_waiters();

@@ -63,7 +63,7 @@ pub(super) fn write_new_session_header(path: &JsString, header: &SessionHeader) 
         .write(true)
         .create_new(true)
         .open(encode_node_utf8(path))
-        .map_err(|cause| filesystem_error(cause, "open", path))?;
+        .map_err(|cause| filesystem_error(&cause, "open", path))?;
     let line = serde_json::to_string(header).map_err(|error| SessionManagerError::new(error.to_string()))?;
     writeln!(file, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))
 }

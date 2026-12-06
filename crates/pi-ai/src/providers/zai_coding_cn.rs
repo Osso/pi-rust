@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `zai_coding_cn_provider()`.
 pub fn zai_coding_cn_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "zai-coding-cn",
             name: "Z.AI Coding CN",
             base_url: Some("https://open.bigmodel.cn/api/coding/paas/v4"),

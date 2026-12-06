@@ -378,7 +378,7 @@ struct AnswerQuestionParams {
 }
 fn answer_question(
     store: &MultiAgentStore,
-    params: AnswerQuestionParams,
+    params: &AnswerQuestionParams,
     ctx: &ExtensionContext,
 ) -> Result<AgentToolResult, HandlerError> {
     let caller_id = current_message_sender_id(Some(ctx))?;
@@ -460,6 +460,6 @@ pub fn register_question_relay_tools(pi: &ExtensionApi, store: Arc<MultiAgentSto
             "answers":{"type":"object","patternProperties":{"^.*$":{"type":"string"}},"description":"Answers keyed by exact question text. Omit unanswered questions."},
             "cancelled":{"type":"boolean","description":"True when declining to answer; the child receives a cancelled result."}},"additionalProperties":false}),
         Arc::new(move |_id, params, _signal, _update, ctx| { let store = store.clone(); Box::pin(async move {
-            let ctx = crate::core::extensions::types::require_extension_context(ctx)?; answer_question(&store, js_json::from_value(&params).map_err(handler)?, &ctx) }) })
+            let ctx = crate::core::extensions::types::require_extension_context(ctx)?; answer_question(&store, &js_json::from_value(&params).map_err(handler)?, &ctx) }) })
     )).map_err(handler)
 }

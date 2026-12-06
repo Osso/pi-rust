@@ -234,7 +234,7 @@ async fn accept_hello(federation: &Federation, socket: UnixStream) -> Result<Lin
     let (reader, mut writer) = socket.into_split();
     let mut reader = FrameReader::new(reader);
     let hello = reader.read_hello().await?;
-    let identity = authenticate_hello(federation, &hello, peer_user)?;
+    let identity = authenticate_hello(federation, &hello, peer_user.as_ref())?;
     let ack = frame_object([
         ("type", JsValue::String("federation_hello_ack".into())),
         ("user", JsValue::String(federation.user.clone())),
@@ -250,7 +250,7 @@ async fn accept_hello(federation: &Federation, socket: UnixStream) -> Result<Lin
 fn authenticate_hello(
     federation: &Federation,
     hello: &JsValue,
-    peer_user: Option<JsString>,
+    peer_user: Option<&JsString>,
 ) -> Result<JsString, JsString> {
     let correct_type = frame_type(hello).is_some_and(|kind| kind == "federation_hello");
     let correct_version = hello.get("version").and_then(JsValue::as_f64) == Some(VERSION);
@@ -265,7 +265,7 @@ fn authenticate_hello(
         .and_then(JsValue::as_string)
         .filter(|user| !user.is_empty())
         .ok_or_else(|| JsString::from("Missing federation hello user"))?;
-    let user = peer_user.as_ref().unwrap_or(declared_user);
+    let user = peer_user.unwrap_or(declared_user);
     let identity = federated_identity(user, &federation.host);
     if identity == federation.identity || !federation.settings.allow.contains(&identity) {
         return Err(format!("Federation peer {} is not allowed", encode_node_utf8(&identity)).into());

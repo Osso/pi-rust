@@ -522,7 +522,7 @@ pub(super) async fn handle_usage_deepseek(
     let section = format_deepseek_report(&rows);
     let content = pi_js_compat::js_format!("{}\n\n```\n{}\n```", section.title, section.table);
     let notification = pi_js_compat::js_format!("{}\n{}", section.title, section.table);
-    bridge::send_usage_report(ctx, pi, "usage-deepseek", content, notification)
+    bridge::send_usage_report(ctx, pi, "usage-deepseek", content, &notification)
 }
 
 #[cfg(test)]

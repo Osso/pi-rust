@@ -56,7 +56,8 @@ pub fn safe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         Arc::new(move |args: JsString, ctx: ExtensionCommandContext| {
             let enabled = Arc::clone(&command_enabled);
             Box::pin(async move {
-                let action = parse_safe_command(if args.is_empty() { "status".into() } else { args });
+                let args = if args.is_empty() { "status".into() } else { args };
+                let action = parse_safe_command(&args);
                 let Some(action) = action else {
                     ctx.ui()?
                         .notify(&"Usage: /safe on|off|status".into(), Some(NotifyType::Error))?;
@@ -103,7 +104,7 @@ fn update_safe_status(ctx: &ExtensionContext, enabled: bool) -> Result<(), Handl
     Ok(())
 }
 
-fn parse_safe_command(args: JsString) -> Option<&'static str> {
+fn parse_safe_command(args: &JsString) -> Option<&'static str> {
     let value = args.trim();
     SAFE_COMMAND_ACTIONS.into_iter().find(|action| value == *action)
 }

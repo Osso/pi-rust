@@ -91,7 +91,7 @@ pub struct ValidateDetachedPyrunBridgeRequestInput<'a> {
 pub fn validate_detached_pyrun_bridge_request(
     input: ValidateDetachedPyrunBridgeRequestInput<'_>,
 ) -> Result<bool, JsString> {
-    Ok(read_bridge_request_state(input)? == BridgeRequestState::Running)
+    Ok(read_bridge_request_state(&input)? == BridgeRequestState::Running)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -102,7 +102,7 @@ pub(super) enum BridgeRequestState {
 }
 
 pub(super) fn read_bridge_request_state(
-    input: ValidateDetachedPyrunBridgeRequestInput<'_>,
+    input: &ValidateDetachedPyrunBridgeRequestInput<'_>,
 ) -> Result<BridgeRequestState, JsString> {
     use crate::core::multi_agent_store::AgentLifecycle;
     let identity = &input.request.identity;

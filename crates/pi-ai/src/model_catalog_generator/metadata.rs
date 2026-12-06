@@ -70,7 +70,7 @@ fn temperature_unsupported(id: &JsString) -> bool {
 }
 fn default_compat() -> JsValue {
     literal(
-        json!({"supportsStore":true,"supportsDeveloperRole":true,"supportsReasoningEffort":true,"supportsUsageInStreaming":true,"maxTokensField":"max_completion_tokens","requiresToolResultName":false,"requiresAssistantAfterToolResult":false,"requiresThinkingAsText":false,"requiresReasoningContentOnAssistantMessages":false,"thinkingFormat":"openai","openRouterRouting":{},"vercelGatewayRouting":{},"chatTemplateKwargs":{},"zaiToolStream":false,"supportsStrictMode":true,"sendSessionAffinityHeaders":false,"supportsLongCacheRetention":true}),
+        &json!({"supportsStore":true,"supportsDeveloperRole":true,"supportsReasoningEffort":true,"supportsUsageInStreaming":true,"maxTokensField":"max_completion_tokens","requiresToolResultName":false,"requiresAssistantAfterToolResult":false,"requiresThinkingAsText":false,"requiresReasoningContentOnAssistantMessages":false,"thinkingFormat":"openai","openRouterRouting":{},"vercelGatewayRouting":{},"chatTemplateKwargs":{},"zaiToolStream":false,"supportsStrictMode":true,"sendSessionAffinityHeaders":false,"supportsLongCacheRetention":true}),
     )
 }
 
@@ -188,7 +188,7 @@ fn google_pattern(id: &JsString, pattern: &str) -> bool {
 
 fn apply_api_thinking(model: &mut JsValue, id: &JsString, provider: &JsString, api: &JsString) {
     if api == "openai-responses" && id.starts_with("gpt-5") {
-        merge(model, "thinkingLevelMap", literal(json!({"off":null})));
+        merge(model, "thinkingLevelMap", literal(&json!({"off":null})));
     }
     if api == "openai-responses"
         && provider == "openai"
@@ -205,35 +205,35 @@ fn apply_api_thinking(model: &mut JsValue, id: &JsString, provider: &JsString, a
             ],
         )
     {
-        merge(model, "thinkingLevelMap", literal(json!({"off":"none"})));
+        merge(model, "thinkingLevelMap", literal(&json!({"off":"none"})));
     }
     if xhigh(id) {
-        merge(model, "thinkingLevelMap", literal(json!({"xhigh":"xhigh"})));
+        merge(model, "thinkingLevelMap", literal(&json!({"xhigh":"xhigh"})));
     }
     if provider == "openai" && id == "gpt-5.5" {
-        merge(model, "thinkingLevelMap", literal(json!({"minimal":null})));
+        merge(model, "thinkingLevelMap", literal(&json!({"minimal":null})));
     }
     if id.ends_with("gpt-5.5-pro") {
         merge(
             model,
             "thinkingLevelMap",
-            literal(json!({"off":null,"minimal":null,"low":null})),
+            literal(&json!({"off":null,"minimal":null,"low":null})),
         );
     }
     if contains_any(id, &["opus-4-6", "opus-4.6"]) {
-        merge(model, "thinkingLevelMap", literal(json!({"xhigh":"max"})));
+        merge(model, "thinkingLevelMap", literal(&json!({"xhigh":"max"})));
     }
     if contains_any(id, &["opus-4-7", "opus-4.7", "opus-4-8", "opus-4.8"]) {
-        merge(model, "thinkingLevelMap", literal(json!({"xhigh":"xhigh"})));
+        merge(model, "thinkingLevelMap", literal(&json!({"xhigh":"xhigh"})));
     }
     if api == "anthropic-messages" && id.contains("fable-5") {
-        merge(model, "thinkingLevelMap", literal(json!({"off":null,"xhigh":"xhigh"})));
+        merge(model, "thinkingLevelMap", literal(&json!({"off":null,"xhigh":"xhigh"})));
     }
     if api == "anthropic-messages" && adaptive(id) {
-        merge(model, "compat", literal(json!({"forceAdaptiveThinking":true})));
+        merge(model, "compat", literal(&json!({"forceAdaptiveThinking":true})));
     }
     if api == "anthropic-messages" && temperature_unsupported(id) {
-        merge(model, "compat", literal(json!({"supportsTemperature":false})));
+        merge(model, "compat", literal(&json!({"supportsTemperature":false})));
     }
     if api == "openai-completions" && id.contains("deepseek-v4") {
         let map = if provider == "openrouter" {
@@ -241,7 +241,7 @@ fn apply_api_thinking(model: &mut JsValue, id: &JsString, provider: &JsString, a
         } else {
             json!({"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"max"})
         };
-        merge(model, "thinkingLevelMap", literal(map));
+        merge(model, "thinkingLevelMap", literal(&map));
     }
 }
 
@@ -253,19 +253,19 @@ fn apply_google_thinking(model: &mut JsValue, id: &JsString, api: &JsString) {
         merge(
             model,
             "thinkingLevelMap",
-            literal(json!({"off":null,"minimal":null,"low":"LOW","medium":null,"high":"HIGH"})),
+            literal(&json!({"off":null,"minimal":null,"low":"LOW","medium":null,"high":"HIGH"})),
         );
     }
     if google_pattern(id, r"gemini-3(?:\.\d+)?-flash")
         || one_of(&id.to_lowercase(), &["gemini-flash-latest", "gemini-flash-lite-latest"])
     {
-        merge(model, "thinkingLevelMap", literal(json!({"off":null})));
+        merge(model, "thinkingLevelMap", literal(&json!({"off":null})));
     }
     if google_pattern(id, r"gemma-?4") {
         merge(
             model,
             "thinkingLevelMap",
-            literal(json!({"off":null,"minimal":"MINIMAL","low":null,"medium":null,"high":"HIGH"})),
+            literal(&json!({"off":null,"minimal":"MINIMAL","low":null,"medium":null,"high":"HIGH"})),
         );
     }
 }
@@ -294,68 +294,68 @@ fn apply_provider_thinking(model: &mut JsValue, id: &JsString, provider: &JsStri
         merge(
             model,
             "thinkingLevelMap",
-            literal(json!({"minimal":null,"low":null,"medium":null,"high":"default"})),
+            literal(&json!({"minimal":null,"low":null,"medium":null,"high":"default"})),
         );
     }
     if one_of(provider, &["openai-codex", "openai-codex-gc", "openai-codex-team"]) {
         if xhigh(id) {
-            merge(model, "thinkingLevelMap", literal(json!({"minimal":"low"})));
+            merge(model, "thinkingLevelMap", literal(&json!({"minimal":"low"})));
         }
         if id == "gpt-5.6-sol" {
-            merge(model, "thinkingLevelMap", literal(json!({"max":"max","ultra":"max"})));
+            merge(model, "thinkingLevelMap", literal(&json!({"max":"max","ultra":"max"})));
         }
         if id == "gpt-6-astra" {
-            merge(model, "thinkingLevelMap", literal(json!({"off":null,"max":"max"})));
+            merge(model, "thinkingLevelMap", literal(&json!({"off":null,"max":"max"})));
         }
     }
     if one_of(provider, &["moonshotai", "moonshotai-cn"]) && one_of(id, &["kimi-k2.7-code", "kimi-k2.7-code-highspeed"])
     {
-        merge(model, "thinkingLevelMap", literal(json!({"off":null})));
+        merge(model, "thinkingLevelMap", literal(&json!({"off":null})));
     }
     if provider == "openrouter" && id.starts_with("inception/mercury-2") {
-        merge(model, "thinkingLevelMap", literal(json!({"off":null})));
+        merge(model, "thinkingLevelMap", literal(&json!({"off":null})));
     }
     if provider == "openrouter" && is_truthy(field(model, "reasoning")) && is_openrouter_mandatory_reasoning_gemini(id)
     {
         // These OpenRouter Gemini endpoints reject explicit reasoning.effort="none".
-        merge(model, "thinkingLevelMap", literal(json!({"off":null})));
+        merge(model, "thinkingLevelMap", literal(&json!({"off":null})));
     }
     if provider == "openrouter" && id == "z-ai/glm-5.2" {
-        merge(model, "thinkingLevelMap", literal(json!({"xhigh":"xhigh"})));
+        merge(model, "thinkingLevelMap", literal(&json!({"xhigh":"xhigh"})));
     }
     if provider == "fireworks" && id.contains("glm-5p2") {
         merge(
             model,
             "thinkingLevelMap",
-            literal(json!({"off":"none","minimal":null,"low":"high","medium":"high","xhigh":"max"})),
+            literal(&json!({"off":"none","minimal":null,"low":"high","medium":"high","xhigh":"max"})),
         );
     }
     if provider == "opencode-go" && id == "glm-5.2" {
         merge(
             model,
             "thinkingLevelMap",
-            literal(json!({"off":null,"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"max"})),
+            literal(&json!({"off":null,"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"max"})),
         );
     }
     if provider == "opencode-go" && id == "kimi-k2.6" {
         merge(
             model,
             "thinkingLevelMap",
-            literal(json!({"minimal":null,"low":null,"medium":null})),
+            literal(&json!({"minimal":null,"low":null,"medium":null})),
         );
     }
     if provider == "opencode" && id == "grok-build-0.1" {
         merge(
             model,
             "thinkingLevelMap",
-            literal(json!({"off":null,"minimal":null,"low":null,"medium":null})),
+            literal(&json!({"off":null,"minimal":null,"low":null,"medium":null})),
         );
     }
     if provider == "ant-ling" && is_truthy(field(model, "reasoning")) {
         merge(
             model,
             "thinkingLevelMap",
-            literal(json!({"off":null,"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"xhigh"})),
+            literal(&json!({"off":null,"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"xhigh"})),
         );
     }
 }

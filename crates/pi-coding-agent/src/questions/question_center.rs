@@ -697,7 +697,7 @@ mod gap_question_center_tests {
         (root, center)
     }
 
-    fn post(center: &QuestionCenter, flags: JsValue, routed: bool, kind: SupervisorRequestKind) -> i64 {
+    fn post(center: &QuestionCenter, flags: &JsValue, routed: bool, kind: SupervisorRequestKind) -> i64 {
         let mut payload = flags.as_object().unwrap().clone();
         payload.insert("questions".into(), json!([{"question":"Which branch?"}]));
         let route = SupervisorReplyRoute {
@@ -725,13 +725,13 @@ mod gap_question_center_tests {
         let (_root, center) = fixture();
         let a1 = post(
             &center,
-            json!({"inbox":true,"blocking":true}),
+            &json!({"inbox":true,"blocking":true}),
             true,
             SupervisorRequestKind::Question,
         );
         let a2 = post(
             &center,
-            json!({"inbox":"true","blocking":1}),
+            &json!({"inbox":"true","blocking":1}),
             false,
             SupervisorRequestKind::Question,
         );
@@ -792,7 +792,7 @@ mod gap_question_center_tests {
     #[test]
     fn gap_question_center_reference_errors() {
         let (_root, center) = fixture();
-        let wrong = post(&center, json!({}), false, SupervisorRequestKind::SupervisorAdvisory);
+        let wrong = post(&center, &json!({}), false, SupervisorRequestKind::SupervisorAdvisory);
         for (reference, message) in [
             (
                 "bad".to_owned(),
@@ -852,7 +852,7 @@ mod gap_question_center_tests {
     #[test]
     fn gap_question_center_open_revision_and_late_answer() {
         let (_root, center) = fixture();
-        let id = post(&center, json!({}), true, SupervisorRequestKind::Question);
+        let id = post(&center, &json!({}), true, SupervisorRequestKind::Question);
         let token = "test-claim".into();
         assert_eq!(
             claim_next_supervisor_request(&center.control_db_path, &token)
@@ -903,7 +903,7 @@ mod gap_question_center_tests {
             AnswerOutcome::Revised
         );
         assert_eq!(read_agent(&center, id).answers.unwrap(), *revised.as_object().unwrap());
-        let late = post(&center, json!({}), true, SupervisorRequestKind::Question);
+        let late = post(&center, &json!({}), true, SupervisorRequestKind::Question);
         assert!(
             cancel_supervisor_request(&center.control_db_path, late, &"agent-session".into(), "cancelled").unwrap()
         );

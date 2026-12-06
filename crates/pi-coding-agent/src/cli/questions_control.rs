@@ -238,12 +238,12 @@ fn describe_entry(entry: &QuestionEntry) -> Result<JsString, CallbackError> {
         location
     );
     match entry {
-        QuestionEntry::User(entry) => Ok(describe_user_entry(entry, head)),
-        QuestionEntry::Agent(entry) => describe_agent_entry(entry, head),
+        QuestionEntry::User(entry) => Ok(describe_user_entry(entry, &head)),
+        QuestionEntry::Agent(entry) => describe_agent_entry(entry, &head),
     }
 }
 
-fn describe_user_entry(entry: &UserQuestionEntry, head: JsString) -> JsString {
+fn describe_user_entry(entry: &UserQuestionEntry, head: &JsString) -> JsString {
     let parent = entry
         .parent_id
         .map(|parent_id| js_format!(" (follow-up to u{})", parent_id))
@@ -259,7 +259,7 @@ fn describe_user_entry(entry: &UserQuestionEntry, head: JsString) -> JsString {
     JsString::join(lines, "\n")
 }
 
-fn describe_agent_entry(entry: &AgentQuestionEntry, head: JsString) -> Result<JsString, CallbackError> {
+fn describe_agent_entry(entry: &AgentQuestionEntry, head: &JsString) -> Result<JsString, CallbackError> {
     let source = agent_answer_source(entry)?;
     let questions = entry
         .questions

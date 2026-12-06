@@ -11,7 +11,7 @@ async fn standalone_factories_omit_orchestration_and_keep_plain_pyrun_and_small_
     let factories = create_first_party_extension_factories(
         None,
         pi_ai::http::default_fetch(),
-        root.into(),
+        &root.into(),
         std::sync::Arc::new(Vec::new),
     )
     .expect("first-party factories");

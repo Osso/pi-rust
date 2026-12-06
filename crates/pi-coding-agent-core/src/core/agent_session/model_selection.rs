@@ -184,7 +184,7 @@ impl AgentSession {
             {
                 lock_settings_manager(&self.inner.settings_manager).set_default_thinking_level(effective);
             }
-            self.emit(AgentSessionEvent::ThinkingLevelChanged(ThinkingLevelChangedEvent {
+            self.emit(&AgentSessionEvent::ThinkingLevelChanged(ThinkingLevelChangedEvent {
                 event_type: "thinking_level_changed",
                 level: effective,
             }));

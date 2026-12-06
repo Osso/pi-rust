@@ -28,7 +28,7 @@ impl MultiAgentStore {
         }
         let updated = self.update_agent_metadata(
             &current,
-            MetadataUpdate {
+            &MetadataUpdate {
                 slot: Some(Some(AgentSlot {
                     index: slot_index,
                     pinned: true,
@@ -65,7 +65,7 @@ impl MultiAgentStore {
         }
         let updated = self.update_agent_metadata(
             &current,
-            MetadataUpdate {
+            &MetadataUpdate {
                 current_activity: Some(current_activity),
                 model: model.cloned(),
                 ..MetadataUpdate::default()
@@ -86,7 +86,7 @@ impl MultiAgentStore {
         };
         Ok(Some(self.update_agent_metadata(
             &current,
-            MetadataUpdate {
+            &MetadataUpdate {
                 model: Some(model.clone()),
                 ..MetadataUpdate::default()
             },
@@ -108,7 +108,7 @@ impl MultiAgentStore {
         validate_optional_path(transcript.path.as_ref(), "update_agent_transcript.path")?;
         let updated = self.update_agent_metadata(
             &current,
-            MetadataUpdate {
+            &MetadataUpdate {
                 transcript: Some(Some(
                     copy_transcript(Some(transcript))?.unwrap_or_else(|| transcript.clone()),
                 )),
@@ -207,10 +207,10 @@ impl MultiAgentStore {
             from_user: None,
             error: None,
         };
-        self.put_mailbox_message(message.clone(), DIRECT_MESSAGE_FIELDS)?;
+        self.put_mailbox_message(&message, DIRECT_MESSAGE_FIELDS)?;
         let updated = self.update_agent_metadata(
             &current,
-            MetadataUpdate {
+            &MetadataUpdate {
                 last_activity: Some(Some(AgentActivity {
                     description: "Contacted parent".into(),
                     tool_name: None,
@@ -260,10 +260,10 @@ impl MultiAgentStore {
             from_user: None,
             error: None,
         };
-        self.put_mailbox_message(message.clone(), DIRECT_MESSAGE_FIELDS)?;
+        self.put_mailbox_message(&message, DIRECT_MESSAGE_FIELDS)?;
         let updated = self.update_agent_metadata(
             &target,
-            MetadataUpdate {
+            &MetadataUpdate {
                 last_activity: Some(Some(AgentActivity {
                     description: "Received mailbox message".into(),
                     tool_name: None,
@@ -326,10 +326,10 @@ impl MultiAgentStore {
             from_user: None,
             error: None,
         };
-        self.put_mailbox_message(message.clone(), DIRECT_MESSAGE_FIELDS)?;
+        self.put_mailbox_message(&message, DIRECT_MESSAGE_FIELDS)?;
         let updated = self.update_agent_metadata(
             &current,
-            MetadataUpdate {
+            &MetadataUpdate {
                 last_activity: Some(Some(AgentActivity {
                     description: "Sent mailbox message".into(),
                     tool_name: None,
@@ -366,7 +366,7 @@ impl MultiAgentStore {
             from_user: None,
             error: None,
         };
-        self.put_mailbox_message(message.clone(), OUTBOUND_MESSAGE_FIELDS)?;
+        self.put_mailbox_message(&message, OUTBOUND_MESSAGE_FIELDS)?;
         copy_message(&message)
     }
 }

@@ -473,7 +473,7 @@ fn send_usage_sections_report(
             .map(|section| js_format!("{}\n{}", section.title, section.table)),
         "\n\n",
     );
-    send_usage_report(ctx, pi, custom_type, content, notification)
+    send_usage_report(ctx, pi, custom_type, content, &notification)
 }
 
 pub(super) fn send_usage_report(
@@ -481,12 +481,12 @@ pub(super) fn send_usage_report(
     pi: &ExtensionApi,
     custom_type: &str,
     content: JsString,
-    notification: JsString,
+    notification: &JsString,
 ) -> Result<(), HandlerError> {
     let options = if ctx.is_idle()? {
         None
     } else {
-        ctx.ui()?.notify(&notification, Some(NotifyType::Info))?;
+        ctx.ui()?.notify(notification, Some(NotifyType::Info))?;
         Some(SendMessageOptions {
             deliver_as: Some(MessageDelivery::NextTurn),
             ..Default::default()

@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `zai_provider()`.
 pub fn zai_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "zai",
             name: "Z.AI",
             base_url: Some("https://api.z.ai/api/coding/paas/v4"),

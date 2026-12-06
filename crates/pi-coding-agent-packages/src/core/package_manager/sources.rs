@@ -54,7 +54,7 @@ impl DefaultPackageManager {
                         installed_path = self.get_npm_install_path(&npm, *scope)?;
                     }
                     metadata.base_dir = Some(installed_path.clone());
-                    Self::collect_package_resources(&installed_path, accumulator, filter, metadata)?;
+                    Self::collect_package_resources(&installed_path, accumulator, filter, &metadata)?;
                 }
                 ParsedSource::Git(git) => {
                     let installed_path = self.get_git_install_path(&git, *scope)?;
@@ -67,7 +67,7 @@ impl DefaultPackageManager {
                         self.refresh_temporary_git_source(&git, &source_str).await;
                     }
                     metadata.base_dir = Some(installed_path.clone());
-                    Self::collect_package_resources(&installed_path, accumulator, filter, metadata)?;
+                    Self::collect_package_resources(&installed_path, accumulator, filter, &metadata)?;
                 }
                 ParsedSource::Local(_) => {}
             }
@@ -107,7 +107,7 @@ impl DefaultPackageManager {
         }
         if stat.is_dir() {
             metadata.base_dir = Some(resolved.clone());
-            let resources = match Self::collect_package_resources(&resolved, accumulator, filter, metadata.clone()) {
+            let resources = match Self::collect_package_resources(&resolved, accumulator, filter, metadata) {
                 Ok(resources) => resources,
                 // Discovery and filtering failures are handled per source.
                 Err(_) => return Ok(()),

@@ -287,7 +287,7 @@ async fn native_grant_delivery_through_hub_checks_origin() {
     let (outbound, mut frames) = tokio::sync::mpsc::unbounded_channel();
     let token = hub
         .register(
-            "recipient".into(),
+            &"recipient".into(),
             "instance".into(),
             Arc::new(move |frame| outbound.send(frame).unwrap()),
             None,

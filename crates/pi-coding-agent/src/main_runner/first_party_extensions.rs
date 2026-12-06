@@ -20,13 +20,13 @@ pub struct FirstPartyOrchestration {
 }
 
 pub fn create_first_party_extension_factories(
-    orchestration: Option<FirstPartyOrchestration>,
+    orchestration: Option<&FirstPartyOrchestration>,
     fetch: Arc<dyn pi_ai::request::Fetch>,
-    agent_dir: JsString,
+    agent_dir: &JsString,
     runtime_extension_factories: Arc<dyn Fn() -> Vec<InlineExtension> + Send + Sync>,
 ) -> Result<Vec<InlineExtension>, CallbackError> {
-    let agent_options = orchestration.as_ref().map(|orchestration| {
-        create_multi_agent_extension_options(orchestration, &agent_dir, runtime_extension_factories)
+    let agent_options = orchestration.map(|orchestration| {
+        create_multi_agent_extension_options(orchestration, agent_dir, runtime_extension_factories)
     });
     let mut registry = ExtensionRegistry::new();
     crate::bundled_extensions::register_small_extensions(
@@ -35,12 +35,10 @@ pub fn create_first_party_extension_factories(
             get_debug_repl: debug_repl_gap_provider(),
             fast_mode_authority: crate::bundled_extensions::codex_fast::FastModeAuthority::default(),
             fetch: Some(fetch),
-            multi_agent_store: orchestration
-                .as_ref()
-                .map(|orchestration| Arc::clone(&orchestration.store)),
+            multi_agent_store: orchestration.map(|orchestration| Arc::clone(&orchestration.store)),
         },
     );
-    registry.register(CLAUDE_BRIDGE_EXTENSION_PATH, claude_bridge_factory(&agent_dir));
+    registry.register(CLAUDE_BRIDGE_EXTENSION_PATH, claude_bridge_factory(agent_dir));
     if let Some(agent_options) = &agent_options {
         crate::bundled_extensions::register_agents_extensions(&mut registry, agent_options);
     }

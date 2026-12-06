@@ -224,14 +224,14 @@ fn archive_pass(
     Ok(result)
 }
 
-fn node_io(error: std::io::Error, syscall: &str, path: &JsString) -> CallbackError {
-    NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(&error, syscall, path)).into()
+fn node_io(error: &std::io::Error, syscall: &str, path: &JsString) -> CallbackError {
+    NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(error, syscall, path)).into()
 }
 
 fn realpath(path: &JsString) -> Result<JsString, CallbackError> {
     fs::canonicalize(encode_node_utf8(path))
         .map(|path| pi_js_compat::node_fs::decode_node_path(path.as_os_str()))
-        .map_err(|error| node_io(error, "realpath", path))
+        .map_err(|error| node_io(&error, "realpath", path))
 }
 
 fn list_project_transcripts(root: &JsString) -> Result<Vec<JsString>, CallbackError> {
@@ -240,7 +240,7 @@ fn list_project_transcripts(root: &JsString) -> Result<Vec<JsString>, CallbackEr
     for directory in directories {
         if !directory
             .file_type()
-            .map_err(|error| node_io(error, "scandir", root))?
+            .map_err(|error| node_io(&error, "scandir", root))?
             .is_dir()
         {
             continue;
@@ -253,7 +253,7 @@ fn list_project_transcripts(root: &JsString) -> Result<Vec<JsString>, CallbackEr
             let name = pi_js_compat::node_fs::decode_node_path(file.file_name().as_os_str());
             if file
                 .file_type()
-                .map_err(|error| node_io(error, "scandir", &dir))?
+                .map_err(|error| node_io(&error, "scandir", &dir))?
                 .is_file()
                 && name.ends_with(".jsonl")
             {
@@ -265,10 +265,10 @@ fn list_project_transcripts(root: &JsString) -> Result<Vec<JsString>, CallbackEr
 }
 
 fn read_directory_entries(path: &JsString) -> Result<Vec<fs::DirEntry>, CallbackError> {
-    let entries = fs::read_dir(encode_node_utf8(path)).map_err(|error| node_io(error, "scandir", path))?;
+    let entries = fs::read_dir(encode_node_utf8(path)).map_err(|error| node_io(&error, "scandir", path))?;
     let mut entries = entries
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| node_io(error, "scandir", path))?;
+        .map_err(|error| node_io(&error, "scandir", path))?;
     // Keep deterministic native filename-byte order before the Node UTF-8 decode boundary.
     entries.sort_by_key(|entry| entry.file_name());
     Ok(entries)
@@ -332,7 +332,7 @@ fn archive_transcript(
     cutoff: f64,
     assert_claim: &ClaimCheck,
 ) -> Result<bool, CallbackError> {
-    let before = fs::symlink_metadata(encode_node_utf8(path)).map_err(|error| node_io(error, "lstat", path))?;
+    let before = fs::symlink_metadata(encode_node_utf8(path)).map_err(|error| node_io(&error, "lstat", path))?;
     if !before.is_file() {
         return Ok(false);
     }
@@ -374,14 +374,14 @@ fn archive_transcript(
             encode_node_utf8(&temp),
             fs::Permissions::from_mode(before.mode() & 0o777),
         )
-        .map_err(|error| node_io(error, "chmod", &temp))?;
+        .map_err(|error| node_io(&error, "chmod", &temp))?;
         let times = FileTimes::new()
             .set_accessed(stat_date_time(before.atime(), before.atime_nsec()))
             .set_modified(stat_date_time(before.mtime(), before.mtime_nsec()));
         File::open(encode_node_utf8(&temp))
-            .map_err(|error| node_io(error, "open", &temp))?
+            .map_err(|error| node_io(&error, "open", &temp))?
             .set_times(times)
-            .map_err(|error| node_io(error, "utime", &temp))?;
+            .map_err(|error| node_io(&error, "utime", &temp))?;
         publish_archive(db, path, &temp)?;
         Ok(true)
     })();
@@ -390,13 +390,13 @@ fn archive_transcript(
 }
 
 fn compress_transcript(source: &JsString, target: &JsString, mode: u32) -> Result<(), CallbackError> {
-    let mut input = File::open(encode_node_utf8(source)).map_err(|error| node_io(error, "open", source))?;
+    let mut input = File::open(encode_node_utf8(source)).map_err(|error| node_io(&error, "open", source))?;
     let output = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(mode)
         .open(encode_node_utf8(target))
-        .map_err(|error| node_io(error, "open", target))?;
+        .map_err(|error| node_io(&error, "open", target))?;
     let mut encoder = zstd::stream::Encoder::new(output, 0).map_err(|error| CallbackError::new(error.to_string()))?;
     std::io::copy(&mut input, &mut encoder).map_err(|error| CallbackError::new(error.to_string()))?;
     encoder
@@ -452,7 +452,7 @@ fn can_publish(db: &JsString, path: &JsString, before: &Metadata) -> Result<bool
     {
         return Ok(false);
     }
-    let after = fs::symlink_metadata(encode_node_utf8(path)).map_err(|error| node_io(error, "lstat", path))?;
+    let after = fs::symlink_metadata(encode_node_utf8(path)).map_err(|error| node_io(&error, "lstat", path))?;
     Ok(before.dev() as f64 == after.dev() as f64
         && before.ino() as f64 == after.ino() as f64
         && before.len() as f64 == after.len() as f64
@@ -493,8 +493,8 @@ fn index_transcript(db: &JsString, path: &JsString, assert_claim: &ClaimCheck) -
 }
 
 fn archive_matches_original(original: &JsString, archive: &JsString) -> Result<bool, CallbackError> {
-    let mut source = File::open(encode_node_utf8(original)).map_err(|error| node_io(error, "open", original))?;
-    let compressed = File::open(encode_node_utf8(archive)).map_err(|error| node_io(error, "open", archive))?;
+    let mut source = File::open(encode_node_utf8(original)).map_err(|error| node_io(&error, "open", original))?;
+    let compressed = File::open(encode_node_utf8(archive)).map_err(|error| node_io(&error, "open", archive))?;
     let mut decoded =
         zstd::stream::read::Decoder::new(compressed).map_err(|error| archive_decode_error(error, archive, false))?;
     let mut bytes = [0u8; COMPARE_BUFFER_SIZE];
@@ -511,7 +511,7 @@ fn archive_matches_original(original: &JsString, archive: &JsString) -> Result<b
         while read < count {
             let part = source
                 .read(&mut expected[read..count])
-                .map_err(|error| node_io(error, "read", original))?;
+                .map_err(|error| node_io(&error, "read", original))?;
             if part == 0 {
                 return Ok(false);
             }
@@ -524,14 +524,14 @@ fn archive_matches_original(original: &JsString, archive: &JsString) -> Result<b
     }
     Ok(source
         .metadata()
-        .map_err(|error| node_io(error, "fstat", original))?
+        .map_err(|error| node_io(&error, "fstat", original))?
         .len()
         == position)
 }
 
 fn archive_decode_error(error: std::io::Error, archive: &JsString, decoded_any: bool) -> CallbackError {
     if error.raw_os_error().is_some() {
-        return node_io(error, "read", archive);
+        return node_io(&error, "read", archive);
     }
     if error.kind() == std::io::ErrorKind::UnexpectedEof {
         // Unhandled decompressor errors cross the process boundary rather than
@@ -571,14 +571,14 @@ fn publish_archive(db: &JsString, source: &JsString, temp: &JsString) -> Result<
 }
 
 fn unlink(path: &JsString) -> Result<(), CallbackError> {
-    fs::remove_file(encode_node_utf8(path)).map_err(|error| node_io(error, "unlink", path))
+    fs::remove_file(encode_node_utf8(path)).map_err(|error| node_io(&error, "unlink", path))
 }
 
 fn remove_force(path: &JsString) -> Result<(), CallbackError> {
     match fs::remove_file(encode_node_utf8(path)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(node_io(error, "unlink", path)),
+        Err(error) => Err(node_io(&error, "unlink", path)),
     }
 }
 

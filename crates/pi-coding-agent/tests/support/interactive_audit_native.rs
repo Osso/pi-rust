@@ -914,9 +914,9 @@ async fn compaction_queue_delivery_preserves_absent_images_in_input_hooks() {
         .run_until(async {
             let (mode, _, _, _temp) = build_mode_with_loader(loader, None).await;
             let _events = start_ui(&mode).await;
-            mode.queue_compaction_message("Review the diff".into(), "steer")
+            mode.queue_compaction_message(&"Review the diff".into(), "steer")
                 .unwrap();
-            mode.queue_compaction_message("Update the summary".into(), "followUp")
+            mode.queue_compaction_message(&"Update the summary".into(), "followUp")
                 .unwrap();
             mode.flush_compaction_queue(true).await;
 

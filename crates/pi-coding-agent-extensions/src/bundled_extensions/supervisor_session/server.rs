@@ -210,7 +210,7 @@ impl SupervisorSessionServer {
                 .await
                 .map_err(control_db_error)?;
             if request.kind == SupervisorRequestKind::Question {
-                self.ask_user_after_escalation(context.clone(), control_db_path.clone(), request)?;
+                self.ask_user_after_escalation(context.clone(), control_db_path.clone(), &request)?;
             }
         }
 
@@ -249,7 +249,7 @@ impl SupervisorSessionServer {
         requests.reverse();
         for request in requests {
             if !lock(&self.open_escalations).contains_key(&request.id) {
-                self.ask_user_after_escalation(context.clone(), control_db_path.clone(), request)?;
+                self.ask_user_after_escalation(context.clone(), control_db_path.clone(), &request)?;
             }
         }
         Ok(())
@@ -259,9 +259,9 @@ impl SupervisorSessionServer {
         self: &Arc<Self>,
         context: ExtensionContext,
         control_db_path: JsString,
-        request: SupervisorRequest,
+        request: &SupervisorRequest,
     ) -> Result<(), HandlerError> {
-        let Some(questions) = read_escalated_question_questions(&control_db_path, &request)? else {
+        let Some(questions) = read_escalated_question_questions(&control_db_path, request)? else {
             return Ok(());
         };
         if !context.has_ui()? || context.mode()? != ExtensionMode::Tui {
@@ -297,7 +297,7 @@ impl SupervisorSessionServer {
                 Ok(_) => {}
                 Err(error) => notify_ui_error(
                     ui.as_ref(),
-                    js_format!("Escalated question {} failed: {}", request_id, error.to_string()),
+                    &js_format!("Escalated question {} failed: {}", request_id, error.to_string()),
                 ),
             }
             lock(&server.open_escalations).remove(&request_id);
@@ -463,7 +463,7 @@ impl SupervisorSessionServer {
 
     fn notify_error(context: &ExtensionContext, message: JsString) {
         match context.ui() {
-            Ok(ui) => notify_ui_error(ui.as_ref(), message),
+            Ok(ui) => notify_ui_error(ui.as_ref(), &message),
             Err(error) => eprintln!("Supervisor extension notification failed: {error}"),
         }
     }
@@ -526,7 +526,7 @@ pub fn before_supervisor_agent_start(
 }
 
 pub fn handle_runtime_mailbox(
-    event: RuntimeMailboxEvent,
+    event: &RuntimeMailboxEvent,
     context: &ExtensionContext,
 ) -> Result<RuntimeMailboxEventResult, HandlerError> {
     let control_db_path = context.control_db_path()?;
@@ -651,7 +651,7 @@ fn send_escalated_question_answer(
             .map_err(|error| error.message().clone())
     })();
     if let Err(error) = result {
-        notify_ui_error(ui, js_format!("Escalated question {} failed: {}", request_id, error));
+        notify_ui_error(ui, &js_format!("Escalated question {} failed: {}", request_id, error));
     }
 }
 
@@ -682,8 +682,8 @@ fn question_answer_reply(answers: &JsValue) -> JsObject {
     ])
 }
 
-fn notify_ui_error(ui: &dyn crate::core::extensions::types::ExtensionUiContext, message: JsString) {
-    if let Err(error) = ui.notify(&message, Some(NotifyType::Error)) {
+fn notify_ui_error(ui: &dyn crate::core::extensions::types::ExtensionUiContext, message: &JsString) {
+    if let Err(error) = ui.notify(message, Some(NotifyType::Error)) {
         eprintln!("Supervisor extension notification failed: {error}");
     }
 }

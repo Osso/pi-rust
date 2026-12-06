@@ -1233,7 +1233,7 @@ async fn execute_session_rpc(request: SessionRpcRequest, context: &CommandContex
         return Ok(synthetic_extension_response(&request.command));
     }
     let response = rpc_command(&request.worker, request.command.clone()).await?;
-    rpc_response_with_original_id(response, &request.command)
+    rpc_response_with_original_id(&response, &request.command)
 }
 
 fn remove_dialog_state(worker: &SharedWorker, dialog_id: &JsString) -> bool {
@@ -1254,7 +1254,7 @@ fn synthetic_extension_response(command: &JsObject) -> JsObject {
     response
 }
 
-fn rpc_response_with_original_id(response: JsValue, command: &JsObject) -> Result<JsObject, JsString> {
+fn rpc_response_with_original_id(response: &JsValue, command: &JsObject) -> Result<JsObject, JsString> {
     let Some(mut response) = response.as_object().cloned() else {
         return Err(JsString::from("RPC worker returned a non-object response"));
     };

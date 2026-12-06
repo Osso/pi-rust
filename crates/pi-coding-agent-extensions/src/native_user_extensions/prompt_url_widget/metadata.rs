@@ -100,7 +100,7 @@ fn draft_path(cwd: &JsString, target: &JsString) -> Option<JsString> {
     node_resolve(cwd, target).ok()
 }
 
-fn unquote(value: JsString) -> JsString {
+fn unquote(value: &JsString) -> JsString {
     let value = value.trim();
     if ["\"", "'"].iter().any(|q| value.starts_with(*q) && value.ends_with(*q)) {
         return value.slice(1, value.len().saturating_sub(1));
@@ -120,7 +120,7 @@ async fn read_draft(cwd: &JsString, target: &JsString) -> Option<AdvisoryRef> {
         .captures(&content)
         .and_then(|c| c.get(1))
         .map_or(content, |m| m.text());
-    parse_advisory(&unquote(URL.captures(body)?.get(1)?.text()))
+    parse_advisory(&unquote(&URL.captures(body)?.get(1)?.text()))
 }
 
 async fn fetch_advisory(pi: &ExtensionApi, cwd: &JsString, target: &JsString) -> Metadata {

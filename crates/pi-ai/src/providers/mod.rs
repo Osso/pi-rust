@@ -52,7 +52,7 @@ pub(crate) struct ProviderSpec {
 }
 
 /// Builds a provider with the generated catalog and standard api-key auth.
-pub(crate) fn env_key_provider(spec: ProviderSpec, api: ProviderApi) -> Arc<dyn Provider> {
+pub(crate) fn env_key_provider(spec: &ProviderSpec, api: ProviderApi) -> Arc<dyn Provider> {
     create_provider(CreateProviderOptions {
         id: spec.id.to_owned(),
         name: Some(spec.name.to_owned()),

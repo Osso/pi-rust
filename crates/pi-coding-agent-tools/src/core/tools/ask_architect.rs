@@ -184,7 +184,7 @@ pub fn render_result(
 
 /// `createAskArchitectToolDefinition()`.
 pub fn create_ask_architect_tool_definition() -> ToolDefinition {
-    let mut definition = context_tool_definition(Arc::new(AskArchitectTool::new()));
+    let mut definition = context_tool_definition(&Arc::new(AskArchitectTool::new()));
     definition.prompt_snippet = Some(PROMPT_SNIPPET.into());
     definition.prompt_guidelines = Some(PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect());
     definition.render_call = Some(crate::core::extensions::types::infallible_render_call(render_call));

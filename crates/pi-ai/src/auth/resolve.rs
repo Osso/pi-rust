@@ -143,7 +143,7 @@ async fn read_credential(
         wrap_auth_failure(
             ModelsErrorCode::Auth,
             format!("Credential store read failed for {provider_id}"),
-            error,
+            &error,
         )
     })
 }
@@ -224,7 +224,7 @@ async fn resolve_stored_oauth(
         wrap_auth_failure(
             ModelsErrorCode::Oauth,
             format!("OAuth auth derivation failed for {provider_id}"),
-            error,
+            &error,
         )
     })?;
     Ok(Some(AuthResult {
@@ -256,7 +256,7 @@ async fn refresh_locked_oauth(
                 wrap_auth_failure(
                     ModelsErrorCode::Oauth,
                     format!("OAuth refresh failed for {provider_id}"),
-                    error,
+                    &error,
                 )
                 .into_callback(),
             )
@@ -274,7 +274,7 @@ fn preserve_modify_error(provider_id: &str, error: AuthError) -> ModelsError {
     wrap_auth_failure(
         ModelsErrorCode::Auth,
         format!("Credential store modify failed for {provider_id}"),
-        error,
+        &error,
     )
 }
 async fn resolve_api_key(
@@ -295,10 +295,10 @@ async fn resolve_api_key(
             wrap_auth_failure(
                 ModelsErrorCode::Auth,
                 format!("API key auth failed for provider {provider}"),
-                error,
+                &error,
             )
         })
 }
-fn wrap_auth_failure(code: ModelsErrorCode, message: String, error: AuthError) -> ModelsError {
+fn wrap_auth_failure(code: ModelsErrorCode, message: String, error: &AuthError) -> ModelsError {
     ModelsError::with_cause(code, message, Some(Box::new(error.thrown_value())))
 }

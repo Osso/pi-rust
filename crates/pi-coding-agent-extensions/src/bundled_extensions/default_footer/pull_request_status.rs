@@ -466,12 +466,12 @@ mod tests {
     }
 
     fn status(
-        branch: Arc<Mutex<Option<JsString>>>,
+        branch: &Arc<Mutex<Option<JsString>>>,
         reader: Arc<dyn PullRequestReader>,
-        on_change: Arc<AtomicUsize>,
+        on_change: &Arc<AtomicUsize>,
     ) -> Arc<PullRequestStatus> {
-        let branch_reader = Arc::clone(&branch);
-        let change_counter = Arc::clone(&on_change);
+        let branch_reader = Arc::clone(branch);
+        let change_counter = Arc::clone(on_change);
         Arc::new(PullRequestStatus::new(
             "/repo".into(),
             Arc::new(move || branch_reader.lock().unwrap().clone()),
@@ -509,7 +509,7 @@ mod tests {
         ]));
         let branch = Arc::new(Mutex::new(Some("main".into())));
         let changes = Arc::new(AtomicUsize::new(0));
-        let status = status(branch, reader.clone(), changes.clone());
+        let status = status(&branch, reader.clone(), &changes);
         status.start();
         wait_for_calls(&reader, 1).await;
         assert_eq!(status.get(), Some(open_pull_request()));
@@ -545,7 +545,7 @@ mod tests {
         ]));
         let branch = Arc::new(Mutex::new(Some("main".into())));
         let changes = Arc::new(AtomicUsize::new(0));
-        let status = status(branch.clone(), reader.clone(), changes.clone());
+        let status = status(&branch, reader.clone(), &changes);
 
         status.refresh().await;
         status.refresh().await;
@@ -569,7 +569,7 @@ mod tests {
         });
         let branch = Arc::new(Mutex::new(Some("feature-a".into())));
         let changes = Arc::new(AtomicUsize::new(0));
-        let status = status(branch.clone(), reader.clone(), changes.clone());
+        let status = status(&branch, reader.clone(), &changes);
         status.refresh().await;
         assert_eq!(status.get(), Some(open_pull_request()));
 
@@ -605,7 +605,7 @@ mod tests {
             branches: Mutex::new(Vec::new()),
         });
         let branch = Arc::new(Mutex::new(Some("feature-a".into())));
-        let status = status(branch.clone(), reader.clone(), Arc::new(AtomicUsize::new(0)));
+        let status = status(&branch, reader.clone(), &Arc::new(AtomicUsize::new(0)));
         status.start();
         for _ in 0..20 {
             if reader.calls.load(Ordering::SeqCst) == 2 {

@@ -357,12 +357,12 @@ pub fn migrate_keybindings_config(raw_config: &JsObject) -> KeybindingsMigration
     }
 
     KeybindingsMigration {
-        config: order_keybindings_config(config),
+        config: order_keybindings_config(&config),
         migrated,
     }
 }
 
-fn order_keybindings_config(config: JsObject) -> JsObject {
+fn order_keybindings_config(config: &JsObject) -> JsObject {
     let mut ordered = JsObject::new();
     for (keybinding, _) in keybindings() {
         if let Some(value) = config.get(&keybinding) {
@@ -375,13 +375,13 @@ fn order_keybindings_config(config: JsObject) -> JsObject {
     for key in extras {
         ordered.insert(key.clone(), config[key].clone());
     }
-    with_javascript_key_order(ordered)
+    with_javascript_key_order(&ordered)
 }
 
 /// JavaScript objects enumerate array-index keys first, in ascending numeric order.
-fn with_javascript_key_order(config: JsObject) -> JsObject {
+fn with_javascript_key_order(config: &JsObject) -> JsObject {
     let mut ordered = JsObject::new();
-    for (key, value) in js_json::object_entries_lossless(&config) {
+    for (key, value) in js_json::object_entries_lossless(config) {
         ordered.insert(key.clone(), value.clone());
     }
     ordered

@@ -56,7 +56,7 @@ impl Logs {
         if kind == "message_start" && decoder.stream_open {
             self.discarded(
                 decoder,
-                pi_js_compat::js_format!(
+                &pi_js_compat::js_format!(
                     "restreamed as {}",
                     string(event.get("message").unwrap_or(&JsValue::Null), "id")
                 ),
@@ -97,7 +97,7 @@ impl Logs {
         };
         if string(message, "model") == "<synthetic>" {
             if decoder.streamed && decoder.stream_open {
-                self.discarded(decoder, "synthetic failure report".into())?;
+                self.discarded(decoder, &"synthetic failure report".into())?;
             }
             self.debug(format!(
                 "processAssistantMessage: <synthetic> message, keeping {} block(s) off the stream",
@@ -119,7 +119,7 @@ impl Logs {
                 return Ok(());
             }
             if decoder.stream_open {
-                self.discarded(decoder, pi_js_compat::js_format!("non-streaming fallback {}", id))?;
+                self.discarded(decoder, &pi_js_compat::js_format!("non-streaming fallback {}", id))?;
             }
         }
         self.debug(pi_js_compat::js_format!(
@@ -154,7 +154,7 @@ impl Logs {
         }
         Ok(())
     }
-    fn discarded(&self, decoder: &StreamDecoder, why: JsString) -> Result<(), CallbackError> {
+    fn discarded(&self, decoder: &StreamDecoder, why: &JsString) -> Result<(), CallbackError> {
         let blocks = &decoder.output.content[decoder.block_start..];
         let types = blocks.iter().map(|block| match block {
             pi_ai::types::AssistantContent::Text(_) => "text",

@@ -86,8 +86,8 @@ fn object(entries: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsValue
             .collect(),
     )
 }
-fn literal(value: serde_json::Value) -> JsValue {
-    JsValue::from(&value)
+fn literal(value: &serde_json::Value) -> JsValue {
+    JsValue::from(value)
 }
 fn set(value: &mut JsValue, key: &str, item: JsValue) {
     if let JsValue::Object(map) = value {
@@ -167,7 +167,7 @@ impl<'a> Generator<'a> {
             provider_counts: indexmap::IndexMap::new(),
         }
     }
-    fn emit(&mut self, record: ConsoleLog) {
+    fn emit(&mut self, record: &ConsoleLog) {
         let level = text(if record.is_error { "error" } else { "log" });
         let snapshot = JsValue::Array(
             std::iter::once(level)
@@ -175,18 +175,18 @@ impl<'a> Generator<'a> {
                 .collect(),
         );
         if let Some(emit) = self.log_sink.as_mut() {
-            emit(&record);
+            emit(record);
         }
         self.logs.push(snapshot);
     }
     fn log(&mut self, level: &str, message: &str) {
-        self.emit(ConsoleLog {
+        self.emit(&ConsoleLog {
             is_error: level == "error",
             args: vec![text(message).into()],
         });
     }
     fn log_error(&mut self, message: &str, error: &GeneratorError) {
-        self.emit(ConsoleLog {
+        self.emit(&ConsoleLog {
             is_error: true,
             args: vec![text(message).into(), error.thrown_value()],
         });
@@ -335,7 +335,7 @@ fn transform_http_model(model: &JsValue, gateway: bool) -> Result<Option<JsValue
     } else {
         json!(["text"])
     };
-    set(&mut result, "input", literal(input));
+    set(&mut result, "input", literal(&input));
     set(&mut result, "cost", cost);
     set(
         &mut result,

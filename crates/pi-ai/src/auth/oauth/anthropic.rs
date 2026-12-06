@@ -217,8 +217,8 @@ fn format_error_details(error: &CallbackError) -> Result<JsString, CallbackError
     Ok(JsString::join(details, "; "))
 }
 
-fn wrap_request_error(prefix: impl Into<JsString>, error: CallbackError) -> CallbackError {
-    match format_error_details(&error) {
+fn wrap_request_error(prefix: impl Into<JsString>, error: &CallbackError) -> CallbackError {
+    match format_error_details(error) {
         Ok(details) => CallbackError::new(JsString::join([prefix.into(), details], "")),
         Err(error) => error,
     }
@@ -243,14 +243,14 @@ async fn exchange_authorization_code(
         .await
         .map_err(|error| {
             let prefix = format!("Token exchange request failed. url={TOKEN_URL}; redirect_uri={redirect_uri}; response_type=authorization_code; details=");
-            wrap_request_error(prefix, error)
+            wrap_request_error(prefix, &error)
         })?;
 
     let token_data: pi_js_compat::js_json::JsValue = crate::auth::oauth::support::parse_response_json(&response_body)
         .map_err(|error| {
         wrap_request_error(
             format!("Token exchange returned invalid JSON. url={TOKEN_URL}; body={response_body}; details="),
-            error,
+            &error,
         )
     })?;
     credential_from_token(&token_data, runtime.now())
@@ -472,13 +472,13 @@ async fn refresh_anthropic(
     let response_body = post_json(runtime, TOKEN_URL, body).await.map_err(|error| {
         wrap_request_error(
             format!("Anthropic token refresh request failed. url={TOKEN_URL}; details="),
-            error,
+            &error,
         )
     })?;
     let data = crate::auth::oauth::support::parse_response_json(&response_body).map_err(|error| {
         wrap_request_error(
             format!("Anthropic token refresh returned invalid JSON. url={TOKEN_URL}; body={response_body}; details="),
-            error,
+            &error,
         )
     })?;
     let access = data

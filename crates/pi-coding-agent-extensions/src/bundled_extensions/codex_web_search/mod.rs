@@ -191,16 +191,16 @@ async fn run_search_with_timeout(
     let (signal, _timeout_signal, timer) = spawn_deadline(request.signal.clone(), timeout_ms, message.into());
     if let Some(reason) = signal.reason() {
         timer.abort();
-        return Err(web_search_abort_error(reason));
+        return Err(web_search_abort_error(&reason));
     }
     let mut request = request;
     request.signal = Some(signal.clone());
     let future = run_search(request, ctx);
     let result = tokio::select! {
         biased;
-        reason = signal.wait() => Err(web_search_abort_error(reason)),
+        reason = signal.wait() => Err(web_search_abort_error(&reason)),
         result = future => match signal.reason() {
-            Some(reason) => Err(web_search_abort_error(reason)),
+            Some(reason) => Err(web_search_abort_error(&reason)),
             None => result.map_err(HandlerError::from),
         },
     };
@@ -208,7 +208,7 @@ async fn run_search_with_timeout(
     result
 }
 
-fn web_search_abort_error(reason: pi_js_compat::abort::AbortReason) -> HandlerError {
+fn web_search_abort_error(reason: &pi_js_compat::abort::AbortReason) -> HandlerError {
     match reason.as_error() {
         Some(error) => HandlerError::new(error.message),
         None => HandlerError::new("OpenAI hosted web_search aborted"),

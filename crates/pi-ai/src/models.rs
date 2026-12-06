@@ -177,7 +177,7 @@ fn merge_request_maps<K: std::hash::Hash + Eq, V>(
     Some(merged)
 }
 
-pub(crate) fn wrap_refresh_error(provider: &str, error: CallbackError) -> ModelsError {
+pub(crate) fn wrap_refresh_error(provider: &str, error: &CallbackError) -> ModelsError {
     // Inspect the error itself, never a ModelsError in its cause chain.
     if let Some(existing) = error
         .original
@@ -220,7 +220,7 @@ impl Models for ModelsCollection {
             let id = id.to_owned();
             return Box::pin(async move {
                 match hook {
-                    Some(refresh) => refresh().await.map_err(|error| wrap_refresh_error(&id, error)),
+                    Some(refresh) => refresh().await.map_err(|error| wrap_refresh_error(&id, &error)),
                     None => Ok(()),
                 }
             });

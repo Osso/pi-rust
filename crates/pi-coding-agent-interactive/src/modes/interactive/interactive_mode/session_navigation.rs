@@ -32,7 +32,7 @@ impl InteractiveMode {
         });
         let selector = UserMessageSelectorComponent::new(messages, on_select, on_cancel, initial_selected_id.as_ref());
         let focus = selector.get_message_list();
-        self.show_selector_with_focus(component(selector), focus);
+        self.show_selector_with_focus(&component(selector), focus);
     }
 
     pub(super) async fn fork_from_entry(&self, entry_id: &JsString) {
@@ -140,7 +140,7 @@ impl InteractiveMode {
                 self.materialize_compaction_summary_for_edit(entry, initial_filter_mode)
                     .await;
             } else {
-                self.start_compaction_summary_edit(&entry, entry.summary.clone())?;
+                self.start_compaction_summary_edit(&entry, &entry.summary)?;
             }
             return Ok(());
         }
@@ -269,14 +269,14 @@ impl InteractiveMode {
     pub(super) fn start_compaction_summary_edit(
         &self,
         entry: &CompactionEntry,
-        summary: JsString,
+        summary: &JsString,
     ) -> Result<(), CallbackError> {
         if !self.editor().borrow().get_text()?.trim().is_empty() {
             self.show_warning("Clear the editor before editing a compaction summary");
             return Ok(());
         }
         *self.pending_compaction_summary_edit_id.borrow_mut() = Some(entry.id.clone());
-        self.editor().borrow_mut().set_text(&summary)?;
+        self.editor().borrow_mut().set_text(summary)?;
         self.show_status("Editing compaction summary");
         self.ui.request_render();
         Ok(())
@@ -332,7 +332,7 @@ impl InteractiveMode {
 
         match outcome {
             Ok(summary) => self
-                .start_compaction_summary_edit(&entry, summary)
+                .start_compaction_summary_edit(&entry, &summary)
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error)),
             Err(message) => {
                 if let Some(message) = message {

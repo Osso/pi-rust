@@ -457,7 +457,7 @@ fn flatten_session_tree(roots: &[SessionTreeNode]) -> Vec<FlatSessionNode> {
     fn walk(
         node: &SessionTreeNode,
         depth: usize,
-        ancestor_continues: Vec<bool>,
+        ancestor_continues: &[bool],
         is_last: bool,
         result: &mut Vec<FlatSessionNode>,
     ) {
@@ -465,18 +465,18 @@ fn flatten_session_tree(roots: &[SessionTreeNode]) -> Vec<FlatSessionNode> {
             session: node.session.clone(),
             depth,
             is_last,
-            ancestor_continues: ancestor_continues.clone(),
+            ancestor_continues: ancestor_continues.to_vec(),
         });
         for (index, child) in node.children.iter().enumerate() {
             let child_is_last = index == node.children.len() - 1;
             let continues = depth > 0 && !is_last;
-            let mut child_ancestors = ancestor_continues.clone();
+            let mut child_ancestors = ancestor_continues.to_vec();
             child_ancestors.push(continues);
-            walk(child, depth + 1, child_ancestors, child_is_last, result);
+            walk(child, depth + 1, &child_ancestors, child_is_last, result);
         }
     }
     for (index, root) in roots.iter().enumerate() {
-        walk(root, 0, Vec::new(), index == roots.len() - 1, &mut result);
+        walk(root, 0, &[], index == roots.len() - 1, &mut result);
     }
     result
 }

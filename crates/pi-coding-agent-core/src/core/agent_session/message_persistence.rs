@@ -74,7 +74,7 @@ impl AgentSession {
         if attempt == 0 {
             return;
         }
-        self.emit(AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
+        self.emit(&AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
             event_type: "auto_retry_end",
             success: true,
             attempt,

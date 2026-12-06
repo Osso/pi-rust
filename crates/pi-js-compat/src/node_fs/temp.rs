@@ -22,22 +22,22 @@ pub fn mkdtemp(prefix: &JsString) -> Result<JsString, Box<NativeNodeError>> {
     }
     let template = prefix.clone() + "XXXXXX";
     for _ in 0..MAX_COLLISION_ATTEMPTS {
-        let suffix = read_random_suffix().map_err(|error| mkdtemp_error(error, &template))?;
+        let suffix = read_random_suffix().map_err(|error| mkdtemp_error(&error, &template))?;
         let path = prefix.clone() + suffix;
         match create_private_directory(&path) {
             Ok(()) => return Ok(path),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(mkdtemp_error(error, &template)),
+            Err(error) => return Err(mkdtemp_error(&error, &template)),
         }
     }
     Err(mkdtemp_error(
-        io::Error::from_raw_os_error(rustix::io::Errno::EXIST.raw_os_error()),
+        &io::Error::from_raw_os_error(rustix::io::Errno::EXIST.raw_os_error()),
         &template,
     ))
 }
 
-fn mkdtemp_error(error: io::Error, template: &JsString) -> Box<NativeNodeError> {
-    Box::new(node_fs_error_record(&error, "mkdtemp", template).into())
+fn mkdtemp_error(error: &io::Error, template: &JsString) -> Box<NativeNodeError> {
+    Box::new(node_fs_error_record(error, "mkdtemp", template).into())
 }
 
 fn create_private_directory(path: &JsString) -> io::Result<()> {

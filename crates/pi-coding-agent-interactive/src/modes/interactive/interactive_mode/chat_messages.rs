@@ -367,7 +367,7 @@ impl InteractiveMode {
                     continue;
                 }
                 self.render_session_message(
-                    message,
+                    &message,
                     &mut rendered_pending_tools,
                     &live_pending_tools,
                     &tool_cwd,
@@ -409,15 +409,15 @@ impl InteractiveMode {
     /// `renderSessionItems` message branch.
     pub(super) fn render_session_message(
         &self,
-        message: AgentMessage,
+        message: &AgentMessage,
         rendered_pending_tools: &mut PendingToolComponents,
         live_pending_tools: &PendingToolComponents,
         tool_cwd: &JsString,
         populate_history: bool,
     ) {
-        match &message {
+        match message {
             AgentMessage::Assistant(assistant) => {
-                self.add_message_to_chat(&message, false);
+                self.add_message_to_chat(message, false);
                 for content in &assistant.content {
                     let pi_ai::types::AssistantContent::ToolCall(call) = content else {
                         continue;
@@ -486,7 +486,7 @@ impl InteractiveMode {
                     Some(timing.map_or(result.timestamp, |(_, finished_at)| finished_at)),
                 );
             }
-            _ => self.add_message_to_chat(&message, populate_history),
+            _ => self.add_message_to_chat(message, populate_history),
         }
     }
 

@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `moonshotai_cn_provider()`.
 pub fn moonshotai_cn_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "moonshotai-cn",
             name: "Moonshot AI CN",
             base_url: Some("https://api.moonshot.cn/v1"),

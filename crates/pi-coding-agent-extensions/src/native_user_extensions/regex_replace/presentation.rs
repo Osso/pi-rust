@@ -88,12 +88,12 @@ fn format_model_output(result: &JsValue, diff: &JsString) -> Result<JsString, Ha
     ))
 }
 
-fn details(result: &JsValue, diff: JsString) -> JsValue {
+fn details(result: &JsValue, diff: &JsString) -> JsValue {
     js_json!({ "dryRun": result["dryRun"].clone(), "totalReplacements": result["totalReplacements"].clone(), "filesModified": result["filesModified"].clone(), "diff": diff })
 }
 
 fn build_render_details(result: &JsValue, diff: &JsString) -> JsValue {
-    let full = details(result, diff.clone());
+    let full = details(result, diff);
     if stringify_lossless(&full).len() <= DETAILS_MAX_BYTES {
         return full;
     }
@@ -105,7 +105,7 @@ fn build_render_details(result: &JsValue, diff: &JsString) -> JsValue {
             js_format!("{}\n{}", bounded, line)
         };
         let truncated = js_format!("{}\n{}", candidate, DETAILS_NOTICE);
-        if stringify_lossless(&details(result, truncated)).len() > DETAILS_MAX_BYTES {
+        if stringify_lossless(&details(result, &truncated)).len() > DETAILS_MAX_BYTES {
             break;
         }
         bounded = candidate;
@@ -115,7 +115,7 @@ fn build_render_details(result: &JsValue, diff: &JsString) -> JsValue {
     } else {
         js_format!("{}\n{}", bounded, DETAILS_NOTICE)
     };
-    details(result, truncated)
+    details(result, &truncated)
 }
 
 fn text_component(text: JsString) -> ComponentRef {

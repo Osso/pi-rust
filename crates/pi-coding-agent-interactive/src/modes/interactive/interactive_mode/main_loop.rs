@@ -334,7 +334,7 @@ impl InteractiveMode {
                     .await
                     .map_err(CallbackError::from)?;
             } else {
-                self.queue_compaction_message(text, "steer")?;
+                self.queue_compaction_message(&text, "steer")?;
             }
             return Ok(());
         }

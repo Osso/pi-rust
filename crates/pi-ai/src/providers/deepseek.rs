@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `deepseek_provider()`.
 pub fn deepseek_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "deepseek",
             name: "DeepSeek",
             base_url: Some("https://api.deepseek.com"),

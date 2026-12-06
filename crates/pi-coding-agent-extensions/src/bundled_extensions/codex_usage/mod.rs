@@ -433,7 +433,7 @@ fn send_codex_usage_message(
     pi: &ExtensionApi,
     content: JsString,
 ) -> Result<(), HandlerError> {
-    bridge::send_usage_report(ctx, pi, "codex-usage", content.clone(), content)
+    bridge::send_usage_report(ctx, pi, "codex-usage", content.clone(), &content)
 }
 
 fn resolve_codex_provider_id(ctx: &ExtensionCommandContext) -> Result<String, HandlerError> {
@@ -518,10 +518,10 @@ async fn read_codex_usage_for_provider(
     let token = read_codex_access_token_for_provider(ctx, provider_id).await?;
     read_codex_usage_with_token(ctx, fetch, provider_id, &token)
         .await
-        .map_err(|error| redact_codex_token(error, &token))
+        .map_err(|error| redact_codex_token(&error, &token))
 }
 
-fn redact_codex_token(error: HandlerError, token: &JsString) -> HandlerError {
+fn redact_codex_token(error: &HandlerError, token: &JsString) -> HandlerError {
     HandlerError::new(error.message.replace(token, "[redacted]"))
 }
 
@@ -588,7 +588,7 @@ async fn consume_codex_usage_reset_credit(
         .map_err(callback_error)?;
     let value = read_json_response(response)
         .await
-        .map_err(|error| redact_codex_token(error, &token))?;
+        .map_err(|error| redact_codex_token(&error, &token))?;
     js_json::from_value(&value).map_err(|error| HandlerError::new(error.to_string()))
 }
 

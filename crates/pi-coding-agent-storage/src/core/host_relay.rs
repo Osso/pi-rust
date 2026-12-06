@@ -156,7 +156,7 @@ impl RelayState {
         self.stopped || pi_js_compat::date::js_now_millis() < self.paused_until
     }
 
-    fn report_failure(&mut self, step: &str, error: ControlDbError) {
+    fn report_failure(&mut self, step: &str, error: &ControlDbError) {
         self.mailbox = None;
         self.channel = None;
         self.paused_until =
@@ -168,7 +168,7 @@ impl RelayState {
         if !self.paused()
             && let Err(error) = self.scan()
         {
-            self.report_failure("scan", error);
+            self.report_failure("scan", &error);
         }
     }
 
@@ -218,7 +218,7 @@ impl RelayState {
         if matches!(self.options.route, RelayRoute::Federation { .. }) {
             self.stopped = true;
         }
-        self.report_failure(step, error);
+        self.report_failure(step, &error);
     }
 
     fn receive_frame(&mut self, frame: RelayFrame) -> Result<(), ControlDbError> {

@@ -215,7 +215,7 @@ async fn execute_browser_request(
     provision(request.clone(), values, signal).await?;
     ask_secret_result(
         pi_js_compat::js_format!("Provisioned Secrets Broker record {}.", request.record),
-        AskSecretDetails {
+        &AskSecretDetails {
             path: None,
             record: Some(request.record),
             status: AskSecretStatus::Provisioned,
@@ -258,7 +258,7 @@ async fn execute_file_request(
     result?;
     ask_secret_result(
         pi_js_compat::js_format!("Saved secret to {}.", path),
-        AskSecretDetails {
+        &AskSecretDetails {
             path: Some(path),
             record: None,
             status: AskSecretStatus::Provisioned,
@@ -367,8 +367,8 @@ fn validate_argument(value: &JsString, name: &str) -> Result<(), HandlerError> {
     Ok(())
 }
 
-fn file_error(error: std::io::Error, operation: &str, path: &JsString) -> HandlerError {
-    NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(&error, operation, path)).into()
+fn file_error(error: &std::io::Error, operation: &str, path: &JsString) -> HandlerError {
+    NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(error, operation, path)).into()
 }
 
 fn validate_file_destination(path: &JsString) -> Result<(), HandlerError> {
@@ -381,7 +381,7 @@ fn validate_file_destination(path: &JsString) -> Result<(), HandlerError> {
         }
         Ok(_) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(file_error(error, "lstat", path)),
+        Err(error) => Err(file_error(&error, "lstat", path)),
     }
 }
 
@@ -391,12 +391,12 @@ fn write_and_sync_secret(path: &JsString, payload: &[u8]) -> Result<(), HandlerE
         .create_new(true)
         .mode(FILE_MODE)
         .open(encode_node_utf8(path))
-        .map_err(|error| file_error(error, "open", path))?;
+        .map_err(|error| file_error(&error, "open", path))?;
     file.set_permissions(std::fs::Permissions::from_mode(FILE_MODE))
-        .map_err(|error| file_error(error, "fchmod", path))?;
+        .map_err(|error| file_error(&error, "fchmod", path))?;
     file.write_all(payload)
-        .map_err(|error| file_error(error, "write", path))?;
-    file.sync_all().map_err(|error| file_error(error, "fsync", path))
+        .map_err(|error| file_error(&error, "write", path))?;
+    file.sync_all().map_err(|error| file_error(&error, "fsync", path))
 }
 
 async fn write_secret_payload_atomically(
@@ -411,7 +411,7 @@ async fn write_secret_payload_atomically(
         .recursive(true)
         .mode(DIRECTORY_MODE)
         .create(encode_node_utf8(&parent))
-        .map_err(|error| file_error(error, "mkdir", &parent))?;
+        .map_err(|error| file_error(&error, "mkdir", &parent))?;
     validate_file_destination(path)?;
     let temporary = node_join(
         &parent,
@@ -431,7 +431,7 @@ async fn write_secret_payload_atomically(
     let cleanup = match std::fs::remove_file(encode_node_utf8(&temporary)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(file_error(error, "unlink", &temporary)),
+        Err(error) => Err(file_error(&error, "unlink", &temporary)),
     };
     match (result, cleanup) {
         (Err(write), Err(cleanup)) => {
@@ -458,10 +458,10 @@ fn throw_if_aborted(signal: Option<&AbortSignal>) -> Result<(), HandlerError> {
     Ok(())
 }
 
-fn ask_secret_result(text: impl Into<JsString>, details: AskSecretDetails) -> Result<AgentToolResult, HandlerError> {
+fn ask_secret_result(text: impl Into<JsString>, details: &AskSecretDetails) -> Result<AgentToolResult, HandlerError> {
     Ok(AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(text))],
-        details: Some(js_json::to_value(&details).map_err(|error| HandlerError::new(error.to_string()))?),
+        details: Some(js_json::to_value(details).map_err(|error| HandlerError::new(error.to_string()))?),
         is_error: None,
         terminate: None,
     })

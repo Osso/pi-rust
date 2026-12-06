@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `minimax_provider()`.
 pub fn minimax_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "minimax",
             name: "MiniMax",
             base_url: Some("https://api.minimax.io/anthropic"),

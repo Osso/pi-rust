@@ -1979,7 +1979,7 @@ impl AgentSession {
         }
         self.apply_extension_bindings(&runner);
         previous_runner.retire_replaced_by(&runner);
-        self.refresh_tool_registry(active_tool_names, include_all_extension_tools)?;
+        self.refresh_tool_registry(active_tool_names.as_deref(), include_all_extension_tools)?;
         Ok(())
     }
 
@@ -2071,18 +2071,18 @@ impl AgentSession {
         self.get_detached_job_lifecycle_controller()
     }
 
-    fn emit(&self, event: AgentSessionEvent) {
+    fn emit(&self, event: &AgentSessionEvent) {
         let listeners: Vec<AgentSessionEventListener> = lock(&self.inner.event_listeners)
             .iter()
             .map(|(_, listener)| Arc::clone(listener))
             .collect();
         for listener in listeners {
-            listener(&event);
+            listener(event);
         }
     }
 
     fn emit_queue_update(&self) {
-        self.emit(AgentSessionEvent::QueueUpdate(QueueUpdateEvent {
+        self.emit(&AgentSessionEvent::QueueUpdate(QueueUpdateEvent {
             event_type: "queue_update",
             steering: self.get_steering_messages(),
             follow_up: self.get_follow_up_messages(),
@@ -2759,7 +2759,7 @@ impl AgentSession {
                 event_type: "session_info_changed",
                 name: result.name.clone(),
             });
-            self.emit(event);
+            self.emit(&event);
             let session = self.clone();
             let name = result.name.clone();
             Self::start_extension_event(async move { session.emit_session_info_changed(name).await })?;
@@ -3048,13 +3048,13 @@ impl AgentSession {
         let send_message: crate::core::extensions::types::ReplacedSendMessageCallback =
             Arc::new(move |message, options| {
                 let session = send_session.clone();
-                Box::pin(async move { send_custom_message_from_extension(&session, message, options) })
+                Box::pin(async move { send_custom_message_from_extension(&session, message, options.as_ref()) })
             });
         let send_user_session = self.clone();
         let send_user_message: crate::core::extensions::types::ReplacedSendUserMessageCallback =
             Arc::new(move |content, options| {
                 let session = send_user_session.clone();
-                Box::pin(async move { send_user_message_from_extension(&session, content, options) })
+                Box::pin(async move { send_user_message_from_extension(&session, content, options.as_ref()) })
             });
         crate::core::extensions::types::ReplacedSessionContext {
             command,

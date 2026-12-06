@@ -115,8 +115,8 @@ pub(crate) fn parse_class(glob: &[u16], position: usize) -> ParsedClass {
         };
     }
     render_class(
-        ranges,
-        negs,
+        &ranges,
+        &negs,
         negate,
         uflag,
         end_position - position,
@@ -146,8 +146,8 @@ fn find_posix_class(glob: &[u16]) -> Option<PosixClass> {
 }
 
 fn render_class(
-    ranges: Vec<JsString>,
-    negs: Vec<JsString>,
+    ranges: &[JsString],
+    negs: &[JsString],
     negate: bool,
     uflag: bool,
     consumed: usize,

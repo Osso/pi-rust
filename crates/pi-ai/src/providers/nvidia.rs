@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `nvidia_provider()`.
 pub fn nvidia_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "nvidia",
             name: "NVIDIA",
             base_url: Some("https://integrate.api.nvidia.com/v1"),

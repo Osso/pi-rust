@@ -72,7 +72,7 @@ pub fn truncate_head(content: impl Into<JsString>, options: TruncationOptions) -
     if output.len() as f64 >= options.max_lines && output_bytes as f64 <= options.max_bytes {
         truncated_by = TruncatedBy::Lines;
     }
-    truncated_result(output, output_bytes, truncated_by, totals, options, false)
+    truncated_result(&output, output_bytes, truncated_by, totals, options, false)
 }
 
 /// Keeps complete lines from the end of the content, or a byte-safe suffix of the final line.
@@ -161,7 +161,7 @@ fn select_tail(content: &JsString, totals: Totals, options: TruncationOptions) -
         truncated_by = TruncatedBy::Lines;
     }
     output.reverse();
-    truncated_result(output, output_bytes, truncated_by, totals, options, last_line_partial)
+    truncated_result(&output, output_bytes, truncated_by, totals, options, last_line_partial)
 }
 
 fn is_blank(line: &[u16]) -> bool {
@@ -208,7 +208,7 @@ fn empty_head_byte_result(totals: Totals, options: TruncationOptions) -> Truncat
 }
 
 fn truncated_result(
-    lines: Vec<&[u16]>,
+    lines: &[&[u16]],
     output_bytes: usize,
     truncated_by: TruncatedBy,
     totals: Totals,

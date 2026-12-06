@@ -523,7 +523,7 @@ fn choose_exact_model(
     ))
 }
 
-fn not_found_cli_model(display: JsString, warning: Option<JsString>) -> ResolveCliModelResult {
+fn not_found_cli_model(display: &JsString, warning: Option<JsString>) -> ResolveCliModelResult {
     ResolveCliModelResult {
         model: None,
         thinking_level: None,
@@ -609,7 +609,7 @@ pub fn resolve_cli_model(
     // JS truthiness: an empty `--provider ''` counts as no provider everywhere below.
     let cli_provider = options.cli_provider.as_deref().filter(|provider| !provider.is_empty());
     if let Some(display) = find_disabled_explicit_cli_model(cli_provider, cli_model, registry) {
-        return Ok(not_found_cli_model(display, None));
+        return Ok(not_found_cli_model(&display, None));
     }
     let available_models = registry.get_all();
     if available_models.is_empty() {
@@ -702,7 +702,7 @@ pub fn resolve_cli_model(
         Some(provider) => js_format!("{}/{}", provider, pattern),
         None => cli_model.clone(),
     };
-    Ok(not_found_cli_model(display, warning))
+    Ok(not_found_cli_model(&display, warning))
 }
 
 fn resolve_cli_provider_pattern(
@@ -782,7 +782,7 @@ fn resolve_unscoped_exact_cli_model(
             if let Ok(id) = id.to_utf8()
                 && registry.has_disabled_model_id(&id)
             {
-                return Ok(Some(not_found_cli_model(cli_model.clone(), None)));
+                return Ok(Some(not_found_cli_model(cli_model, None)));
             }
         }
     }

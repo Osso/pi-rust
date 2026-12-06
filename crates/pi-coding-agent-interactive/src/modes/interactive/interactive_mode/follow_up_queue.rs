@@ -73,7 +73,7 @@ impl InteractiveMode {
                     .await
                     .map_err(CallbackError::from)?;
             } else {
-                self.queue_compaction_message(text, "followUp")?;
+                self.queue_compaction_message(&text, "followUp")?;
             }
             return Ok(());
         }
@@ -90,14 +90,14 @@ impl InteractiveMode {
         Ok(())
     }
 
-    pub(super) fn queue_compaction_message(&self, text: JsString, mode: &'static str) -> Result<(), CallbackError> {
+    pub(super) fn queue_compaction_message(&self, text: &JsString, mode: &'static str) -> Result<(), CallbackError> {
         self.compaction_queued_messages
             .borrow_mut()
             .push(CompactionQueuedMessage {
                 text: text.clone(),
                 mode,
             });
-        self.add_submitted_text_to_history(&text)?;
+        self.add_submitted_text_to_history(text)?;
         self.editor().borrow_mut().set_text(&JsString::default())?;
         self.update_pending_messages_display();
         self.show_status("Queued message for after compaction");

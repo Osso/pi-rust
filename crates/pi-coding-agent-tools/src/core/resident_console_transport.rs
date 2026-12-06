@@ -677,24 +677,24 @@ impl<Event> ClientState<Event> {
         }
     }
 
-    fn finish(&self, error: Option<JsString>) {
+    fn finish(&self, error: Option<&JsString>) {
         if self.finish_guard.swap(true, Ordering::SeqCst) {
             return;
         }
         self.closed.store(true, Ordering::SeqCst);
-        let failure = error.clone().unwrap_or_else(|| "Resident console disconnected".into());
+        let failure = error.cloned().unwrap_or_else(|| "Resident console disconnected".into());
         for (_, sender) in self.pending().drain() {
             let _ = sender.send(Err(failure.clone()));
         }
         let listeners = {
             let mut state = self.close_listeners();
-            match std::mem::replace(&mut *state, DisconnectState::Closed(error.clone())) {
+            match std::mem::replace(&mut *state, DisconnectState::Closed(error.cloned())) {
                 DisconnectState::Open(listeners) => listeners,
                 DisconnectState::Closed(_) => return,
             }
         };
         for (_, listener) in listeners {
-            listener(error.clone());
+            listener(error.cloned());
         }
         let _ = self.finished.send(true);
     }
@@ -765,7 +765,7 @@ where
                 Ok(Some(line)) => handle_client_line(&state, &line),
                 Ok(None) => break,
                 Err(_) => {
-                    state.finish(Some("Resident console disconnected".into()));
+                    state.finish(Some(&"Resident console disconnected".into()));
                     return;
                 }
             }
@@ -782,17 +782,17 @@ where
         return;
     }
     let Ok(message) = js_json::parse_lossless(line) else {
-        state.finish(Some("Invalid resident console response".into()));
+        state.finish(Some(&"Invalid resident console response".into()));
         return;
     };
     if message.as_object().is_none() {
-        state.finish(Some("Invalid resident console response".into()));
+        state.finish(Some(&"Invalid resident console response".into()));
         return;
     }
     match message["type"].as_string() {
         Some(kind) if kind == "event" && message["sequence"].as_u64().is_some() && message.get("event").is_some() => {
             let Ok(event) = js_json::from_value::<Event>(&message["event"]) else {
-                state.finish(Some("Invalid resident console response".into()));
+                state.finish(Some(&"Invalid resident console response".into()));
                 return;
             };
             let event = ResidentConsoleEvent {

@@ -285,7 +285,7 @@ fn send_stdin_chunk(stdin: &std::io::Stdin, sender: &std::sync::mpsc::Sender<Vec
 fn read_stdin_chunks(
     sender: std::sync::mpsc::Sender<Vec<u8>>,
     errors: std::sync::mpsc::Sender<std::io::Error>,
-    stop: Arc<AtomicBool>,
+    stop: &AtomicBool,
 ) {
     let stdin = std::io::stdin();
     while !stop.load(Ordering::Relaxed) {
@@ -791,7 +791,7 @@ impl ProcessTerminal {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         self.reader_thread = Some(std::thread::spawn(move || {
-            read_stdin_chunks(sender, error_sender, thread_stop)
+            read_stdin_chunks(sender, error_sender, &thread_stop)
         }));
         self.input_handler = Some(receiver);
         self.read_errors = Some(error_receiver);

@@ -152,7 +152,7 @@ impl AssistantMessageComponent {
                 self.reconcile_markdown_slot(existing, content.thinking.trim(), ContentType::Text)
             }
             AssistantContent::Thinking(content) if self.hide_thinking_block => {
-                self.reconcile_hidden_thinking_slot(existing, content.thinking.trim())
+                self.reconcile_hidden_thinking_slot(existing, &content.thinking.trim())
             }
             AssistantContent::Thinking(content) => {
                 self.reconcile_markdown_slot(existing, content.thinking.trim(), ContentType::Thinking)
@@ -219,7 +219,7 @@ impl AssistantMessageComponent {
         )))
     }
 
-    fn reconcile_hidden_thinking_slot(&self, mut existing: Option<ContentSlot>, text: JsString) -> ContentSlot {
+    fn reconcile_hidden_thinking_slot(&self, mut existing: Option<ContentSlot>, text: &JsString) -> ContentSlot {
         let has_thinking = !text.is_empty();
         let has_label = !self.hidden_thinking_label.is_empty();
         let label = with_theme(|theme| theme.italic(theme.fg(ThemeColor::ThinkingText, &self.hidden_thinking_label)));

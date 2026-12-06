@@ -442,7 +442,7 @@ async fn record_supervisor_request_outcome(
         poll_interval_ms: None,
     };
     if let Err(error) = run_supervisor_request(input).await {
-        complete_supervisor_request_after_error(control_db_path, request, error)?;
+        complete_supervisor_request_after_error(control_db_path, request, &error)?;
     }
     Ok(())
 }
@@ -450,7 +450,7 @@ async fn record_supervisor_request_outcome(
 fn complete_supervisor_request_after_error(
     control_db_path: &JsString,
     request: &SupervisorRequest,
-    error: ControlDbError,
+    error: &ControlDbError,
 ) -> Result<(), ControlDbError> {
     if read_supervisor_request_is_cancelled(control_db_path, request.id)? {
         return Ok(());

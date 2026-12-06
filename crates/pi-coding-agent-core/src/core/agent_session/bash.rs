@@ -170,7 +170,7 @@ impl AgentSession {
             drop(manager);
             committed.push(message);
         }
-        self.emit(AgentSessionEvent::BashMessagesCommitted(BashMessagesCommittedEvent {
+        self.emit(&AgentSessionEvent::BashMessagesCommitted(BashMessagesCommittedEvent {
             event_type: "bash_messages_committed",
             messages: committed,
         }));

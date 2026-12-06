@@ -269,10 +269,10 @@ impl QuestionsApp {
         self.ui.request_render(false);
     }
 
-    fn show_selector(&mut self, title: JsString, options: Vec<JsString>, view: ViewState) {
+    fn show_selector(&mut self, title: &JsString, options: Vec<JsString>, view: ViewState) {
         let sender = self.event_sender.clone();
         let selector = ExtensionSelectorComponent::new(
-            &title,
+            title,
             options,
             Rc::new(move |option| {
                 let _ = sender.send(QuestionsEvent::Selected(option));
@@ -293,10 +293,10 @@ impl QuestionsApp {
         self.mount(component(selector));
     }
 
-    fn show_input(&mut self, title: JsString, view: ViewState) {
+    fn show_input(&mut self, title: &JsString, view: ViewState) {
         let sender = self.event_sender.clone();
         let input = ExtensionInputComponent::new(
-            &title,
+            title,
             None,
             Rc::new(move |value| {
                 let _ = sender.send(QuestionsEvent::InputSubmit(value));
@@ -335,12 +335,12 @@ impl QuestionsApp {
             AgentQuestionState::Supervisor | AgentQuestionState::Open => {}
         }
         options.push(BACK.into());
-        self.show_selector(describe_agent_question(&entry), options, ViewState::AgentDetail(entry));
+        self.show_selector(&describe_agent_question(&entry), options, ViewState::AgentDetail(entry));
     }
 
     fn show_user_question(&mut self, entry: UserQuestionEntry) {
         self.show_selector(
-            describe_user_question(&entry),
+            &describe_user_question(&entry),
             vec![ASK_FOLLOW_UP.into(), BACK.into()],
             ViewState::UserDetail(entry),
         );
@@ -388,13 +388,13 @@ impl QuestionsApp {
         let mut options = targets_by_label.keys().cloned().collect::<Vec<_>>();
         options.push(MANUAL_TARGET.into());
         self.show_selector(
-            "Ask which session?".into(),
+            &"Ask which session?".into(),
             options,
             ViewState::TargetSelector(targets_by_label),
         );
     }
 
-    fn handle_selected(&mut self, option: JsString) {
+    fn handle_selected(&mut self, option: &JsString) {
         match self.view.clone() {
             ViewState::AgentDetail(entry) => {
                 if option == BACK {
@@ -406,7 +406,7 @@ impl QuestionsApp {
             ViewState::UserDetail(entry) => {
                 if option == ASK_FOLLOW_UP {
                     self.show_input(
-                        js_format!("Follow-up to {}", entry.ref_id),
+                        &js_format!("Follow-up to {}", entry.ref_id),
                         ViewState::FollowUpInput(entry),
                     );
                 } else {
@@ -416,12 +416,12 @@ impl QuestionsApp {
             ViewState::TargetSelector(targets) => {
                 if option == MANUAL_TARGET {
                     self.show_input(
-                        "Session (host:session-id, or session-id on this host)".into(),
+                        &"Session (host:session-id, or session-id on this host)".into(),
                         ViewState::ManualTargetInput,
                     );
-                } else if let Some(target) = targets.get(&option) {
+                } else if let Some(target) = targets.get(option) {
                     self.show_input(
-                        js_format!("Question for {}", describe_address(&target.session)),
+                        &js_format!("Question for {}", describe_address(&target.session)),
                         ViewState::AskInput(target.session.clone()),
                     );
                 } else {
@@ -432,23 +432,23 @@ impl QuestionsApp {
         }
     }
 
-    fn handle_input(&mut self, question: JsString) {
+    fn handle_input(&mut self, question: &JsString) {
         match self.view.clone() {
             ViewState::ManualTargetInput => {
-                let target = parse_manual_target(&question);
+                let target = parse_manual_target(question);
                 self.show_input(
-                    js_format!("Question for {}", describe_address(&target)),
+                    &js_format!("Question for {}", describe_address(&target)),
                     ViewState::AskInput(target),
                 );
             }
             ViewState::AskInput(target) => {
-                let result = ask_agent(&self.center, &target, &question, None)
+                let result = ask_agent(&self.center, &target, question, None)
                     .map(|entry| js_format!("asked {}", entry.ref_id))
                     .map_err(|error| js_format!("Error: {}", error.message()));
                 self.set_action_result(result);
             }
             ViewState::FollowUpInput(parent) => {
-                let result = ask_agent(&self.center, &parent.session, &question, Some(&parent))
+                let result = ask_agent(&self.center, &parent.session, question, Some(&parent))
                     .map(|entry| js_format!("asked {}", entry.ref_id))
                     .map_err(|error| js_format!("Error: {}", error.message()));
                 self.set_action_result(result);
@@ -457,12 +457,12 @@ impl QuestionsApp {
         }
     }
 
-    fn handle_panel_result(&mut self, result: Option<JsValue>) {
+    fn handle_panel_result(&mut self, result: Option<&JsValue>) {
         let ViewState::AnswerPanel(entry) = self.view.clone() else {
             self.show_list(false);
             return;
         };
-        let Some(result) = result.as_ref().and_then(JsValue::as_object) else {
+        let Some(result) = result.and_then(JsValue::as_object) else {
             self.show_list(false);
             return;
         };
@@ -630,9 +630,9 @@ impl QuestionsApp {
             }
             QuestionsEvent::Refresh => self.reload_visible_list(true),
             QuestionsEvent::NewQuestion => self.choose_target(),
-            QuestionsEvent::Selected(option) => self.handle_selected(option),
-            QuestionsEvent::InputSubmit(value) => self.handle_input(value),
-            QuestionsEvent::PanelResult(result) => self.handle_panel_result(result),
+            QuestionsEvent::Selected(option) => self.handle_selected(&option),
+            QuestionsEvent::InputSubmit(value) => self.handle_input(&value),
+            QuestionsEvent::PanelResult(result) => self.handle_panel_result(result.as_ref()),
             QuestionsEvent::Render => self.ui.request_render(false),
             QuestionsEvent::RemoteNames { refresh, result } => self.poll_remote_names(refresh, result),
         }

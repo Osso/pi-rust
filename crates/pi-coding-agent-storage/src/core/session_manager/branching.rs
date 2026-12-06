@@ -184,7 +184,7 @@ impl SessionManager {
             extra: PersistedJsonObject::default(),
             from_hook,
         }));
-        self.append_entry(entry)
+        self.append_entry(&entry)
     }
 
     /// Read an entry from persisted history, including entries before the active slice.

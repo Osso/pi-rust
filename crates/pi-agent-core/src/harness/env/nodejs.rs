@@ -976,7 +976,7 @@ fn random_name_suffix() -> String {
     format!("{:06x}", (nanos as u64 ^ counter) & 0xff_ffff)
 }
 
-fn aborted_io_error(path: &JsString, reason: AbortReason) -> FileError {
+fn aborted_io_error(path: &JsString, reason: &AbortReason) -> FileError {
     let cause = NativeNodeError::new("AbortError", "The operation was aborted")
         .with_property("code", JsValue::String("ABORT_ERR".into()))
         .with_property("cause", reason.value());
@@ -990,7 +990,7 @@ fn aborted_io_error(path: &JsString, reason: AbortReason) -> FileError {
 
 fn io_abort_result(abort: Option<&AbortSignal>, path: &JsString) -> Result<(), FileError> {
     if let Some(reason) = abort.and_then(AbortSignal::reason) {
-        return Err(aborted_io_error(path, reason));
+        return Err(aborted_io_error(path, &reason));
     }
     Ok(())
 }

@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `cerebras_provider()`.
 pub fn cerebras_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "cerebras",
             name: "Cerebras",
             base_url: Some("https://api.cerebras.ai/v1"),

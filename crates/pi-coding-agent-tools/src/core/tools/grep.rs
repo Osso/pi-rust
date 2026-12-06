@@ -597,13 +597,13 @@ async fn drain_rg_child(
     while stdout_open || status.is_none() || stderr.is_none() {
         tokio::select! {
             count = stdout.read(&mut bytes), if stdout_open => {
-                let count = count.unwrap_or_else(|error| throw_rg_pipe_error(error));
+                let count = count.unwrap_or_else(|error| throw_rg_pipe_error(&error));
                 stdout_open = count != 0;
                 if record_rg_chunk(&mut matches, &mut reader, &bytes[..count], search) {
                     stop_rg_child(child, &mut stop_requested)?;
                 }
             }
-            result = &mut stderr_read, if stderr.is_none() => stderr = Some(result.unwrap_or_else(|error| throw_rg_pipe_error(error))),
+            result = &mut stderr_read, if stderr.is_none() => stderr = Some(result.unwrap_or_else(|error| throw_rg_pipe_error(&error))),
             result = child.wait(), if status.is_none() => status = Some(result.map_err(|error| ToolError::new(error.to_string()))?),
             () = super::wait_for_abort(signal) => {
                 signal = None;
@@ -679,10 +679,10 @@ fn check_rg_exit(
     Ok(search_errors)
 }
 
-fn throw_rg_pipe_error(error: io::Error) -> ! {
+fn throw_rg_pipe_error(error: &io::Error) -> ! {
     // Readline and stderr stream errors escape the tool as uncaught errors.
     crate::utils::uncaught::throw_native_uncaught(NativeNodeError::from(
-        pi_js_compat::node_fs::node_stream_error_record(&error, "read"),
+        pi_js_compat::node_fs::node_stream_error_record(error, "read"),
     ))
 }
 

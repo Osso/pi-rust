@@ -99,7 +99,7 @@ impl ServerHub {
             return Ok(());
         }
         let machine = self.own_machine()?;
-        self.publish(frame_object([
+        self.publish(&frame_object([
             ("type", JsValue::String("machine_updated".into())),
             ("machine", machine),
         ]));
@@ -145,12 +145,12 @@ impl ServerHub {
     /// Registers a spoke. A live link with the same host ID remains authoritative.
     pub fn register(
         &mut self,
-        host_id: JsString,
+        host_id: &JsString,
         server_instance_id: JsString,
         write: HubWrite,
         home: Option<JsString>,
     ) -> Option<HubLinkToken> {
-        let host_id = encode_node_utf8(&host_id);
+        let host_id = encode_node_utf8(host_id);
         if self.links.get(&host_id).is_some_and(|link| link.online) {
             return None;
         }
@@ -234,7 +234,7 @@ impl ServerHub {
         link.pending.clear();
         for (client_id, request_id, command, host_id) in failures {
             if let Some(client) = self.clients.get(&client_id) {
-                client.send(machine_offline_response(request_id, command, host_id));
+                client.send(machine_offline_response(request_id, command, &host_id));
             }
         }
         self.publish_machine_for(&token.host_id);
@@ -436,7 +436,7 @@ impl ServerHub {
             return;
         };
         self.store_snapshot(token, scope, snapshot);
-        self.publish(frame_object([
+        self.publish(&frame_object([
             ("type", JsValue::String("resync_required".into())),
             ("scope", JsValue::String(scope.into())),
             ("hostId", JsValue::String(host_id.into())),
@@ -458,7 +458,7 @@ impl ServerHub {
         let Some(host_id) = self.update_snapshot_from_event(token, frame) else {
             return;
         };
-        self.publish(add_host_id(frame.clone(), &host_id));
+        self.publish(&add_host_id(frame.clone(), &host_id));
     }
 
     fn update_snapshot_from_event(&mut self, token: &HubLinkToken, frame: &JsValue) -> Option<String> {
@@ -516,14 +516,14 @@ impl ServerHub {
 
     fn publish_machine_for(&self, host_id: &str) {
         if let Some(link) = self.links.get(host_id) {
-            self.publish(frame_object([
+            self.publish(&frame_object([
                 ("type", JsValue::String("machine_updated".into())),
                 ("machine", Self::machine(link)),
             ]));
         }
     }
 
-    fn publish(&self, frame: JsValue) {
+    fn publish(&self, frame: &JsValue) {
         for listener in &self.listeners {
             listener(frame.clone());
         }
@@ -587,7 +587,7 @@ fn add_stale_host(frame: JsValue, host_id: &str, stale: bool) -> JsValue {
     frame
 }
 
-fn machine_offline_response(request_id: Option<JsValue>, command: String, host_id: String) -> JsValue {
+fn machine_offline_response(request_id: Option<JsValue>, command: String, host_id: &str) -> JsValue {
     let mut response = JsObject::new();
     response.insert("type".into(), JsValue::String("response".into()));
     if let Some(request_id) = request_id {
@@ -595,7 +595,7 @@ fn machine_offline_response(request_id: Option<JsValue>, command: String, host_i
     }
     response.insert("command".into(), JsValue::String(command.into()));
     response.insert("success".into(), JsValue::Bool(false));
-    response.insert("hostId".into(), JsValue::String(host_id.clone().into()));
+    response.insert("hostId".into(), JsValue::String(host_id.into()));
     response.insert(
         "error".into(),
         frame_object([

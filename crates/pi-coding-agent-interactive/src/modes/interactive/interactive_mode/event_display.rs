@@ -139,10 +139,10 @@ impl InteractiveMode {
                     wake();
                 }
             }
-            AgentSessionEvent::CompactionStart(event) => self.handle_compaction_start_display(event),
-            AgentSessionEvent::CompactionEnd(event) => self.handle_compaction_end_display(*event),
-            AgentSessionEvent::AutoRetryStart(event) => self.handle_retry_start_display(event),
-            AgentSessionEvent::AutoRetryEnd(event) => self.handle_retry_end_display(event),
+            AgentSessionEvent::CompactionStart(event) => self.handle_compaction_start_display(&event),
+            AgentSessionEvent::CompactionEnd(event) => self.handle_compaction_end_display(&event),
+            AgentSessionEvent::AutoRetryStart(event) => self.handle_retry_start_display(&event),
+            AgentSessionEvent::AutoRetryEnd(event) => self.handle_retry_end_display(&event),
             AgentSessionEvent::ProviderStreamRetry(event) => {
                 let message = Self::format_provider_stream_retry_message(&event.retry);
                 self.chat_container.borrow_mut().add_child(component(Text::new(
@@ -188,20 +188,20 @@ impl InteractiveMode {
             AgentEvent::ModelRequestStart | AgentEvent::ModelRequestEnd => {
                 self.ui.request_render();
             }
-            AgentEvent::MessageStart { message } => self.handle_message_start_display(message, runtime_message_marker),
-            AgentEvent::MessageUpdate { message, .. } => self.handle_message_update_display(message, visible_delta),
-            AgentEvent::MessageEnd { message } => self.handle_message_end_display(message, runtime_message_marker),
+            AgentEvent::MessageStart { message } => self.handle_message_start_display(&message, runtime_message_marker),
+            AgentEvent::MessageUpdate { message, .. } => self.handle_message_update_display(&message, visible_delta),
+            AgentEvent::MessageEnd { message } => self.handle_message_end_display(&message, runtime_message_marker),
             AgentEvent::ToolExecutionStart {
                 tool_call_id,
                 tool_name,
                 args,
                 started_at,
-            } => self.handle_tool_start_display(tool_call_id, tool_name, args, started_at),
+            } => self.handle_tool_start_display(&tool_call_id, &tool_name, args, started_at),
             AgentEvent::ToolExecutionUpdate {
                 tool_call_id,
                 partial_result,
                 ..
-            } => self.handle_tool_update_display(tool_call_id, partial_result),
+            } => self.handle_tool_update_display(&tool_call_id, partial_result),
             AgentEvent::ToolExecutionEnd {
                 tool_call_id,
                 result,
@@ -209,7 +209,7 @@ impl InteractiveMode {
                 started_at,
                 finished_at,
                 ..
-            } => self.handle_tool_end_display(tool_call_id, result, is_error, started_at, finished_at),
+            } => self.handle_tool_end_display(&tool_call_id, result, is_error, started_at, finished_at),
             AgentEvent::AgentEnd { .. } => {}
             AgentEvent::TurnStart => {}
             AgentEvent::TurnEnd { .. } => {}
@@ -240,12 +240,12 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
-    pub(super) fn handle_message_update_display(&self, message: AgentMessage, visible_delta: bool) {
+    pub(super) fn handle_message_update_display(&self, message: &AgentMessage, visible_delta: bool) {
         if !visible_delta {
             return;
         }
         let streaming = self.interaction.streaming_component.borrow().clone();
-        if let (Some(streaming), AgentMessage::Assistant(assistant)) = (streaming, &message) {
+        if let (Some(streaming), AgentMessage::Assistant(assistant)) = (streaming, message) {
             *self.interaction.streaming_message.borrow_mut() = Some((**assistant).clone());
             if let Some(component_value) = streaming
                 .borrow_mut()
@@ -299,7 +299,7 @@ impl InteractiveMode {
 
     pub(super) fn handle_message_end_display(
         &self,
-        message: AgentMessage,
+        message: &AgentMessage,
         runtime_message_marker: Option<RuntimeMessageMarker>,
     ) {
         self.footer.borrow_mut().invalidate();
@@ -313,7 +313,7 @@ impl InteractiveMode {
             self.ui.request_render();
             return;
         }
-        if let AgentMessage::Assistant(assistant) = &message
+        if let AgentMessage::Assistant(assistant) = message
             && self.interaction.streaming_component.borrow().is_some()
         {
             let assistant = (**assistant).clone();
@@ -339,21 +339,21 @@ impl InteractiveMode {
 
     pub(super) fn handle_tool_start_display(
         &self,
-        tool_call_id: String,
-        tool_name: String,
+        tool_call_id: &str,
+        tool_name: &str,
         args: JsValue,
         started_at: f64,
     ) {
         self.interaction
             .executing_tool_names
             .borrow_mut()
-            .insert(tool_call_id.clone().into(), tool_name.clone());
+            .insert(tool_call_id.into(), tool_name.to_owned());
         self.interaction
             .executing_tool_started_at
             .borrow_mut()
-            .insert((tool_call_id.clone()).into(), started_at);
-        self.ensure_tool_component(&tool_name, &tool_call_id, args);
-        if let Some(tool) = self.pending_tools.borrow().get(&tool_call_id).cloned() {
+            .insert(tool_call_id.into(), started_at);
+        self.ensure_tool_component(tool_name, tool_call_id, args);
+        if let Some(tool) = self.pending_tools.borrow().get(tool_call_id).cloned() {
             tool.borrow_mut()
                 .mark_execution_started(started_at, ToolExecutionStartOptions::default());
         }
@@ -364,10 +364,10 @@ impl InteractiveMode {
 
     pub(super) fn handle_tool_update_display(
         &self,
-        tool_call_id: String,
+        tool_call_id: &str,
         partial_result: pi_agent_core::agent::types::AgentToolResult,
     ) {
-        let tool = self.pending_tools.borrow().get(&tool_call_id).cloned();
+        let tool = self.pending_tools.borrow().get(tool_call_id).cloned();
         if let Some(tool) = tool {
             let mut tool = tool.borrow_mut();
             tool.update_result(
@@ -385,7 +385,7 @@ impl InteractiveMode {
 
     pub(super) fn handle_tool_end_display(
         &self,
-        tool_call_id: String,
+        tool_call_id: &str,
         result: pi_agent_core::agent::types::AgentToolResult,
         is_error: bool,
         started_at: f64,
@@ -394,8 +394,8 @@ impl InteractiveMode {
         self.interaction
             .completed_tool_timings
             .borrow_mut()
-            .insert((tool_call_id.clone()).into(), (started_at, finished_at));
-        let tool = self.pending_tools.borrow_mut().shift_remove(&tool_call_id);
+            .insert(tool_call_id.into(), (started_at, finished_at));
+        let tool = self.pending_tools.borrow_mut().shift_remove(tool_call_id);
         let had_component = tool.is_some();
         if let Some(tool) = tool {
             let mut tool = tool.borrow_mut();
@@ -413,11 +413,11 @@ impl InteractiveMode {
         self.interaction
             .executing_tool_names
             .borrow_mut()
-            .shift_remove(&tool_call_id);
+            .shift_remove(tool_call_id);
         self.interaction
             .executing_tool_started_at
             .borrow_mut()
-            .shift_remove(&tool_call_id);
+            .shift_remove(tool_call_id);
         self.stop_tool_waiting_timer_if_idle();
         self.set_default_working_message("Thinking...");
         self.set_working_message_for_active_tools();
@@ -428,10 +428,10 @@ impl InteractiveMode {
 
     pub(super) fn handle_message_start_display(
         &self,
-        message: AgentMessage,
+        message: &AgentMessage,
         runtime_message_marker: Option<RuntimeMessageMarker>,
     ) {
-        match &message {
+        match message {
             AgentMessage::Assistant(assistant) => {
                 self.set_working_message_for_active_tools();
                 let mut component_value = AssistantMessageComponent::new(
@@ -453,15 +453,15 @@ impl InteractiveMode {
                 self.ui.request_render();
             }
             AgentMessage::Custom(_) => {
-                self.add_message_to_chat(&message, false);
+                self.add_message_to_chat(message, false);
                 self.ui.request_render();
             }
             AgentMessage::User(_) => {
                 if crate::core::runtime_message_markers::is_duplicate_turn_guard_message(None, runtime_message_marker) {
                     return;
                 }
-                if !self.consume_prepared_user_message(&message) {
-                    self.add_message_to_chat(&message, false);
+                if !self.consume_prepared_user_message(message) {
+                    self.add_message_to_chat(message, false);
                 }
                 self.update_pending_messages_display();
                 self.ui.request_render();
@@ -485,7 +485,7 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
-    pub(super) fn handle_compaction_start_display(&self, event: crate::core::agent_session::CompactionStartEvent) {
+    pub(super) fn handle_compaction_start_display(&self, event: &crate::core::agent_session::CompactionStartEvent) {
         self.stop_working_loader();
         if self.settings(|settings| settings.get_show_terminal_progress()) {
             self.ui.terminal().borrow_mut().set_progress(true);
@@ -520,7 +520,7 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
-    pub(super) fn handle_compaction_end_display(&self, event: crate::core::agent_session::CompactionEndEvent) {
+    pub(super) fn handle_compaction_end_display(&self, event: &crate::core::agent_session::CompactionEndEvent) {
         if self.settings(|settings| settings.get_show_terminal_progress()) {
             self.ui.terminal().borrow_mut().set_progress(false);
         }
@@ -561,14 +561,15 @@ impl InteractiveMode {
         *self.interaction.auto_compaction_source_hint.borrow_mut() = None;
         self.sync_working_loader_visibility();
         if let Some(mode) = with_mode(self.ui_id.get(), |mode| mode) {
+            let will_retry = event.will_retry;
             tokio::task::spawn_local(async move {
-                mode.flush_compaction_queue(event.will_retry).await;
+                mode.flush_compaction_queue(will_retry).await;
             });
         }
         self.ui.request_render();
     }
 
-    pub(super) fn handle_retry_start_display(&self, event: crate::core::agent_session::AutoRetryStartEvent) {
+    pub(super) fn handle_retry_start_display(&self, event: &crate::core::agent_session::AutoRetryStartEvent) {
         let previous_escape = self.default_editor.borrow().on_escape.clone();
         *self.interaction.retry_escape_handler.borrow_mut() = previous_escape;
         let session = self.session();
@@ -613,7 +614,7 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
-    pub(super) fn handle_retry_end_display(&self, event: crate::core::agent_session::AutoRetryEndEvent) {
+    pub(super) fn handle_retry_end_display(&self, event: &crate::core::agent_session::AutoRetryEndEvent) {
         if let Some(handler) = self.interaction.retry_escape_handler.borrow_mut().take() {
             self.default_editor.borrow_mut().on_escape = Some(handler);
         }

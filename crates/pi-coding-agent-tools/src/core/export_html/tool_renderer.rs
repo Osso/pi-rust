@@ -102,7 +102,7 @@ fn is_blank_rendered_line(line: &JsString) -> bool {
     strip_ansi_escapes(line).trim().is_empty()
 }
 
-fn trim_rendered_result_lines(lines: Vec<JsString>) -> Vec<JsString> {
+fn trim_rendered_result_lines(lines: &[JsString]) -> Vec<JsString> {
     let mut start = 0;
     let mut end = lines.len();
     while start < end && is_blank_rendered_line(&lines[start]) {
@@ -182,7 +182,7 @@ impl ToolHtmlRenderer for ExtensionToolHtmlRenderer {
             .borrow_mut()
             .rendered_result_components
             .insert(tool_call_id.to_owned(), Rc::clone(&collapsed_component));
-        let collapsed = ansi_lines_to_html(&trim_rendered_result_lines(render_component(
+        let collapsed = ansi_lines_to_html(&trim_rendered_result_lines(&render_component(
             &collapsed_component,
             self.width,
         )));
@@ -210,7 +210,7 @@ impl ToolHtmlRenderer for ExtensionToolHtmlRenderer {
             .borrow_mut()
             .rendered_result_components
             .insert(tool_call_id.to_owned(), Rc::clone(&expanded_component));
-        let expanded = ansi_lines_to_html(&trim_rendered_result_lines(render_component(
+        let expanded = ansi_lines_to_html(&trim_rendered_result_lines(&render_component(
             &expanded_component,
             self.width,
         )));

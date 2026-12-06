@@ -23,7 +23,7 @@ pub struct InitialMessageResult {
 
 /// Combine stdin content, `@file` text, and the first CLI message into a single
 /// initial prompt. The first message is shifted off `parsed.messages`.
-pub fn build_initial_message(input: InitialMessageInput<'_>) -> InitialMessageResult {
+pub fn build_initial_message(input: &mut InitialMessageInput<'_>) -> InitialMessageResult {
     let mut parts: Vec<JsString> = Vec::new();
     if let Some(stdin_content) = input.stdin_content {
         parts.push(stdin_content.into());

@@ -737,7 +737,7 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
                 current_line = tracker.get_active_codes();
             }
 
-            let mut broken = break_long_word(&token, width, &mut tracker, std::mem::take(&mut current_line));
+            let mut broken = break_long_word(&token, width, &mut tracker, &std::mem::take(&mut current_line));
             current_line = broken.pop().unwrap_or_default();
             wrapped.extend(broken);
             current_visible_length = visible_width(&current_line);
@@ -784,7 +784,7 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
     }
 }
 
-fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker, prefix: JsString) -> Vec<JsString> {
+fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker, prefix: &JsString) -> Vec<JsString> {
     let mut lines: Vec<JsString> = Vec::new();
     let mut current_line = prefix.units().to_vec();
     let mut current_width = 0;

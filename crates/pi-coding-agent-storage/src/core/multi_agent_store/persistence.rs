@@ -50,7 +50,7 @@ impl MultiAgentStore {
         for agent in state.agents {
             if let Ok(agent) = js_json::from_value::<AgentSnapshot>(&agent) {
                 validate_agent_paths(&agent)?;
-                let restored = restore_agent_snapshot(agent);
+                let restored = restore_agent_snapshot(&agent);
                 current.agent_order.push(restored.id.clone());
                 current.agents.insert(restored.id.clone(), restored);
             }
@@ -75,10 +75,10 @@ impl MultiAgentStore {
 
     pub(super) fn put_mailbox_message(
         &self,
-        message: AgentMailboxMessage,
+        message: &AgentMailboxMessage,
         fields: &[&str],
     ) -> Result<(), MultiAgentStoreError> {
-        if self.mailbox_message_is_expired(&message)? {
+        if self.mailbox_message_is_expired(message)? {
             return Ok(());
         }
         let persistence = {
@@ -90,7 +90,7 @@ impl MultiAgentStore {
             state.persistence.clone()
         };
         if let Some(target) = persistence {
-            let value = encode_mailbox_constructor(&message, fields)?;
+            let value = encode_mailbox_constructor(message, fields)?;
             upsert_multi_agent_mailbox_message(&target.control_db_path, &target.session_path, &message.id, &value)?;
         }
         Ok(())
@@ -302,11 +302,11 @@ impl MultiAgentStore {
     pub(super) fn update_agent_metadata(
         &self,
         current: &AgentNode,
-        updates: MetadataUpdate,
+        updates: &MetadataUpdate,
         activity_ownership: Option<&AgentCurrentActivityOwner>,
     ) -> Result<AgentNode, MultiAgentStoreError> {
         let updated_at = self.now()?;
-        let persisted = self.persist_agent_metadata(current, &updates, &updated_at, activity_ownership)?;
+        let persisted = self.persist_agent_metadata(current, updates, &updated_at, activity_ownership)?;
         let persistence = self.lock().persistence.is_some();
         if persistence && persisted.is_none() {
             return Err(MultiAgentStoreError::new(js_format!(
@@ -352,7 +352,7 @@ impl MultiAgentStore {
         self.record_lifecycle_notification(
             agent,
             format_completion_notification_body(agent),
-            copy_file_refs(agent.result.as_ref().and_then(|result| result.file_refs.as_deref())),
+            agent.result.as_ref().and_then(|result| result.file_refs.as_deref()),
             completion_notification_thread_id(&agent.id),
         )
     }
@@ -363,7 +363,7 @@ impl MultiAgentStore {
         self.record_lifecycle_notification(
             agent,
             format_failure_notification_body(agent),
-            copy_file_refs(agent.result.as_ref().and_then(|result| result.file_refs.as_deref())),
+            agent.result.as_ref().and_then(|result| result.file_refs.as_deref()),
             failed_notification_thread_id(&agent.id),
         )
     }
@@ -382,7 +382,7 @@ impl MultiAgentStore {
         &self,
         agent: &AgentNode,
         body: JsString,
-        file_refs: Option<Vec<AgentFileReference>>,
+        file_refs: Option<&[AgentFileReference]>,
         thread_id: JsString,
     ) -> Result<(), MultiAgentStoreError> {
         let timestamp = self.now()?;
@@ -404,7 +404,6 @@ impl MultiAgentStore {
             to_agent_id: agent.parent_id.clone().unwrap_or_else(|| MAIN_THREAD_AGENT_ID.into()),
             updated_at: Some(timestamp),
             file_refs: file_refs
-                .as_ref()
                 .map(js_json::to_value)
                 .transpose()
                 .map_err(|error| MultiAgentStoreError::new(error.to_string()))?,
@@ -412,7 +411,7 @@ impl MultiAgentStore {
             from_user: None,
             error: None,
         };
-        self.put_mailbox_message(message.clone(), LIFECYCLE_MESSAGE_FIELDS)?;
+        self.put_mailbox_message(&message, LIFECYCLE_MESSAGE_FIELDS)?;
         self.notify_lifecycle_notification_listeners(&message)?;
         Ok(())
     }

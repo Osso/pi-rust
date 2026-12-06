@@ -170,7 +170,7 @@ impl QuestionPanel {
             cancelled,
             answered_by: None,
         };
-        if self.race.settle(result.clone()) {
+        if self.race.settle(&result) {
             self.done.call(Some(panel_result_to_value(&result)));
         }
     }
@@ -532,12 +532,12 @@ mod supervisor_race_tests {
     #[test]
     fn first_local_answer_rejects_a_later_supervisor_answer() {
         let race = QuestionRace::default();
-        assert!(race.settle(PanelResult {
+        assert!(race.settle(&PanelResult {
             answers: json!({"Question?":"local"}),
             cancelled: false,
             answered_by: None,
         }));
-        assert!(!race.settle(PanelResult {
+        assert!(!race.settle(&PanelResult {
             answers: json!({"Question?":"remote"}),
             cancelled: false,
             answered_by: Some("supervisor".into()),

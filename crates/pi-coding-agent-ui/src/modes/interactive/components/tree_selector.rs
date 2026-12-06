@@ -397,7 +397,7 @@ pub struct TreeList {
 
 impl TreeList {
     pub fn new(
-        tree: Vec<SessionTreeNode>,
+        tree: &[SessionTreeNode],
         current_leaf_id: Option<JsString>,
         max_visible_lines: f64,
         initial_selected_id: Option<JsString>,
@@ -425,7 +425,7 @@ impl TreeList {
             on_cancel: None,
             on_label_edit: None,
         };
-        list.flat_nodes = list.flatten_tree(&tree);
+        list.flat_nodes = list.flatten_tree(tree);
         list.build_active_path();
         list.apply_filter();
 
@@ -490,7 +490,7 @@ impl TreeList {
 
     fn collect_active_descendants(
         roots: &[SessionTreeNode],
-        leaf_id: Option<JsString>,
+        leaf_id: Option<&JsString>,
     ) -> HashMap<*const SessionTreeNode, bool> {
         let mut contains_active: HashMap<*const SessionTreeNode, bool> = HashMap::new();
         {
@@ -503,7 +503,7 @@ impl TreeList {
                 }
             }
             for node in all_nodes.into_iter().rev() {
-                let mut has = leaf_id.as_ref() == node.entry.id();
+                let mut has = leaf_id == node.entry.id();
                 for child in &node.children {
                     if contains_active[&std::ptr::from_ref(child)] {
                         has = true;
@@ -567,7 +567,7 @@ impl TreeList {
         let mut result = Vec::new();
         self.tool_call_map.clear();
 
-        let contains_active = Self::collect_active_descendants(roots, self.current_leaf_id.clone());
+        let contains_active = Self::collect_active_descendants(roots, self.current_leaf_id.as_ref());
 
         let multiple_roots = roots.len() > 1;
         let mut ordered_roots: Vec<&SessionTreeNode> = roots.iter().collect();
@@ -1869,7 +1869,7 @@ impl TreeSelectorComponent {
         let max_visible_lines = js_math_max(5.0, (terminal_height / 2.0).floor());
         let is_empty = tree.is_empty();
         let mut tree_list = TreeList::new(
-            tree,
+            &tree,
             current_leaf_id,
             max_visible_lines,
             initial_selected_id,
@@ -2085,7 +2085,7 @@ mod lossless_tests {
             label_timestamp: None,
         };
         let mut tree = TreeList::new(
-            vec![node("root", None, vec![node("child", Some("root"), vec![])])],
+            &[node("root", None, vec![node("child", Some("root"), vec![])])],
             Some("root".into()),
             1.0,
             None,
@@ -2116,7 +2116,7 @@ mod lossless_tests {
             ..Default::default()
         };
         let mut list = ResourceList::new(
-            resolved,
+            &resolved,
             settings.clone(),
             &"/project".into(),
             &"/agent".into(),

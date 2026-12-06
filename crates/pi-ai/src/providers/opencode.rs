@@ -20,7 +20,7 @@ pub fn opencode_provider() -> Arc<dyn Provider> {
     api.insert("openai-completions".to_owned(), Arc::new(open_ai_completions_api()));
     api.insert("openai-responses".to_owned(), Arc::new(open_ai_responses_api()));
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "opencode",
             name: "OpenCode Zen",
             base_url: None,

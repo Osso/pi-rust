@@ -482,7 +482,7 @@ impl WaitState {
         match event {
             Some(StreamEvent::Data(stream, bytes)) => {
                 let overflow = match &self.sink {
-                    OutputSink::Capture => append(&mut self.output, stream, bytes, self.max_bytes),
+                    OutputSink::Capture => append(&mut self.output, stream, &bytes, self.max_bytes),
                     OutputSink::Stream(on_data) => {
                         on_data(stream, &bytes)
                             .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
@@ -565,7 +565,7 @@ fn exit_signal_number(_status: &std::process::ExitStatus) -> Option<i32> {
     None
 }
 
-fn append(output: &mut ProcessOutput, stream: ProcessStream, bytes: Vec<u8>, max_bytes: Option<usize>) -> bool {
+fn append(output: &mut ProcessOutput, stream: ProcessStream, bytes: &[u8], max_bytes: Option<usize>) -> bool {
     let output = match stream {
         ProcessStream::Stdout => &mut output.stdout,
         ProcessStream::Stderr => &mut output.stderr,

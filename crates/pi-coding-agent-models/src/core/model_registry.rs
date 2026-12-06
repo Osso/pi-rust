@@ -594,7 +594,7 @@ impl ModelRegistry {
                         }
                     }
                     Ok(None) => {}
-                    Err(error) => state.error = Some(self.load_error(error)),
+                    Err(error) => state.error = Some(self.load_error(&error)),
                 }
             }
         }
@@ -704,7 +704,7 @@ impl ModelRegistry {
             return Ok((JsObject::new(), PoolConfigs::new()));
         }
         let bytes = std::fs::read(os_path)
-            .map_err(|error| self.load_error(pi_js_compat::node_fs::node_read_error(&error, path)))?;
+            .map_err(|error| self.load_error(&pi_js_compat::node_fs::node_read_error(&error, path)))?;
         // Node's UTF-8 file ingress repairs malformed bytes before JSON.parse.
         let content = String::from_utf8_lossy(&bytes);
         let value = js_json::parse_lossless(crate::utils::json::strip_json_comments(&content))
@@ -722,11 +722,11 @@ impl ModelRegistry {
             .and_then(JsValue::as_object)
             .expect("validated providers")
             .clone();
-        validate_config(&providers).map_err(|error| self.load_error(error))?;
-        let pool_configs = parse_pool_configs(&value).map_err(|error| self.load_error(error))?;
+        validate_config(&providers).map_err(|error| self.load_error(&error))?;
+        let pool_configs = parse_pool_configs(&value).map_err(|error| self.load_error(&error))?;
         Ok((providers, pool_configs))
     }
-    fn load_error(&self, error: JsString) -> JsString {
+    fn load_error(&self, error: &JsString) -> JsString {
         js_format!(
             "Failed to load models.json: {}\n\nFile: {}",
             error,

@@ -56,7 +56,7 @@ impl AgentSession {
 
     pub(super) fn refresh_tool_registry(
         &self,
-        active_tool_names: Option<Vec<String>>,
+        active_tool_names: Option<&[String]>,
         include_all_extension_tools: bool,
     ) -> Result<(), AgentSessionError> {
         let previous_registry_names: HashSet<String> = lock(&self.inner.tool_registry).keys().cloned().collect();
@@ -93,8 +93,8 @@ impl AgentSession {
             .collect::<IndexMap<_, _>>();
 
         let mut next_active_tool_names = active_tool_names
-            .clone()
-            .unwrap_or_else(|| previous_active_tool_names.clone())
+            .unwrap_or(&previous_active_tool_names)
+            .to_vec()
             .into_iter()
             .filter(|name| is_allowed(name))
             .collect::<Vec<_>>();

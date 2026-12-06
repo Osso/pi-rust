@@ -16,7 +16,7 @@ pub fn opencode_go_provider() -> Arc<dyn Provider> {
     api.insert("anthropic-messages".to_owned(), Arc::new(anthropic_messages_api()));
     api.insert("openai-completions".to_owned(), Arc::new(open_ai_completions_api()));
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "opencode-go",
             name: "OpenCode Zen Go",
             base_url: None,

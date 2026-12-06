@@ -128,7 +128,7 @@ impl SessionManager {
             Some(dir) => resolve(dir)?,
             None => get_default_session_dir(&resolved_target_cwd, None)?,
         };
-        fs::create_dir_all(encode_node_utf8(&dir)).map_err(|cause| filesystem_error(cause, "mkdir", &dir))?;
+        fs::create_dir_all(encode_node_utf8(&dir)).map_err(|cause| filesystem_error(&cause, "mkdir", &dir))?;
 
         let options = options.unwrap_or_default();
         if let Some(id) = options.id.as_ref() {

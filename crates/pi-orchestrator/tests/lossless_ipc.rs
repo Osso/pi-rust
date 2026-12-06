@@ -43,7 +43,7 @@ async fn lone_surrogate_cwd_label_and_id_survive_spawn_persist_list_over_real_ip
     let instance_id = id.clone();
     let supervisor = OrchestratorSupervisor::new(
         storage.clone(),
-        radius,
+        &radius,
         SupervisorOptions {
             now: Arc::new(|| "2026-10-22T00:00:00.000Z".into()),
             id: Arc::new(move || Ok(instance_id.clone())),

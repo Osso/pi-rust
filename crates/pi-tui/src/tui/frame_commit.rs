@@ -122,7 +122,7 @@ fn random_debug_suffix() -> String {
 fn format_render_debug(
     state: &RenderFrameState,
     frame: &CommitFrame<'_>,
-    diff: RenderDebug,
+    diff: &RenderDebug,
     buffer: &JsString,
 ) -> String {
     let cursor = serde_json::to_string(&frame.cursor_pos).expect("serialize cursor position");
@@ -154,7 +154,7 @@ fn write_render_debug(state: &RenderFrameState, frame: &CommitFrame<'_>, diff: R
     let millis = pi_js_compat::date::js_now_millis() as i64;
     let suffix = random_debug_suffix();
     let path = directory.join(format!("render-{millis}-{suffix}.log"));
-    let data = format_render_debug(state, frame, diff, buffer);
+    let data = format_render_debug(state, frame, &diff, buffer);
     std::fs::write(path, data).expect("write TUI debug dump");
 }
 
@@ -262,7 +262,7 @@ pub(crate) struct CommitFrame<'a> {
 pub(crate) fn commit_rendered_frame(
     base: &TuiBase,
     frame_state: &RefCell<RenderFrameState>,
-    frame: CommitFrame<'_>,
+    frame: &CommitFrame<'_>,
 ) -> Result<bool, CallbackError> {
     let mut state = frame_state.borrow_mut();
     let CommitFrame {
@@ -271,7 +271,7 @@ pub(crate) fn commit_rendered_frame(
         width,
         height,
         ..
-    } = frame;
+    } = *frame;
     let width_changed = state.previous_width != 0 && state.previous_width != width as i64;
     let height_changed = state.previous_height != 0 && state.previous_height != height as i64;
     let previous_buffer_length = if state.previous_height > 0 {
@@ -288,7 +288,7 @@ pub(crate) fn commit_rendered_frame(
     if let Some(committed) = commit_full_or_repaint(
         base,
         &mut state,
-        &frame,
+        frame,
         width_changed,
         height_changed,
         prev_viewport_top,
@@ -309,7 +309,7 @@ pub(crate) fn commit_rendered_frame(
         return Ok(commit_deleted_lines(
             base,
             &mut state,
-            &frame,
+            frame,
             first_changed,
             last_changed,
             prev_viewport_top,
@@ -320,12 +320,12 @@ pub(crate) fn commit_rendered_frame(
         return Ok(commit_offscreen_change(
             base,
             &mut state,
-            &frame,
+            frame,
             first_changed,
             prev_viewport_top,
         ));
     }
-    commit_changed_lines(base, state, &frame, changes, prev_viewport_top, hardware_cursor_row)
+    commit_changed_lines(base, state, frame, changes, prev_viewport_top, hardware_cursor_row)
 }
 
 fn commit_full_or_repaint(

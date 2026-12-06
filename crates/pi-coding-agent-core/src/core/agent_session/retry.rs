@@ -51,7 +51,7 @@ impl AgentSession {
         );
         let retry_after_ms = message.retry_after_ms.filter(|delay| delay.is_finite()).unwrap_or(0.0);
         let delay_ms = backoff_ms.max(retry_after_ms);
-        self.emit(AgentSessionEvent::AutoRetryStart(AutoRetryStartEvent {
+        self.emit(&AgentSessionEvent::AutoRetryStart(AutoRetryStartEvent {
             event_type: "auto_retry_start",
             attempt,
             max_attempts: settings.max_retries as u64,
@@ -69,7 +69,7 @@ impl AgentSession {
         *lock(&self.inner.retry_abort_controller) = None;
         if cancelled {
             let attempt = self.inner.retry_attempt.swap(0, Ordering::SeqCst);
-            self.emit(AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
+            self.emit(&AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
                 event_type: "auto_retry_end",
                 success: false,
                 attempt,
@@ -114,7 +114,7 @@ impl AgentSession {
     }
 
     pub fn notify_provider_retry(&self, retry: ProviderRetryEvent) {
-        self.emit(AgentSessionEvent::ProviderStreamRetry(ProviderStreamRetryEvent {
+        self.emit(&AgentSessionEvent::ProviderStreamRetry(ProviderStreamRetryEvent {
             event_type: "provider_stream_retry",
             retry,
         }));

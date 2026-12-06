@@ -176,7 +176,7 @@ fn register_search_tool(pi: &ExtensionApi, shared: &Shared) -> Result<(), Handle
                 .search(js_trim(&query))
                 .await
                 .map_err(|error| HandlerError::new(error.message))?;
-            text_result(output.text, output.details)
+            text_result(output.text, &output.details)
         })
     })))
 }
@@ -414,13 +414,13 @@ fn render_result(
     }
     details["steps"] = json!(rendered.steps);
     details["issues"] = json!(issues);
-    text_result(text, details)
+    text_result(text, &details)
 }
 
-fn text_result(text: String, details: Value) -> Result<AgentToolResult, HandlerError> {
+fn text_result(text: String, details: &Value) -> Result<AgentToolResult, HandlerError> {
     Ok(AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(text))],
-        details: Some(js_json::to_value(&details).map_err(|error| HandlerError::new(error.to_string()))?),
+        details: Some(js_json::to_value(details).map_err(|error| HandlerError::new(error.to_string()))?),
         is_error: None,
         terminate: None,
     })

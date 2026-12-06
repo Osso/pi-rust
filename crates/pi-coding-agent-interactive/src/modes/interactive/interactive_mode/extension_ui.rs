@@ -116,14 +116,14 @@ impl InteractiveMode {
                 timeout,
                 signal,
                 respond,
-            } => self.show_select_request(title, options, timeout, signal, respond),
+            } => self.show_select_request(&title, options, timeout, signal, respond),
             UiRequest::Confirm {
                 title,
                 message,
                 timeout,
                 signal,
                 respond,
-            } => self.show_confirm_request(title, message, timeout, signal, respond),
+            } => self.show_confirm_request(&title, &message, timeout, signal, respond),
             UiRequest::Input {
                 title,
                 placeholder,
@@ -131,12 +131,12 @@ impl InteractiveMode {
                 secret,
                 signal,
                 respond,
-            } => self.show_input_request(title, placeholder, timeout, secret, signal, respond),
+            } => self.show_input_request(&title, placeholder.as_ref(), timeout, secret, signal, respond),
             UiRequest::Editor {
                 title,
                 prefill,
                 respond,
-            } => self.show_editor_request(title, prefill, respond),
+            } => self.show_editor_request(&title, prefill.as_ref(), respond),
             _ => unreachable!("not an extension dialog request"),
         }
     }
@@ -334,7 +334,7 @@ impl InteractiveMode {
 
     pub(super) fn show_select_request(
         &self,
-        title: JsString,
+        title: &JsString,
         options: Vec<JsString>,
         timeout: Option<f64>,
         signal: Option<AbortSignal>,
@@ -342,7 +342,7 @@ impl InteractiveMode {
     ) {
         self.open_standard_extension_dialog(signal, respond, Some, None, |on_select, on_cancel| {
             component(ExtensionSelectorComponent::new(
-                &title,
+                title,
                 options,
                 on_select,
                 on_cancel,
@@ -353,8 +353,8 @@ impl InteractiveMode {
 
     pub(super) fn show_confirm_request(
         &self,
-        title: JsString,
-        message: JsString,
+        title: &JsString,
+        message: &JsString,
         timeout: Option<f64>,
         signal: Option<AbortSignal>,
         respond: tokio::sync::oneshot::Sender<bool>,
@@ -378,8 +378,8 @@ impl InteractiveMode {
 
     pub(super) fn show_input_request(
         &self,
-        title: JsString,
-        placeholder: Option<JsString>,
+        title: &JsString,
+        placeholder: Option<&JsString>,
         timeout: Option<f64>,
         secret: bool,
         signal: Option<AbortSignal>,
@@ -387,8 +387,8 @@ impl InteractiveMode {
     ) {
         self.open_standard_extension_dialog(signal, respond, Some, None, |on_submit, on_cancel| {
             component(ExtensionInputComponent::new(
-                &title,
-                placeholder.as_ref(),
+                title,
+                placeholder,
                 on_submit,
                 on_cancel,
                 ExtensionInputOptions {
@@ -405,16 +405,16 @@ impl InteractiveMode {
 
     pub(super) fn show_editor_request(
         &self,
-        title: JsString,
-        prefill: Option<JsString>,
+        title: &JsString,
+        prefill: Option<&JsString>,
         respond: tokio::sync::oneshot::Sender<Option<JsString>>,
     ) {
         self.open_standard_extension_dialog(None, respond, Some, None, |on_submit, on_cancel| {
             component(ExtensionEditorComponent::new(
                 Rc::new(InteractiveTuiHost(Rc::clone(&self.ui))),
                 self.keybindings.clone(),
-                &title,
-                prefill.as_ref(),
+                title,
+                prefill,
                 on_submit,
                 on_cancel,
                 crate::modes::interactive::components::extension_editor::ExtensionEditorOptions {

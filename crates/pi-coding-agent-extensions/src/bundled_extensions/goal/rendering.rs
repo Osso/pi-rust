@@ -123,7 +123,7 @@ impl SupervisorStatusController {
     /// `append`.
     pub fn append(
         &self,
-        ctx: ExtensionContext,
+        ctx: &ExtensionContext,
         message: impl Into<JsString>,
         review_at: Option<&str>,
         display_id: Option<&JsString>,
@@ -175,7 +175,7 @@ impl SupervisorStatusController {
     pub fn append_callback(self: &std::sync::Arc<Self>) -> AppendSupervisorStatus {
         let controller = std::sync::Arc::clone(self);
         std::sync::Arc::new(move |ctx, message, review_at, display_id| {
-            controller.append(ctx, message, review_at, display_id)
+            controller.append(&ctx, message, review_at, display_id)
         })
     }
 }

@@ -116,7 +116,7 @@ fn yaml_to_js_value(value: YamlValue) -> Result<JsValue, FrontmatterError> {
     match value {
         YamlValue::Null => Ok(JsValue::Null),
         YamlValue::Bool(value) => Ok(JsValue::Bool(value)),
-        YamlValue::Number(value) => Ok(yaml_number_to_js_value(value)),
+        YamlValue::Number(value) => Ok(yaml_number_to_js_value(&value)),
         YamlValue::String(value) => Ok(JsValue::String(value.into())),
         YamlValue::Sequence(values) => values
             .into_iter()
@@ -136,7 +136,7 @@ fn yaml_to_js_value(value: YamlValue) -> Result<JsValue, FrontmatterError> {
     }
 }
 
-fn yaml_number_to_js_value(value: serde_yaml_ng::Number) -> JsValue {
+fn yaml_number_to_js_value(value: &serde_yaml_ng::Number) -> JsValue {
     if let Some(value) = value.as_i64() {
         return JsValue::Number(value as f64);
     }

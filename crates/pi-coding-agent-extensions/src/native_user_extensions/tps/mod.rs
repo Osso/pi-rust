@@ -105,7 +105,7 @@ impl Observer {
         }
         let usage = Totals::from_messages(&event.messages);
         if usage.output > 0.0 {
-            let text = state.format_stats(elapsed, usage);
+            let text = state.format_stats(elapsed, &usage);
             drop(state);
             ctx.ui()?.notify(&text.into(), Some(NotifyType::Info))?;
         }

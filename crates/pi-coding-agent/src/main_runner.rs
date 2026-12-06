@@ -363,7 +363,7 @@ pub async fn prepare_initial_message(
     stdin_content: Option<&str>,
 ) -> Result<InitialMessageResult, JsString> {
     if parsed.file_args.is_empty() {
-        return Ok(build_initial_message(InitialMessageInput {
+        return Ok(build_initial_message(&mut InitialMessageInput {
             parsed,
             file_text: None,
             file_images: None,
@@ -380,7 +380,7 @@ pub async fn prepare_initial_message(
     )
     .await
     .map_err(|error| error.message().clone())?;
-    Ok(build_initial_message(InitialMessageInput {
+    Ok(build_initial_message(&mut InitialMessageInput {
         parsed,
         file_text: Some(&processed.text),
         file_images: Some(&processed.images),
@@ -894,9 +894,9 @@ fn build_main_extensions(
         is_agent_view_user_owned: Arc::clone(&interactive_view_is_user_owned),
     });
     let first_party_extension_factories = create_first_party_extension_factories(
-        orchestration.clone(),
+        orchestration.as_ref(),
         pi_ai::http::global_fetch(),
-        agent_dir.clone(),
+        agent_dir,
         Arc::new({
             let factories = Arc::clone(&runtime_extension_factories);
             move || factories.lock().expect("runtime extension factories").clone()

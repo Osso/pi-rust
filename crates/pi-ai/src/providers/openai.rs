@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `openai_provider()`.
 pub fn openai_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "openai",
             name: "OpenAI",
             base_url: Some("https://api.openai.com/v1"),

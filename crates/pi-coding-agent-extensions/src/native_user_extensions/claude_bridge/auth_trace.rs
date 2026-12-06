@@ -18,7 +18,7 @@ pub(super) fn record(profile: &AuthProfile, event: &str, source: Option<&str>) {
 }
 pub(super) fn record_failure(profile: &AuthProfile, text: &JsString) {
     if let Some(failure) = classify_failure(text) {
-        append_trace(profile, "oauth_failure", None, Some(failure));
+        append_trace(profile, "oauth_failure", None, Some(&failure));
     }
 }
 fn classify_failure(text: &JsString) -> Option<JsValue> {
@@ -168,7 +168,7 @@ fn profile_files(profile: &AuthProfile) -> JsValue {
         ("active", active),
     ])
 }
-fn append_trace(profile: &AuthProfile, event: &str, source: Option<&str>, failure: Option<JsValue>) {
+fn append_trace(profile: &AuthProfile, event: &str, source: Option<&str>, failure: Option<&JsValue>) {
     use pi_js_compat::js_json::{self, JsObject};
     use std::sync::{LazyLock, Mutex};
     static OBSERVATIONS: LazyLock<Mutex<std::collections::HashMap<String, String>>> =
@@ -179,12 +179,11 @@ fn append_trace(profile: &AuthProfile, event: &str, source: Option<&str>, failur
         if let Some(source) = source {
             observation.insert("source".into(), JsValue::String(source.into()));
         }
-        if let Some(failure) = &failure {
+        if let Some(failure) = failure {
             observation.insert("failure".into(), failure.clone());
         }
         observation.insert("files".into(), profile_files(profile));
         let kind = failure
-            .as_ref()
             .and_then(|f| f.get("kind"))
             .and_then(JsValue::as_string)
             .cloned()

@@ -173,7 +173,7 @@ fn start_or_join_pyrun_proxy(
     let target = target.clone();
     let worker_start = Arc::clone(&start);
     tokio::task::spawn_blocking(move || {
-        let result = start_pyrun_session_proxy(socket_path, target, executable);
+        let result = start_pyrun_session_proxy(&socket_path, &target, &executable);
         let _ = worker_start.result.set(result);
         worker_start.ready.notify_waiters();
     });
@@ -232,9 +232,9 @@ pub async fn ensure_pyrun_session_proxy_with_executable(
 }
 
 fn start_pyrun_session_proxy(
-    socket_path: PathBuf,
-    target: PyrunSessionProxyTarget,
-    executable: PathBuf,
+    socket_path: &Path,
+    target: &PyrunSessionProxyTarget,
+    executable: &Path,
 ) -> Result<(), JsString> {
     let log_path = socket_path.with_extension("log");
     let log = OpenOptions::new()
@@ -249,13 +249,13 @@ fn start_pyrun_session_proxy(
     let config = PyrunSessionProxyConfig {
         owner,
         runner_options: target.runner_options.clone(),
-        socket_path: socket_path.clone(),
+        socket_path: socket_path.to_path_buf(),
     };
     let config_json = js_json::to_value(&config).map_err(|error| JsString::from(error.to_string()))?;
-    let mut launcher = spawn_pyrun_session_proxy(&executable, &target, &log_path, log)?;
+    let mut launcher = spawn_pyrun_session_proxy(executable, target, &log_path, log)?;
     write_pyrun_session_proxy_config(&mut launcher, &config_json)?;
     let proxy_pid = read_launched_proxy_pid(&mut launcher)?;
-    wait_for_pyrun_session_proxy(proxy_pid, &socket_path, &log_path)
+    wait_for_pyrun_session_proxy(proxy_pid, socket_path, &log_path)
 }
 
 const PROXY_LAUNCH_SCRIPT: &str = r#"exec 4<&0; log=$1; shift; "$@" <&4 4<&- >>"$log" 2>&1 & echo $!"#;
@@ -850,7 +850,7 @@ fn dispatch_pyrun_session_reply(
         return Err(error);
     }
     if message_type == "pi_request" {
-        start_pyrun_session_pi_reply(message, writer, on_pi_request, failure);
+        start_pyrun_session_pi_reply(&message, writer, on_pi_request, failure);
         return Ok(());
     }
     if let Some(callback) = on_progress {
@@ -860,7 +860,7 @@ fn dispatch_pyrun_session_reply(
 }
 
 fn start_pyrun_session_pi_reply(
-    message: Value,
+    message: &Value,
     writer: &SharedWriter,
     on_pi_request: Option<&PiRequestHandler>,
     failure: &Arc<Mutex<Option<JsString>>>,

@@ -228,7 +228,7 @@ impl MissionController {
 
     fn set_mission(
         &self,
-        objective: JsString,
+        objective: &JsString,
         ctx: &ExtensionCommandContext,
         pi: &ExtensionApi,
         goal_work: &GoalWorkStarter,
@@ -247,13 +247,13 @@ impl MissionController {
             clear_goal(&cwd, &session)?;
         }
         ctx.ui()?
-            .notify(&(JsString::from("Mission set: ") + &objective), Some(NotifyType::Info))?;
+            .notify(&(JsString::from("Mission set: ") + objective), Some(NotifyType::Info))?;
         self.continue_mission(ctx, goal_work)
     }
 
     fn pause_mission(
         &self,
-        mission: Mission,
+        mission: &Mission,
         ctx: &ExtensionCommandContext,
         pi: &ExtensionApi,
     ) -> Result<(), HandlerError> {
@@ -279,7 +279,7 @@ impl MissionController {
 
     fn resume_mission(
         &self,
-        mission: Mission,
+        mission: &Mission,
         ctx: &ExtensionCommandContext,
         pi: &ExtensionApi,
         goal_work: &GoalWorkStarter,
@@ -333,7 +333,7 @@ impl MissionController {
         let mission = self.load_mission(ctx)?;
         let objective = JsString::join(rest.iter(), " ");
         if action == "set" && !objective.is_empty() {
-            return self.set_mission(objective, ctx, pi, goal_work);
+            return self.set_mission(&objective, ctx, pi, goal_work);
         }
         if !rest.is_empty() {
             return Self::notify_command_usage(ctx);
@@ -370,7 +370,7 @@ impl MissionController {
         }
         if action == "pause" {
             return match mission {
-                Some(mission) if !mission_is_paused(&mission) => self.pause_mission(mission, ctx, pi),
+                Some(mission) if !mission_is_paused(&mission) => self.pause_mission(&mission, ctx, pi),
                 _ => {
                     ctx.ui()?
                         .notify(&"No running mission to pause".into(), Some(NotifyType::Info))?;
@@ -380,7 +380,7 @@ impl MissionController {
         }
         if action == "resume" {
             return match mission {
-                Some(mission) if mission_is_paused(&mission) => self.resume_mission(mission, ctx, pi, goal_work),
+                Some(mission) if mission_is_paused(&mission) => self.resume_mission(&mission, ctx, pi, goal_work),
                 _ => {
                     ctx.ui()?
                         .notify(&"No paused mission to resume".into(), Some(NotifyType::Info))?;

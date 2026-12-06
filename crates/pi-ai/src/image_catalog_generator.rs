@@ -275,14 +275,14 @@ async fn fetch_and_parse(fetch: &dyn Fetch) -> Result<Vec<JsValue>, GeneratorErr
     parse_openrouter_image_models(&payload)
 }
 fn write_artifact(path: &Path, artifact: &[u8]) -> Result<(), GeneratorError> {
-    let mut file = std::fs::File::create(path).map_err(|error| filesystem_error(error, "open", path))?;
+    let mut file = std::fs::File::create(path).map_err(|error| filesystem_error(&error, "open", path))?;
     file.write_all(artifact)
-        .map_err(|error| filesystem_error(error, "write", path))
+        .map_err(|error| filesystem_error(&error, "write", path))
 }
 
-fn filesystem_error(error: std::io::Error, syscall: &str, path: &Path) -> GeneratorError {
+fn filesystem_error(error: &std::io::Error, syscall: &str, path: &Path) -> GeneratorError {
     let record =
-        pi_js_compat::node_fs::node_fs_error_record(&error, syscall, &JsString::from(path.to_string_lossy().as_ref()));
+        pi_js_compat::node_fs::node_fs_error_record(error, syscall, &JsString::from(path.to_string_lossy().as_ref()));
     let mut fields = String::from(" {\n");
     if let Some(errno) = record.errno {
         fields.push_str(&format!("  errno: {errno},\n"));

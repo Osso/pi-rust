@@ -842,8 +842,8 @@ fn build_search_result(
 }
 
 fn execute_search(
-    source: HistorySearchSource,
-    params: SearchCurrentSessionHistoryParams,
+    source: &HistorySearchSource,
+    params: &SearchCurrentSessionHistoryParams,
 ) -> Result<AgentToolResult, ToolError> {
     let query = params.query.trim();
     if query.is_empty() {
@@ -852,13 +852,13 @@ fn execute_search(
             source.kind.name()
         )));
     }
-    let options = parse_search_options(source.kind.name(), &params)?;
-    let mut indexed = index_searchable_entries(&source, &options)?;
+    let options = parse_search_options(source.kind.name(), params)?;
+    let mut indexed = index_searchable_entries(source, &options)?;
     let match_indexes = find_match_indexes(&indexed);
     let page = select_page(&match_indexes, &options, params.cursor.is_some());
-    let entries = read_page_entries(&source, &mut indexed, &options, &page)?;
+    let entries = read_page_entries(source, &mut indexed, &options, &page)?;
     let cursor = next_cursor(&options, match_indexes.len(), &page);
-    build_search_result(&source, query, match_indexes.len(), &page, cursor, entries)
+    build_search_result(source, query, match_indexes.len(), &page, cursor, entries)
 }
 
 impl ContextTool<Option<ExtensionContext>> for SearchCurrentSessionHistoryTool {
@@ -902,7 +902,7 @@ impl ContextTool<Option<ExtensionContext>> for SearchCurrentSessionHistoryTool {
             let source = resolve_history_source(source_kind, context.as_ref())?;
             let params: SearchCurrentSessionHistoryParams =
                 pi_js_compat::js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;
-            tokio::task::spawn_blocking(move || execute_search(source, params))
+            tokio::task::spawn_blocking(move || execute_search(&source, &params))
                 .await
                 .map_err(|error| ToolError::new(error.to_string()))?
         })
@@ -946,7 +946,7 @@ fn create_tool_definition(source: SearchSourceKind) -> ToolDefinition {
         SearchSourceKind::CurrentSession => SearchCurrentSessionHistoryTool::new(),
         SearchSourceKind::ParentSession => SearchCurrentSessionHistoryTool::parent(),
     };
-    let mut definition = crate::core::extensions::wrapper::context_tool_definition(Arc::new(tool));
+    let mut definition = crate::core::extensions::wrapper::context_tool_definition(&Arc::new(tool));
     let (prompt_snippet, prompt_guidelines) = match source {
         SearchSourceKind::CurrentSession => (PROMPT_SNIPPET, &PROMPT_GUIDELINES[..]),
         SearchSourceKind::ParentSession => (PARENT_PROMPT_SNIPPET, &PARENT_PROMPT_GUIDELINES[..]),

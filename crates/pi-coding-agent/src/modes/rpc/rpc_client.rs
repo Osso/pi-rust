@@ -457,7 +457,7 @@ fn validate_request_state(sync: &mut SyncState) -> Result<(), RpcClientError> {
     Ok(())
 }
 
-fn reject_pending(state: &mut SyncState, error: RpcClientError) {
+fn reject_pending(state: &mut SyncState, error: &RpcClientError) {
     for (_, sender) in state.pending.drain() {
         let _ = sender.send(Err(error.clone()));
     }
@@ -606,7 +606,7 @@ impl RpcClient {
             let error = RpcClientError::Stopped {
                 stderr: sync.stderr.clone(),
             };
-            reject_pending(&mut sync, error);
+            reject_pending(&mut sync, &error);
         }
 
         let result = self.terminate(&mut process).await;
@@ -718,7 +718,7 @@ impl RpcClient {
                 stderr: sync.stderr.clone(),
             };
             sync.exit_error = Some(error.clone());
-            reject_pending(&mut sync, error.clone());
+            reject_pending(&mut sync, &error);
             return Err(error);
         }
         Ok(PendingRequest { id, receiver })
@@ -803,12 +803,12 @@ impl RpcClient {
 
     pub async fn new_session(&self, parent_session: Option<JsString>) -> Result<CancelledResult, RpcClientError> {
         let response = self.send(RpcCommandBody::NewSession { parent_session }).await?;
-        response_data(response, "new_session")
+        response_data(&response, "new_session")
     }
 
     pub async fn get_state(&self) -> Result<RpcSessionState, RpcClientError> {
         let response = self.send(RpcCommandBody::GetState).await?;
-        response_data(response, "get_state")
+        response_data(&response, "get_state")
     }
 
     pub async fn set_model(
@@ -822,17 +822,17 @@ impl RpcClient {
                 model_id: model_id.into(),
             })
             .await?;
-        response_data(response, "set_model")
+        response_data(&response, "set_model")
     }
 
     pub async fn cycle_model(&self) -> Result<Option<CycleModelResult>, RpcClientError> {
         let response = self.send(RpcCommandBody::CycleModel { direction: None }).await?;
-        response_data(response, "cycle_model")
+        response_data(&response, "cycle_model")
     }
 
     pub async fn get_available_models(&self) -> Result<Vec<ModelInfo>, RpcClientError> {
         let response = self.send(RpcCommandBody::GetAvailableModels).await?;
-        response_field_data(response, "get_available_models", "models")
+        response_field_data(&response, "get_available_models", "models")
     }
 
     pub async fn set_thinking_level(&self, level: ThinkingLevel) -> Result<(), RpcClientError> {
@@ -842,7 +842,7 @@ impl RpcClient {
 
     pub async fn cycle_thinking_level(&self) -> Result<Option<CycleThinkingLevelResult>, RpcClientError> {
         let response = self.send(RpcCommandBody::CycleThinkingLevel).await?;
-        response_data(response, "cycle_thinking_level")
+        response_data(&response, "cycle_thinking_level")
     }
 
     pub async fn set_steering_mode(&self, mode: QueueMode) -> Result<(), RpcClientError> {
@@ -862,7 +862,7 @@ impl RpcClient {
 
     pub async fn compact(&self, custom_instructions: Option<JsString>) -> Result<CompactionResult, RpcClientError> {
         let response = self.send(RpcCommandBody::Compact { custom_instructions }).await?;
-        response_data(response, "compact")
+        response_data(&response, "compact")
     }
 
     pub async fn set_auto_retry(&self, enabled: bool) -> Result<(), RpcClientError> {
@@ -881,7 +881,7 @@ impl RpcClient {
                 exclude_from_context: None,
             })
             .await?;
-        response_data(response, "bash")
+        response_data(&response, "bash")
     }
 
     pub async fn abort_bash(&self) -> Result<(), RpcClientError> {
@@ -891,17 +891,17 @@ impl RpcClient {
     /// Detach the running tool into a background job, if a detachable call is active.
     pub async fn detach_running_tool(&self) -> Result<bool, RpcClientError> {
         let response = self.send(RpcCommandBody::DetachRunningTool).await?;
-        response_field_data(response, "detach_running_tool", "detached")
+        response_field_data(&response, "detach_running_tool", "detached")
     }
 
     pub async fn get_session_stats(&self) -> Result<SessionStats, RpcClientError> {
         let response = self.send(RpcCommandBody::GetSessionStats).await?;
-        response_data(response, "get_session_stats")
+        response_data(&response, "get_session_stats")
     }
 
     pub async fn export_html(&self, output_path: Option<JsString>) -> Result<ExportHtmlResult, RpcClientError> {
         let response = self.send(RpcCommandBody::ExportHtml { output_path }).await?;
-        response_data(response, "export_html")
+        response_data(&response, "export_html")
     }
 
     pub async fn switch_session(&self, session_path: impl Into<JsString>) -> Result<CancelledResult, RpcClientError> {
@@ -910,7 +910,7 @@ impl RpcClient {
                 session_path: session_path.into(),
             })
             .await?;
-        response_data(response, "switch_session")
+        response_data(&response, "switch_session")
     }
 
     pub async fn fork(&self, entry_id: impl Into<JsString>) -> Result<ForkResult, RpcClientError> {
@@ -919,17 +919,17 @@ impl RpcClient {
                 entry_id: entry_id.into(),
             })
             .await?;
-        response_data(response, "fork")
+        response_data(&response, "fork")
     }
 
     pub async fn clone_session(&self) -> Result<CancelledResult, RpcClientError> {
         let response = self.send(RpcCommandBody::Clone).await?;
-        response_data(response, "clone")
+        response_data(&response, "clone")
     }
 
     pub async fn get_fork_messages(&self) -> Result<Vec<ForkMessage>, RpcClientError> {
         let response = self.send(RpcCommandBody::GetForkMessages).await?;
-        response_field_data(response, "get_fork_messages", "messages")
+        response_field_data(&response, "get_fork_messages", "messages")
     }
 
     pub async fn get_entries(&self, since: Option<JsString>) -> Result<EntriesResult, RpcClientError> {
@@ -939,17 +939,17 @@ impl RpcClient {
                 custom_type: None,
             })
             .await?;
-        response_data(response, "get_entries")
+        response_data(&response, "get_entries")
     }
 
     pub async fn get_tree(&self) -> Result<TreeResult, RpcClientError> {
         let response = self.send(RpcCommandBody::GetTree).await?;
-        response_data(response, "get_tree")
+        response_data(&response, "get_tree")
     }
 
     pub async fn get_last_assistant_text(&self) -> Result<Option<JsString>, RpcClientError> {
         let response = self.send(RpcCommandBody::GetLastAssistantText).await?;
-        response_field_data(response, "get_last_assistant_text", "text")
+        response_field_data(&response, "get_last_assistant_text", "text")
     }
 
     pub async fn set_session_name(&self, name: impl Into<JsString>) -> Result<(), RpcClientError> {
@@ -959,12 +959,12 @@ impl RpcClient {
 
     pub async fn get_messages(&self) -> Result<Vec<pi_agent_core::agent::AgentMessage>, RpcClientError> {
         let response = self.send(RpcCommandBody::GetMessages).await?;
-        response_field_data(response, "get_messages", "messages")
+        response_field_data(&response, "get_messages", "messages")
     }
 
     pub async fn get_commands(&self) -> Result<Vec<RpcSlashCommand>, RpcClientError> {
         let response = self.send(RpcCommandBody::GetCommands).await?;
-        response_field_data(response, "get_commands", "commands")
+        response_field_data(&response, "get_commands", "commands")
     }
 
     // =========================================================================
@@ -1135,16 +1135,16 @@ fn get_data(response: &JsValue) -> Result<Option<&JsValue>, RpcClientError> {
     Err(RpcClientError::CommandFailed { message })
 }
 
-fn response_data<T: DeserializeOwned + Serialize>(response: JsValue, command: &str) -> Result<T, RpcClientError> {
-    decode_data(get_data(&response)?, command)
+fn response_data<T: DeserializeOwned + Serialize>(response: &JsValue, command: &str) -> Result<T, RpcClientError> {
+    decode_data(get_data(response)?, command)
 }
 
 fn response_field_data<T: DeserializeOwned + Serialize>(
-    response: JsValue,
+    response: &JsValue,
     command: &str,
     field: &str,
 ) -> Result<T, RpcClientError> {
-    let data = get_data(&response)?;
+    let data = get_data(response)?;
     let absent = match data {
         None => Some("undefined"),
         Some(JsValue::Null) => Some("null"),
@@ -1381,7 +1381,7 @@ async fn write_stdin(
                 return;
             }
             sync.exit_error = Some(failure.clone());
-            reject_pending(&mut sync, failure);
+            reject_pending(&mut sync, &failure);
             return;
         }
         if let Some(written) = written {
@@ -1476,7 +1476,7 @@ fn publish_exit(
             sync.stdin = None;
             let error = process_exit_error(info, &sync.stderr);
             sync.exit_error = Some(error.clone());
-            reject_pending(&mut sync, error);
+            reject_pending(&mut sync, &error);
         }
     }
     let _ = sender.send(Some(info));
@@ -1497,7 +1497,7 @@ fn publish_process_error(inner: &Arc<ClientInner>, generation: u64, native: pi_j
         stderr: sync.stderr.clone(),
     };
     sync.exit_error = Some(error.clone());
-    reject_pending(&mut sync, error);
+    reject_pending(&mut sync, &error);
 }
 
 async fn wait_for_exit(receiver: &mut watch::Receiver<Option<ExitInfo>>, timeout: Duration) -> bool {

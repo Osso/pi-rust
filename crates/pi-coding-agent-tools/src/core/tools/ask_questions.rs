@@ -149,7 +149,7 @@ pub fn question_result(
     answers: Value,
     cancelled: bool,
 ) -> AgentToolResult {
-    question_result_with_answerer(params, text, answers, cancelled, None)
+    question_result_with_answerer(params, text, &answers, cancelled, None)
 }
 fn unavailable_result(params: &JsValue) -> AgentToolResult {
     let result = question_result(params, UNAVAILABLE_ERROR, json!({}), true);
@@ -159,7 +159,7 @@ fn unavailable_result(params: &JsValue) -> AgentToolResult {
 fn question_result_with_answerer(
     params: &JsValue,
     text: impl Into<JsString>,
-    answers: Value,
+    answers: &Value,
     cancelled: bool,
     answered_by: Option<&JsString>,
 ) -> AgentToolResult {
@@ -229,7 +229,7 @@ pub(super) struct QuestionRace {
 }
 
 impl QuestionRace {
-    pub(super) fn settle(&self, result: PanelResult) -> bool {
+    pub(super) fn settle(&self, result: &PanelResult) -> bool {
         if self.result.set(result.clone()).is_err() {
             return false;
         }
@@ -402,7 +402,7 @@ impl QuestionJob {
         let result = self.open_panel(ui).await;
         close_ask_questions_notification(notification);
         let result = result?;
-        self.race.settle(result.clone());
+        self.race.settle(&result);
         Ok(self.race.current().unwrap_or(result))
     }
 
@@ -555,11 +555,11 @@ fn subscribe_question_abort(signal: Option<&AbortSignal>, race: &Arc<QuestionRac
     let callback_cancelled = cancelled.clone();
     let callback_race = Arc::clone(race);
     match signal.subscribe(move |_| {
-        callback_race.settle(callback_cancelled.clone());
+        callback_race.settle(&callback_cancelled);
     }) {
         Ok(subscription) => Some(subscription),
         Err(_) => {
-            race.settle(cancelled);
+            race.settle(&cancelled);
             None
         }
     }
@@ -918,7 +918,7 @@ fn format_blocking_question_result(params: &JsValue, result: PanelResult) -> Age
         JsString::from(answerer) + " answered questions:\n" + answers_text
     };
     let answered_by = result.answered_by.clone();
-    question_result_with_answerer(params, text, result.answers, result.cancelled, answered_by.as_ref())
+    question_result_with_answerer(params, text, &result.answers, result.cancelled, answered_by.as_ref())
 }
 
 struct SystemDesktopNotifier {
@@ -1041,7 +1041,7 @@ pub fn render_result(
     super::render_utils::set_text_component(JsString::default(), context)
 }
 pub fn create_ask_questions_tool_definition() -> ToolDefinition {
-    let mut definition = crate::core::extensions::wrapper::context_tool_definition(Arc::new(AskQuestionsTool::new()));
+    let mut definition = crate::core::extensions::wrapper::context_tool_definition(&Arc::new(AskQuestionsTool::new()));
     definition.execute = Arc::new(|id, params, signal, _update, context| {
         Box::pin(async move {
             execute_questions(id, params, signal, context)

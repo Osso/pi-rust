@@ -75,7 +75,7 @@ impl ControlDbError {
 
     fn from_sqlite_open(error: rusqlite::Error) -> Self {
         let rusqlite::Error::SqliteFailure(failure, Some(message)) = error else {
-            return Self::from_sqlite(error);
+            return Self::from_sqlite(&error);
         };
         // node:sqlite exposes SQLite's message, not rusqlite's added open-path suffix.
         let message = if failure.code == ErrorCode::CannotOpen {
@@ -103,7 +103,7 @@ impl ControlDbError {
         }
     }
 
-    fn from_sqlite(error: rusqlite::Error) -> Self {
+    fn from_sqlite(error: &rusqlite::Error) -> Self {
         let contention = matches!(
             error.sqlite_error_code(),
             Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
@@ -180,7 +180,7 @@ impl From<NativeNodeError> for ControlDbError {
 
 impl From<rusqlite::Error> for ControlDbError {
     fn from(error: rusqlite::Error) -> Self {
-        Self::from_sqlite(error)
+        Self::from_sqlite(&error)
     }
 }
 

@@ -222,7 +222,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
 
     rebind_session(&state).await?;
     forward_agent_updates(&state);
-    let signal_tasks = register_signal_handlers(Arc::clone(&state))?;
+    let signal_tasks = register_signal_handlers(&state)?;
     startup_input.start()?;
 
     let local = LocalSet::new();
@@ -661,7 +661,7 @@ async fn shutdown(state: &Arc<RpcState>, exit_code: i32, signal: Option<&str>) {
     std::process::exit(exit_code);
 }
 
-fn register_signal_handlers(state: Arc<RpcState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
+fn register_signal_handlers(state: &Arc<RpcState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
     let mut tasks = Vec::new();
     for signal in shutdown_signals() {
         let signal = *signal;
@@ -674,7 +674,7 @@ fn register_signal_handlers(state: Arc<RpcState>) -> Result<Vec<JoinHandle<()>>,
         tasks.push(spawn_signal_handler(
             tokio::signal::unix::signal(kind)?,
             signal,
-            Arc::clone(&state),
+            Arc::clone(state),
         ));
     }
     Ok(tasks)

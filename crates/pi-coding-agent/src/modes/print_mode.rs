@@ -122,7 +122,7 @@ pub async fn run_print_mode(runtime: AgentSessionRuntime, options: PrintModeOpti
         shutdown_complete,
         shutdown_result: Mutex::new(None),
     });
-    let signal_tasks = register_signal_handlers(Arc::clone(&state))?;
+    let signal_tasks = register_signal_handlers(&state)?;
     set_rebind_session(&state);
 
     let outcome = run_print_body(&state, &options).await;
@@ -366,7 +366,7 @@ fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 #[cfg(unix)]
-fn register_signal_handlers(state: Arc<PrintState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
+fn register_signal_handlers(state: &Arc<PrintState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
     let mut tasks = Vec::new();
     for signal in shutdown_signals() {
         let signal = *signal;
@@ -379,14 +379,14 @@ fn register_signal_handlers(state: Arc<PrintState>) -> Result<Vec<JoinHandle<()>
         tasks.push(spawn_signal_handler(
             tokio::signal::unix::signal(kind)?,
             signal,
-            Arc::clone(&state),
+            Arc::clone(state),
         ));
     }
     Ok(tasks)
 }
 
 #[cfg(not(unix))]
-fn register_signal_handlers(_state: Arc<PrintState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
+fn register_signal_handlers(_state: &Arc<PrintState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
     Ok(Vec::new())
 }
 

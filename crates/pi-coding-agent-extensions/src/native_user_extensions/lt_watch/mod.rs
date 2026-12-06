@@ -52,7 +52,7 @@ fn install(api: &ExtensionApi, directory: PathBuf) -> Result<(), HandlerError> {
                     let ctx = watch.ctx.clone();
                     *running.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some(spawn_timer(watch, period));
-                    notify(&ctx, notice, NotifyType::Info)?;
+                    notify(&ctx, &notice, NotifyType::Info)?;
                 }
                 Ok(None)
             })
@@ -86,9 +86,9 @@ fn spawn_timer(watch: Watch, period: Duration) -> JoinHandle<()> {
     })
 }
 
-fn notify(ctx: &ExtensionContext, message: JsString, level: NotifyType) -> Result<(), HandlerError> {
+fn notify(ctx: &ExtensionContext, message: &JsString, level: NotifyType) -> Result<(), HandlerError> {
     if ctx.has_ui()? {
-        ctx.ui()?.notify(&message, Some(level))?;
+        ctx.ui()?.notify(message, Some(level))?;
     }
     Ok(())
 }
@@ -200,7 +200,7 @@ impl Watch {
             Err(error) => {
                 let message = error.caught_message();
                 if self.last_error != message {
-                    notify(&self.ctx, js_format!("lt-watch: {}", message), NotifyType::Warning)?;
+                    notify(&self.ctx, &js_format!("lt-watch: {}", message), NotifyType::Warning)?;
                 }
                 self.last_error = message;
             }

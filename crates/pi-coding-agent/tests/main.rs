@@ -820,13 +820,13 @@ fn first_party_factory_list_partitions_the_source_names() {
     let handles = pi_coding_agent::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles();
     let fetch = pi_ai::http::default_fetch();
     let factories = create_first_party_extension_factories(
-        Some(FirstPartyOrchestration {
+        Some(&FirstPartyOrchestration {
             store,
             runtime_handles: handles,
             is_agent_view_user_owned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }),
         fetch,
-        JsString::from("/tmp/pi-test-agent"),
+        &JsString::from("/tmp/pi-test-agent"),
         std::sync::Arc::new(Vec::new),
     )
     .expect("first-party factories");
@@ -857,13 +857,13 @@ async fn first_party_factories_load_and_register_agent_tools() {
     let handles = pi_coding_agent::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles();
     let fetch = pi_ai::http::default_fetch();
     let factories = create_first_party_extension_factories(
-        Some(FirstPartyOrchestration {
+        Some(&FirstPartyOrchestration {
             store,
             runtime_handles: handles,
             is_agent_view_user_owned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }),
         fetch,
-        agent_dir.clone(),
+        &agent_dir,
         std::sync::Arc::new(Vec::new),
     )
     .expect("first-party factories");

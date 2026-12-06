@@ -45,7 +45,7 @@ impl Generator<'_> {
                 } else {
                     json!({"requiresReasoningContentOnAssistantMessages":true,"thinkingFormat":"deepseek"})
                 };
-                metadata::merge(model, "compat", literal(patch));
+                metadata::merge(model, "compat", literal(&patch));
             }
         }
         models.retain(|model| {
@@ -146,7 +146,7 @@ fn apply_overrides(model: &mut JsValue) -> Result<(), GeneratorError> {
         set(
             model,
             "compat",
-            literal(json!({"supportsStore":false,"supportsDeveloperRole":false})),
+            literal(&json!({"supportsStore":false,"supportsDeveloperRole":false})),
         );
     }
     Ok(())
@@ -167,7 +167,7 @@ fn override_router(model: &mut JsValue) -> Result<(), GeneratorError> {
         metadata::merge(
             model,
             "compat",
-            literal(json!({"supportsDeveloperRole":false,"requiresReasoningContentOnAssistantMessages":true})),
+            literal(&json!({"supportsDeveloperRole":false,"requiresReasoningContentOnAssistantMessages":true})),
         );
     }
     if same(model, "id", "z-ai/glm-5") {
@@ -184,7 +184,7 @@ fn add_direct_supplements(models: &mut Vec<JsValue>) {
         .iter()
         .any(|model| same(model, "provider", "openai") && same(model, "id", "gpt-5-chat-latest"))
     {
-        models.push(literal(json!({"id":"gpt-5-chat-latest","name":"GPT-5 Chat Latest","api":"openai-responses","baseUrl":"https://api.openai.com/v1","provider":"openai","reasoning":false,"input":["text","image"],"cost":{"input":1.25,"output":10,"cacheRead":0.125,"cacheWrite":0},"contextWindow":128000,"maxTokens":16384})));
+        models.push(literal(&json!({"id":"gpt-5-chat-latest","name":"GPT-5 Chat Latest","api":"openai-responses","baseUrl":"https://api.openai.com/v1","provider":"openai","reasoning":false,"input":["text","image"],"cost":{"input":1.25,"output":10,"cacheRead":0.125,"cacheWrite":0},"contextWindow":128000,"maxTokens":16384})));
     }
     for (id, name, cost) in [
         ("deepseek-v4-flash", "DeepSeek V4 Flash", [0.14, 0.28, 0.0028, 0.0]),
@@ -197,13 +197,13 @@ fn add_direct_supplements(models: &mut Vec<JsValue>) {
             ("baseUrl", text("https://api.deepseek.com")),
             ("provider", text("deepseek")),
             ("reasoning", JsValue::Bool(true)),
-            ("input", literal(json!(["text"]))),
+            ("input", literal(&json!(["text"]))),
             ("cost", rates(cost)),
             ("contextWindow", number(1000000)),
             ("maxTokens", number(384000)),
             (
                 "compat",
-                literal(json!({"requiresReasoningContentOnAssistantMessages":true,"thinkingFormat":"deepseek"})),
+                literal(&json!({"requiresReasoningContentOnAssistantMessages":true,"thinkingFormat":"deepseek"})),
             ),
         ]));
     }
@@ -213,7 +213,7 @@ fn add_direct_supplements(models: &mut Vec<JsValue>) {
         ("Ring-2.6-1T", "Ring 2.6 1T", true, [0.06, 0.25, 0.0, 0.0]),
     ] {
         let mut compat = literal(
-            json!({"supportsStore":false,"supportsDeveloperRole":false,"supportsReasoningEffort":false,"maxTokensField":"max_tokens","supportsLongCacheRetention":false}),
+            &json!({"supportsStore":false,"supportsDeveloperRole":false,"supportsReasoningEffort":false,"maxTokensField":"max_tokens","supportsLongCacheRetention":false}),
         );
         if reasoning {
             set(&mut compat, "thinkingFormat", text("ant-ling"));
@@ -225,7 +225,7 @@ fn add_direct_supplements(models: &mut Vec<JsValue>) {
             ("baseUrl", text("https://api.ant-ling.com/v1")),
             ("provider", text("ant-ling")),
             ("reasoning", JsValue::Bool(reasoning)),
-            ("input", literal(json!(["text"]))),
+            ("input", literal(&json!(["text"]))),
             ("cost", rates(cost)),
             ("contextWindow", number(262144)),
             ("maxTokens", number(65536)),
@@ -263,12 +263,12 @@ fn add_codex(models: &mut Vec<JsValue>) {
             ("reasoning", JsValue::Bool(true)),
         ]);
         if matches!(id, "gpt-6-sol" | "gpt-6-luna" | "gpt-6.1-terra") {
-            set(&mut model, "thinkingLevelMap", literal(json!({"max":"max"})));
+            set(&mut model, "thinkingLevelMap", literal(&json!({"max":"max"})));
         }
         set(
             &mut model,
             "input",
-            literal(if image {
+            literal(&if image {
                 json!(["text", "image"])
             } else {
                 json!(["text"])
@@ -307,7 +307,7 @@ fn add_missing_models(models: &mut Vec<JsValue>) {
                 ("baseUrl", text("https://api.x.ai/v1")),
                 ("provider", text("xai")),
                 ("reasoning", JsValue::Bool(false)),
-                ("input", literal(json!(["text"]))),
+                ("input", literal(&json!(["text"]))),
                 ("cost", rates(cost)),
                 ("contextWindow", number(context)),
                 ("maxTokens", number(8192)),
@@ -329,7 +329,7 @@ fn add_missing_models(models: &mut Vec<JsValue>) {
                 ("provider", text("openrouter")),
                 ("baseUrl", text("https://openrouter.ai/api/v1")),
                 ("reasoning", JsValue::Bool(true)),
-                ("input", literal(input)),
+                ("input", literal(&input)),
                 ("cost", rates([0.0; 4])),
                 ("contextWindow", number(context)),
                 ("maxTokens", number(30000)),

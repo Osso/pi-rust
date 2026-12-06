@@ -181,8 +181,8 @@ fn quality_steps(jpeg_quality: u8) -> Vec<u8> {
 fn encode_candidates(image: &PhotonImage, width: u32, height: u32, qualities: &[u8]) -> Option<Vec<Candidate>> {
     let resized = photon_resize(image, width, height, RESIZE_FILTER);
     let first_quality = *qualities.first()?;
-    let png = candidate(png_bytes(&resized).ok()?, "image/png");
-    let first_jpeg = candidate(jpeg_bytes(&resized, first_quality).ok()?, "image/jpeg");
+    let png = candidate(&png_bytes(&resized).ok()?, "image/png");
+    let first_jpeg = candidate(&jpeg_bytes(&resized, first_quality).ok()?, "image/jpeg");
     let mut candidates = Vec::with_capacity(qualities.len() + 1);
     if first_jpeg.encoded_size < png.encoded_size {
         candidates.push(first_jpeg);
@@ -192,13 +192,13 @@ fn encode_candidates(image: &PhotonImage, width: u32, height: u32, qualities: &[
         candidates.push(first_jpeg);
     }
     for &quality in qualities.iter().skip(1) {
-        candidates.push(candidate(jpeg_bytes(&resized, quality).ok()?, "image/jpeg"));
+        candidates.push(candidate(&jpeg_bytes(&resized, quality).ok()?, "image/jpeg"));
     }
     Some(candidates)
 }
 
-fn candidate(bytes: Vec<u8>, mime_type: &'static str) -> Candidate {
-    let data = buffer_to_base64(&bytes);
+fn candidate(bytes: &[u8], mime_type: &'static str) -> Candidate {
+    let data = buffer_to_base64(bytes);
     Candidate {
         encoded_size: data.len() as u64,
         data,

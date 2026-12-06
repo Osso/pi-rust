@@ -101,7 +101,7 @@ fn yaml_to_json(value: YamlValue) -> Result<Value, FrontmatterError> {
     match value {
         YamlValue::Null => Ok(Value::Null),
         YamlValue::Bool(value) => Ok(Value::Bool(value)),
-        YamlValue::Number(value) => Ok(yaml_number_to_json(value)),
+        YamlValue::Number(value) => Ok(yaml_number_to_json(&value)),
         YamlValue::String(value) => Ok(Value::String(value)),
         YamlValue::Sequence(values) => values
             .into_iter()
@@ -121,7 +121,7 @@ fn yaml_to_json(value: YamlValue) -> Result<Value, FrontmatterError> {
     }
 }
 
-fn yaml_number_to_json(value: serde_yaml_ng::Number) -> Value {
+fn yaml_number_to_json(value: &serde_yaml_ng::Number) -> Value {
     if let Some(value) = value.as_i64() {
         return Value::Number(Number::from(value));
     }

@@ -121,17 +121,17 @@ impl InteractiveMode {
             };
             registrations.remove(index)
         };
-        Self::dispose_extension_overlay(registration);
+        Self::dispose_extension_overlay(&registration);
     }
 
     pub(super) fn clear_extension_overlays(&self) {
         let registrations = std::mem::take(&mut *self.interaction.extension_overlays.borrow_mut());
         for registration in registrations.into_iter().rev() {
-            Self::dispose_extension_overlay(registration);
+            Self::dispose_extension_overlay(&registration);
         }
     }
 
-    pub(super) fn dispose_extension_overlay(registration: ExtensionOverlayRegistration) {
+    pub(super) fn dispose_extension_overlay(registration: &ExtensionOverlayRegistration) {
         let overlay = registration.overlay.borrow_mut().take();
         if let Some(overlay) = overlay {
             overlay.hide();

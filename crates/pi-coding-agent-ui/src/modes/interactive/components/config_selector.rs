@@ -331,13 +331,13 @@ pub struct ResourceList {
 
 impl ResourceList {
     pub fn new(
-        resolved_paths: ResolvedPaths,
+        resolved_paths: &ResolvedPaths,
         settings_manager: Rc<RefCell<SettingsManager>>,
         cwd: &JsString,
         agent_dir: &JsString,
         get_terminal_rows: Rc<dyn Fn() -> usize>,
     ) -> Result<Self, pi_js_compat::node_error::NativeNodeError> {
-        let groups = build_groups(&resolved_paths, agent_dir)?;
+        let groups = build_groups(resolved_paths, agent_dir)?;
         let mut list = Self {
             groups,
             flat_items: Vec::new(),
@@ -904,7 +904,7 @@ impl ConfigSelectorComponent {
             get_terminal_rows,
         } = options;
         let mut resource_list =
-            ResourceList::new(resolved_paths, settings_manager, &cwd, &agent_dir, get_terminal_rows)?;
+            ResourceList::new(&resolved_paths, settings_manager, &cwd, &agent_dir, get_terminal_rows)?;
         resource_list.on_cancel = Some(on_close);
         resource_list.on_exit = Some(on_exit);
         resource_list.on_toggle = Some({
@@ -1000,7 +1000,7 @@ mod key_input_tests {
             },
         )));
         let mut list = ResourceList::new(
-            resolved,
+            &resolved,
             settings.clone(),
             &"/project".into(),
             &"/agent".into(),

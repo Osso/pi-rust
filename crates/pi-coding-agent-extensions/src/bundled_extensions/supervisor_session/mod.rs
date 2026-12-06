@@ -32,7 +32,7 @@ pub fn supervisor_session_extension(
     ask_command::register_ask_command(pi)?;
     register_tool_gate(pi, Arc::clone(&server))?;
     register_before_agent_start(pi)?;
-    register_session_lifecycle(pi, server, due_tasks)?;
+    register_session_lifecycle(pi, &server, due_tasks)?;
     register_runtime_mailbox(pi)?;
     Ok(())
 }
@@ -63,10 +63,10 @@ fn register_before_agent_start(pi: &ExtensionApi) -> Result<(), HandlerError> {
 
 fn register_session_lifecycle(
     pi: &ExtensionApi,
-    server: Arc<server::SupervisorSessionServer>,
+    server: &Arc<server::SupervisorSessionServer>,
     due_tasks: Arc<due_tasks::DueTaskDelivery>,
 ) -> Result<(), HandlerError> {
-    let start_server = Arc::clone(&server);
+    let start_server = Arc::clone(server);
     let start_due_tasks = Arc::clone(&due_tasks);
     pi.on_session_start(
         move |_event, context| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
@@ -86,7 +86,7 @@ fn register_session_lifecycle(
     )
     .map_err(HandlerError::new)?;
 
-    let shutdown_server = Arc::clone(&server);
+    let shutdown_server = Arc::clone(server);
     let shutdown_due_tasks = Arc::clone(&due_tasks);
     pi.on_session_shutdown(
         move |_event, _context| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
@@ -101,7 +101,7 @@ fn register_session_lifecycle(
     )
     .map_err(HandlerError::new)?;
 
-    let settled_server = Arc::clone(&server);
+    let settled_server = Arc::clone(server);
     pi.on_agent_settled(
         move |_event, context| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let server = Arc::clone(&settled_server);
@@ -119,7 +119,7 @@ fn register_session_lifecycle(
 fn register_runtime_mailbox(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.on_runtime_mailbox(
         |event, context| -> BoxFuture<'static, Result<Option<RuntimeMailboxEventResult>, HandlerError>> {
-            let result = server::handle_runtime_mailbox(event, &context);
+            let result = server::handle_runtime_mailbox(&event, &context);
             Box::pin(async move { result.map(Some) })
         },
     )

@@ -315,7 +315,7 @@ fn indent_code_compensation(raw: impl Into<JsString>, text: impl Into<JsString>)
     )
 }
 
-fn expand_tabs(line: JsString, indent: usize) -> JsString {
+fn expand_tabs(line: &JsString, indent: usize) -> JsString {
     let mut column = indent;
     let mut expanded = JsString::default();
     for ch in line.units().iter().copied() {
@@ -883,7 +883,7 @@ impl Lexer {
         *source = source.slice(raw.len(), source.len());
 
         let first_line = cap2.split('\n').next().unwrap_or_default();
-        let line = expand_tabs(first_line, cap1.len());
+        let line = expand_tabs(&first_line, cap1.len());
         let next_line = source.split('\n').next().unwrap_or_default();
         let blank_line = trim(&line).is_empty();
 

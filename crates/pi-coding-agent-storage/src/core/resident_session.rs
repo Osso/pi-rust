@@ -113,7 +113,7 @@ pub fn prepare_resident_session_file(
         return Err(ResidentSessionError::PathArgument(error));
     }
     fs::create_dir_all(encode_node_utf8(&session_dir))
-        .map_err(|error| filesystem_error(error, "mkdir", &session_dir))?;
+        .map_err(|error| filesystem_error(&error, "mkdir", &session_dir))?;
     let canonical_file = js_format!("{}.jsonl", role.as_str());
     let suffix = JsString::from("_") + &canonical_file;
     let mut matching_files = matching_session_files(&session_dir, &canonical_file, &suffix)?;
@@ -137,7 +137,7 @@ pub fn prepare_resident_session_file(
         let stale_path = node_join(session_dir.clone(), file.clone());
         remove_session_metadata(control_db_path, &stale_path)?;
         fs::remove_file(encode_node_utf8(&stale_path))
-            .map_err(|error| filesystem_error(error, "unlink", &stale_path))?;
+            .map_err(|error| filesystem_error(&error, "unlink", &stale_path))?;
     }
     for metadata in list_session_metadata(control_db_path)? {
         if !is_resident_session_for_role(&metadata, role) || Some(&metadata.session_path) == live_session_path.as_ref()
@@ -163,17 +163,17 @@ fn matching_session_files(
     suffix: &JsString,
 ) -> Result<Vec<JsString>, ResidentSessionError> {
     let encoded_dir = encode_node_utf8(session_dir);
-    let entries = fs::read_dir(&encoded_dir).map_err(|error| filesystem_error(error, "scandir", session_dir))?;
+    let entries = fs::read_dir(&encoded_dir).map_err(|error| filesystem_error(&error, "scandir", session_dir))?;
     let mut entries = entries
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| filesystem_error(error, "scandir", session_dir))?;
+        .map_err(|error| filesystem_error(&error, "scandir", session_dir))?;
     entries.sort_by_key(|entry| entry.file_name());
     let mut matching = Vec::new();
     for entry in entries {
         let name = JsString::from(entry.file_name().to_string_lossy().as_ref());
         let file_type = entry
             .file_type()
-            .map_err(|error| filesystem_error(error, "lstat", &node_join(session_dir.clone(), name.clone())))?;
+            .map_err(|error| filesystem_error(&error, "lstat", &node_join(session_dir.clone(), name.clone())))?;
         if file_type.is_file() && (name == *canonical_file || name.ends_with(suffix.clone())) {
             matching.push(name);
         }
@@ -221,7 +221,7 @@ fn find_live_resident_session_path(
 
 #[cfg(unix)]
 fn canonicalize_directory(path: &JsString) -> Result<std::path::PathBuf, ResidentSessionError> {
-    fs::canonicalize(encode_node_utf8(path)).map_err(|error| filesystem_error(error, "realpath", path))
+    fs::canonicalize(encode_node_utf8(path)).map_err(|error| filesystem_error(&error, "realpath", path))
 }
 
 #[cfg(unix)]
@@ -230,8 +230,8 @@ fn is_resident_session_for_role(session: &SessionMetadata, role: ResidentRole) -
 }
 
 #[cfg(unix)]
-fn filesystem_error(error: std::io::Error, syscall: &str, path: &JsString) -> ResidentSessionError {
-    ResidentSessionError::Filesystem(node_fs_error_record(&error, syscall, path))
+fn filesystem_error(error: &std::io::Error, syscall: &str, path: &JsString) -> ResidentSessionError {
+    ResidentSessionError::Filesystem(node_fs_error_record(error, syscall, path))
 }
 
 /// `path.resolve`; a failing `process.cwd()` propagates.

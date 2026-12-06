@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `xiaomi_token_plan_cn_provider()`.
 pub fn xiaomi_token_plan_cn_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "xiaomi-token-plan-cn",
             name: "Xiaomi Token Plan CN",
             base_url: Some("https://token-plan-cn.xiaomimimo.com/v1"),

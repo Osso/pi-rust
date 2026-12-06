@@ -192,7 +192,7 @@ fn open_shared_output_file(stdout_path: &JsString, stderr_path: &JsString) -> Re
         .append(true)
         .mode(0o600)
         .open(encode_node_utf8(stdout_path))
-        .map_err(|error| node_filesystem_error(error, "open", stdout_path))
+        .map_err(|error| node_filesystem_error(&error, "open", stdout_path))
 }
 
 fn write_identity_file(path: &JsString, identity: &PayloadIdentity) -> Result<(), DetachedPayloadError> {
@@ -203,7 +203,7 @@ fn write_identity_file(path: &JsString, identity: &PayloadIdentity) -> Result<()
         .truncate(true)
         .mode(0o600)
         .open(encode_node_utf8(&temporary_path))
-        .map_err(|error| node_filesystem_error(error, "open", &temporary_path))?;
+        .map_err(|error| node_filesystem_error(&error, "open", &temporary_path))?;
     file.write_all(format!("{}\n", serde_json::to_string(identity)?).as_bytes())?;
     file.sync_all()?;
     drop(file);
@@ -213,8 +213,8 @@ fn write_identity_file(path: &JsString, identity: &PayloadIdentity) -> Result<()
     Ok(())
 }
 
-fn node_filesystem_error(error: io::Error, syscall: &str, path: &JsString) -> DetachedPayloadError {
-    let message = pi_js_compat::node_fs::node_fs_error(&error, syscall, path);
+fn node_filesystem_error(error: &io::Error, syscall: &str, path: &JsString) -> DetachedPayloadError {
+    let message = pi_js_compat::node_fs::node_fs_error(error, syscall, path);
     DetachedPayloadError::Io(io::Error::other(crate::core::extensions::types::HandlerError::new(
         message,
     )))

@@ -162,7 +162,7 @@ fn assert_resume_session_path(path: &JsString) -> Result<JsString, ToolError> {
 }
 
 fn find_unique_session_match<'a>(
-    matched: Vec<&'a ResolvableSession>,
+    matched: &[&'a ResolvableSession],
     label: &JsString,
 ) -> Result<&'a ResolvableSession, ToolError> {
     match matched.len() {
@@ -223,7 +223,7 @@ fn resolvable_session_from_info(session: &SessionInfo) -> ResolvableSession {
     }
 }
 
-fn resolvable_sessions(sessions: Vec<SessionInfo>) -> Vec<ResolvableSession> {
+fn resolvable_sessions(sessions: &[SessionInfo]) -> Vec<ResolvableSession> {
     sessions.iter().map(resolvable_session_from_info).collect()
 }
 
@@ -286,7 +286,7 @@ fn find_resume_session_by_id(
 }
 
 fn unique_name_match(sessions: Vec<&ResolvableSession>, label: &JsString) -> Result<ResolvableSession, ToolError> {
-    find_unique_session_match(sessions, label).cloned()
+    find_unique_session_match(&sessions, label).cloned()
 }
 
 fn resolve_resume_session_file(
@@ -312,7 +312,7 @@ fn resolve_resume_session_file(
             return assert_resume_session_path(&unique_name_match(metadata_sessions.iter().collect(), &label)?.path);
         }
         let scoped_matches: Vec<ResolvableSession> =
-            resolvable_sessions(list_local_and_session_dir_sessions(session, control_db_path)?)
+            resolvable_sessions(&list_local_and_session_dir_sessions(session, control_db_path)?)
                 .into_iter()
                 .filter(|session| session.name.as_ref() == Some(name))
                 .collect();
@@ -320,7 +320,7 @@ fn resolve_resume_session_file(
             return assert_resume_session_path(&unique_name_match(scoped_matches.iter().collect(), &label)?.path);
         }
         let all_matches: Vec<ResolvableSession> =
-            resolvable_sessions(list_all_resolvable_sessions(session, control_db_path)?)
+            resolvable_sessions(&list_all_resolvable_sessions(session, control_db_path)?)
                 .into_iter()
                 .filter(|session| session.name.as_ref() == Some(name))
                 .collect();
@@ -353,12 +353,12 @@ pub fn find_session_file_by_id(
         return assert_resume_session_path(&matched.path);
     }
     if let Some(matched) = find_resume_session_by_id(
-        &resolvable_sessions(list_local_and_session_dir_sessions(session, control_db_path)?),
+        &resolvable_sessions(&list_local_and_session_dir_sessions(session, control_db_path)?),
         id,
     )? {
         return assert_resume_session_path(&matched.path);
     }
-    let all_sessions = resolvable_sessions(list_all_resolvable_sessions(session, control_db_path)?);
+    let all_sessions = resolvable_sessions(&list_all_resolvable_sessions(session, control_db_path)?);
     let Some(matched) = find_resume_session_by_id(&all_sessions, id)? else {
         return Err(ToolError::new(js_format!("No session found matching id '{}'", id)));
     };
@@ -529,7 +529,7 @@ pub fn render_result(
 
 /// `createResumeSessionToolDefinition()`.
 pub fn create_resume_session_tool_definition() -> ToolDefinition {
-    let mut definition = crate::core::extensions::wrapper::context_tool_definition(Arc::new(ResumeSessionTool::new()));
+    let mut definition = crate::core::extensions::wrapper::context_tool_definition(&Arc::new(ResumeSessionTool::new()));
     definition.prompt_snippet = Some(PROMPT_SNIPPET.into());
     definition.prompt_guidelines = Some(PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect());
     definition.render_call = Some(Arc::new(render_call));

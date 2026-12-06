@@ -224,7 +224,7 @@ async fn execute_custom_find(
         .await
         .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
     check_aborted(signal)?;
-    format_custom_find_output(results, search_path, effective_limit)
+    format_custom_find_output(&results, search_path, effective_limit)
 }
 
 async fn execute_fd_find(
@@ -292,7 +292,7 @@ fn build_fd_pattern_arguments(search_path: &JsString, pattern: &JsString) -> (Ve
 }
 
 fn format_custom_find_output(
-    results: Vec<JsString>,
+    results: &[JsString],
     search_path: &JsString,
     effective_limit: f64,
 ) -> Result<AgentToolResult, ToolError> {

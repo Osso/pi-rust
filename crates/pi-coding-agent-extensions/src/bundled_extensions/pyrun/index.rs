@@ -971,7 +971,7 @@ async fn handle_detached_pyrun_bridge_request(
         .filter(|path| !path.is_empty())
         .ok_or_else(|| HandlerError::new("Detached Pyrun bridge requires the control database"))?;
     let session_path = &event.message.store_ref.session_path;
-    let state = read_bridge_request_state(ValidateDetachedPyrunBridgeRequestInput {
+    let state = read_bridge_request_state(&ValidateDetachedPyrunBridgeRequestInput {
         control_db_path: &control_db_path,
         message: &event.message,
         request: &request,

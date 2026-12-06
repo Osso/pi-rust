@@ -28,7 +28,7 @@ pub(super) async fn select_approval_preset(session: AgentSession) -> Result<(), 
         preset.label,
         approval_scope_name(scope)
     );
-    save_and_report(ui.as_ref(), save, message.into())
+    save_and_report(ui.as_ref(), save, &message.into())
 }
 
 async fn select_approval_scope(ui: &dyn ExtensionUiContext) -> Result<Option<SettingsScope>, CallbackError> {
@@ -78,7 +78,7 @@ pub(super) async fn select_sandbox_profile(session: AgentSession) -> Result<(), 
         profile.map_or("inherit", SandboxProfileName::as_str),
         scope.as_str()
     );
-    save_and_report(ui.as_ref(), save, message.into())
+    save_and_report(ui.as_ref(), save, &message.into())
 }
 
 async fn select_sandbox_scope(ui: &dyn ExtensionUiContext) -> Result<Option<SandboxProfileScope>, CallbackError> {
@@ -160,10 +160,10 @@ async fn select_marked(
 fn save_and_report(
     ui: &dyn ExtensionUiContext,
     save: Result<(), JsString>,
-    success: JsString,
+    success: &JsString,
 ) -> Result<(), CallbackError> {
     match save {
-        Ok(()) => ui.notify(&success, Some(NotifyType::Info)),
+        Ok(()) => ui.notify(success, Some(NotifyType::Info)),
         Err(error) => ui.notify(&error, Some(NotifyType::Error)),
     }
 }

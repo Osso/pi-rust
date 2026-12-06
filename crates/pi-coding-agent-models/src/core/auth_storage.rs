@@ -787,16 +787,16 @@ impl AuthStorage {
     ) -> Result<Option<JsString>, StorageError> {
         match self.refresh_oauth_token_with_lock(provider_id).await {
             Ok(Some(result)) => Ok(Some(result.api_key)),
-            Ok(None) => Self::get_api_key_fallback(provider_id, options),
-            Err(error) => self.recover_oauth_refresh_failure(provider_id, provider, options, error),
+            Ok(None) => Self::get_api_key_fallback(provider_id, &options),
+            Err(error) => self.recover_oauth_refresh_failure(provider_id, &provider, &options, error),
         }
     }
 
     fn recover_oauth_refresh_failure(
         &self,
         provider_id: &str,
-        provider: Arc<dyn pi_ai::oauth::OAuthProviderInterface>,
-        options: GetApiKeyOptions,
+        provider: &Arc<dyn pi_ai::oauth::OAuthProviderInterface>,
+        options: &GetApiKeyOptions,
         error: StorageError,
     ) -> Result<Option<JsString>, StorageError> {
         self.record_error(error.clone())?;
@@ -829,7 +829,7 @@ impl AuthStorage {
         Ok(None)
     }
 
-    fn get_api_key_fallback(provider_id: &str, options: GetApiKeyOptions) -> Result<Option<JsString>, StorageError> {
+    fn get_api_key_fallback(provider_id: &str, options: &GetApiKeyOptions) -> Result<Option<JsString>, StorageError> {
         if !options.include_fallback {
             return Ok(None);
         }
@@ -877,7 +877,7 @@ impl AuthStorage {
                 _ => {}
             }
         }
-        Self::get_api_key_fallback(provider_id, options)
+        Self::get_api_key_fallback(provider_id, &options)
     }
 }
 

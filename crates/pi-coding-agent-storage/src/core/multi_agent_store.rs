@@ -1696,8 +1696,8 @@ fn format_waiting_for_input_notification_body(agent: &AgentNode) -> JsString {
     agent.display_name.clone() + " is waiting for input."
 }
 
-fn restore_agent_snapshot(agent: AgentNode) -> AgentNode {
-    let restored = copy_agent(&agent);
+fn restore_agent_snapshot(agent: &AgentNode) -> AgentNode {
+    let restored = copy_agent(agent);
     if !is_active_lifecycle(restored.lifecycle) || restored.worker.is_none() {
         return restored;
     }
@@ -1763,10 +1763,6 @@ pub fn copy_message(message: &AgentMailboxMessage) -> Result<AgentMailboxMessage
     copied.extra.clear();
     copied.file_refs = validate_mailbox_file_refs(message.file_refs.as_ref(), "file_reference_copy")?;
     Ok(copied)
-}
-
-fn copy_file_refs(refs: Option<&[AgentFileReference]>) -> Option<Vec<AgentFileReference>> {
-    refs.map(<[AgentFileReference]>::to_vec)
 }
 
 fn copy_transcript(

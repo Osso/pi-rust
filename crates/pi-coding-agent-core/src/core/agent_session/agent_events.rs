@@ -105,7 +105,7 @@ impl AgentSession {
             runtime_message_marker = Some(RuntimeMessageMarker::DuplicateTurnGuard);
         }
         let listener_event = self.listener_event_for(&event, session_continuation, runtime_message_marker)?;
-        self.emit(listener_event);
+        self.emit(&listener_event);
         if let AgentEvent::MessageEnd { message } = &event {
             self.complete_message_end(message, mailbox_delivery.as_ref(), original_tool_call_id.as_deref())
                 .await?;

@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `ant_ling_provider()`.
 pub fn ant_ling_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "ant-ling",
             name: "Ant Ling",
             base_url: Some("https://api.ant-ling.com/v1"),

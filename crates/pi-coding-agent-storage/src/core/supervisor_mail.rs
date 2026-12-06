@@ -39,7 +39,7 @@ pub fn queue_supervisor_reply(
         control_db_path,
         message_kind,
         message_id,
-        body,
+        &body,
         RuntimeMailboxAddress {
             session_id: supervisor_session_id.clone(),
             agent_id: None,
@@ -98,7 +98,7 @@ pub fn queue_remote_supervisor_request(
         control_db_path,
         RuntimeMailboxMessageKind::Message,
         js_format!("{}{}", REQUEST_PREFIX, supervisor_route_key(&route)),
-        JsValue::Object(body),
+        &JsValue::Object(body),
         RuntimeMailboxAddress {
             session_id: route.session_id,
             agent_id: route.agent_id,
@@ -134,7 +134,7 @@ pub fn queue_remote_supervisor_cancel(
         control_db_path,
         RuntimeMailboxMessageKind::Message,
         js_format!("{}{}", CANCEL_PREFIX, supervisor_route_key(route)),
-        JsValue::Object(body),
+        &JsValue::Object(body),
         RuntimeMailboxAddress {
             session_id: route.session_id.clone(),
             agent_id: route.agent_id.clone(),
@@ -164,7 +164,7 @@ pub fn queue_session_inspection_request(
         control_db_path,
         RuntimeMailboxMessageKind::Message,
         js_format!("{}{}", INSPECT_PREFIX, supervisor_route_key(route)),
-        JsValue::Object(body),
+        &JsValue::Object(body),
         RuntimeMailboxAddress {
             session_id: route.session_id.clone(),
             agent_id: route.agent_id.clone(),
@@ -202,7 +202,7 @@ pub fn queue_session_names_request(
         control_db_path,
         RuntimeMailboxMessageKind::System,
         message_id,
-        JsValue::Object(body),
+        &JsValue::Object(body),
         RuntimeMailboxAddress {
             session_id: route.session_id.clone(),
             agent_id: route.agent_id.clone(),
@@ -289,16 +289,13 @@ fn enqueue_mail(
     control_db_path: &JsString,
     kind: RuntimeMailboxMessageKind,
     message_id: JsString,
-    body: JsValue,
+    body: &JsValue,
     sender: RuntimeMailboxAddress,
     recipient: RuntimeMailboxAddress,
     recipient_host: Option<JsString>,
 ) -> Result<i64, ControlDbError> {
     let mut message = JsObject::new();
-    message.insert(
-        "body".into(),
-        JsValue::String(js_json::stringify_lossless(&body).into()),
-    );
+    message.insert("body".into(), JsValue::String(js_json::stringify_lossless(body).into()));
     message.insert("id".into(), JsValue::String(message_id.clone()));
     message.insert(
         "kind".into(),

@@ -837,7 +837,7 @@ fn read_command_output(
         Ok(output) => output,
         Err(error) if require_success => {
             let reason = node_spawn_error_message("spawnSync", command, &error);
-            return Err(command_failure(command, args, reason));
+            return Err(command_failure(command, args, &reason));
         }
         Err(_) => return Ok(None),
     };
@@ -857,11 +857,11 @@ fn read_command_output(
             None => "exit code unknown".into(),
         }
     };
-    Err(command_failure(command, args, reason))
+    Err(command_failure(command, args, &reason))
 }
 
 /// ``Failed to run ${[command, ...args].join(" ")}: ${reason}``.
-fn command_failure(command: &JsString, args: &[JsString], reason: JsString) -> ConfigError {
+fn command_failure(command: &JsString, args: &[JsString], reason: &JsString) -> ConfigError {
     let words = [std::slice::from_ref(command), args].concat();
     ConfigError::new(js_format!("Failed to run {}: {}", JsString::join(&words, " "), reason))
 }

@@ -98,13 +98,13 @@ async fn startup_orchestration_spawns_and_renames_a_child() {
     }));
     let handles = create_multi_agent_runtime_handles();
     let factories = create_first_party_extension_factories(
-        Some(FirstPartyOrchestration {
+        Some(&FirstPartyOrchestration {
             store: Arc::clone(&store),
             runtime_handles: handles.clone(),
             is_agent_view_user_owned: Arc::default(),
         }),
         pi_ai::http::default_fetch(),
-        agent_dir.as_str().into(),
+        &agent_dir.as_str().into(),
         Arc::new(Vec::new),
     )
     .expect("first-party factories");

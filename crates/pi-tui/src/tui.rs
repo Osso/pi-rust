@@ -1680,7 +1680,7 @@ impl TuiRenderer {
         if !commit_rendered_frame(
             &self.base,
             &self.frame,
-            crate::tui::CommitFrame {
+            &crate::tui::CommitFrame {
                 variant: CommitVariant {
                     check_upward_shrink: false,
                     check_deleted_viewport: false,
@@ -2133,7 +2133,7 @@ impl RendererApi for TuiRenderer {
         if commit_rendered_frame(
             &self.base,
             &self.frame,
-            crate::tui::CommitFrame {
+            &crate::tui::CommitFrame {
                 variant: CommitVariant {
                     check_upward_shrink: true,
                     check_deleted_viewport: false,

@@ -95,16 +95,16 @@ pub fn record_user_question_answer(
 
 /// Return all questions newest first, with ID as the timestamp tie-breaker.
 pub fn list_user_questions(control_db_path: impl Into<JsString>) -> Result<Vec<UserQuestion>, ControlDbError> {
-    read_user_questions(control_db_path.into(), false)
+    read_user_questions(&control_db_path.into(), false)
 }
 
 /// The server discards all user entries. Elide valid answered rows, not the read or its errors.
 pub fn list_user_questions_for_poll(control_db_path: JsString) -> Result<Vec<UserQuestion>, ControlDbError> {
-    read_user_questions(control_db_path, true)
+    read_user_questions(&control_db_path, true)
 }
 
-fn read_user_questions(control_db_path: JsString, omit_answered: bool) -> Result<Vec<UserQuestion>, ControlDbError> {
-    with_control_db(&control_db_path, |db| {
+fn read_user_questions(control_db_path: &JsString, omit_answered: bool) -> Result<Vec<UserQuestion>, ControlDbError> {
+    with_control_db(control_db_path, |db| {
         let mut statement = db.prepare(&format!(
             "SELECT {USER_QUESTION_COLUMNS} FROM user_questions ORDER BY created_at DESC, id DESC"
         ))?;

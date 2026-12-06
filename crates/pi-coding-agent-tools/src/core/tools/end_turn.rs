@@ -139,7 +139,7 @@ pub fn create_end_turn_tool_definition_for_scope(
     scope: EndTurnScope,
 ) -> crate::core::extensions::types::ToolDefinition {
     let mut definition =
-        crate::core::extensions::wrapper::context_tool_definition(std::sync::Arc::new(EndTurnTool::with_scope(scope)));
+        crate::core::extensions::wrapper::context_tool_definition(&std::sync::Arc::new(EndTurnTool::with_scope(scope)));
     definition.prompt_snippet = Some(PROMPT_SNIPPET.into());
     definition.prompt_guidelines = Some(PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect());
     definition

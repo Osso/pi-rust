@@ -608,10 +608,10 @@ impl DefaultPackageManager {
         *self.progress_callback.lock().unwrap() = callback;
     }
 
-    fn emit_progress(&self, event: ProgressEvent) -> Result<(), PackageManagerError> {
+    fn emit_progress(&self, event: &ProgressEvent) -> Result<(), PackageManagerError> {
         let callback = self.progress_callback.lock().unwrap().clone();
         match callback {
-            Some(callback) => callback(&event).map_err(PackageManagerError::from),
+            Some(callback) => callback(event).map_err(PackageManagerError::from),
             None => Ok(()),
         }
     }
@@ -626,14 +626,14 @@ impl DefaultPackageManager {
     where
         F: Future<Output = Result<(), PackageManagerError>>,
     {
-        self.emit_progress(ProgressEvent {
+        self.emit_progress(&ProgressEvent {
             event_type: ProgressType::Start,
             action,
             source: source.to_owned(),
             message: Some(message),
         })?;
         let result = operation.await.and_then(|()| {
-            self.emit_progress(ProgressEvent {
+            self.emit_progress(&ProgressEvent {
                 event_type: ProgressType::Complete,
                 action,
                 source: source.clone(),
@@ -647,7 +647,7 @@ impl DefaultPackageManager {
                     .error
                     .error_or_string_message()
                     .map_err(PackageManagerError::from)?;
-                self.emit_progress(ProgressEvent {
+                self.emit_progress(&ProgressEvent {
                     event_type: ProgressType::Error,
                     action,
                     source: source.clone(),
@@ -789,7 +789,7 @@ impl DefaultPackageManager {
                 project_settings.resource_entries(resource_type),
                 resource_type,
                 &mut accumulator,
-                PathMetadata {
+                &PathMetadata {
                     source: JsString::from("local"),
                     scope: SourceScope::Project,
                     origin: MetadataOrigin::TopLevel,
@@ -801,7 +801,7 @@ impl DefaultPackageManager {
                 global_settings.resource_entries(resource_type),
                 resource_type,
                 &mut accumulator,
-                PathMetadata {
+                &PathMetadata {
                     source: JsString::from("local"),
                     scope: SourceScope::User,
                     origin: MetadataOrigin::TopLevel,

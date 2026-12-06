@@ -132,7 +132,7 @@ pub async fn handle_server_command(
 async fn run_stdio_connector(path: &Path) -> Result<(), JsString> {
     let socket = UnixStream::connect(path)
         .await
-        .map_err(|error| unix_socket_connect_error(path, error))?;
+        .map_err(|error| unix_socket_connect_error(path, &error))?;
     relay_connector_stdio(socket)
         .await
         .map_err(|error| JsString::from(error.to_string()))
@@ -383,7 +383,7 @@ pub(super) async fn bind_federation_listener(path: &Path, executable: &Path) -> 
 
 #[cfg(unix)]
 fn bind_private_server_socket(path: &Path, worker: Command) -> Result<UnixListener, JsString> {
-    let listen_error = |error| unix_socket_listen_error(path, error);
+    let listen_error = |error| unix_socket_listen_error(path, &error);
     // Keep the previous Tokio pathname-length check before creating the socket.
     UnixSocketAddr::from_pathname(path).map_err(listen_error)?;
     // Retain an owned fd that can be adopted without calling UnixSocket::listen.
@@ -409,7 +409,7 @@ fn run_socket_bind_worker(mut worker: Command, path: &Path, socket: OwnedFd) -> 
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     let diagnostic = diagnostic.trim();
     if let (Some(1), Ok(errno)) = (output.status.code(), diagnostic.parse::<i32>()) {
-        return Err(unix_socket_listen_error(path, io::Error::from_raw_os_error(errno)));
+        return Err(unix_socket_listen_error(path, &io::Error::from_raw_os_error(errno)));
     }
     Err(format!("socket bind worker failed ({}): {diagnostic}", output.status).into())
 }
@@ -562,9 +562,9 @@ fn prepare_socket_directory(path: &Path) -> Result<(), JsString> {
         .recursive(true)
         .mode(SERVER_DIR_MODE)
         .create(directory)
-        .map_err(|error| socket_fs_error("mkdir", directory, error))?;
+        .map_err(|error| socket_fs_error("mkdir", directory, &error))?;
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(SERVER_DIR_MODE))
-        .map_err(|error| socket_fs_error("chmod", directory, error))
+        .map_err(|error| socket_fs_error("chmod", directory, &error))
 }
 
 #[cfg(unix)]
@@ -888,7 +888,7 @@ fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState)
         Err(message) => return reject_link_hello(output, "invalid_link_hello", message),
     };
     let Some(link) = hub.register(
-        host_id.clone(),
+        host_id,
         server_instance_id.clone(),
         queue_frame_sender(output),
         home.cloned(),
@@ -1390,19 +1390,19 @@ async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
 }
 
 #[cfg(unix)]
-fn socket_fs_error(operation: &str, path: &Path, error: std::io::Error) -> JsString {
+fn socket_fs_error(operation: &str, path: &Path, error: &std::io::Error) -> JsString {
     let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
-    pi_js_compat::node_fs::node_fs_error(&error, operation, &path)
+    pi_js_compat::node_fs::node_fs_error(error, operation, &path)
 }
 
 #[cfg(unix)]
-fn unix_socket_connect_error(path: &Path, error: std::io::Error) -> JsString {
+fn unix_socket_connect_error(path: &Path, error: &std::io::Error) -> JsString {
     let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
-    pi_js_compat::node_fs::node_unix_connect_error(&error, &path)
+    pi_js_compat::node_fs::node_unix_connect_error(error, &path)
 }
 
 #[cfg(unix)]
-fn unix_socket_listen_error(path: &Path, error: std::io::Error) -> JsString {
+fn unix_socket_listen_error(path: &Path, error: &std::io::Error) -> JsString {
     let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
-    pi_js_compat::node_fs::node_unix_listen_error(&error, &path)
+    pi_js_compat::node_fs::node_unix_listen_error(error, &path)
 }

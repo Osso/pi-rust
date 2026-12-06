@@ -78,7 +78,7 @@ fn list_candidate_session_directories(custom_dir: Option<&JsString>) -> Result<V
             Ok(_) => None,
             Err(error) => {
                 let path = path_as_js_string(&entry.path());
-                Some(Err(node_fs_error(&path, "lstat", error)))
+                Some(Err(node_fs_error(&path, "lstat", &error)))
             }
         })
         .collect::<Result<IndexSet<_>, _>>()?;
@@ -134,10 +134,10 @@ fn read_directory(path: &JsString) -> Result<Vec<DirEntry>, HandlerError> {
     let entries = match fs::read_dir(&filesystem_path) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(node_fs_error(path, "scandir", error)),
+        Err(error) => return Err(node_fs_error(path, "scandir", &error)),
     };
     entries
-        .map(|entry| entry.map_err(|error| node_fs_error(path, "readdir", error)))
+        .map(|entry| entry.map_err(|error| node_fs_error(path, "readdir", &error)))
         .collect()
 }
 
@@ -146,7 +146,7 @@ fn is_regular_file(entry: &DirEntry) -> Result<bool, HandlerError> {
     entry
         .file_type()
         .map(|file_type| file_type.is_file())
-        .map_err(|error| node_fs_error(&path, "lstat", error))
+        .map_err(|error| node_fs_error(&path, "lstat", &error))
 }
 
 fn filename_matches_session_id(filename: &JsString, session_id: &JsString) -> bool {
@@ -167,11 +167,11 @@ fn filename_matches_session_id(filename: &JsString, session_id: &JsString) -> bo
 }
 
 fn read_session_header(path: &Path, session_path: JsString) -> Result<Option<AttachSessionInfo>, HandlerError> {
-    let file = File::open(path).map_err(|error| node_fs_error(&session_path, "open", error))?;
+    let file = File::open(path).map_err(|error| node_fs_error(&session_path, "open", &error))?;
     let mut line = Vec::new();
     BufReader::new(file)
         .read_until(b'\n', &mut line)
-        .map_err(|error| node_fs_error(&session_path, "read", error))?;
+        .map_err(|error| node_fs_error(&session_path, "read", &error))?;
     if line.is_empty() {
         return Ok(None);
     }
@@ -226,6 +226,6 @@ fn path_as_js_string(path: &Path) -> JsString {
     pi_js_compat::node_fs::decode_node_path(path.as_os_str())
 }
 
-fn node_fs_error(path: &JsString, syscall: &str, error: std::io::Error) -> HandlerError {
-    HandlerError::new(pi_js_compat::node_fs::node_fs_error(&error, syscall, path))
+fn node_fs_error(path: &JsString, syscall: &str, error: &std::io::Error) -> HandlerError {
+    HandlerError::new(pi_js_compat::node_fs::node_fs_error(error, syscall, path))
 }

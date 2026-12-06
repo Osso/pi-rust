@@ -18,7 +18,7 @@ pub(super) async fn run_regex_replace(
     signal: Option<AbortSignal>,
 ) -> Result<ReplaceResult, HandlerError> {
     let _operation = OPERATION_MUTEX.lock().await;
-    let mut request = build_plan_request(params, cwd)?;
+    let mut request = build_plan_request(params, &cwd)?;
     let plan = run_plan(request.clone(), signal.unwrap_or_default()).await?;
     if params.get("dryRun").and_then(JsValue::as_bool).unwrap_or(false) {
         return Ok(plan);
@@ -34,7 +34,7 @@ pub(super) async fn run_regex_replace(
     apply_with_file_queues(request, &queue_paths).await
 }
 
-fn build_plan_request(params: &JsValue, cwd: JsString) -> Result<ReplaceRequest, HandlerError> {
+fn build_plan_request(params: &JsValue, cwd: &JsString) -> Result<ReplaceRequest, HandlerError> {
     let files = read_string(params, "files")?;
     let expected_matches = read_usize(params, "expectedMatches", None)?;
     if expected_matches == 0 {
@@ -169,7 +169,7 @@ mod tests {
         fs::write(&path, "old\n").unwrap();
         let params = js_json!({"files":"target.txt", "pattern":"old", "replacement":"new", "expectedMatches":1});
         let cwd = JsString::from(directory.path().to_str().unwrap());
-        let mut request = build_plan_request(&params, cwd).unwrap();
+        let mut request = build_plan_request(&params, &cwd).unwrap();
         let plan = replace(request.clone()).unwrap();
         request.dry_run = false;
         request.expected_plan_hash = Some(plan.plan_hash);

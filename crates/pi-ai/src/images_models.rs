@@ -147,7 +147,7 @@ impl ImagesModels for ImagesModelsCollection {
                     };
                     refresh
                         .await
-                        .map_err(|error| crate::models::wrap_refresh_error(&id, error))
+                        .map_err(|error| crate::models::wrap_refresh_error(&id, &error))
                 })
             }
             None => {

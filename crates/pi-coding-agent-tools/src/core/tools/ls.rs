@@ -349,8 +349,8 @@ async fn run_rtk_ls(cwd: &JsString, path: &JsString, signal: Option<&AbortSignal
             stdout: String::new(),
             stderr: String::new(),
         })?;
-    let stdout = decode_bounded_rtk_output(capture.output.stdout);
-    let stderr = decode_bounded_rtk_output(capture.output.stderr);
+    let stdout = decode_bounded_rtk_output(&capture.output.stdout);
+    let stderr = decode_bounded_rtk_output(&capture.output.stderr);
     let message = match capture.stopped {
         Some(CaptureStop::StdoutLimit | CaptureStop::StderrLimit) => {
             return Ok(retain_complete_rtk_lines(stdout));
@@ -410,8 +410,8 @@ fn spawn_rtk_ls(cwd: &JsString, path: &JsString) -> Result<tokio::process::Child
     })
 }
 
-fn decode_bounded_rtk_output(bytes: Vec<u8>) -> String {
-    let mut output = String::from_utf8_lossy(&bytes).into_owned();
+fn decode_bounded_rtk_output(bytes: &[u8]) -> String {
+    let mut output = String::from_utf8_lossy(bytes).into_owned();
     let mut end = RTK_MAX_BUFFER.min(output.len());
     while !output.is_char_boundary(end) {
         end -= 1;

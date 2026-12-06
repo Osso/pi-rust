@@ -160,7 +160,7 @@ async fn run_enrich(
     };
     tokio::pin!(output);
     let termination = tokio::select! {
-        result = &mut output => return interpret_output(result.map_err(|error| HandlerError::new(error.to_string()))?),
+        result = &mut output => return interpret_output(&result.map_err(|error| HandlerError::new(error.to_string()))?),
         () = wait_for_cancellation(signal) => EnrichTermination::Abort,
         _ = shutdown.wait() => EnrichTermination::Shutdown,
         () = tokio::time::sleep(Duration::from_millis(TIMEOUT_MS)) => EnrichTermination::Timeout,
@@ -199,7 +199,7 @@ fn signal_enrich_process(pid: rustix::process::Pid, signal: rustix::process::Sig
     }
 }
 
-fn interpret_output(output: std::process::Output) -> Result<Option<JsString>, HandlerError> {
+fn interpret_output(output: &std::process::Output) -> Result<Option<JsString>, HandlerError> {
     if output.status.code() != Some(0) {
         let code = output
             .status

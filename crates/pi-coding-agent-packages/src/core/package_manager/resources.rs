@@ -5,15 +5,15 @@ impl DefaultPackageManager {
         package_root: &JsString,
         accumulator: &mut ResourceAccumulator,
         filter: Option<&PackageFilter>,
-        metadata: PathMetadata,
+        metadata: &PathMetadata,
     ) -> Result<bool, PackageManagerError> {
         if let Some(filter) = filter {
             for resource_type in ResourceType::ALL {
                 let patterns = filter_patterns(filter, resource_type);
                 if let Some(patterns) = patterns {
-                    Self::apply_package_filter(package_root, patterns, resource_type, accumulator, &metadata)?;
+                    Self::apply_package_filter(package_root, patterns, resource_type, accumulator, metadata)?;
                 } else {
-                    Self::collect_default_resources(package_root, resource_type, accumulator, &metadata)?;
+                    Self::collect_default_resources(package_root, resource_type, accumulator, metadata)?;
                 }
             }
             return Ok(true);
@@ -26,7 +26,7 @@ impl DefaultPackageManager {
                     package_root,
                     resource_type,
                     accumulator,
-                    &metadata,
+                    metadata,
                 )?;
             }
             return Ok(true);
@@ -166,7 +166,7 @@ impl DefaultPackageManager {
         entries: &[JsString],
         resource_type: ResourceType,
         accumulator: &mut ResourceAccumulator,
-        metadata: PathMetadata,
+        metadata: &PathMetadata,
         base_dir: &JsString,
     ) -> Result<(), PackageManagerError> {
         if entries.is_empty() {

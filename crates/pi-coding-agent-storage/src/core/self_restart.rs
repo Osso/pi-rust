@@ -548,7 +548,7 @@ pub fn build_self_restart_env(
 ) -> RestartEnvironment {
     let environment = merge_manager_environment_overrides(base.clone(), manager_environment);
     let environment = insert_self_restart_request_environment(environment, request, current_pid);
-    order_environment_like_javascript(environment)
+    order_environment_like_javascript(&environment)
 }
 
 fn insert_self_restart_request_environment(
@@ -577,7 +577,7 @@ fn insert_self_restart_request_environment(
     environment
 }
 
-fn order_environment_like_javascript(environment: RestartEnvironment) -> RestartEnvironment {
+fn order_environment_like_javascript(environment: &RestartEnvironment) -> RestartEnvironment {
     // Object spread/entries puts array-index keys first and retains all other
     // insertion positions, including overwritten restart variables.
     let keys: JsObject = environment.keys().map(|key| (key.clone(), JsValue::Null)).collect();

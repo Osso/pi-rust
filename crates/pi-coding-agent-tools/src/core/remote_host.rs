@@ -67,7 +67,7 @@ impl HubState {
         };
         let pending = lock(&self.requests).pending.remove(id);
         if let Some(pending) = pending {
-            let _ = pending.send(hub_response(frame));
+            let _ = pending.send(hub_response(&frame));
         }
     }
 
@@ -84,7 +84,7 @@ impl HubState {
     }
 }
 
-fn hub_response(frame: JsValue) -> RequestReply {
+fn hub_response(frame: &JsValue) -> RequestReply {
     if frame.get("success").and_then(JsValue::as_bool) == Some(true) {
         return Ok(frame
             .get("data")

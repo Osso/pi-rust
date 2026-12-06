@@ -12,17 +12,17 @@ pub trait CatalogFileSystem {
     fn write(&mut self, path: &Path, content: &str) -> Result<(), GeneratorError>;
 }
 pub struct NativeCatalogFileSystem;
-fn io_error(error: io::Error, syscall: &str, path: &Path) -> GeneratorError {
+fn io_error(error: &io::Error, syscall: &str, path: &Path) -> GeneratorError {
     let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
-    NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(&error, syscall, &path)).into()
+    NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(error, syscall, &path)).into()
 }
 impl CatalogFileSystem for NativeCatalogFileSystem {
     fn read_dir(&mut self, path: &Path) -> Result<Vec<JsString>, GeneratorError> {
-        let entries = fs::read_dir(path).map_err(|error| io_error(error, "scandir", path))?;
+        let entries = fs::read_dir(path).map_err(|error| io_error(&error, "scandir", path))?;
         let mut names = entries
             .map(|entry| entry.map(|entry| entry.file_name()))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| io_error(error, "scandir", path))?;
+            .map_err(|error| io_error(&error, "scandir", path))?;
         names.sort();
         Ok(names
             .iter()
@@ -30,7 +30,7 @@ impl CatalogFileSystem for NativeCatalogFileSystem {
             .collect())
     }
     fn remove(&mut self, path: &Path) -> Result<(), GeneratorError> {
-        let metadata = fs::symlink_metadata(path).map_err(|error| io_error(error, "lstat", path))?;
+        let metadata = fs::symlink_metadata(path).map_err(|error| io_error(&error, "lstat", path))?;
         if metadata.is_dir() {
             let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
             let info = object([
@@ -51,7 +51,7 @@ impl CatalogFileSystem for NativeCatalogFileSystem {
             .with_property("path", JsValue::String(path))
             .into());
         }
-        fs::remove_file(path).map_err(|error| io_error(error, "unlink", path))
+        fs::remove_file(path).map_err(|error| io_error(&error, "unlink", path))
     }
     fn write(&mut self, path: &Path, content: &str) -> Result<(), GeneratorError> {
         let mut file = fs::OpenOptions::new()
@@ -59,7 +59,7 @@ impl CatalogFileSystem for NativeCatalogFileSystem {
             .create(true)
             .truncate(true)
             .open(path)
-            .map_err(|error| io_error(error, "open", path))?;
+            .map_err(|error| io_error(&error, "open", path))?;
         file.write_all(content.as_bytes())
             .map_err(|error| NativeNodeError::from(pi_js_compat::node_fs::node_file_write_error_record(&error)).into())
     }
@@ -139,7 +139,7 @@ impl Generator<'_> {
         self.log("log", &format!("  Reasoning-capable models: {}", self.reasoning_models));
         for (provider, count) in self.provider_counts.clone() {
             let message = pi_js_compat::js_format!("  {}: {} models", provider, count);
-            self.emit(ConsoleLog {
+            self.emit(&ConsoleLog {
                 is_error: false,
                 args: vec![JsValue::String(message).into()],
             });

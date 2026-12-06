@@ -937,10 +937,10 @@ fn model_mailbox_params(mut params: Value) -> Result<Value, HandlerError> {
 pub fn register_mailbox_tools(
     pi: &ExtensionApi,
     store: Arc<MultiAgentStore>,
-    on_session_message_sent: Option<OnSessionMessageSent>,
+    on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<(), crate::core::extensions::types::HandlerError> {
     let send_store = Arc::clone(&store);
-    let send_callback = on_session_message_sent.clone();
+    let send_callback = on_session_message_sent.cloned();
     pi.register_tool(tool_definition(
         "send_agent_message",
         "Send Agent Message",

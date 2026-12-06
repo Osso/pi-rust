@@ -710,7 +710,7 @@ fn inject_goal_context(
     }))
 }
 
-fn report_goal_scheduling_error(append: &AppendSupervisorStatus, error: HandlerError, ctx: ExtensionContext) {
+fn report_goal_scheduling_error(append: &AppendSupervisorStatus, error: &HandlerError, ctx: ExtensionContext) {
     append_goal_scheduling_error(append, &error.message, ctx)
         .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message));
 }
@@ -854,7 +854,7 @@ fn create_idle_goal_scheduler(
         }),
         apply_decision: apply_decision.clone(),
         is_same_running_goal: Arc::new(|ctx, goal| same_running_goal(&ctx, &goal)),
-        report_error: Arc::new(move |error, ctx| report_goal_scheduling_error(&append, error, ctx)),
+        report_error: Arc::new(move |error, ctx| report_goal_scheduling_error(&append, &error, ctx)),
     });
     let _ = scheduler_slot.set(scheduler.downgrade());
     (scheduler, apply_decision)
@@ -1216,7 +1216,7 @@ fn register_goal_agent_end(
                         schedule_retry: |goal| empty_for_retry.schedule(ctx.clone(), goal),
                         schedule_error_status: |message: &str| error_for_status.schedule(ctx.clone(), &message.into()),
                         report_skipped: |message: &str| {
-                            let _ = status_for_report.append(ctx_for_report.clone(), message, None, None);
+                            let _ = status_for_report.append(&ctx_for_report, message, None, None);
                         },
                     })
                 }

@@ -154,38 +154,38 @@ fn add_assistant_message(chat: &mut Container, message: AssistantMessage, pendin
     }
 }
 
-fn add_custom_message(chat: &mut Container, value: JsValue) -> Result<(), CallbackError> {
+fn add_custom_message(chat: &mut Container, value: &JsValue) -> Result<(), CallbackError> {
     let role = value["role"].as_string().cloned().unwrap_or_default();
     if role == "custom" {
         let message: CustomMessageValue =
-            js_json::from_value(&value).map_err(|error| CallbackError::from(error.to_string()))?;
+            js_json::from_value(value).map_err(|error| CallbackError::from(error.to_string()))?;
         if message.display {
             chat.add_child(component(CustomMessageComponent::new(message, None, None)));
         }
     } else if role == "branchSummary" {
         let message = BranchSummaryMessage {
             role: BranchSummaryRole::BranchSummary,
-            summary: text_field(&value, "summary"),
-            from_id: text_field(&value, "fromId"),
+            summary: text_field(value, "summary"),
+            from_id: text_field(value, "fromId"),
             timestamp: value["timestamp"].as_f64().unwrap_or_default(),
         };
         chat.add_child(component(Spacer::new(1)));
         chat.add_child(component(BranchSummaryMessageComponent::new(message, None)));
     } else if role == "compactionSummary" {
         let message: CompactionSummaryMessage =
-            js_json::from_value(&value).map_err(|error| CallbackError::from(error.to_string()))?;
+            js_json::from_value(value).map_err(|error| CallbackError::from(error.to_string()))?;
         chat.add_child(component(Spacer::new(1)));
         chat.add_child(component(CompactionSummaryMessageComponent::new(message, None)));
     } else if role == "bashExecution" {
         let mut bash = BashExecutionComponent::new(
-            text_field(&value, "command"),
+            text_field(value, "command"),
             Rc::new(|| {}),
             value["excludeFromContext"].as_bool().unwrap_or(false),
             BashExecutionOptions {
                 show_elapsed: Some(false),
             },
         );
-        bash.append_output(text_field(&value, "output"));
+        bash.append_output(text_field(value, "output"));
         let truncation = value["truncated"].as_bool().unwrap_or(false).then(|| {
             let mut result = truncate_tail("", TruncationOptions::default());
             result.truncated = true;
@@ -228,7 +228,7 @@ fn add_message(
                 );
             }
         }
-        AgentMessage::Custom(object) => add_custom_message(chat, JsValue::Object(object))?,
+        AgentMessage::Custom(object) => add_custom_message(chat, &JsValue::Object(object))?,
     }
     Ok(())
 }

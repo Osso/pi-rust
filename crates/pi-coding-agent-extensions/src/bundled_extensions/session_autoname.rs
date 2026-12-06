@@ -85,7 +85,7 @@ fn execute_name_tool(
         .ok_or_else(|| HandlerError::new("Session name must be a string."))?;
     let name = normalize_name(raw_name);
     if let Some(refusal) = describe_ineligible_session(ctx, &name)? {
-        return Ok(name_result(refusal, JsString::default(), Some(true)));
+        return Ok(name_result(refusal, &JsString::default(), Some(true)));
     }
 
     let session_id = ctx.session_manager()?.get_session_id();
@@ -94,11 +94,11 @@ fn execute_name_tool(
     let Some(revision) = result.revision.as_ref().copied().filter(|_| result.written) else {
         return Ok(name_result(
             describe_write_refusal(&result),
-            JsString::default(),
+            &JsString::default(),
             Some(true),
         ));
     };
-    Ok(successful_name_result(name, revision as f64, session_id))
+    Ok(successful_name_result(&name, revision as f64, &session_id))
 }
 
 fn read_last_write_revision(ctx: &ExtensionContext, session_id: &JsString) -> Result<Option<f64>, HandlerError> {
@@ -128,8 +128,8 @@ fn read_last_write_revision(ctx: &ExtensionContext, session_id: &JsString) -> Re
     Ok(None)
 }
 
-fn successful_name_result(name: JsString, revision: f64, session_id: JsString) -> AgentToolResult {
-    let message = JsString::from("Session name set to \"") + &name + "\".";
+fn successful_name_result(name: &JsString, revision: f64, session_id: &JsString) -> AgentToolResult {
+    let message = JsString::from("Session name set to \"") + name + "\".";
     AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(message))],
         details: Some(pi_js_compat::js_json!({"name": name, "revision": revision, "sessionId": session_id})),
@@ -199,7 +199,7 @@ fn code_point_boundaries(units: &[u16]) -> Vec<usize> {
     boundaries
 }
 
-fn name_result(message: JsString, name: JsString, is_error: Option<bool>) -> AgentToolResult {
+fn name_result(message: JsString, name: &JsString, is_error: Option<bool>) -> AgentToolResult {
     AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(message))],
         details: Some(pi_js_compat::js_json!({"name": name})),

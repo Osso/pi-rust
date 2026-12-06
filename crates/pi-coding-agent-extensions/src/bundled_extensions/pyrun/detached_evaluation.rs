@@ -430,7 +430,7 @@ fn settle_foreground_evaluation(
     result: Option<&CanonicalPyrunEvalResult>,
     detached: bool,
     has_unread_bytes: bool,
-    progress: ForegroundProgress<'_>,
+    progress: &ForegroundProgress<'_>,
 ) -> Result<Option<AgentToolResult>, HandlerError> {
     if detached {
         return Ok(None);
@@ -555,7 +555,7 @@ fn format_pyrun_artifact_result(
     let reporter = create_pyrun_progress_reporter(None);
     for record in records {
         if record.get("kind").and_then(Value::as_string) == Some(&JsString::from("progress")) {
-            reporter.report(super::runner::CanonicalPyrunProgressUpdate {
+            reporter.report(&super::runner::CanonicalPyrunProgressUpdate {
                 raw: record["update"].clone(),
             })?;
         }
@@ -1003,7 +1003,7 @@ async fn observe_detachable_pyrun_evaluation(
                 result.as_ref(),
                 ownership.is_some(),
                 artifact_read.has_unread_bytes,
-                ForegroundProgress {
+                &ForegroundProgress {
                     reporter: &report_progress,
                     has_truncated_progress,
                 },

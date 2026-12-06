@@ -142,7 +142,7 @@ impl DueTaskDelivery {
                     }
                 }
             }
-            Err(error) => self.notify_check_error(&context, generation, error),
+            Err(error) => self.notify_check_error(&context, generation, &error),
         }
     }
 
@@ -152,7 +152,7 @@ impl DueTaskDelivery {
             return;
         }
         if let Err(error) = self.deliver_due(&context, generation).await {
-            self.notify_check_error(&context, generation, error);
+            self.notify_check_error(&context, generation, &error);
         }
     }
 
@@ -221,7 +221,7 @@ impl DueTaskDelivery {
                 continue;
             }
             if let Err(error) = self.acknowledge(&id, &delivery, generation).await {
-                self.notify_check_error(context, generation, error);
+                self.notify_check_error(context, generation, &error);
             }
         }
         Ok(unwritten)
@@ -275,7 +275,7 @@ impl DueTaskDelivery {
         .await
     }
 
-    fn notify_check_error(&self, context: &ExtensionContext, generation: u64, error: JsString) {
+    fn notify_check_error(&self, context: &ExtensionContext, generation: u64, error: &JsString) {
         if !self.is_generation_active(generation) {
             return;
         }

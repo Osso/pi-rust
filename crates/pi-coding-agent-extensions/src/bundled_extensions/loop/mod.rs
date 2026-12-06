@@ -347,7 +347,7 @@ pub fn describe_loop(active: Option<&ActiveLoop>) -> JsString {
     }
 }
 
-fn text_result(text: impl Into<JsString>, details: LoopToolDetails) -> AgentToolResult {
+fn text_result(text: impl Into<JsString>, details: &LoopToolDetails) -> AgentToolResult {
     AgentToolResult {
         content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
             text,
@@ -402,7 +402,7 @@ fn loop_tool_definition(controller: LoopController) -> ToolDefinition {
         execute: Arc::new(
             move |_tool_call_id, params, _signal, _on_update, _ctx: Option<ExtensionContext>| {
                 let controller = controller.clone();
-                Box::pin(async move { execute_loop_tool(&controller, params, _ctx) })
+                Box::pin(async move { execute_loop_tool(&controller, &params, _ctx) })
             },
         ),
         render_call: None,
@@ -412,7 +412,7 @@ fn loop_tool_definition(controller: LoopController) -> ToolDefinition {
 
 fn execute_loop_tool(
     controller: &LoopController,
-    params: Value,
+    params: &Value,
     ctx: Option<ExtensionContext>,
 ) -> Result<AgentToolResult, HandlerError> {
     let action = params
@@ -425,7 +425,7 @@ fn execute_loop_tool(
         let text = describe_loop(active.as_ref());
         return Ok(text_result(
             text,
-            LoopToolDetails {
+            &LoopToolDetails {
                 action: LoopAction::Status,
                 active: active.is_some(),
                 interval_ms: active.as_ref().map(|active| active.interval_ms),
@@ -438,7 +438,7 @@ fn execute_loop_tool(
         let stopped = controller.stop();
         return Ok(text_result(
             if stopped { "Loop stopped" } else { "No active loop" }.to_owned(),
-            LoopToolDetails {
+            &LoopToolDetails {
                 action: LoopAction::Stop,
                 active: false,
                 interval_ms: None,
@@ -460,7 +460,7 @@ fn execute_loop_tool(
     let Some(interval_ms) = interval_ms else {
         return Ok(text_result(
             "intervalSeconds must be between 1 and 2147483 (about 24.8 days).".to_owned(),
-            LoopToolDetails {
+            &LoopToolDetails {
                 action: LoopAction::Start,
                 active: false,
                 interval_ms: None,
@@ -471,7 +471,7 @@ fn execute_loop_tool(
     let Some(prompt) = prompt else {
         return Ok(text_result(
             "Prompt is required for action=start.".to_owned(),
-            LoopToolDetails {
+            &LoopToolDetails {
                 action: LoopAction::Start,
                 active: false,
                 interval_ms: None,
@@ -484,7 +484,7 @@ fn execute_loop_tool(
     let active = controller.start(interval_ms, prompt.clone(), &ctx)?;
     Ok(text_result(
         JsString::from(format!("Loop started every {}: ", format_interval(active.interval_ms))) + &prompt,
-        LoopToolDetails {
+        &LoopToolDetails {
             action: LoopAction::Start,
             active: true,
             interval_ms: Some(active.interval_ms),

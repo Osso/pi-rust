@@ -540,7 +540,7 @@ fn clone_message(mut message: AssistantMessage, api: &str, provider: &str, model
     message
 }
 
-fn callback_error_text(error: CallbackError) -> JsString {
+fn callback_error_text(error: &CallbackError) -> JsString {
     error
         .error_or_string_message()
         .unwrap_or_else(|error| pi_js_compat::callback_error::throw_callback_uncaught(error))
@@ -561,7 +561,7 @@ fn end_faux_callback_error(
     error: CallbackError,
 ) {
     let message = create_error_message(
-        callback_error_text(error),
+        callback_error_text(&error),
         &resolver.api,
         &resolver.provider,
         &request_model.id,

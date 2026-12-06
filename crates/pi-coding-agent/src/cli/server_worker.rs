@@ -417,7 +417,7 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
     update_worker_turn(worker, &frame_type);
     update_direct_question_state(worker, &frame, &frame_type);
     update_pending_dialog_state(worker, &frame, &frame_type);
-    forward_worker_event(worker, frame);
+    forward_worker_event(worker, &frame);
 }
 
 fn parse_worker_frame(worker: &mut Worker, line: &str) -> Option<JsValue> {
@@ -546,16 +546,16 @@ pub(super) fn dismiss_answered_dialog(worker: &mut Worker, id: &JsString) {
             ("type", JsValue::String("extension_ui_dismiss".into())),
             ("id", JsValue::String(id.clone())),
         ]);
-        forward_worker_event(worker, event);
+        forward_worker_event(worker, &event);
     }
 }
 
-fn forward_worker_event(worker: &mut Worker, event: JsValue) {
+fn forward_worker_event(worker: &mut Worker, event: &JsValue) {
     worker.sequence = worker.sequence.wrapping_add(1);
     let sequence = worker.sequence;
     let packet = session_event_packet(worker, sequence, event.clone());
     for client in worker.clients.clone() {
-        if let Some(send) = prepare_client_event(&client, &worker.session_id, sequence, &event) {
+        if let Some(send) = prepare_client_event(&client, &worker.session_id, sequence, event) {
             send(packet.clone());
         }
     }

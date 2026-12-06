@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `google_provider()`.
 pub fn google_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "google",
             name: "Google",
             base_url: Some("https://generativelanguage.googleapis.com/v1beta"),

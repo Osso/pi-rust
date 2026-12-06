@@ -9,7 +9,7 @@ use crate::providers::{ProviderSpec, env_key_provider};
 /// `huggingface_provider()`.
 pub fn huggingface_provider() -> Arc<dyn Provider> {
     env_key_provider(
-        ProviderSpec {
+        &ProviderSpec {
             id: "huggingface",
             name: "Hugging Face",
             base_url: Some("https://router.huggingface.co/v1"),

@@ -50,7 +50,7 @@ where
             )
         })
         .collect();
-    insert_synthetic_tool_results(transformed, now)
+    insert_synthetic_tool_results(&transformed, now)
 }
 
 fn transform_message<N>(
@@ -300,7 +300,7 @@ fn collect_results_before_next_assistant(
     results
 }
 
-fn insert_synthetic_tool_results(transformed: Vec<Message>, now: f64) -> Vec<Message> {
+fn insert_synthetic_tool_results(transformed: &[Message], now: f64) -> Vec<Message> {
     let mut result = Vec::new();
     let mut pending = PendingToolCalls::default();
     let mut moved_results = BTreeSet::new();
@@ -314,7 +314,7 @@ fn insert_synthetic_tool_results(transformed: Vec<Message>, now: f64) -> Vec<Mes
                 }
                 let calls = tool_calls(assistant);
                 if !calls.is_empty() {
-                    pending.track(calls, collect_results_before_next_assistant(&transformed, index));
+                    pending.track(calls, collect_results_before_next_assistant(transformed, index));
                 }
                 result.push(Message::Assistant(assistant.clone()));
             }
