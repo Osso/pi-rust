@@ -158,45 +158,12 @@ impl TuiBase {
         let restore_state = self.get_visible_overlay_focus_restore();
         if let Some(next) = next_focus.clone() {
             if !next_focus_is_overlay {
-                if let OverlayFocusRestoreState::Blocked {
-                    overlay,
-                    blocked_by,
-                    resume,
-                } = &restore_state
-                {
-                    let blocked_by_is_previous = previous_focus
-                        .as_ref()
-                        .is_some_and(|previous| same_component(previous, blocked_by));
-                    if blocked_by_is_previous {
-                        let resume_target = matches!(resume, OverlayBlockedFocusResume::FocusTarget(_));
-                        if resume_target || !self.is_component_mounted(blocked_by) {
-                            next_focus = self.resolve_blocked_overlay_focus_resume(overlay, resume);
-                        } else {
-                            *self.inner.overlay_focus_restore.borrow_mut() = OverlayFocusRestoreState::Blocked {
-                                overlay: Rc::clone(overlay),
-                                blocked_by: next,
-                                resume: resume.clone(),
-                            };
-                        }
-                    }
-                } else if let Some(previous_overlay) = &previous_focused_overlay
-                    && !matches!(restore_state, OverlayFocusRestoreState::Inactive)
-                {
-                    let restore_overlay = match &restore_state {
-                        OverlayFocusRestoreState::Eligible { overlay }
-                        | OverlayFocusRestoreState::Blocked { overlay, .. } => Rc::clone(overlay),
-                        OverlayFocusRestoreState::Inactive => unreachable!(),
-                    };
-                    if Rc::ptr_eq(&restore_overlay, previous_overlay)
-                        && !self.is_overlay_focus_ancestor(previous_overlay, &next)
-                    {
-                        *self.inner.overlay_focus_restore.borrow_mut() = OverlayFocusRestoreState::Blocked {
-                            overlay: Rc::clone(previous_overlay),
-                            blocked_by: next,
-                            resume: OverlayBlockedFocusResume::RestoreOverlay,
-                        };
-                    }
-                }
+                next_focus = self.resolve_non_overlay_focus(
+                    next,
+                    previous_focus.as_ref(),
+                    previous_focused_overlay.as_ref(),
+                    &restore_state,
+                );
             }
         } else if let OverlayFocusRestoreState::Blocked {
             overlay,
@@ -231,6 +198,48 @@ impl TuiBase {
         if let Some(overlay) = focused_overlay {
             *self.inner.overlay_focus_restore.borrow_mut() = OverlayFocusRestoreState::Eligible { overlay };
         }
+    }
+
+    fn resolve_non_overlay_focus(
+        &self,
+        next: ComponentRef,
+        previous_focus: Option<&ComponentRef>,
+        previous_focused_overlay: Option<&OverlayEntryRef>,
+        restore_state: &OverlayFocusRestoreState,
+    ) -> Option<ComponentRef> {
+        match restore_state {
+            OverlayFocusRestoreState::Blocked {
+                overlay,
+                blocked_by,
+                resume,
+            } => {
+                if previous_focus.is_some_and(|previous| same_component(previous, blocked_by)) {
+                    let resume_target = matches!(resume, OverlayBlockedFocusResume::FocusTarget(_));
+                    if resume_target || !self.is_component_mounted(blocked_by) {
+                        return self.resolve_blocked_overlay_focus_resume(overlay, resume);
+                    }
+                    *self.inner.overlay_focus_restore.borrow_mut() = OverlayFocusRestoreState::Blocked {
+                        overlay: Rc::clone(overlay),
+                        blocked_by: next.clone(),
+                        resume: resume.clone(),
+                    };
+                }
+            }
+            OverlayFocusRestoreState::Eligible { overlay } => {
+                if let Some(previous_overlay) = previous_focused_overlay
+                    && Rc::ptr_eq(overlay, previous_overlay)
+                    && !self.is_overlay_focus_ancestor(previous_overlay, &next)
+                {
+                    *self.inner.overlay_focus_restore.borrow_mut() = OverlayFocusRestoreState::Blocked {
+                        overlay: Rc::clone(previous_overlay),
+                        blocked_by: next.clone(),
+                        resume: OverlayBlockedFocusResume::RestoreOverlay,
+                    };
+                }
+            }
+            OverlayFocusRestoreState::Inactive => {}
+        }
+        Some(next)
     }
 
     pub(super) fn set_component_focus_or_defer(&self, component: Option<&ComponentRef>, focused: bool) {

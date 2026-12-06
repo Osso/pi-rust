@@ -523,6 +523,18 @@ fn undoes_yank() {
 }
 
 #[test]
+fn buffers_paste_chunks_until_the_end_marker_and_handles_trailing_input() {
+    let mut input = input();
+    input.set_value("prefix");
+    input.handle_input("\x1b[200~hello");
+    assert_eq!(input.get_value(), "prefix");
+    input.handle_input(" world");
+    assert_eq!(input.get_value(), "prefix");
+    input.handle_input("\x1b[201~!");
+    assert_eq!(input.get_value(), "prefixhello world!");
+}
+
+#[test]
 fn undoes_paste_atomically() {
     let mut input = input();
     input.set_value("hello world");

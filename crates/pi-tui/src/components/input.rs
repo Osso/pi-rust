@@ -298,11 +298,7 @@ impl Input {
 impl Input {
     pub fn handle_input(&mut self, data: impl Into<JsString>) {
         let data = &data.into();
-        if data.contains(PASTE_START) {
-            self.handle_paste_chunk(data);
-            return;
-        }
-        if self.is_in_paste {
+        if data.contains(PASTE_START) || self.is_in_paste {
             self.handle_paste_chunk(data);
             return;
         }
