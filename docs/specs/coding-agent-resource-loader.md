@@ -47,7 +47,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-tools/src/core/resource_loader.rs` and `resource_loader/context_files.rs` — context, rule, resource, prompt discovery, and reload-scoped extension event listeners.
+- `crates/pi-coding-agent-tools/src/core/resource_loader.rs`, `resource_loader/context_files.rs` and `resource_loader/{reload,collisions}.rs` — context, rule, resource, prompt discovery, and reload-scoped extension event listeners.
 - `crates/pi-coding-agent-tools/src/core/skills.rs` — skill frontmatter validation, directory loading, and ignore-rule rebasing.
 - `crates/pi-coding-agent-packages/src/core/package_manager.rs` — auto-skill discovery and ignore-rule rebasing.
 - `crates/pi-coding-agent-tools/src/core/rules_scope.rs` — shared and scoped rule-directory mapping.

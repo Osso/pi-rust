@@ -22,7 +22,7 @@ This feature parses command arguments, substitutes them into prompt templates, a
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tools/src/core/prompt_templates.rs` — argument parsing, substitution, template loading, and diagnostics.
-- `crates/pi-coding-agent-tools/src/core/resource_loader.rs` — prompt diagnostic merge.
+- `crates/pi-coding-agent-tools/src/core/resource_loader/reload.rs` and `resource_loader/collisions.rs` — prompt diagnostic merge.
 - `crates/pi-coding-agent/tests/prompt_templates.rs` — native parser and substitution tests.
 - `crates/pi-coding-agent/tests/resource_loader.rs` — invalid-frontmatter diagnostic, sibling-loading, and warning-before-collision tests.
 
