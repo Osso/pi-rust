@@ -24,7 +24,7 @@ The client follows frozen `packages/coding-agent/src/modes/rpc/rpc-client.ts` an
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent/src/modes/rpc/rpc_client.rs`: private child, correlation, events and typed getters.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_client.rs`: correlation, events and typed getters; `rpc_client/process.rs`: private child spawn, stdin/stderr pumps and exit; `rpc_client/error.rs`: error type.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_types.rs`: native declared wire records; the old-only available-thinking-level query is excluded.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_client_models.rs`: declared ModelReference/ModelInfo fields plus raw ordered extras.
 - `crates/pi-ai/src/types/model_properties.rs`: shared raw-property/order authority; decode/serialize visibility only is approved for client records.
