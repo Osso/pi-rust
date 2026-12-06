@@ -456,6 +456,7 @@ fn read_runner_runtime_paths(command: &JsString) -> Result<Vec<JsString>, JsStri
         return Ok(vec![interpreter_mount_path, interpreter_target]);
     }
     let runtime_root = node_dirname(node_dirname(&interpreter_target));
+    let configured_home = read_virtual_environment_home(&virtual_environment_config);
     let mut paths = vec![interpreter_mount_path, virtual_environment_config];
     for directory in PYTHON_LIBRARY_DIRECTORIES {
         paths.push(node_join(&virtual_environment_root, directory));
@@ -464,7 +465,26 @@ fn read_runner_runtime_paths(command: &JsString) -> Result<Vec<JsString>, JsStri
     for directory in PYTHON_LIBRARY_DIRECTORIES {
         paths.push(node_join(&runtime_root, directory));
     }
+    // Python and the interpreter symlink resolve through the `home` path as written in
+    // pyvenv.cfg, which can be a symlinked alias of the canonical runtime (uv does this).
+    if let Some(home) = configured_home {
+        let home_root = node_dirname(&home);
+        paths.push(home);
+        for directory in PYTHON_LIBRARY_DIRECTORIES {
+            paths.push(node_join(&home_root, directory));
+        }
+    }
     Ok(paths)
+}
+
+/// Reads the absolute `home = <dir>` entry of a pyvenv.cfg file.
+fn read_virtual_environment_home(config_path: &JsString) -> Option<JsString> {
+    let content = std::fs::read_to_string(encode_node_utf8(config_path)).ok()?;
+    content.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let value = value.trim();
+        (key.trim() == "home" && value.starts_with('/')).then(|| JsString::from(value))
+    })
 }
 
 fn read_absolute_shebang_interpreter(path: &JsString) -> Option<JsString> {
@@ -789,5 +809,71 @@ mod tests {
         );
         assert_eq!(parse_shebang_interpreter(&"#!/bin/sh".into()), Some("/bin/sh".into()));
         assert_eq!(parse_shebang_interpreter(&"no shebang".into()), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runner_starts_when_pyvenv_home_is_a_symlinked_runtime_alias() {
+        // uv layout: venv/bin/python -> runtime-link/bin/python3.13, runtime-link -> runtime-real,
+        // and pyvenv.cfg names runtime-link/bin as home.
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = tempfile::tempdir().unwrap();
+        let root_path = std::fs::canonicalize(root.path()).unwrap();
+        let path = |relative: &str| root_path.join(relative);
+        let text = |path: &std::path::Path| path.to_str().unwrap().to_owned();
+        let write_executable = |path: &std::path::Path, content: &str| {
+            std::fs::write(path, content).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        for directory in ["runtime-real/bin", "runtime-real/lib", "venv/bin", "work"] {
+            std::fs::create_dir_all(path(directory)).unwrap();
+        }
+        std::fs::write(path("runtime-real/lib/marker"), "stdlib reachable").unwrap();
+        symlink(path("runtime-real"), path("runtime-link")).unwrap();
+        write_executable(
+            &path("runtime-real/bin/python3.13"),
+            &format!("#!/bin/sh\nexec /bin/cat {}\n", text(&path("runtime-link/lib/marker"))),
+        );
+        symlink(path("runtime-link/bin/python3.13"), path("venv/bin/python")).unwrap();
+        std::fs::write(
+            path("venv/pyvenv.cfg"),
+            format!(
+                "home = {}\ninclude-system-site-packages = false\n",
+                text(&path("runtime-link/bin"))
+            ),
+        )
+        .unwrap();
+        write_executable(
+            &path("venv/bin/runner"),
+            &format!("#!{}\n", text(&path("venv/bin/python"))),
+        );
+
+        let wrapped = create_bwrap_runner_command(BwrapRunnerCommandOptions {
+            bwrap_command: "bwrap".into(),
+            cwd: text(&path("work")).into(),
+            extra_read_only_paths: None,
+            profile: BwrapSandboxProfile(SandboxProfileName::WorkspaceWrite),
+            runner_args: Vec::new(),
+            runner_command: text(&path("venv/bin/runner")).into(),
+            runner_env: Some(IndexMap::from([("PATH".into(), "/usr/bin:/bin".into())])),
+        })
+        .unwrap();
+        let output = std::process::Command::new(encode_node_utf8(&wrapped.command))
+            .args(wrapped.args.iter().map(encode_node_utf8))
+            .env_clear()
+            .envs(
+                wrapped
+                    .env
+                    .iter()
+                    .map(|(key, value)| (encode_node_utf8(key), encode_node_utf8(value))),
+            )
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "stdlib reachable",
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
