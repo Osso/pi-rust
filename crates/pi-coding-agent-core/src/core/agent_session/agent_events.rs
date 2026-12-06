@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::extensions::types::AgentEndSessionContinuation;
 
 impl AgentSession {
     pub(super) fn reset_duplicate_turn_guard(&self) {
@@ -88,30 +89,9 @@ impl AgentSession {
         if matches!(event, AgentEvent::ToolExecutionStart { .. }) {
             self.reset_duplicate_turn_guard();
         }
-        let mut runtime_message_marker = None;
-        if let AgentEvent::MessageEnd { message } = &event {
-            match message {
-                AgentMessage::Assistant(assistant)
-                    if self.mark_duplicate_assistant_message_for_presentation(assistant) =>
-                {
-                    runtime_message_marker = Some(RuntimeMessageMarker::DuplicateTurnAssistant);
-                }
-                AgentMessage::User(_) if is_duplicate_turn_guard_message(message) => {
-                    runtime_message_marker = Some(RuntimeMessageMarker::DuplicateTurnGuard);
-                }
-                _ => {}
-            }
-        }
+        let mut runtime_message_marker = self.message_end_runtime_marker(&event);
         self.publish_current_agent_activity(&event)?;
-        let session_continuation = match &event {
-            AgentEvent::AgentEnd { .. } if lock(&self.inner.codex_restriction.validation).is_some() => {
-                Some(crate::core::extensions::types::AgentEndSessionContinuation::CodexRestrictionValidation)
-            }
-            AgentEvent::AgentEnd { .. } if self.extension_runner().has_prepared_tool_result_relocation() => {
-                Some(crate::core::extensions::types::AgentEndSessionContinuation::CwdRelocation)
-            }
-            _ => None,
-        };
+        let session_continuation = self.agent_end_session_continuation(&event);
         self.remove_started_message_from_queue(&event);
         let replacement = self.emit_extension_event(&event, session_continuation).await;
         if let (Some(replacement), AgentEvent::MessageEnd { message }) = (replacement, &mut event) {
@@ -124,11 +104,62 @@ impl AgentSession {
         {
             runtime_message_marker = Some(RuntimeMessageMarker::DuplicateTurnGuard);
         }
-        let listener_event = match &event {
+        let listener_event = self.listener_event_for(&event, session_continuation, runtime_message_marker)?;
+        self.emit(listener_event);
+        if let AgentEvent::MessageEnd { message } = &event {
+            self.complete_message_end(message, mailbox_delivery.as_ref(), original_tool_call_id.as_deref())
+                .await?;
+        }
+        if matches!(event, AgentEvent::AgentEnd { .. })
+            && session_continuation == Some(AgentEndSessionContinuation::CwdRelocation)
+        {
+            self.extension_runner()
+                .activate_tool_result_relocation()
+                .await
+                .map_err(|error| AgentError::new(error.message))?;
+        }
+        Ok(())
+    }
+
+    /// Marker for a completed duplicate assistant turn or the injected guard message.
+    fn message_end_runtime_marker(&self, event: &AgentEvent) -> Option<RuntimeMessageMarker> {
+        let AgentEvent::MessageEnd { message } = event else {
+            return None;
+        };
+        match message {
+            AgentMessage::Assistant(assistant) if self.mark_duplicate_assistant_message_for_presentation(assistant) => {
+                Some(RuntimeMessageMarker::DuplicateTurnAssistant)
+            }
+            AgentMessage::User(_) if is_duplicate_turn_guard_message(message) => {
+                Some(RuntimeMessageMarker::DuplicateTurnGuard)
+            }
+            _ => None,
+        }
+    }
+
+    fn agent_end_session_continuation(&self, event: &AgentEvent) -> Option<AgentEndSessionContinuation> {
+        if !matches!(event, AgentEvent::AgentEnd { .. }) {
+            return None;
+        }
+        if lock(&self.inner.codex_restriction.validation).is_some() {
+            Some(AgentEndSessionContinuation::CodexRestrictionValidation)
+        } else if self.extension_runner().has_prepared_tool_result_relocation() {
+            Some(AgentEndSessionContinuation::CwdRelocation)
+        } else {
+            None
+        }
+    }
+
+    fn listener_event_for(
+        &self,
+        event: &AgentEvent,
+        session_continuation: Option<AgentEndSessionContinuation>,
+        runtime_message_marker: Option<RuntimeMessageMarker>,
+    ) -> Result<AgentSessionEvent, AgentError> {
+        Ok(match event {
             AgentEvent::AgentEnd { messages } => AgentSessionEvent::AgentEnd(AgentEndEvent::new(
                 messages.clone(),
-                session_continuation
-                    == Some(crate::core::extensions::types::AgentEndSessionContinuation::CwdRelocation)
+                session_continuation == Some(AgentEndSessionContinuation::CwdRelocation)
                     || self
                         .will_retry_after_agent_end(messages)
                         .map_err(|failure| AgentError::new(failure.message()))?,
@@ -141,29 +172,27 @@ impl AgentSession {
                 })
             }
             other => AgentSessionEvent::Agent(other.clone()),
-        };
-        self.emit(listener_event);
-        if let AgentEvent::MessageEnd { message } = &event {
-            self.persist_completed_message(message, mailbox_delivery.as_ref());
-            if let Some(tool_call_id) = original_tool_call_id.as_deref() {
-                self.extension_runner()
-                    .deliver_tool_result_relocation(tool_call_id)
-                    .await
-                    .map_err(|cause| AgentError::from(pi_ai::request::CallbackError::from(cause)))?;
-            }
-            if let AgentMessage::Assistant(assistant) = message {
-                self.start_background_compaction_during_tool_turn(assistant)
-                    .await
-                    .map_err(|failure| AgentError::new(failure.message()))?;
-            }
-        }
-        if matches!(event, AgentEvent::AgentEnd { .. })
-            && session_continuation == Some(crate::core::extensions::types::AgentEndSessionContinuation::CwdRelocation)
-        {
+        })
+    }
+
+    /// Persists a finished message, then runs tool-result relocation and tool-turn compaction.
+    async fn complete_message_end(
+        &self,
+        message: &AgentMessage,
+        mailbox_delivery: Option<&crate::core::runtime_mailbox_acceptance::RuntimeMailboxToolDelivery>,
+        original_tool_call_id: Option<&str>,
+    ) -> Result<(), AgentError> {
+        self.persist_completed_message(message, mailbox_delivery);
+        if let Some(tool_call_id) = original_tool_call_id {
             self.extension_runner()
-                .activate_tool_result_relocation()
+                .deliver_tool_result_relocation(tool_call_id)
                 .await
-                .map_err(|error| AgentError::new(error.message))?;
+                .map_err(|cause| AgentError::from(pi_ai::request::CallbackError::from(cause)))?;
+        }
+        if let AgentMessage::Assistant(assistant) = message {
+            self.start_background_compaction_during_tool_turn(assistant)
+                .await
+                .map_err(|failure| AgentError::new(failure.message()))?;
         }
         Ok(())
     }
