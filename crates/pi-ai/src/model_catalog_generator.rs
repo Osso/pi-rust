@@ -264,21 +264,54 @@ fn transform_http_models(data: &JsValue, gateway: bool) -> Result<JsValue, Gener
     Ok(JsValue::Array(models))
 }
 
+/// Per-source field names and fixed values for the HTTP catalogs.
+struct HttpCatalogSource {
+    tag_key: &'static str,
+    tool_tag: &'static str,
+    api: &'static str,
+    base_url: &'static str,
+    provider: &'static str,
+    context_key: &'static str,
+}
+
+const VERCEL_GATEWAY_SOURCE: HttpCatalogSource = HttpCatalogSource {
+    tag_key: "tags",
+    tool_tag: "tool-use",
+    api: "anthropic-messages",
+    base_url: "https://ai-gateway.vercel.sh",
+    provider: "vercel-ai-gateway",
+    context_key: "context_window",
+};
+
+const OPENROUTER_SOURCE: HttpCatalogSource = HttpCatalogSource {
+    tag_key: "supported_parameters",
+    tool_tag: "tools",
+    api: "openai-completions",
+    base_url: "https://openrouter.ai/api/v1",
+    provider: "openrouter",
+    context_key: "context_length",
+};
+
 fn transform_http_model(model: &JsValue, gateway: bool) -> Result<Option<JsValue>, GeneratorError> {
-    let tag_key = if gateway { "tags" } else { "supported_parameters" };
+    let source = if gateway {
+        &VERCEL_GATEWAY_SOURCE
+    } else {
+        &OPENROUTER_SOURCE
+    };
     if matches!(model, JsValue::Null) {
         return Err(type_error(&format!(
-            "Cannot read properties of null (reading '{tag_key}')"
+            "Cannot read properties of null (reading '{}')",
+            source.tag_key
         )));
     }
-    let mut tags = field(model, tag_key);
+    let mut tags = field(model, source.tag_key);
     if gateway && !matches!(tags, JsValue::Array(_)) {
         tags = &JS_NULL;
     }
     if !gateway && !matches!(tags, JsValue::Array(_) | JsValue::String(_) | JsValue::Null) {
         return Err(type_error("model.supported_parameters?.includes is not a function"));
     }
-    if !includes(tags, if gateway { "tool-use" } else { "tools" }) {
+    if !includes(tags, source.tool_tag) {
         return Ok(None);
     }
     let modality = field(field(model, "architecture"), "modality");
@@ -292,75 +325,48 @@ fn transform_http_model(model: &JsValue, gateway: bool) -> Result<Option<JsValue
     };
     let cost = http_model_cost(model, gateway)?;
     let mut result = object([]);
-    for key in ["id", "name"] {
-        let value = field(model, key);
-        if gateway && key == "name" {
-            if is_truthy(value) {
-                set(&mut result, key, value.clone());
-            } else if matches!(model,JsValue::Object(map) if map.contains_key(&JsString::from("id"))) {
-                set(&mut result, key, field(model, "id").clone());
-            }
-        } else if let JsValue::Object(map) = model
-            && let Some(value) = map.get(&JsString::from(key))
-        {
-            set(&mut result, key, value.clone());
-        }
-    }
-    set(
-        &mut result,
-        "api",
-        text(if gateway {
-            "anthropic-messages"
-        } else {
-            "openai-completions"
-        }),
-    );
-    set(
-        &mut result,
-        "baseUrl",
-        text(if gateway {
-            "https://ai-gateway.vercel.sh"
-        } else {
-            "https://openrouter.ai/api/v1"
-        }),
-    );
-    set(
-        &mut result,
-        "provider",
-        text(if gateway { "vercel-ai-gateway" } else { "openrouter" }),
-    );
+    copy_http_model_identity(model, gateway, &mut result);
+    set(&mut result, "api", text(source.api));
+    set(&mut result, "baseUrl", text(source.base_url));
+    set(&mut result, "provider", text(source.provider));
     set(&mut result, "reasoning", JsValue::Bool(includes(tags, "reasoning")));
-    set(
-        &mut result,
-        "input",
-        literal(if image {
-            json!(["text", "image"])
-        } else {
-            json!(["text"])
-        }),
-    );
+    let input = if image {
+        json!(["text", "image"])
+    } else {
+        json!(["text"])
+    };
+    set(&mut result, "input", literal(input));
     set(&mut result, "cost", cost);
     set(
         &mut result,
         "contextWindow",
-        fallback(
-            field(model, if gateway { "context_window" } else { "context_length" }),
-            number(4096),
-        ),
+        fallback(field(model, source.context_key), number(4096)),
     );
-    set(
-        &mut result,
-        "maxTokens",
-        fallback(
-            if gateway {
-                field(model, "max_tokens")
-            } else {
-                field(field(model, "top_provider"), "max_completion_tokens")
-            },
-            number(4096),
-        ),
-    );
+    let max_tokens = if gateway {
+        field(model, "max_tokens")
+    } else {
+        field(field(model, "top_provider"), "max_completion_tokens")
+    };
+    set(&mut result, "maxTokens", fallback(max_tokens, number(4096)));
     Ok(Some(result))
+}
+
+/// Copies `id` and `name`; the gateway falls back to the id when the name is falsy.
+fn copy_http_model_identity(model: &JsValue, gateway: bool, result: &mut JsValue) {
+    for key in ["id", "name"] {
+        let value = field(model, key);
+        if gateway && key == "name" {
+            if is_truthy(value) {
+                set(result, key, value.clone());
+            } else if matches!(model,JsValue::Object(map) if map.contains_key(&JsString::from("id"))) {
+                set(result, key, field(model, "id").clone());
+            }
+        } else if let JsValue::Object(map) = model
+            && let Some(value) = map.get(&JsString::from(key))
+        {
+            set(result, key, value.clone());
+        }
+    }
 }
 
 fn http_model_cost(model: &JsValue, gateway: bool) -> Result<JsValue, GeneratorError> {
