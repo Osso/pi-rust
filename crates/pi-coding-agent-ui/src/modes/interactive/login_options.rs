@@ -1,10 +1,10 @@
-//! Frozen interactive-mode login/logout option assembly.
+//! Interactive login/logout option assembly.
 use crate::core::model_registry::ModelRegistry;
 use crate::modes::interactive::components::oauth_selector::AuthSelectorProvider;
 use pi_js_compat::{js_format, js_json::JsString};
 use std::collections::HashSet;
 
-/// Frozen login-option method discriminator, not a pi-ai availability result.
+/// Login-option method discriminator, not a pi-ai availability result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoginAuthType {
     ApiKey,
@@ -19,7 +19,7 @@ impl LoginAuthType {
     }
 }
 
-/// Frozen isApiKeyLoginProvider; built-in providers without a display-name entry are excluded.
+/// Built-in providers without a display-name entry are excluded from API key login.
 pub fn is_api_key_login_provider(
     provider: &str,
     oauth_provider_ids: &HashSet<String>,

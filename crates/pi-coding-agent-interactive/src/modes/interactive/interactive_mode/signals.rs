@@ -91,7 +91,7 @@ impl InteractiveMode {
         if let Some(restore) = restore {
             swallow_panics(|| {
                 restore.restore_then(|_result| {
-                    // TS catches ui.stop() failures and still reports the original error.
+                    // Report the original error even if stopping the UI fails.
                     Self::report_uncaught_and_exit(payload);
                 })
             });

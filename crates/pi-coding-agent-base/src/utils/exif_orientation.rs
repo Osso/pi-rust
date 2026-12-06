@@ -3,8 +3,7 @@
 //! Byte access mirrors JavaScript `Uint8Array` indexing: out-of-range and
 //! negative indices read as `undefined`, which bitwise operators coerce to 0.
 //!
-//! Frozen `4f9e6f8a4` includes unsigned TIFF/chunk reads and bounded JPEG/WebP
-//! scans. The native parser preserves those checks.
+//! The parser uses unsigned TIFF and chunk reads and bounded JPEG/WebP scans.
 
 use photon_rs::PhotonImage;
 use photon_rs::transform::{fliph, flipv};

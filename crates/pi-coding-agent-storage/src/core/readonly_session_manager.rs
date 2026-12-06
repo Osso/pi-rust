@@ -4,7 +4,7 @@ use super::session_manager::{SessionEntry, SessionHeader, SessionManager, Sessio
 use pi_js_compat::js_json::JsString;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Frozen readonly view: isolated reads plus the two explicitly allowed goal mutators.
+/// Read-only view: isolated reads plus the two explicitly allowed goal mutators.
 #[derive(Clone)]
 pub struct ReadonlySessionManager {
     session: Arc<Mutex<SessionManager>>,

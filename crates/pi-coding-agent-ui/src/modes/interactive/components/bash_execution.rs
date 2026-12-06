@@ -87,7 +87,7 @@ impl BashExecutionComponent {
                 interval_ms: None,
             }),
         ));
-        // Frozen constructor: the first header uses the border color; display rebuilds use bashMode.
+        // The first header uses the border color; display rebuilds use bashMode.
         let mut content = Container::new();
         content.add_child(component(Text::new(
             with_theme(|theme| theme.fg(color_key, theme.bold(&js_format!("$ {}", &command)))),

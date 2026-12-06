@@ -98,7 +98,7 @@ impl ExtensionEditorComponent {
         container.add_child(editor_child);
 
         container.add_child(component(Spacer::new(1)));
-        // The frozen resolver always supplies a nonempty platform default.
+        // The resolver always supplies a nonempty platform default.
         let hint_text = Rc::new(RefCell::new(Text::new(
             js_format!(
                 "{}  {}  {}  {}",
@@ -314,7 +314,7 @@ async fn await_external_editor(
 }
 
 fn finish_external_editor(tui: &dyn ExtensionEditorHost, file: &Path) -> Result<(), CallbackError> {
-    // Frozen finally deliberately ignores unlink failures.
+    // Cleanup deliberately ignores unlink failures.
     let _ = std::fs::remove_file(file);
     tui.resume()?;
     tui.request_forced_render();

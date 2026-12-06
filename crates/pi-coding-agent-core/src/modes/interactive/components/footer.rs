@@ -340,7 +340,7 @@ impl FooterComponent {
 
 impl Component for FooterComponent {
     fn render(&mut self, width: usize) -> Vec<JsString> {
-        // Frozen tui.ts:962-1013,1897-1902 leaves scheduled render throws uncaught.
+        // Scheduled render errors propagate uncaught.
         self.render_checked(width)
             .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
     }

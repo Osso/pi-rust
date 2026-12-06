@@ -7,7 +7,7 @@ pub struct DecodedHtmlEntity {
     pub length: usize,
 }
 
-/// Frozen `decodeHtmlEntity`: named entities or Number.parseInt numeric prefixes.
+/// Decode named HTML entities or numeric prefixes using Number.parseInt semantics.
 pub fn decode_html_entity(entity: &JsString) -> Option<JsString> {
     decode_entity_units(entity.units())
 }

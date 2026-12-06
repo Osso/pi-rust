@@ -1,4 +1,4 @@
-//! Shared frozen `formatElapsedDuration` implementation for UI and extensions.
+//! Shared elapsed-duration formatting for UI and extensions.
 
 use pi_js_compat::number::js_number_to_string;
 use pi_js_compat::string::utf16_len;

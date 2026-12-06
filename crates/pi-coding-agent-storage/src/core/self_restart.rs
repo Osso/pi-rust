@@ -100,7 +100,7 @@ pub struct RestartChildProcess {
     pub exit: BoxFuture<'static, Result<Option<f64>, pi_ai::request::CallbackError>>,
 }
 
-/// Frozen restart/target/spawn dependency fields, without compatibility flags.
+/// Restart, target and spawn dependencies.
 #[derive(Clone)]
 pub struct SelfRestartDependencies {
     pub argv: Option<Vec<JsString>>,
@@ -108,7 +108,7 @@ pub struct SelfRestartDependencies {
     pub exec_argv: Option<Vec<JsString>>,
     /// Overrides the systemd user-manager environment for a restart.
     pub manager_environment: Option<RestartManagerEnvironment>,
-    /// Default is the real POSIX call; explicit None selects frozen spawn handoff.
+    /// Default is the real POSIX call; explicit None selects spawn handoff.
     pub execve: Option<RestartExecve>,
     pub exit: Option<RestartExit>,
     pub spawn: Option<RestartSpawn>,
@@ -260,7 +260,7 @@ fn report_systemd_environment_error(error: impl std::fmt::Display) {
     ));
 }
 
-/// Frozen default `env = process.env`: consumes the request and deletes its keys from the
+/// By default, consume the request and delete its keys from the
 /// process environment, so children of the restarted Pi do not inherit the handoff.
 pub fn consume_process_self_restart_request(current_pid: u32, parent_pid: u32) -> Option<SelfRestartHandoff> {
     let mut env: BTreeMap<String, String> = pi_js_compat::process_env::vars().into_iter().collect();
@@ -393,7 +393,7 @@ pub fn apply_self_restart_request(parsed: &mut Args, handoff: Option<&SelfRestar
     parsed.messages = Vec::new();
 }
 
-/// Frozen `resolveRestartInterruptedToolCalls`: append results in pending call order.
+/// Append results in pending call order.
 pub fn resolve_restart_interrupted_tool_calls(
     session_manager: &mut SessionManager,
 ) -> Result<(), pi_ai::request::CallbackError> {
@@ -645,7 +645,7 @@ fn read_restart_args(dependencies: &SelfRestartDependencies) -> Vec<JsString> {
     get_self_restart_args(dependencies.exec_argv.as_deref().unwrap_or(&[]), &argv)
 }
 
-/// Frozen exec helper: no OS projection before an injected callback.
+/// No OS projection before an injected exec callback.
 async fn exec_self_restart(
     request: &SelfRestartRequest,
     execve: &RestartExecve,
@@ -676,7 +676,7 @@ pub async fn restart_current_process(
         exec_self_restart(&request, execve, dependencies).await?;
         return Err(CallbackError::new("execve returned after replacing the process image"));
     }
-    // Frozen deliberately forwards only waitForExit, not argv/argv0/execArgv.
+    // Forward only waitForExit, not argv/argv0/execArgv.
     let spawn_dependencies = SelfRestartDependencies {
         wait_for_exit: Some(false),
         ..Default::default()
@@ -867,7 +867,7 @@ mod process_tests {
     use super::*;
 
     // Old executable-override fixture belongs at the real backend boundary:
-    // the frozen public restart API always selects process.execPath.
+    // the public restart API always selects the current executable.
     #[tokio::test]
     async fn rejects_when_the_restarted_child_fails_to_spawn() {
         let error = default_spawn(

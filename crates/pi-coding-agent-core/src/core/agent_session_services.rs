@@ -170,7 +170,7 @@ fn register_pending_providers(
     let extensions_result = resource_loader.get_extensions();
     for registration in extensions_result.runtime.pending_provider_registrations() {
         if let Err(error) = model_registry.register_provider(&registration.name, registration.config) {
-            // Frozen agent-session-services.ts:164–169 catches Error.message or
+            // Use Error.message or
             // String(error); String conversion can itself reject.
             let message = error.error_or_string_message()?;
             diagnostics.push(AgentSessionRuntimeDiagnostic {

@@ -27,7 +27,7 @@ impl InteractiveMode {
         if !args.is_empty() && !accepts_arguments {
             return Ok(false);
         }
-        // Frozen clears the editor before awaiting these long-running commands, so a draft typed meanwhile
+        // Clear the editor before awaiting these long-running commands, so a draft typed meanwhile
         // survives; the remaining built-ins clear after they finish.
         let clears_before = matches!(
             command.as_str(),

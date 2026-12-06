@@ -148,7 +148,7 @@ impl Chalk {
         Self { level }
     }
 
-    /// The default `chalk` instance: the detected stdout color level. Frozen coding-agent never
+    /// The default `chalk` instance: the detected stdout color level. The coding agent never
     /// uses `chalkStderr`, so stderr text is colored by stdout's TTY state too.
     pub fn stdout() -> Self {
         Self::new(detect_level())

@@ -320,7 +320,7 @@ pub struct AgentError {
 pub struct AgentNode {
     /// Original object-path key orders (empty path is root); no duplicate JSON values.
     pub key_order: Vec<(Vec<JsString>, Vec<JsString>)>,
-    /// Unknown fields in nested records that TypeScript copies with object spread.
+    /// Unknown fields in nested records are preserved when copying them.
     pub copy_extras: Vec<(JsString, JsObject)>,
     pub id: JsString,
     pub parent_id: Option<JsString>,
@@ -347,7 +347,7 @@ pub struct AgentNode {
     pub last_activity: Option<AgentActivity>,
     pub result: Option<AgentResult>,
     pub error: Option<AgentError>,
-    /// Fields the TypeScript runtime preserves through `{...agent}` spreads.
+    /// Unknown agent fields are preserved when copying the agent.
     pub extra: JsObject,
 }
 
@@ -1171,7 +1171,7 @@ fn next_listener<T: Clone>(list: &ListenerList<T>, after: u64) -> Option<(u64, T
         .map(|(id, listener)| (*id, listener.clone()))
 }
 
-/// Handle returned by `subscribe_*`; dropping it unsubscribes, matching the TS closure.
+/// Handle returned by `subscribe_*`; dropping it unsubscribes.
 pub struct AgentSubscription {
     list: Arc<dyn Fn(u64) + Send + Sync>,
     id: u64,
@@ -1832,7 +1832,7 @@ pub fn validate_file_refs(
     Ok(Some(validated))
 }
 
-/// Validate copied fields in frozen copyAgent evaluation order before storing an owned snapshot.
+/// Validate copied fields in evaluation order before storing an owned snapshot.
 pub fn validate_agent_paths(agent: &AgentNode) -> Result<(), MultiAgentStoreError> {
     if let Some(result) = &agent.result {
         validate_file_refs(result.file_refs.as_deref(), "agent_result")?;

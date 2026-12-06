@@ -1,4 +1,4 @@
-//! PATH-only discovery from frozen `packages/coding-agent/src/utils/tools-manager.ts`.
+//! PATH-only tool discovery.
 
 use std::process::{Command, Stdio};
 
@@ -6,7 +6,7 @@ use pi_js_compat::js_json::JsString;
 
 use crate::utils::chalk::Chalk;
 
-/// The frozen module's `"fd" | "rg"` argument domain.
+/// The supported tool names are `fd` and `rg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Fd,
@@ -57,7 +57,7 @@ pub fn get_tool_path(tool: Tool) -> Option<JsString> {
         .map(|command| JsString::from(*command))
 }
 
-/// Discover a tool without installation; optionally print the frozen install hint.
+/// Discover a tool without installation; optionally print the install hint.
 pub async fn ensure_tool(tool: Tool, silent: bool) -> Option<JsString> {
     if let Some(path) = get_tool_path(tool) {
         return Some(path);

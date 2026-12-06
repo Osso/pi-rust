@@ -1,10 +1,7 @@
 //! Process-level uncaught errors.
 //!
-//! TypeScript code that throws with no `try/catch`, rejects a promise nobody
-//! awaits, or fails inside a timer callback reaches Node's default uncaught
-//! handler: it prints `<Error name>: <message>` and exits 1. Rust has no
-//! exceptions, so the port routes those sites through this module and the
-//! `pi` binary installs [`install_uncaught_handler`] as the panic hook.
+//! Uncaught errors print `<Error name>: <message>` and exit 1. The `pi` binary installs
+//! [`install_uncaught_handler`] as the panic hook.
 //!
 //! While interactive mode owns the terminal it installs a
 //! [`ProcessCrashHandler`] (`registerSignalHandlers`' `uncaughtException`

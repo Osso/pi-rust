@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 
 use crate::jsonl::JsonlLineDecoder;
 
-/// Maximum encoded server frame size, matching the frozen 64 MiB boundary.
+/// Maximum encoded server frame size: 64 MiB.
 pub const MAX_FRAME_BYTES: usize = 64 * 1_048_576;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,7 +178,7 @@ enum QueuedFrame {
     Finish,
 }
 
-/// Queues frames while enforcing the frozen aggregate output-buffer cap.
+/// Queues frames while enforcing the aggregate output-buffer cap.
 #[derive(Clone)]
 pub struct FrameWriteQueue {
     sender: UnboundedSender<QueuedFrame>,

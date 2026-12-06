@@ -849,7 +849,7 @@ impl AgentSessionRuntime {
         let previous_session_file = self.session().session_file();
         let current_session_file = self.session().session_file();
         let is_persisted = self.session().session_manager().is_persisted();
-        // Frozen agent-session-runtime.ts:439 propagates before either restart branch.
+        // Propagate errors before either restart branch.
         self.session().detach_all_running_tools()?;
 
         if let (true, true, Some(session_file)) = (process, is_persisted, current_session_file.clone()) {

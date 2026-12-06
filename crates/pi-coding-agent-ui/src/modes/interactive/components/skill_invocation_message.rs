@@ -24,7 +24,7 @@ pub struct SkillInvocationMessageComponent {
 }
 
 impl SkillInvocationMessageComponent {
-    /// Colors come from the current global theme on every rebuild, as in frozen `theme.*` calls.
+    /// Colors come from the current global theme on every rebuild.
     pub fn new(skill_block: ParsedSkillBlock, markdown_theme: Rc<dyn MarkdownTheme>) -> Self {
         let container = BoxComponent::new(
             1,

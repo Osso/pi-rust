@@ -90,7 +90,7 @@ impl InteractiveMode {
     pub(super) async fn show_models_selector(&self) -> Result<(), CallbackError> {
         let session = self.session();
         let runtime = session.model_registry().clone();
-        // Frozen interactive-mode.ts:6154–6156 propagates refresh before discovery.
+        // Propagate refresh errors before discovering models.
         runtime.refresh()?;
         let available_models = runtime.get_available()?;
         if available_models.is_empty() {
@@ -192,7 +192,7 @@ impl InteractiveMode {
         // Frozen5965 is outside the getter-only catch at5966–5969.
         let model_registry = session.model_registry();
         model_registry.refresh()?;
-        Ok(list_selectable_models(&model_registry, &scoped).unwrap_or_default()) // Frozen registry-only catch.
+        Ok(list_selectable_models(&model_registry, &scoped).unwrap_or_default()) // Registry errors yield an empty list.
     }
 
     pub(super) fn show_model_selector(&self, initial_search: Option<&JsString>) -> Result<(), CallbackError> {

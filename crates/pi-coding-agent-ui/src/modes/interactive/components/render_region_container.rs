@@ -38,7 +38,7 @@ impl RenderRegionContainer {
     pub fn insert_child(&mut self, index: usize, child: ComponentRef) {
         self.container.insert_child(index, child);
     }
-    /// Frozen's direct children-array assignment does not dispose moved children.
+    /// Replacing the child list does not dispose moved children.
     pub fn set_children(&mut self, children: Vec<ComponentRef>) {
         self.container = Container::with_children(children);
     }

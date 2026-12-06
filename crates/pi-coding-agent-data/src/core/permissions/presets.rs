@@ -163,7 +163,7 @@ pub enum SandboxProfileScope {
 }
 
 impl SandboxProfileScope {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the serialized scope literal.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Global => "global",
@@ -173,7 +173,7 @@ impl SandboxProfileScope {
     }
 }
 
-/// Frozen `isSandboxPlatformSupported`: sandbox profiles are supported only on Linux.
+/// Sandbox profiles are supported only on Linux.
 /// Callers supply the process.platform spelling; selector construction resolves the host default.
 pub fn is_sandbox_platform_supported(platform: &str) -> bool {
     platform == "linux"

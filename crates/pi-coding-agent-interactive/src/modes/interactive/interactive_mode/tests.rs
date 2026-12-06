@@ -386,7 +386,7 @@ fn expandable_text_switches_bodies() {
 fn expandable_text_reads_its_getters_on_every_toggle() {
     use pi_tui::tui::Component;
 
-    // Frozen loaded-resource headers re-read the live theme when expansion toggles.
+    // Loaded-resource headers re-read the live theme when expansion toggles.
     let header = Rc::new(RefCell::new(JsString::from("[old]")));
     let collapsed = Rc::clone(&header);
     let expanded = Rc::clone(&header);

@@ -146,7 +146,7 @@ impl EventBus for EventBusController {
             .iter()
             .filter_map(|handler| {
                 handler.dispatch(request).err().map(|error| {
-                    // Frozen event-bus.ts:19-23 catches/logs the original throw and keeps dispatching.
+                    // Catch and log the original error and keep dispatching.
                     crate::core::desktop_notification::report_callback_error(
                         pi_js_compat::js_format!("Event handler error ({}):", channel),
                         &error,

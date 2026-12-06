@@ -14,7 +14,7 @@ impl AgentSession {
         let abort = controller_abort.signal();
         let call_id = self.inner.next_bash_call_id.fetch_add(1, Ordering::SeqCst);
         lock(&self.inner.bash_abort_controllers).push((call_id, controller_abort));
-        // Frozen `finally` removes this call's controller, including when the call is dropped mid-run.
+        // Remove this call's controller even when the call is dropped mid-run.
         let _registration = BashCallRegistration {
             inner: &self.inner,
             call_id,
@@ -92,7 +92,7 @@ impl AgentSession {
         !lock(&self.inner.bash_abort_controllers).is_empty()
     }
 
-    // Frozen agent-session.ts:5875-5884 forwards detach throws without a catch.
+    // Detach errors propagate to the caller.
     pub fn detach_running_tool(&self) -> Result<bool, CallbackError> {
         self.inner
             .tool_detach_registry

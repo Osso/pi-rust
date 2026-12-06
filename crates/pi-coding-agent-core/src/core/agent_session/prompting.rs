@@ -405,7 +405,7 @@ impl AgentSession {
                 eprintln!("Failed to continue idle steering: {error}");
             }
         });
-        // Frozen agent-session.ts:2610 starts the continuation before release and before steer()
+        // Start the continuation before releasing and before `steer()`
         // resolves, so agent_start precedes the caller's response. Poll once here, then detach.
         let started = futures_util::poll!(continuation.as_mut());
         drop(guard);

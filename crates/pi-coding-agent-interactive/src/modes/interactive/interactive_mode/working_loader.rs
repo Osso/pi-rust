@@ -32,7 +32,7 @@ impl InteractiveMode {
             .iter()
             .any(|child| Rc::ptr_eq(child, &self.editor_handle.borrow()));
         let mut editor_ref = editor.borrow_mut();
-        // Frozen `syncWorkingEditor(editor, false)` passes no indicator options.
+        // Pass no indicator options when the editor is not working.
         crate::modes::interactive::working_editor::sync_working_editor(&mut *editor_ref, false, None);
         if !is_mounted {
             crate::modes::interactive::working_editor::clear_working_editor_position(&mut *editor_ref);
@@ -306,7 +306,7 @@ impl InteractiveMode {
                 loader.poll(Instant::now());
             }
         }
-        // Frozen BashExecutionComponent runs its own one-second elapsed-time interval.
+        // The elapsed-time display for Bash execution updates every second.
         let active_bash = self.active_bash_components.borrow().clone();
         for bash in active_bash {
             if let Some(bash) = bash
@@ -322,7 +322,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn poll_chat_animations(&self, now: Instant) {
-        // The frozen intervals retain animations until they stop, even if chat is cleared.
+        // The intervals retain animations until they stop, even if chat is cleared.
         self.active_daxnuts_animations.borrow_mut().retain(|animation| {
             let mut animation = animation.borrow_mut();
             animation.poll(now);

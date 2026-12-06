@@ -1,4 +1,4 @@
-//! Frozen Codex restriction advisory and tool-free validation helpers.
+//! Codex restriction advisory and tool-free validation helpers.
 use std::sync::LazyLock;
 
 use pi_ai::{AssistantContent, AssistantMessage, StopReason};

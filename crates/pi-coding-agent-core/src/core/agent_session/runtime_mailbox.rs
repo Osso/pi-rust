@@ -16,7 +16,7 @@ impl AgentSession {
         };
         let now = now_millis();
         let last_cleanup = *lock(&self.inner.terminal_outbox_last_cleanup_at);
-        // Frozen agent-session.ts:3503-3519 propagates all synchronous throws.
+        // Synchronous errors propagate to the caller.
         if is_terminal_outbox_cleanup_due(last_cleanup.map(|time| time as f64), now as f64) {
             let threshold = terminal_outbox_retention_threshold(now as f64)
                 .map_err(|error| pi_js_compat::callback_error::CallbackError::from(*error))?;
@@ -56,7 +56,7 @@ impl AgentSession {
         if let Some(store) = &self.inner.multi_agent_store {
             store.expire_mailbox_messages(now_millis() as f64)?;
         }
-        // Frozen agent-session.ts:3492-3495 catches and logs this drain only.
+        // Catch and log errors from this drain only.
         if let Err(error) = self.drain_terminal_outbox_projections() {
             crate::core::sqlite::report_background_sqlite_error("Failed to drain terminal outbox projections:", &error);
         }
@@ -258,7 +258,7 @@ impl AgentSession {
         drain_guard: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, AgentSessionError> {
         let guard = guard.expect("prompt delivery holds the turn start lock");
-        // Frozen releases the mailbox drain before _promptTurn: its tool-result
+        // Release the mailbox drain before starting the prompt: its tool-result
         // checkpoint must be able to drain again while this prompt is running.
         drop(drain_guard);
         let result = Box::pin(self.prompt_turn(
@@ -643,7 +643,7 @@ impl AgentSession {
         *lock(&self.inner.runtime_mailbox.control_db_path) = None;
     }
 
-    /// Frozen `_startRuntimeMailboxSignalWake`: the first registration throws (for example
+    /// The first registration can throw (for example
     /// `SessionOpenElsewhereError`); only heartbeat refreshes are reported and ignored.
     pub(super) fn start_runtime_mailbox_signal_wake(&self) -> Result<(), AgentSessionError> {
         if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {

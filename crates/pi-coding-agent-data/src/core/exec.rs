@@ -163,7 +163,7 @@ fn rustix_process_pid(child_id: u32) -> Option<Pid> {
     i32::try_from(child_id).ok().and_then(Pid::from_raw)
 }
 
-/// Frozen `killProcess`: `killed` is set before `proc.kill`, which is a no-op once the child has
+/// Set `killed` before killing the child; killing is a no-op once the child has
 /// exited (its pipes may still be draining); a reaped pid is never signalled.
 fn terminate(pid: u32, killed: &AtomicBool, process_exited: &AtomicBool) {
     killed.store(true, Ordering::SeqCst);

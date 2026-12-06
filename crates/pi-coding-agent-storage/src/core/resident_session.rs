@@ -1,4 +1,4 @@
-//! Frozen `core/resident-session.ts`: resident discovery and fresh-file preparation.
+//! Resident discovery and fresh-file preparation.
 
 #[cfg(unix)]
 use pi_js_compat::js_format;

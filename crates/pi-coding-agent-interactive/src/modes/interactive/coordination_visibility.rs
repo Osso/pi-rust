@@ -1,4 +1,4 @@
-//! Frozen `coding-agent/src/modes/interactive/coordination-visibility.ts`.
+//! Coordination message visibility.
 use std::sync::LazyLock;
 
 use pi_agent_core::agent::AgentMessage;

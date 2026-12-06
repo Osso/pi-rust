@@ -1,4 +1,4 @@
-//! Frozen mailbox-retention.ts and control DB creation-age predicates.
+//! Mailbox retention and control DB creation-age predicates.
 use super::ControlDbError;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};

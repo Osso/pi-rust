@@ -1,4 +1,4 @@
-//! Frozen `coding-agent/src/modes/interactive/components/coordination-message.ts`.
+//! Display coordination messages.
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 

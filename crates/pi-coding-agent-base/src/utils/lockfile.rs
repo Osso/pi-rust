@@ -1,9 +1,9 @@
 //! Port of the `proper-lockfile` protocol used by the coding agent's JSON stores.
 //!
-//! The TypeScript runtime locks with `proper-lockfile` 4.1.2: the lock is a directory named
-//! `<file>.lock`, its mtime marks liveness (set to `ceil(now / 1s) + 5ms` on acquisition and
-//! refreshed every `stale / 2`), and a lock whose mtime is older than `stale` is removed and
-//! re-acquired. Both runtimes must honor the same protocol so they can share an agent directory.
+//! The `proper-lockfile` 4.1.2 protocol uses a directory named `<file>.lock`. Its mtime
+//! marks liveness (set to `ceil(now / 1s) + 5ms` on acquisition and refreshed every
+//! `stale / 2`); a lock older than `stale` is removed and re-acquired. Existing
+//! agent directories use this protocol.
 
 use std::fs::{self, FileTimes};
 use std::io::ErrorKind;

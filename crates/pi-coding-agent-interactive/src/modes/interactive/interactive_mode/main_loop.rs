@@ -114,7 +114,7 @@ impl InteractiveMode {
         }
     }
 
-    /// Frozen `getUserInput`: take the oldest input or wait for the editor to submit one.
+    /// Take the oldest input or wait for the editor to submit one.
     pub(super) async fn get_user_input(&self) -> JsString {
         loop {
             if let Some(text) = self.pending_user_inputs.borrow_mut().pop_front() {
@@ -315,7 +315,7 @@ impl InteractiveMode {
             }
         }
 
-        // Frozen `routePlainTextSubmission`: only plain text edits a summary or steers a child.
+        // Only plain text edits a summary or steers a child.
         let is_plain_text = !text.starts_with('/') && !text.starts_with('!');
         if is_plain_text && self.submit_pending_compaction_summary_edit(&text)? {
             return Ok(());
@@ -373,7 +373,7 @@ impl InteractiveMode {
         text: &JsString,
         result: Result<(), AgentSessionError>,
     ) {
-        // Frozen `cleanupReferencedIn(text, session)` after a successful submission.
+        // Clean up referenced files after a successful submission.
         match result {
             Ok(()) if session.is_streaming() => self.defer_clipboard_temp_file_cleanup(session, text),
             Ok(()) => self.clipboard_temp_files.borrow_mut().cleanup_referenced_in(text),

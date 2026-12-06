@@ -1,4 +1,4 @@
-//! Frozen `core/assistant-narration.ts`: public prose inside signed thinking.
+//! Public prose inside signed thinking.
 
 use pi_ai::{is_server_narration_signature, types::AssistantContent};
 use pi_js_compat::js_json::{JsString, JsValue};

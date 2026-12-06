@@ -76,7 +76,7 @@ impl ToolDetachRegistry {
     /// Detach the newest registered handle that accepts detachment.
     pub fn detach_running(&self) -> Result<bool, CallbackError> {
         let handles: Vec<_> = self.handles().values().rev().cloned().collect();
-        // Frozen :26-32 propagates the original callback throw.
+        // Propagate the original callback error.
         for handle in handles {
             if handle.detach()? {
                 return Ok(true);
@@ -85,7 +85,7 @@ impl ToolDetachRegistry {
         Ok(false)
     }
 
-    /// Frozen `detachAll`: snapshot insertion order, propagating the first throw.
+    /// Snapshot insertion order and propagate the first error.
     pub fn detach_all(&self) -> Result<(), CallbackError> {
         let handles: Vec<_> = self.handles().values().cloned().collect();
         for handle in handles {
@@ -158,7 +158,7 @@ fn spawn_auto_detach_timer(
     let delay = pi_js_compat::node_timers::normalize_timeout_delay(auto_detach_after_ms);
     let deadline = Instant::now() + Duration::from_secs_f64(delay / 1000.0);
     std::thread::spawn(move || {
-        // Frozen :51 overwrites only the latest timer reference, not the earlier timer.
+        // Overwrite only the latest timer reference, not the earlier timer.
         // A sender owned by the timer prevents map replacement from cancelling it.
         let _timer_reference = timer_reference;
         if cancelled.recv_timeout(deadline.saturating_duration_since(Instant::now())) != Err(RecvTimeoutError::Timeout)
@@ -170,7 +170,7 @@ fn spawn_auto_detach_timer(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains_key(&id);
         if registered && let Err(error) = handle.detach() {
-            // Actual frozen timer process probe exits 1; this is not a caught registry call.
+            // The uncaught timer error exits the process with status 1; it is not a caught registry call.
             pi_coding_agent_base::utils::uncaught::throw_callback_uncaught(error);
         }
     });

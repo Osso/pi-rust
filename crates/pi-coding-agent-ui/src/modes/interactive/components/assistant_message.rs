@@ -1,4 +1,4 @@
-//! Frozen `coding-agent/src/modes/interactive/components/assistant-message.ts`.
+//! Display assistant messages.
 
 use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};

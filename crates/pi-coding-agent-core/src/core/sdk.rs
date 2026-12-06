@@ -306,7 +306,7 @@ async fn load_session_resources(
         .unwrap_or_else(|| process_cwd.clone());
     let cwd = resolve_path(&cwd_input, &process_cwd, &PathInputOptions::default())
         .map_err(pi_ai::request::CallbackError::from)?;
-    // Frozen truthiness: an empty `agentDir` selects the default agent directory.
+    // An empty `agentDir` selects the default agent directory.
     let explicit_agent_dir = options.agent_dir.as_ref().filter(|dir| !dir.is_empty());
     let agent_dir = match explicit_agent_dir {
         Some(dir) => resolve_path(dir, &process_cwd, &PathInputOptions::default())
@@ -730,8 +730,7 @@ impl SdkProviderRuntime {
         let settings = Arc::clone(&self.settings);
         Arc::new(move |model, context, mut options| {
             if model.provider == "pool" {
-                // Frozen `maxRetryDelayMs: options?.maxRetryDelayMs ?? settings...maxRetryDelayMs`: callers
-                // that bypass the Agent (manual compaction) still route with the configured cap.
+                // Callers that bypass the Agent (manual compaction) still use the configured retry cap.
                 if options.stream.request.max_retry_delay_ms.is_none() {
                     options.stream.request.max_retry_delay_ms =
                         Some(lock(&settings).get_provider_retry_settings().max_retry_delay_ms);

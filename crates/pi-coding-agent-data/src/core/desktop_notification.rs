@@ -46,7 +46,7 @@ pub struct DesktopNotificationSession {
 
 pub type DesktopNotificationSessionProvider = Arc<dyn Fn() -> Option<DesktopNotificationSession> + Send + Sync>;
 
-/// Add the frozen session label used by `sendDesktopNotification`.
+/// Add the session label used by desktop notifications.
 pub fn format_desktop_notification_title(title: &JsString, session: &DesktopNotificationSession) -> JsString {
     let session_name = session
         .session_name
@@ -80,7 +80,7 @@ pub trait DesktopNotifier: Send + Sync {
     ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, CallbackError>;
 }
 
-/// Frozen `sendDesktopNotification` as a notifier: the live session label comes from the provider slot.
+/// Desktop notifier: the live session label comes from the provider slot.
 pub struct SystemDesktopNotifier;
 
 impl DesktopNotifier for SystemDesktopNotifier {
@@ -92,7 +92,7 @@ impl DesktopNotifier for SystemDesktopNotifier {
     }
 }
 
-/// Frozen catches log the original throw; native errors omit V8 stacks.
+/// Log the original error; native errors omit V8 stacks.
 pub fn report_callback_error(prefix: impl Into<JsString>, error: &CallbackError) {
     use pi_js_compat::abort::AbortReason;
     use pi_js_compat::js_json::JsValue;

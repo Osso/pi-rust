@@ -317,7 +317,7 @@ impl InteractiveMode {
         expanded_body: JsString,
         expanded: bool,
     ) {
-        // Frozen getters rebuild the header from the live theme on every expansion toggle.
+        // Rebuild the header from the live theme on every expansion toggle.
         let section_text = move |body: JsString| move || js_format!("{}\n{}", section_header(name), body);
         let section = ExpandableText::new(
             section_text(collapsed_body),

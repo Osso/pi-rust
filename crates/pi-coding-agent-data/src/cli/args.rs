@@ -99,7 +99,7 @@ fn warning(message: impl Into<String>) -> Diagnostic {
     }
 }
 
-/// Parsed CLI arguments. Field order mirrors the TypeScript `Args` interface.
+/// Parsed CLI arguments.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Args {
     pub provider: Option<String>,

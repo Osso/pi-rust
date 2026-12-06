@@ -1,4 +1,4 @@
-//! Native arithmetic helpers for the frozen interactive footer.
+//! Arithmetic helpers for the interactive footer.
 
 use pi_ai::types::Usage;
 

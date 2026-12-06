@@ -161,7 +161,7 @@ impl Component for ExtensionSelectorComponent {
             self.selected_index = (self.selected_index + 1).min(self.options.len().saturating_sub(1));
             self.update_list();
         } else if keybindings.matches(key_data, "tui.select.confirm") || key_data == "\n" {
-            // Frozen `if (selected)`: an empty option string is falsy and selects nothing.
+            // An empty option string selects nothing.
             if let Some(selected) = self
                 .options
                 .get(self.selected_index)

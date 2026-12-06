@@ -1,4 +1,4 @@
-//! Frozen `session-transcript.ts`: archive-aware, non-mutating transcript reads.
+//! Archive-aware, non-mutating transcript reads.
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 

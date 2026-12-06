@@ -1,4 +1,4 @@
-//! Private frozen Map ordering: updates retain a slot; deletion/reinsertion gets
+//! Updates retain a slot; deletion/reinsertion gets
 //! a new slot. Live refresh cursors skip deletions and visit new insertions.
 use super::{ProviderConfigInput, upsert_provider_config};
 use std::{

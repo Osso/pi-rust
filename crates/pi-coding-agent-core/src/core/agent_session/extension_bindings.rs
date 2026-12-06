@@ -802,7 +802,7 @@ fn extension_action_set_thinking_level(weak: Weak<Inner>) -> crate::core::extens
     })
 }
 
-// Frozen agent-session.ts:5432-5438: completion is inside the catch, error callback is not.
+// Completion is inside the catch; the error callback is not.
 fn complete_extension_compaction(
     options: Option<&crate::core::extensions::types::CompactOptions>,
     result: Result<crate::core::compaction::CompactionResult, pi_js_compat::callback_error::CallbackError>,
@@ -1106,7 +1106,7 @@ fn extension_provider_actions(weak: Weak<Inner>) -> ProviderActions {
             let Some(inner) = register_weak.upgrade() else {
                 return Err("Session is disposed".into());
             };
-            // Frozen agent-session.ts:5445–5451 propagates registration before
+            // Propagate registration errors before
             // refreshing the selected model, including raw callback rejections.
             inner.model_registry.register_provider(name, config.clone())?;
             AgentSession { inner }.refresh_current_model_from_registry()?;

@@ -315,7 +315,7 @@ fn script_background_retry_responses(faux: &FauxProviderHandle, turn_prefix_summ
             Ok(response)
         })
     }));
-    // Match the frozen response script: four replies; the fifth request gets Faux's default error.
+    // The script contains four replies; the fifth request gets Faux's default error.
     faux.set_responses(vec![
         faux_assistant_message(
             "",

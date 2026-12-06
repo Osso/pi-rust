@@ -368,7 +368,7 @@ impl InteractiveMode {
         receiver.await.ok().flatten()
     }
 
-    /// Frozen renameSessionFromSelector: the active session renames through the live session,
+    /// The active session renames through the live session,
     /// other sessions through the control DB.
     pub(super) fn rename_session_from_selector(
         &self,
@@ -462,7 +462,7 @@ impl InteractiveMode {
     pub(super) fn close_session_selector(&self) {
         let selector = self.active_session_selector.borrow_mut().take();
         self.restore_editor();
-        // Frozen promises, including a confirmed deletion, continue after the selector closes.
+        // Pending operations, including a confirmed deletion, continue after the selector closes.
         if let Some(selector) = selector {
             tokio::task::spawn_local(async move {
                 selector.lock().await.run_pending_action().await;
@@ -525,7 +525,7 @@ impl InteractiveMode {
                 Box::pin(async move { applied })
             })
         };
-        // Archived keeps recent ordering; named sessions are not promoted there (frozen interactive-mode.ts:5881).
+        // Archived sessions keep recent ordering; named sessions are not promoted there.
         let archived_loader: SessionListLoader = {
             let session = session.clone();
             let session_dir = session_dir.clone();
@@ -682,7 +682,7 @@ impl InteractiveMode {
             self.show_status("Resume cancelled");
             return Ok(SessionTransitionResult { cancelled: true });
         }
-        // The frozen retry is inside the catch, so neither switch nor continuation errors are caught again.
+        // The retry is inside the catch, so neither switch nor continuation errors are caught again.
         self.switch_and_continue_resumed_session(session_path, with_session, Some(issue.fallback_cwd.clone()))
             .await
     }

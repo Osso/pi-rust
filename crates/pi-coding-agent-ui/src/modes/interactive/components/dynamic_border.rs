@@ -7,7 +7,7 @@ use pi_tui::components::dynamic_border::{BorderFormatter, DynamicBorder};
 
 use super::super::theme::{ThemeColor, with_theme};
 
-/// Border colored with the theme's `border` token (the TypeScript subclass default).
+/// Border colored with the theme's `border` token.
 pub fn dynamic_border() -> DynamicBorder {
     DynamicBorder::new(themed_border())
 }

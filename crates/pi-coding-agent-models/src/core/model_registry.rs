@@ -1,4 +1,4 @@
-//! Frozen `core/model-registry.ts`: synchronous catalog and live AuthStorage queries.
+//! Synchronous model catalog and live AuthStorage queries.
 
 #[path = "model_pool.rs"]
 mod model_pool;
@@ -65,7 +65,7 @@ pub struct ExtensionOAuthConfig {
     pub modify_models: Option<ModifyModelsFn>,
 }
 
-/// Frozen ProviderConfigInput.models inline object. Absence and an explicit
+/// Inline model object for provider configuration. Absence and an explicit
 /// empty endpoint remain distinct; fields outside this object are not carried.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,7 +116,7 @@ impl From<Model> for ProviderModelInput {
     }
 }
 
-/// Native representation of the frozen extension registration object.
+/// Extension provider registration.
 #[derive(Clone, Default)]
 pub struct ProviderConfigInput {
     pub name: Option<JsString>,

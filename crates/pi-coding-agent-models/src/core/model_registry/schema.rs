@@ -1,4 +1,4 @@
-//! TypeBox schema from the frozen registry module.
+//! JSON schema for the model registry.
 use serde_json::{Value, json};
 
 /// `Type.Record(Type.String(), schema)`.

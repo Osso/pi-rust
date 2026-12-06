@@ -319,7 +319,7 @@ impl ScopedModelsSelectorComponent {
 
         if !self.filtered_items.is_empty() {
             list_container.add_child(component(Spacer::new(1)));
-            // Frozen filtered reorder can retain a negative index. Preserve its
+            // Filtered reorder can retain a negative index. Preserve its
             // explicit failure after the partial list update, not a clamp.
             let selected = self
                 .filtered_items

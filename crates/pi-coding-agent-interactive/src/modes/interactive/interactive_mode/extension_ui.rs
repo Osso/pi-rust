@@ -769,8 +769,8 @@ impl InteractiveMode {
         let pending = match factory(context, done.clone()) {
             Ok(pending) => pending,
             Err(error) => {
-                // A synchronous TS factory throw rejects before the chained
-                // async catch: no mounting, restoration, or disposal occurs.
+                // A synchronous factory error propagates before the async catch:
+                // no mounting, restoration, or disposal occurs.
                 if let Some(respond) = respond.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
                     let _ = respond.send(Err(error.into()));
                 }

@@ -1,4 +1,4 @@
-//! Frozen `host-relay-store.ts`: canonical SQLite queues and persistent relay cursors.
+//! Canonical SQLite queues and persistent relay cursors.
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use rusqlite::{Connection, OptionalExtension, params};

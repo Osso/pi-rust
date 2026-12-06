@@ -337,7 +337,7 @@ pub struct KeybindingsMigration {
     pub migrated: bool,
 }
 
-/// Renames legacy ids and orders the object like the TypeScript loader.
+/// Renames legacy ids and applies the canonical keybinding order.
 pub fn migrate_keybindings_config(raw_config: &JsObject) -> KeybindingsMigration {
     let mut config = JsObject::new();
     let mut migrated = false;

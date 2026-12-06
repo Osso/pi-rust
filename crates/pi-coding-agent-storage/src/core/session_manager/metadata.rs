@@ -5,8 +5,7 @@ impl SessionManager {
         self.metadata_control_db_path.as_ref()
     }
 
-    /// The control DB and session file when both are set; TS tests each with
-    /// truthiness, so empty strings count as unset.
+    /// The control DB and session file when both are set; empty strings count as unset.
     pub(super) fn metadata_target(&self) -> Option<(&JsString, &JsString)> {
         let control_db_path = self.metadata_control_db_path.as_ref().filter(|path| !path.is_empty())?;
         let session_file = self.session_file.as_ref().filter(|path| !path.is_empty())?;

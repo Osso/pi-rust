@@ -1,4 +1,4 @@
-//! Frozen seekable transcript spool with bounded off-thread archive decoding.
+//! Seekable transcript spool with bounded off-thread archive decoding.
 use super::session_transcript::{
     create_session_transcript_read_stream, read_session_transcript_path, session_transcript_read_error,
 };
@@ -14,7 +14,7 @@ use std::time::Duration;
 
 const SPOOL_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Stops the worker's copy once a timed-out caller has given up (frozen `worker.terminate()`).
+/// Stops the worker's copy once a timed-out caller has given up.
 struct CancellableRead {
     inner: Box<dyn Read + Send>,
     cancelled: Arc<AtomicBool>,

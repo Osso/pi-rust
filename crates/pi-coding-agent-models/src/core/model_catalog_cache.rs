@@ -1,4 +1,4 @@
-//! Frozen `core/model-catalog-cache.ts`: OpenRouter's startup cache and explicit refresh.
+//! OpenRouter's startup catalog cache and explicit refresh.
 //! Raw catalog objects retain unknown properties and UTF-16 until a typed consumer boundary.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};

@@ -1,4 +1,4 @@
-//! Frozen `core/retry-delay.ts`: capped exponential backoff with symmetric jitter.
+//! Capped exponential backoff with symmetric jitter.
 
 const RETRY_JITTER_RATIO: f64 = 0.2;
 const RETRY_BACKOFF_FACTOR: f64 = 2.0;

@@ -1,4 +1,4 @@
-//! Frozen `session-export.ts`: export the complete active branch as linear JSONL.
+//! Export the complete active branch as linear JSONL.
 
 use indexmap::IndexMap;
 use std::collections::HashSet;

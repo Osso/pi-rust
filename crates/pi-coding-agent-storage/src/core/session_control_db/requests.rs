@@ -289,7 +289,7 @@ fn question_answer_response_json(
 }
 
 impl Serialize for SupervisorResponse {
-    /// Serializes in the TypeScript object-literal key order for each decision branch.
+    /// Serializes in the declared key order for each decision branch.
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,

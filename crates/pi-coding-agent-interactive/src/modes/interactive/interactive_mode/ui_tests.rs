@@ -471,7 +471,7 @@ async fn streaming_submit_cleans_clipboard_file_after_agent_settlement() {
     assert_streaming_submission_cleans_clipboard_file(false).await;
 }
 
-/// Alt+Enter follow-ups run the same frozen `cleanupReferencedIn(text, session)`.
+/// Alt+Enter follow-ups perform the same cleanup of referenced files.
 #[tokio::test(flavor = "current_thread")]
 async fn streaming_follow_up_cleans_clipboard_file_after_agent_settlement() {
     assert_streaming_submission_cleans_clipboard_file(true).await;
@@ -635,7 +635,7 @@ async fn queued_message_refresh_keeps_pending_bash_output_visible() {
         .await;
 }
 
-/// Frozen `/cd` status: `Changed working directory to ${sessionManager.getCwd()}`.
+/// The `/cd` status is `Changed working directory to <session working directory>`.
 #[tokio::test(flavor = "current_thread")]
 async fn cd_reports_the_changed_working_directory_like_frozen() {
     tokio::task::LocalSet::new()
@@ -696,9 +696,8 @@ async fn mode_disposal_cleans_clipboard_files_and_unsubscribes_pending_settlemen
             mode.clipboard_temp_files.borrow_mut().track(js_path(&referenced));
             mode.clipboard_temp_files.borrow_mut().track(js_path(&unreferenced));
 
-            // The steer aborts the blocked first stream before any block starts (frozen steering
-            // interruption), so every scripted response waits until after disposal; otherwise the
-            // run can settle before `stop()`.
+            // Steering aborts the blocked first stream before any block starts, so every scripted
+            // response waits until after disposal; otherwise the run can settle before `stop()`.
             let entered = Arc::new(tokio::sync::Notify::new());
             let release = Arc::new(tokio::sync::Semaphore::new(0));
             let gated = |text: &'static str| {
@@ -2407,7 +2406,7 @@ async fn autocomplete_hides_templates_taken_by_extension_commands_and_keeps_alia
         .await;
 }
 
-/// Frozen submit has no template intercept: a template entered while streaming reaches
+/// A template entered while streaming reaches
 /// `session.prompt` with `steer`, which expands and queues it.
 #[tokio::test(flavor = "current_thread")]
 async fn streaming_template_submission_is_steered() {
@@ -2922,7 +2921,7 @@ async fn new_command_keeps_output_rendered_by_the_session_rebind() {
             mode.submit(JsString::from("/new")).await.unwrap();
             let chat =
                 crate::utils::ansi::strip_ansi(&JsString::join(mode.chat_container.borrow_mut().render(80), "\n"));
-            // Frozen handleClearCommand only appends the notice after the rebind rendered the new session.
+            // Append the clear notice only after the rebind renders the new session.
             assert!(chat.contains("extension new-session message"), "{chat:?}");
             assert!(chat.contains("\u{2713} New session started"), "{chat:?}");
             mode.stop().unwrap();
@@ -3776,7 +3775,7 @@ async fn replayed_question_replies_enter_history_as_displayed() {
                     timestamp: 1000.0,
                 });
                 mode.add_message_to_chat(&message, true);
-                // Frozen renderSessionContext adds the compacted `textContent` to editor history.
+                // Add the compacted text to editor history.
                 let history: Vec<_> = mode.default_editor.borrow().get_history().to_vec();
                 assert_eq!(
                     history,
@@ -3807,7 +3806,7 @@ async fn widgets_above_the_editor_render_through_their_own_region() {
                 Some(ExtensionWidget::Component(component)) => Rc::clone(component),
                 _ => panic!("component widget is mounted"),
             };
-            // Frozen root layout places `widgetAboveRenderRegion`, so the request stays region-local.
+            // The root layout places the above-editor widget region, so the request stays region-local.
             assert!(mode.ui.request_component_render(&widget).unwrap());
         })
         .await;
@@ -5062,7 +5061,7 @@ async fn tree_selector_navigates_to_the_selected_entry() {
         .await;
 }
 
-/// Frozen `setTheme(themeInstance)` goes through the theme controller, which turns off auto-sync.
+/// Setting a theme instance through the theme controller turns off auto-sync.
 #[tokio::test(flavor = "current_thread")]
 async fn extension_theme_instance_disables_terminal_theme_auto_sync() {
     tokio::task::LocalSet::new()
@@ -5093,7 +5092,7 @@ async fn extension_theme_instance_disables_terminal_theme_auto_sync() {
         .await;
 }
 
-/// Frozen `editorText && ...`: an image-only prompt yields no text and keeps a whitespace draft.
+/// An image-only prompt yields no text and keeps a whitespace draft.
 #[tokio::test(flavor = "current_thread")]
 async fn tree_navigation_with_empty_editor_text_keeps_a_whitespace_draft() {
     tokio::task::LocalSet::new()
@@ -6156,12 +6155,12 @@ async fn custom_editor_gets_its_layout_origin_and_no_indicator_options() {
                 output.contains("working-surface-editor")
             })
             .await;
-            // Frozen handleEditorLayout reads `this.editor` on every layout.
+            // Read the current editor on every layout.
             assert!(
                 calls.lock().unwrap().origin.is_some(),
                 "replacement editor must be positioned"
             );
-            // Frozen syncWorkingEditorState never forwards the extension's frames.
+            // Working editor synchronization never forwards the extension's frames.
             assert!(calls.lock().unwrap().indicators.iter().all(Option::is_none));
             assert!(!calls.lock().unwrap().indicators.is_empty());
         })
@@ -7844,7 +7843,7 @@ async fn child_view_overrides_the_footer_session() {
         .await;
 }
 
-/// Frozen `setHiddenThinkingLabel`: already displayed assistant messages take the new label.
+/// Already displayed assistant messages take the new thinking label.
 #[tokio::test(flavor = "current_thread")]
 async fn hidden_thinking_label_relabels_displayed_messages() {
     tokio::task::LocalSet::new()
@@ -9944,7 +9943,7 @@ async fn rendered_message_history_persistence_error_bubbles_before_later_work() 
         }).await;
 }
 
-/// Frozen `routePlainTextSubmission`: slash input never steers the selected child.
+/// Slash input never steers the selected child.
 #[tokio::test(flavor = "current_thread")]
 async fn unknown_slash_command_is_not_steered_to_the_selected_agent() {
     tokio::task::LocalSet::new()
@@ -9991,7 +9990,7 @@ async fn unknown_slash_command_is_not_steered_to_the_selected_agent() {
         .await;
 }
 
-/// Frozen `submitSelectedAgentSteering`: a rejected steer shows the coordinator error unchanged.
+/// A rejected steer shows the coordinator error unchanged.
 #[tokio::test(flavor = "current_thread")]
 async fn rejected_child_steering_shows_the_coordinator_error() {
     tokio::task::LocalSet::new()

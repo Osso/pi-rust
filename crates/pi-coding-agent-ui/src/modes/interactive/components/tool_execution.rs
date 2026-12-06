@@ -1,6 +1,6 @@
 //! `coding-agent/src/modes/interactive/components/tool-execution.ts`.
 //!
-//! Frozen tool shells refresh on explicit updates; elapsed labels are not interval-driven.
+//! Tool shells refresh on explicit updates; elapsed labels are not interval-driven.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

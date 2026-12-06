@@ -106,7 +106,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn detach_running_tool(&self) -> Result<bool, CallbackError> {
-        // Frozen interactive-mode.ts:3795-3804 has no local callback-error catch.
+        // Callback errors propagate to the caller.
         let session = self.session();
         if !session.has_detachable_tool() {
             return Ok(false);
@@ -249,7 +249,7 @@ impl InteractiveMode {
         let native = crate::utils::clipboard_native::clipboard();
         let native = native.as_deref();
         if let Ok(Some(image)) = crate::utils::clipboard_image::read_clipboard_image(&environment, native).await {
-            // Frozen interactive-mode.ts:3835-3854 catches clipboard UUID/write errors.
+            // Catch clipboard UUID and write errors.
             let Ok(uuid) = pi_ai::utils::random_uuid::random_uuid() else {
                 return;
             };
@@ -379,7 +379,7 @@ impl InteractiveMode {
     }
 
     /// `handleFatalRuntimeError`: report, stop the TUI on the transcript, and
-    /// exit 1. The TypeScript signature returns `Promise<never>`.
+    /// exit 1.
     pub(super) fn handle_fatal_runtime_error(&self, prefix: &JsString, error: impl Into<CallbackError>) -> ! {
         let error = error
             .into()
@@ -448,7 +448,7 @@ impl InteractiveMode {
 
     pub(super) fn close_response_complete_notification(&self) {
         let notification = self.interaction.response_complete_notification.borrow_mut().take();
-        // Frozen interactive-mode.ts:3824-3831 logs close errors without changing completion.
+        // Log close errors without changing completion.
         if let Some(notification) = notification
             && let Err(error) = notification.close()
         {

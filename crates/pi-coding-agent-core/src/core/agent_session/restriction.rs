@@ -1,4 +1,4 @@
-//! Frozen AgentSession Codex advisory, tool-free validation and bounded execution state.
+//! AgentSession Codex advisory, tool-free validation and bounded execution state.
 use super::*;
 use crate::core::provider_restriction_recovery::{
     CodexRestrictionProposal, CodexRestrictionRescopeResult, CodexRestrictionValidationResult,

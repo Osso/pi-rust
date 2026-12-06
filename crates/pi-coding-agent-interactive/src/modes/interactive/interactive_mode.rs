@@ -1,9 +1,4 @@
-//! Port of `coding-agent/src/modes/interactive/interactive-mode.ts`.
-//!
-//! The TypeScript class is the composition root for the interactive TUI. This
-//! module keeps the same structure: pure formatting helpers first, then the
-//! mode itself. Component factories and the TUI event loop are Rust-native;
-//! deviations are recorded in `docs/porting/traceability/interactive-mode.md`.
+//! Composition root for the interactive TUI.
 
 use crate::modes::interactive::loaded_resources_format::{
     ResourceDisplayResult, ScopeGroupItem, build_scope_groups, format_context_path, format_diagnostics,
@@ -221,7 +216,7 @@ fn terminal_error_action(error: &std::io::Error) -> TerminalErrorAction {
     TerminalErrorAction::Rethrow
 }
 
-/// Frozen `isDeadTerminalError` checks `.code`, not the thrown object's class.
+/// Checks the error code, not the error class.
 fn payload_is_dead_terminal_error(payload: &(dyn Any + Send)) -> bool {
     use pi_js_compat::abort::AbortReason;
     if let Some(error) = payload.downcast_ref::<std::io::Error>() {
@@ -1340,7 +1335,7 @@ enum ModeAction {
 }
 
 /// Run an action on its own local task, signalling when its first poll finishes.
-/// Frozen async callbacks start before the next key; pending work must not block input.
+/// Async callbacks start before the next key; pending work must not block input.
 fn spawn_mode_action(action: impl Future<Output = ()> + 'static) -> tokio::sync::oneshot::Receiver<()> {
     let (started, receiver) = tokio::sync::oneshot::channel();
     let mut action = Box::pin(action);
@@ -2307,7 +2302,7 @@ fn stop_loader(loader: &ComponentRef) {
 }
 
 /// `InteractiveMode`: TUI rendering and user interaction for the coding agent.
-/// Frozen core-target shape guard, expressed without optional capability methods.
+/// Checks the core target shape without optional capability methods.
 pub enum ResolvedMutationTarget {
     Core(Arc<dyn crate::core::extensions::types::SessionMutationTarget>),
     Interactive(Arc<dyn crate::core::extensions::types::ViewedSessionMutationTarget>),
@@ -3263,7 +3258,7 @@ pub async fn check_tmux_keyboard_setup_with(
     tmux_env: Option<&std::ffi::OsStr>,
     program: &JsString,
 ) -> Option<JsString> {
-    // Frozen `if (!process.env.TMUX)`: an empty value is falsy too.
+    // An empty TMUX value also means the session is outside tmux.
     if tmux_env.is_none_or(std::ffi::OsStr::is_empty) {
         return None;
     }

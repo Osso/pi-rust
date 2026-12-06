@@ -230,10 +230,10 @@ fn handler_error_to_agent_error(error: crate::core::extensions::types::HandlerEr
     }
 }
 
-/// Frozen `beforeRun`: optionally replace the session before starting work.
+/// Optionally replace the session before starting work.
 pub type BeforeWorkingDirectoryRecoveryRun =
     Arc<dyn Fn() -> BoxFuture<'static, Result<Option<AgentSession>, pi_ai::request::CallbackError>> + Send + Sync>;
-/// Frozen `afterTurn`: prepare recovery before the existing stop predicates run.
+/// Prepare recovery before the existing stop predicates run.
 pub type AfterWorkingDirectoryRecoveryTurn =
     Arc<dyn Fn() -> BoxFuture<'static, Result<(), pi_ai::request::CallbackError>> + Send + Sync>;
 
@@ -495,7 +495,7 @@ use pi_coding_agent_tools::core::agent_session::serialize_thinking_level;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStats {
-    /// Frozen `undefined` for in-memory sessions: omitted from RPC JSON.
+    /// Omitted from RPC JSON for in-memory sessions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_file: Option<JsString>,
     pub session_id: JsString,
@@ -2034,7 +2034,7 @@ impl AgentSession {
         let persistence = store.get_persistence_target()?;
         let control_db_path = self.runtime_mailbox_control_db_path()?;
         let id_store = Arc::clone(store);
-        // TS parses this when the session is constructed and lets a failure throw.
+        // Parse this during session construction; a failure propagates.
         let instance_id = crate::core::session_control_db::get_runtime_process_instance_id()
             .expect("runtime process identity must be readable");
         let process_identity: crate::core::runtime_process::ProcessIdentity =
@@ -2437,7 +2437,7 @@ fn append_custom_agent_message(
         .map(Some)
 }
 
-/// Borrowed projection of the fields read by frozen Partial<AgentSessionConfig> validation.
+/// Borrowed projection of the fields read during partial session config validation.
 #[derive(Default)]
 pub struct StandaloneWorkerOptions<'a> {
     pub no_supervisor: bool,
@@ -2791,9 +2791,8 @@ impl AgentSession {
 
     /// Binds the runtime-owned working-directory relocation handlers on the extension runner.
     ///
-    /// TypeScript captures `this` inside `AgentSessionRuntime`; Rust callers supply the
-    /// closures because the runtime owns the session and cannot reference itself during
-    /// construction.
+    /// Callers supply closures because the runtime owns the session and cannot
+    /// reference itself during construction.
     pub fn bind_session_runtime_relocation(
         &self,
         relocate: crate::core::extensions::types::RelocateCallback,
@@ -3319,7 +3318,6 @@ mod supervisor_project_failure_tests {
 
     #[test]
     fn compaction_summary_probe_uses_epoch_zero_date_string() {
-        // Frozen coding-agent/src/core/agent-session.ts:701–709 passes new Date(0).toISOString().
         let summary = JsString::from_utf16(vec![0xd800]);
         let AgentMessage::Custom(message) = create_compaction_summary_probe(&summary, 12.5) else {
             unreachable!()

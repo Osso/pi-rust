@@ -1,4 +1,4 @@
-//! Native real-filesystem/control-DB boundary proofs for frozen :167-183 and :225-240.
+//! Tests exercise idle archiving across real filesystem and control DB boundaries.
 use super::*;
 
 use std::sync::Arc;

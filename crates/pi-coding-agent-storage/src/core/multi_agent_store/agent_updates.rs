@@ -146,7 +146,7 @@ impl MultiAgentStore {
         let target = self
             .get_persistence_target()
             .ok_or_else(|| MultiAgentStoreError::new("Renaming an agent requires a persisted store"))?;
-        // Frozen updateAgentMetadata samples the clock before persistence.
+        // Sample the clock before persisting agent metadata.
         let _ = self.now()?;
         let persisted = crate::core::session_control_db::update_multi_agent_agent_display_name(
             &target.control_db_path,

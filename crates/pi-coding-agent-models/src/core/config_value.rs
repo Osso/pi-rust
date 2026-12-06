@@ -273,7 +273,7 @@ pub(crate) fn lowercase_header_names<'a>(names: impl Iterator<Item = &'a String>
 }
 
 /// Resolves headers, skipping keys that are overridden elsewhere.
-/// Iterates in insertion order (frozen `Object.entries`), so the first unresolved header reported
+/// Iterates in insertion order, so the first unresolved header reported
 /// is the first configured one.
 pub fn resolve_headers_or_throw(
     headers: Option<&IndexMap<String, JsString>>,

@@ -1,4 +1,4 @@
-//! Frozen `utils/clipboard.ts`: prefer platform clipboard tools, then OSC52.
+//! Prefer platform clipboard tools, then OSC52.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};

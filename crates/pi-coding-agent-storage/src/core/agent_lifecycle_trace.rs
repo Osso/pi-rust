@@ -1,4 +1,4 @@
-//! Whole frozen `core/agent-lifecycle-trace.ts` historical trace reader/formatter.
+//! Historical agent-lifecycle trace reader and formatter.
 use super::multi_agent_store::AgentSnapshot;
 use super::session_manager::load_entries_from_file;
 use super::sqlite::{ControlDbError, configure_read_only_sqlite_database, create_read_only_sqlite_database};

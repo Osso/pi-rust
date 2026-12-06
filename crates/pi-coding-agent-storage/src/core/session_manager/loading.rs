@@ -204,7 +204,7 @@ pub(super) fn for_each_entry_in_file(
             let Some(entry) = parse_session_entry_line(&decode_utf8_lossy(&line)) else {
                 continue;
             };
-            // Frozen header check on the first entry: `type === "session"` and a string `id`; otherwise no entries.
+            // Require the first entry to have type `session` and a string `id`; otherwise return no entries.
             if *has_valid_header.get_or_insert_with(|| is_valid_session_header(&entry)) {
                 visit(entry);
             }

@@ -1,4 +1,4 @@
-//! Frozen `coding-agent/src/modes/interactive/editor-dialog-restore.ts`.
+//! Editor dialog state restoration.
 use std::cell::RefCell;
 use std::rc::Rc;
 

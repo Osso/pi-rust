@@ -538,7 +538,7 @@ fn cap_session_entries(entries: &[FileEntry]) -> Result<(Vec<FileEntry>, Vec<usi
     Ok((capped_entries, changed_indexes))
 }
 
-/// One file of `migrateToolResultSessionFiles`; the caller applies the frozen catch.
+/// Migrates one session tool-result file; the caller handles errors.
 fn migrate_session_file(
     file_path: &JsString,
     report: &mut ToolResultSessionMigrationReport,

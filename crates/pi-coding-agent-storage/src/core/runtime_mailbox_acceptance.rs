@@ -1,4 +1,4 @@
-//! Durable recipient acceptance (`runtime-mailbox-acceptance.ts` at the frozen pin).
+//! Durable recipient acceptance.
 
 use std::collections::VecDeque;
 

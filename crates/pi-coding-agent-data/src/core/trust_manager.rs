@@ -1,8 +1,7 @@
 //! Port of `packages/coding-agent/src/core/trust-manager.ts`.
 //!
 //! `trust.json` is a JSON object keyed by canonical project path. Reads and writes happen under the
-//! same `proper-lockfile` protocol as the TypeScript runtime (`<path>.lock`), so both runtimes can
-//! share an agent directory.
+//! `proper-lockfile` protocol (`<path>.lock`) used by existing agent directories.
 
 use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::node_fs::{exists_sync, node_fs_error};
@@ -271,7 +270,7 @@ fn write_trust_file(path: &JsString, data: &JsObject) -> Result<(), TrustError> 
     .map_err(|error| TrustError::new(node_fs_error(&error, "open", path)))
 }
 
-/// Acquires `<path>.lock` with ten attempts twenty milliseconds apart, like the TypeScript store.
+/// Acquires `<path>.lock` with ten attempts twenty milliseconds apart.
 fn acquire_trust_lock(path: &JsString) -> Result<crate::utils::lockfile::LockGuard, TrustError> {
     let encoded_path = encode_node_utf8(path);
     let directory = encode_node_utf8(&node_dirname(path));

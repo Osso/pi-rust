@@ -443,8 +443,7 @@ impl InteractiveMode {
         }
     }
 
-    // The frozen async function handles stored OAuth before its first await.
-    // Return the registry only when the asynchronous key lookup is still needed.
+    // Handle stored OAuth first; return the registry only when asynchronous key lookup is needed.
     pub(super) fn begin_anthropic_subscription_auth_warning(&self, model: Option<Model>) -> Option<ModelRegistry> {
         let warnings_disabled = self.settings(|settings| {
             settings

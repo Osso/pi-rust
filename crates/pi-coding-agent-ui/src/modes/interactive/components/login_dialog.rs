@@ -1,8 +1,8 @@
 //! Ported from `packages/coding-agent/src/modes/interactive/components/login-dialog.ts`.
 //!
-//! The TypeScript `Promise` returned by `showManualInput`/`showPrompt` is a
-//! future backed by a `tokio::sync::oneshot`, resolved by the input submit
-//! handler. Superseded promises remain pending; cancellation uses the shared native abort carrier.
+//! The futures returned by `showManualInput` and `showPrompt` use a
+//! `tokio::sync::oneshot` resolved by the input submit handler. Superseded
+//! futures remain pending; cancellation uses the shared native abort carrier.
 
 use pi_js_compat::{
     js_format,

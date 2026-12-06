@@ -1,4 +1,4 @@
-//! Frozen Codex quota fallback helpers.
+//! Codex quota fallback helpers.
 
 pub use pi_ai::compat::is_quota_exhaustion_error;
 

@@ -1,9 +1,6 @@
 //! SQLite connection configuration for shared, multi-process control databases.
 //!
-//! Port of `core/sqlite.ts`. The TypeScript module wraps two drivers (`bun:sqlite` and
-//! `node:sqlite`); the Rust port has one driver (`rusqlite`), so the `SqliteDatabase`
-//! capability interface collapses into [`rusqlite::Connection`]. Observable behavior is
-//! unchanged: WAL journal mode, `synchronous=NORMAL`, and a 10000 ms busy timeout.
+//! SQLite connections use WAL journal mode, `synchronous=NORMAL`, and a 10000 ms busy timeout.
 
 use std::fmt;
 use std::thread;
@@ -25,7 +22,7 @@ pub enum ControlDbErrorKind {
 
 /// Error raised by a control-database operation.
 ///
-/// The message is the value the TypeScript runtime puts in `Error#message`. `kind` identifies
+/// The message is the error text exposed to callers. `kind` identifies
 /// errors callers handle by type. `contention` records whether the underlying driver reported
 /// `SQLITE_BUSY`/`SQLITE_LOCKED`, which `isSqliteContentionError` uses to retry.
 #[derive(Debug, Clone, PartialEq)]

@@ -1,8 +1,5 @@
-//! Port of `packages/coding-agent/src/utils/windows-self-update.ts`.
-//!
-//! The TypeScript module enumerates native addons from `process.report.getReport().sharedObjects`.
-//! A native Rust binary loads no addons, so the enumeration is injected; the default implementation
-//! reads `/proc/self/maps` on Linux and returns nothing elsewhere.
+//! Native addon enumeration is injected because the native binary loads no addons.
+//! The default implementation reads `/proc/self/maps` on Linux and returns nothing elsewhere.
 
 use std::path::{Path, PathBuf};
 

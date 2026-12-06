@@ -1,4 +1,4 @@
-//! Frozen `session-archive-storage.ts`: file publication and atomic metadata relocation.
+//! File publication and atomic metadata relocation.
 
 mod idle;
 pub use idle::{

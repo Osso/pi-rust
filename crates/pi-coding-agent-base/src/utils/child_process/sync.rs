@@ -14,7 +14,7 @@ const READ_BYTES: usize = 65_536;
 const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Typed options; `None` leaves native capture unbounded (existing caller policy).
-/// Clipboard supplies the frozen explicit timeout and buffer limits.
+/// Clipboard supplies explicit timeout and buffer limits.
 pub struct SpawnSyncOptions<'a> {
     pub cwd: Option<&'a Path>,
     /// Child-only overrides for the inherited `process.env` snapshot.

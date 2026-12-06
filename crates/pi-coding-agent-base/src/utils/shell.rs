@@ -176,7 +176,7 @@ pub fn get_shell_env() -> Result<BTreeMap<JsString, JsString>, crate::config::Co
     let current_path = environment.get(&path_key).cloned().unwrap_or_default();
     let separator = if cfg!(windows) { ';' } else { ':' };
     let has_bin_dir = current_path.split(separator).any(|entry| entry == bin_dir);
-    // Frozen `[binDir, currentPath].filter(Boolean).join(delimiter)`: the original PATH stays
+    // The original PATH stays
     // verbatim, including empty (current-directory) entries.
     let updated_path = if has_bin_dir {
         current_path

@@ -1,4 +1,4 @@
-//! Frozen search-only session history traversal, including compacted ancestors.
+//! Search-only session history traversal, including compacted ancestors.
 use super::session_manager::{SessionEntry, SessionManagerError};
 use super::session_transcript::{create_session_transcript_read_stream, read_session_transcript_path};
 use std::fs::{File, OpenOptions};
@@ -189,7 +189,7 @@ fn parse_entry(line: &[u8]) -> Option<SessionEntry> {
     match super::session_manager::parse_session_file_entry(String::from_utf8_lossy(line).as_ref()).ok()? {
         super::session_manager::FileEntry::Header(_) => None,
         super::session_manager::FileEntry::Entry(entry) => Some(entry),
-        // TS yields the raw non-record value, but its only consumer skips it: it has no `id`.
+        // Skip non-record values because they have no `id`.
         super::session_manager::FileEntry::Json(_) => None,
     }
 }

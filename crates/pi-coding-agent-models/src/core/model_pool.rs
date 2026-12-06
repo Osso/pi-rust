@@ -324,7 +324,7 @@ impl ModelPools {
         rate_limited_now: &HashSet<String>,
     ) -> Option<AssistantMessageEvent> {
         let retry_after = self.earliest_retry_delay(model, rate_limited_now)?;
-        // Frozen subtracts integer `Date.now()` values; the ceiling is one of its possible results.
+        // Subtracting integer timestamps can produce the ceiling.
         let retry_after_ms = (retry_after.as_secs_f64() * 1000.0).ceil();
         let suffix = last_rate_limit_message
             .filter(|message| !message.is_empty())
@@ -414,7 +414,7 @@ fn create_pool_model(name: &str, members: &[Model]) -> Model {
             .fold(f64::INFINITY, f64::min),
         headers: None,
         compat: None,
-        // Frozen `createPoolModel` object literal key order.
+        // Property order of the serialized pool model.
         properties: pi_ai::types::ModelProperties::with_key_order(&[
             "provider",
             "id",
@@ -485,7 +485,7 @@ fn default_member_stream() -> PoolMemberStream {
     })
 }
 
-/// Frozen `auth.x || options?.x ? { ...auth.x, ...options?.x } : undefined`: caller entries win,
+/// Merge the auth and caller maps: caller entries win,
 /// and an empty map that either side supplied is kept.
 fn merge_member_map<V>(
     member: Option<IndexMap<String, V>>,

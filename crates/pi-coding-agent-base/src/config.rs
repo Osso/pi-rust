@@ -1,12 +1,9 @@
-//! Port of `packages/coding-agent/src/config.ts`.
+//! Native executable package configuration.
 //!
-//! Runtime mapping (approved 2026-10-18): the Rust port is a native executable, so it behaves like
-//! the TypeScript compiled-binary install everywhere the source branches on `isBunBinary`. The
-//! package directory is `PI_PACKAGE_DIR` when set, otherwise the executable's directory; package
-//! assets (`theme/`, `export-html/`, `assets/`) and `package.json` live directly in it, and
-//! self-update is unavailable because the binary is not managed by a package manager. The
-//! package-manager branches stay ported as pure functions driven by an [`InstallContext`] so they
-//! remain testable and differentially provable.
+//! The package directory is `PI_PACKAGE_DIR` when set, otherwise the executable's directory.
+//! Package assets (`theme/`, `export-html/`, `assets/`) and `package.json` live directly in it.
+//! Self-update is unavailable because the binary is not managed by a package manager.
+//! Package-manager detection uses pure functions driven by an [`InstallContext`].
 //!
 //! Embedded assets (approved deviation 2026-10-18): without `PI_PACKAGE_DIR`, `package.json` and
 //! the built-in `dark`/`light` themes come from copies of the pinned source compiled into the
@@ -231,11 +228,10 @@ impl PackageConfig {
 
 static PACKAGE_CONFIG: OnceLock<Result<PackageConfig, ConfigError>> = OnceLock::new();
 
-/// The process-wide package constants, read once like the TypeScript module constants.
+/// The process-wide package constants, read once.
 ///
-/// TypeScript throws during module evaluation when `PI_PACKAGE_DIR/package.json`
-/// cannot be read or parsed; nothing catches it, so it reaches the process-level
-/// handler.
+/// Failure to read or parse `PI_PACKAGE_DIR/package.json` during initialization
+/// reaches the process-level error handler.
 /// `VERSION`: the embedded package version.
 pub fn version() -> &'static JsString {
     &package_config().version
@@ -531,17 +527,16 @@ impl From<&str> for SelfUpdatePackageTarget {
     }
 }
 
-/// Runtime facts the install-method detection branches on. The TypeScript module reads these from
-/// `import.meta.url`, `process.execPath`, `process.argv`, `process.platform`, and the environment.
+/// Runtime facts used to detect the install method.
 #[derive(Debug, Clone)]
 pub struct InstallContext {
     pub package_dir: PathBuf,
     pub exec_path: String,
     /// `process.argv[1]`: the script Node was asked to run.
     pub entrypoint: Option<String>,
-    /// The compiled-binary runtime (`isBunBinary` in TypeScript).
+    /// The compiled-binary runtime.
     pub is_bun_binary: bool,
-    /// A Bun runtime running TypeScript sources.
+    /// A Bun runtime running source scripts.
     pub is_bun_runtime: bool,
     pub platform: String,
     pub home: PathBuf,

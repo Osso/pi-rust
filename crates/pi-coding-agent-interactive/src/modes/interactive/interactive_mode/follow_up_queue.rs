@@ -80,7 +80,7 @@ impl InteractiveMode {
         if session.is_streaming() {
             self.submit_streaming_prompt(&text, StreamingBehavior::FollowUp).await?;
         } else {
-            // Frozen setEditorComponent assigns this same callback to custom editors (:3045).
+            // Custom editors use this same callback.
             let on_submit = self.default_editor.borrow_mut().editor_mut().on_submit.clone();
             if let Some(on_submit) = on_submit {
                 self.editor().borrow_mut().set_text(&JsString::default())?;

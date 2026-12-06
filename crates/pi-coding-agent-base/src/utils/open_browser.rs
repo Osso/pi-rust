@@ -26,7 +26,7 @@ pub fn open_browser(target: &JsString) {
     launch_browser_command(&program, &arguments);
 }
 
-/// Spawn a detached launcher with ignored stdio (frozen `detached: true` + `unref()`): its own
+/// Spawn a detached launcher with ignored stdio: its own
 /// process group, so a terminal hangup does not stop it, and reaped in the background.
 pub fn launch_browser_command(program: &str, arguments: &[String]) {
     let mut command = pi_js_compat::node_child_process::node_command(program);

@@ -16,7 +16,7 @@ use pi_tui::tui::{Component, ComponentRef, Container, Focusable, component};
 use super::super::theme::{ThemeColor, with_theme};
 use super::dynamic_border::dynamic_border;
 
-/// Frozen AuthSelectorProvider contains only id, name and authType.
+/// Provider identity, name and authentication type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthSelectorProvider {
     pub id: String,
@@ -288,7 +288,7 @@ impl Component for OAuthSelectorComponent {
             (self.on_cancel)();
         } else {
             self.search_input.borrow_mut().handle_input(key_data);
-            // Frozen `searchInput.onSubmit` selects the highlighted provider before refiltering.
+            // Select the highlighted provider before refiltering.
             if self.search_submitted.take()
                 && let Some(provider) = self.filtered_providers.get(self.selected_index)
             {

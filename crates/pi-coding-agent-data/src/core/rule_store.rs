@@ -254,7 +254,7 @@ pub fn write_permission_rules(options: &WritePermissionRulesOptions) -> Result<(
         .find(|(tool, _)| tool == &options.tool_name)
         .map(|(_, rules)| rules.clone())
         .unwrap_or_default();
-    // Frozen `[...new Set([...existingRules, ...options.rules])]` also collapses existing duplicates.
+    // Collapse existing duplicates as well as newly added duplicates.
     let mut next_rules = Vec::new();
     push_unique(&mut next_rules, &existing_rules);
     push_unique(&mut next_rules, &options.rules);

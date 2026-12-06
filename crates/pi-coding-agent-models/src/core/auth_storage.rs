@@ -1,6 +1,6 @@
 //! Port of `packages/coding-agent/src/core/auth-storage.ts`.
 //!
-//! `auth.json` is shared with the TypeScript runtime, so the file format, the `0600` mode, and the
+//! Existing `auth.json` files require the same file format, the `0600` mode, and the
 //! `proper-lockfile` protocol (`<auth.json>.lock`) are part of the contract.
 
 use std::path::Path;
@@ -102,7 +102,7 @@ impl std::error::Error for StorageError {
     }
 }
 
-/// Frozen catch: Error.message, otherwise JS String(value), which can itself throw.
+/// Error.message, otherwise JS String(value), which can itself throw.
 pub(crate) fn stringify_auth_rejection(
     error: &pi_ai::request::CallbackError,
 ) -> Result<JsString, pi_ai::request::CallbackError> {
@@ -216,7 +216,7 @@ impl FileAuthStorageBackend {
         )))
     }
 
-    /// Frozen `proper-lockfile` options: ten retries, randomized 100ms–10s exponential delays.
+    /// `proper-lockfile` options: ten retries, randomized 100ms–10s exponential delays.
     async fn acquire_async(
         &self,
     ) -> Result<(crate::utils::lockfile::LockGuard, Arc<Mutex<Option<String>>>), StorageError> {

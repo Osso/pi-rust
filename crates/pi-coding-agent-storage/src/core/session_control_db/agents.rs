@@ -510,7 +510,7 @@ mod lossless_integration_tests {
         );
     }
 
-    // Frozen session-control-db.ts spreads the existing agent before changing lifecycle metadata.
+    // Preserve agent fields when updating lifecycle metadata.
     #[test]
     fn cancellation_preserves_raw_agent_fields_in_database_and_result() {
         let directory = tempfile::tempdir().unwrap();

@@ -15,7 +15,7 @@ pub enum SessionCheckStatus {
 }
 
 impl SessionCheckStatus {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the check status string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ok => "ok",
@@ -35,7 +35,7 @@ pub enum SessionLiveStatus {
 }
 
 impl SessionLiveStatus {
-    /// Returns the exact TypeScript source literal.
+    /// Returns the live status string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Running => "running",

@@ -105,7 +105,7 @@ pub fn find_other_session_writer(
 }
 
 /// Returns the live main-session bindings and the time they were judged at. The time is read
-/// after the listener rows (frozen reads it before), so a heartbeat refreshed between the two
+/// after the listener rows, so a heartbeat refreshed between the two
 /// reads is never in the future and never marks a live session ended. Approved fix 2026-12-05.
 fn reconcile_current_main_session_bindings(
     control_db_path: &JsString,

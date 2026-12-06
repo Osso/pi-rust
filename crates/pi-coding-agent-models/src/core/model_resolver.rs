@@ -96,7 +96,7 @@ pub struct ResolveModelScopeResult {
     pub diagnostics: Vec<ModelScopeDiagnostic>,
 }
 
-/// Borrowed structural surface used by the frozen resolver; no defaults or state.
+/// Borrowed structural surface used by the resolver; no defaults or state.
 /// ModelRegistry is the only production implementation; tests provide exact input lists.
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 
@@ -1014,8 +1014,7 @@ fn continuing_session_fallback_message(options: &FindInitialModelOptions) -> JsS
 
 /// Picks a CLI, scoped, or saved-default model; only new sessions may use any available model.
 ///
-/// The TypeScript source calls `process.exit(1)` on a CLI resolution error;
-/// Rust returns that message as `Err` so the CLI owns process termination.
+/// Returns CLI resolution errors so the CLI owns process termination with exit status 1.
 pub async fn find_initial_model(
     options: &FindInitialModelOptions,
     registry: &dyn ModelResolverRegistry,

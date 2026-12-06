@@ -201,7 +201,7 @@ impl AgentSession {
         &self,
     ) -> Option<crate::core::multi_agent_store::AgentCurrentActivityOwner> {
         let owner_session_id = self.inner.multi_agent_parent_session_id.clone()?;
-        // TS computes this identity during construction and lets a failure throw.
+        // Compute this identity during construction; a failure propagates.
         let instance_id = crate::core::session_control_db::get_runtime_process_instance_id()
             .expect("runtime process identity must be readable");
         let process_identity: crate::core::runtime_process::ProcessIdentity =

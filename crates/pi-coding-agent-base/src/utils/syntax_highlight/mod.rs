@@ -24,7 +24,7 @@ pub struct HighlightOptions {
     pub theme: HighlightTheme,
 }
 
-/// Exact message of the frozen highlighter's thrown Error.
+/// Error message returned by the highlighter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HighlightError {
     pub message: JsString,
@@ -93,7 +93,7 @@ fn format_each_line(text: &JsString, formatter: &HighlightFormatter) -> JsString
     JsString::join(lines, "\n")
 }
 
-/// Returns raw highlight.js HTML, preserving the frozen unknown-language error.
+/// Returns raw highlight.js HTML, preserving the unknown-language error.
 pub fn highlight_html(code: &JsString, options: &HighlightOptions) -> Result<JsString, HighlightError> {
     match options.language.as_ref().filter(|language| !language.is_empty()) {
         Some(language) => hljs::highlight(language, code, options.ignore_illegals.unwrap_or(false))
@@ -135,7 +135,7 @@ fn theme_formatter<'a>(units: &[u16], theme: &'a HighlightTheme) -> Option<&'a H
     if let Some(formatter) = theme.get(&scope) {
         return Some(formatter);
     }
-    // The frozen plain object inherits Object.prototype.constructor.
+    // The theme lookup follows plain JavaScript object semantics, including inherited `constructor`.
     static CONSTRUCTOR: LazyLock<HighlightFormatter> = LazyLock::new(|| Arc::new(JsString::clone));
     (scope == "constructor").then(|| &*CONSTRUCTOR)
 }

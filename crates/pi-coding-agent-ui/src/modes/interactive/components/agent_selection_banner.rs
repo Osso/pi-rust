@@ -44,7 +44,7 @@ impl Component for AgentSelectionBannerComponent {
         let Some(text) = selected_agent_text(store) else {
             return Vec::new();
         };
-        // Frozen: the current global theme, clipped without an ellipsis.
+        // Use the current global theme and clip without an ellipsis.
         let label = with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold(&text)));
         vec![truncate_to_width_with(&label, width, "", false)]
     }

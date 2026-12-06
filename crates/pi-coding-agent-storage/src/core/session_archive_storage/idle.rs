@@ -1,4 +1,4 @@
-//! Frozen `idle-session-archive.ts`, within the existing archive-storage authority.
+//! Idle session archiving.
 
 use std::collections::HashSet;
 use std::fs::{self, File, FileTimes, Metadata, OpenOptions};
@@ -534,8 +534,8 @@ fn archive_decode_error(error: std::io::Error, archive: &JsString, decoded_any: 
         return node_io(error, "read", archive);
     }
     if error.kind() == std::io::ErrorKind::UnexpectedEof {
-        // Frozen :205 leaves the decompressor's error event unhandled. This
-        // source bug crosses the process boundary, not the per-file catch.
+        // Unhandled decompressor errors cross the process boundary rather than
+        // being caught per file.
         let native = NativeNodeError::new("Error", "unexpected end of file")
             .with_property("errno", pi_js_compat::js_json::JsValue::Number(-5.0))
             .with_property("code", pi_js_compat::js_json::JsValue::String("Z_BUF_ERROR".into()));

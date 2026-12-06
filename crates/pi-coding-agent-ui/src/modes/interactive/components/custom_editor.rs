@@ -14,7 +14,7 @@ use pi_tui::tui::Component;
 use crate::core::keybindings::KeybindingsManager;
 use crate::core::session_control_db::{read_or_migrate_prompt_history, record_prompt_history_entry};
 
-/// App action handler: `true` means the key was handled (TypeScript `!== false`).
+/// App action handler: `true` means the key was handled.
 pub type AppActionHandler = Rc<dyn Fn() -> bool>;
 
 /// Prompt-history filter callback.

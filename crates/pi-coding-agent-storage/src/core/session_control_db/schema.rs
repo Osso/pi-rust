@@ -978,7 +978,7 @@ fn migrate_legacy_runtime_mailbox_row(
         message_id: row.store_message_id.clone(),
         session_path: row.store_session_path.clone(),
     };
-    // Legacy payload validation precedes retention cleanup, as in frozen TS.
+    // Legacy payload validation precedes retention cleanup.
     let canonical=db.query_row("SELECT rowid,session_path,message_id,data,updated_at FROM multi_agent_mailbox_messages WHERE session_path=? AND message_id=?",params![store_ref.session_path,store_ref.message_id],|r|Ok(super::RuntimeMailboxRow{id:r.get(0)?,session_path:r.get(1)?,message_id:r.get(2)?,data:r.get(3)?,updated_at:r.get(4)?})).optional()?;
     let Some(canonical) = canonical else {
         return Ok(());

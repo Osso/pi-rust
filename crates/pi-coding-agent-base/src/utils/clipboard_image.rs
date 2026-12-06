@@ -1,4 +1,4 @@
-//! Port of frozen `coding-agent/src/utils/clipboard-image.ts`.
+//! Clipboard image loading and conversion.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -109,7 +109,7 @@ pub async fn read_clipboard_image(
     }))
 }
 
-/// Frozen clipboard conversion does not apply image-convert.ts EXIF rotation.
+/// Clipboard conversion does not apply EXIF rotation.
 fn convert_to_png(bytes: &[u8]) -> Option<Vec<u8>> {
     let image = decode_image(bytes).ok()?;
     png_bytes(&image).ok()
@@ -235,7 +235,7 @@ fn read_clipboard_image_via_powershell() -> Result<Option<ClipboardImage>, Callb
         pi_js_compat::node_os::tmpdir(),
         pi_js_compat::js_format!("pi-wsl-clip-{}.png", pi_ai::utils::random_uuid::random_uuid()?),
     );
-    // Frozen catches every failure in the PowerShell try and cleanup blocks.
+    // Catch every failure in the PowerShell try and cleanup blocks.
     let result = read_powershell_clipboard(&temp_file).ok().flatten();
     let _ = std::fs::remove_file(encode_node_utf8(&temp_file));
     Ok(result)

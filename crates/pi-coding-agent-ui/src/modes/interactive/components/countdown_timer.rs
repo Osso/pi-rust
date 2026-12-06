@@ -1,8 +1,7 @@
 //! Ported from `packages/coding-agent/src/modes/interactive/components/countdown-timer.ts`.
 //!
-//! TypeScript drives ticks with `setInterval`; the Rust port exposes the same
-//! one-second schedule as [`CountdownTimer::poll`] plus `next_deadline`, which
-//! the TUI loop drives (the pattern used by the ported `Loader`).
+//! The TUI loop drives the one-second schedule via [`CountdownTimer::poll`]
+//! and `next_deadline`.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};

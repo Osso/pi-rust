@@ -22,7 +22,7 @@ impl InteractiveMode {
         })
     }
 
-    /// Frozen `setHiddenThinkingLabel`: relabels every displayed assistant message and the streaming one.
+    /// Relabels every displayed assistant message and the streaming one.
     pub(super) fn apply_hidden_thinking_label(&self, label: Option<JsString>) {
         let label = label.unwrap_or_else(|| "Thinking...".into());
         *self.interaction.hidden_thinking_label.borrow_mut() = label.clone();
@@ -80,7 +80,7 @@ impl InteractiveMode {
             None => Rc::new(|_| {}),
         };
         let widget_above_ref = component(SharedContainer(Rc::clone(&self.widget_container_above)));
-        // Frozen `widgetAboveRenderRegion.place`: widgets above the editor get a component render region.
+        // Widgets above the editor get a component render region.
         let on_widget_above_layout = self
             .ui
             .create_render_region(Rc::clone(&widget_above_ref))
@@ -276,7 +276,7 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
-    /// Frozen `themeController.setThemeInstance`: an in-memory theme also stops terminal auto-sync.
+    /// An in-memory theme also stops terminal auto-sync.
     pub(super) fn set_theme_instance(&self, theme: Arc<Theme>) -> ThemeSetResult {
         let result = self.theme_controller.borrow_mut().set_theme_instance(theme);
         self.update_editor_border_color();

@@ -213,7 +213,7 @@ impl AgentSession {
             ApprovalReviewerResult::Ask { reason } => {
                 let human = self.create_tool_approval_human_reviewer(event, runner, reason.clone(), false);
                 match human {
-                    // Frozen `(await humanReviewer()) ?? { block: false }`: an approval ends the review.
+                    // A human approval ends the review.
                     Some(human) => Ok(Some((human)().await?.unwrap_or_else(|| ToolCallEventResult {
                         block: Some(false),
                         input: None,

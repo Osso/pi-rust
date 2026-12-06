@@ -36,7 +36,7 @@ pub type ProgressCallback = Rc<dyn Fn(f64, f64)>;
 /// Async session-list loader (`SessionListProgress => Promise<SessionInfo[]>`).
 ///
 /// The interactive TUI runs on a single-threaded local set, so the loader
-/// future carries no `Send` bound (a TS promise has none either).
+/// future carries no `Send` bound.
 pub type SessionListLoader =
     Rc<dyn Fn(Option<ProgressCallback>) -> Pin<Box<dyn Future<Output = Result<Vec<SessionInfo>, JsString>> + 'static>>>;
 
@@ -770,7 +770,7 @@ impl SessionList {
         }
     }
 
-    /// Frozen `searchInput.onSubmit` selects the highlighted session before the list is refiltered.
+    /// Selects the highlighted session before refiltering the list.
     fn handle_search_input(&mut self, key_data: &JsString) {
         self.search_input.handle_input(key_data);
         if self.search_submitted.take()
@@ -997,7 +997,7 @@ enum SelectorCompletion {
 }
 type SelectorTask = Pin<Box<dyn Future<Output = SelectorCompletion>>>;
 
-/// Frozen selector with independent driver-polled promises and inherited children.
+/// Selector with independent driver-polled futures and inherited children.
 pub struct SessionSelectorComponent {
     container: Container,
     session_list: Rc<RefCell<SessionList>>,
