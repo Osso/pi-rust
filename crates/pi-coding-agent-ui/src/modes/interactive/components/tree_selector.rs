@@ -34,7 +34,6 @@ use crate::core::session_manager::{
 };
 use crate::modes::interactive::theme::{ThemeBg, ThemeColor, with_theme};
 
-/// Called with `(entryId, label)` when a label is edited.
 mod entry_text;
 mod structure;
 mod widgets;
@@ -46,6 +45,7 @@ use entry_text::{
 pub use widgets::{LabelInput, SearchLine, TreeHelp};
 use widgets::{LabelInputHandle, hide_label_input};
 
+/// Called with `(entryId, label)` when a label is edited.
 pub type LabelEditHandler = Rc<dyn Fn(&JsString, Option<&JsString>)>;
 
 const TREE_GUTTER_WIDTH: usize = 2;
