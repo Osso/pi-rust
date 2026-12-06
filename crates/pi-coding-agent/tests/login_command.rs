@@ -9,7 +9,7 @@ use pi_ai::oauth::{
 };
 use pi_ai::request::{BoxFuture, CallbackError};
 use pi_coding_agent::cli::login_command::{
-    LoginCommandDependencies, LoginIo, RunLoginCommandOptions, StdioLoginIo, run_login_command,
+    LoginCommandDependencies, LoginIo, RunLoginCommandOptions, StdioLoginIo, handle_login_command, run_login_command,
 };
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_js_compat::js_json::JsString;
@@ -240,6 +240,182 @@ async fn returns_nonzero_and_prints_provider_list_for_unknown_providers() {
     assert!(io.error().contains("Available OAuth providers:"));
     assert!(storage.get("missing-provider").is_none());
 }
+#[test]
+fn login_command_provider_order_and_select_credentials() {
+    let output = env_probe::run_probe("provider_order_and_select_child", &[("FORCE_COLOR", "0".into())]);
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("login fixture completed")
+    );
+}
+
+#[tokio::test]
+#[ignore = "isolates the OAuth registry and color environment"]
+async fn provider_order_and_select_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let io = TestIo::new(&[]);
+    for id in ["z-fixture", "a-fixture"] {
+        register(id, "Fixture", Box::new(|_| unreachable!()));
+    }
+    assert_eq!(fixture_login("--help", storage(), io.clone()).await, 0);
+    assert_eq!(
+        io.output(),
+        concat!(
+            "Usage: pi login <provider> [--browser-cli]\n",
+            "Available OAuth providers:\n",
+            "  anthropic            Anthropic (Claude Pro/Max)\n",
+            "  openai-codex         ChatGPT Plus/Pro (Codex Subscription)\n",
+            "  openai-codex-gc      ChatGPT Plus/Pro (Codex Subscription, GlobalComix)\n",
+            "  openai-codex-team    ChatGPT (Codex Subscription, Team)\n",
+            "  z-fixture            Fixture\n",
+            "  a-fixture            Fixture\n",
+        )
+    );
+    assert!(io.error().is_empty());
+    for (answer, empty, selected) in [
+        ("2suffix", false, "second"),
+        ("second", false, "second"),
+        ("", false, "first"),
+        ("bogus", false, "none"),
+        ("1", true, "none"),
+        ("", true, "none"),
+    ] {
+        assert_select_credential(answer, empty, selected).await;
+    }
+    println!("login fixture completed");
+}
+
+async fn fixture_login(id: &str, storage: AuthStorage, io: Arc<TestIo>) -> i32 {
+    let outcome = handle_login_command(
+        &["login".into(), id.into()],
+        LoginCommandDependencies {
+            auth_storage: Some(storage),
+            io: Some(io),
+            use_browser_cli: None,
+            open_browser_cli_url: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(outcome.handled);
+    outcome.exit_code.unwrap()
+}
+
+async fn assert_select_credential(answer: &str, empty: bool, selected: &str) {
+    register(
+        "lane-login",
+        "Lane Login",
+        Box::new(move |callbacks| {
+            Box::pin(async move {
+                let options = if empty {
+                    vec![]
+                } else {
+                    vec![
+                        OAuthSelectOption {
+                            id: "first".into(),
+                            label: "First".into(),
+                        },
+                        OAuthSelectOption {
+                            id: "second".into(),
+                            label: "Second".into(),
+                        },
+                    ]
+                };
+                let selected = callbacks
+                    .on_select(OAuthSelectPrompt {
+                        message: "Account".into(),
+                        options,
+                    })
+                    .await
+                    .map_err(AuthError::from)?
+                    .unwrap_or_else(|| "none".into());
+                let mut credential = OAuthCredentials::new("refresh-token", selected, 4_000_000_000_000.0);
+                credential
+                    .extra
+                    .insert("account".into(), pi_js_compat::js_json!("test-account"));
+                credential.key_order = ["type", "expires", "account", "access", "refresh"]
+                    .map(JsString::from)
+                    .to_vec();
+                Ok(credential)
+            })
+        }),
+    );
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("auth.json");
+    std::fs::write(&path, r#"{"keep":{"type":"api_key","key":"kept"}}"#).unwrap();
+    let storage = AuthStorage::create(Some(&path.to_str().unwrap().into())).unwrap();
+    let io = TestIo::new(&[answer]);
+    assert_eq!(fixture_login("lane-login", storage, io.clone()).await, 0);
+    assert!(io.error().is_empty());
+    let selection = if empty {
+        "Account\nEnter number or id (default: none): "
+    } else {
+        "Account\n  1. First (first)\n  2. Second (second)\nEnter number or id (default: first): "
+    };
+    assert_eq!(
+        io.output(),
+        format!("Logging in to Lane Login (lane-login)...\n{selection}Credentials saved for lane-login.\n")
+    );
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        format!(
+            concat!(
+                "{{\n  \"keep\": {{\n    \"type\": \"api_key\",\n    \"key\": \"kept\"\n  }},\n",
+                "  \"lane-login\": {{\n    \"type\": \"oauth\",\n    \"expires\": 4000000000000,\n",
+                "    \"account\": \"test-account\",\n    \"access\": \"{}\",\n    \"refresh\": \"refresh-token\"\n  }}\n}}"
+            ),
+            selected
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn login_error_color_follows_stdout_tty_not_stderr() {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let root = tempfile::tempdir().unwrap();
+    for stdout_tty in [false, true] {
+        let pty = nix::pty::openpty(None, None).unwrap();
+        let slave = Stdio::from(pty.slave);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+        command
+            .args(["login", "missing-provider"])
+            .env_clear()
+            .env("TERM", "xterm-256color")
+            .env("PI_CODING_AGENT_DIR", root.path())
+            .stdin(Stdio::null());
+        if stdout_tty {
+            command.stdout(slave).stderr(Stdio::piped());
+        } else {
+            command.stdout(Stdio::piped()).stderr(slave);
+        }
+        let output = command.output().unwrap();
+        drop(command);
+        assert_eq!(output.status.code(), Some(1));
+        let error = if stdout_tty {
+            String::from_utf8(output.stderr).unwrap()
+        } else {
+            let mut master = std::fs::File::from(pty.master);
+            let mut bytes = Vec::new();
+            let result = master.read_to_end(&mut bytes);
+            if let Err(error) = result {
+                assert_eq!(error.raw_os_error(), Some(nix::errno::Errno::EIO as i32));
+            }
+            String::from_utf8(bytes).unwrap().replace("\r\n", "\n")
+        };
+        let expected = if stdout_tty {
+            "\x1b[31mUnknown OAuth provider: missing-provider\x1b[39m"
+        } else {
+            "Unknown OAuth provider: missing-provider"
+        };
+        assert_eq!(error.lines().next(), Some(expected), "{error:?}");
+    }
+}
+
 #[tokio::test]
 async fn reports_login_failures_with_provider_name_and_native_units() {
     let raw = JsString::from_utf16(vec![0xd800, 0x21, 0xdfff]);

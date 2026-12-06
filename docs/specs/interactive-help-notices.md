@@ -14,6 +14,7 @@ Display keybinding help, changelogs and startup notices, and report fresh instal
 `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests_commands.rs` uses isolated native processes with a private package, changelog and injected fetch (`tests/support/interactive_help_notices.rs`):
 
 - `hotkeys_and_full_changelog_render` — help sections, configured F6 key, extension descriptions, all changelog entries in reverse order, and empty-file warning.
+- `changelog_command_rereads_file_and_normalizes_rendered_links` — two command calls with an intervening file change, ignored startup cache, and exact tag-pinned link targets in the rendered frames.
 - `changelog_selection_and_notice_guards` — fresh, empty, current, resumed and upgraded versions; empty and fallback-version notices; once-only rendering.
 - `install_telemetry_private_requests_and_guards` — offline/disabled guards, empty offline variable, escaped URL, GET, Rust User-Agent token, network rejection, and five-second abort signal (millisecond timer resolution).
 
@@ -22,7 +23,6 @@ Existing `ui_tests.rs` tests `changelog_display_returns_only_entries_newer_than_
 ## Known gaps
 
 - Complete table rows, Markdown indentation, narrow-width formatting and Windows-specific key text are not asserted.
-- Repeated `/changelog` calls after a file change and link normalization in the rendered command have no direct command assertion.
 - Exact terminal frame parity with the retired implementation is obsolete (5885d8c56).
 
 ## Boundaries

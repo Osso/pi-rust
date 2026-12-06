@@ -14,7 +14,16 @@ async fn transfer_command_child() {
         {
             let session = mode.session();
             let mut manager = session.session_manager();
-            if case != "copy-none" {
+            if case == "export-jsonl" {
+                let source = root.join("source.jsonl");
+                let header = format!(r#"{{"type":"session","version":3,"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","timestamp":"2020-01-01T00:00:00.000Z","cwd":{}}}"#, serde_json::json!(cwd));
+                std::fs::write(&source, format!("{header}\n{}\n{}\n{}\n",
+                    r#"{"type":"message","id":"abcdef01","parentId":null,"timestamp":"2020-01-01T00:00:01.000Z","message":{"role":"user","content":"Transfer fixture 日本 \ud800","timestamp":0}}"#,
+                    r#"{"type":"message","id":"abcdef02","parentId":"abcdef01","timestamp":"2020-01-01T00:00:02.000Z","message":{"role":"user","content":"Inactive branch","timestamp":1}}"#,
+                    r#"{"type":"message","id":"abcdef03","parentId":"abcdef01","timestamp":"2020-01-01T00:00:03.000Z","message":{"role":"user","content":"Active branch","timestamp":2}}"#,
+                )).unwrap();
+                manager.set_session_file(&js_path(&source)).unwrap();
+            } else if case != "copy-none" {
                 manager.append_message(pi_agent_core::agent::types::AgentMessage::User(pi_ai::types::UserMessage {
                     role: pi_ai::types::UserRole::default(), content: pi_ai::types::UserContent::Text(JsString::from("Transfer fixture 日本 ") + JsString::from_utf16(vec![0xd800])), timestamp: 0.0,
                     input_source: None, provider_native: None,
@@ -42,6 +51,7 @@ async fn transfer_command_child() {
         let export_path = root.join(if case == "export-jsonl" { "exported branch.jsonl" } else { "exported branch.JSONL" });
         let loader_frame = Rc::new(RefCell::new(Vec::<Vec<u16>>::new()));
         let gh_program = js_path(&gh);
+        let before_export = crate::utils::iso_time::now_iso_string();
         if case.starts_with("export") {
             mode.handle_export_command(js_format!("/export '{}' ignored", export_path.to_str().unwrap())).await;
         } else if case.starts_with("copy") {
@@ -71,6 +81,7 @@ async fn transfer_command_child() {
                 entry.unwrap().file_name().to_string_lossy().starts_with("pi-share-")
             }), "terminated": root.join("terminated").exists(),
             "clipboard": std::fs::read(root.join("clipboard")).unwrap_or_default(), "artifact": artifact, "html": html,
+            "clock": clock, "beforeExport": before_export, "afterExport": crate::utils::iso_time::now_iso_string(), "cwd": cwd,
         });
         let request = serde_json::json!({"cwd":cwd,"case":case,"sessionPath":mode.session().session_file(),"model":faux.get_model(None).unwrap(),"exportPath":export_path,"clock":clock});
         println!("TRANSFER_RESULT {}", serde_json::json!({"request":request,"output":output}));

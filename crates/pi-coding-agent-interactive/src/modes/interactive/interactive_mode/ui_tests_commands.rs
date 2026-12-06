@@ -62,7 +62,7 @@ fn result(output: &Output, prefix: &str) -> Value {
     serde_json::from_str(line).unwrap()
 }
 
-fn frame(value: &Value) -> JsString {
+fn raw_frame(value: &Value) -> JsString {
     let lines = value.as_array().unwrap().iter().map(|line| {
         let units = line
             .as_array()
@@ -72,7 +72,11 @@ fn frame(value: &Value) -> JsString {
             .collect::<Vec<_>>();
         JsString::from_utf16(units)
     });
-    pi_tui::utils::strip_terminal_sequences(JsString::join(lines, "\n"))
+    JsString::join(lines, "\n")
+}
+
+fn frame(value: &Value) -> JsString {
+    pi_tui::utils::strip_terminal_sequences(raw_frame(value))
 }
 
 fn assert_frame_contains(value: &Value, expected: &str) {
@@ -277,13 +281,28 @@ fn export_commands_write_selected_format() {
     let jsonl = transfer_case("export-jsonl");
     assert_frame_contains(&jsonl["chat"], "Session exported to:");
     let artifact = jsonl["artifact"].as_str().unwrap();
-    assert!(artifact.contains("Transfer fixture 日本 \\ud800"), "{artifact}");
+    let clock = jsonl["clock"].as_str().unwrap();
+    assert!(jsonl["beforeExport"].as_str().unwrap() <= clock);
+    assert!(clock <= jsonl["afterExport"].as_str().unwrap());
+    let header = format!(
+        r#"{{"type":"session","version":3,"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","timestamp":"{clock}","cwd":{}}}"#,
+        jsonl["cwd"]
+    );
+    let expected = format!(
+        "{header}\n{}\n{}\n",
+        r#"{"type":"message","id":"abcdef01","parentId":null,"timestamp":"2020-01-01T00:00:01.000Z","message":{"role":"user","content":"Transfer fixture 日本 \ud800","timestamp":0}}"#,
+        r#"{"type":"message","id":"abcdef03","parentId":"abcdef01","timestamp":"2020-01-01T00:00:03.000Z","message":{"role":"user","content":"Active branch","timestamp":2}}"#,
+    );
+    assert_eq!(artifact.as_bytes(), expected.as_bytes(), "{artifact}");
     assert_eq!(jsonl["html"], false);
     let html = transfer_case("export-html");
     assert_frame_contains(&html["chat"], "Session exported to:");
     assert_eq!(html["html"], true);
     let memory = transfer_case("export-memory");
-    assert_frame_contains(&memory["chat"], "Failed to export session:");
+    assert_eq!(
+        frame(&memory["chat"]).to_utf8().unwrap().trim(),
+        "Error: Failed to export session: Cannot export in-memory session to HTML"
+    );
 }
 
 #[cfg(unix)]
@@ -340,6 +359,8 @@ fn help_case(case: &str) -> Value {
     write_help_package(root.path());
     let changelog = if case == "changelog-empty" {
         ""
+    } else if case == "changelog-refresh" {
+        "## [9.8.7]\n- Original guide [Old doc](docs/old.md)\n"
     } else {
         "## [9.8.7]\n- Latest guide\n\n## [1.2.3]\n- Middle\n\n## [1.0.0]\n- Old\n"
     };
@@ -397,6 +418,30 @@ fn hotkeys_and_full_changelog_render() {
         &help_case("changelog-empty")["frames"][0][1],
         "No changelog entries found.",
     );
+}
+
+#[test]
+fn changelog_command_rereads_file_and_normalizes_rendered_links() {
+    let actual = help_case("changelog-refresh");
+    let original = raw_frame(&actual["frames"][0][1]);
+    let updated = raw_frame(&actual["frames"][1][1]);
+    let original_text = frame(&actual["frames"][0][1]);
+    let updated_text = frame(&actual["frames"][1][1]);
+    assert!(original_text.contains("Original guide"), "{original_text:?}");
+    assert!(original_text.contains("Old doc"));
+    assert!(
+        original.contains("https://github.com/earendil-works/pi/blob/v9.8.7/packages/coding-agent/docs/old.md"),
+        "{original:?}"
+    );
+    assert!(!original_text.contains("Changed guide"));
+    assert!(updated_text.contains("Changed guide"), "{updated_text:?}");
+    assert!(updated_text.contains("New doc"));
+    assert!(
+        updated.contains("https://github.com/earendil-works/pi/blob/v9.8.8/packages/coding-agent/docs/new.md#section"),
+        "{updated:?}"
+    );
+    assert_eq!(updated_text.to_utf8().unwrap().matches("Original guide").count(), 1);
+    assert!(!updated_text.contains("Cached startup excerpt"));
 }
 
 #[test]

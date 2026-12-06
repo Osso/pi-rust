@@ -30,13 +30,20 @@ async fn help_notices_child() {
         *mode.http_fetch.borrow_mut() = Some(Arc::new(HelpRecordingFetch { requests: requests.clone(), signals: signals.clone(), fail: case == "telemetry-failure" }));
         if case == "telemetry-timeout" { tokio::time::pause(); }
         let markdown = match case.as_str() { "notice-empty" => Some(JsString::default()), "notice-fallback" => Some("No version header\n- Fallback".into()), value if value.starts_with("notice") => Some("  ## [9.8.7]\n- Notice\n\n```txt\ncode\n```\n  ".into()), _ => None };
-        *mode.changelog_markdown.borrow_mut() = markdown.clone();
+        *mode.changelog_markdown.borrow_mut() = if case == "changelog-refresh" { Some("Cached startup excerpt".into()) } else { markdown.clone() };
         let existing = case == "notice-full";
         if existing { mode.chat_container.borrow_mut().add_child(component(Text::new("Existing chat", 0, 0))); }
         let shortcuts = mode.session().extension_runner().get_shortcuts(&mode.keybindings.get_effective_config()).into_iter().map(|(key,shortcut)| pi_js_compat::js_json!({"key":key,"description":shortcut.description,"extensionPath":shortcut.extension_path})).collect::<Vec<_>>();
         let request = pi_js_compat::js_json!({"case":case,"root":root,"settings":settings,"markdown":markdown,"resumed":case == "resumed","existing":existing,"offline":std::env::var("PI_OFFLINE").ok(),"telemetry":std::env::var("PI_TELEMETRY").unwrap(),"colors":crate::modes::interactive::theme::REQUIRED_COLORS,"shortcuts":shortcuts});
         let mut frames = Vec::new();
         let display = if case.starts_with("hotkeys") { mode.handle_hotkeys_command(); None }
+            else if case == "changelog-refresh" {
+                mode.handle_changelog_command().unwrap();
+                frames.push(help_frames(&mode));
+                std::fs::write(Path::new(&root).join("CHANGELOG.md"), "## [9.8.8]\n- Changed guide [New doc](docs/new.md#section)\n").unwrap();
+                mode.handle_changelog_command().unwrap();
+                None
+            }
             else if case.starts_with("changelog") { mode.handle_changelog_command().unwrap(); None }
             else if case.starts_with("notice") { mode.show_startup_notices_if_needed(); frames.push(help_frames(&mode)); mode.show_startup_notices_if_needed(); None }
             else if case.starts_with("telemetry") { mode.report_install_telemetry(&"9.8.7+build".into()); None }
