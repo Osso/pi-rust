@@ -2158,3 +2158,38 @@ async fn absolute_relocation_deleted_cwd_probe() {
     assert!(entries.iter().any(|entry| matches!(entry, pi_coding_agent::core::session_manager::SessionEntry::Known(pi_coding_agent::core::session_manager::KnownSessionEntry::CustomMessage(message)) if message.custom_type == "cwd_changed")));
     std::env::set_current_dir(original).unwrap();
 }
+
+#[tokio::test]
+async fn before_invalidate_error_skips_dispose_and_releases_gate_for_next_transition() {
+    let raw = JsString::from_utf16(vec![104, 111, 111, 107, 32, 0xd800]);
+    let harness = build_harness(false, false).await;
+    let outgoing = harness.runtime.session();
+    let id = outgoing.session_manager().get_session_id().clone();
+    let context = outgoing.extension_runner().create_context();
+    let fail = AtomicBool::new(true);
+    let rejection = raw.clone();
+    harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
+        if fail.swap(false, Ordering::SeqCst) {
+            Err(pi_ai::request::CallbackError::new(rejection.clone()))
+        } else {
+            Ok(())
+        }
+    })));
+    let error = harness
+        .runtime
+        .new_session(NewSessionOptions::default())
+        .await
+        .expect_err("hook rejection");
+    assert_eq!(error.message, raw);
+    assert_eq!(harness.runtime.session().session_manager().get_session_id(), &id);
+    assert!(context.cwd().is_ok(), "outgoing session must remain live");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        harness.runtime.new_session(NewSessionOptions::default()),
+    )
+    .await
+    .expect("permit released")
+    .unwrap();
+    assert_ne!(harness.runtime.session().session_manager().get_session_id(), &id);
+    assert!(context.cwd().is_err(), "successful transition disposes old context");
+}

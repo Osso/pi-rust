@@ -269,7 +269,7 @@ fn loaded_resource_context_path_preserves_deleted_cwd_error() {
 
 type TerminalLifecycleObserver = Rc<dyn Fn(&'static str) -> Result<(), CallbackError>>;
 
-struct CaptureTerminal {
+pub(super) struct CaptureTerminal {
     rows: usize,
     columns: usize,
     writes: Vec<JsString>,
@@ -281,7 +281,7 @@ struct CaptureTerminal {
 }
 
 impl CaptureTerminal {
-    fn send_input(&mut self, data: &str) {
+    pub(super) fn send_input(&mut self, data: &str) {
         self.events.push(TerminalEvent::Input(JsString::from(data.to_owned())));
     }
 
@@ -297,7 +297,7 @@ impl CaptureTerminal {
         assert!(buffer.buffer().is_empty(), "expected complete key sequences");
     }
 
-    fn output(&self) -> JsString {
+    pub(super) fn output(&self) -> JsString {
         pi_tui::utils::strip_terminal_sequences(JsString::join(&self.writes, ""))
     }
 }
@@ -1063,7 +1063,7 @@ async fn agent_log_preview_replaces_invalid_utf8() {
         .await;
 }
 
-async fn build_mode() -> (
+pub(super) async fn build_mode() -> (
     Rc<InteractiveMode>,
     Rc<RefCell<CaptureTerminal>>,
     Arc<pi_ai::providers::faux::FauxProviderHandle>,
@@ -1115,7 +1115,7 @@ async fn build_mode_with_settings(
     .await
 }
 
-async fn build_mode_with_persisted_session() -> (
+pub(super) async fn build_mode_with_persisted_session() -> (
     Rc<InteractiveMode>,
     Rc<RefCell<CaptureTerminal>>,
     Arc<pi_ai::providers::faux::FauxProviderHandle>,
@@ -1435,7 +1435,7 @@ async fn pump(
     );
 }
 
-async fn start(mode: &Rc<InteractiveMode>) -> tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent> {
+pub(super) async fn start(mode: &Rc<InteractiveMode>) -> tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent> {
     let events = start_ui(mode).await;
     let consumer = Rc::clone(mode);
     tokio::task::spawn_local(async move { consumer.consume_user_inputs().await });
@@ -6733,7 +6733,7 @@ fn status_text(mode: &Rc<InteractiveMode>) -> JsString {
     pi_tui::utils::strip_terminal_sequences(&rendered)
 }
 
-fn chat_text(mode: &Rc<InteractiveMode>) -> JsString {
+pub(super) fn chat_text(mode: &Rc<InteractiveMode>) -> JsString {
     let rendered = JsString::join(mode.chat_container.borrow_mut().render(160), "\n");
     pi_tui::utils::strip_terminal_sequences(&rendered)
 }
@@ -11253,6 +11253,441 @@ async fn stop_clears_terminal_progress_and_disposes_footer_components() {
             assert_eq!(terminal.borrow().progress.last(), Some(&false));
             assert!(mode.pending_tools.borrow().is_empty());
             assert!(mode.terminal_input_listeners.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn editor_dialog_restore_preserves_mutated_children_and_absent_focus() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, terminal, _faux, _temp) = build_mode().await;
+            let _events = start_ui(&mode).await;
+            for has_focus in [true, false] {
+                let raw = JsString::from_utf16(vec![0xd800, b'x' as u16, 0xdc00]);
+                let first = Rc::new(RefCell::new(Text::new(raw.clone(), 0, 0)));
+                let first_ref: ComponentRef = first.clone();
+                let second = component(Text::new("second", 0, 0));
+                let container = mode.editor_container.clone();
+                *container.borrow_mut() = Container::with_children(vec![first_ref, second.clone()]);
+                mode.ui.set_focus(has_focus.then(|| second.clone()));
+                let restore = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
+                    container.clone(),
+                    mode.ui.clone(),
+                );
+                let changed = JsString::from("changed ") + &raw;
+                let expected = vec![
+                    changed.clone() + " ".repeat(21),
+                    JsString::from("second") + " ".repeat(24),
+                ];
+                for _ in 0..2 {
+                    let dialog = component(Text::new("dialog", 0, 0));
+                    *container.borrow_mut() = Container::with_children(vec![dialog.clone()]);
+                    mode.ui.set_focus(Some(dialog));
+                    mode.ui.render_now().unwrap();
+                    terminal.borrow_mut().writes.clear();
+                    first.borrow_mut().set_text(changed.clone());
+                    restore();
+                    mode.ui.flush_pending().unwrap();
+                    assert!(
+                        terminal.borrow().output().contains(&changed),
+                        "restore must request render"
+                    );
+                    assert_eq!(container.borrow_mut().render(30), expected);
+                    let focus = mode.ui.get_focused_component();
+                    if has_focus {
+                        assert!(Rc::ptr_eq(&focus.unwrap(), &second));
+                    } else {
+                        assert!(focus.is_none());
+                    }
+                }
+            }
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
+const LITERAL_COMMAND_NAMES: [&str; 19] = [
+    "new",
+    "settings",
+    "scoped-models",
+    "share",
+    "copy",
+    "unname",
+    "session",
+    "tools",
+    "extensions",
+    "changelog",
+    "hotkeys",
+    "fork",
+    "clone",
+    "tree",
+    "trust",
+    "logout",
+    "continue",
+    "reload",
+    "arminsayshi",
+];
+
+#[tokio::test(flavor = "current_thread")]
+async fn literal_command_sequence_accepts_eighteen_then_rejects_unknown_command() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, faux, _temp) = build_mode().await;
+            let _events = start_ui(&mode).await;
+            let session_id = mode.session().session_manager().get_session_id().to_owned();
+            let mut accepted = Vec::new();
+            for name in LITERAL_COMMAND_NAMES {
+                let text = JsString::from(format!("/{name} extra"));
+                faux.set_responses(vec![
+                    faux_assistant_message(faux_text("literal accepted"), Default::default()).into(),
+                ]);
+                mode.submit(text.clone()).await.unwrap();
+                let input = take_test_user_input(&mode).await;
+                assert_eq!(input, text);
+                mode.submit_main_loop_input(&input).await;
+                mode.session().agent().wait_for_idle().await;
+                if name != "arminsayshi" {
+                    accepted.push(text);
+                }
+                let actual = mode
+                    .session()
+                    .messages()
+                    .iter()
+                    .filter(|message| matches!(message, AgentMessage::User(_)))
+                    .map(InteractiveMode::get_user_message_text)
+                    .collect::<Vec<_>>();
+                assert_eq!(actual, accepted, "{name}");
+                let errors = mode
+                    .chat_container
+                    .borrow_mut()
+                    .render(120)
+                    .into_iter()
+                    .map(|line| pi_tui::utils::strip_terminal_sequences(&line).trim())
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>();
+                if name == "arminsayshi" {
+                    assert_eq!(errors, ["Error: Unknown slash command: /arminsayshi"]);
+                } else {
+                    assert!(errors.is_empty(), "{name}: {errors:?}");
+                }
+                assert_eq!(mode.session().session_manager().get_session_id(), &session_id);
+            }
+            assert_eq!(accepted.len(), 18);
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unsupported_builtin_arguments_and_old_aliases_are_literal_prompts() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, _faux, _temp) = build_mode().await;
+            let _events = start_ui(&mode).await;
+            let session_id = mode.session().session_manager().get_session_id().to_owned();
+            let inputs = LITERAL_COMMAND_NAMES
+                .into_iter()
+                .chain(["dementedelves", "resume", "agents", "quit"])
+                .map(|name| format!("/{name} extra"))
+                .chain(["/help", "/thinking", "/theme", "/daxnuts"].map(str::to_owned));
+            for text in inputs {
+                mode.submit(JsString::from(&text)).await.unwrap();
+                assert_eq!(take_test_user_inputs(&mode), [JsString::from(&text)]);
+                assert_eq!(mode.session().session_manager().get_session_id(), &session_id, "{text}");
+            }
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn diagnostic_frames_preserve_padding_prefix_and_raw_utf16() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, _faux, _temp) = build_mode().await;
+            init_zero_index_theme();
+            let raw_error = JsString::from_utf16(vec![0xd800, 32, 0xd83d, 0xde00]);
+            let raw_warning = JsString::from_utf16(vec![0xdc00]);
+            mode.show_error(JsString::from("raw ") + &raw_error);
+            mode.show_warning(JsString::from("warn ") + &raw_warning + "\nline");
+            mode.show_error("Error: nested");
+            let expected = vec![
+                JsString::default(),
+                JsString::from(" \x1b[38;5;0mError: raw ") + raw_error + "\x1b[39m" + " ".repeat(105),
+                JsString::default(),
+                JsString::from(" \x1b[38;5;0mWarning: warn ") + raw_warning + " ".repeat(105),
+                JsString::from(" \x1b[38;5;0mline\x1b[39m") + " ".repeat(115),
+                JsString::default(),
+                JsString::from(" \x1b[38;5;0mError: Error: nested\x1b[39m") + " ".repeat(99),
+            ];
+            assert_eq!(mode.chat_container.borrow_mut().render(120), expected);
+            mode.chat_container.borrow_mut().clear();
+            mode.show_error("alpha beta");
+            assert_eq!(
+                mode.chat_container.borrow_mut().render(10),
+                [
+                    "",
+                    " \x1b[38;5;0mError:   ",
+                    " \x1b[38;5;0malpha    ",
+                    " \x1b[38;5;0mbeta\x1b[39m     "
+                ]
+            );
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
+struct ExpansionHeaderFixture {
+    expanded: Rc<Cell<bool>>,
+    expandable: bool,
+}
+
+impl ExtensionUiComponent for ExpansionHeaderFixture {
+    fn render(&self, width: usize) -> Vec<JsString> {
+        let text = match (self.expandable, self.expanded.get()) {
+            (true, true) => "custom-expanded",
+            (true, false) => "custom-collapsed",
+            (false, _) => "custom",
+        };
+        Text::new(text, 0, 0).render(width)
+    }
+}
+
+fn padded_fixture_row(text: &str) -> JsString {
+    JsString::from(text) + " ".repeat(100 - text.len())
+}
+
+fn assert_registered_header_frame(mode: &InteractiveMode, text: &str) {
+    assert_eq!(
+        mode.header_container.borrow_mut().render(100),
+        [JsString::default(), padded_fixture_row(text), JsString::default()]
+    );
+}
+
+fn expected_header_row(styled: &str, visible_columns: usize) -> JsString {
+    JsString::from(" ") + styled + " ".repeat(99 - visible_columns)
+}
+
+fn fixture_header_hint(key: &str, description: &str) -> String {
+    format!("\x1b[38;5;0m{key}\x1b[39m\x1b[38;5;0m {description}\x1b[39m")
+}
+
+fn expected_compact_header_hints() -> Vec<JsString> {
+    let hints = [
+        ("escape", "interrupt"),
+        ("ctrl+x/ctrl+d", "clear/exit"),
+        ("/", "commands"),
+        ("!", "bash"),
+        ("ctrl+y", "more"),
+    ];
+    let styled = hints
+        .map(|(key, description)| fixture_header_hint(key, description))
+        .join("\x1b[38;5;0m · \x1b[39m");
+    let columns = hints
+        .iter()
+        .map(|(key, description)| key.len() + 1 + description.len())
+        .sum::<usize>()
+        + 12;
+    let help = "Press ctrl+y to show full startup help and loaded resources.";
+    vec![
+        expected_header_row(&styled, columns),
+        expected_header_row(&format!("\x1b[38;5;0m{help}\x1b[39m"), help.len()),
+    ]
+}
+
+fn expected_expanded_header_hints() -> Vec<JsString> {
+    let suspend = if cfg!(target_os = "windows") { "" } else { "ctrl+z" };
+    let (follow_up, dequeue) = if cfg!(target_os = "macos") {
+        ("option+enter", "option+up")
+    } else {
+        ("alt+enter", "alt+up")
+    };
+    let paste_image = if cfg!(target_os = "windows") { "alt+v" } else { "ctrl+v" };
+    [
+        ("escape", "to interrupt"),
+        ("ctrl+x", "to clear"),
+        ("ctrl+x twice", "to exit"),
+        ("ctrl+d", "to exit (empty)"),
+        (suspend, "to suspend"),
+        ("ctrl+k", "to delete to end"),
+        ("shift+tab", "to cycle thinking level"),
+        ("ctrl+p/shift+ctrl+p", "to cycle models"),
+        ("ctrl+l", "to select model"),
+        ("ctrl+y", "to expand tools"),
+        ("ctrl+b", "to background tools"),
+        ("ctrl+t", "to expand thinking"),
+        ("ctrl+g", "for external editor"),
+        ("/", "for commands"),
+        ("!", "to run bash"),
+        ("!!", "to run bash (no context)"),
+        (follow_up, "to queue follow-up"),
+        (dequeue, "to edit all queued messages"),
+        (paste_image, "to paste image"),
+        ("drop files", "to attach"),
+    ]
+    .into_iter()
+    .map(|(key, description)| {
+        expected_header_row(
+            &fixture_header_hint(key, description),
+            key.len() + 1 + description.len(),
+        )
+    })
+    .collect()
+}
+
+fn expected_startup_header_frame(version: &JsString, expanded: bool) -> Vec<JsString> {
+    let version = version.to_utf8_lossy();
+    let logo = format!("\x1b[38;5;0mpi\x1b[39m\x1b[38;5;0m v{version}\x1b[39m");
+    let mut rows = vec![JsString::default(), expected_header_row(&logo, 4 + version.len())];
+    rows.extend(if expanded {
+        expected_expanded_header_hints()
+    } else {
+        expected_compact_header_hints()
+    });
+    let onboarding = "Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.";
+    rows.extend([
+        JsString::from(" ".repeat(100)),
+        expected_header_row(&format!("\x1b[38;5;0m{onboarding}\x1b[39m"), onboarding.len()),
+        JsString::default(),
+    ]);
+    rows
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn startup_header_hints_respect_expansion_quiet_verbose_and_keybindings() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for (expanded, quiet, verbose) in [
+                (false, false, false),
+                (true, false, false),
+                (false, true, false),
+                (false, true, true),
+            ] {
+                let (initial, terminal, _faux, _temp) = build_mode().await;
+                let terminal: Rc<RefCell<dyn Terminal>> = terminal;
+                let mode = InteractiveMode::new(
+                    initial.runtime.clone(),
+                    InteractiveModeOptions {
+                        verbose,
+                        ..Default::default()
+                    },
+                    Some(terminal),
+                )
+                .await
+                .unwrap();
+                mode.settings_mut(|settings| settings.set_quiet_startup(quiet));
+                mode.tool_output_expanded.set(expanded);
+                KeybindingsManager::new(
+                    vec![
+                        ("app.clear".into(), vec!["ctrl+x".into()]),
+                        ("app.tools.expand".into(), vec!["ctrl+y".into()]),
+                    ],
+                    None,
+                )
+                .install();
+                init_zero_index_theme();
+                mode.build_header();
+                let expected = if quiet && !verbose {
+                    Vec::new()
+                } else {
+                    expected_startup_header_frame(&mode.version, expanded || verbose)
+                };
+                assert_eq!(
+                    mode.header_container.borrow_mut().render(100),
+                    expected,
+                    "expanded={expanded}, quiet={quiet}, verbose={verbose}"
+                );
+                mode.stop().unwrap();
+            }
+        })
+        .await;
+}
+
+fn assert_header_expansion_children(mode: &InteractiveMode, expanded: bool) {
+    let suffix = if expanded { "expanded" } else { "collapsed" };
+    assert_eq!(
+        mode.loaded_resources_container.borrow_mut().render(100),
+        [padded_fixture_row(&format!("resource-{suffix}"))]
+    );
+    assert_eq!(
+        mode.chat_container.borrow_mut().render(100),
+        [
+            padded_fixture_row(&format!("chat-{suffix}")),
+            padded_fixture_row("plain child")
+        ]
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn registered_header_expands_with_resources_and_chat_and_restores_builtin() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, _faux, _temp) = build_mode().await;
+            mode.build_header();
+            let compact = mode.header_container.borrow_mut().render(100);
+            mode.loaded_resources_container
+                .borrow_mut()
+                .add_child(component(ExpandableText::new(
+                    || "resource-collapsed".into(),
+                    || "resource-expanded".into(),
+                    false,
+                    0,
+                    0,
+                )));
+            mode.chat_container
+                .borrow_mut()
+                .add_child(component(ExpandableText::new(
+                    || "chat-collapsed".into(),
+                    || "chat-expanded".into(),
+                    false,
+                    0,
+                    0,
+                )));
+            mode.chat_container
+                .borrow_mut()
+                .add_child(component(Text::new("plain child", 0, 0)));
+            mode.set_tools_expanded(true).unwrap();
+            let expanded = mode.header_container.borrow_mut().render(100);
+            assert_ne!(expanded, compact);
+            assert_header_expansion_children(&mode, true);
+            for expandable in [true, false] {
+                mode.set_tools_expanded(true).unwrap();
+                mode.set_extension_header(Some(Arc::new(move |_| {
+                    let expanded = Rc::new(Cell::new(false));
+                    let set_expanded: Option<HeaderExpansionHandler> = expandable.then(|| {
+                        let expanded = expanded.clone();
+                        let handler: HeaderExpansionHandler = Rc::new(move |value| {
+                            expanded.set(value);
+                            Ok(())
+                        });
+                        handler
+                    });
+                    Ok(crate::core::extensions::types::ExtensionUiHeader {
+                        component: Box::new(ExpansionHeaderFixture { expanded, expandable }),
+                        set_expanded,
+                    })
+                })))
+                .unwrap();
+                assert_registered_header_frame(&mode, if expandable { "custom-expanded" } else { "custom" });
+                for flag in [true, false, true] {
+                    mode.set_tools_expanded(flag).unwrap();
+                    let expected = match (expandable, flag) {
+                        (true, true) => "custom-expanded",
+                        (true, false) => "custom-collapsed",
+                        (false, _) => "custom",
+                    };
+                    assert_registered_header_frame(&mode, expected);
+                    assert_header_expansion_children(&mode, flag);
+                }
+            }
+            mode.set_extension_header(None).unwrap();
+            assert_eq!(mode.header_container.borrow_mut().render(100), expanded);
+            mode.set_tools_expanded(false).unwrap();
+            assert_eq!(mode.header_container.borrow_mut().render(100), compact);
+            assert_header_expansion_children(&mode, false);
+            assert_eq!(mode.settings(|settings| settings.get_output_pad()), 1);
+            mode.stop().unwrap();
         })
         .await;
 }

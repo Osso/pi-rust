@@ -434,6 +434,59 @@ fn user_message_uses_configured_output_padding() {
     assert!(lines.iter().any(|line| line.starts_with("hello")), "{lines:?}");
 }
 
+#[test]
+fn user_message_transit_styles_and_label_are_reversible() {
+    let theme = theme();
+    use pi_coding_agent::modes::interactive::theme::ThemeColor;
+    let mut component = UserMessageComponent::new("hello **pending**", None, 1);
+    let normal = component.render(40);
+    assert!(JsString::join(&normal, "\n").contains(theme.fg(ThemeColor::UserMessageText, "hello ")));
+    assert!(!plain(&normal).contains("sending…"));
+    component.set_in_transit(true);
+    let transit = component.render(40);
+    let rendered = JsString::join(&transit, "\n");
+    assert!(rendered.contains(theme.fg(ThemeColor::Dim, "hello ")));
+    assert!(rendered.contains(theme.fg(ThemeColor::Muted, "⧗ sending…")));
+    assert_eq!(transit.len(), normal.len() + 1);
+    assert!(plain(&transit).contains("hello pending"));
+    for state in [true, false, true, false, false] {
+        component.set_in_transit(state);
+        assert_eq!(component.render(40), if state { &transit } else { &normal }.clone());
+    }
+}
+
+#[test]
+fn user_message_markdown_variants_keep_box_and_zone_boundaries() {
+    theme();
+    for (text, pad, width, in_transit, expected) in [
+        ("hello", 1, 40, false, "hello"),
+        ("# Heading\n\nSome **bold** text.", 1, 40, false, "Some bold text."),
+        ("1. first\n2. second", 0, 30, false, "2. second"),
+        ("mixed Case", 1, 80, true, "mixed Case"),
+        ("suffix", 1, 15, true, "suffix"),
+    ] {
+        let mut message = UserMessageComponent::new(text, None, pad);
+        message.set_in_transit(in_transit);
+        let lines = message.render(width);
+        let rendered = plain(&lines);
+        assert!(rendered.contains(expected), "{text:?}: {rendered:?}");
+        assert_eq!(rendered.contains("⧗ sending…"), in_transit);
+        assert!(lines[0].contains(OSC133_ZONE_START));
+        assert!(
+            lines
+                .last()
+                .unwrap()
+                .starts_with(format!("{OSC133_ZONE_END}{OSC133_ZONE_FINAL}"))
+        );
+        assert!(lines.iter().all(|line| pi_tui::utils::visible_width(line) == width));
+        if text.starts_with('#') {
+            assert!(rendered.contains("Heading"));
+        } else if text.starts_with("1.") {
+            assert!(rendered.contains("1. first"));
+        }
+    }
+}
+
 struct NoopCell;
 
 impl EditorFixedCell for NoopCell {

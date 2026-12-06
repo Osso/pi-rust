@@ -3369,6 +3369,12 @@ mod working_loader;
 mod ui_tests;
 
 #[cfg(test)]
+mod ui_tests_models;
+
+#[cfg(test)]
+mod ui_tests_overlay;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

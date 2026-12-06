@@ -19,13 +19,14 @@ Match frozen `4f9e6f8a4` `coding-agent/src/modes/interactive/components/user-mes
 
 ## Tests asserting this spec
 
-- `tests/differential_interactive_components.rs::user_message_in_transit_matches_the_pinned_typescript_source`: transition sequence and five render variants.
+- `tests/interactive_components_c.rs::user_message_transit_styles_and_label_are_reversible`: normal and dim text styles, muted sending row, Markdown text, extra height, idempotent repeat and exact restoration of the original frame.
+- `tests/interactive_components_c.rs::user_message_markdown_variants_keep_box_and_zone_boundaries`: five concrete variants covering plain text, headings, bold, numbered lists, transit label, widths and zone markers.
 - `tests/raw_error_consumer_components.rs::user_message_keeps_raw_units_across_padding_and_invalidation`: raw units across transitions.
 - `tests/interactive_components_c.rs`: user-message padding/zone tests.
 
-## Known gaps (current cycle)
+## Historical evidence
 
-- [x] Post-commit 437ed5c9 targeted differential1, raw21 and native2 pass; see traceability.
+- Post-commit 437ed5c9 included differential tests since retired in 5885d8c56; current coverage is listed above.
 
 ## Out of scope
 

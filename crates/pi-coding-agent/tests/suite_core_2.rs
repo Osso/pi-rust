@@ -27,6 +27,9 @@ pub mod exif_orientation;
 #[path = "fallible_notifications.rs"]
 pub mod fallible_notifications;
 
+#[path = "question_custom_rejections.rs"]
+pub mod question_custom_rejections;
+
 // Shared support is compiled once per integration target.
 #[path = "support/bundled.rs"]
 pub mod shared_bundled;

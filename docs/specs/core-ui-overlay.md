@@ -13,7 +13,7 @@ Native factories cross the extension/UI request boundary; their returned compone
 - [x] Nested overlays preserve options, keyboard routing, passive focus, hide/restore, and native handle focus queries.
 - [x] Overlay `custom()` delivers its handle immediately after mounting, once per invocation; non-overlay and synchronously completed factories do not deliver one.
 - [x] A UI-local component callback can retain the handle and hide/restore it from a later local timer. The local callback precedes the optional shared options callback when both are supplied.
-- [x] Existing String boundaries project unmatched UTF-16 surrogates to U+FFFD before Editor input.
+- [x] Editor input in question and questionnaire forms keeps unmatched UTF-16 units in answers and frames, as [compatibility](compatibility.md) requires; no U+FFFD projection applies.
 - [x] Question forms preserve selection bounds, inline Editor input, blank/back/cancel behavior, result details, renderers, wrapped ANSI output, and source cache invalidation.
 - [x] Questionnaire forms preserve single/multiple navigation, defaults, insertion-ordered answer replacement, partial cancellation, custom/blank answers, summaries, and renderers on tested normal paths.
 - [x] User-approved post-pin optionless questionnaires keep index 0 on Down, ignore Enter without changing frames or answers, and still cancel on Escape.
@@ -32,9 +32,11 @@ Native factories cross the extension/UI request boundary; their returned compone
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs` (`ui_tests::extension_ui_*`).
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs` (`extension_ui_*`): factory settlement/early Done, retained Done after rejection, explicit and omitted unfocus targets, synchronous errors, local editor, nested overlay focus/routing/options, handle callbacks and timer hide/restore.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests_overlay.rs::extension_ui_render_handle_can_request_redraw_from_another_thread` — a forced render request sent from another thread repaints the unchanged terminal frame.
 - `crates/pi-coding-agent/tests/extension_example_forms.rs::gap_interactive_question_bounds_blank_back_custom_and_cancel` — bounded movement, blank and cancelled editor, custom answer details, wrapped/cached frames and renderers.
 - `crates/pi-coding-agent/tests/extension_example_forms.rs::gap_interactive_questionnaire_answer_order_and_summary` — defaults, tab navigation, blank custom answer, replacement order, partial cancellation and result renderer.
+- `crates/pi-coding-agent/tests/extension_example_forms.rs::{question_preserves_unmatched_utf16_in_custom_answer_and_frame,questionnaire_preserves_unmatched_utf16_in_custom_answer_and_frame}` — the raw D800 unit reaches the answer and the frame.
 - `crates/pi-coding-agent/tests/extension_example_forms.rs::empty_questionnaire_options_do_not_select_and_escape_cancels` — existing optionless frame equality, no-op Enter and cancelled result.
 
 ## Historical integration evidence

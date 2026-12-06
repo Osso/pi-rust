@@ -1,10 +1,10 @@
 # Interactive header
 
-Match frozen `interactive-mode.ts` startup/header registration and reload expansion, including its optional callable `setExpanded` shape. [Native representation and proof](../porting/traceability/interactive-mode.md#header-registration-checkpoint-2026-10-23).
+Render and replace the startup header, including optional expansion callbacks. [Native representation and proof](../porting/traceability/interactive-mode.md#header-registration-checkpoint-2026-10-23).
 
 ## What it must do
 
-- [x] Render frozen compact/expanded startup hints from effective keybindings, including quiet/verbose behavior.
+- [x] Render compact/expanded startup hints from effective keybindings, including quiet/verbose behavior.
 - [x] Ctrl+O and extension tool-expansion requests update the active header and expandable loaded-resource/chat children in that order; plain children remain unchanged. Expansion does not persist an output-padding setting. Header callback failures propagate before expanding later children or requesting a render.
 - [x] Preserve header-container spacers while replacing custom headers and restoring the original built-in header.
 - [x] Invoke registered custom expansion callbacks with the tool-output expansion flag; omit the call for nonexpandable components.
@@ -34,11 +34,13 @@ Match frozen `interactive-mode.ts` startup/header registration and reload expans
 
 ## Tests asserting this spec
 
-- `ui_tests::header_startup_and_registration_frames_match_frozen_expandability` and `oracle/interactive-header-oracle.mts` — four startup states, expandable/plain registration and restoration, repeated expansion/collapse of active header/resource/chat, unchanged plain child and output padding, exact UTF-16/ANSI frames.
-- `tests/agent_session_runtime.rs::before_invalidate_error_skips_dispose_and_releases_gate_for_next_transition` and `oracle/agent-session-runtime-invalidate-error-oracle.mts` — raw failure, retained live session and released lifecycle permit.
+- `ui_tests::startup_header_hints_respect_expansion_quiet_verbose_and_keybindings` — complete literal ANSI/UTF-16 header frames in four startup states with effective keybindings.
+- `ui_tests::registered_header_expands_with_resources_and_chat_and_restores_builtin` — exact registered-header, resource and chat frames through registration, expansion, collapse and restoration; unchanged plain child and output padding.
+- `tests/agent_session_runtime.rs::before_invalidate_error_skips_dispose_and_releases_gate_for_next_transition` — raw failure, retained live session and released lifecycle permit.
 
 ## Known gaps (current cycle)
 
+None for the assigned startup header and before-invalidate requirements.
 
 ## Out of scope
 

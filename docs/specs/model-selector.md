@@ -11,7 +11,7 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 - [x] Preserve actual inherited Container children and live focused Input, including direct submit and clear-before-load lifecycle.
 - [x] Catch actual registry getAvailable failures from the Vertex ADC home lookup and show their original message without clearing unrelated configuration.
 - [x] `/model` auto-selects only an exact model reference; other text opens this actual selector with the captured search input, not a generic list.
-- [x] Host Enter selection and Escape cancellation retain the frozen model/status/editor behavior.
+- [x] Host Enter selects the highlighted model, displays `Model: <id>` and restores the draft editor text. Escape restores the draft without changing the model or displaying a selection status.
 - [x] Candidate target errors escape before registry catch with native identity/properties; selector selection re-resolves the target after mounting.
 
 ## How it works
@@ -25,8 +25,8 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/differential_model_selector.rs` — native registry scenarios, including exact provider/id ranking.
-- `interactive_mode::ui_tests::viewed_child_cycle_routes_live_targets_and_preserves_frozen_errors` — six actual frozen resolver/cycle and native-mode scenarios.
-- `interactive_mode::ui_tests::model_command_uses_exact_references_and_the_frozen_model_selector` — 11 actual-source controller/widget and native-mode scenarios.
+- `interactive_mode::ui_tests_models::model_cycle_routes_to_live_target_and_reports_unavailable_child` — seven native cases: missing/core-only child errors with raw UTF-16 agent ID, live child with zero/one/two scoped models, and main-session cycling with zero/two scoped models.
+- `interactive_mode::ui_tests_models::model_command_distinguishes_exact_refs_from_selector_search` — case-insensitive bare and qualified references, empty/fuzzy/missing queries, arrow navigation, Enter/Escape, selection status and restored draft.
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::gap_interactive_model_candidate_target_errors_preserve_identity` — candidate target TypeError, message, code and source reach command caller.
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::gap_interactive_model_selector_resolves_current_target_on_enter` — selector mounted on child but Enter updates main after target changes.
 
@@ -35,7 +35,7 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 - [x] Viewed-child cycling resolves a live interactive target; absent/core-only targets fail explicitly without mutating main.
 - [x] Viewed-child model candidates, exact selection and selector callbacks use the live target; main post-binds the first-party resolver.
 - [x] Successful child mutation refreshes both footer consumers using persisted > published > transcript model/thinking precedence; metadata read failures remain explicit.
-- [x] `app.model.select` key-action wiring: `ui_tests::rank5_model_select_shortcut_matches_frozen_key_dispatch_and_selection` compares Ctrl+L dispatch, selector frames and selection with frozen.
+- Prior `app.model.select` Ctrl+L dispatch comparison was removed in 5885d8c56. The current command/selector tests above do not assert the Ctrl+L binding.
 
 ## Out of scope
 

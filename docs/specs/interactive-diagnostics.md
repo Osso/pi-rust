@@ -1,12 +1,12 @@
 # Interactive diagnostics
 
-Match frozen `interactive-mode.ts:5511–5521` error/warning rendering. [Proof and caller audit](../porting/traceability/interactive-mode.md#diagnostic-helper-correction-2026-10-23).
+Render errors and warnings in the interactive transcript. [Proof and caller audit](../porting/traceability/interactive-mode.md#diagnostic-helper-correction-2026-10-23).
 
 ## What it must do
 
 - [x] Insert one Spacer before every error/warning Text, including the first message.
 - [x] Prefix errors with `Error: ` and warnings with `Warning: `, preserving raw UTF-16 and already-prefixed input literally.
-- [x] Preserve frozen width-dependent Text wrapping and full ANSI/UTF-16 output.
+- [x] Preserve width-dependent Text wrapping and ANSI/UTF-16 output.
 - [x] Render diagnostic and status frames; retain native assertions against literal frames.
 - [x] Render complete login notification frames.
 
@@ -20,7 +20,7 @@ Match frozen `interactive-mode.ts:5511–5521` error/warning rendering. [Proof a
 
 ## Tests asserting this spec
 
-- `ui_tests::diagnostic_helpers_match_frozen_prefix_spacing_and_exact_utf16_frames` and `oracle/interactive-diagnostics-oracle.mts` — actual frozen helpers versus native frames, five widths and three cumulative messages.
+- `ui_tests::diagnostic_frames_preserve_padding_prefix_and_raw_utf16` — exact ANSI/UTF-16 frames for errors and warnings at width 120, and exact ANSI wrapping at width 10.
 - Login frames: `ui_tests::{login_command_requires_exact_oauth_id_and_preserves_unknown_text, login_options_*, oauth_*, authentication_completion_*, anthropic_subscription_warning_branches_match_frozen}` (9/9 pass, 2026-12-04).
 
 ## Known gaps (current cycle)

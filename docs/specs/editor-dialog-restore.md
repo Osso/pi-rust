@@ -1,6 +1,6 @@
 # Editor dialog restoration
 
-Match frozen `4f9e6f8a4` `editor-dialog-restore.ts`; [traceability](../porting/traceability/editor-dialog-restore.md) maps the complete helper and consumers.
+Restore the editor container and focus after a dialog closes. [Traceability](../porting/traceability/editor-dialog-restore.md) maps the helper and consumers.
 
 ## What it must do
 
@@ -19,13 +19,13 @@ Match frozen `4f9e6f8a4` `editor-dialog-restore.ts`; [traceability](../porting/t
 
 ## Tests asserting this spec
 
-- `interactive_mode::ui_tests::editor_dialog_restore_matches_frozen_snapshots_and_raw_children`: actual pinned helper differential.
+- `interactive_mode::ui_tests::editor_dialog_restore_preserves_mutated_children_and_absent_focus`: repeated restoration, exact UTF-16 child frames, restored focus (including no focus), and terminal repaint.
 - `interactive_mode::ui_tests::extension_dialog_restores_previous_editor_children_and_focus`: actual nested input lifecycle.
 - Existing extension select/custom component tests cover normal restoration, overlay and factory-error ordering.
 
 ## Known gaps (current cycle)
 
-- [x] Post-commit focused proofs pass; see traceability.
+None for the restoration helper.
 
 ## Out of scope
 
