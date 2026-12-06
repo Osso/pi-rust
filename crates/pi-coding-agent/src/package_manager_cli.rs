@@ -270,84 +270,77 @@ fn parse_package_options(
     rest: &[JsString],
     options: &mut PackageCommandOptions,
 ) -> UpdateFlags {
-    let mut self_flag = false;
-    let mut extensions_flag = false;
-    let mut all_flag = false;
-    let mut extension_flag_source: Option<JsString> = None;
-
+    let mut flags = UpdateFlags {
+        self_flag: false,
+        extensions_flag: false,
+        all_flag: false,
+        extension_flag_source: None,
+    };
     let mut index = 0;
     while index < rest.len() {
         let arg = &rest[index];
-        if arg == "-h" || arg == "--help" {
-            options.help = true;
-        } else if arg == "-l" || arg == "--local" {
-            if matches!(command, PackageCommand::Install | PackageCommand::Remove) {
-                options.local = true;
-            } else {
-                set_once(&mut options.invalid_option, arg);
-            }
-        } else if arg == "--self" {
-            if command == PackageCommand::Update {
-                self_flag = true;
-            } else {
-                set_once(&mut options.invalid_option, arg);
-            }
-        } else if arg == "--extensions" {
-            if command == PackageCommand::Update {
-                extensions_flag = true;
-            } else {
-                set_once(&mut options.invalid_option, arg);
-            }
-        } else if arg == "--all" {
-            if command == PackageCommand::Update {
-                all_flag = true;
-            } else {
-                set_once(&mut options.invalid_option, arg);
-            }
-        } else if arg == "--approve" || arg == "-a" {
-            options.project_trust_override = Some(true);
-        } else if arg == "--no-approve" || arg == "-na" {
-            options.project_trust_override = Some(false);
-        } else if arg == "--force" {
-            if command == PackageCommand::Update {
-                options.force = true;
-            } else {
-                set_once(&mut options.invalid_option, arg);
-            }
-        } else if arg == "--extension" {
-            if command != PackageCommand::Update {
-                set_once(&mut options.invalid_option, arg);
-            } else {
-                let value = rest.get(index + 1);
-                if value.is_none_or(|value| value.is_empty() || value.starts_with('-')) {
-                    set_once(&mut options.missing_option_value, arg);
-                } else if extension_flag_source.is_some() {
-                    set_once(
-                        &mut options.conflicting_options,
-                        "--extension can only be provided once",
-                    );
-                    index += 1;
+        let flag = arg.to_utf8().ok();
+        match flag.as_deref() {
+            Some("-h" | "--help") => options.help = true,
+            Some("-l" | "--local") => {
+                if matches!(command, PackageCommand::Install | PackageCommand::Remove) {
+                    options.local = true;
                 } else {
-                    extension_flag_source = value.cloned();
-                    index += 1;
+                    set_once(&mut options.invalid_option, arg);
                 }
             }
-        } else if arg.starts_with('-') {
-            set_once(&mut options.invalid_option, arg);
-        } else if options.source.as_ref().is_none_or(JsString::is_empty) {
-            options.source = Some(arg.to_owned());
-        } else {
-            set_once(&mut options.invalid_argument, arg);
+            Some("--self") => flags.self_flag |= accept_update_only_flag(command, arg, options),
+            Some("--extensions") => flags.extensions_flag |= accept_update_only_flag(command, arg, options),
+            Some("--all") => flags.all_flag |= accept_update_only_flag(command, arg, options),
+            Some("--approve" | "-a") => options.project_trust_override = Some(true),
+            Some("--no-approve" | "-na") => options.project_trust_override = Some(false),
+            Some("--force") => options.force |= accept_update_only_flag(command, arg, options),
+            Some("--extension") => {
+                index += parse_extension_flag(command, arg, rest.get(index + 1), &mut flags, options);
+            }
+            _ if arg.starts_with('-') => set_once(&mut options.invalid_option, arg),
+            _ if options.source.as_ref().is_none_or(JsString::is_empty) => options.source = Some(arg.to_owned()),
+            _ => set_once(&mut options.invalid_argument, arg),
         }
         index += 1;
     }
+    flags
+}
 
-    UpdateFlags {
-        self_flag,
-        extensions_flag,
-        all_flag,
-        extension_flag_source,
+/// Returns whether an `update`-only flag applies; other commands record it as invalid.
+fn accept_update_only_flag(command: PackageCommand, arg: &JsString, options: &mut PackageCommandOptions) -> bool {
+    if command == PackageCommand::Update {
+        return true;
     }
+    set_once(&mut options.invalid_option, arg);
+    false
+}
+
+/// Parses `--extension <source>`; returns how many following arguments it consumed.
+fn parse_extension_flag(
+    command: PackageCommand,
+    arg: &JsString,
+    value: Option<&JsString>,
+    flags: &mut UpdateFlags,
+    options: &mut PackageCommandOptions,
+) -> usize {
+    if command != PackageCommand::Update {
+        set_once(&mut options.invalid_option, arg);
+        return 0;
+    }
+    if value.is_none_or(|value| value.is_empty() || value.starts_with('-')) {
+        set_once(&mut options.missing_option_value, arg);
+        return 0;
+    }
+    if flags.extension_flag_source.is_some() {
+        set_once(
+            &mut options.conflicting_options,
+            "--extension can only be provided once",
+        );
+    } else {
+        flags.extension_flag_source = value.cloned();
+    }
+    1
 }
 
 struct UpdateFlags {
