@@ -23,7 +23,7 @@ use pi_ai::utils::headers::validate_opaque_header_names;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
-use pi_js_compat::minimatch::{MinimatchOptions, minimatch};
+use pi_js_compat::minimatch::{Minimatch, MinimatchOptions, compile_minimatch};
 use serde::{Deserialize, Serialize};
 
 use crate::core::auth_storage::{AuthStatus, AuthStorage, GetApiKeyOptions, StorageError, stringify_auth_rejection};
@@ -166,7 +166,7 @@ struct RegistryState {
     pool_configs: PoolConfigs,
     pool_error: Option<JsString>,
     disabled_providers: HashSet<String>,
-    disabled_models: IndexMap<String, Vec<JsString>>,
+    disabled_models: IndexMap<String, Vec<Minimatch>>,
     provider_requests: IndexMap<String, ProviderRequestConfig>,
     model_headers: IndexMap<String, IndexMap<String, JsString>>,
     registered: RegisteredProviders,
@@ -873,7 +873,7 @@ fn parse_pool_configs(config: &JsValue) -> Result<PoolConfigs, JsString> {
     Ok(result)
 }
 
-fn disabled_models_from_config(providers: &JsObject) -> IndexMap<String, Vec<JsString>> {
+fn disabled_models_from_config(providers: &JsObject) -> IndexMap<String, Vec<Minimatch>> {
     let mut disabled_models = IndexMap::new();
     for (provider, config) in js_json::object_entries_lossless(providers) {
         let Some(patterns) = config.get("disabledModels").and_then(JsValue::as_array) else {
@@ -888,11 +888,11 @@ fn disabled_models_from_config(providers: &JsObject) -> IndexMap<String, Vec<JsS
             .to_lowercase();
         let patterns = patterns
             .iter()
-            .map(|pattern| {
-                pattern
+            .filter_map(|pattern| {
+                let pattern = pattern
                     .as_string()
-                    .expect("models.json disabled model pattern was validated")
-                    .clone()
+                    .expect("models.json disabled model pattern was validated");
+                compile_minimatch(pattern.replace("/", "\0"), &disabled_model_match_options())
             })
             .collect();
         disabled_models.insert(provider, patterns);
@@ -900,20 +900,22 @@ fn disabled_models_from_config(providers: &JsObject) -> IndexMap<String, Vec<JsS
     disabled_models
 }
 
-fn is_model_disabled_in(disabled_models: &IndexMap<String, Vec<JsString>>, provider: &str, id: &str) -> bool {
-    let Some(patterns) = disabled_models.get(&provider.to_lowercase()) else {
-        return false;
-    };
-    let id = JsString::from(id).replace("/", "\0");
-    let options = MinimatchOptions {
+/// Model IDs match case-insensitively; `/` is not a path separator in IDs.
+fn disabled_model_match_options() -> MinimatchOptions {
+    MinimatchOptions {
         nocase: true,
         nonegate: true,
         nocomment: true,
         ..Default::default()
+    }
+}
+
+fn is_model_disabled_in(disabled_models: &IndexMap<String, Vec<Minimatch>>, provider: &str, id: &str) -> bool {
+    let Some(patterns) = disabled_models.get(&provider.to_lowercase()) else {
+        return false;
     };
-    patterns
-        .iter()
-        .any(|pattern| minimatch(id.clone(), pattern.replace("/", "\0"), &options))
+    let id = JsString::from(id).replace("/", "\0");
+    patterns.iter().any(|pattern| pattern.matches(id.clone(), false))
 }
 
 fn create_registered_model(

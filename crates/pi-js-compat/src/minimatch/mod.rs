@@ -59,15 +59,17 @@ impl Default for MinimatchOptions {
 
 /// `minimatch(path, pattern, options)`.
 pub fn minimatch(path: impl Into<JsString>, pattern: impl Into<JsString>, options: &MinimatchOptions) -> bool {
-    let path = path.into();
+    compile_minimatch(pattern, options).is_some_and(|matcher| matcher.matches(path, options.partial))
+}
+
+/// Compiles `pattern` once for repeated `minimatch` calls with the same options.
+/// Returns `None` when `minimatch` rejects every path for this pattern.
+pub fn compile_minimatch(pattern: impl Into<JsString>, options: &MinimatchOptions) -> Option<Minimatch> {
     let pattern = pattern.into();
-    if !is_valid_pattern(&pattern) {
-        return false;
+    if !is_valid_pattern(&pattern) || (!options.nocomment && pattern.starts_with('#')) {
+        return None;
     }
-    if !options.nocomment && pattern.starts_with('#') {
-        return false;
-    }
-    Minimatch::new(&pattern, options.clone()).matches(&path, options.partial)
+    Some(Minimatch::new(&pattern, options.clone()))
 }
 
 /// `minimatch.braceExpand(pattern, options)`.
