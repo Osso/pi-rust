@@ -14,13 +14,11 @@ Export the current session, share it as a gist, or copy the last assistant messa
 
 - `export_commands_write_selected_format` — lowercase JSONL, uppercase suffix HTML, exact complete JSONL bytes (including linear active branch, omitted inactive branch and lossless UTF-16 text), and exact rendered in-memory export error text.
 - `copy_commands_preserve_private_clipboard` — missing assistant message, trimmed clipboard bytes and capped failure.
-- `share_commands_upload_or_cancel_and_cleanup` — missing gh, authentication failure, successful gist, upload failure, Escape, SIGTERM, restored editor focus and temporary-directory cleanup.
+- `share_commands_upload_or_cancel_and_cleanup` — missing gh, authentication failure without a loader focus transition (verified against Escape with an observed mounted loader), successful gist, upload failure, Escape, SIGTERM, restored editor focus and temporary-directory cleanup.
 
 Existing `ui_tests.rs` tests `share_command_displays_and_cancels_loader_during_export`, `share_command_reports_missing_gist_id_with_failure_prefix`, and `share_command_creates_a_gist_and_reports_the_viewer_url` cover the export-stage loader, missing ID and viewer URL.
 
-## Known gaps
-
-- Authentication failure cases assert the error and restored focus, not that the loader never mounted. Full frozen frame comparison is obsolete (5885d8c56).
+Full frozen frame comparison is obsolete (5885d8c56).
 
 ## Out of scope
 

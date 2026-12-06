@@ -28,13 +28,12 @@ Parse import and export paths, and confirm and perform session imports. [Histori
 `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests_commands.rs`:
 
 - `import_export_path_arguments` — 26 explicit argument cases, including quoted unpaired UTF-16 and quoted empty arguments.
-- `import_confirmation_cancellation_and_recovery` — isolated runtime/dialog processes, initial and retry cancellation, recoverable missing file, usage, and status preservation/clearing.
-- `import_success_and_retry_restore_messages` — imported user message, copied JSONL bytes, unchanged source file, and successful fallback retry.
-- `import_fatal_errors_and_rejected_retry` — normal exit 1 for ordinary errors, raw object/string rejection and in-memory empty-directory failure; retry rejection with exit 0. The process fixture is `tests/support/interactive_startup.rs`.
+- `import_confirmation_cancellation_and_recovery` — isolated runtime/dialog processes, initial and retry cancellation, unchanged session ID and file, recoverable missing file, usage, status preservation/clearing and the running loader state before and after the command.
+- `import_success_and_retry_restore_messages` — imported user message, copied JSONL bytes, unchanged source file, successful fallback retry and runtime callback observations.
+- `import_fatal_errors_and_rejected_retry` — normal exit 1 for ordinary errors, raw object/string rejection and in-memory empty-directory failure before the before-switch hook or runtime factory runs; retry rejection with exit 0. The process fixture is `tests/support/interactive_startup.rs`.
 
 ## Known gaps (current cycle)
 
-- The cancellation cases assert status and messages, but not the current session identity. The in-memory failure case does not assert that runtime callbacks were never invoked, and the loader stop is not independently observed.
 - Full fatal frame byte comparison with the retired implementation is obsolete (5885d8c56); native tests assert fatal message content and exit code. Whole interactive-mode acceptance remains separate.
 
 ## Out of scope

@@ -10,9 +10,16 @@ async fn help_notices_child() {
         if case == "current" { settings.as_object_mut().unwrap().insert("lastChangelogVersion".into(), JsValue::String("9.8.7".into())); }
         let runtime = crate::core::extensions::create_extension_runtime();
         let bus: Arc<dyn crate::core::event_bus::EventBus> = Arc::new(crate::core::event_bus::EventBusController::new());
-        let factory: crate::core::extensions::ExtensionFactory = Arc::new(|api| {
+        let indent_probe = case == "hotkeys-indent";
+        if indent_probe {
+            settings.as_object_mut().unwrap().insert("markdown".into(), pi_js_compat::js_json!({"codeBlockIndent":"    "}));
+        }
+        let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
             for (key, description) in [("alt+shift+q",Some("説明".into())),("alt+shift+w",None),("alt+shift+e",Some("".into()))] {
                 api.register_shortcut(key.into(), description, Arc::new(|_| Box::pin(async { Ok(()) }))).unwrap();
+            }
+            if indent_probe {
+                api.register_shortcut("alt+shift+r".into(), Some("Indentation probe\n\n```text\nindent check\n```\n".into()), Arc::new(|_| Box::pin(async { Ok(()) }))).unwrap();
             }
             Box::pin(async { Ok(()) })
         });

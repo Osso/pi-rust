@@ -16,7 +16,7 @@ async fn display_commands_child() {
         let loader = Arc::new(StaticResourceLoader { extensions: Some(crate::core::extensions::types::LoadExtensionsResult { extensions, errors: Vec::new(), runtime: extension_runtime }), ..Default::default() });
         let (mode, terminal, _faux, _temp) = build_mode_with_extra_providers(loader, None,
             SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
-            Vec::new(), serde_json::Map::new(), true, TestModeSetup { cwd: Some(cwd), ..Default::default() },
+            Vec::new(), serde_json::Map::new(), true, TestModeSetup { cwd: Some(cwd.clone()), ..Default::default() },
         ).await;
         mode.session().session_manager().persist_for_recovery().unwrap();
         let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS.iter().map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0))).collect();
@@ -26,6 +26,13 @@ async fn display_commands_child() {
         let subscription = mode.session().subscribe(Arc::new(move |event| {
             if let AgentSessionEvent::SessionInfoChanged(event) = event { observed.lock().unwrap().push(event.name.clone().map(JsValue::String).unwrap_or(JsValue::Null)); }
         }));
+        if case == "name-failure" {
+            let snapshots = display_name_failures(&mode, &events, &cwd).await;
+            println!("DISPLAY_RESULT {}", pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json!({"snapshots":snapshots})));
+            mode.session().unsubscribe(subscription);
+            mode.stop().unwrap();
+            return;
+        }
         let tools = pi_js_compat::js_json::to_value(&mode.session().get_all_tools()).unwrap();
         let extension_values = mode.session().resource_loader().get_extensions().extensions.iter().map(|extension| {
             let extension = extension.read();
@@ -59,4 +66,30 @@ async fn display_commands_child() {
         session.unsubscribe(subscription);
         mode.stop().unwrap();
     }).await;
+}
+
+async fn display_name_failures(mode: &InteractiveMode, events: &Mutex<Vec<JsValue>>, cwd: &str) -> Vec<JsValue> {
+    mode.handle_slash_command(&"name".into(), &"Before failure".into())
+        .await
+        .unwrap();
+    let invalid_db = Path::new(cwd).join("directory-not-database");
+    std::fs::create_dir(&invalid_db).unwrap();
+    let session = mode.session();
+    session.session_manager()
+        .set_metadata_control_db_path(Some(&js_path(&invalid_db)), Default::default())
+        .unwrap_err();
+    let mut snapshots = Vec::new();
+    for (command, args) in [("name", "After failure"), ("unname", "")] {
+        let before = mode.chat_container.borrow_mut().render(120);
+        let error = mode.handle_slash_command(&command.into(), &args.into()).await.unwrap_err();
+        let after = mode.chat_container.borrow_mut().render(120);
+        snapshots.push(pi_js_compat::js_json!({
+            "error":error.message,
+            "name":session.session_manager().get_session_name(),
+            "events":events.lock().unwrap().clone(),
+            "beforeFrame":before,
+            "afterFrame":after
+        }));
+    }
+    snapshots
 }

@@ -1,0 +1,7 @@
+
+ Loaded extensions (2)
+
+ scope      source    extension  commands  tools  handlers
+ ---------  --------  ---------  --------  -----  --------
+ temporary  local     zebra.rs   0         0      0
+ runtime    built-in  inventory  0         0      0

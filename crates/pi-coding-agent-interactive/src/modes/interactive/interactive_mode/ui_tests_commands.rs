@@ -86,11 +86,13 @@ fn assert_frame_contains(value: &Value, expected: &str) {
 
 fn display_case(case: &str) -> Vec<Value> {
     let root = tempfile::tempdir().unwrap();
-    let output = child("display_commands_child")
-        .env("PI_DISPLAY_CASE", case)
-        .env("PI_DISPLAY_ROOT", root.path())
-        .output()
-        .unwrap();
+    let mut command = child("display_commands_child");
+    command.env("PI_DISPLAY_CASE", case).env("PI_DISPLAY_ROOT", root.path());
+    if case.ends_with("inventories") {
+        // Exclude host-installed optional tools from this inventory fixture.
+        command.env("PATH", root.path());
+    }
+    let output = command.output().unwrap();
     assert!(output.status.success(), "{output:?}");
     result(&output, "DISPLAY_RESULT ")["snapshots"]
         .as_array()
@@ -101,8 +103,29 @@ fn display_case(case: &str) -> Vec<Value> {
 #[test]
 fn name_commands_persist_and_append_messages() {
     let snapshots = display_case("names");
-    let names = [None, Some("First 日本"), Some("First 日本"), Some("one  two")];
-    for (snapshot, name) in snapshots.iter().zip(names) {
+    let names = [
+        None,
+        Some("First 日本"),
+        Some("First 日本"),
+        Some("one  two"),
+        Some("two\0parts"),
+        None,
+        None,
+        None,
+    ];
+    let events = [
+        json!([]),
+        json!(["First 日本"]),
+        json!(["First 日本"]),
+        json!(["First 日本", "one  two"]),
+        json!(["First 日本", "one  two", "two\0parts"]),
+        json!(["First 日本", "one  two", "two\0parts", null]),
+        json!(["First 日本", "one  two", "two\0parts", null]),
+        json!(["First 日本", "one  two", "two\0parts", null, null]),
+    ];
+    assert_eq!(snapshots.len(), names.len());
+    for ((snapshot, name), events) in snapshots.iter().zip(names).zip(events) {
+        assert_eq!(snapshot["events"], events);
         assert_eq!(snapshot["name"], json!(name));
         assert_eq!(snapshot["persistedName"], json!(name));
         assert_eq!(snapshot["titles"], snapshots[0]["titles"]);
@@ -112,6 +135,7 @@ fn name_commands_persist_and_append_messages() {
         (1, "Session name set: First 日本"),
         (2, "Session name: First 日本"),
         (3, "Session name was normalized from \"one\\n two\" to \"one  two\""),
+        (4, "Session name set: two\0parts"),
         (5, "Session name removed"),
     ] {
         assert_frame_contains(&snapshots[index]["frames"][1], expected);
@@ -122,8 +146,66 @@ fn name_commands_persist_and_append_messages() {
     let final_frame = frame(&final_snapshot["frames"][1]).to_utf8().unwrap();
     assert_eq!(final_frame.matches("Session name removed").count(), 2);
     assert_eq!(final_frame.matches("Usage: /name <name>").count(), 2);
-    assert_eq!(snapshots[1]["events"], json!(["First 日本"]));
-    assert_eq!(snapshots[2]["events"], json!(["First 日本"]));
+}
+
+#[test]
+fn name_commands_propagate_metadata_write_errors() {
+    let snapshots = display_case("name-failure");
+    assert_eq!(snapshots.len(), 2);
+    for snapshot in snapshots {
+        assert_eq!(snapshot["error"], "unable to open database file");
+        assert_eq!(snapshot["name"], "Before failure");
+        assert_eq!(snapshot["events"], json!(["Before failure"]));
+        assert_eq!(snapshot["beforeFrame"], snapshot["afterFrame"]);
+    }
+}
+
+fn visible_rows(value: &Value) -> String {
+    let text = frame(value).to_utf8().unwrap();
+    text.split('\n').map(str::trim_end).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+#[test]
+fn inventory_commands_render_complete_rows_and_wrapping() {
+    let actual = display_case("inventories");
+    let empty = display_case("empty-inventories");
+    for (index, tools, extensions) in [
+        (
+            0,
+            include_str!("command_frames/tools-25.txt"),
+            include_str!("command_frames/extensions-25.txt"),
+        ),
+        (
+            1,
+            include_str!("command_frames/tools-120.txt"),
+            include_str!("command_frames/extensions-120.txt"),
+        ),
+    ] {
+        assert_eq!(visible_rows(&actual[0]["frames"][index]), tools);
+        let inactive = tools.replace(" yes", " no ");
+        let inactive = inactive.split('\n').map(str::trim_end).collect::<Vec<_>>().join("\n");
+        let two_tools = format!("{tools}{inactive}");
+        assert_eq!(visible_rows(&actual[1]["frames"][index]), two_tools);
+        assert_eq!(
+            visible_rows(&actual[2]["frames"][index]),
+            format!("{two_tools}{extensions}")
+        );
+        assert_eq!(
+            visible_rows(&actual[3]["frames"][index]),
+            format!("{two_tools}{extensions}{extensions}")
+        );
+        let empty_extension = "\n Loaded extensions: none\n";
+        assert_eq!(visible_rows(&empty[0]["frames"][index]), tools);
+        assert_eq!(visible_rows(&empty[1]["frames"][index]), format!("{tools}{tools}"));
+        assert_eq!(
+            visible_rows(&empty[2]["frames"][index]),
+            format!("{tools}{tools}{empty_extension}")
+        );
+        assert_eq!(
+            visible_rows(&empty[3]["frames"][index]),
+            format!("{tools}{tools}{empty_extension}{empty_extension}")
+        );
+    }
 }
 
 #[test]
@@ -211,6 +293,11 @@ fn import_confirmation_cancellation_and_recovery() {
             "{case}"
         );
         assert_eq!(actual["rejected"], Value::Null);
+        assert_eq!(actual["sessionAfter"], actual["sessionBefore"], "{case}");
+        assert_ne!(actual["sessionAfter"]["id"], "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        assert!(actual["sessionBefore"]["id"].as_str().is_some_and(|id| !id.is_empty()));
+        assert_eq!(actual["loaderInitiallyRunning"], true, "{case}");
+        assert_eq!(actual["loaderAfterCommand"], preserved, "{case}");
         if dialogs > 0 {
             assert_frame_contains(&actual["dialogs"][0], "Import session");
         }
@@ -226,6 +313,8 @@ fn import_success_and_retry_restore_messages() {
         let (actual, path, bytes) = import_case(case);
         assert_frame_contains(&actual["chat"], &format!("Session imported from: {}", path.display()));
         assert_eq!(actual["dialogs"].as_array().unwrap().len(), expected_dialogs);
+        assert_eq!(actual["beforeSwitchCalls"], expected_dialogs, "{case}");
+        assert_eq!(actual["runtimeFactoryCalls"], 1);
         assert_eq!(actual["messages"][0]["role"], "user");
         assert_eq!(actual["messages"][0]["content"], "Imported content");
         let copied = actual["copiedFile"].as_str().unwrap();
@@ -243,6 +332,10 @@ fn import_fatal_errors_and_rejected_retry() {
         let (actual, _, _) = import_case(case);
         assert_frame_contains(&actual["chat"], "Failed to import session");
         assert_frame_contains(&actual["chat"], message);
+        if case == "memory" {
+            assert_eq!(actual["beforeSwitchCalls"], 0);
+            assert_eq!(actual["runtimeFactoryCalls"], 0);
+        }
     }
     let (actual, _, _) = import_case("factory-string");
     let chat = frame(&actual["chat"]);
@@ -333,7 +426,11 @@ fn share_commands_upload_or_cancel_and_cleanup() {
         assert_frame_contains(&actual["chat"], message);
         assert_eq!(actual["editorFocused"], true, "{case}");
         assert_eq!(actual["temporaryExists"], false, "{case}");
+        if case == "share-auth" {
+            assert_eq!(actual["editorFocusChanges"], json!([]));
+        }
         if case == "share-cancel" {
+            assert_eq!(actual["editorFocusChanges"], json!([false, true]));
             assert_frame_contains(&actual["loaderFrame"], "Creating gist...");
             assert_eq!(actual["terminated"], true);
         }
@@ -388,6 +485,36 @@ fn help_case(case: &str) -> Value {
         .unwrap();
     assert!(output.status.success(), "{case}: {output:?}");
     result(&output, "HELP_RESULT ")["output"].clone()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn hotkeys_render_every_row_at_wide_and_narrow_widths() {
+    for (case, narrow, wide) in [
+        (
+            "hotkeys",
+            include_str!("command_frames/hotkeys-25.txt"),
+            include_str!("command_frames/hotkeys-120.txt"),
+        ),
+        (
+            "hotkeys-custom",
+            include_str!("command_frames/hotkeys-custom-25.txt"),
+            include_str!("command_frames/hotkeys-custom-120.txt"),
+        ),
+    ] {
+        let actual = help_case(case);
+        assert_eq!(visible_rows(&actual["frames"][0][0]), narrow, "{case}");
+        assert_eq!(visible_rows(&actual["frames"][0][1]), wide, "{case}");
+    }
+}
+
+#[test]
+fn hotkeys_use_configured_markdown_code_indentation() {
+    let actual = help_case("hotkeys-indent");
+    for index in [0, 1] {
+        let rows = visible_rows(&actual["frames"][0][index]);
+        assert!(rows.lines().any(|line| line == "     indent check"), "{rows}");
+    }
 }
 
 #[test]

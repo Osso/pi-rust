@@ -46,8 +46,13 @@ async fn transfer_command_child() {
         crate::modes::interactive::theme::set_registered_themes(vec![Arc::new(theme)]).unwrap();
         crate::modes::interactive::theme::init_theme(Some(&"transfer-fixture".into()), false).unwrap();
         mode.chat_container.borrow_mut().clear();
+        let focus_changes = Rc::new(RefCell::new(Vec::new()));
+        if case.starts_with("share") {
+            *mode.editor_handle.borrow_mut() = component(ShareFocusProbe { changes: focus_changes.clone(), focused: false });
+        }
         mode.restore_editor();
         mode.ui.start().unwrap();
+        focus_changes.borrow_mut().clear();
         let export_path = root.join(if case == "export-jsonl" { "exported branch.jsonl" } else { "exported branch.JSONL" });
         let loader_frame = Rc::new(RefCell::new(Vec::<Vec<u16>>::new()));
         let gh_program = js_path(&gh);
@@ -76,6 +81,7 @@ async fn transfer_command_child() {
         let output = serde_json::json!({
             "chat": mode.chat_container.borrow_mut().render(120).into_iter().map(|line| line.units().to_vec()).collect::<Vec<_>>(),
             "loaderFrame": *loader_frame.borrow(),
+            "editorFocusChanges": *focus_changes.borrow(),
             "editorFocused": mode.ui.get_focused_component().is_some_and(|focus| Rc::ptr_eq(&focus, &mode.editor_handle.borrow())),
             "temporaryExists": tmp.read_dir().unwrap().any(|entry| {
                 entry.unwrap().file_name().to_string_lossy().starts_with("pi-share-")
@@ -153,4 +159,31 @@ async fn wait_for_transfer_gh(root: &Path) {
 
 fn write_transfer_program(path: &Path, source: &str) {
     crate::shared_executable_script::write_executable_script(path, source);
+}
+
+// Capture focus transitions even if the command restores focus within one poll.
+struct ShareFocusProbe {
+    changes: Rc<RefCell<Vec<bool>>>,
+    focused: bool,
+}
+
+impl Component for ShareFocusProbe {
+    fn render(&mut self, _: usize) -> Vec<JsString> {
+        vec!["private share editor".into()]
+    }
+
+    fn as_focusable_mut(&mut self) -> Option<&mut dyn pi_tui::tui::Focusable> {
+        Some(self)
+    }
+}
+
+impl pi_tui::tui::Focusable for ShareFocusProbe {
+    fn focused(&self) -> bool {
+        self.focused
+    }
+
+    fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+        self.changes.borrow_mut().push(focused);
+    }
 }

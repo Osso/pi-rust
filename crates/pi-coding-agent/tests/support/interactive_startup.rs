@@ -308,11 +308,28 @@ async fn idle_editor_submission_waits_for_the_previous_turn_without_steering() {
         .await;
 }
 
+#[derive(Default)]
+struct ImportCallbackCounts {
+    before_switch: std::sync::atomic::AtomicUsize,
+    factory: std::sync::atomic::AtomicUsize,
+}
+
+fn import_loader_running(loader: &ComponentRef) -> bool {
+    let mut component = loader.borrow_mut();
+    let loader = component.as_any_mut().unwrap().downcast_mut::<pi_tui::components::loader::Loader>().unwrap();
+    loader.is_running()
+}
+
+fn import_session_identity(mode: &InteractiveMode) -> serde_json::Value {
+    serde_json::json!({"id":mode.session().session_id(),"file":mode.session().session_file()})
+}
+
 async fn drive_fixture_import(
     mode: &Rc<InteractiveMode>,
     terminal: &Rc<RefCell<CaptureTerminal>>,
     request: &serde_json::Value,
     factory_failure: &Arc<Mutex<Option<CallbackError>>>,
+    callbacks: Arc<ImportCallbackCounts>,
 ) {
     println!("IMPORT_REQUEST {request}");
     let case = request["importFailure"].as_str().unwrap().to_owned();
@@ -322,6 +339,14 @@ async fn drive_fixture_import(
     let capture_rejection = rejected.clone();
     let observer = Rc::downgrade(mode);
     let success = case == "success" || case == "cwd-success";
+    let session_before = import_session_identity(mode);
+    mode.status_container.borrow_mut().add_child(component(Text::new("pre-import status", 0, 0)));
+    let loader = mode.create_working_loader(None);
+    *mode.loading_animation.borrow_mut() = Some(loader.clone());
+    mode.status_container.borrow_mut().add_child(loader.clone());
+    let initially_running = import_loader_running(&loader);
+    let after_command = Rc::new(Cell::new(None));
+    let capture_after_command = after_command.clone();
     terminal.borrow_mut().lifecycle_observer = Some(Rc::new(move |event| {
         if event == "stop" {
             let mode = observer.upgrade().unwrap();
@@ -331,7 +356,10 @@ async fn drive_fixture_import(
                     .map(|line| line.units().to_vec())
                     .collect::<Vec<_>>()
             };
-            let mut output = serde_json::json!({"chat":render(&mut *mode.chat_container.borrow_mut()),"status":render(&mut *mode.status_container.borrow_mut()),"dialogs":*capture_dialogs.borrow(),"rejected":*capture_rejection.borrow()});
+            let mut output = serde_json::json!({"chat":render(&mut *mode.chat_container.borrow_mut()),"status":render(&mut *mode.status_container.borrow_mut()),"dialogs":*capture_dialogs.borrow(),"rejected":*capture_rejection.borrow(),
+                "sessionBefore":session_before,"sessionAfter":import_session_identity(&mode),
+                "loaderInitiallyRunning":initially_running,"loaderAfterCommand":capture_after_command.get(),
+                "beforeSwitchCalls":callbacks.before_switch.load(Ordering::SeqCst),"runtimeFactoryCalls":callbacks.factory.load(Ordering::SeqCst)});
             if success {
                 output["messages"] = serde_json::to_value(mode.session().messages()).unwrap();
                 output["copiedFile"] = serde_json::json!(
@@ -342,17 +370,6 @@ async fn drive_fixture_import(
         }
         Ok(())
     }));
-    mode.status_container
-        .borrow_mut()
-        .add_child(component(Text::new("pre-import status", 0, 0)));
-    if case == "factory" {
-        let loader = mode.create_working_loader(Some(pi_tui::LoaderIndicatorOptions {
-            frames: Some(Vec::new()),
-            ..Default::default()
-        }));
-        *mode.loading_animation.borrow_mut() = Some(loader.clone());
-        mode.status_container.borrow_mut().add_child(loader);
-    }
     if case == "factory" || case == "cwd-retry-error" {
         *factory_failure.lock().unwrap() = Some(CallbackError::new("File not found: imported dependency"));
     }
@@ -397,6 +414,7 @@ async fn drive_fixture_import(
     if let Err(error) = operation.await.unwrap() {
         *rejected.borrow_mut() = Some(error.thrown_value().as_error().unwrap().value());
     }
+    after_command.set(Some(import_loader_running(&loader)));
     mode.stop().unwrap();
 }
 
@@ -409,7 +427,8 @@ async fn startup_capture_child() {
     tokio::task::LocalSet::new().run_until(async {
         let mut request: serde_json::Value = serde_json::from_str(&std::env::var("PI_INTERACTIVE_STARTUP_CASE").unwrap()).unwrap();
         let cwd = request["cwd"].as_str().unwrap();
-        let factory = startup_fixture_factory(&request);
+        let callbacks = Arc::new(ImportCallbackCounts::default());
+        let factory = startup_fixture_factory(&request, callbacks.clone());
         let settings = SettingsManager::in_memory(pi_js_compat::js_json!({"quietStartup":request["quiet"].as_bool().unwrap()}).as_object().unwrap().clone(), SettingsManagerCreateOptions::default());
         let loader = Arc::new(DefaultResourceLoader::new(DefaultResourceLoaderOptions {
             cwd: cwd.into(), agent_dir: cwd.into(), settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(settings.get_global_settings(), SettingsManagerCreateOptions::default())))),
@@ -419,7 +438,9 @@ async fn startup_capture_child() {
         }).unwrap());
         loader.reload().await.unwrap();
         let factory_failure = Arc::new(Mutex::new(None));
-        let (initial, terminal, _faux, _temp) = build_mode_with_extra_providers(loader.clone(), None, settings, Vec::new(), serde_json::Map::new(), request["importFailure"].is_string() && request["importFailure"].as_str() != Some("memory"), TestModeSetup { cwd: Some(cwd.into()), runtime_factory_failure: Some(factory_failure.clone()), ..Default::default() }).await;
+        let factory_counts = callbacks.clone();
+        let runtime_request_observer: RuntimeRequestObserver = Arc::new(move |_| { factory_counts.factory.fetch_add(1, Ordering::SeqCst); });
+        let (initial, terminal, _faux, _temp) = build_mode_with_extra_providers(loader.clone(), None, settings, Vec::new(), serde_json::Map::new(), request["importFailure"].is_string() && request["importFailure"].as_str() != Some("memory"), TestModeSetup { cwd: Some(cwd.into()), runtime_factory_failure: Some(factory_failure.clone()), runtime_request_observer: Some(runtime_request_observer), ..Default::default() }).await;
         let models: Vec<_> = initial.session().model_registry().get_all().into_iter().filter(|model| model.provider == "faux").collect();
         request["models"] = serde_json::to_value(&models).unwrap();
         request["colors"] = serde_json::json!(crate::modes::interactive::theme::REQUIRED_COLORS);
@@ -439,7 +460,9 @@ async fn startup_capture_child() {
         mode.init().await.unwrap();
         println!("STARTUP_END");
         if request["importFailure"].is_string() {
-            drive_fixture_import(&mode, &terminal, &request, &factory_failure).await;
+            callbacks.factory.store(0, Ordering::SeqCst);
+            callbacks.before_switch.store(0, Ordering::SeqCst);
+            drive_fixture_import(&mode, &terminal, &request, &factory_failure, callbacks).await;
             return;
         }
         let render = |container: &mut dyn Component| container.render(120).into_iter().map(|line| line.units().to_vec()).collect::<Vec<_>>();
@@ -491,12 +514,13 @@ async fn startup_capture_child() {
     }).await;
 }
 
-fn startup_fixture_factory(request: &serde_json::Value) -> crate::core::extensions::ExtensionFactory {
+fn startup_fixture_factory(request: &serde_json::Value, callbacks: Arc<ImportCallbackCounts>) -> crate::core::extensions::ExtensionFactory {
     use crate::core::extensions::types::{
         HandlerHandle, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionBeforeSwitchEvent,
         SessionBeforeSwitchResult,
     };
     let path = JsString::from(request["skillPath"].as_str().unwrap());
+    let importing = request["importFailure"].is_string();
     let cancel_switch = request["importFailure"].as_str() == Some("hook-cancel");
     let cancel_retry = request["importFailure"].as_str() == Some("cwd-retry-cancel");
     let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
@@ -514,14 +538,13 @@ fn startup_fixture_factory(request: &serde_json::Value) -> crate::core::extensio
             },
         );
         api.on_resources_discover(handler).unwrap();
-        if cancel_switch || cancel_retry {
-            let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        if importing {
+            let callbacks = callbacks.clone();
             let handler: HandlerHandle<SessionBeforeSwitchEvent, SessionBeforeSwitchResult> = Arc::new(
                 move |_, _| -> BoxFuture<'static, Result<Option<SessionBeforeSwitchResult>, HandlerError>> {
-                    let attempt = attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    Box::pin(async move {
-                        Ok((cancel_switch || attempt == 1).then_some(SessionBeforeSwitchResult { cancel: Some(true) }))
-                    })
+                    let attempt = callbacks.before_switch.fetch_add(1, Ordering::SeqCst);
+                    let cancel = cancel_switch || (cancel_retry && attempt == 1);
+                    Box::pin(async move { Ok(cancel.then_some(SessionBeforeSwitchResult { cancel: Some(true) })) })
                 },
             );
             api.on_session_before_switch(handler).unwrap();

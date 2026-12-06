@@ -1,0 +1,223 @@
+
+─────────────────────────
+ Keyboard Shortcuts
+
+
+ Navigation
+
+ ┌──────────────┬──────┐
+ │ Key          │ Acti │
+ │              │ on   │
+ ├──────────────┼──────┤
+ │ Up / Down /  │ Move │
+ │ Left/Ctrl+B  │ curs │
+ │ /            │ or / │
+ │ Right/Ctrl+F │ brow │
+ │              │ se   │
+ │              │ hist │
+ │              │ ory  │
+ ├──────────────┼──────┤
+ │ Alt+Left/Ctr │ Move │
+ │ l+Left/Alt+B │ by   │
+ │ /            │ word │
+ │ Alt+Right/Ct │      │
+ │ rl+Right/Alt │      │
+ │ +F           │      │
+ ├──────────────┼──────┤
+ │ Home/Ctrl+A  │ Star │
+ │              │ t of │
+ │              │ line │
+ ├──────────────┼──────┤
+ │ End/Ctrl+E   │ End  │
+ │              │ of   │
+ │              │ line │
+ ├──────────────┼──────┤
+ │ Ctrl+]       │ Jump │
+ │              │ forw │
+ │              │ ard  │
+ │              │ to   │
+ │              │ char │
+ │              │ acte │
+ │              │ r    │
+ ├──────────────┼──────┤
+ │ Ctrl+Alt+]   │ Jump │
+ │              │ back │
+ │              │ ward │
+ │              │ to   │
+ │              │ char │
+ │              │ acte │
+ │              │ r    │
+ ├──────────────┼──────┤
+ │ PageUp /     │ Scro │
+ │ PageDown     │ ll   │
+ │              │ by   │
+ │              │ page │
+ └──────────────┴──────┘
+
+ Editing
+
+ ┌──────────┬──────────┐
+ │ Key      │ Action   │
+ ├──────────┼──────────┤
+ │ Enter    │ Send     │
+ │          │ message  │
+ ├──────────┼──────────┤
+ │ Shift+En │ New line │
+ │ ter/Ctrl │          │
+ │ +J       │          │
+ ├──────────┼──────────┤
+ │ Ctrl+W/A │ Delete   │
+ │ lt+Backs │ word     │
+ │ pace     │ backward │
+ │          │ s        │
+ ├──────────┼──────────┤
+ │ Alt+D/Al │ Delete   │
+ │ t+Delete │ word     │
+ │          │ forwards │
+ ├──────────┼──────────┤
+ │ Ctrl+U   │ Delete   │
+ │          │ to start │
+ │          │ of line  │
+ ├──────────┼──────────┤
+ │ Ctrl+K   │ Delete   │
+ │          │ to end   │
+ │          │ of line  │
+ ├──────────┼──────────┤
+ │ Ctrl+Y   │ Paste    │
+ │          │ the      │
+ │          │ most-rec │
+ │          │ ently-de │
+ │          │ leted    │
+ │          │ text     │
+ ├──────────┼──────────┤
+ │ Alt+Y    │ Cycle    │
+ │          │ through  │
+ │          │ the      │
+ │          │ deleted  │
+ │          │ text     │
+ │          │ after    │
+ │          │ pasting  │
+ ├──────────┼──────────┤
+ │ Ctrl+-   │ Undo     │
+ └──────────┴──────────┘
+
+ Other
+
+ ┌──────────┬──────────┐
+ │ Key      │ Action   │
+ ├──────────┼──────────┤
+ │ Tab      │ Path     │
+ │          │ completi │
+ │          │ on /     │
+ │          │ accept   │
+ │          │ autocomp │
+ │          │ lete     │
+ ├──────────┼──────────┤
+ │ Escape   │ Cancel   │
+ │          │ autocomp │
+ │          │ lete /   │
+ │          │ abort    │
+ │          │ streamin │
+ │          │ g        │
+ ├──────────┼──────────┤
+ │ Ctrl+C   │ Clear    │
+ │          │ editor   │
+ │          │ (first)  │
+ │          │ / exit   │
+ │          │ (second) │
+ ├──────────┼──────────┤
+ │ Ctrl+D   │ Exit     │
+ │          │ (when    │
+ │          │ editor   │
+ │          │ is       │
+ │          │ empty)   │
+ ├──────────┼──────────┤
+ │ Ctrl+Z   │ Suspend  │
+ │          │ to       │
+ │          │ backgrou │
+ │          │ nd       │
+ ├──────────┼──────────┤
+ │ Shift+Ta │ Cycle    │
+ │ b        │ thinking │
+ │          │ level    │
+ ├──────────┼──────────┤
+ │ Ctrl+P / │ Cycle    │
+ │ Shift+Ct │ models   │
+ │ rl+P     │          │
+ ├──────────┼──────────┤
+ │ Ctrl+L   │ Open     │
+ │          │ model    │
+ │          │ selector │
+ ├──────────┼──────────┤
+ │ Ctrl+O   │ Toggle   │
+ │          │ tool     │
+ │          │ output   │
+ │          │ expansio │
+ │          │ n        │
+ ├──────────┼──────────┤
+ │ Ctrl+B   │ Detach   │
+ │          │ running  │
+ │          │ tool to  │
+ │          │ backgrou │
+ │          │ nd       │
+ ├──────────┼──────────┤
+ │ Ctrl+T   │ Toggle   │
+ │          │ thinking │
+ │          │ block    │
+ │          │ visibili │
+ │          │ ty       │
+ ├──────────┼──────────┤
+ │ Ctrl+G   │ Edit     │
+ │          │ message  │
+ │          │ in       │
+ │          │ external │
+ │          │ editor   │
+ ├──────────┼──────────┤
+ │ Alt+Ente │ Queue    │
+ │ r        │ follow-u │
+ │          │ p        │
+ │          │ message  │
+ ├──────────┼──────────┤
+ │ Alt+Up   │ Restore  │
+ │          │ queued   │
+ │          │ messages │
+ ├──────────┼──────────┤
+ │ Ctrl+V   │ Paste    │
+ │          │ image    │
+ │          │ from     │
+ │          │ clipboar │
+ │          │ d        │
+ ├──────────┼──────────┤
+ │ Alt+0    │ Open     │
+ │          │ agent    │
+ │          │ switcher │
+ ├──────────┼──────────┤
+ │ /        │ Slash    │
+ │          │ commands │
+ ├──────────┼──────────┤
+ │ !        │ Run bash │
+ │          │ command  │
+ ├──────────┼──────────┤
+ │ !!       │ Run bash │
+ │          │ command  │
+ │          │ (exclude │
+ │          │ d from   │
+ │          │ context) │
+ └──────────┴──────────┘
+
+ Extensions
+
+ ┌────────┬────────────┐
+ │ Key    │ Action     │
+ ├────────┼────────────┤
+ │ Shift+ │ 説明       │
+ │ Alt+Q  │            │
+ ├────────┼────────────┤
+ │ Shift+ │ /fixture/h │
+ │ Alt+W  │ otkeys.rs  │
+ ├────────┼────────────┤
+ │ Shift+ │            │
+ │ Alt+E  │            │
+ └────────┴────────────┘
+
+─────────────────────────

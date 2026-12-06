@@ -12,15 +12,12 @@ Display session names and current tool and extension inventories.
 
 `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests_commands.rs`:
 
-- `name_commands_persist_and_append_messages` — usage, name normalization, current-name query, persisted metadata reopened from disk, session-info subscription, repeated removal and unchanged terminal titles.
+- `name_commands_persist_and_append_messages` — usage, name normalization, current-name query, exact persisted names (including an embedded NUL) reopened from disk, complete session-info event sequences, repeated removal and unchanged terminal titles.
+- `name_commands_propagate_metadata_write_errors` — failed name and unname writes to an invalid metadata database return the storage error without changing the name, appending output or emitting a session-info event.
 - `inventory_commands_append_current_inventory` — consecutive commands append output, tool activity changes and populated/empty extension inventories.
+- `inventory_commands_render_complete_rows_and_wrapping` — exact visible inventory rows at widths 25 and 120, including inactive tools and repeated inventories.
 
-Both tests use an isolated native process via `tests/support/interactive_display_commands.rs`.
-
-## Known gaps
-
-- Name setter failure propagation, the NUL-containing name's exact persisted value, and every session-info event after normalization and removal lack direct assertions.
-- Complete inventory row contents and wrap behavior at narrow terminal widths are not asserted. The full frozen frame comparison is obsolete after 5885d8c56.
+The tests use isolated native processes via `tests/support/interactive_display_commands.rs`. Native expected text is in `command_frames/` beside the parent tests. Full frozen frame comparison is obsolete after 5885d8c56.
 
 ## Boundaries
 
