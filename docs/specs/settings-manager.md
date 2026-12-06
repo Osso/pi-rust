@@ -27,7 +27,7 @@ The old-only cache settings APIs and typed package autoload field have been remo
 ## Successor error parity (2026-10-25)
 
 - [x] A directory at settings.json reports the Node read error during load and queued save; later scope writes continue.
-- [x] Invalid timeout text uses JS String rather than JSON serialization; native regression is recorded in `settings_manager.rs`.
+- [x] Invalid timeout text uses JS String rather than JSON serialization; native regression is recorded in `settings_manager/runtime_settings.rs`.
 
 - [x] Package filter get/set round-trips preserve unknown properties and original key order. Typed edits replace known fields in place. Existing reciprocal TS/Rust persistence proof includes this case.
 
