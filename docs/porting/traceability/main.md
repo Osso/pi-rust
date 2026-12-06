@@ -31,9 +31,9 @@ VERIFIED: 32 focused native tests and 4 exact-delta picker tests pass; the three
 
 **VERIFIED (pinned source diff):** `main.ts` passes the first-party orchestration store and steering callback to RPC mode when orchestration exists. The shared controls read `runtime.session.sessionId` when steering or cancellation runs, not only at startup.
 
-**Rust mapping:** `main.rs::create_interactive_orchestration_controls` now accepts `AgentSessionRuntime` and reads its current session ID inside both callbacks. RPC startup passes `RpcAgentControls { store, steer }` when `FirstPartyOrchestration` exists. `example_rpc_demo_harness` and `pi_mode_harness` pass `None` for the widened RPC API.
+**Rust mapping:** `main_runner/runtime_factory.rs::create_interactive_orchestration_controls` now accepts `AgentSessionRuntime` and reads its current session ID inside both callbacks. RPC startup passes `RpcAgentControls { store, steer }` when `FirstPartyOrchestration` exists. `example_rpc_demo_harness` and `pi_mode_harness` pass `None` for the widened RPC API.
 
-**VERIFIED (Rust behavior):** `tests/support/main_orchestration_controls.rs::runtime_callbacks_read_the_replaced_session_at_invocation` replaces the runtime session, then calls steering with the old startup ID and cancels a child owned by the replacement session. Both callbacks act on the current runtime session. **VERIFIED (Rust process boundary):** `main.rs` dispatches `server` before question and control commands; `tests/server_daemon.rs` compares real `pi server`, connector and invalid-usage behavior with the pinned daemon.
+**VERIFIED (Rust behavior):** `tests/support/main_orchestration_controls.rs::runtime_callbacks_read_the_replaced_session_at_invocation` replaces the runtime session, then calls steering with the old startup ID and cancels a child owned by the replacement session. Both callbacks act on the current runtime session. **VERIFIED (Rust process boundary):** `main_runner.rs` dispatches `server` before question and control commands; `tests/server_daemon.rs` compares real `pi server`, connector and invalid-usage behavior with the pinned daemon.
 
 ## Re-pin audit — 258073c32
 
@@ -52,7 +52,7 @@ The pinned implementation is present and focused proof passes. Whole-workspace i
 ## Re-pin e731bb033
 
 - **VERIFIED:** runtime diagnostics are written to stderr before `--list-models`, `--list-tools`, `--list-extensions`, and print dispatch. `main_process::startup_reports_runtime_diagnostics_before_list_and_print_dispatch` passes 1/1 (`/tmp/pi-rust-repin3/cli-ext3/main-list-diagnostics2.log`).
-- The pinned startup takes over stdout after worktree resolution and before migrations; Rust follows that order in `main.rs`.
+- The pinned startup takes over stdout after worktree resolution and before migrations; Rust follows that order in `main_runner.rs`.
 - **VERIFIED (Node and Rust subprocesses):** a self-restart handoff with a nonempty session and `--name` preserves the stored name. `main_process::self_restart_does_not_apply_a_cli_session_name_override` passes 1/1 (`/tmp/pi-rust-repin3/cli-ext3/main-restart-name8.log`).
 - The question CLI dispatcher runs before generic control handling. Help routing is covered by `questions_tui::tests::command_dispatch_routes_question_help_and_ignores_other_commands` and `questions_control::tests::help_is_written_to_the_expected_stream`.
 
