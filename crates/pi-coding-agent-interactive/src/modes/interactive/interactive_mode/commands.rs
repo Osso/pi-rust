@@ -247,13 +247,7 @@ impl InteractiveMode {
         };
         match result {
             Ok(path) => self.show_status(&js_format!("Session exported to: {}", path)),
-            Err(error) => {
-                let message = match CallbackError::from(error).thrown_value() {
-                    AbortReason::Error(error) | AbortReason::DomException(error) => error.message.clone(),
-                    AbortReason::Value(_) => "Unknown error".into(),
-                };
-                self.show_error(&js_format!("Failed to export session: {}", message));
-            }
+            Err(error) => self.show_error(&js_format!("Failed to export session: {}", error.message())),
         }
     }
 
