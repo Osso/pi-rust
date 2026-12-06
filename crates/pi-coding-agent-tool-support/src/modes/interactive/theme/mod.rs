@@ -28,7 +28,6 @@ use pi_tui::components::editor::EditorTheme;
 use pi_tui::components::markdown::MarkdownTheme;
 use pi_tui::components::select_list::SelectListTheme;
 use pi_tui::components::settings_list::SettingsListTheme;
-use pi_tui::components::text::StyleFn;
 use pi_tui::terminal_colors::RgbColor;
 use pi_tui::terminal_image::get_capabilities;
 
@@ -641,18 +640,6 @@ impl Theme {
 
     pub const fn get_color_mode(&self) -> ColorMode {
         self.mode
-    }
-
-    /// Border color callback for a thinking level.
-    pub fn get_thinking_border_color(self: &Arc<Self>, level: ThinkingLevel) -> StyleFn {
-        let color = thinking_border_theme_color(level);
-        let theme = Arc::clone(self);
-        Rc::new(move |text: &JsString| theme.fg(color, text))
-    }
-
-    pub fn get_bash_mode_border_color(self: &Arc<Self>) -> StyleFn {
-        let theme = Arc::clone(self);
-        Rc::new(move |text: &JsString| theme.fg(ThemeColor::BashMode, text))
     }
 }
 

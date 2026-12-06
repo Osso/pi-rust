@@ -247,11 +247,6 @@ fn sqlite_retry_delay_ms(delay_ms: u64) -> Result<u64, ControlDbError> {
     Ok(delay_ms * (500 + random % 501) / 1000)
 }
 
-/// `isSqliteContentionError`.
-pub fn is_sqlite_contention_error(error: &ControlDbError) -> bool {
-    error.is_contention()
-}
-
 /// Report a failed periodic SQLite task, but keep contention retries out of the interactive stderr stream.
 pub fn report_background_sqlite_error(message: &str, error: &(dyn std::error::Error + 'static)) {
     if !contains_sqlite_contention(error) {

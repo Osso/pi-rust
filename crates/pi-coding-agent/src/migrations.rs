@@ -97,11 +97,6 @@ fn migration_fs_error(error: &std::io::Error, syscall: &str, path: &Path) -> con
         .into()
 }
 
-/// Migrate legacy `oauth.json` and `settings.json` `apiKeys` to `auth.json`.
-pub fn migrate_auth_to_auth_json() -> Result<Vec<JsString>, config::ConfigError> {
-    migrate_auth_to_auth_json_in(Path::new(&encode_node_utf8(&config::get_agent_dir()?)))
-}
-
 pub fn migrate_auth_to_auth_json_in(agent_dir: &Path) -> Result<Vec<JsString>, config::ConfigError> {
     let auth_path = agent_dir.join("auth.json");
     let oauth_path = agent_dir.join("oauth.json");
@@ -222,12 +217,6 @@ fn session_header_cwd(content: &str) -> Option<JsString> {
     }
 }
 
-/// Move `~/.pi/agent/*.jsonl` into the proper session directories.
-pub fn migrate_sessions_from_agent_root() -> Result<(), config::ConfigError> {
-    migrate_sessions_from_agent_root_in(Path::new(&encode_node_utf8(&config::get_agent_dir()?)));
-    Ok(())
-}
-
 pub fn migrate_sessions_from_agent_root_in(agent_dir: &Path) {
     let Ok(entries) = fs::read_dir(agent_dir) else {
         return;
@@ -308,15 +297,6 @@ fn migrate_keybindings_config_file_in(agent_dir: &Path) {
             js_json::stringify_lossless_pretty(&JsValue::Object(migration.config))
         ),
     );
-}
-
-/// Move `fd`/`rg` binaries from `tools/` to `bin/`.
-pub fn migrate_tools_to_bin() -> Result<(), config::ConfigError> {
-    migrate_tools_to_bin_in(
-        Path::new(&encode_node_utf8(&config::get_agent_dir()?)),
-        Path::new(&encode_node_utf8(&config::get_bin_dir()?)),
-    );
-    Ok(())
 }
 
 pub fn migrate_tools_to_bin_in(agent_dir: &Path, bin_dir: &Path) {

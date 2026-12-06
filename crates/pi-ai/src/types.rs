@@ -376,11 +376,6 @@ pub struct TextContent {
 }
 
 impl TextContent {
-    /// Checked conversion for consumers that require Unicode scalar text.
-    pub fn text_utf8(&self) -> Result<String, std::string::FromUtf16Error> {
-        self.text.to_utf8()
-    }
-
     pub fn new(text: impl Into<JsString>) -> Self {
         Self {
             r#type: TextTag::Tag,

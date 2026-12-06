@@ -159,16 +159,6 @@ pub fn reset_oauth_providers() {
 pub fn get_oauth_providers() -> Vec<Arc<dyn OAuthProviderInterface>> {
     registry().lock().unwrap().clone()
 }
-pub fn get_oauth_provider_info_list() -> Vec<OAuthProviderInfo> {
-    get_oauth_providers()
-        .iter()
-        .map(|p| OAuthProviderInfo {
-            id: p.id().to_owned(),
-            name: p.name().to_owned(),
-            available: true,
-        })
-        .collect()
-}
 pub async fn refresh_oauth_token(
     provider_id: &str,
     credentials: OAuthCredentials,

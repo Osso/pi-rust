@@ -316,22 +316,6 @@ pub fn create_tool_definition(name: ToolName, cwd: &JsString, options: ToolsOpti
     }
 }
 
-/// `createReadOnlyToolDefinitions`.
-pub fn create_read_only_tool_definitions(cwd: &JsString, options: ToolsOptions) -> Vec<ToolDefinition> {
-    [
-        ToolName::Read,
-        ToolName::Grep,
-        ToolName::Find,
-        ToolName::Ls,
-        ToolName::Outline,
-        ToolName::Symbol,
-        ToolName::References,
-    ]
-    .into_iter()
-    .map(|name| create_tool_definition(name, cwd, options.clone()))
-    .collect()
-}
-
 /// `createTool`: one built-in tool by name.
 ///
 /// Standalone factories preserve the source's undefined extension context.

@@ -92,10 +92,6 @@ pub fn validate_goal_objective(prompt: impl Into<JsString>) -> GoalObjectiveVali
     }
 }
 
-pub fn is_production_child_session_factory(factory: &ChildAgentSessionFactory) -> bool {
-    factory.is_production()
-}
-
 const GOAL_EXTENSION_PATH: &str = "<first-party:goal>";
 const CHILD_AGENT_CONTROL_TOOL_NAMES: [&str; 5] = [
     "ask_questions",

@@ -834,14 +834,6 @@ impl Agent {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub fn set_tool_execution(&self, mode: ToolExecutionMode) {
-        *self
-            .inner
-            .tool_execution
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = mode;
-    }
-
     pub fn session_id(&self) -> Option<JsString> {
         self.inner
             .session_id

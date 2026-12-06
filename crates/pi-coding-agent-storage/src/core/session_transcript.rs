@@ -61,11 +61,6 @@ pub fn read_session_transcript_bytes(path: impl Into<JsString>) -> Result<Vec<u8
     Ok(bytes)
 }
 
-/// `Buffer.toString("utf8")` decodes file bytes; that result is always scalar text.
-pub fn read_session_transcript_text(path: impl Into<JsString>) -> Result<String, Box<NativeNodeError>> {
-    Ok(String::from_utf8_lossy(&read_session_transcript_bytes(path)?).into_owned())
-}
-
 /// Node continues recognized concatenated frames, but ignores non-frame bytes
 /// following a complete frame. Never suppress an error inside a frame.
 struct SessionZstdDecoder<R: Read> {

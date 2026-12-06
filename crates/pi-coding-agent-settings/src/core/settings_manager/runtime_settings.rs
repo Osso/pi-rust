@@ -344,12 +344,6 @@ impl SettingsManager {
         self.settings.get("shellPath").and_then(Value::as_string).cloned()
     }
 
-    pub fn set_shell_path(&mut self, path: Option<&JsString>) {
-        set_optional_string(&mut self.global_settings, "shellPath", path);
-        self.mark_modified("shellPath", None);
-        self.save();
-    }
-
     pub fn get_quiet_startup(&self) -> bool {
         self.settings
             .get("quietStartup")
@@ -386,20 +380,8 @@ impl SettingsManager {
         self.settings.get("shellCommandPrefix").and_then(Value::as_string)
     }
 
-    pub fn set_shell_command_prefix(&mut self, prefix: Option<&JsString>) {
-        set_optional_string(&mut self.global_settings, "shellCommandPrefix", prefix);
-        self.mark_modified("shellCommandPrefix", None);
-        self.save();
-    }
-
     pub fn get_npm_command(&self) -> Option<Vec<JsString>> {
         string_array(self.settings.get("npmCommand"))
-    }
-
-    pub fn set_npm_command(&mut self, command: Option<&[JsString]>) {
-        set_optional_string_array(&mut self.global_settings, "npmCommand", command);
-        self.mark_modified("npmCommand", None);
-        self.save();
     }
 
     pub fn get_collapse_changelog(&self) -> bool {

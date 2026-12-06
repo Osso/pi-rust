@@ -5,7 +5,6 @@ use super::types::*;
 use crate::agent::AgentMessage;
 use crate::harness::messages::CustomMessageContent;
 use pi_js_compat::js_json::{JsString, JsValue};
-use pi_js_compat::js_regex::JsRegex;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
@@ -171,14 +170,6 @@ impl<M: SessionMetadataValue> Session<M> {
             return Err(SessionError::missing(SessionErrorCode::NotFound, &target_id).into());
         }
         self.append_typed_entry(|base| KnownSessionEntry::Label { base, target_id, label })
-            .await
-    }
-    pub async fn append_session_name(&self, name: &JsString) -> Result<JsString, SessionFailure> {
-        let name = JsRegex::new(r"[\r\n]+")
-            .expect("valid session-name whitespace regex")
-            .replace_all(name, " ")
-            .trim();
-        self.append_typed_entry(|base| KnownSessionEntry::SessionInfo { base, name: Some(name) })
             .await
     }
     pub async fn move_to(

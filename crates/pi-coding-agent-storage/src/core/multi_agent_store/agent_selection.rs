@@ -21,13 +21,6 @@ impl MultiAgentStore {
         AgentViewSelectionResult::Ok(Box::new(snapshot))
     }
 
-    pub fn select_active_agent_target(&self, agent_id: &JsString) -> Option<AgentSnapshot> {
-        match self.select_active_agent_target_with_status(agent_id) {
-            ActiveAgentTargetSelectionResult::Ok(agent) => Some(*agent),
-            _ => None,
-        }
-    }
-
     pub fn select_active_agent_target_with_status(&self, agent_id: &JsString) -> ActiveAgentTargetSelectionResult {
         let mut state = self.lock();
         let Some(agent) = state.agents.get(agent_id) else {
@@ -64,13 +57,6 @@ impl MultiAgentStore {
         let snapshot = copy_agent(&selected_agent);
         state.selected_agent_id = Some(selected_id);
         AgentViewSelectionResult::Ok(Box::new(snapshot))
-    }
-
-    pub fn select_active_agent_slot_target(&self, slot_index: i64) -> Option<AgentSnapshot> {
-        match self.select_active_agent_slot_target_with_status(slot_index) {
-            ActiveAgentTargetSelectionResult::Ok(agent) => Some(*agent),
-            _ => None,
-        }
     }
 
     pub fn select_active_agent_slot_target_with_status(&self, slot_index: i64) -> ActiveAgentTargetSelectionResult {

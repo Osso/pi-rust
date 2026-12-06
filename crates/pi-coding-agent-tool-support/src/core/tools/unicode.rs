@@ -28,15 +28,6 @@ pub fn normalize_nfkc(text: &JsString) -> JsString {
     })
 }
 
-/// `String.prototype.normalize("NFKD")`.
-pub fn normalize_nfkd(text: &JsString) -> JsString {
-    normalize_scalar_runs(text, |run| {
-        DecomposingNormalizerBorrowed::new_nfkd()
-            .normalize_utf16(run)
-            .into_owned()
-    })
-}
-
 // ICU4X replaces lone units. V8's ICU4C treats them as inert starters, so
 // normalize only complete scalar runs and preserve each lone unit as a boundary.
 fn normalize_scalar_runs(text: &JsString, normalize: impl Fn(&[u16]) -> Vec<u16>) -> JsString {

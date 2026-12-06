@@ -1252,15 +1252,6 @@ fn set_string(settings: &mut Settings, key: &str, value: impl Into<JsString>) {
     settings.insert(key.into(), Value::String(value.into()));
 }
 
-fn set_optional_string(settings: &mut Settings, key: &str, value: Option<&JsString>) {
-    match value {
-        Some(value) => set_string(settings, key, value),
-        None => {
-            settings.shift_remove(key);
-        }
-    }
-}
-
 fn set_bool(settings: &mut Settings, key: &str, value: bool) {
     settings.insert(key.into(), Value::Bool(value));
 }
@@ -1271,15 +1262,6 @@ fn set_number(settings: &mut Settings, key: &str, value: f64) {
 
 fn set_string_array(settings: &mut Settings, key: &str, values: &[JsString]) {
     settings.insert(key.into(), strings_to_value(values));
-}
-
-fn set_optional_string_array(settings: &mut Settings, key: &str, values: Option<&[JsString]>) {
-    match values {
-        Some(values) => set_string_array(settings, key, values),
-        None => {
-            settings.shift_remove(key);
-        }
-    }
 }
 
 fn set_nested(settings: &mut Settings, field: &str, nested_key: &str, value: Value) {

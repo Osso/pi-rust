@@ -129,14 +129,6 @@ impl AgentSession {
                 })
     }
 
-    pub fn is_retrying(&self) -> bool {
-        lock(&self.inner.retry_abort_controller).is_some()
-    }
-
-    pub fn auto_retry_enabled(&self) -> bool {
-        lock(&self.inner.settings_manager).get_retry_enabled()
-    }
-
     pub fn set_auto_retry_enabled(&self, enabled: bool) {
         lock_settings_manager(&self.inner.settings_manager).set_retry_enabled(enabled);
     }

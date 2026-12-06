@@ -1405,16 +1405,6 @@ impl SessionManager {
         }
     }
 
-    pub fn get_children(&self, parent_id: &JsString) -> Vec<SessionEntry> {
-        self.file_entries
-            .iter()
-            .filter_map(|entry| match entry {
-                FileEntry::Entry(entry) if entry.parent_id() == Some(parent_id) => Some(entry.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
     pub fn get_label(&self, id: &JsString) -> Option<&JsString> {
         self.label(id)
     }

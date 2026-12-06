@@ -589,15 +589,6 @@ pub fn format_package_list(packages: &[crate::core::package_manager::ConfiguredP
     JsString::join(lines, "\n")
 }
 
-/// `reportProjectTrustWarnings`.
-pub fn report_project_trust_warnings(warnings: &[JsString]) -> Vec<JsString> {
-    let chalk = Chalk::stdout();
-    warnings
-        .iter()
-        .map(|warning| chalk.yellow(&pi_js_compat::js_format!("Warning: {}", warning)))
-        .collect()
-}
-
 /// `CommandSettingsResult`.
 pub struct CommandSettings {
     pub store: Arc<SettingsManagerStore>,

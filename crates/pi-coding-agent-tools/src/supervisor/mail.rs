@@ -204,26 +204,6 @@ pub fn send_session_names_request(
     store::queue_session_names_request(control_db_path, target_host, session_ids, route)
 }
 
-/// Answers a relayed inspection request without waking the inspected session.
-pub fn answer_session_inspection_request(
-    control_db_path: &JsString,
-    peer: &JsString,
-    data: &JsObject,
-    describe: impl FnOnce(&JsString) -> JsString,
-    lookup_session_names: impl FnOnce(&[JsString]) -> Result<JsObject, ControlDbError>,
-) -> Result<i64, ControlDbError> {
-    let recipient_session_id = required_string(data, "recipientSessionId")?;
-    let request_body = required_string(data, "body")?;
-    store::queue_session_inspection_answer(
-        control_db_path,
-        peer,
-        &recipient_session_id,
-        &request_body,
-        |session_id| Ok(describe(session_id)),
-        lookup_session_names,
-    )
-}
-
 /// Whether this relay mailbox ID carries a session-inspection request.
 pub fn is_session_inspection_request(message_id: &JsString) -> bool {
     store::is_session_inspection_request(message_id)

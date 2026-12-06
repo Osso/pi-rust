@@ -835,11 +835,6 @@ pub fn hash_json(value: &pi_js_compat::js_json::JsValue) -> String {
     crate::core::detached_job_runner::sha256_hex(serialized.as_bytes())
 }
 
-/// `fsyncFile`.
-pub fn fsync_file(path: &JsString) -> Result<(), std::io::Error> {
-    std::fs::File::open(encode_node_utf8(path))?.sync_all()
-}
-
 /// `fsyncDirectory`.
 pub fn fsync_directory(path: &JsString) -> Result<(), DetachedBashRunnerError> {
     fsync_artifact_path(path)

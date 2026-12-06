@@ -274,35 +274,7 @@ pub enum SizeValue {
     Percent(f64),
 }
 
-impl SizeValue {
-    /// Parse a percentage string like `"50%"`. Absolute numbers are constructed directly.
-    pub fn parse_percent(value: &str) -> Option<Self> {
-        let body = value.strip_suffix('%')?;
-        let parsed = parse_decimal(body)?;
-        Some(SizeValue::Percent(parsed))
-    }
-}
-
-fn parse_decimal(value: &str) -> Option<f64> {
-    if value.is_empty() {
-        return None;
-    }
-    let mut dots = 0;
-    for character in value.chars() {
-        if character == '.' {
-            dots += 1;
-            if dots > 1 {
-                return None;
-            }
-        } else if !character.is_ascii_digit() {
-            return None;
-        }
-    }
-    if value.starts_with('.') || value.ends_with('.') {
-        return None;
-    }
-    value.parse().ok()
-}
+impl SizeValue {}
 
 /// Margin configuration for overlays.
 #[derive(Debug, Clone, Copy, Default)]

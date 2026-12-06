@@ -2465,18 +2465,6 @@ pub fn is_ls_tool_result(event: &ToolResultEvent) -> bool {
     event.tool_name == ToolName::Ls
 }
 
-pub fn is_outline_tool_result(event: &ToolResultEvent) -> bool {
-    event.tool_name == ToolName::Outline
-}
-
-pub fn is_symbol_tool_result(event: &ToolResultEvent) -> bool {
-    event.tool_name == ToolName::Symbol
-}
-
-pub fn is_references_tool_result(event: &ToolResultEvent) -> bool {
-    event.tool_name == ToolName::References
-}
-
 // ============================================================================
 // Extension Event Union
 // ============================================================================
@@ -3579,10 +3567,6 @@ impl ExtensionApi {
 
     pub fn on_turn_end(&self, handler: impl Handler<TurnEndEvent, ()> + 'static) -> Result<(), String> {
         self.push_handler(|handlers| &mut handlers.turn_end, handler)
-    }
-
-    pub fn on_message_start(&self, handler: impl Handler<MessageStartEvent, ()> + 'static) -> Result<(), String> {
-        self.push_handler(|handlers| &mut handlers.message_start, handler)
     }
 
     pub fn on_message_update(&self, handler: impl Handler<MessageUpdateEvent, ()> + 'static) -> Result<(), String> {

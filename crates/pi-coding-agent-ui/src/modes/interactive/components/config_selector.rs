@@ -932,10 +932,6 @@ impl ConfigSelectorComponent {
         })
     }
 
-    pub fn get_resource_list(&self) -> &ResourceList {
-        &self.resource_list
-    }
-
     pub fn get_resource_list_mut(&mut self) -> &mut ResourceList {
         &mut self.resource_list
     }

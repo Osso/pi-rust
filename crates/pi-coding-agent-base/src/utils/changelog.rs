@@ -290,17 +290,6 @@ fn read_changelog_file(changelog_path: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// Orders entries by version.
-pub fn compare_versions(left: &ChangelogEntry, right: &ChangelogEntry) -> i64 {
-    if left.major != right.major {
-        return left.major as i64 - right.major as i64;
-    }
-    if left.minor != right.minor {
-        return left.minor as i64 - right.minor as i64;
-    }
-    left.patch as i64 - right.patch as i64
-}
-
 /// Entries newer than the leading `major.minor.patch`, or `None` when it is absent.
 pub fn get_new_entries(entries: &[ChangelogEntry], last_version: &JsString) -> Option<Vec<ChangelogEntry>> {
     let last = parse_last_changelog_version(last_version)?;

@@ -38,10 +38,6 @@ impl SettingsManager {
         })
     }
 
-    pub fn get_skill_paths(&self) -> Vec<JsString> {
-        string_array(self.settings.get("skills")).unwrap_or_default()
-    }
-
     pub fn set_skill_paths(&mut self, paths: &[JsString]) {
         set_string_array(&mut self.global_settings, "skills", paths);
         self.mark_modified("skills", None);
@@ -54,10 +50,6 @@ impl SettingsManager {
         })
     }
 
-    pub fn get_prompt_template_paths(&self) -> Vec<JsString> {
-        string_array(self.settings.get("prompts")).unwrap_or_default()
-    }
-
     pub fn set_prompt_template_paths(&mut self, paths: &[JsString]) {
         set_string_array(&mut self.global_settings, "prompts", paths);
         self.mark_modified("prompts", None);
@@ -68,10 +60,6 @@ impl SettingsManager {
         self.update_project_settings("prompts", &mut |settings| {
             set_string_array(settings, "prompts", paths);
         })
-    }
-
-    pub fn get_theme_paths(&self) -> Vec<JsString> {
-        string_array(self.settings.get("themes")).unwrap_or_default()
     }
 
     pub fn set_theme_paths(&mut self, paths: &[JsString]) {

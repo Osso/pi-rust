@@ -173,34 +173,6 @@ impl MultiAgentStore {
         Ok(AgentTranscriptCommandResult::Ok(Box::new(copy_agent(&updated))))
     }
 
-    pub fn clear_agent_slot(
-        &self,
-        agent_id: &JsString,
-        expected_revision: i64,
-    ) -> Result<AgentMetadataCommandResult, MultiAgentStoreError> {
-        let current = self.lock().agents.get(agent_id).cloned();
-        let Some(current) = current else {
-            return Ok(AgentMetadataCommandResult::NotFound {
-                agent_id: agent_id.to_owned(),
-            });
-        };
-        if current.revision != expected_revision {
-            return Ok(AgentMetadataCommandResult::StaleRevision {
-                current: Box::new(copy_agent(&current)),
-                projection: Box::new(self.get_projection_snapshot()?),
-            });
-        }
-        let updated = self.update_agent_metadata(
-            &current,
-            MetadataUpdate {
-                slot: Some(None),
-                ..MetadataUpdate::default()
-            },
-            None,
-        )?;
-        Ok(AgentMetadataCommandResult::Ok(Box::new(copy_agent(&updated))))
-    }
-
     pub fn contact_parent(
         &self,
         agent_id: &JsString,

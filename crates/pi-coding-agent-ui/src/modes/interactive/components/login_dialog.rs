@@ -297,22 +297,6 @@ impl LoginDialogComponent {
         self.begin_prompt()
     }
 
-    /// Show informational lines without prompting for input.
-    pub fn show_info(&self, lines: &[JsString]) {
-        self.clear_content();
-        self.add_content(component(Spacer::new(1)));
-        for line in lines {
-            self.add_content(component(Text::new(line.clone(), 1, 0)));
-        }
-        self.add_content(component(Spacer::new(1)));
-        self.add_content(component(Text::new(
-            js_format!("({})", key_hint("tui.select.cancel", "to close")),
-            1,
-            0,
-        )));
-        self.core.borrow().request_render();
-    }
-
     /// Show a waiting message for polling flows.
     pub fn show_waiting(&self, message: &JsString) {
         self.add_content(component(Spacer::new(1)));

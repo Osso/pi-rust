@@ -891,9 +891,6 @@ pub fn ordered_provider_ids(data: &AuthStorageData) -> Vec<JsString> {
         .map(|(key, _)| key.clone())
         .collect()
 }
-pub fn parse_auth_storage_data(content: &str) -> Result<AuthStorageData, StorageError> {
-    parse_auth_data(Some(content))
-}
 pub fn default_auth_path() -> Result<JsString, crate::config::ConfigError> {
     Ok(crate::utils::paths::node_join(get_agent_dir()?, "auth.json"))
 }

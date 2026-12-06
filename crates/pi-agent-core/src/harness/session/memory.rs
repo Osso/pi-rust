@@ -43,9 +43,6 @@ impl InMemorySessionStorage<SessionMetadata> {
 }
 
 impl<M: SessionMetadataValue> InMemorySessionStorage<M> {
-    pub fn with_metadata(metadata: M, entries: Vec<SessionTreeEntry>) -> Result<Self, SessionError> {
-        Self::with_runtime(metadata, entries, system_clock(), uuid_generator())
-    }
     pub fn with_runtime(
         metadata: M,
         entries: Vec<SessionTreeEntry>,

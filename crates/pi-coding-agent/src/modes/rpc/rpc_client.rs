@@ -32,9 +32,7 @@ use crate::core::bash_executor::BashResult;
 use crate::core::compaction::CompactionResult;
 use crate::core::session_manager::{SessionEntry, SessionTreeNode};
 use crate::modes::rpc::jsonl::{JsonlLineReader, attach_jsonl_line_reader, serialize_json_line};
-use crate::modes::rpc::rpc_types::{
-    QueueMode, RpcCommand, RpcCommandBody, RpcExtensionUiResponse, RpcSessionState, RpcSlashCommand,
-};
+use crate::modes::rpc::rpc_types::{QueueMode, RpcCommand, RpcCommandBody, RpcSessionState, RpcSlashCommand};
 
 /// Default wait used for idle detection and event collection.
 pub const DEFAULT_EVENT_TIMEOUT: f64 = 60_000.0;
@@ -702,41 +700,6 @@ impl RpcClient {
         let command_type = body.command_type();
         let request = self.begin_request(body)?;
         self.await_request_response(request, command_type).await
-    }
-
-    /// Sends an extension UI response and waits for the stdin write callback, not an RPC reply.
-    pub async fn respond_to_extension_ui_request(
-        &self,
-        response: RpcExtensionUiResponse,
-    ) -> Result<(), RpcClientError> {
-        let (written_sender, written_receiver) = oneshot::channel();
-        let stdin = {
-            let mut sync = self.inner.sync.lock().expect("sync state poisoned");
-            writable_stdin(&mut sync)?
-        };
-        let line = serialize_json_line(&response).map_err(|error| RpcClientError::Serialize {
-            message: error.to_string(),
-        })?;
-        if stdin
-            .send(StdinWrite {
-                line,
-                written: Some(written_sender),
-            })
-            .is_err()
-        {
-            let mut sync = self.inner.sync.lock().expect("sync state poisoned");
-            let error = RpcClientError::StdinNotWritable {
-                stderr: sync.stderr.clone(),
-            };
-            sync.exit_error = Some(error.clone());
-            reject_pending(&mut sync, error.clone());
-            return Err(error);
-        }
-        written_receiver.await.unwrap_or_else(|_| {
-            Err(RpcClientError::StdinNotWritable {
-                stderr: self.inner.stderr(),
-            })
-        })
     }
 
     fn begin_request(&self, body: RpcCommandBody) -> Result<PendingRequest, RpcClientError> {

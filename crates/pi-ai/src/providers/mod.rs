@@ -19,7 +19,6 @@ pub mod google;
 pub mod google_vertex;
 pub mod groq;
 pub mod huggingface;
-pub mod images;
 pub mod kimi_coding;
 pub mod minimax;
 pub mod minimax_cn;

@@ -133,16 +133,6 @@ pub fn parse_json_with_repair(json: impl Into<JsString>) -> Result<JsValue, Json
     }
 }
 
-pub fn parse_tool_call_arguments(json: Option<&JsString>) -> JsObject {
-    let (arguments, error) = parse_tool_call_argument_parts(json);
-    let mut result = JsObject::new();
-    result.insert("arguments".into(), JsValue::Object(arguments));
-    if let Some(error) = error {
-        result.insert("argumentsError".into(), JsValue::String(error));
-    }
-    result
-}
-
 pub(crate) fn parse_tool_call_argument_parts(json: Option<&JsString>) -> (JsObject, Option<JsString>) {
     let Some(json) = json.filter(|json| !json.trim().is_empty()) else {
         return (JsObject::new(), None);

@@ -2,25 +2,6 @@
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
-/// Prefixes source-runtime worker arguments; compiled binaries need no runtime entry point.
-pub fn worker_launch_prefix(
-    is_bun_binary: bool,
-    argv: &[JsString],
-    exec_argv: &[JsString],
-) -> Result<Vec<JsString>, JsString> {
-    if is_bun_binary {
-        return Ok(Vec::new());
-    }
-    let entrypoint = argv
-        .get(1)
-        .ok_or_else(|| JsString::from("Cannot locate Pi CLI entry point"))?;
-    Ok(exec_argv
-        .iter()
-        .cloned()
-        .chain(std::iter::once(entrypoint.clone()))
-        .collect())
-}
-
 /// Removes a crashed server's Unix socket without replacing a live listener or another file.
 #[cfg(unix)]
 pub async fn remove_stale_socket(path: &std::path::Path) -> Result<(), JsString> {

@@ -37,9 +37,6 @@ impl Config {
     pub fn auth_path(&self) -> JsString {
         node_join(&self.dir, "auth.json")
     }
-    pub fn machine_path(&self) -> JsString {
-        node_join(&self.dir, "machine.json")
-    }
     pub fn instances_path(&self) -> JsString {
         node_join(&self.dir, "instances.json")
     }

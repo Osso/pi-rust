@@ -1,5 +1,5 @@
 //! Port of the parts of `diff@8.0.4` used by the agent and coding-agent tools:
-//! `diffLines`, `diffWords`, `structuredPatch`, and `createTwoFilesPatch` with
+//! `diffLines`, `diffWordsWithSpace`, `structuredPatch`, and `createTwoFilesPatch` with
 //! `FILE_HEADERS_ONLY`.
 
 use pi_js_compat::js_json::JsString;
@@ -38,22 +38,7 @@ pub fn diff_lines(old_text: impl Into<JsString>, new_text: impl Into<JsString>) 
     let old_tokens = remove_empty(tokenize(old_text));
     let new_tokens = remove_empty(tokenize(new_text));
     let components = Search::new(&old_tokens, &new_tokens).run();
-    build_values(&components, &old_tokens, &new_tokens, Mode::Lines)
-}
-
-/// `diffWords(old_str, new_str)` with default options.
-pub fn diff_words(old_text: impl Into<JsString>, new_text: impl Into<JsString>) -> Vec<Part> {
-    let old_text = old_text.into();
-    let old_text = &old_text;
-    let new_text = new_text.into();
-    let new_text = &new_text;
-
-    let old_tokens = remove_empty(tokenize_words(old_text));
-    let new_tokens = remove_empty(tokenize_words(new_text));
-    let components = Search::new_words(&old_tokens, &new_tokens).run();
-    let mut parts = build_values(&components, &old_tokens, &new_tokens, Mode::Words);
-    dedupe_change_object_whitespace(&mut parts);
-    parts
+    build_values(&components, &old_tokens, &new_tokens)
 }
 
 /// `diffWordsWithSpace(old_str, new_str)` with whitespace-sensitive token comparison.
@@ -62,15 +47,8 @@ pub fn diff_words_with_space(old_text: impl Into<JsString>, new_text: impl Into<
     let new_text = new_text.into();
     let old_tokens = remove_empty(tokenize_word_parts(&old_text));
     let new_tokens = remove_empty(tokenize_word_parts(&new_text));
-    let components = Search::new_words_with_space(&old_tokens, &new_tokens).run();
-    build_values(&components, &old_tokens, &new_tokens, Mode::WordsWithSpace)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Lines,
-    Words,
-    WordsWithSpace,
+    let components = Search::new(&old_tokens, &new_tokens).run();
+    build_values(&components, &old_tokens, &new_tokens)
 }
 
 /// `tokenize(value, {})`: split into lines with their terminators.
@@ -98,7 +76,6 @@ fn remove_empty(tokens: Vec<JsString>) -> Vec<JsString> {
 struct Search<'a> {
     old_tokens: &'a [JsString],
     new_tokens: &'a [JsString],
-    mode: Mode,
     best_path: HashMap<i64, Path>,
     min_diagonal: i64,
     max_diagonal: i64,
@@ -106,22 +83,9 @@ struct Search<'a> {
 
 impl<'a> Search<'a> {
     fn new(old_tokens: &'a [JsString], new_tokens: &'a [JsString]) -> Self {
-        Self::with_mode(old_tokens, new_tokens, Mode::Lines)
-    }
-
-    fn new_words(old_tokens: &'a [JsString], new_tokens: &'a [JsString]) -> Self {
-        Self::with_mode(old_tokens, new_tokens, Mode::Words)
-    }
-
-    fn new_words_with_space(old_tokens: &'a [JsString], new_tokens: &'a [JsString]) -> Self {
-        Self::with_mode(old_tokens, new_tokens, Mode::WordsWithSpace)
-    }
-
-    fn with_mode(old_tokens: &'a [JsString], new_tokens: &'a [JsString], mode: Mode) -> Self {
         Self {
             old_tokens,
             new_tokens,
-            mode,
             best_path: HashMap::new(),
             min_diagonal: i64::MIN,
             max_diagonal: i64::MAX,
@@ -135,7 +99,7 @@ impl<'a> Search<'a> {
             old_pos: -1,
             last: None,
         };
-        let new_pos = extract_common(&mut start, self.new_tokens, self.old_tokens, 0, self.mode);
+        let new_pos = extract_common(&mut start, self.new_tokens, self.old_tokens, 0);
         if start.old_pos + 1 >= old_len && new_pos + 1 >= new_len {
             return flatten(start.last);
         }
@@ -183,7 +147,7 @@ impl<'a> Search<'a> {
         } else {
             add_to_path(remove_path.as_ref().expect("remove path"), false, true, 1)
         };
-        let new_pos = extract_common(&mut base_path, self.new_tokens, self.old_tokens, diagonal, self.mode);
+        let new_pos = extract_common(&mut base_path, self.new_tokens, self.old_tokens, diagonal);
         if base_path.old_pos + 1 >= old_len && new_pos + 1 >= new_len {
             return Some(flatten(base_path.last));
         }
@@ -222,7 +186,7 @@ fn add_to_path(path: &Path, added: bool, removed: bool, old_pos_increment: i64) 
     }
 }
 
-fn extract_common(path: &mut Path, new_tokens: &[JsString], old_tokens: &[JsString], diagonal: i64, mode: Mode) -> i64 {
+fn extract_common(path: &mut Path, new_tokens: &[JsString], old_tokens: &[JsString], diagonal: i64) -> i64 {
     let new_len = new_tokens.len() as i64;
     let old_len = old_tokens.len() as i64;
     let mut old_pos = path.old_pos;
@@ -230,11 +194,7 @@ fn extract_common(path: &mut Path, new_tokens: &[JsString], old_tokens: &[JsStri
     let mut common = 0;
     while new_pos + 1 < new_len
         && old_pos + 1 < old_len
-        && tokens_equal(
-            &old_tokens[(old_pos + 1) as usize],
-            &new_tokens[(new_pos + 1) as usize],
-            mode,
-        )
+        && old_tokens[(old_pos + 1) as usize] == new_tokens[(new_pos + 1) as usize]
     {
         new_pos += 1;
         old_pos += 1;
@@ -263,14 +223,7 @@ fn flatten(last: Option<Rc<Component>>) -> Vec<Component> {
     components
 }
 
-fn tokens_equal(left: &JsString, right: &JsString, mode: Mode) -> bool {
-    match mode {
-        Mode::Lines | Mode::WordsWithSpace => left == right,
-        Mode::Words => left.trim() == right.trim(),
-    }
-}
-
-fn build_values(components: &[Component], old_tokens: &[JsString], new_tokens: &[JsString], mode: Mode) -> Vec<Part> {
+fn build_values(components: &[Component], old_tokens: &[JsString], new_tokens: &[JsString]) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut old_pos = 0;
     let mut new_pos = 0;
@@ -279,14 +232,14 @@ fn build_values(components: &[Component], old_tokens: &[JsString], new_tokens: &
             parts.push(Part {
                 added: false,
                 removed: true,
-                value: join_tokens(&old_tokens[old_pos..old_pos + component.count], mode),
+                value: JsString::join(&old_tokens[old_pos..old_pos + component.count], ""),
             });
             old_pos += component.count;
         } else {
             parts.push(Part {
                 added: component.added,
                 removed: false,
-                value: join_tokens(&new_tokens[new_pos..new_pos + component.count], mode),
+                value: JsString::join(&new_tokens[new_pos..new_pos + component.count], ""),
             });
             new_pos += component.count;
             if !component.added {
@@ -295,20 +248,6 @@ fn build_values(components: &[Component], old_tokens: &[JsString], new_tokens: &
         }
     }
     parts
-}
-
-fn join_tokens(tokens: &[JsString], mode: Mode) -> JsString {
-    match mode {
-        Mode::Lines | Mode::WordsWithSpace => JsString::join(tokens, ""),
-        Mode::Words => JsString::join(
-            tokens.iter().enumerate().map(
-                |(index, token)| {
-                    if index == 0 { token.clone() } else { token.trim_start() }
-                },
-            ),
-            "",
-        ),
-    }
 }
 
 /// JavaScript `\s`.
@@ -357,11 +296,6 @@ fn decode_word_characters(value: &JsString) -> Vec<WordCharacter> {
         .collect()
 }
 
-/// `WordDiff.tokenize` with the default (non-segmenter) tokenizer.
-fn tokenize_words(value: &JsString) -> Vec<JsString> {
-    stitch_word_whitespace(tokenize_word_parts(value))
-}
-
 fn tokenize_word_parts(value: &JsString) -> Vec<JsString> {
     let characters = decode_word_characters(value);
     let mut parts = Vec::new();
@@ -380,36 +314,6 @@ fn tokenize_word_parts(value: &JsString) -> Vec<JsString> {
     parts
 }
 
-fn has_word_whitespace(text: &JsString) -> bool {
-    text.units()
-        .iter()
-        .any(|unit| pi_js_compat::string::is_js_whitespace_unit(*unit))
-}
-
-fn stitch_word_whitespace(parts: Vec<JsString>) -> Vec<JsString> {
-    let mut tokens = Vec::new();
-    let mut previous: Option<JsString> = None;
-    for part in parts {
-        let part_is_whitespace = has_word_whitespace(&part);
-        let previous_is_whitespace = previous.as_ref().is_some_and(has_word_whitespace);
-        let append_to_tail = if part_is_whitespace {
-            previous.is_some()
-        } else {
-            previous_is_whitespace && tokens.last() == previous.as_ref()
-        };
-        let prefix = if append_to_tail {
-            tokens.pop().unwrap_or_default()
-        } else if previous_is_whitespace {
-            previous.clone().unwrap_or_default()
-        } else {
-            JsString::default()
-        };
-        tokens.push(prefix + &part);
-        previous = Some(part);
-    }
-    tokens
-}
-
 fn is_word_character(character: char) -> bool {
     matches!(
         character,
@@ -425,187 +329,6 @@ fn is_word_character(character: char) -> bool {
             | '\u{02DE}'..='\u{02FF}'
             | '\u{1E00}'..='\u{1EFF}'
     )
-}
-
-fn dedupe_change_object_whitespace(parts: &mut [Part]) {
-    let mut last_keep: Option<usize> = None;
-    let mut insertion: Option<usize> = None;
-    let mut deletion: Option<usize> = None;
-    for index in 0..parts.len() {
-        if parts[index].added {
-            insertion = Some(index);
-        } else if parts[index].removed {
-            deletion = Some(index);
-        } else {
-            if insertion.is_some() || deletion.is_some() {
-                dedupe_whitespace_in_change_objects(parts, last_keep, deletion, insertion, Some(index));
-            }
-            last_keep = Some(index);
-            insertion = None;
-            deletion = None;
-        }
-    }
-    if insertion.is_some() || deletion.is_some() {
-        dedupe_whitespace_in_change_objects(parts, last_keep, deletion, insertion, None);
-    }
-}
-
-fn dedupe_whitespace_in_change_objects(
-    parts: &mut [Part],
-    start_keep: Option<usize>,
-    deletion: Option<usize>,
-    insertion: Option<usize>,
-    end_keep: Option<usize>,
-) {
-    if let (Some(deletion_index), Some(insertion_index)) = (deletion, insertion) {
-        let deletion_value = parts[deletion_index].value.clone();
-        let insertion_value = parts[insertion_index].value.clone();
-        let (old_prefix, old_suffix) = leading_and_trailing_ws(&deletion_value);
-        let (new_prefix, new_suffix) = leading_and_trailing_ws(&insertion_value);
-        if let Some(keep) = start_keep {
-            let common = longest_common_prefix(&old_prefix, &new_prefix);
-            parts[keep].value = replace_suffix(&parts[keep].value, &new_prefix, &common);
-            parts[deletion_index].value = remove_prefix(&parts[deletion_index].value, &common);
-            parts[insertion_index].value = remove_prefix(&parts[insertion_index].value, &common);
-        }
-        if let Some(keep) = end_keep {
-            let common = longest_common_suffix(&old_suffix, &new_suffix);
-            parts[keep].value = replace_prefix(&parts[keep].value, &new_suffix, &common);
-            parts[deletion_index].value = remove_suffix(&parts[deletion_index].value, &common);
-            parts[insertion_index].value = remove_suffix(&parts[insertion_index].value, &common);
-        }
-    } else if let Some(insertion_index) = insertion {
-        if start_keep.is_some() {
-            let whitespace = leading_ws(&parts[insertion_index].value);
-            parts[insertion_index].value = parts[insertion_index]
-                .value
-                .slice(whitespace.len(), parts[insertion_index].value.len());
-        }
-        if let Some(keep) = end_keep {
-            let whitespace = leading_ws(&parts[keep].value);
-            parts[keep].value = parts[keep].value.slice(whitespace.len(), parts[keep].value.len());
-        }
-    } else if let (Some(start), Some(end)) = (start_keep, end_keep) {
-        let Some(deletion_index) = deletion else {
-            return;
-        };
-        let new_ws_full = leading_ws(&parts[end].value);
-        let (deletion_ws_start, deletion_ws_end) = leading_and_trailing_ws(&parts[deletion_index].value);
-        let new_ws_start = longest_common_prefix(&new_ws_full, &deletion_ws_start);
-        let deletion_value = remove_prefix(&parts[deletion_index].value, &new_ws_start);
-        let remaining_new_ws = remove_prefix(&new_ws_full, &new_ws_start);
-        let new_ws_end = longest_common_suffix(&remaining_new_ws, &deletion_ws_end);
-        parts[deletion_index].value = remove_suffix(&deletion_value, &new_ws_end);
-        parts[end].value = replace_prefix(&parts[end].value, &new_ws_full, &new_ws_end);
-        let start_suffix = &new_ws_full.slice(0, new_ws_full.len() - new_ws_end.len());
-        parts[start].value = replace_suffix(&parts[start].value, &new_ws_full, start_suffix);
-    } else if let Some(end) = end_keep {
-        let Some(deletion_index) = deletion else {
-            return;
-        };
-        let end_keep_ws_prefix = leading_ws(&parts[end].value);
-        let deletion_ws_suffix = trailing_ws(&parts[deletion_index].value);
-        let overlap = maximum_overlap(&deletion_ws_suffix, &end_keep_ws_prefix);
-        parts[deletion_index].value = remove_suffix(&parts[deletion_index].value, &overlap);
-    } else if let Some(start) = start_keep {
-        let Some(deletion_index) = deletion else {
-            return;
-        };
-        let start_keep_ws_suffix = trailing_ws(&parts[start].value);
-        let deletion_ws_prefix = leading_ws(&parts[deletion_index].value);
-        let overlap = maximum_overlap(&start_keep_ws_suffix, &deletion_ws_prefix);
-        parts[deletion_index].value = remove_prefix(&parts[deletion_index].value, &overlap);
-    }
-}
-
-fn leading_ws(value: &JsString) -> JsString {
-    value.slice(0, value.len() - value.trim_start().len())
-}
-
-fn trailing_ws(value: &JsString) -> JsString {
-    value.slice(value.trim_end().len(), value.len())
-}
-
-fn leading_and_trailing_ws(value: &JsString) -> (JsString, JsString) {
-    (leading_ws(value), trailing_ws(value))
-}
-
-fn longest_common_prefix(left: &JsString, right: &JsString) -> JsString {
-    let count = left
-        .units()
-        .iter()
-        .zip(right.units())
-        .take_while(|(left, right)| left == right)
-        .count();
-    left.slice(0, count)
-}
-
-fn longest_common_suffix(left: &JsString, right: &JsString) -> JsString {
-    let count = left
-        .units()
-        .iter()
-        .rev()
-        .zip(right.units().iter().rev())
-        .take_while(|(left, right)| left == right)
-        .count();
-    left.slice(left.len() - count, left.len())
-}
-
-fn replace_prefix(string: &JsString, old_prefix: &JsString, new_prefix: &JsString) -> JsString {
-    assert!(string.starts_with(old_prefix), "invalid diff prefix");
-    new_prefix.clone() + string.slice(old_prefix.len(), string.len())
-}
-
-fn replace_suffix(string: &JsString, old_suffix: &JsString, new_suffix: &JsString) -> JsString {
-    assert!(string.ends_with(old_suffix), "invalid diff suffix");
-    string.slice(0, string.len() - old_suffix.len()) + new_suffix
-}
-
-fn remove_prefix(string: &JsString, old_prefix: &JsString) -> JsString {
-    replace_prefix(string, old_prefix, &JsString::default())
-}
-
-fn remove_suffix(string: &JsString, old_suffix: &JsString) -> JsString {
-    replace_suffix(string, old_suffix, &JsString::default())
-}
-
-fn maximum_overlap(left: &JsString, right: &JsString) -> JsString {
-    right.slice(0, overlap_count(left, right))
-}
-
-fn overlap_count(left: &JsString, right: &JsString) -> usize {
-    let left = left.units();
-    let right = right.units();
-    let start_left = left.len().saturating_sub(right.len());
-    let end_right = right.len().min(left.len());
-    if end_right == 0 {
-        return 0;
-    }
-    let mut map = vec![0usize; end_right];
-    let mut k = 0;
-    for index in 1..end_right {
-        if right[index] == right[k] {
-            map[index] = map[k];
-        } else {
-            map[index] = k;
-        }
-        while k > 0 && right[index] != right[k] {
-            k = map[k];
-        }
-        if right[index] == right[k] {
-            k += 1;
-        }
-    }
-    k = 0;
-    for character in left.iter().skip(start_left) {
-        while k > 0 && Some(character) != right.get(k) {
-            k = map[k];
-        }
-        if Some(character) == right.get(k) {
-            k += 1;
-        }
-    }
-    k
 }
 
 /// One `structuredPatch` hunk.

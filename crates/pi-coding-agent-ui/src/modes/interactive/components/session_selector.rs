@@ -1396,10 +1396,6 @@ impl SessionSelectorComponent {
         let future = rename(path, (!next.is_empty()).then_some(next));
         self.queue_task(Box::pin(async move { SelectorCompletion::Rename(future.await) }));
     }
-    pub async fn confirm_rename(&mut self, value: &JsString) -> Result<(), JsString> {
-        self.begin_rename(value);
-        std::future::poll_fn(|cx| self.poll_tasks(cx)).await
-    }
 
     fn begin_delete(&mut self, path: JsString) {
         let db = self.control_db_path.clone();

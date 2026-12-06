@@ -15,7 +15,7 @@
 
 ### Groups and executable availability
 - [x] `createCodingTools` returns read, bash, edit, and write tools; `createReadOnlyTools` returns read, grep, find, ls, outline, symbol, and references.
-- [x] `createReadOnlyToolDefinitions` and `createAllToolDefinitions` return their definitions in source order.
+- [x] `createAllToolDefinitions` returns its definitions in source order.
 - [x] If `code-index` is unavailable, hide only outline, symbol, and references. Injected code-index operations bypass the availability check.
 
 ## How it works

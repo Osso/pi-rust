@@ -17,15 +17,14 @@ use crate::core::session_control_db::agents::{
 };
 use crate::core::session_control_db::{
     AcquireAttachedRuntimeOwnershipInput, AcquireAttachedRuntimeOwnershipResult, CommitMultiAgentDetachMarkInput,
-    CommitMultiAgentDetachMarkResult, CommitMultiAgentLifecycleMutationInput, CommitMultiAgentSteeringDeliveryInput,
-    CommitMultiAgentSteeringDeliveryResult, CommitMultiAgentSteeringMutationInput,
-    CommitMultiAgentSteeringMutationResult, CommitMultiAgentTerminalMutationInput, CreateFailedMultiAgentChildInput,
-    CreateFailedMultiAgentChildResult, CreateMultiAgentAttachmentInput, CreateMultiAgentAttachmentResult,
-    CreateMultiAgentChildWithRuntimeOwnershipInput, CreateMultiAgentChildWithRuntimeOwnershipResult,
-    MultiAgentRuntimeOwnerIdentity, MultiAgentRuntimeOwnership, MultiAgentRuntimeOwnershipIdentity,
-    RecoverDeadMultiAgentRuntimeInput, RecoverDeadMultiAgentRuntimeResult, SupervisorRuntimeOwnership,
-    acquire_attached_runtime_ownership, commit_multi_agent_detach_mark, commit_multi_agent_lifecycle_mutation,
-    commit_multi_agent_steering_delivery, commit_multi_agent_steering_mutation, commit_multi_agent_terminal_mutation,
+    CommitMultiAgentDetachMarkResult, CommitMultiAgentLifecycleMutationInput, CommitMultiAgentSteeringDeliveryResult,
+    CommitMultiAgentSteeringMutationInput, CommitMultiAgentSteeringMutationResult,
+    CommitMultiAgentTerminalMutationInput, CreateFailedMultiAgentChildInput, CreateFailedMultiAgentChildResult,
+    CreateMultiAgentAttachmentInput, CreateMultiAgentAttachmentResult, CreateMultiAgentChildWithRuntimeOwnershipInput,
+    CreateMultiAgentChildWithRuntimeOwnershipResult, MultiAgentRuntimeOwnerIdentity, MultiAgentRuntimeOwnership,
+    MultiAgentRuntimeOwnershipIdentity, RecoverDeadMultiAgentRuntimeInput, RecoverDeadMultiAgentRuntimeResult,
+    SupervisorRuntimeOwnership, acquire_attached_runtime_ownership, commit_multi_agent_detach_mark,
+    commit_multi_agent_lifecycle_mutation, commit_multi_agent_steering_mutation, commit_multi_agent_terminal_mutation,
     create_failed_multi_agent_child, create_multi_agent_attachment, create_multi_agent_child_with_runtime_ownership,
     read_multi_agent_agent, reconcile_dead_detached_agent_runtimes, recover_dead_multi_agent_runtime,
 };
@@ -260,30 +259,6 @@ impl LifecycleCoordinator {
         input: &OwnedLifecycleCommandInput,
     ) -> Result<LifecycleCommandResult, ControlDbError> {
         self.commit_reserved_lifecycle(input, "running", None, true)
-    }
-
-    pub fn acknowledge_steering_delivery(
-        &self,
-        input: &SteeringDeliveryCommandInput,
-    ) -> Result<SteeringCommandResult, ControlDbError> {
-        let Some(identity) = self.read_ownership_identity(&input.ownership, &input.agent.id, true) else {
-            return Ok(SteeringCommandResult::Err {
-                error: SteeringCommandError::MutationMismatch,
-            });
-        };
-        Ok(commit_multi_agent_steering_delivery(
-            &self.options.control_db_path,
-            &CommitMultiAgentSteeringDeliveryInput {
-                session_path: self.options.session_path.clone(),
-                agent_id: input.agent.id.clone(),
-                process_identity: identity.process_identity,
-                owner: identity.owner,
-                requested_lifecycle: "running".to_owned(),
-                updated_at: self.now(),
-                message_id: input.message_id.clone(),
-            },
-        )?
-        .into())
     }
 
     pub fn request_steering(&self, input: &SteeringCommandInput) -> Result<SteeringCommandResult, ControlDbError> {

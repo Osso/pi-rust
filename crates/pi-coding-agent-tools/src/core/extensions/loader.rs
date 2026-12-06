@@ -573,16 +573,6 @@ pub async fn discover_and_load_extensions(
         .await
 }
 
-/// Convenience: create the API used by inline test extensions.
-pub fn create_extension_api(
-    extension: Extension,
-    runtime: ExtensionRuntime,
-    cwd: &JsString,
-    event_bus: Arc<dyn EventBus>,
-) -> ExtensionApi {
-    ExtensionApi::new(extension, runtime, cwd.to_owned(), event_bus)
-}
-
 /// Re-exported helper used by extension registries building commands.
 pub fn command_handler<F>(handler: F) -> CommandHandler
 where

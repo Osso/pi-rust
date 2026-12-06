@@ -1,6 +1,6 @@
 //! Ported from `coding-agent/src/modes/interactive/components/settings-selector.ts`.
 
-use std::cell::{Cell, Ref, RefCell, RefMut};
+use std::cell::{Cell, RefCell, RefMut};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
@@ -807,10 +807,6 @@ impl SettingsSelectorComponent {
             ]),
             settings_list,
         }
-    }
-
-    pub fn get_settings_list(&self) -> Ref<'_, SettingsList> {
-        self.settings_list.borrow()
     }
 
     pub fn get_settings_list_mut(&mut self) -> RefMut<'_, SettingsList> {
