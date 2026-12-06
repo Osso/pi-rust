@@ -88,7 +88,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/runtime.rs` — public request routing, runtime handles, formatting and artifact roots.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/agent_name_tool.rs` and `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` — main-thread rename registration, validation and persisted display-name update.
-- `attach_session_lookup.rs`, `session_factories.rs`, `end_design_tool.rs`, `spawn_attach_runtime.rs` — session-ID discovery/model restoration, child construction, conditional design handoff, profile admission, attachments and recovery.
+- `attach_session_lookup.rs`, `session_factories.rs`, `end_design_tool.rs`, `spawn_attach_runtime.rs` (with `spawn_attach_runtime/{spawn_validation,attach,recovery}.rs`) — session-ID discovery/model restoration, child construction, conditional design handoff, profile admission, attachments and recovery.
 - `dispatch_runtime.rs`, `control_runtime.rs`, `lifecycle_runtime.rs` — dispatch lifetime, cancellation, steering and terminal publication.
 - `remote_child_session.rs` — remote child start, attach, grant delivery, and cleanup through the [shared store](server-remote-grant-storage.md).
 - `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` and `shared.rs` — transient one-start admission and the persisted consultation marker carried by `AgentNode.extra`.
