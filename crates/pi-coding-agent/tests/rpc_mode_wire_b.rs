@@ -915,6 +915,54 @@ fn rpc_call_tool_returns_success_and_inactive_responses() {
 }
 
 #[test]
+fn rpc_cycle_model_backward_selects_previous_scoped_model() {
+    let config = tempfile::tempdir().unwrap();
+    let models_json = config.path().join("models.json");
+    std::fs::write(
+        &models_json,
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","apiKey":"fixture-key","models":[{"id":"first","name":"First"},{"id":"middle","name":"Middle"},{"id":"last","name":"Last"}]}}}"#,
+    )
+    .unwrap();
+    let mut s = Session::start_with(&[("PI_HARNESS_MODELS_JSON", models_json.to_str().unwrap())]);
+    let scope = s
+        .command(json!({"id":"scope","type":"set_scoped_models","models":["local/first","local/middle","local/last"]}));
+    assert_eq!(scope["success"], true, "{scope}");
+    let selected = s.command(json!({"id":"set","type":"set_model","provider":"local","modelId":"middle"}));
+    assert_eq!(selected["success"], true, "{selected}");
+    for (direction, expected) in [
+        (Some("backward"), "first"),
+        (Some("backward"), "last"),
+        (Some("forward"), "first"),
+        (None, "middle"),
+    ] {
+        let mut command = json!({"id":"cycle","type":"cycle_model"});
+        if let Some(direction) = direction {
+            command["direction"] = json!(direction);
+        }
+        let result = s.command(command);
+        assert_eq!(result["success"], true, "{result}");
+        assert_eq!(result["data"]["model"]["id"], expected);
+        assert_eq!(result["data"]["isScoped"], true);
+        let state = s.command(json!({"id":"state","type":"get_state"}));
+        assert_eq!(state["data"]["model"]["id"], expected);
+    }
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+#[test]
+fn rpc_cycle_model_rejects_invalid_direction() {
+    let mut s = Session::start();
+    for direction in [json!("sideways"), json!(17), Value::Null] {
+        let response = s.command(json!({"id":"cycle","type":"cycle_model","direction":direction}));
+        assert_eq!(response["success"], false, "{response}");
+        assert!(response["error"].as_str().unwrap().contains("direction"), "{response}");
+    }
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+#[test]
 fn rpc_model_commands_return_registry_models_unchanged() {
     const KEPT_COMPAT: &str = r#""compat":{"zeta":"z","supportsStore":false,"alpha":[1]}"#;
     let config = tempfile::tempdir().expect("models.json dir");

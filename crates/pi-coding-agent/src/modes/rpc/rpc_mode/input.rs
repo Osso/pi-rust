@@ -508,14 +508,26 @@ async fn dispatch_model(
             session.set_model(selected.clone()).await?;
             Ok(Some(js_json::to_value(&selected).expect("model must serialize")))
         }
-        "cycle_model" => Ok(Some(
-            session
-                .cycle_model(CycleDirection::Forward)
-                .await?
-                .map_or(JsValue::Null, |result| {
+        "cycle_model" => {
+            let direction = command
+                .get("direction")
+                .map(|_| {
+                    core_choice_field(
+                        command,
+                        "direction",
+                        "cycle_model.direction",
+                        "forward or backward",
+                        "Invalid direction",
+                    )
+                })
+                .transpose()?
+                .unwrap_or(CycleDirection::Forward);
+            Ok(Some(
+                session.cycle_model(direction).await?.map_or(JsValue::Null, |result| {
                     js_json::to_value(&result).expect("cycle result must serialize")
                 }),
-        )),
+            ))
+        }
         "get_available_models" => {
             let models = session
                 .model_registry()

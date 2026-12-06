@@ -863,7 +863,7 @@ impl RpcClient {
     }
 
     pub async fn cycle_model(&self) -> Result<Option<CycleModelResult>, RpcClientError> {
-        let response = self.send(RpcCommandBody::CycleModel).await?;
+        let response = self.send(RpcCommandBody::CycleModel { direction: None }).await?;
         response_data(response, "cycle_model")
     }
 

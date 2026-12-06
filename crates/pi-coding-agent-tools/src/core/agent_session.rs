@@ -2,7 +2,7 @@
 
 use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::types::Model;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// `ModelCycleResult`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -15,7 +15,8 @@ pub struct ModelCycleResult {
 }
 
 /// Direction for `AgentSession::cycle_model`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CycleDirection {
     Forward,
     Backward,

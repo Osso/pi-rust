@@ -1,5 +1,6 @@
 use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::types::{ImageContent, Modality, Model, ModelCost, ProviderId};
+use pi_coding_agent::core::agent_session::CycleDirection;
 use pi_coding_agent::core::source_info::{SourceInfo, SourceOrigin, SourceScope};
 use pi_coding_agent::modes::rpc::{
     ExtensionUiRequestTag, ExtensionUiResponseTag, NotifyType, QueueMode, RpcCommand, RpcCommandBody,
@@ -109,7 +110,10 @@ fn parses_every_state_model_and_thinking_command() {
             model_id: "m".into(),
         }
     );
-    assert_eq!(parse(r#"{"type":"cycle_model"}"#).body, RpcCommandBody::CycleModel);
+    assert_eq!(
+        parse(r#"{"type":"cycle_model"}"#).body,
+        RpcCommandBody::CycleModel { direction: None }
+    );
     assert_eq!(
         parse(r#"{"type":"get_available_models"}"#).body,
         RpcCommandBody::GetAvailableModels
@@ -126,6 +130,30 @@ fn parses_every_state_model_and_thinking_command() {
     );
     // Frozen rpc-types.ts:20-79 has no available-thinking-level command.
     assert!(serde_json::from_str::<RpcCommand>(r#"{"type":"get_available_thinking_levels"}"#).is_err());
+}
+
+#[test]
+fn cycle_model_direction_wire_round_trip_and_validation() {
+    for (line, direction) in [
+        (r#"{"type":"cycle_model"}"#, None),
+        (
+            r#"{"type":"cycle_model","direction":"forward"}"#,
+            Some(CycleDirection::Forward),
+        ),
+        (
+            r#"{"type":"cycle_model","direction":"backward"}"#,
+            Some(CycleDirection::Backward),
+        ),
+    ] {
+        let body = parse(line).body;
+        assert_eq!(body, RpcCommandBody::CycleModel { direction });
+        assert_eq!(serialize_command(body, None), line);
+    }
+    for direction in [json!("sideways"), json!(17), Value::Null] {
+        let line = json!({"type":"cycle_model","direction":direction}).to_string();
+        let error = serde_json::from_str::<RpcCommand>(&line).unwrap_err();
+        assert!(error.to_string().contains("direction"), "{error}");
+    }
 }
 
 #[test]

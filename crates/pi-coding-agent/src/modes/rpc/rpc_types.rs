@@ -4,6 +4,7 @@
 //! session events leave as JSON lines on stdout. Field order follows the
 //! TypeScript object literals so serialized lines stay byte-identical.
 
+use crate::core::agent_session::CycleDirection;
 use crate::core::extensions::types::{ExtensionUiQuestion, ExtensionUiQuestionReview};
 use crate::core::multi_agent_store::AgentSnapshot;
 pub use pi_agent_core::harness::QueueMode;
@@ -86,7 +87,10 @@ pub enum RpcCommandBody {
         provider: JsString,
         model_id: JsString,
     },
-    CycleModel,
+    CycleModel {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        direction: Option<CycleDirection>,
+    },
     GetAvailableModels,
 
     // Thinking
@@ -260,7 +264,12 @@ fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
             provider: command_field(value, "provider")?,
             model_id: command_field(value, "modelId")?,
         },
-        "cycle_model" => Body::CycleModel,
+        "cycle_model" => Body::CycleModel {
+            direction: value
+                .get("direction")
+                .map(|_| command_field(value, "direction").map_err(|error| format!("Invalid direction: {error}")))
+                .transpose()?,
+        },
         "get_available_models" => Body::GetAvailableModels,
         "set_thinking_level" => Body::SetThinkingLevel {
             level: command_field(value, "level")?,
@@ -371,7 +380,7 @@ impl RpcCommandBody {
             Self::GetProjectTrust => "get_project_trust",
             Self::SetProjectTrust { .. } => "set_project_trust",
             Self::SetModel { .. } => "set_model",
-            Self::CycleModel => "cycle_model",
+            Self::CycleModel { .. } => "cycle_model",
             Self::GetAvailableModels => "get_available_models",
             Self::SetThinkingLevel { .. } => "set_thinking_level",
             Self::CycleThinkingLevel => "cycle_thinking_level",
