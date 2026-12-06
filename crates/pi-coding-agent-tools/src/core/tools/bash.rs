@@ -355,9 +355,7 @@ async fn exec_local(
                 break None;
             }
             () = super::wait_for_abort(options.signal.as_ref()) => {
-                if let Some(pid) = child_pid {
-                    kill_process_tree(pid);
-                }
+                kill_local_bash_process_tree(child_pid);
                 break Some((&mut wait).await);
             }
             () = super::wait_for_abort(detach_signal), if !detach_handled && detach_signal.is_some() => {
@@ -374,17 +372,13 @@ async fn exec_local(
                     continue;
                 }
                 timed_out = true;
-                if let Some(pid) = child_pid {
-                    kill_process_tree(pid);
-                }
+                kill_local_bash_process_tree(child_pid);
                 break Some((&mut wait).await);
             }
         }
     };
 
-    if let Some(poller) = poller.take() {
-        poller.task.abort();
-    }
+    abort_local_bash_output_poller(poller);
     if detached.is_some() {
         transfer_local_bash_timeout(deadline, child_pid, timeout_handle.as_ref());
         return Ok(BashExecResult {
@@ -401,6 +395,18 @@ async fn exec_local(
         timed_out,
         adoption_error,
     )
+}
+
+fn abort_local_bash_output_poller(poller: Option<DurableOutputPoller>) {
+    if let Some(poller) = poller {
+        poller.task.abort();
+    }
+}
+
+fn kill_local_bash_process_tree(child_pid: Option<u32>) {
+    if let Some(pid) = child_pid {
+        kill_process_tree(pid);
+    }
 }
 
 async fn spawn_local_bash_child(
