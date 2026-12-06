@@ -477,6 +477,69 @@ async fn native_gap_observer_rpc_policy() {
     fixture.stop(&mut server).await;
 }
 
+#[tokio::test]
+async fn server_control_forwards_compaction_summary_commands() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.seed_ended_session("summary-edit");
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let mut contents = std::fs::read_to_string(&path).unwrap();
+    contents.push_str(&format!("{}\n", json!({"type":"compaction","id":"compact","parentId":"second","timestamp":now,"summary":"old summary","firstKeptEntryId":"first","tokensBefore":1000})));
+    std::fs::write(&path, contents).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let session = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"resume","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":"summary-edit"}),
+        )
+        .await,
+    )["session"]
+        .clone();
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"}),
+        )
+        .await,
+    );
+    let reply = daemon_rpc(
+        &mut client,
+        &session,
+        json!({"id":"save","type":"update_compaction_summary","entryId":"compact","summary":"updated via server"}),
+    )
+    .await;
+    assert_eq!(
+        reply["response"],
+        json!({"id":"save","type":"response","command":"update_compaction_summary","success":true})
+    );
+    let reply = daemon_rpc(
+        &mut client,
+        &session,
+        json!({"id":"load","type":"materialize_compaction_summary","entryId":"compact"}),
+    )
+    .await;
+    assert_eq!(reply["response"]["success"], false);
+    assert!(
+        reply["response"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("no provider-native checkpoint"),
+        "{reply}"
+    );
+    let reply = daemon_rpc(
+        &mut client,
+        &session,
+        json!({"id":"abort","type":"abort_compaction_summary_materialization"}),
+    )
+    .await;
+    assert_eq!(
+        reply["response"],
+        json!({"id":"abort","type":"response","command":"abort_compaction_summary_materialization","success":true})
+    );
+    assert!(std::fs::read_to_string(path).unwrap().contains("updated via server"));
+    fixture.stop(&mut server).await;
+}
+
 async fn start_controlled_session(
     fixture: &RealDaemonFixture,
     client: &mut tokio::io::BufReader<UnixStream>,
