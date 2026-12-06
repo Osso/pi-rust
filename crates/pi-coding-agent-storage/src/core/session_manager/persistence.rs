@@ -1,0 +1,165 @@
+use super::*;
+
+impl SessionManager {
+    pub(super) fn set_label(&mut self, target_id: &JsString, label: &JsString, timestamp: &JsString) {
+        if let Some(existing) = self.labels_by_id.iter_mut().find(|(id, _)| id == target_id) {
+            existing.1 = label.to_owned();
+        } else {
+            self.labels_by_id.push((target_id.to_owned(), label.to_owned()));
+        }
+        if let Some(existing) = self.label_timestamps_by_id.iter_mut().find(|(id, _)| id == target_id) {
+            existing.1 = timestamp.to_owned();
+        } else {
+            self.label_timestamps_by_id
+                .push((target_id.to_owned(), timestamp.to_owned()));
+        }
+    }
+
+    pub(super) fn remove_label(&mut self, target_id: &JsString) {
+        self.labels_by_id.retain(|(id, _)| id != target_id);
+        self.label_timestamps_by_id.retain(|(id, _)| id != target_id);
+    }
+
+    pub(super) fn label(&self, target_id: &JsString) -> Option<&JsString> {
+        self.labels_by_id
+            .iter()
+            .find(|(id, _)| id == target_id)
+            .map(|(_, label)| label)
+    }
+
+    pub(super) fn rewrite_file(&self) -> Result<(), SessionManagerError> {
+        self.rewrite_file_with_entries(&self.file_entries)
+    }
+
+    pub(super) fn rewrite_file_with_entries(&self, entries: &[FileEntry]) -> Result<(), SessionManagerError> {
+        if !self.persist {
+            return Ok(());
+        }
+        let Some(session_file) = self.session_file.as_ref() else {
+            return Ok(());
+        };
+        self.write_entries(session_file, entries, false)
+    }
+
+    pub(super) fn write_entries(
+        &self,
+        file_path: &JsString,
+        entries: &[FileEntry],
+        create_new: bool,
+    ) -> Result<(), SessionManagerError> {
+        let mut options = OpenOptions::new();
+        options.write(true);
+        if create_new {
+            options.create_new(true);
+        } else {
+            options.create(true).truncate(true);
+        }
+        let mut file = options
+            .open(encode_node_utf8(file_path))
+            .map_err(|cause| filesystem_error(cause, "open", file_path))?;
+        for entry in entries {
+            let line = serialize_session_entry_for_persistence(entry)?;
+            writeln!(file, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn has_conversation(&self) -> bool {
+        self.file_entries.iter().any(|entry| match entry {
+            FileEntry::Header(_) | FileEntry::Json(_) => false,
+            FileEntry::Entry(entry) => entry.message().is_some_and(|message| {
+                let role = message.role();
+                role == "user" || role == "assistant"
+            }),
+        })
+    }
+
+    pub(super) fn append_to_file(
+        &mut self,
+        session_file: &JsString,
+        entry: &SessionEntry,
+    ) -> Result<(), SessionManagerError> {
+        if self.unterminated_session_file.as_ref() == Some(session_file) {
+            terminate_trailing_line(session_file)?;
+            self.unterminated_session_file = None;
+        }
+        let line = serialize_session_entry_for_persistence(&FileEntry::Entry(entry.clone()))?;
+        let mut file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(encode_node_utf8(session_file))
+            .map_err(|cause| filesystem_error(cause, "open", session_file))?;
+        writeln!(file, "{line}").map_err(|cause| filesystem_error(cause, "write", session_file))?;
+        Ok(())
+    }
+
+    pub(super) fn persist_entry(&mut self, entry: &SessionEntry) -> Result<(), SessionManagerError> {
+        if !self.persist {
+            return Ok(());
+        }
+        let Some(session_file) = self.session_file.clone() else {
+            return Ok(());
+        };
+        if self.flushed {
+            self.append_to_file(&session_file, entry)?;
+        } else if self.has_conversation() {
+            self.write_entries(&session_file, &self.file_entries, true)?;
+            self.flushed = true;
+        }
+        Ok(())
+    }
+
+    pub(super) fn append_entry(&mut self, entry: SessionEntry) -> Result<JsString, SessionManagerError> {
+        let affects_info = affects_session_info(&entry);
+        if affects_info {
+            self.initialize_session_info_accumulator()?;
+        }
+        let id = entry.id().unwrap_or_else(|| empty_js_string()).to_owned();
+        if entry.entry_type() == "message" {
+            self.message_identities.insert(id.clone(), AgentMessageIdentity::new());
+        }
+        let previous_leaf = self.leaf_id.clone();
+        self.file_entries.push(FileEntry::Entry(entry.clone()));
+        let position = self.file_entries.len() - 1;
+        self.by_id.insert(id.clone(), position);
+        self.leaf_id = Some(id.clone());
+        if let Err(error) = self.persist_entry(&entry) {
+            self.file_entries.pop();
+            self.by_id.remove(&id);
+            if entry.entry_type() == "message" {
+                self.message_identities.remove(&id);
+            }
+            self.leaf_id = previous_leaf;
+            return Err(error);
+        }
+        if affects_info {
+            if let Some(accumulator) = &mut self.session_info_accumulator {
+                apply_session_info_entry(accumulator, &entry);
+            }
+            self.write_metadata_snapshot()?;
+        }
+        Ok(id)
+    }
+
+    pub(super) fn rewrite_updated_compaction_entry(
+        &self,
+        updated_entry: &SessionEntry,
+    ) -> Result<(), SessionManagerError> {
+        if !self.persist || !self.flushed {
+            return self.rewrite_file();
+        }
+        let Some(session_file) = self.session_file.as_ref() else {
+            return self.rewrite_file();
+        };
+        let mut entries = load_entries_from_file(session_file)?;
+        for persisted_entry in &mut entries {
+            if persisted_entry
+                .entry()
+                .is_some_and(|entry| entry.id() == updated_entry.id())
+            {
+                *persisted_entry = FileEntry::Entry(updated_entry.clone());
+            }
+        }
+        self.rewrite_file_with_entries(&entries)
+    }
+}
