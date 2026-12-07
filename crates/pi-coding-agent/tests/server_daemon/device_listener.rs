@@ -324,9 +324,11 @@ async fn device_listener_caps_remembered_nonces_and_rejects_new_ones_when_full()
     let (mut server, mut admin) = fixture.start().await;
     let flooder = DeviceKey::generate();
     let phone = DeviceKey::fixture();
-    approve(&mut admin, TEST_FINGERPRINT).await;
     let mut client = connect_device(address).await;
-    for nonce in 0..1024 {
+    let result = signed(&mut client, &phone, hello("pair", 0)).await;
+    assert_failure(&result, &json!("pair"), "hello", "device_not_approved");
+    approve(&mut admin, TEST_FINGERPRINT).await;
+    for nonce in 0..1023 {
         let result = signed(&mut client, &flooder, hello(&format!("flood-{nonce}"), nonce)).await;
         assert_eq!(result["error"]["code"], "device_not_approved", "{result}");
     }
@@ -334,6 +336,7 @@ async fn device_listener_caps_remembered_nonces_and_rejects_new_ones_when_full()
     assert_failure(&result, &json!("replayed"), "hello", "replay");
     let result = signed(&mut client, &flooder, hello("full", 5000)).await;
     assert_failure(&result, &json!("full"), "hello", "rate_limited");
+    assert_eq!(result["error"]["message"], "Too many device requests");
     let result = signed(&mut client, &phone, hello("approved-full", 5001)).await;
     assert_failure(&result, &json!("approved-full"), "hello", "rate_limited");
     fixture.stop(&mut server).await;

@@ -22,6 +22,7 @@ use super::server_device_frames::VerifiedDeviceFrame;
 
 const MAX_PENDING: usize = 16;
 const NONCE_WINDOW: Duration = Duration::from_secs(120);
+const MAX_NONCES: usize = 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -74,6 +75,21 @@ struct RecentNonces {
     order: VecDeque<(Instant, Nonce)>,
 }
 
+enum NonceError {
+    Replay,
+    Full,
+}
+
+impl NonceError {
+    fn response(self, request: &JsObject) -> JsValue {
+        let (code, message) = match self {
+            Self::Replay => ("replay", "Device nonce was already used"),
+            Self::Full => ("rate_limited", "Too many device requests"),
+        };
+        failure_frame(request, code, message, None)
+    }
+}
+
 impl RecentNonces {
     fn expire(&mut self, now: Instant) {
         while self
@@ -87,13 +103,17 @@ impl RecentNonces {
         }
     }
 
-    fn record(&mut self, now: Instant, nonce: Nonce) -> bool {
+    fn record(&mut self, now: Instant, nonce: Nonce) -> Result<(), NonceError> {
         self.expire(now);
-        if !self.seen.insert(nonce.clone()) {
-            return false;
+        if self.seen.contains(&nonce) {
+            return Err(NonceError::Replay);
         }
+        if self.seen.len() == MAX_NONCES {
+            return Err(NonceError::Full);
+        }
+        self.seen.insert(nonce.clone());
         self.order.push_back((now, nonce));
-        true
+        Ok(())
     }
 }
 
@@ -269,14 +289,10 @@ impl DeviceConnection<'_> {
         source_ip: IpAddr,
     ) -> Result<JsObject, JsValue> {
         let nonce = (frame.fingerprint.clone(), frame.nonce.clone());
-        if !devices.nonces.record(Instant::now(), nonce) {
-            return Err(failure_frame(
-                &frame.request,
-                "replay",
-                "Device nonce was already used",
-                None,
-            ));
-        }
+        devices
+            .nonces
+            .record(Instant::now(), nonce)
+            .map_err(|error| error.response(&frame.request))?;
         devices
             .connections
             .get_mut(&self.id)

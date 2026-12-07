@@ -28,7 +28,7 @@ Checks, in this order; the first failure answers with the request `id` when it c
 - [x] Signature does not verify over `payload` with `key` → `bad_signature`.
 - [x] `|now - ts| > 60 s` → `stale_request`.
 - [x] `nonce` already seen for this key within the last 120 s → `replay`. Keep seen nonces per key in memory and expire them after 120 s.
-- [ ] Remember at most 1024 nonces across all keys. When full, a new nonce → `rate_limited` / `Too many device requests`, without recording it, until entries expire.
+- [x] Remember at most 1024 nonces across all keys. When full, a new nonce → `rate_limited` / `Too many device requests`, without recording it, until entries expire.
 - [x] Key not approved → `device_not_approved`, with response-level `data: { "fingerprint": "SHA256:<unpadded base64 of SHA-256(SPKI DER)>" }`, and record or refresh a pending request (below).
 - [x] `type` not in the device allowlist → `forbidden`.
 - [x] Otherwise dispatch exactly as a normal client request, including `hostId` routing to spokes and the subscriptions `list_questions` / `list_machines` / `list_sessions` create.
