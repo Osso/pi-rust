@@ -4206,3 +4206,225 @@ fn existing_v15_names_update_without_reentering_lifecycle_migrations() {
         .expect("version");
     assert_eq!(version, 15);
 }
+
+fn open_empty_cleanup_fixture(
+    root: &std::path::Path,
+    id: &str,
+    relative: &str,
+    message: bool,
+) -> pi_coding_agent::core::session_manager::SessionManager {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let header =
+        serde_json::json!({"type":"session","version":3,"id":id,"cwd":root,"timestamp":"2026-10-23T00:00:00.000Z"});
+    let mut transcript = format!("{header}\n");
+    if message {
+        transcript.push_str(&format!("{}\n", serde_json::json!({"type":"message","id":"m1","parentId":null,"timestamp":"2026-10-23T00:00:00.000Z","message":{"role":"user","content":"keep","timestamp":1}})));
+    }
+    std::fs::write(&path, transcript).unwrap();
+    pi_coding_agent::core::session_manager::SessionManager::open(
+        &path.to_str().unwrap().into(),
+        Some(&root.to_str().unwrap().into()),
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn empty_cleanup_preserves_guarded_transcripts_and_metadata() {
+    use pi_coding_agent::core::empty_session_cleanup::remove_abandoned_empty_session;
+    use pi_coding_agent::core::session_manager::SessionManager;
+    for (id, relative, same_target, message) in [
+        ("ordinary", "session.jsonl", true, false),
+        ("supervisor", "session.jsonl", false, false),
+        ("architect", "session.jsonl", false, false),
+        ("ordinary", "architect-sessions/session.jsonl", false, false),
+        ("ordinary", "x\\supervisor-sessions\\session.jsonl", false, false),
+        ("ordinary", "session.jsonl", false, true),
+    ] {
+        let (root, db) = temp_db();
+        let mut manager = open_empty_cleanup_fixture(root.path(), id, relative, message);
+        let db = JsString::from(db);
+        manager
+            .set_metadata_control_db_path(Some(&db), Default::default())
+            .unwrap();
+        let path = root.path().join(relative);
+        let file = JsString::from(path.to_str().unwrap());
+        let bytes = std::fs::read(&path).unwrap();
+        let before = read_session_metadata(&db, &file).unwrap().unwrap();
+        let target = same_target.then(|| JsString::from(root.path().join("./session.jsonl").to_str().unwrap()));
+        remove_abandoned_empty_session(&manager, target.as_ref()).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes, "{id} {relative}");
+        assert_eq!(read_session_metadata(&db, &file).unwrap().unwrap().id, before.id);
+    }
+    let (root, db) = temp_db();
+    let mut manager = open_empty_cleanup_fixture(root.path(), "ordinary", "session.jsonl", false);
+    let file = root.path().join("session.jsonl");
+    let bytes = std::fs::read(&file).unwrap();
+    for db_path in [None, Some(JsString::from(""))] {
+        manager
+            .set_metadata_control_db_path(db_path.as_ref(), Default::default())
+            .unwrap();
+        remove_abandoned_empty_session(&manager, None).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    }
+    let mut manager = SessionManager::in_memory(Some(&root.path().to_str().unwrap().into()), None).unwrap();
+    manager
+        .set_metadata_control_db_path(Some(&JsString::from(&db)), Default::default())
+        .unwrap();
+    remove_abandoned_empty_session(&manager, None).unwrap();
+    assert!(!std::path::Path::new(&db).exists());
+}
+
+#[test]
+fn empty_cleanup_removes_metadata_before_unlink_and_handles_missing_file() {
+    use pi_coding_agent::core::empty_session_cleanup::remove_abandoned_empty_session;
+    use pi_js_compat::abort::AbortReason;
+    for state in ["present", "missing", "directory", "db-error"] {
+        let (root, db) = temp_db();
+        let db = JsString::from(db);
+        let mut manager = open_empty_cleanup_fixture(root.path(), "ordinary", "session.jsonl", false);
+        manager
+            .set_metadata_control_db_path(Some(&db), Default::default())
+            .unwrap();
+        let file = manager.get_session_file().unwrap().clone();
+        let path = root.path().join("session.jsonl");
+        assert!(read_session_metadata(&db, &file).unwrap().is_some());
+        match state {
+            "missing" => std::fs::remove_file(&path).unwrap(),
+            "directory" => {
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(&path).unwrap();
+            }
+            "db-error" => {
+                let conn = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(&db)).unwrap();
+                conn.execute_batch("CREATE TRIGGER refuse_cleanup BEFORE DELETE ON session_metadata BEGIN SELECT RAISE(ABORT, 'fixture removal refused'); END;").unwrap();
+            }
+            _ => {}
+        }
+        let result = remove_abandoned_empty_session(&manager, None);
+        match state {
+            "directory" => {
+                let error = result.unwrap_err();
+                let AbortReason::Error(native) = error.thrown_value() else {
+                    panic!("expected native error: {error:?}")
+                };
+                let value = native.value();
+                assert_eq!(value.get("code").unwrap().as_string().unwrap(), "EISDIR");
+                assert_eq!(value.get("syscall").unwrap().as_string().unwrap(), "unlink");
+                assert_eq!(value.get("path").unwrap().as_string().unwrap(), &file);
+                assert!(path.is_dir());
+                assert!(read_session_metadata(&db, &file).unwrap().is_none());
+            }
+            "db-error" => {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .message
+                        .to_utf8_lossy()
+                        .contains("fixture removal refused")
+                );
+                assert!(path.is_file());
+                assert!(read_session_metadata(&db, &file).unwrap().is_some());
+            }
+            _ => {
+                result.unwrap();
+                assert!(!path.exists());
+                assert!(read_session_metadata(&db, &file).unwrap().is_none());
+            }
+        }
+    }
+}
+
+fn empty_cleanup_metadata(root: &std::path::Path, id: &str, relative: &str) -> WritableSessionMetadata {
+    let path = root.join(relative);
+    let mut row = metadata(path.to_str().unwrap(), id, None);
+    row.cwd = root.to_str().unwrap().into();
+    row.message_count = 0;
+    row.first_message = "".into();
+    row
+}
+
+#[test]
+fn empty_cleanup_sweep_keeps_non_candidates_and_live_sessions() {
+    use pi_coding_agent::core::empty_session_cleanup::sweep_abandoned_empty_sessions;
+    let (root, db) = temp_db();
+    let db = JsString::from(db);
+    for id in [
+        "absent",
+        "dead",
+        "zero",
+        "live",
+        "existing",
+        "supervisor",
+        "resident-path",
+        "has-message",
+        "archived",
+        "subagent",
+    ] {
+        let relative = if id == "resident-path" {
+            "architect-sessions/session.jsonl".to_owned()
+        } else {
+            format!("{id}.jsonl")
+        };
+        let mut row = empty_cleanup_metadata(root.path(), id, &relative);
+        match id {
+            "has-message" => row.message_count = 1,
+            "archived" => row.archived_at = Some("2026-10-24T00:00:00.000Z".into()),
+            "subagent" => row.is_subagent = Some(true),
+            "existing" => std::fs::write(root.path().join(relative), "fixture").unwrap(),
+            _ => {}
+        }
+        write_session_metadata(&db, &row).unwrap();
+        let pid = match id {
+            "zero" => 0,
+            "live" => std::process::id(),
+            "dead" => i32::MAX as u32,
+            _ => continue,
+        };
+        let mut health = empty_session_health(id, "2026-10-23T00:00:00.000Z");
+        health.pid = Some(pid);
+        write_session_health(&db, &health).unwrap();
+    }
+    assert_eq!(sweep_abandoned_empty_sessions(&db).unwrap(), 3);
+    let mut ids: Vec<_> = list_session_metadata(&db)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            "archived",
+            "existing",
+            "has-message",
+            "live",
+            "resident-path",
+            "subagent",
+            "supervisor"
+        ]
+        .map(JsString::from)
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("existing.jsonl")).unwrap(),
+        "fixture"
+    );
+}
+
+#[test]
+fn empty_cleanup_sweep_selects_all_before_deleting_any() {
+    use pi_coding_agent::core::empty_session_cleanup::sweep_abandoned_empty_sessions;
+    let (root, db) = temp_db();
+    let db = JsString::from(db);
+    for id in ["first", "second"] {
+        write_session_metadata(&db, &empty_cleanup_metadata(root.path(), id, &format!("{id}.jsonl"))).unwrap();
+        let mut health = empty_session_health(id, "2026-10-23T00:00:00.000Z");
+        health.pid = Some(0);
+        write_session_health(&db, &health).unwrap();
+    }
+    let conn = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(&db)).unwrap();
+    conn.execute_batch(&format!("CREATE TRIGGER mark_remaining_live AFTER DELETE ON session_metadata BEGIN UPDATE session_health SET pid = {}; END;", std::process::id())).unwrap();
+    assert_eq!(sweep_abandoned_empty_sessions(&db).unwrap(), 2);
+    assert!(list_session_metadata(&db).unwrap().is_empty());
+}

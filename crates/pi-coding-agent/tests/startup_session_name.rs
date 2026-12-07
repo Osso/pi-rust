@@ -332,3 +332,55 @@ fn live_in_process_child_transcript_is_refused() {
     let reopened = run_cli(&second, &dirs);
     assert!(!reopened.stderr.contains("already open"), "{}", reopened.stderr);
 }
+
+#[test]
+fn empty_cleanup_cli_sweeps_before_selection_and_name_validation_except_without_supervisor() {
+    use pi_coding_agent::core::session_control_db::{WritableSessionMetadata, write_session_metadata};
+    for (no_supervisor, missing_selection) in [(false, false), (false, true), (true, false)] {
+        let dirs = setup();
+        let db = get_control_db_path(dirs.state_dir.to_str().unwrap());
+        let file = JsString::from(dirs.project_dir.join("abandoned.jsonl").to_str().unwrap());
+        let row: WritableSessionMetadata = serde_json::from_value(json!({
+                "id":"abandoned", "sessionPath":file, "cwd":dirs.project_dir,
+                "messageCount":0,"firstMessage":"","createdAt":"2026-10-23T00:00:00.000Z","modifiedAt":"2026-10-23T00:00:00.000Z"
+            })).unwrap();
+        write_session_metadata(&db, &row).unwrap();
+        let session = if missing_selection {
+            "not-a-real-session"
+        } else {
+            dirs.session_file.to_str().unwrap()
+        };
+        let args = if no_supervisor {
+            vec![
+                "--no-session",
+                "--no-supervisor",
+                "--model",
+                "missing-model",
+                "-p",
+                "hi",
+            ]
+        } else {
+            vec![
+                "--session",
+                session,
+                "--name",
+                "   ",
+                "--model",
+                "missing-model",
+                "-p",
+                "hi",
+            ]
+        };
+        let result = run_cli(&args, &dirs);
+        assert_eq!(result.code, 1, "{}", result.stderr);
+        let expected_error = if no_supervisor {
+            "missing-model"
+        } else if missing_selection {
+            "No session found matching 'not-a-real-session'"
+        } else {
+            "--name requires a non-empty value"
+        };
+        assert!(result.stderr.contains(expected_error), "{}", result.stderr);
+        assert_eq!(read_session_metadata(&db, &file).unwrap().is_some(), no_supervisor);
+    }
+}

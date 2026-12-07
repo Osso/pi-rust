@@ -4,27 +4,27 @@ Port frozen `core/empty-session-cleanup.ts`. [Traceability](../porting/traceabil
 
 ## Requirements
 
-- [ ] Explicit removal returns for absent/empty control DB or session file, same resolved target,
-  resident IDs/directories or any message entry (native test missing; the oracle test was deleted
-  in 5885d8c56).
-- [ ] Otherwise remove control metadata first; unlink a still-existing transcript second. Preserve
-  native failure records and prior side effects (native test missing; the oracle test was deleted
-  in 5885d8c56).
-- [ ] Sweep only DB-selected empty main candidates whose file is absent, which are not residents and
-  whose health has no truthy live Pi PID (native test missing; the oracle test was deleted in
-  5885d8c56).
-- [ ] Select the complete abandoned set before removing any rows; return the number selected
-  (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] Runtime teardown calls removal after beforeInvalidate and before dispose; cleanup failure
-  prevents disposal (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] CLI startup calls sweep before session selection/name validation unless noSupervisor is set
-  (native test missing).
+- [x] Explicit removal returns for absent/empty control DB or session file, same resolved target,
+  resident IDs/directories or any message entry.
+  Test: `session_control_db::empty_cleanup_preserves_guarded_transcripts_and_metadata`.
+- [x] Otherwise remove control metadata first; unlink a still-existing transcript second. Preserve
+  native failure records and prior side effects.
+  Test: `session_control_db::empty_cleanup_removes_metadata_before_unlink_and_handles_missing_file`.
+- [x] Sweep only DB-selected empty main candidates whose file is absent, which are not residents and
+  whose health has no truthy live Pi PID.
+  Test: `session_control_db::empty_cleanup_sweep_keeps_non_candidates_and_live_sessions`.
+- [x] Select the complete abandoned set before removing any rows; return the number selected.
+  Test: `session_control_db::empty_cleanup_sweep_selects_all_before_deleting_any`.
+- [x] Runtime teardown calls removal after beforeInvalidate and before dispose; cleanup failure
+  prevents disposal.
+  Test: `agent_session_runtime::empty_cleanup_teardown_preserves_hook_order_and_prevents_disposal_on_failure`.
+- [x] CLI startup calls sweep before session selection/name validation unless noSupervisor is set.
+  Test: `startup_session_name::empty_cleanup_cli_sweeps_before_selection_and_name_validation_except_without_supervisor`.
 
 ## Tests
 
-No surviving native test proves runtime teardown removes the persisted empty file and metadata
-before disposal. The oracle test was deleted in 5885d8c56, along with the removal and sweep matrix
-in `empty_session_cleanup.rs`. The CLI sweep ordering also lacks a native test.
+The removal guard test uses an in-memory session for the absent file case. Public session-manager
+operations resolve file paths, so they do not expose an empty file path.
 
 ## Exclusions
 

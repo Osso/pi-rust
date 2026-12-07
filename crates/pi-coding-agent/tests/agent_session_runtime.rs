@@ -2195,3 +2195,49 @@ async fn before_invalidate_error_skips_dispose_and_releases_gate_for_next_transi
     assert_ne!(harness.runtime.session().session_manager().get_session_id(), &id);
     assert!(context.cwd().is_err(), "successful transition disposes old context");
 }
+
+#[tokio::test]
+async fn empty_cleanup_teardown_preserves_hook_order_and_prevents_disposal_on_failure() {
+    for unlink_fails in [false, true] {
+        let harness = build_harness(false, false).await;
+        let session = harness.runtime.session();
+        let (file, db) = {
+            let mut manager = session.session_manager();
+            manager.persist_for_recovery().unwrap();
+            (
+                manager.get_session_file().unwrap().clone(),
+                manager.get_metadata_control_db_path().unwrap().clone(),
+            )
+        };
+        let context = session.extension_runner().create_context();
+        let hook_file = file.clone();
+        let hook_db = db.clone();
+        let called = Arc::new(AtomicBool::new(false));
+        let capture = called.clone();
+        harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
+            assert!(exists_sync(&hook_file), "cleanup must follow the hook");
+            assert!(read_session_metadata(&hook_db, &hook_file).unwrap().is_some());
+            capture.store(true, Ordering::SeqCst);
+            if unlink_fails {
+                let path = encode_node_utf8(&hook_file);
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(&path).unwrap();
+            }
+            Ok(())
+        })));
+        let result = harness.runtime.dispose().await;
+        assert!(called.load(Ordering::SeqCst));
+        assert!(read_session_metadata(&db, &file).unwrap().is_none());
+        if unlink_fails {
+            assert!(result.is_err());
+            assert!(context.cwd().is_ok(), "cleanup failure must prevent disposal");
+            std::fs::remove_dir(encode_node_utf8(&file)).unwrap();
+            harness.runtime.set_before_session_invalidate(None);
+            harness.runtime.dispose().await.unwrap();
+        } else {
+            result.unwrap();
+            assert!(!exists_sync(&file));
+        }
+        assert!(context.cwd().is_err());
+    }
+}
