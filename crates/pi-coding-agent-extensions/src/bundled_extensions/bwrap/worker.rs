@@ -73,6 +73,29 @@ fn promises_read_error(path: &Path) -> impl FnOnce(std::io::Error) -> String + '
     }
 }
 
+/// Follows a chain of symlinks whose final target does not exist yet, so a write through a
+/// dangling link is checked against where it would land rather than where the link sits.
+fn follow_dangling_symlinks(path: &Path) -> Result<PathBuf, String> {
+    const MAX_LINKS: usize = 40;
+    let mut current = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                let link = std::fs::read_link(&current).map_err(fs_error("readlink", &current))?;
+                current = match current.parent() {
+                    Some(parent) if link.is_relative() => parent.join(link),
+                    _ => link,
+                };
+            }
+            _ => return Ok(current),
+        }
+    }
+    Err(format!(
+        "ELOOP: too many symbolic links encountered, realpath '{}'",
+        path.display()
+    ))
+}
+
 fn read_nearest_existing_real_path(target: &Path) -> Result<PathBuf, String> {
     let mut current = target.parent().unwrap_or(target).to_path_buf();
     while current.parent().is_some() {
@@ -127,12 +150,13 @@ fn resolve_workspace_path(
             if !allow_missing || !is_missing_path_error(&error) {
                 return Err(fs_error("realpath", &resolved)(error));
             }
-            let real_parent = read_nearest_existing_real_path(&resolved)?;
-            if is_inside_workspace(&real_parent, &real_workspace) {
-                Ok(resolved)
-            } else {
-                Err(format!("sandbox path parent escapes workspace: {display}"))
+            let target = follow_dangling_symlinks(&resolved)?;
+            let real_parent = read_nearest_existing_real_path(&target)?;
+            if !is_inside_workspace(&real_parent, &real_workspace) {
+                let kind = if target == resolved { "parent" } else { "symlink" };
+                return Err(format!("sandbox path {kind} escapes workspace: {display}"));
             }
+            Ok(resolved)
         }
     }
 }

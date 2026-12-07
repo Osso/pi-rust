@@ -234,7 +234,7 @@ fn run_in_workspace(operation: &str, workspace: &Path, path: &str, content: Opti
 }
 
 #[test]
-fn worker_writes_never_leave_the_workspace_through_paths_or_symlinks() {
+fn worker_file_operations_never_leave_the_workspace_through_paths_or_symlinks() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");
     let outside = root.path().join("outside");
@@ -244,6 +244,8 @@ fn worker_writes_never_leave_the_workspace_through_paths_or_symlinks() {
     symlink(&outside, workspace.join("dir_link")).unwrap();
     symlink(outside.join("existing.txt"), workspace.join("file_link")).unwrap();
     symlink(workspace.join("inner"), workspace.join("inner_link")).unwrap();
+    symlink(outside.join("dangling.txt"), workspace.join("dangling_link")).unwrap();
+    symlink("inner/new_target.txt", workspace.join("inside_dangling")).unwrap();
 
     let outside_new = outside.join("new.txt");
     let escapes = [
@@ -256,6 +258,9 @@ fn worker_writes_never_leave_the_workspace_through_paths_or_symlinks() {
         ),
         ("writeFile", "../outside/new.txt", "sandbox path escapes workspace"),
         ("mkdir", "dir_link/sub", "sandbox path parent escapes workspace"),
+        ("writeFile", "dangling_link", "sandbox path symlink escapes workspace"),
+        ("readFile", "file_link", "sandbox path symlink escapes workspace"),
+        ("readFile", "../outside/existing.txt", "sandbox path escapes workspace"),
     ];
     for (operation, path, expected) in escapes {
         let error = run_in_workspace(operation, &workspace, path, Some("x")).unwrap_err();
@@ -263,12 +268,18 @@ fn worker_writes_never_leave_the_workspace_through_paths_or_symlinks() {
     }
     assert!(!outside_new.exists());
     assert!(!outside.join("sub").exists());
+    assert!(!outside.join("dangling.txt").exists());
     assert_eq!(
         std::fs::read_to_string(outside.join("existing.txt")).unwrap(),
         "outside"
     );
 
     run_in_workspace("writeFile", &workspace, "inner_link/ok.txt", Some("inside")).unwrap();
+    run_in_workspace("writeFile", &workspace, "inside_dangling", Some("linked")).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("inner/new_target.txt")).unwrap(),
+        "linked"
+    );
     assert_eq!(
         std::fs::read_to_string(workspace.join("inner/ok.txt")).unwrap(),
         "inside"
