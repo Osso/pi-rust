@@ -691,9 +691,9 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
   --extension, -e <path>         Load an extension file (can be used multiple times)
   --no-extensions, -ne           Disable extension discovery (explicit -e paths still work)
   --skill <path>                 Load a skill file or directory (can be used multiple times)
-  --no-skills, -ns               Disable skills discovery and loading
+  --no-skills, -ns               Disable skills discovery (explicit --skill paths still work)
   --prompt-template <path>       Load a prompt template file or directory (can be used multiple times)
-  --no-prompt-templates, -np     Disable prompt template discovery and loading
+  --no-prompt-templates, -np     Disable prompt template discovery (explicit --prompt-template paths still work)
   --theme <path>                 Load a theme file or directory (can be used multiple times)
   --no-themes                    Disable theme discovery and loading
   --no-context-files, -nc        Disable AGENTS.md, AGENTS.local.md, CLAUDE.md, and CLAUDE.local.md discovery/loading
