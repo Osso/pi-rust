@@ -106,6 +106,76 @@ fn dead_terminal_errors_are_eio_epipe_and_enotconn() {
     )));
 }
 
+fn write_external_editor_setting(fixture: &Fixture, editor: &std::path::Path) {
+    let settings = serde_json::json!({ "externalEditor": editor.display().to_string() });
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        serde_json::to_string(&settings).expect("settings json"),
+    )
+    .expect("settings.json");
+}
+
+/// Types a draft, opens the external editor, and returns the output written after the launch.
+fn run_external_editor_with_draft(fixture: &Fixture, wait_after_launch: &str) -> (String, i32) {
+    let mut child = spawn_interactive(fixture, &agent_environment(fixture));
+    child.wait_for(
+        "to show full startup help and loaded resources.",
+        Duration::from_secs(20),
+    );
+    child.write_input("unchanged sentinel");
+    child.wait_for("unchanged sentinel", Duration::from_secs(20));
+    child.write_input("\x07");
+    child.wait_for("Launching external editor:", Duration::from_secs(20));
+    child.wait_for(wait_after_launch, Duration::from_secs(20));
+    std::thread::sleep(Duration::from_millis(300));
+    let text = child.output();
+    let launch = text.find("Launching external editor:").expect("launch marker");
+    let after_launch = text[launch..].to_owned();
+    child.write_input("\x03\x03\x03");
+    let code = child.wait(Duration::from_secs(20));
+    (after_launch, code)
+}
+
+/// An editor that cannot start reports an error and keeps the draft (Supervisor answer to an
+/// ask_questions request, 2026-12-07).
+#[test]
+fn external_editor_that_cannot_start_reports_an_error_and_keeps_the_draft() {
+    let fixture = fixture();
+    let missing = fixture._temp.path().join("bin/no-such-editor");
+    write_external_editor_setting(&fixture, &missing);
+    let (after_launch, code) = run_external_editor_with_draft(&fixture, "External editor failed: could not start");
+    assert_eq!(code, 0, "{after_launch}");
+    assert!(
+        after_launch.contains("External editor failed: could not start"),
+        "{after_launch}"
+    );
+    assert!(after_launch.contains("ENOENT"), "{after_launch}");
+    assert!(
+        after_launch.contains("unchanged sentinel"),
+        "draft is kept: {after_launch}"
+    );
+}
+
+/// An editor that starts and exits nonzero keeps the draft without any diagnostic.
+#[test]
+fn external_editor_nonzero_exit_keeps_the_draft_without_a_diagnostic() {
+    let fixture = fixture();
+    let bin = fixture._temp.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("bin directory");
+    let editor = bin.join("editor");
+    write_executable_script(&editor, "#!/bin/sh\nprintf 'replaced' > \"$1\"\nexit 7\n");
+    write_external_editor_setting(&fixture, &editor);
+    let (after_launch, code) = run_external_editor_with_draft(&fixture, "\x1b[?2004h");
+    assert_eq!(code, 0, "{after_launch}");
+    assert!(
+        after_launch.contains("unchanged sentinel"),
+        "draft is kept: {after_launch}"
+    );
+    assert!(!after_launch.contains("replaced"), "{after_launch}");
+    assert!(!after_launch.contains("External editor failed"), "{after_launch}");
+    assert!(!after_launch.contains("Error:"), "{after_launch}");
+}
+
 /// The pinned external-editor action reports rejected promises in chat
 /// (`interactive-mode.ts:161-165,3088-3090`); a failed read must not crash Pi.
 #[test]
