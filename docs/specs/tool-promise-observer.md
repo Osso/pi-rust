@@ -1,12 +1,19 @@
 # Built-in tool Promise observer
 
-`core/tools/abortable` shares the frozen read/ls Promise settlement authority.
+`core/tools/abortable` handles abort and producer completion for read, ls, and find.
 
-- [x] Pre-abort rejects with Operation aborted without starting the producer.
-- [x] Subscribe before spawning owned work. Abort and producer completion settle exactly once; later settlements are ignored, including after observer drop.
-- [x] Abort returns promptly while the awaited operation remains gated. Retain the producer through settlement; do not cancel its subsequent operations or add signal checks absent from frozen.
-- [x] Remove the subscription when producer work finishes. No abort-reason substitution, panic-based propagation or new dependency.
+- [x] An already-aborted read returns `Operation aborted`.
+- [ ] Reject an already-aborted request without starting the producer. No native test asserts
+  that the producer did not start.
+- [ ] Subscribe before starting the producer. Settle only once, even if completion follows abort
+  or the observer is dropped. No native test covers this full sequence.
+- [x] Return `Operation aborted` before a gated find operation finishes and let that operation finish.
+- [ ] Retain the producer through settlement and let its later operations run. No native test
+  covers this sequence for gated read or ls operations.
+- [ ] Remove the subscription when the producer finishes. Do not substitute the abort reason or
+  use panic to return the error. No native test covers these cases together.
 
-`differential_ls_abort`: nine actual-frozen gated scenarios cover exists/root stat/readdir/entry stat, post-abort success/rejection and pre-abort. Exact callbacks prove later stat/readdir still run. Existing `differential_read_abort` proves the moved read authority remains exact. `ls-abort-producer-red.log` fails all eight active-operation cases; `ls-read-abort-green-1.log`2/0.
-
-The old pre-repin cancel-on-abort approval no longer describes read/ls at the common pin. Other users of dropping `race_with_abort_signal` remain separately scoped; this helper does not change them.
+`crates/pi-coding-agent/tests/read_tool.rs::aborted_reads_return_the_source_error` checks the
+error from an already-aborted read.
+`crates/pi-coding-agent/tests/find_tool.rs::find_abort_settles_before_pending_exists_or_glob_finishes`
+checks prompt rejection and completion of the gated operation after release.

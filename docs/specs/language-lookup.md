@@ -1,10 +1,14 @@
 # Theme language lookup
 
-Frozen authority: `modes/interactive/theme/theme.ts:1132–1221` at `4f9e6f8a4`. [Theme traceability](../porting/traceability/theme.md).
+[Theme traceability](../porting/traceability/theme.md).
 
 - [x] Lowercase JS extension units; return a named language for explicit extension-map keys, otherwise no language.
-- [x] Preserve named-language and grammar-catch behavior and Result/error carriers at render callbacks.
-- [x] Unknown extensions render unhighlighted.
+- [x] On a grammar failure, return plain or Markdown-styled lines.
+- [x] At the interactive write-result boundary, catch renderer errors and discard stale output.
+- [ ] Preserve all renderer callback error data and streaming call history. No native test covers
+  the full sequence.
+- [ ] Render unknown extensions without highlighting. Native lookup tests return no language,
+  but do not assert the rendered output for an unknown extension.
 
 ## Approved gap
 
@@ -12,9 +16,15 @@ Frozen authority: `modes/interactive/theme/theme.ts:1132–1221` at `4f9e6f8a4`.
 
 ## Tests
 
-- `tests/own_key_tables.rs`: unknown/prototype-like extensions stay absent.
-- `tests/differential_write_render_sequence.rs`: ordinary streaming/history behavior.
-- `tests/{differential_theme,differential_theme_api,theme}.rs`: named lookup/highlighting.
-- `tests/differential_write_result_boundary.rs`: real interactive result catch/reset.
+- `crates/pi-coding-agent/tests/own_key_tables.rs::plain_object_tables_use_only_explicit_keys`
+  checks that prototype-like extensions have no language.
+- `crates/pi-coding-agent/tests/theme.rs::maps_file_paths_to_languages` checks named mappings,
+  upper-case extensions, and unknown or missing extensions.
+- `crates/pi-coding-agent/tests/theme.rs::failed_highlighter_returns_raw_lines_or_markdown_styled_lines`
+  checks fallback after a highlighter failure.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::gap_e_write_result_reuse_and_cross_kind_errors`
+  checks result reuse and native TypeError data for incompatible components.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::gap_e_write_interactive_result_boundary_catches_and_resets`
+  checks error recovery and stale output across partial and final results.
 
 Arbitrary non-string API input types remain excluded. Approved Mathematica/R grammar gaps remain unchanged.
