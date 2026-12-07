@@ -98,18 +98,12 @@ impl ContextTool<Option<ExtensionContext>> for ChannelPostTool {
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         Box::pin(async move {
             let context = context.ok_or_else(|| ToolError::new("channel_post requires a control database path"))?;
-            let agent_id = context
-                .multi_agent_agent_id()
-                .map_err(|error| ToolError::new(error.message))?;
-            if context
-                .is_child_agent_runtime()
-                .map_err(|error| ToolError::new(error.message))?
-            {
+            let agent_id = context.multi_agent_agent_id()?;
+            if context.is_child_agent_runtime()? {
                 return Err(ToolError::new("channel_post is only available from main sessions"));
             }
             let control_db_path = context
-                .control_db_path()
-                .map_err(|error| ToolError::new(error.message))?
+                .control_db_path()?
                 .filter(|path| !path.is_empty())
                 .ok_or_else(|| ToolError::new("channel_post requires a control database path"))?;
             let params: ChannelPostParams =
@@ -118,9 +112,7 @@ impl ContextTool<Option<ExtensionContext>> for ChannelPostTool {
             if message.is_empty() {
                 return Err(ToolError::new("channel_post requires a non-empty message"));
             }
-            let session_manager = context
-                .session_manager()
-                .map_err(|error| ToolError::new(error.message))?;
+            let session_manager = context.session_manager()?;
             let session_id = session_manager.get_session_id();
             let sender = RuntimeMailboxAddress { agent_id, session_id };
             let message_id = post_shared_channel_message(

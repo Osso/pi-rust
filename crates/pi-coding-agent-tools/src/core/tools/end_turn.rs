@@ -112,10 +112,7 @@ impl ContextTool<Option<ExtensionContext>> for EndTurnTool {
             if scope == EndTurnScope::Main
                 && let Some(context) = context
             {
-                let branch = context
-                    .session_manager()
-                    .map_err(|error| ToolError::new(error.message))?
-                    .get_branch(None);
+                let branch = context.session_manager()?.get_branch(None);
                 if let Some(messages) = find_messages_after_latest_user_prompt(&branch)
                     && !has_public_assistant_text(messages.iter())
                 {

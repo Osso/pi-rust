@@ -115,3 +115,10 @@ impl From<pi_agent_core::agent::ToolError> for HandlerError {
         Self::new(error.message)
     }
 }
+
+/// Tools surface a handler failure by its message.
+impl From<HandlerError> for pi_agent_core::agent::ToolError {
+    fn from(error: HandlerError) -> Self {
+        Self::new(error.message)
+    }
+}

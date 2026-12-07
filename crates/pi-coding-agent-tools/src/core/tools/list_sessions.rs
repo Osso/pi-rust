@@ -133,8 +133,7 @@ impl ContextTool<Option<ExtensionContext>> for ListSessionsTool {
         Box::pin(async move {
             let context = context.ok_or_else(|| ToolError::new("list_sessions requires a control database path"))?;
             let control_db_path = context
-                .control_db_path()
-                .map_err(|error| ToolError::new(error.message))?
+                .control_db_path()?
                 .ok_or_else(|| ToolError::new("list_sessions requires a control database path"))?;
             let params: ListSessionsParams =
                 pi_js_compat::js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;

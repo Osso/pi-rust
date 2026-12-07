@@ -122,26 +122,20 @@ impl ContextTool<Option<ExtensionContext>> for AskArchitectTool {
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         Box::pin(async move {
             let context = context.ok_or_else(|| ToolError::new("ask_architect requires a control database path"))?;
-            if context
-                .is_child_agent_runtime()
-                .map_err(|error| ToolError::new(error.message))?
-            {
+            if context.is_child_agent_runtime()? {
                 return Err(ToolError::new("ask_architect is only available from main sessions"));
             }
             let control_db_path = context
-                .control_db_path()
-                .map_err(|error| ToolError::new(error.message))?
+                .control_db_path()?
                 .ok_or_else(|| ToolError::new("ask_architect requires a control database path"))?;
-            let session_manager = context
-                .session_manager()
-                .map_err(|error| ToolError::new(error.message))?;
+            let session_manager = context.session_manager()?;
             let sender_session_id = session_manager.get_session_id();
             if sender_session_id.is_empty() {
                 return Err(ToolError::new("ask_architect requires a persisted session id"));
             }
             let params: AskArchitectToolInput =
                 pi_js_compat::js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;
-            let cwd = context.cwd().map_err(|error| ToolError::new(error.message))?;
+            let cwd = context.cwd()?;
             let project_cwd = resolve_project_path(params.project_path.as_ref(), &cwd)?;
             let request_id = post_architect_request(
                 &control_db_path,

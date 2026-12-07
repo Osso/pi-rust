@@ -298,9 +298,7 @@ fn selected_indexes(match_indexes: &[usize], context_entries: i64, entry_count: 
 }
 
 fn resolve_current_history_source(context: &ExtensionContext) -> Result<HistorySearchSource, ToolError> {
-    let session = context
-        .session_manager()
-        .map_err(|error| ToolError::new(error.message))?;
+    let session = context.session_manager()?;
     let Some(path) = session.get_session_file().filter(|path| !path.is_empty()) else {
         return Err(ToolError::new(
             "search_current_session_history requires a persisted current session",
@@ -322,17 +320,13 @@ fn resolve_current_history_source(context: &ExtensionContext) -> Result<HistoryS
 }
 
 fn resolve_parent_history_source(context: &ExtensionContext) -> Result<HistorySearchSource, ToolError> {
-    let agent_id = context
-        .multi_agent_agent_id()
-        .map_err(|error| ToolError::new(error.message))?;
+    let agent_id = context.multi_agent_agent_id()?;
     if !agent_id.is_some_and(|agent_id| !agent_id.is_empty()) {
         return Err(ToolError::new(
             "search_parent_session_history is only available to child agents",
         ));
     }
-    let store = context
-        .multi_agent_store()
-        .map_err(|error| ToolError::new(error.message))?;
+    let store = context.multi_agent_store()?;
     let parent_session_path = store
         .and_then(|store| store.get_persistence_target())
         .map(|target| target.session_path)

@@ -104,23 +104,21 @@ impl ContextTool<Option<ExtensionContext>> for AskSupervisorTool {
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         Box::pin(async move {
             let context = context.ok_or_else(|| ToolError::new("ask_supervisor requires a control database path"))?;
-            if context.no_supervisor().map_err(|error| ToolError::new(error.message))? {
+            if context.no_supervisor()? {
                 return Err(ToolError::new(
                     "Supervisor advisory is unavailable in standalone worker mode",
                 ));
             }
             assert_main_session(&context, NAME)?;
             let control_db_path = require_control_db_path(&context, NAME)?;
-            let session_manager = context
-                .session_manager()
-                .map_err(|error| ToolError::new(error.message))?;
+            let session_manager = context.session_manager()?;
             let sender_session_id = session_manager.get_session_id().clone();
             if sender_session_id.is_empty() {
                 return Err(ToolError::new("ask_supervisor requires a persisted session id"));
             }
             let params: AskSupervisorParams =
                 pi_js_compat::js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;
-            let cwd = context.cwd().map_err(|error| ToolError::new(error.message))?;
+            let cwd = context.cwd()?;
             let project_id =
                 resolve_supervisor_project_for_cwd(&cwd, &DEFAULT_SUPERVISOR_KB_DIR.into()).map_err(ToolError::new)?;
             let response = request_supervisor_decision(&RequestSupervisorDecisionInput {
@@ -153,10 +151,7 @@ impl ContextTool<Option<ExtensionContext>> for AskSupervisorTool {
 }
 
 fn assert_main_session(context: &ExtensionContext, tool_name: &str) -> Result<(), ToolError> {
-    if context
-        .is_child_agent_runtime()
-        .map_err(|error| ToolError::new(error.message))?
-    {
+    if context.is_child_agent_runtime()? {
         return Err(ToolError::new(format!(
             "{tool_name} is only available from main sessions"
         )));
@@ -166,8 +161,7 @@ fn assert_main_session(context: &ExtensionContext, tool_name: &str) -> Result<()
 
 fn require_control_db_path(context: &ExtensionContext, tool_name: &str) -> Result<JsString, ToolError> {
     context
-        .control_db_path()
-        .map_err(|error| ToolError::new(error.message))?
+        .control_db_path()?
         .filter(|path| !path.is_empty())
         .ok_or_else(|| ToolError::new(format!("{tool_name} requires a control database path")))
 }

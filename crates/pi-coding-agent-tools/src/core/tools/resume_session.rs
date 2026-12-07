@@ -421,21 +421,14 @@ impl ContextTool<Option<ExtensionContext>> for ResumeSessionTool {
         Box::pin(async move {
             let context =
                 context.ok_or_else(|| ToolError::new("resume_session is not available in this session mode"))?;
-            if context
-                .is_child_agent_runtime()
-                .map_err(|error| ToolError::new(error.message))?
-            {
+            if context.is_child_agent_runtime()? {
                 return Err(ToolError::new(
                     "resume_session is only available from the main supervisor session",
                 ));
             }
-            let cwd = context.cwd().map_err(|error| ToolError::new(error.message))?;
-            let session = context
-                .session_manager()
-                .map_err(|error| ToolError::new(error.message))?;
-            let control_db_path = context
-                .control_db_path()
-                .map_err(|error| ToolError::new(error.message))?;
+            let cwd = context.cwd()?;
+            let session = context.session_manager()?;
+            let control_db_path = context.control_db_path()?;
             let resume_params = normalize_resume_session_params(&params)?;
             let session_path = {
                 let manager = session;
@@ -446,10 +439,7 @@ impl ContextTool<Option<ExtensionContext>> for ResumeSessionTool {
             };
             let starter_prompt = resume_params.starter_prompt.clone();
             let options = create_switch_options(starter_prompt.clone());
-            let result = context
-                .switch_session(session_path.clone(), Some(options))
-                .await
-                .map_err(|error| ToolError::new(error.message))?;
+            let result = context.switch_session(session_path.clone(), Some(options)).await?;
             let details = json!({
                 "cancelled": result.cancelled,
                 "resumed": !result.cancelled,

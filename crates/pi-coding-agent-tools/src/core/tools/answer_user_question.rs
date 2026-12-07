@@ -191,8 +191,7 @@ fn execute_answer_user_question(
     let context =
         context.ok_or_else(|| ToolError::new("Cannot read properties of undefined (reading 'controlDbPath')"))?;
     let control_db_path = context
-        .control_db_path()
-        .map_err(|error| ToolError::new(error.message))?
+        .control_db_path()?
         .filter(|path| !path.is_empty())
         .ok_or_else(|| ToolError::new("answer_user_question requires a control database"))?;
     let supervisor = read_supervisor_settings(&context)?;
@@ -231,10 +230,7 @@ fn unknown_question_error(id: f64) -> ToolError {
 }
 
 fn read_supervisor_settings(context: &ExtensionContext) -> Result<JsObject, ToolError> {
-    let Some(manager) = context
-        .settings_manager()
-        .map_err(|error| ToolError::new(error.message))?
-    else {
+    let Some(manager) = context.settings_manager()? else {
         return Ok(JsObject::new());
     };
     let settings = manager

@@ -247,10 +247,7 @@ impl ContextTool<Option<ExtensionContext>> for ChangeWorkingDirectoryTool {
         Box::pin(async move {
             let context = context
                 .ok_or_else(|| ToolError::new("Cannot read properties of undefined (reading 'multiAgentAgentId')"))?;
-            if context
-                .is_child_agent_runtime()
-                .map_err(|error| ToolError::new(error.message))?
-            {
+            if context.is_child_agent_runtime()? {
                 return Err(ToolError::new(
                     "change_working_directory is not available from child agent runtimes",
                 ));
@@ -259,18 +256,13 @@ impl ContextTool<Option<ExtensionContext>> for ChangeWorkingDirectoryTool {
                 return Err(ToolError::new(RELOCATION_UNAVAILABLE));
             }
             let target = normalize_target(&params)?;
-            let cwd = context.cwd().map_err(|error| ToolError::new(error.message))?;
-            let session = context
-                .session_manager()
-                .map_err(|error| ToolError::new(error.message))?;
-            let control_db_path = context
-                .control_db_path()
-                .map_err(|error| ToolError::new(error.message))?;
+            let cwd = context.cwd()?;
+            let session = context.session_manager()?;
+            let control_db_path = context.control_db_path()?;
             let previous_cwd = cwd.clone();
             let resolved = load_target_cwd(&target, &cwd, &session, control_db_path.as_ref())?;
             context
-                .relocate_after_tool_result(&tool_call_id, &resolved.cwd)
-                .map_err(|error| ToolError::new(error.message))?
+                .relocate_after_tool_result(&tool_call_id, &resolved.cwd)?
                 .ok_or_else(|| ToolError::new(RELOCATION_UNAVAILABLE))?;
             let mut details = Map::new();
             details.insert("previousCwd".into(), Value::String(previous_cwd));

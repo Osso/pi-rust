@@ -481,9 +481,7 @@ async fn read_image(
     .await;
     // Consult the live context model only after successful image processing.
     let model = match context {
-        Some(context) if matches!(processed, ProcessImageResult::Processed { .. }) => {
-            context.model().map_err(|error| ToolError::new(error.message))?
-        }
+        Some(context) if matches!(processed, ProcessImageResult::Processed { .. }) => context.model()?,
         _ => None,
     };
     let unsupported_image_model = model

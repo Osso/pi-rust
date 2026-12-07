@@ -9,12 +9,8 @@ pub(super) struct InboxTarget {
     recipient: RuntimeMailboxAddress,
 }
 pub(super) fn capture_inbox(context: &ExtensionContext) -> Result<InboxTarget, ToolError> {
-    let db = context
-        .control_db_path()
-        .map_err(|error| ToolError::new(error.message))?;
-    let session = context
-        .session_manager()
-        .map_err(|error| ToolError::new(error.message))?;
+    let db = context.control_db_path()?;
+    let session = context.session_manager()?;
     let manager = session;
     let (Some(db), Some(path)) = (
         db.filter(|path| !path.is_empty()),
@@ -29,9 +25,7 @@ pub(super) fn capture_inbox(context: &ExtensionContext) -> Result<InboxTarget, T
         path,
         recipient: RuntimeMailboxAddress {
             session_id: manager.get_session_id(),
-            agent_id: context
-                .multi_agent_agent_id()
-                .map_err(|error| ToolError::new(error.message))?,
+            agent_id: context.multi_agent_agent_id()?,
         },
     })
 }
