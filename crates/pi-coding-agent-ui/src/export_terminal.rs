@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pi_agent_core::AgentMessage;
 use pi_ai::request::CallbackError;
@@ -34,8 +34,31 @@ use crate::utils::shell::sanitize_binary_output;
 
 type PendingTools = HashMap<String, Rc<RefCell<ToolExecutionComponent>>>;
 
+/// DCS, SOS, PM and APC strings (7-bit and C1) and C1 OSC strings, payload included. An
+/// unterminated string runs to the end of the text, as it would in a terminal.
+fn control_string_regex() -> &'static JsRegex {
+    static REGEX: OnceLock<JsRegex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        JsRegex::new(
+            r"(?:\x1B[PX^_]|[\u0090\u0098\u009E\u009F])[\s\S]*?(?:\x1B\\|\u009C|$)|\u009D[\s\S]*?(?:\x07|\x1B\\|\u009C|$)",
+        )
+        .expect("the control string pattern must compile")
+    })
+}
+
+fn strip_control_strings(text: &JsString) -> JsString {
+    let mut output = JsString::default();
+    let mut start = 0;
+    for control in control_string_regex().find_iter(text) {
+        output.push_str(text.slice(start, control.start()));
+        start = control.end();
+    }
+    output.push_str(text.slice(start, text.len()));
+    output
+}
+
 fn sanitize_saved_text(text: &JsString) -> JsString {
-    let text = sanitize_binary_output(&strip_ansi(text))
+    let text = sanitize_binary_output(&strip_ansi(&strip_control_strings(text)))
         .replace("\r\n", "\n")
         .replace("\r", "\n");
     JsString::from_utf16(

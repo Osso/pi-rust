@@ -57,7 +57,7 @@ fn argument_errors_are_colored_by_the_stdout_terminal() {
     assert_eq!(status.code(), Some(1));
     assert_eq!(
         std::fs::read_to_string(&stderr_path).unwrap(),
-        "\u{1b}[31mError: --export-columns requires a positive integer\u{1b}[39m\n\
+        "\u{1b}[31mError: --export-columns must be between 1 and 10000\u{1b}[39m\n\
          \u{1b}[31mError: --export-terminal requires --export-columns <positive integer>\u{1b}[39m\n"
     );
 }
@@ -285,4 +285,56 @@ fn terminal_export_renders_a_saved_skill_block_without_writing_session_data() {
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+fn one_message_session(root: &Path, text: &str) -> std::path::PathBuf {
+    let path = root.join("history.jsonl");
+    let header = json!({"type":"session","version":3,"id":"11111111-1111-4111-8111-111111111111","timestamp":"2026-01-01T00:00:00.000Z","cwd":root});
+    let message = json!({"type":"message","id":"first","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":assistant("stop", vec![json!({"type":"text","text":text})])});
+    std::fs::write(&path, format!("{header}\n{message}\n")).unwrap();
+    path
+}
+
+/// QA round 26: saved DCS, SOS, PM and APC strings and C1 OSC strings are removed with their
+/// payload; only the text around them is exported (export-terminal.md).
+#[test]
+fn terminal_export_removes_saved_control_strings_with_their_payload() {
+    let root = tempfile::tempdir().unwrap();
+    let text = "A\u{1b}PDCSPAYLOAD\u{1b}\\B\u{1b}XSOSPAYLOAD\u{1b}\\C\u{1b}^PMPAYLOAD\u{9c}D\u{1b}_APCPAYLOAD\u{1b}\\E\u{9d}0;OSCPAYLOAD\u{7}F\u{90}C1DCSPAYLOAD\u{9c}G";
+    let path = one_message_session(root.path(), text);
+
+    let output = run_export(
+        root.path(),
+        &["--export-terminal", path.to_str().unwrap(), "--export-columns", "80"],
+    );
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let plain = String::from_utf8(strip_sgr(&output.stdout)).unwrap();
+    assert!(plain.contains("ABCDEFG"), "{plain:?}");
+    assert!(!plain.contains("PAYLOAD"), "{plain:?}");
+}
+
+/// Widths above 10000 are argument errors (supervisor-approved limit; rendering pads every line to
+/// the width, so 2^53-1 used to abort on allocation). 10000 itself renders.
+#[test]
+fn terminal_export_accepts_widths_up_to_ten_thousand_columns() {
+    let root = tempfile::tempdir().unwrap();
+    let path = one_message_session(root.path(), "wide history");
+    for (columns, code) in [("10000", 0), ("10001", 1), ("9007199254740991", 1)] {
+        let output = run_export(
+            root.path(),
+            &["--export-terminal", path.to_str().unwrap(), "--export-columns", columns],
+        );
+        assert_eq!(output.status.code(), Some(code), "{columns}");
+        if code == 0 {
+            assert!(String::from_utf8(output.stdout).unwrap().contains("wide history"));
+        } else {
+            assert!(output.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8(output.stderr).unwrap(),
+                "Error: --export-columns must be between 1 and 10000\n\
+                 Error: --export-terminal requires --export-columns <positive integer>\n"
+            );
+        }
+    }
 }

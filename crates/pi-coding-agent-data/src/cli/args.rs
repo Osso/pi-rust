@@ -12,6 +12,8 @@ use crate::core::permissions::presets::{approval_preset_for_policy, is_approval_
 use crate::utils::chalk::Chalk;
 
 const VALID_THINKING_LEVELS: [ThinkingLevel; 8] = ThinkingLevel::ALL;
+/// Rendering pads every line to the width, so larger values only exhaust memory.
+const MAX_EXPORT_COLUMNS: u64 = 10_000;
 
 pub fn is_valid_thinking_level(level: &str) -> bool {
     VALID_THINKING_LEVELS
@@ -402,13 +404,13 @@ fn parse_output_and_resource_flags(arg: &str, next: Option<&str>, index: &mut us
             let columns = next
                 .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
                 .and_then(|value| value.trim_start_matches('0').parse::<u64>().ok())
-                .filter(|columns| *columns > 0 && *columns <= 9_007_199_254_740_991);
+                .filter(|columns| (1..=MAX_EXPORT_COLUMNS).contains(columns));
             if let Some(columns) = columns {
                 result.export_columns = Some(columns);
             } else {
                 result
                     .diagnostics
-                    .push(error("--export-columns requires a positive integer"));
+                    .push(error("--export-columns must be between 1 and 10000"));
             }
         }
         "--no-extensions" | "-ne" => result.no_extensions = Some(true),
@@ -699,7 +701,7 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
   --no-context-files, -nc        Disable AGENTS.md, AGENTS.local.md, CLAUDE.md, and CLAUDE.local.md discovery/loading
   --export <file>                Export session file to HTML and exit
   --export-terminal <file|id>    Read-only ANSI history to stdout (exit 4: session ID not found)
-  --export-columns <columns>     Positive integer width, required with --export-terminal
+  --export-columns <columns>     Width from 1 to 10000, required with --export-terminal
   --list-models [search]         List available models (with optional fuzzy search)
   --refresh-models               Refresh the cached OpenRouter model catalog and exit
   --verbose                      Force verbose startup (overrides quietStartup setting)
