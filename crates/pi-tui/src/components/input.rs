@@ -40,6 +40,11 @@ pub struct InputOptions {
     pub mask: bool,
 }
 
+/// The text a masked input displays for `value`: one `•` per grapheme.
+pub fn mask_text(value: &JsString) -> JsString {
+    JsString::from("•".repeat(grapheme_ranges(value.units()).count()))
+}
+
 pub type InputSubmitFn = Rc<dyn Fn(&JsString)>;
 pub type InputEscapeFn = Rc<dyn Fn()>;
 
@@ -72,6 +77,11 @@ impl Input {
             last_action: None,
             undo_stack: UndoStack::new(),
         }
+    }
+
+    /// Shows or hides the typed value; a masked input renders one `•` per grapheme.
+    pub fn set_mask(&mut self, mask: bool) {
+        self.mask = mask;
     }
 
     pub fn get_value(&self) -> &JsString {
@@ -261,7 +271,7 @@ impl Input {
     }
 
     fn get_masked_value(&self) -> JsString {
-        JsString::from("•".repeat(grapheme_ranges(self.value.units()).count()))
+        mask_text(&self.value)
     }
 
     fn get_masked_cursor(&self) -> usize {

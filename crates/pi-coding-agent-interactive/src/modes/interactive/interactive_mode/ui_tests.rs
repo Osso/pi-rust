@@ -2342,8 +2342,9 @@ async fn batched_keys_after_provider_selection_reach_the_api_key_prompt() {
                 .expect("interactive shutdown")
                 .expect("interactive task")
                 .expect("interactive result");
+            // The API key prompt masks typed text (Supervisor answer, 2026-12-07).
             assert!(
-                screen.contains("> a"),
+                screen.contains("> •") && !screen.contains("> a"),
                 "API key prompt: {}; main editor: {}",
                 screen.to_utf8_lossy(),
                 editor_text.to_utf8_lossy()

@@ -137,7 +137,7 @@ impl InteractiveMode {
                         dialog.borrow().show_prompt(&message, placeholder.as_ref())
                     }
                     AuthPromptKind::Secret { message, placeholder } => {
-                        dialog.borrow().show_prompt(&message, placeholder.as_ref())
+                        dialog.borrow().show_secret_prompt(&message, placeholder.as_ref())
                     }
                     AuthPromptKind::ManualCode { message, .. } => dialog.borrow().show_manual_input(&message),
                     AuthPromptKind::Select { .. } => unreachable!(),
@@ -399,7 +399,7 @@ impl InteractiveMode {
                 let api_key = interaction
                     .prompt(AuthPrompt {
                         signal: None,
-                        kind: AuthPromptKind::Text {
+                        kind: AuthPromptKind::Secret {
                             message: "Enter API key:".into(),
                             placeholder: None,
                         },

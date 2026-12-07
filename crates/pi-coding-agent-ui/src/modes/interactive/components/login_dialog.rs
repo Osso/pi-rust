@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use pi_ai::OAuthDeviceCodeInfo;
 use pi_js_compat::abort::AbortSignal;
-use pi_tui::components::input::{Input, InputOptions};
+use pi_tui::components::input::{Input, InputOptions, mask_text};
 use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
 use pi_tui::keybindings::get_keybindings;
@@ -42,6 +42,8 @@ type PromptReceiver = std::pin::Pin<Box<dyn std::future::Future<Output = Result<
 struct LoginDialogCore {
     content: Vec<ComponentRef>,
     input: ComponentRef,
+    /// Whether the current prompt is secret; its submitted text is shown masked.
+    secret: bool,
     pending: Option<oneshot::Sender<Result<JsString, LoginError>>>,
     cancellation: pi_js_compat::abort::AbortController,
     on_complete: Rc<dyn Fn(bool, Option<JsString>)>,
@@ -50,12 +52,13 @@ struct LoginDialogCore {
 
 impl LoginDialogCore {
     fn replace_input_with_submitted_text(&mut self, value: &JsString) {
+        let shown = if self.secret { mask_text(value) } else { value.clone() };
         self.content = self
             .content
             .iter()
             .map(|child| {
                 if Rc::ptr_eq(child, &self.input) {
-                    component(Text::new(js_format!("> {}", value), 0, 0))
+                    component(Text::new(js_format!("> {}", shown), 0, 0))
                 } else {
                     Rc::clone(child)
                 }
@@ -129,6 +132,7 @@ impl LoginDialogComponent {
         let core = Rc::new(RefCell::new(LoginDialogCore {
             content: Vec::new(),
             input: input.clone(),
+            secret: false,
             pending: None,
             cancellation: pi_js_compat::abort::AbortController::new(),
             on_complete,
@@ -250,6 +254,7 @@ impl LoginDialogComponent {
 
     /// Show an input for manual code/URL entry.
     pub fn show_manual_input(&self, prompt: &JsString) -> PromptReceiver {
+        self.set_secret(false);
         self.input.borrow_mut().set_value("");
         self.add_content(component(Spacer::new(1)));
         self.add_content(component(Text::new(
@@ -269,6 +274,22 @@ impl LoginDialogComponent {
 
     /// Show a prompt and wait for input, appending to the current content.
     pub fn show_prompt(&self, message: &JsString, placeholder: Option<&JsString>) -> PromptReceiver {
+        self.set_secret(false);
+        self.show_prompt_content(message, placeholder)
+    }
+
+    /// Like [`Self::show_prompt`], but typed and submitted text is shown as `•`.
+    pub fn show_secret_prompt(&self, message: &JsString, placeholder: Option<&JsString>) -> PromptReceiver {
+        self.set_secret(true);
+        self.show_prompt_content(message, placeholder)
+    }
+
+    fn set_secret(&self, secret: bool) {
+        self.core.borrow_mut().secret = secret;
+        self.input.borrow_mut().set_mask(secret);
+    }
+
+    fn show_prompt_content(&self, message: &JsString, placeholder: Option<&JsString>) -> PromptReceiver {
         self.add_content(component(Spacer::new(1)));
         self.add_content(component(Text::new(
             with_theme(|theme| theme.fg(ThemeColor::Text, message)),
@@ -385,6 +406,34 @@ impl Focusable for LoginDialogComponent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn screen(dialog: &mut LoginDialogComponent) -> String {
+        pi_tui::utils::strip_terminal_sequences(JsString::join(dialog.render(80), "\n")).to_utf8_lossy()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn secret_prompt_masks_typed_and_submitted_text_but_resolves_the_real_value() {
+        crate::modes::interactive::theme::init_theme(None, false).unwrap();
+        let mut dialog = LoginDialogComponent::new(Rc::new(|| {}), "anthropic", Rc::new(|_, _| {}), None, None);
+        let receiver = dialog.show_secret_prompt(&"Enter API key:".into(), None);
+        dialog.handle_input(&"sk-12".into());
+        let typing = screen(&mut dialog);
+        assert!(typing.contains("> •••••") && !typing.contains("sk-12"), "{typing}");
+        dialog.handle_input(&"\r".into());
+        assert_eq!(receiver.await, Ok(JsString::from("sk-12")));
+        let submitted = screen(&mut dialog);
+        assert!(
+            submitted.contains("> •••••") && !submitted.contains("sk-12"),
+            "{submitted}"
+        );
+
+        // A later plain prompt on the same dialog shows its text again.
+        let receiver = dialog.show_prompt(&"Enter code:".into(), None);
+        dialog.handle_input(&"abc".into());
+        assert!(screen(&mut dialog).contains("> abc"));
+        dialog.handle_input(&"\r".into());
+        assert_eq!(receiver.await, Ok(JsString::from("abc")));
+    }
 
     #[test]
     fn dismissed_dialog_releases_its_input_and_core() {
