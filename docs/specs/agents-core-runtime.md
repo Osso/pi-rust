@@ -69,7 +69,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 - [x] Historical traces exclude child `end_turn` entries before `max(session header timestamp, agent.createdAt)`; malformed persisted process-identity JSON renders as unbound ownership.
 - [x] Messages to a completed direct child return the closed-agent error for direct and session-addressed sends, without adding a store or runtime mailbox message.
 - [x] Detached terminal notifications use the frozen suppression predicate rather than an extra transport scan. Cancellation respects its settlement timeout and does not cancel the dispatch on timeout.
-- [x] Closing an already-terminal agent reports its lifecycle; closing an idle `waiting_for_input` agent without a local runtime acquires attached ownership and records it aborted.
+- [x] Closing an already-terminal agent reports its lifecycle, including an agent that was already aborted (`cancel_agent_reports_an_already_aborted_agent_without_a_new_cancellation`); closing an idle `waiting_for_input` agent without a local runtime acquires attached ownership and records it aborted.
 - [x] The agents runtime claims `agents:close-all` synchronously, cancels active transcript-backed agents and descendants, returns the remaining active agents, and removes the request listener at session shutdown.
 - [x] A child `end_turn` requires a current-task public narration or successful parent delivery. It does not accept inherited or earlier-task reports; terminal summary extraction preserves the earlier report across a tool-free continuation.
 - [x] Each store uses its factory agentDir for terminal artifact delivery and dead-detached reconciliation. Descendant settlement and detached cleanup remain ordered before terminalization.

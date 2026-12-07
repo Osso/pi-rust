@@ -1837,6 +1837,32 @@ async fn cancel_agent_requests_cancellation_for_owned_runtime() {
     ));
 }
 
+/// Closing an agent that was already aborted reports its lifecycle instead of a new
+/// cancellation (QA round 20; agents-core-runtime.md "Closing an already-terminal agent").
+#[tokio::test]
+async fn cancel_agent_reports_an_already_aborted_agent_without_a_new_cancellation() {
+    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+    let mut aborted = empty_agent("aborted");
+    aborted.display_name = "Aborted worker".into();
+    aborted.lifecycle = AgentLifecycle::Aborted;
+    store.publish_lifecycle_coordinator_snapshot(&aborted).unwrap();
+
+    let result = cancel_agent(
+        &store,
+        &create_multi_agent_runtime_handles(),
+        &CancelAgentParams {
+            agent_id: aborted.id.clone(),
+            reason: None,
+        },
+        &"owner-session".into(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(text(&result), "Aborted worker already aborted; nothing to cancel.");
+    assert_eq!(store.get_agent(&aborted.id).unwrap().lifecycle, AgentLifecycle::Aborted);
+}
+
 #[tokio::test]
 async fn cancel_agent_reports_finished_agent_without_mutating_it() {
     let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));

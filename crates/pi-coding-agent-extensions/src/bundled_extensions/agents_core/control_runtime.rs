@@ -209,6 +209,9 @@ pub async fn cancel_agent(
     params: &CancelAgentParams,
     owner_session_id: &JsString,
 ) -> Result<AgentToolResult, HandlerError> {
+    let already_terminal = store
+        .get_agent(&params.agent_id)
+        .is_some_and(|agent| !is_active_lifecycle(agent.lifecycle));
     let cancelled = cancel_owned_agent_runtime(
         store,
         runtime_handles,
@@ -219,7 +222,7 @@ pub async fn cancel_agent(
     .await?;
     match cancelled {
         CancelReservedAgentResult::Ok { agent } => Ok(tool_result(
-            describe_cancellation(&agent),
+            describe_cancellation(&agent, already_terminal),
             cancellation_details(pi_js_compat::js_json!({"agent": agent}), params.reason.as_ref()),
         )),
         CancelReservedAgentResult::Err { error, agent } => {
@@ -429,8 +432,10 @@ pub fn close_idle_agent_without_runtime(
     Ok(CancelReservedAgentResult::Ok { agent: *aborted })
 }
 
-fn describe_cancellation(agent: &AgentSnapshot) -> JsString {
-    if agent.lifecycle == AgentLifecycle::Aborted {
+/// `already_terminal` says whether the agent was terminal before this close request. An agent
+/// that was already aborted reports that state instead of a new cancellation.
+fn describe_cancellation(agent: &AgentSnapshot, already_terminal: bool) -> JsString {
+    if agent.lifecycle == AgentLifecycle::Aborted && !already_terminal {
         return JsString::from("Cancelled ") + &agent.display_name + ".";
     }
     if is_active_lifecycle(agent.lifecycle) {
