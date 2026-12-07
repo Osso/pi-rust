@@ -513,6 +513,107 @@ fn bash_gap_result_component_reuse_and_type_error_recovery() {
 }
 
 #[test]
+fn gap_e_write_result_reuse_and_cross_kind_errors() {
+    use pi_ai::types::ImageContent;
+    use pi_coding_agent::core::tools::write::render_result;
+    let theme = theme();
+    let mut context = context(json!({}), "/repo", ToolRenderState::new());
+    let opts = ToolRenderResultOptions {
+        expanded: true,
+        is_partial: false,
+    };
+    let success = result("hidden success", None, false);
+    let empty = render_result(&success, &opts, &theme, &context).unwrap();
+    assert!(empty.borrow_mut().render(80).is_empty());
+    context.last_component = Some(empty.clone());
+    context.is_error = true;
+    let mut no_text = result("", None, true);
+    no_text
+        .content
+        .push(TextOrImageContent::Image(ImageContent::new("aGVsbG8=", "image/png")));
+    let reused = render_result(&no_text, &opts, &theme, &context).unwrap();
+    assert!(Rc::ptr_eq(&empty, &reused));
+    assert!(reused.borrow_mut().render(80).is_empty());
+
+    let mut failure = result("first failure", None, true);
+    failure
+        .content
+        .push(TextOrImageContent::Image(ImageContent::new("aGVsbG8=", "image/png")));
+    failure
+        .content
+        .push(TextOrImageContent::Text(TextContent::new("second failure")));
+    let error = render_result(&failure, &opts, &theme, &context).err().unwrap();
+    assert_write_result_type_error(error, "text.setText is not a function");
+    context.last_component = None;
+    let text = render_result(&failure, &opts, &theme, &context).unwrap();
+    let lines: Vec<_> = text
+        .borrow_mut()
+        .render(80)
+        .iter()
+        .map(|line| strip_terminal_sequences(line).trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .collect();
+    assert_eq!(lines, ["first failure", "second failure"]);
+    context.last_component = Some(text.clone());
+    let next = render_result(&result("replaced failure", None, true), &opts, &theme, &context).unwrap();
+    assert!(Rc::ptr_eq(&text, &next));
+    assert_eq!(plain(&next.borrow_mut().render(80)).trim(), "replaced failure");
+    context.is_error = false;
+    let error = render_result(&success, &opts, &theme, &context).err().unwrap();
+    assert_write_result_type_error(error, "component.clear is not a function");
+}
+
+fn assert_write_result_type_error(error: pi_coding_agent::core::extensions::types::HandlerError, message: &str) {
+    let native = std::error::Error::source(&error)
+        .unwrap()
+        .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
+        .unwrap();
+    assert_eq!(native.name, "TypeError");
+    assert_eq!(error.message, message);
+}
+
+#[test]
+fn gap_e_write_interactive_result_boundary_catches_and_resets() {
+    use pi_coding_agent::core::tools::write::create_write_tool_definition;
+    let _theme = theme();
+    let widget = ToolExecutionComponent::new(
+        "write",
+        "write-kind-changes",
+        json!({"path":"example.txt","content":"plain"}),
+        ToolExecutionOptions::default(),
+        Some(create_write_tool_definition("/repo", Default::default())),
+        Arc::new(|| {}),
+        "/repo",
+    );
+    let steps = [
+        ("hidden initial success", false, true, false),
+        ("first failure", true, true, true),
+        ("second failure", true, true, true),
+        ("visible recovery", false, true, true),
+        ("hidden recovery", false, true, false),
+        ("final failure", true, false, true),
+    ];
+    for (message, is_error, partial, visible) in steps {
+        widget.borrow_mut().update_result(
+            ToolExecutionResult {
+                content: vec![TextOrImageContent::Text(TextContent::new(message))],
+                details: None,
+                is_error,
+            },
+            partial,
+            Some(1_700_000_000_000.0),
+        );
+        let frame = plain(&widget.borrow_mut().render(80));
+        assert_eq!(frame.contains(message), visible, "{message}: {frame:?}");
+        for (other, _, _, _) in steps {
+            if other != message {
+                assert!(!frame.contains(other), "stale {other}: {frame:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn bash_gap_partial_render_interval_is_owner_bound_and_cancellable() {
     use pi_coding_agent::core::tools::bash::render_result;
     use std::sync::atomic::{AtomicUsize, Ordering};

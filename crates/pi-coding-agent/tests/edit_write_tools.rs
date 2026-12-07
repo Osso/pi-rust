@@ -264,6 +264,48 @@ fn prepare_arguments_accepts_json_strings_and_legacy_fields() {
 }
 
 #[test]
+fn gap_e_prepare_preserves_non_array_edits_strings() {
+    let tool = EditTool::new(".");
+    for encoded in ["[", "{\"oldText\":\"a\"}", "null", "true", "42", "\"text\"", ""] {
+        let input = json!({"path":"file.txt", "edits":encoded, "oldText":"unpaired", "extra":false});
+        assert_eq!(tool.prepare_arguments(input.clone()).unwrap(), input, "{encoded:?}");
+    }
+    for input in [json!(null), json!(42), json!(["edits"]), json!("text")] {
+        assert_eq!(tool.prepare_arguments(input.clone()).unwrap(), input);
+    }
+    assert_eq!(
+        tool.prepare_arguments(json!({"edits":"[]"})).unwrap(),
+        json!({"edits":[]})
+    );
+}
+
+#[test]
+fn gap_e_prepare_appends_legacy_edits_preserving_utf16_and_key_order() {
+    use pi_js_compat::js_json::{parse_lossless, stringify_lossless};
+    let tool = EditTool::new(".");
+    let cases = [
+        (
+            r#"{"first":true,"oldText":"\ud800","edits":[{"oldText":"a","newText":"b"}],"path":"f\udfff","newText":"\udfff","extra":{"x":null},"2":2,"1":1}"#,
+            r#"{"1":1,"2":2,"first":true,"edits":[{"oldText":"a","newText":"b"},{"oldText":"\ud800","newText":"\udfff"}],"path":"f\udfff","extra":{"x":null}}"#,
+        ),
+        (
+            r#"{"path":"f","oldText":"","marker":false,"newText":"\ud800"}"#,
+            r#"{"path":"f","marker":false,"edits":[{"oldText":"","newText":"\ud800"}]}"#,
+        ),
+        (
+            r#"{"edits":"[{\"oldText\":\"a\",\"newText\":\"b\"}]","oldText":"c","newText":"d","after":7}"#,
+            r#"{"edits":[{"oldText":"a","newText":"b"},{"oldText":"c","newText":"d"}],"after":7}"#,
+        ),
+    ];
+    for (input, expected) in cases {
+        let prepared = tool
+            .prepare_arguments(parse_lossless(JsString::from(input)).unwrap())
+            .unwrap();
+        assert_eq!(stringify_lossless(&prepared), expected);
+    }
+}
+
+#[test]
 fn edit_definition_forwards_prepare_arguments() {
     let temp = tempfile::tempdir().expect("temp dir");
     std::fs::write(temp.path().join("legacy.txt"), "before\n").expect("fixture");

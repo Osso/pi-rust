@@ -15,9 +15,9 @@ Match frozen `coding-agent/src/core/tools/write.ts` at `4f9e6f8a4`: queued whole
 - [x] Preserve streaming history across calls, including the observable 50-line highlight-prefix boundary and complete/incremental transitions.
 - [x] Rebuild on path/language changes or non-prefix content; clear unavailable-language/invalid-content state.
 - [x] Match path aliases, invalid-content text, tabs, display normalization, trailing-empty-line removal, collapsed/expanded previews and expansion hints.
-- [ ] Show only nonempty joined text errors; successful results render an empty container. Reuse
-  the previous result component; cross-kind history preserves the native TypeError until
-  interactive catch/reset (native test missing; the oracle test was deleted in 5885d8c56).
+- [x] Show only nonempty joined text errors. Successful results render an empty container. Reuse
+  the previous result component. Cross-kind history preserves the native TypeError until the
+  interactive catch and reset. `edit_tool_preview::gap_e_write_result_reuse_and_cross_kind_errors`.
 
 ## How it works
 - [Module traceability](../porting/traceability/write.md)
@@ -34,8 +34,8 @@ Match frozen `coding-agent/src/core/tools/write.ts` at `4f9e6f8a4`: queued whole
 ## Current-pin proof
 - [x] Current-pin default filesystem/failure matrix and gated operation/abort ordering.
 - [x] Current-pin stateful render sequence proof and consumer reuse audit.
-- [ ] The interactive result boundary catches native errors and resets when write result kinds
-  change (native test missing; the oracle test was deleted in 5885d8c56).
+- [x] The interactive result boundary catches native errors and resets when write result kinds
+  change. `edit_tool_preview::gap_e_write_interactive_result_boundary_catches_and_resets`.
 
 ## Out of scope
 - Invalid execution input types excluded by typed WriteToolInput; renderer-invalid arguments remain in scope.
