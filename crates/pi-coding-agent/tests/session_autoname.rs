@@ -48,6 +48,7 @@ async fn run_case(case: &Value) -> Value {
     let mut options = HarnessOptions::new(cwd.to_utf8().expect("scalar cwd").as_str());
     options.session_manager = manager.clone();
     options.multi_agent_agent_id = case.get("child").and_then(Value::as_string).cloned();
+    options.multi_agent_requires_agent_id = case["requiresAgentId"].as_bool().unwrap_or(false);
     let harness = Harness::new(vec![extension.clone()], runtime.clone(), options).await;
     let writes = Arc::new(Mutex::new(Vec::<JsString>::new()));
     let fail = Arc::new(Mutex::new(false));
@@ -230,4 +231,22 @@ async fn ignores_a_parent_session_revision_copied_into_a_fork() {
         result["results"][0]["content"][0]["text"],
         json!("The session is already named \"Manual Fork\".")
     );
+}
+
+#[tokio::test]
+async fn child_runtimes_cannot_name_the_session_even_with_a_malformed_identity() {
+    for case in [
+        json!({"child": "agent_7", "steps": [{"name": "Child Title"}]}),
+        json!({"child": "", "steps": [{"name": "Child Title"}]}),
+        json!({"requiresAgentId": true, "steps": [{"name": "Child Title"}]}),
+    ] {
+        let result = run_case(&case).await;
+        assert_eq!(result["results"][0]["isError"], json!(true), "{case:?}");
+        assert_eq!(
+            result["results"][0]["content"][0]["text"],
+            json!("Child agent sessions cannot be named."),
+            "{case:?}"
+        );
+        assert_eq!(result["writes"], json!([]), "{case:?}");
+    }
 }
