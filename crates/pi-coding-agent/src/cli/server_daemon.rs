@@ -504,6 +504,10 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
         },
     )
     .map_err(|error| error.message().clone())?;
+    // Unreadable global settings would otherwise look empty and drop `server.workerExecutables`.
+    if let Some(error) = settings.global_settings_load_error() {
+        return Err(format!("global settings: {}", error.to_utf8_lossy()).into());
+    }
     let global = settings.get_global_settings();
     let worker_executables = load_worker_executables(global.get("server").and_then(|s| s.get("workerExecutables")))?;
     let settings = settings.get_merged_settings();

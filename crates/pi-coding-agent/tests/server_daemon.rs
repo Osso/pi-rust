@@ -2372,6 +2372,33 @@ async fn daemon_rejects_malformed_global_worker_executables_before_listening() {
     }
 }
 
+/// Global settings that are not valid JSON stop startup instead of reading as empty settings
+/// without `server.workerExecutables` (server.md; QA round 25).
+#[tokio::test]
+async fn daemon_rejects_unparseable_global_settings_before_listening() {
+    for (content, expected) in [
+        (r#"{"server":{"workerExecutables":"#, "Unexpected end of JSON input"),
+        (
+            r#"{"server":{"workerExecutables":{},}}"#,
+            "Expected double-quoted property name in JSON at position 34 (line 1 column 35)",
+        ),
+    ] {
+        let fixture = RealDaemonFixture::new();
+        std::fs::write(fixture.path("agent/settings.json"), content).unwrap();
+        let mut daemon = fixture.spawn_server();
+        let status = tokio::time::timeout(Duration::from_secs(5), daemon.wait())
+            .await
+            .expect("invalid settings must stop startup")
+            .unwrap();
+        assert_eq!(status.code(), Some(1), "{content}");
+        assert_eq!(
+            std::fs::read_to_string(fixture.path("daemon.log")).unwrap(),
+            format!("pi server: global settings: {expected}\n")
+        );
+        assert!(!fixture.path("runtime/pi/server.sock").exists(), "{content}");
+    }
+}
+
 #[cfg(target_os = "linux")]
 async fn assert_worker_launch(
     fixture: &RealDaemonFixture,

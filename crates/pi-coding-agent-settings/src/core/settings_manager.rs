@@ -339,6 +339,11 @@ impl SettingsManager {
         }
     }
 
+    /// Why the global settings file could not be loaded (for example invalid JSON), if it failed.
+    pub fn global_settings_load_error(&self) -> Option<&JsString> {
+        self.global_settings_load_error.as_ref()
+    }
+
     pub fn get_global_settings(&self) -> Settings {
         self.global_settings.clone()
     }
