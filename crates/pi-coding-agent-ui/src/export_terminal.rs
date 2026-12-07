@@ -45,7 +45,7 @@ const C1_OSC: &str = r"\u009D[\s\S]*?(?:\x07|\x1B\\|\u009C|$)";
 fn control_string_regex() -> &'static JsRegex {
     static REGEX: OnceLock<JsRegex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        JsRegex::new(&format!("{STRING_INTRODUCER}[\\s\\S]*?{STRING_TERMINATOR}|{C1_OSC}"))
+        JsRegex::new(format!("{STRING_INTRODUCER}[\\s\\S]*?{STRING_TERMINATOR}|{C1_OSC}"))
             .expect("the control string pattern must compile")
     })
 }
