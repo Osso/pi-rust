@@ -33,6 +33,7 @@ The Bash tool executes shell commands and can detach running jobs. [Module map](
 
 - [x] Present environment maps retain declared string-or-undefined values for hooks/custom operations. Local spawn and detached JSON omit undefined entries; absent env, empty env and undefined properties remain distinct before those boundaries.
 - [x] Preserve stdout/stderr identity for local stream decoding. A UTF-8 character may span writes on one pipe with ASCII on the other; each pipe keeps its own incomplete suffix and flushes it on detach or completion.
+  Limit: runner-owned (saved-session) commands write both streams to one durable output file, as `cmd >file 2>&1` would. Bytes interleave there, so a UTF-8 character that the other stream splits decodes as replacement characters. Separating the streams would change the durable output format.
 - [x] A static background lifecycle needs no resolver callback. Restored terminal jobs stream an existing labeled output file or propagate its read error; timeout status spells absent timeout as `undefined`.
 - [x] Initial onUpdate runs before registering the detach handle; its synchronous registry observation cannot detach an unregistered call.
 - [x] Spawn-hook and executor onChunk failures reject at their synchronous boundaries with exact UTF-16 messages.
