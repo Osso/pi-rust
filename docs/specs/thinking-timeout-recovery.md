@@ -4,7 +4,7 @@ AgentSession provides a thinking watchdog and per-dispatch recovery. [Traceabili
 
 ## What it must do
 
-- [x] Use a twenty-minute default; observers and nonpositive configured durations skip the deadline, tools suspend it, and errors distinguish main/child sessions.
+- [x] Use a twenty-minute default (configurable only through SDK `AgentSessionConfig::thinking_phase_timeout_ms`; there is no settings key or environment variable); observers and nonpositive configured durations skip the deadline, tools suspend it, and errors distinguish main/child sessions.
 - [x] Permit one zero-delay recovery per prompt/continuation, remove the trailing interrupted assistant, and preserve original user input without duplication.
 - [x] Keep the public dispatch pending through recovery; reject the second timeout and leave subsequent responses for a new explicit prompt.
 - [x] Reset the recovery allowance for each explicit prompt or continuation.
