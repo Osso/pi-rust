@@ -5,12 +5,73 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::cli::server_command::{AnsweredDirectQuestion, CommandContext, DirectQuestion, SharedWorker};
 use crate::cli::server_question_utils::{
-    control_center, direct_question_summary, make_question_summary, question_store_host, same_answers,
+    control_center, direct_question_summary, load_server_question_settings, make_question_summary, question_store_host,
+    same_answers,
 };
 use crate::cli::server_worker::write_worker_line;
 use crate::questions::question_center::{
-    AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, answer_agent_question, list_question_entries,
+    AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, SessionAddress, answer_agent_question,
+    ask_agent, list_question_entries, open_question_center,
 };
+
+use pi_coding_agent_base::server_wire::frame_object;
+
+fn open_local_ask_store() -> Result<QuestionCenter, JsString> {
+    let settings = load_server_question_settings().map_err(|error| error.message().clone())?;
+    let db_path = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+    open_question_center(&settings, db_path).map_err(|error| error.message().clone())
+}
+
+pub(super) fn handle_ask_question(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let Some((target, text)) = read_ask_target(context) else {
+        return Ok(());
+    };
+    let store = open_local_ask_store()?;
+    let entry = ask_agent(&store, &target, text, None).map_err(|error| error.message().clone())?;
+    context.respond(frame_object([("ref", JsValue::String(entry.ref_id))]));
+    Ok(())
+}
+
+fn read_ask_target<'a>(context: &CommandContext<'a>) -> Option<(SessionAddress, &'a JsString)> {
+    let session = context
+        .frame
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .filter(|id| !id.is_empty());
+    let text = context
+        .frame
+        .get("text")
+        .and_then(JsValue::as_string)
+        .filter(|text| !text.trim().is_empty());
+    let (Some(session_id), Some(text)) = (session, text) else {
+        context.fail("invalid_request", "ask_question needs sessionId and nonempty text");
+        return None;
+    };
+    let host = context.frame.get("hostId").and_then(JsValue::as_string);
+    if host.is_none() && context.frame.contains_key("hostId") {
+        context.fail("invalid_request", "hostId must be a string");
+        return None;
+    }
+    Some((
+        SessionAddress {
+            session_id: session_id.clone(),
+            host: host.cloned(),
+        },
+        text,
+    ))
+}
+
+pub(super) fn handle_list_asked_questions(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let store = open_local_ask_store()?;
+    let entries = list_question_entries(&store).map_err(|error| error.message().clone())?;
+    let entries = entries
+        .iter()
+        .filter(|entry| matches!(entry, QuestionEntry::User(_)))
+        .map(QuestionEntry::to_js_value)
+        .collect();
+    context.respond(frame_object([("entries", JsValue::Array(entries))]));
+    Ok(())
+}
 
 /// Validates direct answers first, then answers an escalated question on the local Supervisor host.
 pub async fn handle_answer_question(context: &mut CommandContext<'_>) -> Result<(), JsString> {

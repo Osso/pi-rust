@@ -63,6 +63,11 @@ rustix = { version = "=1.1.5", features = ["fs", "net", "process"] }
 # `.gitignore`/`.ignore`/`.fdignore` matching for package resource discovery.
 # `createHash("sha256")` for temporary install directory names.
 sha2 = "=0.10.9"
+# Signed device frames and startup CIDR validation.
+aws-lc-rs = { version = "=1.18.2", default-features = false, features = ["non-fips", "alloc"] }
+base64 = "=0.22.1"
+ipnet = { version = "=2.12.2", features = ["serde"] }
+tempfile = "=3.27.0"
 # Bounded-concurrency update checks and git updates.
 futures-util = "=0.3.34"
 # Frozen coding-agent archived session transcripts.
@@ -148,7 +153,6 @@ name = "sdk_13_session_runtime"
 path = "examples/sdk/13_session_runtime.rs"
 
 [dev-dependencies]
-tempfile = "=3.27.0"
 tokio = { version = "=1.53.3", features = ["net", "rt-multi-thread", "fs", "test-util"] }
 # `pty::openpty` for process-boundary crash tests that need a pty without a
 # controlling terminal (`script(1)` delivers SIGHUP when its master closes).

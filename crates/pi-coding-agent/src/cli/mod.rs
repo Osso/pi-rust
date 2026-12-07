@@ -18,6 +18,8 @@ pub mod resident_console_command;
 pub mod server_command;
 pub mod server_command_handlers;
 pub mod server_daemon;
+mod server_device_frames;
+mod server_devices;
 #[cfg(unix)]
 mod server_federation;
 pub mod server_hub;

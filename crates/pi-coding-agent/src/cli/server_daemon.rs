@@ -1,6 +1,7 @@
 //! Unix-socket server daemon mapped from `coding-agent/src/cli/server-daemon.ts`.
 
 use std::io::{self, IsTerminal};
+use std::net::IpAddr;
 use std::ops::ControlFlow;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -20,9 +21,9 @@ use pi_js_compat::js_json::{
 use rustix::fs::{FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat};
 use rustix::net::{SocketAddrUnix, bind, listen};
 use rustix::process::umask;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::net::{UnixListener, UnixSocket, UnixStream};
+use tokio::net::{TcpListener, TcpStream, UnixListener, UnixSocket, UnixStream};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -34,6 +35,8 @@ use crate::cli::server_command_handlers::{
     dispatch_command, release_client, restart_crashed_sessions, restore_owned_sessions,
 };
 #[cfg(unix)]
+use crate::cli::server_device_frames::{read_device_line, verify_device_frame};
+use crate::cli::server_devices::{DeviceConnection, DeviceListenerSettings, DeviceRegistry};
 use crate::cli::server_federation::launch_configured_federation;
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_hub_requests::{LinkRequestHandler, LinkRequester, create_local_hub_request};
@@ -100,6 +103,7 @@ struct ServerSettings {
     hub_command: Option<Vec<JsString>>,
     allow_remote_execution: bool,
     federation: Option<FederationSettings>,
+    device_listener: Option<DeviceListenerSettings>,
 }
 
 /// Handles the `server` command before normal CLI startup.
@@ -276,6 +280,7 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
     let (crashed_sender, crashed_receiver) = tokio::sync::mpsc::unbounded_channel();
     let state = initialize_server_state(&settings, &host_id, &clients, default_worker_executable, crashed_sender)?;
+    let device_socket = bind_device_listener(settings.device_listener.as_ref()).await?;
     let (listener, bind_worker) = bind_server_listener(&path, find_bind_worker).await?;
     let (shutdown_sender, shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
@@ -292,9 +297,21 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let spoke_link = launch_configured_spoke(&settings, &host_id, &state, &clients)?;
     let federation =
         launch_configured_federation(settings.federation, host_id, &bind_worker, shutdown_sender.subscribe()).await;
+    let devices = device_socket.zip(settings.device_listener).map(|(listener, settings)| {
+        tokio::spawn(serve_devices(
+            listener,
+            settings,
+            Arc::clone(&state),
+            Arc::clone(&clients),
+            shutdown_sender.subscribe(),
+        ))
+    });
 
     let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender.clone()).await;
     let _ = shutdown_sender.send(true);
+    if let Some(task) = devices {
+        let _ = task.await;
+    }
     if let Some(task) = federation {
         let _ = task.await;
     }
@@ -360,6 +377,7 @@ fn initialize_server_state(
         allow_remote_execution: settings.allow_remote_execution,
         hub_request: Mutex::new(None),
         crashed_sessions: Some(crashed_sessions),
+        devices: load_device_registry(settings, clients)?,
     });
     let local_request = create_local_hub_request(&state);
     *state.hub_request.lock().expect("hub request lock") = local_request;
@@ -516,6 +534,7 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
     let settings = open_server_settings()?;
     let global = settings.get_global_settings();
     let worker_executables = load_worker_executables(global.get("server").and_then(|s| s.get("workerExecutables")))?;
+    let device_listener = DeviceListenerSettings::read(global.get("server").and_then(|s| s.get("deviceListener")))?;
     let settings = settings.get_merged_settings();
     let server = settings.get("server").and_then(JsValue::as_object);
     let hub = server
@@ -533,6 +552,7 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
         hub_command,
         allow_remote_execution,
         federation,
+        device_listener,
     })
 }
 
@@ -616,6 +636,136 @@ async fn serve_until_shutdown(
 }
 
 #[cfg(unix)]
+fn load_device_registry(
+    settings: &ServerSettings,
+    clients: &ServerClients,
+) -> Result<Option<DeviceRegistry>, JsString> {
+    if settings.device_listener.is_none() {
+        return Ok(None);
+    }
+    let agent_dir = crate::config::get_agent_dir().map_err(|error| error.message().clone())?;
+    let path = PathBuf::from(encode_node_utf8(&agent_dir));
+    DeviceRegistry::load(&path, Arc::clone(clients))
+        .map(Some)
+        .map_err(|error| format!("could not load {}: {error}", path.join("devices.json").display()).into())
+}
+
+#[cfg(unix)]
+async fn bind_device_listener(settings: Option<&DeviceListenerSettings>) -> Result<Option<TcpListener>, JsString> {
+    let Some(settings) = settings else { return Ok(None) };
+    TcpListener::bind(settings.listen)
+        .await
+        .map(Some)
+        .map_err(|error| format!("could not bind server.deviceListener at {}: {error}", settings.listen).into())
+}
+
+#[cfg(unix)]
+async fn serve_devices(
+    listener: TcpListener,
+    settings: DeviceListenerSettings,
+    state: Arc<ServerState>,
+    clients: ServerClients,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    const MAX_CONNECTIONS: usize = 8;
+    let mut connections = JoinSet::new();
+    let mut expiry = tokio::time::interval(Duration::from_secs(1));
+    let registry = state.devices.as_ref().expect("configured device registry");
+    loop {
+        tokio::select! {
+            biased;
+            _ = wait_for_shutdown(&mut shutdown) => break,
+            Some(result) = connections.join_next(), if !connections.is_empty() => {
+                if let Err(error) = result {
+                    eprintln!("pi server device connection: {error}");
+                }
+            }
+            _ = expiry.tick() => registry.expire_nonces(),
+            accepted = listener.accept() => match accepted {
+                Ok((socket, peer)) if settings.admits(peer.ip()) && connections.len() < MAX_CONNECTIONS => {
+                    connections.spawn(serve_device_connection(socket, peer.ip().to_canonical(), Arc::clone(&state), Arc::clone(&clients), shutdown.clone()));
+                }
+                Ok(_) => {},
+                Err(error) => {
+                    eprintln!("pi server device listener: {error}");
+                    break;
+                }
+            }
+        }
+    }
+    drop(listener);
+    // On an accept failure existing connections may still be open; hold them only until daemon shutdown.
+    while connections.join_next().await.is_some() {}
+}
+
+#[cfg(unix)]
+async fn serve_device_connection(
+    socket: TcpStream,
+    source_ip: IpAddr,
+    state: Arc<ServerState>,
+    clients: ServerClients,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let registry = state.devices.as_ref().expect("configured device registry");
+    let device = registry.register_connection();
+    let mut revoked = device.revoked.clone();
+    let (reader, writer) = socket.into_split();
+    let (output, mut writer_task) = FrameWriteQueue::spawn(writer);
+    let client = create_socket_client(&output, &state, &clients);
+    let outcome = tokio::select! {
+        biased;
+        _ = wait_for_shutdown(&mut revoked) => ConnectionExit::Shutdown,
+        _ = wait_for_shutdown(&mut shutdown) => ConnectionExit::Shutdown,
+        result = &mut writer_task => ConnectionExit::Writer(result),
+        result = read_device_frames(BufReader::new(reader), &device, source_ip, &output, &client, &state) => ConnectionExit::Read(result),
+    };
+    log_connection_exit(&outcome);
+    release_protocol_client(&client, &state, &clients);
+    output.finish();
+    let stop_writer = async {
+        tokio::select! {
+            _ = wait_for_shutdown(&mut revoked) => {},
+            _ = wait_for_shutdown(&mut shutdown) => {},
+        }
+    };
+    finish_connection_writer(writer_task, outcome, stop_writer).await;
+}
+
+#[cfg(unix)]
+async fn read_device_frames(
+    mut reader: impl tokio::io::AsyncBufRead + Unpin,
+    device: &DeviceConnection<'_>,
+    source_ip: IpAddr,
+    output: &FrameWriteQueue,
+    client: &SharedClient,
+    state: &Arc<ServerState>,
+) -> Result<(), JsString> {
+    let mut line = Vec::new();
+    while read_device_line(&mut reader, &mut line)
+        .await
+        .map_err(|error| JsString::from(error.to_string()))?
+    {
+        if std::str::from_utf8(&line).is_ok_and(|text| pi_js_compat::string::js_trim(text).is_empty()) {
+            continue;
+        }
+        let command = match verify_device_frame(&line, pi_js_compat::date::js_now_millis()) {
+            Ok(frame) => match device.authorize(frame, source_ip) {
+                Some(result) => result,
+                None => return Err("Device approval was revoked".into()),
+            },
+            Err(error) => Err(error),
+        };
+        match command {
+            Ok(frame) => dispatch_command(frame, Arc::clone(client), state),
+            Err(error) => {
+                let _ = output.enqueue(&error);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 async fn shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};
 
@@ -660,7 +810,7 @@ async fn serve_connection(
     release_connection(link, &client, &state, &clients);
     // Drain queued output on EOF only while the daemon is still running.
     output.finish();
-    finish_connection_writer(writer_task, outcome, &mut shutdown).await;
+    finish_connection_writer(writer_task, outcome, wait_for_shutdown(&mut shutdown)).await;
 }
 
 #[cfg(unix)]
@@ -699,7 +849,7 @@ fn release_connection(mut link: SocketLink, client: &SharedClient, state: &Serve
 async fn finish_connection_writer(
     mut writer_task: JoinHandle<Result<(), FrameWriteFailure>>,
     outcome: ConnectionExit,
-    shutdown: &mut watch::Receiver<bool>,
+    stop_writer: impl Future<Output = ()>,
 ) {
     if writer_task.is_finished() {
         return;
@@ -712,7 +862,7 @@ async fn finish_connection_writer(
                 }
                 return;
             }
-            _ = wait_for_shutdown(shutdown) => {}
+            _ = stop_writer => {}
         }
     }
     writer_task.abort();
@@ -1361,7 +1511,7 @@ async fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>
 }
 
 #[cfg(unix)]
-fn broadcast(clients: &ServerClients, subscription: Subscription, frames: &[JsValue]) {
+pub(super) fn broadcast(clients: &ServerClients, subscription: Subscription, frames: &[JsValue]) {
     let clients = clients.lock().expect("server clients lock").clone();
     for client in clients {
         let send = {

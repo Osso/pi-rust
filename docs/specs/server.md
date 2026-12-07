@@ -2,6 +2,8 @@
 
 Pi server provides a local session host and an optional hub for remote machines. The Rust implementation lives in `crates/pi-coding-agent/src/cli/server_*.rs`.
 
+See [Pi server device listener](server-device-listener.md) for signed TCP access over WireGuard.
+
 ## What it must do
 
 ### Process and wire format

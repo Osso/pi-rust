@@ -8,6 +8,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use tokio::process::ChildStdin;
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
+use crate::cli::server_devices::DeviceRegistry;
 use crate::cli::server_hub::{HubClient, ServerHub};
 use crate::cli::server_hub_requests::HubRequest;
 use crate::core::remote_host::ToolOwner;
@@ -57,6 +58,7 @@ pub enum Subscription {
     Sessions,
     Questions,
     Machines,
+    DeviceRequests,
 }
 
 pub struct Client {
@@ -94,6 +96,7 @@ pub struct ServerState {
     pub default_worker_executable: std::path::PathBuf,
     pub worker_executables: IndexMap<JsString, std::path::PathBuf>,
     pub hub_request: Mutex<Option<HubRequest>>,
+    pub devices: Option<DeviceRegistry>,
     /// Receives owned sessions whose worker crashed so the daemon can restart them; `None` disables restarts.
     pub crashed_sessions: Option<tokio::sync::mpsc::UnboundedSender<CrashedSession>>,
 }
@@ -119,12 +122,7 @@ impl CommandContext<'_> {
     }
 
     pub fn fail(&self, code: impl Into<JsString>, message: impl Into<JsString>) {
-        let mut error = JsObject::new();
-        error.insert("code".into(), JsValue::String(code.into()));
-        error.insert("message".into(), JsValue::String(message.into()));
-        let mut response = response_frame(self.frame, false);
-        response.insert("error".into(), JsValue::Object(error));
-        self.send(JsValue::Object(response));
+        self.send(failure_frame(self.frame, code, message, None));
     }
 
     pub fn publish_updates(&self) {
@@ -135,6 +133,23 @@ impl CommandContext<'_> {
         let send = Arc::clone(&self.client.lock().expect("client lock").send);
         send(frame);
     }
+}
+
+pub(super) fn failure_frame(
+    frame: &JsObject,
+    code: impl Into<JsString>,
+    message: impl Into<JsString>,
+    data: Option<JsValue>,
+) -> JsValue {
+    let mut error = JsObject::new();
+    error.insert("code".into(), JsValue::String(code.into()));
+    error.insert("message".into(), JsValue::String(message.into()));
+    let mut response = response_frame(frame, false);
+    response.insert("error".into(), JsValue::Object(error));
+    if let Some(data) = data {
+        response.insert("data".into(), data);
+    }
+    JsValue::Object(response)
 }
 
 fn response_frame(frame: &JsObject, success: bool) -> JsObject {

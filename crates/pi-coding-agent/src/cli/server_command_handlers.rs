@@ -11,11 +11,12 @@ use crate::cli::server_command::{
     Attachment, AttachmentMode, Client, CommandContext, CrashedSession, PROTOCOL_VERSION, ServerSessionSummary,
     ServerState, SharedClient, SharedWorker, Subscription, Worker,
 };
+use crate::cli::server_devices::dispatch_device_admin;
 use crate::cli::server_hub::ServerHub;
 use crate::cli::server_move_folder::is_directory;
 use crate::cli::server_move_source::handle_move_session;
 use crate::cli::server_move_target::handle_move_session_receive;
-use crate::cli::server_question_handlers::handle_answer_question;
+use crate::cli::server_question_handlers::{handle_answer_question, handle_ask_question, handle_list_asked_questions};
 use crate::cli::server_question_utils::{WorkerQuestionView, question_store_host, question_summaries};
 use crate::cli::server_remote_grant_commands::{dispatch_local_grant_admin, store_remote_grant};
 use crate::cli::server_remote_grants::RemoteGrantStore;
@@ -63,14 +64,7 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     if dispatch_local_grant_admin(&context).await {
         return;
     }
-    let local_host = {
-        let hub = context.state.hub.lock().expect("server hub lock");
-        hub.as_ref().map_or_else(server_host_id, |hub| hub.host_id.clone())
-    };
-    if frame
-        .get("hostId")
-        .is_some_and(|host| host != &JsValue::String(local_host))
-    {
+    if targets_spoke(&context) {
         forward_to_spoke(&context);
         return;
     }
@@ -78,6 +72,20 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     if let Err(error) = dispatch_local(&mut context).await {
         context.fail("server_error", error);
     }
+}
+
+fn targets_spoke(context: &CommandContext<'_>) -> bool {
+    // For ask, hostId names the question's target, not the question store.
+    let kind = context.frame.get("type").and_then(JsValue::as_string);
+    let Some(host) = context.frame.get("hostId") else {
+        return false;
+    };
+    if kind.is_some_and(|kind| kind == "ask_question") {
+        return false;
+    }
+    let hub = context.state.hub.lock().expect("server hub lock");
+    let local_host = hub.as_ref().map_or_else(server_host_id, |hub| hub.host_id.clone());
+    host != &JsValue::String(local_host)
 }
 
 fn forward_to_spoke(context: &CommandContext<'_>) {
@@ -142,6 +150,11 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "session_rpc" => handle_session_rpc(context).await,
         "list_questions" => handle_list_questions(context),
         "answer_question" => handle_answer_question(context).await,
+        "ask_question" => handle_ask_question(context),
+        "list_asked_questions" => handle_list_asked_questions(context),
+        "list_device_requests" | "approve_device" | "deny_device" | "list_devices" | "revoke_device" => {
+            dispatch_device_admin(&command, context)
+        }
         "list_machines" => handle_list_machines(context),
         "list_directory" => crate::cli::server_list_directory::list_directory(context).await,
         _ => {

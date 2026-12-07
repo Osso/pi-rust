@@ -9,6 +9,9 @@ use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
+#[path = "server_daemon/device_listener.rs"]
+mod device_listener;
+
 struct RealDaemonFixture {
     root: tempfile::TempDir,
     executable: std::path::PathBuf,
@@ -76,12 +79,17 @@ impl RealDaemonFixture {
     }
 
     fn spawn_server(&self) -> tokio::process::Child {
+        self.server_command().spawn().unwrap()
+    }
+
+    fn server_command(&self) -> tokio::process::Command {
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.path("daemon.log"))
             .unwrap();
-        tokio::process::Command::new(&self.executable)
+        let mut command = tokio::process::Command::new(&self.executable);
+        command
             .arg("server")
             .current_dir(self.path("work"))
             .env("XDG_RUNTIME_DIR", self.path("runtime"))
@@ -93,9 +101,8 @@ impl RealDaemonFixture {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log)
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap()
+            .kill_on_drop(true);
+        command
     }
 
     async fn start(&self) -> (tokio::process::Child, tokio::io::BufReader<UnixStream>) {
