@@ -598,21 +598,20 @@ async fn wait_for_idle_waits_for_async_subscribers() {
     }));
     let agent_clone = agent.clone();
     let prompt = tokio::spawn(async move { agent_clone.prompt("hello").await.unwrap() });
-    let idle_resolved = Arc::new(AtomicBool::new(false));
-    let idle_resolved_hook = Arc::clone(&idle_resolved);
-    let idle_agent = agent.clone();
-    let idle = tokio::spawn(async move {
-        idle_agent.wait_for_idle().await;
-        idle_resolved_hook.store(true, Ordering::SeqCst);
-    });
     listener_entered.notified().await;
-    assert!(!idle_resolved.load(Ordering::SeqCst));
+    let idle = agent.wait_for_idle();
+    tokio::pin!(idle);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), &mut idle)
+            .await
+            .is_err(),
+        "wait_for_idle resolved while a subscriber was still pending"
+    );
     assert!(agent.is_streaming());
     barrier.notify_one();
-    prompt.await.unwrap();
-    idle.await.unwrap();
-    assert!(idle_resolved.load(Ordering::SeqCst));
+    idle.await;
     assert!(!agent.is_streaming());
+    prompt.await.unwrap();
 }
 
 #[tokio::test]
