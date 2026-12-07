@@ -14,6 +14,7 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 - [x] `/model` auto-selects only an exact model reference; other text opens this actual selector with the captured search input, not a generic list.
 - [x] Host Enter selects the highlighted model, displays `Model: <id>` and restores the draft editor text. Escape restores the draft without changing the model or displaying a selection status.
 - [x] Candidate target errors escape before registry catch with native identity/properties; selector selection re-resolves the target after mounting.
+- [x] Model cycling (Ctrl+P, RPC `cycle_model`) selects the model registry's current definition of each scoped model, so a `/reload` that changes models.json (for example thinking levels) applies to cycled models; the scope's explicit `:level` is kept (`agent_session::cycle_model_selects_the_current_registry_definition_of_a_scoped_model`).
 
 ## How it works
 

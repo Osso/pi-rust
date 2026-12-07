@@ -97,15 +97,22 @@ impl AgentSession {
         direction: CycleDirection,
         models: &[ScopedModel],
     ) -> Result<Option<ModelCycleResult>, AgentSessionError> {
+        // The scope keeps the models resolved at startup; select the registry's current definition so
+        // a `/reload` of models.json (thinking levels, limits) applies to cycled models too.
         let mut eligible_models = Vec::new();
         for scoped in models {
-            let is_available = self
+            let Some(model) = self
                 .inner
                 .model_registry
                 .find(scoped.model.provider.as_str(), scoped.model.id.as_str())
-                .is_some();
-            if is_available && self.inner.model_registry.has_configured_auth(&scoped.model)? {
-                eligible_models.push(scoped.clone());
+            else {
+                continue;
+            };
+            if self.inner.model_registry.has_configured_auth(&model)? {
+                eligible_models.push(ScopedModel {
+                    model,
+                    ..scoped.clone()
+                });
             }
         }
         let current_model = self.inner.agent.model();

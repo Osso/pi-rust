@@ -3819,19 +3819,17 @@ async fn cycle_model_from_outside_the_scope_selects_its_first_or_last_entry() {
     let registered = fixture.session.model();
     let mut outside = registered.clone();
     outside.id = "faux-2".to_owned();
-    let scoped = |name: &str| {
-        let mut model = registered.clone();
-        model.name = name.into();
-        ScopedModel {
-            model,
-            thinking_level: None,
-        }
+    // Entries share the registered model; their explicit thinking levels tell them apart.
+    let scoped = |level: ThinkingLevel| ScopedModel {
+        model: registered.clone(),
+        thinking_level: Some(level),
     };
+    let (only, first, last) = (ThinkingLevel::Medium, ThinkingLevel::Low, ThinkingLevel::High);
     let cases = [
-        (vec![scoped("Only")], CycleDirection::Forward, "Only"),
-        (vec![scoped("Only")], CycleDirection::Backward, "Only"),
-        (vec![scoped("First"), scoped("Last")], CycleDirection::Forward, "First"),
-        (vec![scoped("First"), scoped("Last")], CycleDirection::Backward, "Last"),
+        (vec![scoped(only)], CycleDirection::Forward, only),
+        (vec![scoped(only)], CycleDirection::Backward, only),
+        (vec![scoped(first), scoped(last)], CycleDirection::Forward, first),
+        (vec![scoped(first), scoped(last)], CycleDirection::Backward, last),
     ];
     for (scope, direction, expected) in cases {
         fixture
@@ -3842,10 +3840,41 @@ async fn cycle_model_from_outside_the_scope_selects_its_first_or_last_entry() {
         fixture.session.set_scoped_models(scope);
         let result = fixture.session.cycle_model(direction).await.expect("cycle");
         let result = result.expect("cycling from outside the scope selects a scoped model");
-        assert_eq!(result.model.name, expected);
+        assert_eq!(result.thinking_level, expected);
         assert!(result.is_scoped);
         assert_eq!(fixture.session.model().id, registered.id);
     }
+}
+
+/// The scope holds models resolved at startup. After the registry changes (as `/reload` does
+/// with models.json), cycling must select the registry's current definition, not the old copy.
+#[tokio::test]
+async fn cycle_model_selects_the_current_registry_definition_of_a_scoped_model() {
+    use pi_coding_agent::core::model_resolver::ScopedModel;
+
+    let fixture = fixture().await;
+    let registered = fixture.session.model();
+    let mut stale = registered.clone();
+    stale.name = "Stale copy".into();
+    stale.reasoning = false;
+    let mut outside = registered.clone();
+    outside.id = "faux-2".to_owned();
+    fixture.session.set_model(outside).await.expect("set outside model");
+    fixture.session.set_scoped_models(vec![ScopedModel {
+        model: stale,
+        thinking_level: Some(ThinkingLevel::High),
+    }]);
+
+    let result = fixture
+        .session
+        .cycle_model(CycleDirection::Forward)
+        .await
+        .expect("cycle")
+        .expect("cycles onto the scoped model");
+
+    assert_eq!(result.model, registered);
+    assert_eq!(fixture.session.model(), registered);
+    assert_eq!(result.thinking_level, ThinkingLevel::High);
 }
 
 #[tokio::test]
