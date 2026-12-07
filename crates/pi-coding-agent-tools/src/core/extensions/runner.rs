@@ -9,17 +9,14 @@ use pi_ai::request::CallbackError;
 use pi_ai::types::ImageContent;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
-use pi_tui::canonical_key_id;
-use pi_tui::keybindings::{KeyId, KeybindingsConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::core::detached_job_runner::DetachedJobLifecycleController;
-use crate::core::diagnostics::{ResourceDiagnostic, ResourceDiagnosticType};
+use crate::core::diagnostics::ResourceDiagnostic;
 use crate::core::model_registry::ModelRegistry;
 use crate::core::permissions::presets::{SandboxProfileName, SandboxProfileScope, is_sandbox_platform_supported};
 use crate::core::session_manager::SharedSessionManager;
 use crate::core::settings_manager::{SettingsManager, SettingsScope, SharedSettingsManager, lock_settings_manager};
-use crate::core::source_info::{SourceInfo, SourceOrigin, SourceScope};
 use crate::core::system_prompt::BuildSystemPromptOptions;
 use crate::utils::paths::resolve_path;
 
@@ -27,6 +24,7 @@ use super::extension_runtime::ExtensionRuntime;
 use super::types::*;
 
 mod emission;
+mod registrations;
 
 fn is_valid_user_bash_event_result(result: &UserBashEventResult) -> bool {
     match (&result.operations, &result.result) {
@@ -117,58 +115,6 @@ pub(super) fn update_sandbox_status(
         Some(crate::core::footer_data_provider::ExtensionStatus::Text(styled)),
     )
     .map_err(HandlerError::from)
-}
-
-const RESERVED_KEYBINDINGS_FOR_EXTENSION_CONFLICTS: &[&str] = &[
-    "app.interrupt",
-    "app.clear",
-    "app.exit",
-    "app.suspend",
-    "app.thinking.cycle",
-    "app.model.cycleForward",
-    "app.model.cycleBackward",
-    "app.model.select",
-    "app.tools.expand",
-    "app.thinking.toggle",
-    "app.editor.external",
-    "app.message.followUp",
-    "tui.input.submit",
-    "tui.select.confirm",
-    "tui.select.cancel",
-    "tui.input.copy",
-    "tui.editor.deleteToLineEnd",
-];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct BuiltInKeyBinding {
-    keybinding: JsString,
-    restrict_override: bool,
-}
-
-fn build_builtin_keybindings(resolved: &KeybindingsConfig) -> IndexMap<KeyId, BuiltInKeyBinding> {
-    let mut builtin = IndexMap::new();
-    for (keybinding, keys) in resolved {
-        let restrict_override = RESERVED_KEYBINDINGS_FOR_EXTENSION_CONFLICTS
-            .iter()
-            .any(|reserved| keybinding == *reserved);
-        for key in keys {
-            let normalized = canonical_key_id(key);
-            if builtin
-                .get(&normalized)
-                .is_some_and(|existing: &BuiltInKeyBinding| existing.restrict_override && !restrict_override)
-            {
-                continue;
-            }
-            builtin.insert(
-                normalized,
-                BuiltInKeyBinding {
-                    keybinding: keybinding.clone(),
-                    restrict_override,
-                },
-            );
-        }
-    }
-    builtin
 }
 
 pub type ExtensionErrorListener = Arc<dyn Fn(&ExtensionError) + Send + Sync>;
@@ -657,86 +603,6 @@ impl ExtensionRunner {
         self.runtime.flag_values()
     }
 
-    pub fn get_shortcuts(&self, resolved_keybindings: &KeybindingsConfig) -> IndexMap<KeyId, ExtensionShortcut> {
-        *self
-            .shortcut_diagnostics
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Vec::new();
-        let builtin = build_builtin_keybindings(resolved_keybindings);
-        let mut extension_shortcuts: IndexMap<KeyId, ExtensionShortcut> = IndexMap::new();
-
-        let add_diagnostic = |message: JsString, extension_path: &JsString| {
-            self.shortcut_diagnostics
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(ResourceDiagnostic {
-                    diagnostic_type: ResourceDiagnosticType::Warning,
-                    message: message.clone(),
-                    path: Some(extension_path.into()),
-                    collision: None,
-                });
-            if !self.has_ui() {
-                // Node encodes the diagnostic only when writing it to stderr.
-                eprintln!("{}", pi_js_compat::js_json::encode_node_utf8(&message));
-            }
-        };
-
-        for extension in &self.extensions {
-            for (key, shortcut) in &extension.read().shortcuts {
-                let normalized = canonical_key_id(key);
-                if let Some(built_in) = builtin.get(&normalized) {
-                    if built_in.restrict_override {
-                        add_diagnostic(
-                            JsString::from("Extension shortcut '")
-                                + key
-                                + "' from "
-                                + &shortcut.extension_path
-                                + " conflicts with built-in shortcut. Skipping.",
-                            &shortcut.extension_path,
-                        );
-                        continue;
-                    }
-                    add_diagnostic(
-                        JsString::from("Extension shortcut conflict: '")
-                            + key
-                            + "' is built-in shortcut for "
-                            + &built_in.keybinding
-                            + " and "
-                            + &shortcut.extension_path
-                            + ". Using "
-                            + &shortcut.extension_path
-                            + ".",
-                        &shortcut.extension_path,
-                    );
-                }
-
-                if let Some(existing) = extension_shortcuts.get(&normalized) {
-                    add_diagnostic(
-                        JsString::from("Extension shortcut conflict: '")
-                            + key
-                            + "' registered by both "
-                            + &existing.extension_path
-                            + " and "
-                            + &shortcut.extension_path
-                            + ". Using "
-                            + &shortcut.extension_path
-                            + ".",
-                        &shortcut.extension_path,
-                    );
-                }
-                extension_shortcuts.insert(normalized, shortcut.clone());
-            }
-        }
-        extension_shortcuts
-    }
-
-    pub fn get_shortcut_diagnostics(&self) -> Vec<ResourceDiagnostic> {
-        self.shortcut_diagnostics
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
     pub fn invalidate(&self, message: Option<&str>) {
         let message = {
             let mut state = self.live();
@@ -878,99 +744,6 @@ impl ExtensionRunner {
             }
         }
         None
-    }
-
-    fn resolve_registered_commands(&self) -> Vec<ResolvedCommand> {
-        let mut commands: Vec<RegisteredCommand> = Vec::new();
-        let mut counts: IndexMap<JsString, usize> = IndexMap::new();
-        for extension in &self.extensions {
-            for command in extension.read().commands.values() {
-                commands.push(command.clone());
-                *counts.entry(command.name.clone()).or_insert(0) += 1;
-            }
-        }
-
-        let mut seen: IndexMap<JsString, usize> = IndexMap::new();
-        let mut taken_invocation_names: Vec<JsString> = Vec::new();
-
-        commands
-            .into_iter()
-            .map(|command| {
-                let occurrence = seen.get(&command.name).copied().unwrap_or(0) + 1;
-                seen.insert(command.name.clone(), occurrence);
-
-                let mut invocation_name = if counts.get(&command.name).copied().unwrap_or(0) > 1 {
-                    pi_js_compat::js_format!("{}:{}", command.name, occurrence)
-                } else {
-                    command.name.clone()
-                };
-
-                if taken_invocation_names.contains(&invocation_name) {
-                    let mut suffix = occurrence;
-                    loop {
-                        suffix += 1;
-                        invocation_name = pi_js_compat::js_format!("{}:{}", command.name, suffix);
-                        if !taken_invocation_names.contains(&invocation_name) {
-                            break;
-                        }
-                    }
-                }
-
-                taken_invocation_names.push(invocation_name.clone());
-                ResolvedCommand {
-                    name: command.name,
-                    source_info: command.source_info,
-                    description: command.description,
-                    get_argument_completions: command.get_argument_completions,
-                    handler: command.handler,
-                    invocation_name,
-                }
-            })
-            .collect()
-    }
-
-    pub fn get_registered_commands(&self) -> Vec<ResolvedCommand> {
-        *self
-            .command_diagnostics
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Vec::new();
-        self.resolve_registered_commands()
-    }
-
-    pub fn get_command_diagnostics(&self) -> Vec<ResourceDiagnostic> {
-        self.command_diagnostics
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    pub fn get_command(&self, name: impl Into<JsString>) -> Option<ResolvedCommand> {
-        let name = name.into();
-        self.resolve_registered_commands()
-            .into_iter()
-            .find(|command| name == command.invocation_name)
-    }
-
-    pub fn get_prompt_command(&self, name: impl Into<JsString>) -> Option<ResolvedCommand> {
-        let name = name.into();
-        if let Some(command) = self.get_command(&name) {
-            return Some(command);
-        }
-        let (name, handler) = self.internal_commands.iter().find(|(key, _)| name == **key)?;
-        Some(ResolvedCommand {
-            name: name.into(),
-            source_info: SourceInfo {
-                path: "<internal>".into(),
-                source: "internal".into(),
-                scope: SourceScope::Temporary,
-                origin: SourceOrigin::TopLevel,
-                base_dir: None,
-            },
-            description: None,
-            get_argument_completions: None,
-            handler: Arc::clone(handler),
-            invocation_name: name.into(),
-        })
     }
 
     pub fn shutdown(&self) {
