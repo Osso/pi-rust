@@ -67,6 +67,15 @@ struct Candidate {
     mime_type: &'static str,
 }
 
+/// Why an image could not be fitted to the inline limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageResizeFailure {
+    /// The bytes are not a decodable image (for example a corrupt PNG).
+    Undecodable,
+    /// No encoding at any size fits below `max_bytes`.
+    TooLarge,
+}
+
 /// Resizes an image to fit the dimension and encoded-size limits.
 ///
 /// Returns `None` when the image cannot be decoded or cannot be encoded below
@@ -76,10 +85,19 @@ pub fn resize_image_in_process(
     mime_type: &str,
     options: Option<ImageResizeOptions>,
 ) -> Option<ResizedImage> {
+    resize_image_or_explain(input_bytes, mime_type, options).ok()
+}
+
+/// [`resize_image_in_process`] that also says why the image could not be fitted.
+pub fn resize_image_or_explain(
+    input_bytes: &[u8],
+    mime_type: &str,
+    options: Option<ImageResizeOptions>,
+) -> Result<ResizedImage, ImageResizeFailure> {
     let limits = Limits::from_options(options);
     let input_base64_size = (input_bytes.len() as u64).div_ceil(3) * 4;
 
-    let image = decode_image(input_bytes).ok()?;
+    let image = decode_image(input_bytes).map_err(|_| ImageResizeFailure::Undecodable)?;
     let image = apply_exif_orientation(image, input_bytes);
     let original_width = image.get_width();
     let original_height = image.get_height();
@@ -88,7 +106,7 @@ pub fn resize_image_in_process(
         && original_height <= limits.max_height
         && input_base64_size < limits.max_bytes
     {
-        return Some(ResizedImage {
+        return Ok(ResizedImage {
             data: buffer_to_base64(input_bytes),
             mime_type: if mime_type.is_empty() {
                 format!("image/{}", image_format(mime_type))
@@ -107,9 +125,9 @@ pub fn resize_image_in_process(
     let qualities = quality_steps(limits.jpeg_quality);
 
     loop {
-        for candidate in encode_candidates(&image, width, height, &qualities)? {
+        for candidate in encode_candidates(&image, width, height, &qualities).ok_or(ImageResizeFailure::TooLarge)? {
             if candidate.encoded_size < limits.max_bytes {
-                return Some(ResizedImage {
+                return Ok(ResizedImage {
                     data: candidate.data,
                     mime_type: candidate.mime_type.to_owned(),
                     original_width,
@@ -134,7 +152,7 @@ pub fn resize_image_in_process(
         height = next_height;
     }
 
-    None
+    Err(ImageResizeFailure::TooLarge)
 }
 
 fn target_dimensions(width: u32, height: u32, limits: Limits) -> (u32, u32) {

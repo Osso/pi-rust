@@ -114,6 +114,23 @@ async fn reports_omission_when_the_image_cannot_fit_the_size_limit() {
     );
 }
 
+/// QA round 27: a PNG whose IDAT checksum is corrupt is omitted as undecodable, not as too large.
+#[tokio::test]
+async fn reports_an_undecodable_image_instead_of_a_size_problem() {
+    let corrupt_png = image_fixtures::decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGioAAAAASUVORK5CYII=",
+    );
+
+    let result = process_image(&corrupt_png, "image/png", None).await;
+
+    assert_eq!(
+        result,
+        ProcessImageResult::Omitted {
+            message: "[Image omitted: could not be decoded as an image.]".to_owned()
+        }
+    );
+}
+
 #[tokio::test]
 async fn normalizes_mime_aliases_and_parameters() {
     for mime_type in ["image/jpg", "IMAGE/JPEG; charset=binary", "image/jpeg;foo=bar"] {

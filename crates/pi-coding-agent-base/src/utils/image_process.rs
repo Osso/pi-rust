@@ -9,7 +9,7 @@ use pi_js_compat::base64::buffer_to_base64;
 
 use crate::utils::image_convert::convert_image_bytes_to_png;
 use crate::utils::image_resize::format_dimension_note;
-use crate::utils::image_resize_core::{ImageResizeOptions, resize_image_in_process};
+use crate::utils::image_resize_core::{ImageResizeFailure, ImageResizeOptions, resize_image_or_explain};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ProcessImageOptions {
@@ -57,11 +57,13 @@ fn process_image_blocking(bytes: &[u8], mime_type: &str, options: ProcessImageOp
     };
 
     if options.auto_resize_images.unwrap_or(true) {
-        let Some(resized) = resize_image_in_process(&normalized.bytes, &normalized.mime_type, options.resize_options)
-        else {
-            return ProcessImageResult::Omitted {
-                message: "[Image omitted: could not be resized below the inline image size limit.]".to_owned(),
-            };
+        let resized = match resize_image_or_explain(&normalized.bytes, &normalized.mime_type, options.resize_options) {
+            Ok(resized) => resized,
+            Err(failure) => {
+                return ProcessImageResult::Omitted {
+                    message: omission_message(failure).to_owned(),
+                };
+            }
         };
 
         let mut hints = Vec::new();
@@ -86,6 +88,13 @@ fn process_image_blocking(bytes: &[u8], mime_type: &str, options: ProcessImageOp
         data: buffer_to_base64(&normalized.bytes),
         mime_type: normalized.mime_type,
         hints,
+    }
+}
+
+fn omission_message(failure: ImageResizeFailure) -> &'static str {
+    match failure {
+        ImageResizeFailure::Undecodable => "[Image omitted: could not be decoded as an image.]",
+        ImageResizeFailure::TooLarge => "[Image omitted: could not be resized below the inline image size limit.]",
     }
 }
 
