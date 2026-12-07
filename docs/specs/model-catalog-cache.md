@@ -40,23 +40,23 @@ Frozen `packages/coding-agent/src/core/model-catalog-cache.ts` supplies startup 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/main_process.rs::architect_loads_the_model_catalog_before_entering_its_service`: an unusable cache root stops `pi architect` with the catalog error; a usable one reaches the service's credential check.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs`: typed cached models preserve raw names and unknown fields and reject invalid IDs and null known fields.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs`: typed cached models preserve raw names and unknown fields and reject invalid IDs and null known fields.
 - `crates/pi-coding-agent/tests/model_registry.rs::model_override_merges_nested_openrouter_routing_fields_and_request_payload`: routing merge and outgoing request field.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_startup_freshness_and_cached_counts`: absent, invalid, future, fresh, exact-boundary and stale caches.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_refresh_merges_bundled_and_first_duplicate_but_persists_all`: precedence, unmerged disk content and merged memo.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_maps_filters_and_serializes_network_models`: mapped model, fractional limits, overflow rejection and signed zero.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_completion_clock_and_invalid_timestamp`: independent clock samples and invalid completion date rejection.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_terminal_http_and_payload_errors`: exact HTTP, missing-data, empty-data and syntax errors.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_plain_transport_and_body_rejections_keep_raw_causes`: null, false and plain object rejections without retry.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_branded_nested_transport_and_coercion_error`: branded cause tree, UTF-16 message, properties and coercion failure.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_http_retries_stop_on_success_permanent_error_or_third_attempt`: transient/permanent HTTP sequences, retry metadata, shared signal and timer cleanup.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_transport_retry_uses_constructor_not_mutable_name`: mutable name does not affect transport retry eligibility.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_retry_after_whitespace_repetition_and_abort_during_delay`: normalized header values, deadline admission and abort cause.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_deadline_cancels_signal_without_racing_fetch`: late success and abort-aware request failure.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_failed_rename_leaves_memo_and_cleans_temp`: rename metadata and removal of temporary cache.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_failed_mkdir_keeps_primary_and_cleanup_errors`: mkdir metadata, unlink failure and unchanged catalog.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_refresh_flag_is_boolean_and_plain_metadata`: Args, metadata mode and help row.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs::catalog_gap_cli_startup_and_registry_lifetime`: child CLI list and offline failure; isolated registry probe asserts forced refresh summary, snapshot refresh, dynamic root and lossless model JSON.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_startup_freshness_and_cached_counts`: absent, invalid, future, fresh, exact-boundary and stale caches.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_refresh_merges_bundled_and_first_duplicate_but_persists_all`: precedence, unmerged disk content and merged memo.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_maps_filters_and_serializes_network_models`: mapped model, fractional limits, overflow rejection and signed zero.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_completion_clock_and_invalid_timestamp`: independent clock samples and invalid completion date rejection.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_terminal_http_and_payload_errors`: exact HTTP, missing-data, empty-data and syntax errors.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_plain_transport_and_body_rejections_keep_raw_causes`: null, false and plain object rejections without retry.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_branded_nested_transport_and_coercion_error`: branded cause tree, UTF-16 message, properties and coercion failure.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_http_retries_stop_on_success_permanent_error_or_third_attempt`: transient/permanent HTTP sequences, retry metadata, shared signal and timer cleanup.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_transport_retry_uses_constructor_not_mutable_name`: mutable name does not affect transport retry eligibility.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_retry_after_whitespace_repetition_and_abort_during_delay`: normalized header values, deadline admission and abort cause.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_deadline_cancels_signal_without_racing_fetch`: late success and abort-aware request failure.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_failed_rename_leaves_memo_and_cleans_temp`: rename metadata and removal of temporary cache.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_failed_mkdir_keeps_primary_and_cleanup_errors`: mkdir metadata, unlink failure and unchanged catalog.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_refresh_flag_is_boolean_and_plain_metadata`: Args, metadata mode and help row.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs::catalog_gap_cli_startup_and_registry_lifetime`: child CLI list and offline failure; isolated registry probe asserts forced refresh summary, snapshot refresh, dynamic root and lossless model JSON.
 - `crates/pi-coding-agent-models/src/core/model_catalog_cache.rs::retry_gap_tests::catalog_retries_use_injected_clock_jitter_and_truncated_timer_waits` — future date and fractional jitter produce attempts at 0, 899 and 1461 ms.
 - `crates/pi-coding-agent-models/src/core/model_catalog_cache.rs::retry_gap_tests::catalog_retry_admission_rejects_wait_at_injected_deadline` — no retry at the injected deadline.
 

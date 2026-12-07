@@ -358,64 +358,64 @@ name = "detached_pyrun_runner_process"
 path = "tests/detached_pyrun_runner_process.rs"
 
 [[test]]
-name = "differential_bash_atomic_writer"
-path = "tests/differential_bash_atomic_writer.rs"
+name = "bash_atomic_writer"
+path = "tests/bash_atomic_writer.rs"
 
 [[test]]
-name = "differential_bash_core"
-path = "tests/differential_bash_core.rs"
+name = "bash_core"
+path = "tests/bash_core.rs"
 
 [[test]]
-name = "differential_bash_executor_spill"
-path = "tests/differential_bash_executor_spill.rs"
+name = "bash_executor_spill"
+path = "tests/bash_executor_spill.rs"
 
 [[test]]
-name = "differential_bash_stdin_lifetime"
-path = "tests/differential_bash_stdin_lifetime.rs"
+name = "bash_stdin_lifetime"
+path = "tests/bash_stdin_lifetime.rs"
 
 [[test]]
-name = "differential_bash_uncaught"
-path = "tests/differential_bash_uncaught.rs"
+name = "bash_uncaught"
+path = "tests/bash_uncaught.rs"
 
 [[test]]
-name = "differential_config_install_paths"
-path = "tests/differential_config_install_paths.rs"
+name = "config_install_paths"
+path = "tests/config_install_paths.rs"
 
 [[test]]
-name = "differential_grep_pipe_errors"
-path = "tests/differential_grep_pipe_errors.rs"
+name = "grep_pipe_errors"
+path = "tests/grep_pipe_errors.rs"
 
 [[test]]
-name = "differential_ls_rtk_io"
-path = "tests/differential_ls_rtk_io.rs"
+name = "ls_rtk_io"
+path = "tests/ls_rtk_io.rs"
 
 [[test]]
-name = "differential_model_selector"
-path = "tests/differential_model_selector.rs"
+name = "model_selector"
+path = "tests/model_selector.rs"
 
 [[test]]
-name = "differential_paths_boundaries"
-path = "tests/differential_paths_boundaries.rs"
+name = "paths_boundaries"
+path = "tests/paths_boundaries.rs"
 
 [[test]]
-name = "differential_question_queue"
-path = "tests/differential_question_queue.rs"
+name = "question_queue"
+path = "tests/question_queue.rs"
 
 [[test]]
-name = "differential_scoped_models_selector"
-path = "tests/differential_scoped_models_selector.rs"
+name = "scoped_models_selector"
+path = "tests/scoped_models_selector.rs"
 
 [[test]]
-name = "differential_session_selector"
-path = "tests/differential_session_selector.rs"
+name = "session_selector"
+path = "tests/session_selector.rs"
 
 [[test]]
-name = "differential_session_tools"
-path = "tests/differential_session_tools.rs"
+name = "session_tools"
+path = "tests/session_tools.rs"
 
 [[test]]
-name = "differential_tools_index"
-path = "tests/differential_tools_index.rs"
+name = "tools_index"
+path = "tests/tools_index.rs"
 
 [[test]]
 name = "example_auto_commit_on_exit"
@@ -740,8 +740,8 @@ path = "tests/bin/bwrap_detached_lifecycle.rs"
 harness = false
 
 [[test]]
-name = "differential_model_resolver"
-path = "tests/differential_model_resolver.rs"
+name = "model_resolver_continuation"
+path = "tests/model_resolver_continuation.rs"
 
 [[test]]
 name = "uuid_source_boundaries"

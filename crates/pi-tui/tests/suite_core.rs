@@ -5,8 +5,6 @@ mod shared_components;
 #[path = "support/virtual_terminal.rs"]
 mod shared_virtual_terminal;
 
-#[path = "differential_terminal_colors.rs"]
-pub mod differential_terminal_colors;
 #[path = "dynamic_border.rs"]
 pub mod dynamic_border;
 #[path = "fixed_cell.rs"]
@@ -49,6 +47,8 @@ pub mod settings_list;
 pub mod stdin_buffer;
 #[path = "terminal.rs"]
 pub mod terminal;
+#[path = "terminal_color_precision.rs"]
+pub mod terminal_color_precision;
 #[path = "terminal_colors.rs"]
 pub mod terminal_colors;
 #[path = "text.rs"]

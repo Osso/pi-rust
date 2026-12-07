@@ -25,7 +25,7 @@ Common-pin `components/model-selector.ts` selects a model from the actual refres
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_model_selector.rs` — native registry scenarios, including exact provider/id ranking.
+- `crates/pi-coding-agent/tests/model_selector.rs` — native registry scenarios, including exact provider/id ranking.
 - `interactive_mode::ui_tests_models::model_cycle_routes_to_live_target_and_reports_unavailable_child` — seven native cases: missing/core-only child errors with raw UTF-16 agent ID, live child with zero/one/two scoped models, and main-session cycling with zero/two scoped models.
 - `interactive_mode::ui_tests_models::model_command_distinguishes_exact_refs_from_selector_search` — case-insensitive bare and qualified references, empty/fuzzy/missing queries, arrow navigation, Enter/Escape, selection status and restored draft.
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::gap_interactive_model_candidate_target_errors_preserve_identity` — candidate target TypeError, message, code and source reach command caller.

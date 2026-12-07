@@ -17,6 +17,8 @@ pub mod bwrap_repin;
 
 #[path = "bundled_commands.rs"]
 pub mod bundled_commands;
+#[path = "bundled_extensions.rs"]
+pub mod bundled_extensions;
 #[path = "bundled_extensions_tools.rs"]
 pub mod bundled_extensions_tools;
 #[path = "codex_daybreak.rs"]
@@ -25,10 +27,6 @@ pub mod codex_daybreak;
 pub mod codex_usage_extension;
 #[path = "detached_pyrun_evaluation.rs"]
 pub mod detached_pyrun_evaluation;
-#[path = "differential_bundled_extensions.rs"]
-pub mod differential_bundled_extensions;
-#[path = "differential_list_extensions.rs"]
-pub mod differential_list_extensions;
 #[path = "goal_extension.rs"]
 pub mod goal_extension;
 #[path = "goal_rendering.rs"]
@@ -37,6 +35,8 @@ pub mod goal_rendering;
 pub mod goal_review_evidence;
 #[path = "goal_scheduling.rs"]
 pub mod goal_scheduling;
+#[path = "list_extensions.rs"]
+pub mod list_extensions;
 #[path = "loop_runtime.rs"]
 pub mod loop_runtime;
 #[path = "lossless_extension_loader.rs"]

@@ -31,8 +31,6 @@ pub mod branch_summarization;
 pub mod branch_summary_message;
 #[path = "cut_point_result.rs"]
 pub mod cut_point_result;
-#[path = "differential_shell_capture.rs"]
-pub mod differential_shell_capture;
 #[path = "harness_env.rs"]
 pub mod harness_env;
 #[path = "harness_errors.rs"]
@@ -59,6 +57,8 @@ pub mod public_entrypoints;
 pub mod resources;
 #[path = "sanitize_binary_output.rs"]
 pub mod sanitize_binary_output;
+#[path = "shell_capture.rs"]
+pub mod shell_capture;
 #[path = "shell_output_capture.rs"]
 pub mod shell_output_capture;
 #[path = "skill_formatting.rs"]

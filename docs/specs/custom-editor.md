@@ -13,7 +13,7 @@ Frozen authority: `packages/coding-agent/src/modes/interactive/components/custom
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_custom_editor.rs` — `follow_up_confirms_autocomplete_before_queuing`.
+- `crates/pi-coding-agent/tests/custom_editor.rs` — `follow_up_confirms_autocomplete_before_queuing`.
 - `crates/pi-coding-agent-ui/src/modes/interactive/components/custom_editor.rs` — `follow_up_decline_dispatches_other_actions_in_registration_order`.
 
 Proof and Rust representation: [traceability](../porting/traceability/interactive-custom-editor.md).

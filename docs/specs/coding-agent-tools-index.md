@@ -29,9 +29,9 @@
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_tools_index.rs` — names, order and full definition metadata of all 19 tools against frozen.
+- `crates/pi-coding-agent/tests/tools_index.rs` — names, order and full definition metadata of all 19 tools against frozen.
 - `crates/pi-coding-agent-core/src/core/agent_session/reload_active_tool_tests.rs::reload_keeps_the_active_tool_selection` — a real `AgentSession::reload` keeps a deactivated default tool inactive and keeps the selected order.
-- `crates/pi-coding-agent/tests/differential_session_tools.rs`
+- `crates/pi-coding-agent/tests/session_tools.rs`
 
 ## Known gaps (current cycle)
 

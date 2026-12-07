@@ -694,10 +694,7 @@ fn catalog_gap_cli_startup_and_registry_lifetime() {
     assert!(String::from_utf8_lossy(&offline.stderr).contains("Network disabled by offline mode"));
     assert!(offline.stdout.is_empty());
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    env_probe::run_probe(
-        "differential_model_catalog_cache::catalog_registry_lifetime_probe",
-        &pairs,
-    );
+    env_probe::run_probe("model_catalog_cache::catalog_registry_lifetime_probe", &pairs);
 }
 
 fn registry_has(registry: &pi_coding_agent::core::model_registry::ModelRegistry, id: &str) -> bool {

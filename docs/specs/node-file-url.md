@@ -10,7 +10,7 @@
 
 ## Proof
 
-`differential_paths_boundaries` invokes the unchanged frozen paths module, which delegates to actual Node `fileURLToPath`. Compare exact parsed results and native error fields. Initial RED includes multiple-leading-slash loss and invalid cloud-sync argv suppression.
+`paths_boundaries` invokes the unchanged frozen paths module, which delegates to actual Node `fileURLToPath`. Compare exact parsed results and native error fields. Initial RED includes multiple-leading-slash loss and invalid cloud-sync argv suppression.
 
 ## Exclusions
 

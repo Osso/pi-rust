@@ -30,16 +30,16 @@ This contract covers request policy, prompt construction, response parsing, and 
 - `crates/pi-coding-agent/src/supervisor/service.rs` — compatibility re-export.
 
 ## Tests asserting this spec
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::response_serialization_is_stable` — native response serialization.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::response_serialization_is_stable` — native response serialization.
 - `crates/pi-coding-agent/tests/lossless_control_response_parsers.rs::supervisor_response_carriers_preserve_literal_unpaired_units` — advisory response parsing.
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::standing_policy_requires_active_agent_evidence` — standing policy includes the active-agent evidence rule.
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::request_prompts_specify_each_response_shape_and_ordered_envelope` — exact request prompt for all six kinds.
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::instruction_review_accepts_only_exact_uppercase_tokens` — valid and invalid classification inputs.
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::instruction_review_feedback_preserves_reason_order_and_text` — exact reasons and feedback.
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::stateless_review_context_preserves_raw_instruction_and_timestamp` — system prompt, tool-free single message, and unpaired UTF-16 units.
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::nonadvisory_response_carriers_preserve_values` — JSON strings, ordinary text blocks, response fields, and invalid responses, and an empty first text block before the JSON block.
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::question_answers_require_exact_coverage_nonblank_answer_and_reason` — distinct question keys, missing and extra answers, blank answers and reasons, and repeated questions.
-- `crates/pi-coding-agent/tests/differential_supervisor_service.rs::question_answer_retains_arbitrary_utf16_question_key_and_attributes_model_answer` — lossless question keys and supervisor attribution.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::standing_policy_requires_active_agent_evidence` — standing policy includes the active-agent evidence rule.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::request_prompts_specify_each_response_shape_and_ordered_envelope` — exact request prompt for all six kinds.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::instruction_review_accepts_only_exact_uppercase_tokens` — valid and invalid classification inputs.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::instruction_review_feedback_preserves_reason_order_and_text` — exact reasons and feedback.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::stateless_review_context_preserves_raw_instruction_and_timestamp` — system prompt, tool-free single message, and unpaired UTF-16 units.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::nonadvisory_response_carriers_preserve_values` — JSON strings, ordinary text blocks, response fields, and invalid responses, and an empty first text block before the JSON block.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::question_answers_require_exact_coverage_nonblank_answer_and_reason` — distinct question keys, missing and extra answers, blank answers and reasons, and repeated questions.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::question_answer_retains_arbitrary_utf16_question_key_and_attributes_model_answer` — lossless question keys and supervisor attribution.
 - `crates/pi-coding-agent/tests/supervisor_service_runtime.rs::evaluator_error_propagates_without_completing_claim` — evaluator error and unchanged claim.
 - `crates/pi-coding-agent/tests/supervisor_service_runtime.rs::cancellation_precedes_deadline_and_pending_approval` — cancellation ordering and cleanup.
 - `crates/pi-coding-agent/tests/supervisor_service_runtime.rs::deadline_precedes_pending_approval_and_finished_evaluation` — deadline ordering and stored error.

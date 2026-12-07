@@ -2,18 +2,8 @@
 
 // Process-local integration fixtures; process-sensitive fixtures keep standalone targets.
 
-#[path = "differential_config_error_sources.rs"]
-pub mod differential_config_error_sources;
-#[path = "differential_image_pipeline.rs"]
-pub mod differential_image_pipeline;
-#[path = "differential_keybindings.rs"]
-pub mod differential_keybindings;
-#[path = "differential_migrations.rs"]
-pub mod differential_migrations;
-#[path = "differential_supervisor_response.rs"]
-pub mod differential_supervisor_response;
-#[path = "differential_supervisor_service.rs"]
-pub mod differential_supervisor_service;
+#[path = "config_error_sources.rs"]
+pub mod config_error_sources;
 #[path = "errno_codes.rs"]
 pub mod errno_codes;
 #[path = "event_bus.rs"]
@@ -26,6 +16,16 @@ pub mod executable_script_race;
 pub mod exif_orientation;
 #[path = "fallible_notifications.rs"]
 pub mod fallible_notifications;
+#[path = "image_pipeline.rs"]
+pub mod image_pipeline;
+#[path = "keybindings_utf8.rs"]
+pub mod keybindings_utf8;
+#[path = "migrations_command_rename_errors.rs"]
+pub mod migrations_command_rename_errors;
+#[path = "supervisor_response.rs"]
+pub mod supervisor_response;
+#[path = "supervisor_service.rs"]
+pub mod supervisor_service;
 
 #[path = "question_custom_rejections.rs"]
 pub mod question_custom_rejections;

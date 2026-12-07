@@ -12,12 +12,6 @@ pub mod checked_scalar_projection;
 pub mod console_inspect;
 #[path = "date.rs"]
 pub mod date;
-#[path = "differential_locale_compare.rs"]
-pub mod differential_locale_compare;
-#[path = "differential_node_ignore.rs"]
-pub mod differential_node_ignore;
-#[path = "differential_number_bits.rs"]
-pub mod differential_number_bits;
 #[path = "image_generator_coercion.rs"]
 pub mod image_generator_coercion;
 #[path = "js_json_lossless.rs"]
@@ -28,6 +22,8 @@ pub mod js_json_serde;
 pub mod js_string_pad_end;
 #[path = "js_value_deserializer.rs"]
 pub mod js_value_deserializer;
+#[path = "locale_compare.rs"]
+pub mod locale_compare;
 #[path = "lossless_node_fs.rs"]
 pub mod lossless_node_fs;
 #[path = "lossless_string_replace.rs"]
@@ -48,6 +44,8 @@ pub mod native_error_classes;
 pub mod node_child_process;
 #[path = "node_fs_errors.rs"]
 pub mod node_fs_errors;
+#[path = "node_ignore.rs"]
+pub mod node_ignore;
 #[path = "node_path_decode.rs"]
 pub mod node_path_decode;
 #[path = "node_spawn_error_boundary.rs"]
@@ -56,6 +54,8 @@ pub mod node_spawn_error_boundary;
 pub mod node_timers;
 #[path = "number.rs"]
 pub mod number;
+#[path = "number_bits.rs"]
+pub mod number_bits;
 #[path = "raw_regex_matches.rs"]
 pub mod raw_regex_matches;
 #[path = "string_encode_uri_component.rs"]

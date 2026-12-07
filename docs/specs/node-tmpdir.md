@@ -24,13 +24,13 @@ Port Node v26.11.1 `os.tmpdir()` for frozen `node:os` consumers. Reference: `lib
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_bash_executor_spill.rs::executor_spill_uses_mutable_tmpdir_priority` — asserts spill root and full bytes under mutated environment.
+- `crates/pi-coding-agent/tests/bash_executor_spill.rs::executor_spill_uses_mutable_tmpdir_priority` — asserts spill root and full bytes under mutated environment.
 - `crates/pi-coding-agent/tests/output_accumulator.rs::accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close` — asserts lazy root selection and path stability after close.
 - `crates/pi-agent-core/tests/node_env.rs::harness_temporary_paths_read_environment_at_use_time` — checks directory and file roots and file bytes after environment mutation.
 - `crates/pi-coding-agent/tests/lossless_tool_output_spill.rs::wrapper_spill_reads_mutable_tmpdir_priority` — asserts reported spill path, root and full bytes.
 
 - `crates/pi-js-compat/tests/node_tmpdir.rs`: eleven environment cases with fixed expected paths (values recorded from Node v26), including `/`, `//`, `///`, relative, Unicode and backslash values.
-- `crates/pi-coding-agent/tests/differential_bash_executor_spill.rs`: real spill paths under mutable environment priorities.
+- `crates/pi-coding-agent/tests/bash_executor_spill.rs`: real spill paths under mutable environment priorities.
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::interactive_temp_consumers_use_changed_tmpdir` — child probes for PowerShell, image clipboard, local-session share export and external editor establish the changed TMP root at use time, actual bytes, and cleanup. Shared `node_tmpdir.rs` above covers the environment priority and trailing-slash cases independently.
 
 ## Historical evidence

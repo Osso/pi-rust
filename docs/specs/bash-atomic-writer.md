@@ -24,7 +24,7 @@ The detached Bash runner writes JSON artifact records atomically. This contract 
 
 - `crates/pi-coding-agent/tests/bin/bash_runner_lifecycle.rs`: real process activation rejection and foreground/detach/completion histories.
 - `crates/pi-coding-agent/tests/detached_bash_runner.rs`: native launch-manifest numeric environment key ordering and activation file handling.
-- `crates/pi-coding-agent/tests/differential_bash_atomic_writer.rs::atomic_writer_preserves_exact_bytes_modes_and_fault_boundaries`: exact JSON bytes, permissions, truncation, read-only reopen, sync order, and injected errors with file states.
+- `crates/pi-coding-agent/tests/bash_atomic_writer.rs::atomic_writer_preserves_exact_bytes_modes_and_fault_boundaries`: exact JSON bytes, permissions, truncation, read-only reopen, sync order, and injected errors with file states.
 
 ## Out of scope
 

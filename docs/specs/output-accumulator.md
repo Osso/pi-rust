@@ -34,7 +34,7 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/output_accumulator.rs`
-- `crates/pi-coding-agent/tests/differential_bash_core.rs`
+- `crates/pi-coding-agent/tests/bash_core.rs`
 - `crates/pi-coding-agent/tests/bash_tool.rs::shows_an_overlong_line_before_a_retained_trailing_blank_line`
 - `crates/pi-coding-agent/tests/bash_tool.rs::returns_the_truncated_tail_when_full_output_cannot_be_saved`
 - `crates/pi-coding-agent/tests/lossless_output_accumulator.rs`

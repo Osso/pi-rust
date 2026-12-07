@@ -12,8 +12,8 @@ pub mod agent_core_edit_record;
 pub mod agent_core_lossless_edit;
 #[path = "coding_agent_truncate.rs"]
 pub mod coding_agent_truncate;
-#[path = "differential_custom_editor.rs"]
-pub mod differential_custom_editor;
+#[path = "custom_editor.rs"]
+pub mod custom_editor;
 #[path = "edit_diff.rs"]
 pub mod edit_diff;
 #[path = "edit_input_boundaries.rs"]

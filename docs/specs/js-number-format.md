@@ -33,12 +33,12 @@
 
 ## Tests asserting this spec
 
-- `crates/pi-js-compat/tests/differential_number_bits.rs::attributed_serde_fractions_write_literal_json_decimals` — asserts plain serde JSON text for fractional values and a large exponent.
+- `crates/pi-js-compat/tests/number_bits.rs::attributed_serde_fractions_write_literal_json_decimals` — asserts plain serde JSON text for fractional values and a large exponent.
 - `crates/pi-js-compat/tests/number.rs::default_locale_formats_grouping_and_numeric_edges` — asserts signed zeros, grouping, finite extremes, NaN and infinities.
 - `crates/pi-js-compat/tests/number.rs::default_locale_rounds_shortest_decimal_half_away_from_zero` — checks decimal midpoints and adjacent binary64 values in both signs.
 
 - `crates/pi-js-compat/tests/number.rs` — parsing and formatting.
-- `crates/pi-js-compat/tests/differential_number_bits.rs` — finite numeric serde meaning and range handling.
+- `crates/pi-js-compat/tests/number_bits.rs` — finite numeric serde meaning and range handling.
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::session_info_displays_grouped_fractional_tokens_with_js_rounding` — grouped fractions, midpoint rounding and negative zero in the session display.
 
 ## Known gaps (current cycle)

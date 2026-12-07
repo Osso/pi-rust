@@ -19,8 +19,8 @@ Shared `pi_js_compat::collator::locale_compare_utf16` reproduces host-locale Nod
 
 ## Tests asserting this spec
 
-- `crates/pi-js-compat/tests/differential_locale_compare.rs::utf16_collation_distinguishes_raw_surrogates_in_en_us` — checks exact pair-order signs including raw surrogates, replacement, valid pairs, case, numeric IDs and accents, with valid UTF-8 comparison cases.
-- `crates/pi-js-compat/tests/differential_locale_compare.rs::utf16_collation_initialization_failure_does_not_replace_raw_units` — overlong locale provokes ICU4C initialization failure, no silent lossy comparison, and unchanged UTF-8 locale ordering.
+- `crates/pi-js-compat/tests/locale_compare.rs::utf16_collation_distinguishes_raw_surrogates_in_en_us` — checks exact pair-order signs including raw surrogates, replacement, valid pairs, case, numeric IDs and accents, with valid UTF-8 comparison cases.
+- `crates/pi-js-compat/tests/locale_compare.rs::utf16_collation_initialization_failure_does_not_replace_raw_units` — overlong locale provokes ICU4C initialization failure, no silent lossy comparison, and unchanged UTF-8 locale ordering.
 
 ## Known gaps (current cycle)
 

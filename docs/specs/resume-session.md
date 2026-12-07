@@ -28,7 +28,7 @@ The resume-session tool selects a persisted session and asks the main session ru
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/resume_session_tool.rs`
-- `crates/pi-coding-agent/tests/differential_session_tools.rs`
+- `crates/pi-coding-agent/tests/session_tools.rs`
 
 ## Known gaps (current cycle)
 

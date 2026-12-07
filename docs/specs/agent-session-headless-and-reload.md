@@ -16,7 +16,7 @@ An absent environment option keeps the source default; an empty release path is 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/sdk.rs`
-- `crates/pi-coding-agent/tests/differential_model_resolver.rs`
+- `crates/pi-coding-agent/tests/model_resolver_continuation.rs`
 - `crates/pi-coding-agent/tests/agent_session.rs`
 
 Proof: three native RED/GREEN tests cover real child-process release/ready ordering, a configured 20ms auto-detach, and flags surviving a fresh runtime. The controlled-PATH child probe `session_updates_code_index_tools_when_executable_availability_changes` passes 1/1 and checks tool registration/activation on install, disabled-tool preservation, and removal. Two ignored child probes are explicitly executed by the parent tests. See the [proof ledger](../porting/agent-session-repin-proof.md).

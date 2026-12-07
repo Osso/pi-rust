@@ -162,7 +162,7 @@ fn bash_gap_async_stream_and_timer_callback_errors_remain_uncaught() {
             .args([
                 "--ignored",
                 "--exact",
-                "differential_bash_hook_chunk_errors::async_callback_error_child",
+                "bash_hook_chunk_errors::async_callback_error_child",
                 "--nocapture",
             ])
             .env("PI_BASH_ASYNC_CALLBACK_TEST", mode)

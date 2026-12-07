@@ -22,10 +22,6 @@ pub mod cloudflare;
 pub mod device_code;
 #[path = "diagnostics.rs"]
 pub mod diagnostics;
-#[path = "differential_google_api.rs"]
-pub mod differential_google_api;
-#[path = "differential_openai_responses.rs"]
-pub mod differential_openai_responses;
 #[path = "env_api_keys.rs"]
 pub mod env_api_keys;
 #[path = "error_body.rs"]
@@ -34,5 +30,9 @@ pub mod error_body;
 pub mod estimate;
 #[path = "event_stream.rs"]
 pub mod event_stream;
+#[path = "google_sdk_headers.rs"]
+pub mod google_sdk_headers;
+#[path = "openai_responses.rs"]
+pub mod openai_responses;
 #[path = "simple_options.rs"]
 pub mod simple_options;

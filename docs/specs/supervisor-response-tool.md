@@ -22,7 +22,7 @@ This contract covers the structured `supervisor_response` tool from the pinned `
 - `crates/pi-coding-agent/src/supervisor/response_tool.rs` — compatibility re-export.
 
 ## Tests asserting this spec
-- `crates/pi-coding-agent/tests/differential_supervisor_response.rs`
+- `crates/pi-coding-agent/tests/supervisor_response.rs`
 
 ## Known gaps (current cycle)
 None.

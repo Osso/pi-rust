@@ -37,7 +37,7 @@ Known thinking-level values retain exact UTF16 strings or explicit null. Missing
 
 - `crates/pi-coding-agent/tests/main_process.rs::rpc_returns_cache_backed_models_with_their_unknown_properties`: real `pi --mode rpc` with a fresh OpenRouter cache returns the cached model byte-identical in all three commands.
 - `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_model_commands_return_registry_models_unchanged`: all three responses retain the configured model and its ordered compat fields.
-- `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs`: raw names and unknown fields, invalid identifiers and null known fields.
+- `crates/pi-coding-agent/tests/model_catalog_cache.rs`: raw names and unknown fields, invalid identifiers and null known fields.
 - `crates/pi-coding-agent/tests/model_registry_lossless_config.rs`: invalid raw identifiers and registry configuration.
 - `crates/pi-coding-agent/tests/model_registry.rs`: request configuration and merged routing.
 

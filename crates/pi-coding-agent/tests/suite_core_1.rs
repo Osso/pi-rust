@@ -16,6 +16,8 @@ pub mod agents_status;
 pub mod approval_reviewer;
 #[path = "args.rs"]
 pub mod args;
+#[path = "args_mode_names.rs"]
+pub mod args_mode_names;
 #[path = "auth_phase1.rs"]
 pub mod auth_phase1;
 #[path = "auth_phase1_errors.rs"]
@@ -24,8 +26,12 @@ pub mod auth_phase1_errors;
 pub mod auth_phase1_public;
 #[path = "branch_summarization.rs"]
 pub mod branch_summarization;
+#[path = "bwrap.rs"]
+pub mod bwrap;
 #[path = "chalk.rs"]
 pub mod chalk;
+#[path = "changelog.rs"]
+pub mod changelog;
 #[path = "child_process.rs"]
 pub mod child_process;
 #[path = "child_process_kill_signal.rs"]
@@ -58,12 +64,6 @@ pub mod detached_job_runner;
 pub mod detached_pyrun;
 #[path = "detached_pyrun_bridge.rs"]
 pub mod detached_pyrun_bridge;
-#[path = "differential_args.rs"]
-pub mod differential_args;
-#[path = "differential_bwrap.rs"]
-pub mod differential_bwrap;
-#[path = "differential_changelog.rs"]
-pub mod differential_changelog;
 
 // Shared support is compiled once per integration target.
 #[path = "support/mode_harness.rs"]

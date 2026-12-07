@@ -43,14 +43,14 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/args.rs` and `differential_args.rs`: required and optional flag values, repeated fields, and real CLI output and status.
+- `crates/pi-coding-agent/tests/args.rs` and `args_mode_names.rs`: required and optional flag values, repeated fields, and real CLI output and status.
 - `crates/pi-coding-agent/tests/main.rs`: startup helper, model-option, factory-load, proxy, recreated-runtime and new-session cwd tests.
 - `crates/pi-coding-agent/tests/main_process.rs`: indexed-session missing-transcript regression and missing-model RPC recovery, replacement diagnostics, and print/JSON startup failure.
 - `crates/pi-coding-agent/tests/main_interactive.rs`: real PTY missing-model startup warning, resume selection, active and legacy archived rows with missing transcripts, and queued archive/cancel order.
 - `crates/pi-coding-agent/tests/startup_ui.rs`: validated picker result, failed validation/retry and cancel at the terminal boundary.
 - `crates/pi-coding-agent/tests/main_process.rs`: `provider_without_model_reports_error_before_print_dispatch`, `configured_supervisor_session_loads_supervisor_rules_in_main_process`, and `startup_reports_runtime_diagnostics_once_for_list_and_print` (one model-registry warning before listing output or print-mode validation failure). The retired `--list-tools` and `--list-extensions` spellings are not listing commands; the test uses `tools` and `extensions`.
 - `crates/pi-coding-agent/tests/export_terminal.rs`: existing paths take precedence over external session aliases.
-- `crates/pi-coding-agent/tests/differential_migrations.rs`: frozen/native auth-write failure and retry.
+- `crates/pi-coding-agent/tests/migrations_command_rename_errors.rs`: frozen/native auth-write failure and retry.
 - `crates/pi-coding-agent/tests/server_daemon.rs`: actual `pi` process dispatches daemon, `--stdio`, and `--link` commands.
 
 ## Known gaps (current cycle)

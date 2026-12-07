@@ -31,7 +31,7 @@ The client follows frozen `packages/coding-agent/src/modes/rpc/rpc-client.ts` an
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_rpc_client.rs::rpc_client_honors_the_runtime_executable_and_argument_order`: the private runtime receives the configured executable arguments and environment.
+- `crates/pi-coding-agent/tests/rpc_client_launch_args.rs::rpc_client_honors_the_runtime_executable_and_argument_order`: the private runtime receives the configured executable arguments and environment.
 - `crates/pi-coding-agent/tests/print_mode_wire.rs::every_typed_getter_decodes_native_server_responses_without_loss`: typed getters decode native server responses without loss.
 - `crates/pi-coding-agent/tests/print_mode_wire.rs::rpc_client_decodes_detachment_from_native_server`: the client decodes the detach response.
 - `crates/pi-coding-agent/tests/print_mode_wire.rs::rpc_client_export_path_retains_unpaired_units`: export response paths preserve unpaired UTF-16 units.

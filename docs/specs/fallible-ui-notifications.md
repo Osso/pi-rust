@@ -26,7 +26,7 @@ Frozen `core/extensions/types.ts`, `core/event-bus.ts:19-23`, and their callers 
 
 - `tests/fallible_notifications.rs`: Error/code/raw/null UI rejection retention.
 - `crates/pi-coding-agent/tests/event_bus.rs`: `event_bus_retains_original_error_brand_and_raw_rejections`, listener delivery, recovery, request claims and errors.
-- `crates/pi-coding-agent/tests/differential_question_queue.rs`: native RPC question delivery and FIFO tests; `queued_notification_rejection_logs_raw_error_without_failure_mailbox` captures the outer catch in a subprocess and checks mailbox delivery.
+- `crates/pi-coding-agent/tests/question_queue.rs`: native RPC question delivery and FIFO tests; `queued_notification_rejection_logs_raw_error_without_failure_mailbox` captures the outer catch in a subprocess and checks mailbox delivery.
 - `crates/pi-coding-agent/tests/example_notification_rejections.rs`: `read_log_retries_notice_and_propagates_fallback_rejection`, `doom_catch_stringifies_notification_error_and_propagates_rejection`.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs`: `background_completion_notification_rejection_escapes_continuation` captures the original unhandled callback rejection and completion notice in a subprocess.
 

@@ -88,7 +88,7 @@ fn utf16_collation_distinguishes_raw_surrogates_in_en_us() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "differential_locale_compare::utf16_collation_distinguishes_raw_surrogates_in_en_us",
+                "locale_compare::utf16_collation_distinguishes_raw_surrogates_in_en_us",
             ])
             .env(CHILD, "1")
             .env("LC_ALL", "en_US.UTF-8")
@@ -148,7 +148,7 @@ fn utf16_collation_initialization_failure_does_not_replace_raw_units() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "differential_locale_compare::utf16_collation_initialization_failure_does_not_replace_raw_units",
+            "locale_compare::utf16_collation_initialization_failure_does_not_replace_raw_units",
         ])
         .env(CHILD, "1")
         .env("LC_ALL", "x".repeat(4096))

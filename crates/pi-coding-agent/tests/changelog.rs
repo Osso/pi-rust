@@ -94,7 +94,7 @@ fn unreadable_changelog_warns_with_the_node_read_error() {
         return; // running as root: the file stays readable
     }
     let output = env_probe::run_probe(
-        "differential_changelog::unreadable_changelog_probe_child",
+        "changelog::unreadable_changelog_probe_child",
         &[("PI_TEST_CHANGELOG", path.clone().into_os_string())],
     );
     let stderr = String::from_utf8(output.stderr).unwrap();

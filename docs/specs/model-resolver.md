@@ -33,7 +33,7 @@ Built-in defaults apply only to retained providers; see the [direct-provider rem
 
 - `crates/pi-coding-agent/tests/model_resolver.rs`, included by `tests/suite_modes.rs`; `defaults_match_the_source_catalog` checks the complete ordered table with concrete model IDs, and native CLI, scope, parse, and initial-selection tests cover resolver behavior.
 - `crates/pi-coding-agent/tests/main.rs` — isolated `create_runtime_factory` probe with empty stored auth and `--api-key`.
-- `crates/pi-coding-agent/tests/differential_model_resolver/mod.rs::continuing_session_does_not_choose_an_arbitrary_available_model` — native test for both failure messages and configured-default selection on continuation.
+- `crates/pi-coding-agent/tests/model_resolver_continuation.rs`, test `continuing_session_does_not_choose_an_arbitrary_available_model` — native test for both failure messages and configured-default selection on continuation.
 
 ## Known gaps (current cycle)
 

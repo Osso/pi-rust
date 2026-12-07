@@ -57,7 +57,7 @@ The Bash tool executes shell commands and can detach running jobs. [Module map](
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_bash_core.rs::bash_truncation_notice_reports_an_ended_long_line_size` — native truncation notice.
+- `crates/pi-coding-agent/tests/bash_core.rs::bash_truncation_notice_reports_an_ended_long_line_size` — native truncation notice.
 - `crates/pi-coding-agent/tests/lossless_bash.rs` — native spawn-hook and custom-operation command/cwd/environment units.
 - `crates/pi-coding-agent/tests/agent_session.rs::bash_exit_numbers_use_js_spelling_in_session_jsonl_and_rpc_bytes` — persisted and RPC exit number formatting.
 - `crates/pi-coding-agent/tests/interactive_components_c.rs` — native Bash completion, cancelled and elapsed display.
@@ -65,15 +65,15 @@ The Bash tool executes shell commands and can detach running jobs. [Module map](
 - `crates/pi-coding-agent/tests/edit_tool_preview.rs`: direct Bash rendering leaves duration state to the shared card; rebuilt Bash cards show one shared duration in both expansion states.
 - `crates/pi-coding-agent/tests/bash_tool_detach.rs`: retained real shell spawn-hook behavior.
 - `crates/pi-coding-agent/tests/bash_executor.rs`: native sanitation, callbacks, output spill, process exit and cancellation.
-- `crates/pi-coding-agent/tests/differential_bash_executor_stream.rs::abort_from_final_flush_callback_is_reflected_in_result`: native callback-triggered cancellation.
+- `crates/pi-coding-agent/tests/bash_executor_stream.rs::abort_from_final_flush_callback_is_reflected_in_result`: native callback-triggered cancellation.
 - `cargo test -j4 -p pi-coding-agent --test bash-runner-lifecycle`: test-only harness=false target runs native tool, lifecycle, coordinator and runner processes; histories cover normal/nonzero/timeout/abort, raw completion ingress and filesystem failures, synchronous detach, completed-call refusal and immediate post-detach abort, including activation intent during registration.
 - Durable descriptor-close EBADF remains an approved OS-fault test-boundary gap; see [Bash traceability](../porting/traceability/bash.md#durable-descriptor-close-and-precedence).
 - `crates/pi-coding-agent/tests/bash_stdin.rs`: successful stdin transport.
-- `crates/pi-coding-agent/tests/differential_bash_hook_chunk_errors.rs::native_lifecycle_getter_rejects_before_updates_or_execution`: native failure before update or execution.
+- `crates/pi-coding-agent/tests/bash_hook_chunk_errors.rs::native_lifecycle_getter_rejects_before_updates_or_execution`: native failure before update or execution.
 - `crates/pi-coding-agent/tests/detached_bash_runner.rs::foreground_cancellation_marker_kills_the_payload_group`: real runner and TERM-resistant payload prove the foreground cancellation marker stops the process group with SIGKILL before timeout.
 - `crates/pi-coding-agent/tests/detached_bash_runner.rs::waits_for_surviving_child_after_payload_leader_exits_on_sigterm`: a same-group child survives the shell leader's SIGTERM; the runner waits through grace escalation.
 - `crates/pi-coding-agent/tests/detached_bash_runner.rs::negative_manifest_timeout_expires_before_the_payload_can_complete`: native signed-deadline expiry.
-- `crates/pi-coding-agent/tests/differential_bash_adopt.rs::adoption_started_before_exit_keeps_running_after_the_foreground_exit_wins`: native exit/adoption race.
+- `crates/pi-coding-agent/tests/bash_adopt.rs::adoption_started_before_exit_keeps_running_after_the_foreground_exit_wins`: native exit/adoption race.
 - `crates/pi-coding-agent/tests/lossless_bash.rs::bash_gap_undefined_environment_is_distinct_from_missing_and_empty` — hooks/custom operations keep undefined and UTF-16 string values as distinct entries.
 - `crates/pi-coding-agent/tests/bash_tool.rs::bash_gap_local_spawn_omits_undefined_environment_properties` — absent, empty, undefined and empty-string environments produce different child outputs.
 - `crates/pi-coding-agent/tests/bin/bash_runner_lifecycle.rs::bash_gap_tool_launch_preserves_fractional_milliseconds_and_omits_undefined_env` — a real runner payload copies its launch manifest; the checksum-validated artifact contains 5000.25 ms and omits the undefined environment entry.
@@ -81,10 +81,10 @@ The Bash tool executes shell commands and can detach running jobs. [Module map](
 - `crates/pi-coding-agent/tests/bash_tool.rs::bash_gap_detach_flushes_each_pending_utf8_suffix_before_disabling_callbacks` — detachment flushes both pending byte suffixes and ignores subsequent output.
 - `crates/pi-coding-agent/tests/detached_bash_runner.rs::bash_gap_static_lifecycle_replays_terminal_output_and_errors` — completed, failed, aborted and timeout records replay labeled output; a directory read produces EISDIR.
 - `crates/pi-coding-agent/tests/detached_bash_runner.rs::bash_gap_initial_update_cannot_detach_unregistered_call` — initial update observes no running call; execution observes registration and a non-aborted detach signal.
-- `crates/pi-coding-agent/tests/differential_bash_hook_chunk_errors.rs::bash_gap_spawn_hook_failure_preserves_utf16_before_execution` — a lone surrogate in the hook error survives rejection before updates or execution.
-- `crates/pi-coding-agent/tests/differential_bash_executor_stream.rs::bash_gap_executor_chunk_failure_preserves_utf16_and_stops_execution` — a synchronous chunk callback failure retains its lone surrogate and stops additional chunks.
-- `crates/pi-coding-agent/tests/differential_bash_hook_chunk_errors.rs::bash_gap_synchronous_data_update_failure_rejects_with_exact_utf16` — custom onData failure rejects rather than advancing execution.
-- `crates/pi-coding-agent/tests/differential_bash_hook_chunk_errors.rs::bash_gap_async_stream_and_timer_callback_errors_remain_uncaught` — isolated stream and timer errors reach the process crash handler with exact UTF-16.
+- `crates/pi-coding-agent/tests/bash_hook_chunk_errors.rs::bash_gap_spawn_hook_failure_preserves_utf16_before_execution` — a lone surrogate in the hook error survives rejection before updates or execution.
+- `crates/pi-coding-agent/tests/bash_executor_stream.rs::bash_gap_executor_chunk_failure_preserves_utf16_and_stops_execution` — a synchronous chunk callback failure retains its lone surrogate and stops additional chunks.
+- `crates/pi-coding-agent/tests/bash_hook_chunk_errors.rs::bash_gap_synchronous_data_update_failure_rejects_with_exact_utf16` — custom onData failure rejects rather than advancing execution.
+- `crates/pi-coding-agent/tests/bash_hook_chunk_errors.rs::bash_gap_async_stream_and_timer_callback_errors_remain_uncaught` — isolated stream and timer errors reach the process crash handler with exact UTF-16.
 - `crates/pi-coding-agent/tests/bash_executor.rs::bash_gap_executor_spill_faults_return_exact_tail_without_path` — missing-directory open failure and injected write/close errors preserve the exact tail and suppress the full-output path without process failure.
 - `crates/pi-coding-agent/tests/bash_executor.rs::bash_gap_executor_spill_descriptors_close_on_every_settlement` — real spill descriptors close on success, cancellation and rejection; a retained callback cannot alter the closed artifact or returned result.
 - `crates/pi-coding-agent/tests/edit_tool_preview.rs::bash_gap_empty_full_output_path_keeps_footer_without_path_warning` — empty paths preserve footer text but omit the path warning.

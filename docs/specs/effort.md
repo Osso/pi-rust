@@ -19,7 +19,7 @@ Match frozen `coding-agent/extensions/effort/src/index.ts` at the [common pin](.
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_bundled_extensions.rs`: frozen handler/tool-state traces.
+- `crates/pi-coding-agent/tests/bundled_extensions.rs`: frozen handler/tool-state traces.
 - `crates/pi-coding-agent/tests/bundled_commands.rs`: native command and branch restoration behavior.
 
 ## Known gaps (current cycle)
