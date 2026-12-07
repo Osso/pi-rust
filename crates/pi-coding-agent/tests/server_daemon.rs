@@ -3571,6 +3571,26 @@ async fn native_gap_remote_tool_revocation_denies_new_writes_not_dispatched_work
     fixture.stop(&mut server).await;
 }
 
+/// SIGTERM sent as soon as the socket appears (before the accept loop runs) must still shut the
+/// daemon down cleanly, not kill it with the default signal action.
+#[tokio::test]
+async fn daemon_handles_sigterm_sent_as_soon_as_its_socket_appears() {
+    let fixture = RealDaemonFixture::new();
+    let socket = fixture.path("runtime/pi/server.sock");
+    for attempt in 0..10 {
+        let mut server = fixture.spawn_server();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !socket.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "attempt {attempt}: socket never appeared"
+            );
+            tokio::time::sleep(Duration::from_micros(200)).await;
+        }
+        stop_server(&mut server, &socket).await;
+    }
+}
+
 async fn stop_server(server: &mut tokio::process::Child, socket_path: &Path) {
     let pid = rustix::process::Pid::from_raw(server.id().expect("server process ID") as i32)
         .expect("server process ID fits a native PID");

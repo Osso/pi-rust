@@ -293,6 +293,7 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
         push,
     )?;
     let push_task = push_queue.map(|queue| tokio::spawn(run_push_sender(queue, Arc::clone(&state))));
+    let shutdown = register_shutdown_signal()?;
     let device_socket = bind_device_listener(settings.device_listener.as_ref()).await?;
     let (listener, bind_worker) = bind_server_listener(&path, find_bind_worker).await?;
     let (shutdown_sender, shutdown_receiver) = watch::channel(false);
@@ -312,7 +313,7 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
         launch_configured_federation(settings.federation, host_id, &bind_worker, shutdown_sender.subscribe()).await;
     let devices = launch_device_listener(device_socket, &state, &clients, &shutdown_sender);
 
-    let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender.clone()).await;
+    let result = serve_until_shutdown(listener, shutdown, Arc::clone(&state), clients, shutdown_sender.clone()).await;
     let _ = shutdown_sender.send(true);
     if let Some(task) = devices {
         let _ = task.await;
@@ -631,12 +632,12 @@ fn prepare_socket_directory(path: &Path) -> Result<(), JsString> {
 #[cfg(unix)]
 async fn serve_until_shutdown(
     listener: UnixListener,
+    signal: impl std::future::Future<Output = ()>,
     state: Arc<ServerState>,
     clients: ServerClients,
     shutdown: watch::Sender<bool>,
 ) -> Result<(), JsString> {
     let mut connections = JoinSet::new();
-    let signal = shutdown_signal();
     tokio::pin!(signal);
     loop {
         tokio::select! {
@@ -696,18 +697,22 @@ fn launch_device_listener(
     )))
 }
 
+/// Installs the SIGTERM/SIGINT handlers before any socket is bound. A signal that arrives once
+/// clients can see the socket, but before the accept loop first polls, still shuts down cleanly
+/// instead of killing the process with the default action.
 #[cfg(unix)]
-async fn shutdown_signal() {
+fn register_shutdown_signal() -> Result<impl std::future::Future<Output = ()>, JsString> {
     use tokio::signal::unix::{SignalKind, signal};
 
-    let Ok(mut terminate) = signal(SignalKind::terminate()) else {
-        let _ = tokio::signal::ctrl_c().await;
-        return;
-    };
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = terminate.recv() => {}
-    }
+    let register = |kind: SignalKind| signal(kind).map_err(|error| format!("pi server: signal handler: {error}"));
+    let mut terminate = register(SignalKind::terminate())?;
+    let mut interrupt = register(SignalKind::interrupt())?;
+    Ok(async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+    })
 }
 
 #[cfg(unix)]
