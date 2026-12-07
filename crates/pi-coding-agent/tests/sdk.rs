@@ -730,6 +730,54 @@ async fn sdk_provider_diagnostics_log_summary_retries_without_session_notices() 
 }
 
 #[tokio::test]
+async fn sdk_provider_diagnostics_record_session_retry_between_provider_errors() {
+    let fixture = provider_diagnostics_fixture("openai-codex-responses", false, false, true).await;
+    fixture
+        .session
+        .prompt(DIAGNOSTICS_SENSITIVE, PromptOptions::default())
+        .await
+        .expect("provider errors should remain in the session state");
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
+    let final_message = serde_json::to_value(fixture.session.messages())
+        .expect("session messages")
+        .as_array()
+        .and_then(|messages| messages.last().cloned())
+        .expect("final message");
+    assert_eq!(final_message["stopReason"], "error");
+    assert!(
+        final_message["errorMessage"]
+            .as_str()
+            .is_some_and(|error| error.contains(DIAGNOSTICS_SENSITIVE)),
+        "the final provider error stays unchanged in the session"
+    );
+
+    let text = std::fs::read_to_string(&fixture.file).expect("diagnostics JSONL");
+    assert!(!text.contains(DIAGNOSTICS_SENSITIVE));
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("diagnostic record"))
+        .collect();
+    let phases: Vec<_> = records.iter().map(|record| record["phase"].clone()).collect();
+    assert_eq!(phases, ["error", "retry", "error"]);
+    let retry = &records[1];
+    assert_eq!(retry["retryLayer"], "session");
+    assert_eq!(retry["attempt"], 2);
+    assert_eq!(retry["maxAttempts"], 2);
+    assert_eq!(retry["delayMs"], 0);
+    assert_eq!(retry["provider"], fixture.model.provider);
+    assert_eq!(retry["model"], fixture.model.id);
+    assert_eq!(retry["sessionId"], encode_node_utf8(&fixture.session_id));
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| record["logicalRequestNumber"].clone())
+            .collect::<Vec<_>>(),
+        [1, 1, 2],
+        "the session retry record belongs to the failed request and adds no request"
+    );
+}
+
+#[tokio::test]
 async fn sdk_provider_diagnostics_skip_other_apis_and_contain_write_failures() {
     let unsupported = provider_diagnostics_fixture("openai-completions", false, false, false).await;
     let stream = (unsupported.session.agent().stream_fn())(

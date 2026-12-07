@@ -29,17 +29,18 @@ Match `coding-agent/src/core/provider-diagnostics.ts` at `258073c32`.
 ## Session retry consumer
 
 The SDK keeps the latest provider request model and diagnostic context. Its `auto_retry_start`
-subscription appends the session retry record through `append_session_retry`. The behavior and
-persisted records are compared with the pinned SDK in
-`sdk_provider_diagnostics_session_retry_matches_frozen_sdk`.
+subscription appends the session retry record through `append_session_retry`.
+`sdk::sdk_provider_diagnostics_record_session_retry_between_provider_errors` checks the persisted
+records.
 
 ## Proof
 
-- Pinned TypeScript serializer oracle proves exact error/retry strings in both directions.
-- Native tests cover validation, sanitization, file bytes/modes, repeated append, contained
-  failures, and callback preservation.
+- Native tests in `crates/pi-coding-agent-core/src/core/provider_diagnostics/tests.rs` cover
+  error/retry serialization for every transport and failure kind, validation, sanitization, file
+  bytes/modes, repeated append, contained failures, and callback preservation.
 - SDK integration tests cover request correlation, provider retries, other APIs, and blocked log
   destinations without live providers or user state.
-- The session-retry integration test compares normalized native and pinned-SDK JSONL records. It
-  also proves two provider calls and an unchanged final error containing the original sensitive text;
-  neither the prompt nor that error is copied to diagnostics.
+- The session-retry integration test checks the `error`, `retry`, `error` records, the session
+  retry fields (`retryLayer: "session"`, attempt 2 of 2, delay 0, logical request 1), two provider
+  calls and an unchanged final error containing the original sensitive text; neither the prompt nor
+  that error is copied to diagnostics.
