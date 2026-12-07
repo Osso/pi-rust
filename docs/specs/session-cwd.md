@@ -19,6 +19,7 @@ Recover a session whose stored working directory no longer exists. [Branch matri
 - [x] Reject absent/empty session-file names before reopen I/O; open with the explicit control DB, preserve the selected cwd even when indexed cwd differs, preserve the optional session directory and persist the selected cwd. [Approved delta](../porting/deltas/reopen-session-cwd.json).
 
 - [x] Skip recovery for absent/empty session-file names and empty/existing stored cwd values before examining the fallback.
+- [x] A stored cwd that exists but is not a directory (for example replaced by a regular file) is missing and goes through the same recovery as a deleted cwd. Test: `session_cwd::treats_a_saved_cwd_replaced_by_a_file_as_missing`.
 - [x] Resume prompts use the caught MissingSessionCwdError issue, even if the session file changes before the catch; never reopen the file to reconstruct the error.
 
 ## How it works

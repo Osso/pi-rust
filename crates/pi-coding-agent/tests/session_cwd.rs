@@ -69,6 +69,24 @@ fn uses_nearest_existing_parent_when_cwd_was_deleted() {
     assert_eq!(issue.fallback_cwd, fallback_parent.display().to_string());
 }
 
+/// A saved cwd that is now a regular file cannot be used as a working directory (QA round 19).
+#[test]
+fn treats_a_saved_cwd_replaced_by_a_file_as_missing() {
+    let parent = temp_dir("cwd-file-parent");
+    let replaced = parent.join("file-cwd");
+    fs::write(&replaced, "not a directory").unwrap();
+    let session_dir = temp_dir("cwd-file-session-dir");
+    let session_file = session_dir.join("session.jsonl");
+    write_session_file(&session_file, &replaced.display().to_string());
+
+    let manager = SessionManager::open(&JsString::from(&session_file.display().to_string()), None, None).unwrap();
+    let issue = get_missing_session_cwd_issue(&manager, &JsString::from(&replaced.display().to_string()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(issue.session_cwd, replaced.display().to_string());
+    assert_eq!(issue.fallback_cwd, parent.display().to_string());
+}
+
 #[test]
 fn supports_overriding_effective_cwd_when_opening() {
     let fallback = temp_dir("cwd-override");
