@@ -269,21 +269,19 @@ fn resume_interrupted_session(runtime: &AgentSessionRuntime) {
     }
     // Report the unavailable model, as a prompt would, rather than a credentials error for it.
     if let Some(model_error) = session_model_error(runtime, &session) {
-        eprintln!(
-            "Failed to continue restored session: {}",
-            encode_node_utf8(&model_error)
-        );
+        report_continuation_failure(&model_error);
         return;
     }
     // An extension command callback can execute outside the RPC LocalSet.
     tokio::spawn(async move {
         if let Err(error) = session.continue_run().await {
-            eprintln!(
-                "Failed to continue restored session: {}",
-                encode_node_utf8(error.message())
-            );
+            report_continuation_failure(error.message());
         }
     });
+}
+
+fn report_continuation_failure(message: &JsString) {
+    eprintln!("Failed to continue restored session: {}", encode_node_utf8(message));
 }
 
 async fn dispatch_input_line(state: Arc<RpcState>, line: String) {
