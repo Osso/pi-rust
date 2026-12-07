@@ -29,7 +29,7 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tool-support/src/core/tools/output_accumulator.rs` — decoder, rolling tail, counters, snapshots, spill, and stream lifecycle.
-- `crates/pi-coding-agent-tools/src/core/tools/bash.rs` — accumulator consumer, truncation notice, and error propagation.
+- `crates/pi-coding-agent-tools/src/core/tools/bash.rs` and `bash/output.rs` — accumulator consumer, truncation notice, and error propagation.
 
 ## Tests asserting this spec
 
