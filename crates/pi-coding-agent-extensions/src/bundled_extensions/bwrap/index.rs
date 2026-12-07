@@ -249,8 +249,6 @@ fn register_bwrap_tool_gate(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result
     }))
 }
 
-type CreateSandboxedTool = Arc<dyn Fn(&JsString, &SandboxParams) -> ToolDefinition + Send + Sync>;
-
 fn register_user_bash_handler(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), String> {
     let bwrap_command = runtime.bwrap_command.clone();
     pi.on_user_bash(move |_event: UserBashEvent, ctx: ExtensionContext| {

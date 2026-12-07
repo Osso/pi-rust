@@ -2,31 +2,47 @@
 
 use super::*;
 
-fn register_sandboxed_tool(
+/// Builds the tool one call runs: sandboxed when the session has a sandbox profile, local otherwise.
+type SelectTool = Arc<
+    dyn Fn(&ExtensionContext, &JsString, Option<SandboxParams>, &Value) -> Result<ToolDefinition, HandlerError>
+        + Send
+        + Sync,
+>;
+
+/// Registers `definition` so each call reads the session's sandbox profile and runs the selected tool.
+fn register_sandbox_dispatch(
     pi: &ExtensionApi,
-    local_tool: ToolDefinition,
+    mut definition: ToolDefinition,
     runtime: &BwrapRuntime,
-    create_local: Arc<dyn Fn(&JsString) -> ToolDefinition + Send + Sync>,
-    create_sandboxed: CreateSandboxedTool,
-) -> Result<(), crate::core::extensions::types::HandlerError> {
+    select: SelectTool,
+) -> Result<(), HandlerError> {
     let bwrap_command = runtime.bwrap_command.clone();
-    let mut definition = local_tool;
     definition.execute = Arc::new(move |id, params, signal, on_update, ctx| {
-        let create_local = Arc::clone(&create_local);
-        let create_sandboxed = Arc::clone(&create_sandboxed);
+        let select = Arc::clone(&select);
         let bwrap_command = bwrap_command.clone();
         Box::pin(async move {
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
             let cwd = ctx.cwd()?;
             let sandbox = read_sandbox_params(&ctx, &bwrap_command)?;
-            let tool = match sandbox {
-                Some(sandbox) => create_sandboxed(&cwd, &sandbox),
-                None => create_local(&cwd),
-            };
+            let tool = select(&ctx, &cwd, sandbox, &params)?;
             (tool.execute)(id, params, signal, on_update, Some(ctx)).await
         })
     });
     pi.register_tool(definition)
+}
+
+/// Registers a tool whose sandboxed form only swaps its file operations.
+fn register_operation_tool(
+    pi: &ExtensionApi,
+    runtime: &BwrapRuntime,
+    create: fn(&JsString, Option<&SandboxParams>) -> ToolDefinition,
+) -> Result<(), HandlerError> {
+    register_sandbox_dispatch(
+        pi,
+        create(&runtime.local_cwd, None),
+        runtime,
+        Arc::new(move |_ctx, cwd, sandbox, _params| Ok(create(cwd, sandbox.as_ref()))),
+    )
 }
 
 fn create_sandboxed_read_tool_definition(
@@ -52,151 +68,96 @@ fn create_sandboxed_read_tool_definition(
 }
 
 fn register_sandboxed_read_tool(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), HandlerError> {
-    let mut read_tool = create_read_tool_definition(&runtime.local_cwd, ReadToolOptions::default());
     let extension_api = pi.clone();
-    let bwrap_command = runtime.bwrap_command.clone();
-    read_tool.execute = Arc::new(move |id, tool_params, signal, on_update, ctx| {
-        let extension_api = extension_api.clone();
-        let bwrap_command = bwrap_command.clone();
-        Box::pin(async move {
-            let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-            let cwd = ctx.cwd()?;
-            let sandbox = read_sandbox_params(&ctx, &bwrap_command)?;
-            let tool = match sandbox {
-                Some(params) => create_sandboxed_read_tool_definition(&extension_api, &cwd, params, &tool_params)?,
-                None => create_read_tool_definition(&cwd, ReadToolOptions::default()),
-            };
-            (tool.execute)(id, tool_params, signal, on_update, Some(ctx)).await
-        })
-    });
-    pi.register_tool(read_tool)
-}
-
-pub(super) fn register_standard_sandboxed_tools(
-    pi: &ExtensionApi,
-    runtime: &BwrapRuntime,
-) -> Result<(), crate::core::extensions::types::HandlerError> {
-    register_sandboxed_read_tool(pi, runtime)?;
-    let local_write = create_write_tool_definition(&runtime.local_cwd, WriteToolOptions::default());
-    register_sandboxed_tool(
+    register_sandbox_dispatch(
         pi,
-        local_write,
+        create_read_tool_definition(&runtime.local_cwd, ReadToolOptions::default()),
         runtime,
-        Arc::new(|cwd| create_write_tool_definition(cwd, WriteToolOptions::default())),
-        Arc::new(|cwd, params| {
-            create_write_tool_definition(
-                cwd,
-                WriteToolOptions {
-                    operations: Some(Arc::new(SandboxWriteOperations { params: params.clone() })),
-                },
-            )
-        }),
-    )?;
-    let local_edit = create_edit_tool_definition(&runtime.local_cwd, EditToolOptions::default());
-    register_sandboxed_tool(
-        pi,
-        local_edit,
-        runtime,
-        Arc::new(|cwd| create_edit_tool_definition(cwd, EditToolOptions::default())),
-        Arc::new(|cwd, params| {
-            create_edit_tool_definition(
-                cwd,
-                EditToolOptions {
-                    operations: Some(Arc::new(SandboxEditOperations {
-                        read: SandboxReadOperations {
-                            params: params.clone(),
-                            external_skill: None,
-                        },
-                        write: SandboxWriteOperations { params: params.clone() },
-                    })),
-                },
-            )
-        }),
-    )?;
-    let local_ls = create_ls_tool_definition(&runtime.local_cwd, LsToolOptions::default());
-    register_sandboxed_tool(
-        pi,
-        local_ls,
-        runtime,
-        Arc::new(|cwd| create_ls_tool_definition(cwd, LsToolOptions::default())),
-        Arc::new(|cwd, params| {
-            create_ls_tool_definition(
-                cwd,
-                LsToolOptions {
-                    operations: Some(Arc::new(SandboxLsOperations { params: params.clone() })),
-                },
-            )
-        }),
-    )?;
-    let local_find = create_find_tool_definition(&runtime.local_cwd, FindToolOptions::default());
-    register_sandboxed_tool(
-        pi,
-        local_find,
-        runtime,
-        Arc::new(|cwd| create_find_tool_definition(cwd, FindToolOptions::default())),
-        Arc::new(|cwd, params| {
-            create_find_tool_definition(
-                cwd,
-                FindToolOptions {
-                    operations: Some(Arc::new(SandboxFindOperations { params: params.clone() })),
-                },
-            )
+        Arc::new(move |_ctx, cwd, sandbox, tool_params| match sandbox {
+            Some(params) => create_sandboxed_read_tool_definition(&extension_api, cwd, params, tool_params),
+            None => Ok(create_read_tool_definition(cwd, ReadToolOptions::default())),
         }),
     )
 }
 
-pub(super) fn register_sandboxed_bash_tool(
-    pi: &ExtensionApi,
-    runtime: &BwrapRuntime,
-) -> Result<(), crate::core::extensions::types::HandlerError> {
-    let mut local_bash = create_bash_tool_definition(&runtime.local_cwd, Default::default());
-    let bwrap_command = runtime.bwrap_command.clone();
-    local_bash.execute = Arc::new(move |id, params, signal, on_update, ctx| {
-        let bwrap_command = bwrap_command.clone();
-        Box::pin(async move {
-            let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-            let cwd = ctx.cwd()?;
-            let sandbox = read_sandbox_params(&ctx, &bwrap_command)?;
-            let tool = if let Some(sandbox) = sandbox {
-                create_bash_tool_definition(
-                    &cwd,
-                    crate::core::tools::bash::BashToolOptions {
-                        operations: Some(create_sandboxed_bash_operations(
-                            sandbox.bwrap_command,
-                            Some(sandbox.profile),
-                            None,
-                        )),
-                        ..Default::default()
-                    },
-                )
-            } else {
-                let background_jobs = if ctx.multi_agent_store()?.is_some() {
-                    Some(Arc::new(crate::core::tools::bash::BashBackgroundJobs {
-                        get_lifecycle: None,
-                        lifecycle: ctx.detached_job_lifecycle()?,
-                    }))
-                } else {
-                    None
-                };
-                create_bash_tool_definition(
-                    &cwd,
-                    crate::core::tools::bash::BashToolOptions {
-                        background_jobs,
-                        detach_registry: ctx.tool_detach_registry()?,
-                        ..Default::default()
-                    },
-                )
-            };
-            (tool.execute)(id, params, signal, on_update, Some(ctx)).await
-        })
-    });
-    pi.register_tool(local_bash)
+fn create_write_tool(cwd: &JsString, sandbox: Option<&SandboxParams>) -> ToolDefinition {
+    let operations = sandbox.map(|params| Arc::new(SandboxWriteOperations { params: params.clone() }) as _);
+    create_write_tool_definition(cwd, WriteToolOptions { operations })
 }
 
-pub(super) fn register_sandboxed_grep_tool(
-    pi: &ExtensionApi,
-    runtime: &BwrapRuntime,
-) -> Result<(), crate::core::extensions::types::HandlerError> {
+fn create_edit_tool(cwd: &JsString, sandbox: Option<&SandboxParams>) -> ToolDefinition {
+    let operations = sandbox.map(|params| {
+        Arc::new(SandboxEditOperations {
+            read: SandboxReadOperations {
+                params: params.clone(),
+                external_skill: None,
+            },
+            write: SandboxWriteOperations { params: params.clone() },
+        }) as _
+    });
+    create_edit_tool_definition(cwd, EditToolOptions { operations })
+}
+
+fn create_ls_tool(cwd: &JsString, sandbox: Option<&SandboxParams>) -> ToolDefinition {
+    let operations = sandbox.map(|params| Arc::new(SandboxLsOperations { params: params.clone() }) as _);
+    create_ls_tool_definition(cwd, LsToolOptions { operations })
+}
+
+fn create_find_tool(cwd: &JsString, sandbox: Option<&SandboxParams>) -> ToolDefinition {
+    let operations = sandbox.map(|params| Arc::new(SandboxFindOperations { params: params.clone() }) as _);
+    create_find_tool_definition(cwd, FindToolOptions { operations })
+}
+
+pub(super) fn register_standard_sandboxed_tools(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), HandlerError> {
+    register_sandboxed_read_tool(pi, runtime)?;
+    register_operation_tool(pi, runtime, create_write_tool)?;
+    register_operation_tool(pi, runtime, create_edit_tool)?;
+    register_operation_tool(pi, runtime, create_ls_tool)?;
+    register_operation_tool(pi, runtime, create_find_tool)
+}
+
+fn create_local_bash_tool(ctx: &ExtensionContext, cwd: &JsString) -> Result<ToolDefinition, HandlerError> {
+    let background_jobs = if ctx.multi_agent_store()?.is_some() {
+        Some(Arc::new(crate::core::tools::bash::BashBackgroundJobs {
+            get_lifecycle: None,
+            lifecycle: ctx.detached_job_lifecycle()?,
+        }))
+    } else {
+        None
+    };
+    Ok(create_bash_tool_definition(
+        cwd,
+        crate::core::tools::bash::BashToolOptions {
+            background_jobs,
+            detach_registry: ctx.tool_detach_registry()?,
+            ..Default::default()
+        },
+    ))
+}
+
+pub(super) fn register_sandboxed_bash_tool(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), HandlerError> {
+    register_sandbox_dispatch(
+        pi,
+        create_bash_tool_definition(&runtime.local_cwd, Default::default()),
+        runtime,
+        Arc::new(|ctx, cwd, sandbox, _params| match sandbox {
+            Some(sandbox) => Ok(create_bash_tool_definition(
+                cwd,
+                crate::core::tools::bash::BashToolOptions {
+                    operations: Some(create_sandboxed_bash_operations(
+                        sandbox.bwrap_command,
+                        Some(sandbox.profile),
+                        None,
+                    )),
+                    ..Default::default()
+                },
+            )),
+            None => create_local_bash_tool(ctx, cwd),
+        }),
+    )
+}
+
+pub(super) fn register_sandboxed_grep_tool(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), HandlerError> {
     let mut local_grep = create_grep_tool_definition(&runtime.local_cwd, GrepToolOptions::default());
     let bwrap_command = runtime.bwrap_command.clone();
     local_grep.execute = Arc::new(move |_id, params, signal, on_update, ctx| {

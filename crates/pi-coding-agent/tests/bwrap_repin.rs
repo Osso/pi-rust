@@ -121,4 +121,73 @@ async fn full_access_preserves_configured_shell() {
     );
 }
 
+/// Every registered file and shell tool routes through the sandbox when the session has a sandbox
+/// profile: with bubblewrap missing, each call fails with the availability error and nothing runs
+/// locally. Without a profile the same tools run locally.
+#[tokio::test]
+async fn registered_tools_run_in_the_sandbox_only_when_a_profile_is_active() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap().to_owned();
+    std::fs::write(directory.path().join("note.txt"), "hello\n").unwrap();
+    let missing = directory.path().join("missing-bwrap").display().to_string();
+    let calls = [
+        ("read", serde_json::json!({"path": "note.txt"})),
+        ("write", serde_json::json!({"path": "new.txt", "content": "x"})),
+        (
+            "edit",
+            serde_json::json!({"path": "note.txt", "edits": [{"oldText": "hello", "newText": "bye"}]}),
+        ),
+        ("ls", serde_json::json!({})),
+        ("find", serde_json::json!({"pattern": "*.txt"})),
+        ("grep", serde_json::json!({"pattern": "hello"})),
+        ("bash", serde_json::json!({"command": "touch from-bash.txt"})),
+    ];
+    for profile in ["read-only", "full-access"] {
+        let runtime = create_extension_runtime();
+        let command = missing.clone();
+        let extension = support::extension(&runtime, &cwd, "<bwrap-test>", move |api| {
+            install_bwrap_extension(
+                api,
+                BwrapExtensionOptions {
+                    bwrap_command: Some(command.into()),
+                },
+            )
+            .unwrap()
+        })
+        .await;
+        let mut options = bundled::HarnessOptions::new(&cwd);
+        options.settings =
+            Some(serde_json::from_value::<Settings>(serde_json::json!({"sandboxProfile": profile})).unwrap());
+        let tools = extension.read().tools.clone();
+        let harness = bundled::Harness::new(vec![extension], runtime, options).await;
+        for (name, params) in &calls {
+            let definition = tools[*name].definition.clone();
+            let result = (definition.execute)(
+                "call".into(),
+                params.clone().into(),
+                None,
+                None,
+                Some(harness.context()),
+            )
+            .await;
+            let failure = match &result {
+                Err(error) => Some(error.message.to_utf8_lossy()),
+                Ok(result) if result.is_error == Some(true) => Some(format!("{:?}", result.content)),
+                Ok(_) => None,
+            };
+            if profile == "read-only" {
+                let failure = failure.unwrap_or_else(|| panic!("{name} ran outside the sandbox"));
+                assert!(
+                    failure.contains("bubblewrap is required for sandbox profile but is unavailable"),
+                    "{name}: {failure}"
+                );
+            } else {
+                assert_eq!(failure, None, "{name} must run locally without a sandbox profile");
+            }
+        }
+        let created = directory.path().join("new.txt").exists() && directory.path().join("from-bash.txt").exists();
+        assert_eq!(created, profile == "full-access", "{profile}");
+    }
+}
+
 use crate::shared_executable_script as executable_script;
