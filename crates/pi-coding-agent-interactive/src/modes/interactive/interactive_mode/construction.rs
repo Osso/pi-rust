@@ -17,7 +17,6 @@ impl InteractiveMode {
         let autocomplete_max_visible = settings.get_autocomplete_max_visible() as usize;
         let hide_thinking_block = settings.get_hide_thinking_block();
         let output_pad = settings.get_output_pad() as usize;
-        let theme_name = settings.get_theme().cloned();
         let agent_dir = session.agent_dir().to_owned();
         drop(settings);
 
@@ -51,9 +50,6 @@ impl InteractiveMode {
             output_pad,
         );
         mode.register_and_mount(&mode_slot);
-
-        let _ = theme_name;
-
         Ok(mode)
     }
 

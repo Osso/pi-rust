@@ -437,7 +437,6 @@ impl FixedCell {
     pub fn dispose(&self) {
         let mut state = self.state.borrow_mut();
         state.disposed = true;
-        let state_ptr = Rc::as_ptr(&self.state);
         drop(state);
         let owner = match &self.writer {
             FixedCellWriter::Immediate(renderer) => renderer.upgrade().map(|renderer| renderer.base.clone()),
@@ -445,7 +444,6 @@ impl FixedCell {
         if let Some(base) = owner {
             base.unregister_fixed_cell(&self.state);
         }
-        let _ = state_ptr;
     }
 }
 

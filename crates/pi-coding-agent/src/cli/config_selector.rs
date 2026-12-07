@@ -110,7 +110,9 @@ impl crate::package_manager_cli::ConfigSelector for TuiConfigSelector {
                 },
             )
             .map_err(|error| error.message().clone())?;
-            let outcome = select_config(
+            // `onExit` calls `process.exit(0)`; the command ends with the same
+            // status either way, so both outcomes complete normally here.
+            select_config(
                 ConfigSelectorOptions {
                     resolved_paths: request.resolved_paths,
                     settings_manager: Rc::new(RefCell::new(settings_manager)),
@@ -120,9 +122,6 @@ impl crate::package_manager_cli::ConfigSelector for TuiConfigSelector {
                 Rc::clone(&self.terminal),
             )
             .map_err(|error| error.message)?;
-            // `onExit` calls `process.exit(0)`; the command ends with the same
-            // status either way, so both outcomes complete normally here.
-            let _ = outcome;
             Ok(())
         })
     }

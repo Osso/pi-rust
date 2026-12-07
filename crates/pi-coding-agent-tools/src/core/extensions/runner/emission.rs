@@ -298,7 +298,7 @@ impl ExtensionRunner {
                 Ok(_) => {}
                 Err(error) => {
                     let path = extension.read().path.clone();
-                    self.report_runtime_mailbox_handler_error(&path, &event, &error);
+                    self.report_runtime_mailbox_handler_error(&path, &error);
                     return Err(error);
                 }
             }
@@ -306,13 +306,7 @@ impl ExtensionRunner {
         Ok(RuntimeMailboxEventResult { handled: false })
     }
 
-    fn report_runtime_mailbox_handler_error(
-        &self,
-        extension_path: &JsString,
-        event: &RuntimeMailboxEvent,
-        error: &HandlerError,
-    ) {
-        let _ = event;
+    fn report_runtime_mailbox_handler_error(&self, extension_path: &JsString, error: &HandlerError) {
         self.emit_error(ExtensionError {
             extension_path: extension_path.to_owned(),
             event: "runtime_mailbox".into(),

@@ -88,16 +88,14 @@ pub trait ReadOperations: Send + Sync {
     }
 
     /// File size, or `None` when the operation does not expose `stat`.
-    fn stat<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<Option<f64>>> {
-        let _ = absolute_path;
+    fn stat<'a>(&'a self, _absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<Option<f64>>> {
         Box::pin(async { Ok(None) })
     }
 
     fn access<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<()>>;
 
     /// Detects an image MIME type; `None` for non-images.
-    fn detect_image_mime_type<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<Option<String>>> {
-        let _ = absolute_path;
+    fn detect_image_mime_type<'a>(&'a self, _absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<Option<String>>> {
         Box::pin(async { Ok(None) })
     }
 }

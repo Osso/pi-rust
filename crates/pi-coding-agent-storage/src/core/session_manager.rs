@@ -436,10 +436,8 @@ impl SessionManager {
             Some(directory) => directory.clone(),
             None => get_agent_dir()?,
         };
-        let header = self
-            .header()
+        self.header()
             .ok_or_else(|| error("Cannot relocate session without a session header"))?;
-        let _ = header;
 
         let old_session_file = self.session_file.clone();
         let should_move_to_target_default_dir =

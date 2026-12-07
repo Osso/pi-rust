@@ -151,16 +151,14 @@ impl DefaultPackageManager {
                 if branch.is_empty() {
                     return Err(PackageManagerError::new("Missing upstream branch name"));
                 }
-                let head = self
-                    .run_command_capture(
-                        &"git".into(),
-                        &[JsString::from("rev-parse"), JsString::from("@{upstream}")],
-                        Some(installed_path),
-                        Some(NETWORK_TIMEOUT_MS),
-                        &[],
-                    )
-                    .await?;
-                let _ = head;
+                self.run_command_capture(
+                    &"git".into(),
+                    &[JsString::from("rev-parse"), JsString::from("@{upstream}")],
+                    Some(installed_path),
+                    Some(NETWORK_TIMEOUT_MS),
+                    &[],
+                )
+                .await?;
                 return Ok(GitUpdateTargetSpec {
                     reference: JsString::from("@{upstream}"),
                     fetch_args: vec![
@@ -193,15 +191,14 @@ impl DefaultPackageManager {
                 Some(installed_path),
             )
             .await;
-        let head = self
-            .run_command_capture(
-                &"git".into(),
-                &[JsString::from("rev-parse"), JsString::from("origin/HEAD")],
-                Some(installed_path),
-                Some(NETWORK_TIMEOUT_MS),
-                &[],
-            )
-            .await?;
+        self.run_command_capture(
+            &"git".into(),
+            &[JsString::from("rev-parse"), JsString::from("origin/HEAD")],
+            Some(installed_path),
+            Some(NETWORK_TIMEOUT_MS),
+            &[],
+        )
+        .await?;
         let origin_head_ref = self
             .run_command_capture(
                 &"git".into(),
@@ -220,7 +217,6 @@ impl DefaultPackageManager {
             .strip_prefix("refs/remotes/origin/")
             .unwrap_or_default();
         if branch.is_empty() {
-            let _ = head;
             return Ok(GitUpdateTargetSpec {
                 reference: JsString::from("origin/HEAD"),
                 fetch_args: vec![
@@ -232,7 +228,6 @@ impl DefaultPackageManager {
                 ],
             });
         }
-        let _ = head;
         Ok(GitUpdateTargetSpec {
             reference: JsString::from("origin/HEAD"),
             fetch_args: vec![

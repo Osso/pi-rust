@@ -381,8 +381,7 @@ impl Markdown {
                     lines.push(JsString::default());
                 }
             }
-            Token::Text { tokens, .. } => {
-                let _ = tokens;
+            Token::Text { .. } => {
                 lines.push(self.render_inline_tokens(std::slice::from_ref(token), style_context));
             }
             Token::Code { lang, text, .. } => {
