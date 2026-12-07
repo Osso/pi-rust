@@ -1084,6 +1084,96 @@ async fn gap_ask_questions_single_line_fields_and_proto_answer() {
     );
 }
 
+#[test]
+fn gap_panel_history_preserves_raw_units_colors_focus_and_completion() {
+    use pi_coding_agent::core::tools::ask_questions_panel::QuestionPanel;
+    use std::sync::atomic::Ordering;
+
+    let question = JsString::from("Pick 界 ") + JsString::from_utf16(vec![0xd800]);
+    let header = JsString::from("Tab-") + JsString::from_utf16(vec![0xdc00]);
+    let label = JsString::from("B-") + JsString::from_utf16(vec![0xdfff]);
+    let description = JsString::from("description-") + JsString::from_utf16(vec![0xd801]);
+    let backend = Arc::new(Backend::default());
+    let completions = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let output = completions.clone();
+    let panel = QuestionPanel::new(
+        js_json::from_value(&json!([{"question":question,"header":header,"multiSelect":true,
+            "options":[{"label":"A"},{"label":label,"description":description}]}]))
+        .unwrap(),
+        ExtensionUiFactoryContext {
+            tui: ExtensionUiTui::new(backend.clone()),
+            theme: Ui::new(Vec::new()).theme().unwrap().into(),
+            keybindings: pi_coding_agent::core::keybindings::KeybindingsManager::new(Vec::new(), None),
+        },
+        ExtensionUiDone::new(Rc::new(move |value| output.borrow_mut().push(value.unwrap()))),
+    );
+    let count = || backend.0.load(Ordering::SeqCst);
+    let render = || panel.render(80);
+    let initial = render();
+    assert_eq!(panel.focused(), Some(false));
+    assert_eq!(count(), 0);
+    assert_eq!(
+        initial[0],
+        JsString::from("\x1b[38;2;138;190;183m") + "─".repeat(80) + "\x1b[39m"
+    );
+    assert_eq!(
+        initial[1],
+        JsString::from(" \x1b[48;2;58;58;74m\x1b[38;2;212;212;212m □ ")
+            + &header
+            + " \x1b[39m\x1b[49m \x1b[38;2;181;189;104m ✓ Submit \x1b[39m"
+    );
+    assert_eq!(
+        initial[3],
+        JsString::from(" \x1b[38;2;212;212;212m") + &question + "\x1b[39m"
+    );
+    assert_eq!(
+        initial[5],
+        " \x1b[38;2;138;190;183m> \x1b[39m\x1b[38;2;138;190;183m[ ] 1. A\x1b[39m"
+    );
+    let row = JsString::from("[ ] 2. ") + &label + "\x1b[38;2;128;128;128m — " + &description + "\x1b[39m";
+    assert_eq!(initial[6], JsString::from("   ") + &row);
+
+    panel.set_focused(true);
+    assert_eq!(panel.focused(), Some(true));
+    assert_eq!(render(), initial);
+    assert_eq!(count(), 0);
+    panel.handle_input(&"\x1b[B".into());
+    assert_eq!(count(), 1);
+    assert_eq!(
+        render()[6],
+        JsString::from(" \x1b[38;2;138;190;183m> \x1b[39m\x1b[38;2;138;190;183m") + &row + "\x1b[39m"
+    );
+    panel.handle_input(&"\r".into());
+    assert_eq!(count(), 2);
+    assert_eq!(
+        pi_coding_agent::utils::ansi::strip_ansi(&render()[6]),
+        JsString::from(" > [x] 2. ") + &label + " — " + &description
+    );
+    assert!(completions.borrow().is_empty());
+    panel.handle_input(&"\x1b[C".into());
+    assert_eq!(count(), 3);
+    let summary = render();
+    assert_eq!(
+        summary[3],
+        JsString::from("   \x1b[38;2;128;128;128m") + &question + " \x1b[39m→ " + &label
+    );
+    assert_eq!(summary[5], "   \x1b[38;2;181;189;104mEnter to submit\x1b[39m");
+    assert!(completions.borrow().is_empty());
+    panel.handle_input(&"\r".into());
+    assert_eq!(count(), 4);
+    let expected = json!({"answers":{(question):label},"cancelled":false});
+    assert_eq!(completions.borrow().as_slice(), std::slice::from_ref(&expected));
+
+    panel.handle_input(&"\x1b".into());
+    panel.handle_input(&"\r".into());
+    panel.set_focused(false);
+    panel.invalidate();
+    assert_eq!(panel.focused(), Some(false));
+    assert_eq!(count(), 6);
+    assert_eq!(render(), summary);
+    assert_eq!(*completions.borrow(), [expected]);
+}
+
 #[tokio::test]
 async fn gap_ask_questions_editor_label_fits_narrow_panel() {
     let mut ui = Ui::new(vec![keys(&["reply", "\r"])]);

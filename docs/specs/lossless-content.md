@@ -27,8 +27,8 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
   arbitrary UTF-16 (`lossless_session::question_parser_and_answer_results_keep_raw_units_and_metadata`,
   `lossless_coordination_format`, `lossless_runtime_mailbox`,
   `lossless_session::in_memory_session_name_keeps_units_after_source_normalization`).
-- [ ] Ask-questions panel history preserves arbitrary UTF-16, exact colors, focus, render requests
-  and finished state (native test missing; the oracle test was deleted in 5885d8c56).
+- [x] Ask-questions panel history preserves arbitrary UTF-16, exact colors, focus, render requests
+  and finished state (`ask_questions_tool::gap_panel_history_preserves_raw_units_colors_focus_and_completion`).
 - [x] Coding tool caps preserve retained UTF-16 lines/prefixes; only the UTF-8 Buffer suffix boundary decodes encoded bytes (`lossless_session::tool_truncation_keeps_units_until_the_source_utf8_suffix_boundary`, `lossless_tools::tool_spill_keeps_raw_tail_and_detail_keys_but_encodes_file_bytes_like_node`).
 - [x] Incoming control-message producer and claimed/delivered content use native UTF-16. SQLite TEXT encoding alone applies Node replacement; completion/failure transitions must not mutate the caller's text.
 
