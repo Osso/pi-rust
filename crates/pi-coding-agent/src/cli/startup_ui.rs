@@ -36,7 +36,7 @@ use crate::modes::interactive::components::extension_selector::{ExtensionSelecto
 use crate::modes::interactive::theme::{
     TerminalAutoThemeDetector, TerminalBackgroundThemeDetector, TerminalTheme, Theme, ThemeQueryError,
     detect_terminal_background_from_env, detect_terminal_theme_for_auto, init_theme, load_theme_from_path,
-    parse_auto_theme_setting, resolve_theme_setting, set_registered_themes, set_theme,
+    parse_auto_theme_setting, resolve_theme_setting, set_registered_themes, set_theme, theme_discovery_enabled,
 };
 
 const OFFICIAL_PACKAGE_NAME: &str = "@earendil-works/pi-coding-agent";
@@ -109,6 +109,9 @@ pub fn load_themes(resources: &[ResolvedResource]) -> Vec<Arc<Theme>> {
 
 /// `loadStartupThemes`: global settings only, missing packages skipped.
 pub async fn load_startup_themes(settings_manager: &SettingsManager) -> Result<Vec<Arc<Theme>>, CallbackError> {
+    if !theme_discovery_enabled() {
+        return Ok(Vec::new());
+    }
     let global_settings_manager = SettingsManager::in_memory(
         settings_manager.get_global_settings(),
         SettingsManagerCreateOptions {

@@ -8,7 +8,7 @@ impl DefaultPackageManager {
         metadata: &PathMetadata,
     ) -> Result<bool, PackageManagerError> {
         if let Some(filter) = filter {
-            for resource_type in ResourceType::ALL {
+            for resource_type in accumulator.resource_types() {
                 let patterns = filter_patterns(filter, resource_type);
                 if let Some(patterns) = patterns {
                     Self::apply_package_filter(package_root, patterns, resource_type, accumulator, metadata)?;
@@ -20,7 +20,7 @@ impl DefaultPackageManager {
         }
 
         if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
-            for resource_type in ResourceType::ALL {
+            for resource_type in accumulator.resource_types() {
                 Self::add_manifest_entries(
                     resource_type.manifest_entries(&manifest),
                     package_root,
@@ -35,11 +35,16 @@ impl DefaultPackageManager {
         let mut has_any_dir = false;
         for resource_type in ResourceType::ALL {
             let dir = node_join(package_root, resource_type.directory_name());
-            if exists_sync(&dir) {
-                for file in collect_resource_files(&dir, resource_type) {
-                    add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
-                }
-                has_any_dir = true;
+            if !exists_sync(&dir) {
+                continue;
+            }
+            // Recognize the package layout even if this resource type is disabled.
+            has_any_dir = true;
+            if !accumulator.discovers(resource_type) {
+                continue;
+            }
+            for file in collect_resource_files(&dir, resource_type) {
+                add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
             }
         }
         Ok(has_any_dir)
@@ -265,6 +270,8 @@ impl DefaultPackageManager {
                 &project_settings.prompts,
                 project_base_dir,
             )?;
+        }
+        if project_trusted && accumulator.discovers(ResourceType::Themes) {
             Self::add_resources(
                 accumulator,
                 ResourceType::Themes,
@@ -359,14 +366,16 @@ impl DefaultPackageManager {
             &global_settings.prompts,
             global_base_dir,
         )?;
-        Self::add_resources(
-            accumulator,
-            ResourceType::Themes,
-            collect_auto_theme_entries(&user_dirs.themes),
-            user_metadata,
-            &global_settings.themes,
-            global_base_dir,
-        )?;
+        if accumulator.discovers(ResourceType::Themes) {
+            Self::add_resources(
+                accumulator,
+                ResourceType::Themes,
+                collect_auto_theme_entries(&user_dirs.themes),
+                user_metadata,
+                &global_settings.themes,
+                global_base_dir,
+            )?;
+        }
         Ok(())
     }
 

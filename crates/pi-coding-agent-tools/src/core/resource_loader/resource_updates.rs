@@ -87,15 +87,11 @@ impl DefaultResourceLoader {
         state: &mut ResourceLoaderState,
         theme_paths: &[JsString],
     ) -> Result<(), JsString> {
-        let mut themes_result = if self.no_themes && theme_paths.is_empty() {
-            LoadedThemes::default()
-        } else {
-            let (themes, diagnostics) = self.load_themes(theme_paths, false)?;
-            let deduped = dedupe_themes(themes);
-            LoadedThemes {
-                themes: deduped.themes,
-                diagnostics: diagnostics.into_iter().chain(deduped.diagnostics).collect(),
-            }
+        let (themes, diagnostics) = self.load_themes(theme_paths, false)?;
+        let deduped = dedupe_themes(themes);
+        let mut themes_result = LoadedThemes {
+            themes: deduped.themes,
+            diagnostics: diagnostics.into_iter().chain(deduped.diagnostics).collect(),
         };
         if let Some(override_fn) = &self.themes_override {
             themes_result = override_fn(themes_result);

@@ -38,7 +38,8 @@ use color_resolution::{bg_ansi, fg_ansi, hex_to_rgb, resolve_theme_colors, resol
 use global_theme::with_state;
 pub use global_theme::{
     SetThemeResult, current_theme, current_theme_if_initialized, init_theme, on_theme_change, set_registered_themes,
-    set_theme, set_theme_instance, stop_theme_watcher, try_current_theme, with_theme,
+    set_theme, set_theme_discovery_enabled, set_theme_instance, stop_theme_watcher, theme_discovery_enabled,
+    try_current_theme, with_theme,
 };
 
 use std::cell::RefCell;

@@ -8,10 +8,12 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use crate::cli::args::parse_args;
 use crate::core::http_dispatcher::{DEFAULT_HTTP_IDLE_TIMEOUT_MS, configure_http_dispatcher};
 use crate::internal_runner::{
     DetachedRunnerHost, PYRUN_SESSION_PROXY_MODE, run_internal_bwrap_fs_worker, run_internal_detached_runner,
 };
+use crate::modes::interactive::theme::set_theme_discovery_enabled;
 
 /// Environment set before running the CLI main action.
 pub const CLI_PROCESS_ENV: [(&str, &str); 1] = [("PI_CODING_AGENT", "true")];
@@ -53,5 +55,7 @@ pub async fn run_cli_entry<'a>(
 pub async fn run_cli_main<'a>(args: &'a [String], main: CliMain<'a>) -> Result<i32, String> {
     apply_process_env(&CLI_PROCESS_ENV);
     configure_http_dispatcher(DEFAULT_HTTP_IDLE_TIMEOUT_MS as f64)?;
+    // Startup selectors can resolve themes before the resource loader exists.
+    set_theme_discovery_enabled(parse_args(args).no_themes != Some(true));
     main(args).await
 }

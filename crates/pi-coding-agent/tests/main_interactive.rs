@@ -283,12 +283,88 @@ fn interactive_startup_reports_migrated_credentials() {
 fn write_saved_custom_theme(fixture: &Fixture) {
     let themes = fixture.agent_dir.join("themes");
     std::fs::create_dir_all(&themes).expect("themes dir");
-    let dark =
-        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json")).expect("dark theme");
-    let mut theme: serde_json::Value = serde_json::from_str(&dark).expect("dark theme JSON");
-    theme["name"] = "saved-custom".into();
-    std::fs::write(themes.join("saved-custom.json"), theme.to_string()).expect("custom theme");
+    write_custom_theme(&themes.join("saved-custom.json"), "saved-custom");
     std::fs::write(fixture.agent_dir.join("settings.json"), r#"{"theme":"saved-custom"}"#).expect("settings");
+}
+
+fn write_custom_theme(path: &Path, name: &str) {
+    let mut theme: serde_json::Value =
+        serde_json::from_str(include_str!("../theme/dark.json")).expect("dark theme JSON");
+    theme["name"] = name.into();
+    theme["colors"]["accent"] = "#123456".into();
+    std::fs::write(path, theme.to_string()).expect("custom theme");
+}
+
+#[test]
+fn no_themes_restricts_settings_picker_to_builtins_and_explicit_paths() {
+    let fixture = fixture();
+    write_saved_custom_theme(&fixture);
+    let package = fixture.work.join("local-package");
+    std::fs::create_dir_all(package.join("themes")).unwrap();
+    write_custom_theme(&package.join("themes/package-theme.json"), "package-theme");
+    let settings = serde_json::json!({"theme": "dark", "packages": [package]});
+    std::fs::write(fixture.agent_dir.join("settings.json"), settings.to_string()).unwrap();
+    write_custom_theme(&fixture.work.join("direct.json"), "explicit-theme");
+
+    let discovered = render_settings_theme_picker(&fixture, &[]);
+    assert!(discovered.contains("saved-custom"), "{discovered:?}");
+    assert!(discovered.contains("package-theme"), "{discovered:?}");
+
+    let restricted = render_settings_theme_picker(
+        &fixture,
+        &[
+            "--no-themes",
+            "--extension",
+            "./local-package",
+            "--theme",
+            "direct.json",
+        ],
+    );
+    assert!(restricted.contains("→ dark"), "{restricted:?}");
+    assert!(restricted.contains("light"), "{restricted:?}");
+    assert!(restricted.contains("explicit-theme"), "{restricted:?}");
+    assert!(!restricted.contains("saved-custom"), "{restricted:?}");
+    assert!(!restricted.contains("package-theme"), "{restricted:?}");
+}
+
+fn render_settings_theme_picker(fixture: &Fixture, args: &[&str]) -> String {
+    let mut child = crate::shared_pty::spawn(
+        Path::new(env!("CARGO_BIN_EXE_pi")),
+        args,
+        &agent_environment(fixture),
+        &fixture.work,
+    );
+    let timeout = Duration::from_secs(20);
+    child.wait_for("to show full startup help and loaded resources.", timeout);
+    child.write_input("/settings\r");
+    child.wait_for("Auto-compact", timeout);
+    let before_picker = child.output().len();
+    child.write_input("Theme\r");
+    child.wait_for("Esc to go back", timeout);
+    encode_node_utf8(&visible(&child.output()[before_picker..]))
+}
+
+#[test]
+fn no_themes_reports_saved_custom_theme_missing_and_applies_dark() {
+    let fixture = fixture();
+    write_saved_custom_theme(&fixture);
+    let mut env = agent_environment(&fixture);
+    env.extend([("COLORTERM".into(), "truecolor".into()), ("NO_COLOR".into(), "".into())]);
+    let outcome = run_under_pty(
+        &fixture,
+        &["--no-themes"],
+        &env,
+        &double_ctrl_c("to show full startup help and loaded resources."),
+    );
+    let text = encode_node_utf8(&visible(&outcome.stdout));
+    assert_eq!(outcome.code, 0, "{text:?}");
+    assert!(
+        text.contains("Failed to load theme \"saved-custom\": Theme not found: saved-custom"),
+        "{text:?}"
+    );
+    assert!(text.contains("Fell back to dark theme."), "{text:?}");
+    assert!(outcome.stdout.contains("\x1b[38;2;138;190;183m"), "{text:?}");
+    assert!(!outcome.stdout.contains("\x1b[38;2;18;52;86m"), "{text:?}");
 }
 
 /// A saved custom theme starts a file watcher; startup must not fail because no local task set

@@ -86,8 +86,17 @@ pub fn get_available_themes_with_paths() -> Result<Vec<ThemeInfo>, ThemeError> {
     Ok(result)
 }
 
+pub(super) fn custom_theme_discovery_dir() -> Result<Option<JsString>, ThemeError> {
+    if theme_discovery_enabled() {
+        return Ok(Some(get_custom_themes_dir()?));
+    }
+    Ok(None)
+}
+
 fn get_custom_theme_infos() -> Result<Vec<ThemeInfo>, ThemeError> {
-    let custom_themes_dir = get_custom_themes_dir()?;
+    let Some(custom_themes_dir) = custom_theme_discovery_dir()? else {
+        return Ok(Vec::new());
+    };
     let mut result = Vec::new();
     if !exists_sync(&custom_themes_dir) {
         return Ok(result);
@@ -349,7 +358,10 @@ pub(super) fn load_theme_json(name: &JsString) -> Result<ThemeJson, ThemeError> 
         let content = read_theme_file(&source_path)?;
         return parse_theme_json_content(&source_path, &content);
     }
-    let theme_path = get_custom_themes_dir()? + "/" + name + ".json";
+    let Some(custom_themes_dir) = custom_theme_discovery_dir()? else {
+        return Err(ThemeError::NotFound(name.into()));
+    };
+    let theme_path = custom_themes_dir + "/" + name + ".json";
     if !exists_sync(&theme_path) {
         return Err(ThemeError::NotFound(name.into()));
     }

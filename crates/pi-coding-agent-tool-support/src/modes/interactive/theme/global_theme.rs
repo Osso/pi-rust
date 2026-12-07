@@ -7,6 +7,7 @@ use super::*;
 pub(super) struct ThemeState {
     pub(super) builtin: Option<JsObject>,
     pub(super) registered: indexmap::IndexMap<JsString, Arc<Theme>>,
+    discovery_disabled: bool,
     pub(super) current_theme_name: Option<JsString>,
     pub(super) global_theme: Option<Arc<Theme>>,
     pub(super) on_theme_change: Option<Rc<dyn Fn()>>,
@@ -48,6 +49,15 @@ pub fn current_theme_if_initialized() -> Option<Arc<Theme>> {
 pub fn with_theme<R>(f: impl FnOnce(&Theme) -> R) -> R {
     let theme = current_theme();
     f(&theme)
+}
+
+/// Enable or disable unregistered custom theme discovery for the current UI thread.
+pub fn set_theme_discovery_enabled(enabled: bool) {
+    with_state(|state| state.discovery_disabled = !enabled);
+}
+
+pub fn theme_discovery_enabled() -> bool {
+    with_state(|state| !state.discovery_disabled)
 }
 
 /// Replace the registered theme set.
@@ -197,7 +207,9 @@ fn start_theme_watcher() -> Result<(), ThemeError> {
             pi_js_compat::node_fs::decode_node_path(file_name),
         )
     } else {
-        let custom_themes_dir = get_custom_themes_dir()?;
+        let Some(custom_themes_dir) = loading::custom_theme_discovery_dir()? else {
+            return Ok(());
+        };
         let watched_file_name = watched_theme_name.clone() + ".json";
         let theme_file = custom_themes_dir.clone() + "/" + &watched_file_name;
         let theme_directory = PathBuf::from(encode_node_utf8(&custom_themes_dir));

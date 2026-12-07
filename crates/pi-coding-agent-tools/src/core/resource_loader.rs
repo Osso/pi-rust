@@ -493,6 +493,11 @@ impl DefaultResourceLoader {
             Arc::new(SettingsManagerStore::from_shared(Arc::clone(&settings_manager))),
         )
         .map_err(pi_coding_agent_tool_support::core::package_manager::PackageManagerError::into_callback)?;
+        let package_manager = if options.no_themes {
+            package_manager.without_theme_discovery()
+        } else {
+            package_manager
+        };
         Ok(Self {
             cwd,
             agent_dir,
@@ -701,7 +706,11 @@ impl ResourceLoader for DefaultResourceLoader {
     fn extend_resources(&self, paths: ResourceExtensionPaths) -> Result<(), JsString> {
         let skill_paths = self.normalize_extension_paths(&paths.skill_paths)?;
         let prompt_paths = self.normalize_extension_paths(&paths.prompt_paths)?;
-        let theme_paths = self.normalize_extension_paths(&paths.theme_paths)?;
+        let theme_paths = if self.no_themes {
+            Vec::new()
+        } else {
+            self.normalize_extension_paths(&paths.theme_paths)?
+        };
         let mut state = self.state().clone();
 
         for entry in &skill_paths {

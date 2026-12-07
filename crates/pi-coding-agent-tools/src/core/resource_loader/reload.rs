@@ -203,9 +203,7 @@ impl DefaultResourceLoader {
         resource_sets: &ResolvedResourceSets,
     ) -> Result<(), JsString> {
         let mut primary_paths = resource_sets.cli_themes.clone();
-        if !self.no_themes {
-            primary_paths.extend(resource_sets.enabled_themes.iter().cloned());
-        }
+        primary_paths.extend(resource_sets.enabled_themes.iter().cloned());
         let theme_paths = self.merge_paths(&primary_paths, &self.additional_theme_paths)?;
         state.last_theme_paths = theme_paths.clone();
         self.update_themes_from_paths(state, &theme_paths)?;

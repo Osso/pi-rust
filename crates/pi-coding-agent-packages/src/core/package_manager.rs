@@ -87,9 +87,19 @@ struct ResourceAccumulator {
     skills: ResourceMap,
     prompts: ResourceMap,
     themes: ResourceMap,
+    no_themes: bool,
 }
 
 impl ResourceAccumulator {
+    fn discovers(&self, kind: ResourceType) -> bool {
+        !self.no_themes || kind != ResourceType::Themes
+    }
+
+    fn resource_types(&self) -> impl Iterator<Item = ResourceType> + use<> {
+        let allowed = ResourceType::ALL.map(|kind| self.discovers(kind).then_some(kind));
+        allowed.into_iter().flatten()
+    }
+
     fn target(&mut self, resource_type: ResourceType) -> &mut ResourceMap {
         match resource_type {
             ResourceType::Extensions => &mut self.extensions,
@@ -214,6 +224,7 @@ pub struct DefaultPackageManager {
     cwd: JsString,
     agent_dir: JsString,
     settings: Arc<dyn PackageSettingsStore>,
+    no_themes: bool,
     global_npm_root: Arc<Mutex<Option<(JsString, JsString)>>>,
     progress_callback: Arc<Mutex<Option<ProgressCallback>>>,
 }
@@ -229,9 +240,22 @@ impl DefaultPackageManager {
             cwd: resolve_input(cwd, &process_cwd)?,
             agent_dir: resolve_input(agent_dir, &process_cwd)?,
             settings,
+            no_themes: false,
             global_npm_root: Arc::new(Mutex::new(None)),
             progress_callback: Arc::new(Mutex::new(None)),
         })
+    }
+
+    pub fn without_theme_discovery(mut self) -> Self {
+        self.no_themes = true;
+        self
+    }
+
+    fn resource_accumulator(&self) -> ResourceAccumulator {
+        ResourceAccumulator {
+            no_themes: self.no_themes,
+            ..ResourceAccumulator::default()
+        }
     }
 
     pub fn set_progress_callback(&self, callback: Option<ProgressCallback>) {
@@ -396,7 +420,7 @@ impl DefaultPackageManager {
         &self,
         on_missing: Option<MissingSourceHandler<'_>>,
     ) -> Result<ResolvedPaths, PackageManagerError> {
-        let mut accumulator = ResourceAccumulator::default();
+        let mut accumulator = self.resource_accumulator();
         let global_settings = self.settings.global_settings();
         let project_settings = self.settings.project_settings();
 
@@ -414,7 +438,7 @@ impl DefaultPackageManager {
         let global_base_dir = self.agent_dir.clone();
         let project_base_dir = node_join(&self.cwd, &config::package_config().config_dir_name);
 
-        for resource_type in ResourceType::ALL {
+        for resource_type in accumulator.resource_types() {
             Self::resolve_local_entries(
                 project_settings.resource_entries(resource_type),
                 resource_type,
@@ -457,7 +481,7 @@ impl DefaultPackageManager {
         local: bool,
         temporary: bool,
     ) -> Result<ResolvedPaths, PackageManagerError> {
-        let mut accumulator = ResourceAccumulator::default();
+        let mut accumulator = self.resource_accumulator();
         let scope = if temporary {
             SourceScope::Temporary
         } else if local {
