@@ -27,8 +27,8 @@ The [agent-core Edit record](edit.md) is a separate module.
   corpus.
 - [x] Match each original line ending outside edited groups. Preserve the original ending immediately after an edited range when its final edit does not consume that ending.
 - [x] Join restored line pieces in linear time so edits of large files do not rebuild the growing output once per line.
-- [ ] The display diff and patch show the changes from the original file content to the content
-  that the edit tool writes.
+- [x] The display diff and patch show the changes from the original file content to the content
+  that the edit tool writes (`edit_diff_and_patch_describe_the_original_to_written_change`).
   Supervisor answer to an ask_questions request, 2026-12-07.
 
 ## Preview and result

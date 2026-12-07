@@ -8,7 +8,8 @@
   or the observer is dropped.
 - [x] Return `Operation aborted` before a gated find operation finishes and let that operation finish.
 - [x] Retain the producer through settlement and let its later operations run.
-- [ ] Settle the observer once, with the original reason if it rejects.
+- [x] Settle the observer once, with the original reason if it rejects
+  (`abortable::tests::a_rejecting_producer_settles_the_observer_once_with_its_own_error`).
   Supervisor answer to an ask_questions request, 2026-12-07.
 
 ## Proof

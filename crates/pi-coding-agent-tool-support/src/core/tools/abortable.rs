@@ -41,3 +41,23 @@ fn settle(completion: &Completion, result: Result<AgentToolResult, ToolError>) {
         let _ = sender.send(result);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pi_js_compat::abort::AbortController;
+
+    /// A producer that rejects settles the observer with its own error, not the abort reason;
+    /// a later abort leaves that settlement unchanged.
+    #[tokio::test]
+    async fn a_rejecting_producer_settles_the_observer_once_with_its_own_error() {
+        let controller = AbortController::new();
+        let producer = async { Err(ToolError::new("EACCES: permission denied, open '/locked.txt'")) };
+        let Err(error) = observe_tool_producer(producer, Some(controller.signal())).await else {
+            panic!("the producer rejected");
+        };
+        assert_eq!(error.message, "EACCES: permission denied, open '/locked.txt'");
+        controller.abort(None);
+        assert!(controller.signal().aborted());
+    }
+}

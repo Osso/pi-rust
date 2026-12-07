@@ -104,6 +104,29 @@ fn edit_replaces_text_and_reports_diff_and_patch() {
     assert_eq!(details["firstChangedLine"], json!(1));
 }
 
+/// The diff and patch describe the change from the original file content to the written content.
+#[test]
+fn edit_diff_and_patch_describe_the_original_to_written_change() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let file = temp.path().join("lines.txt");
+    std::fs::write(&file, "alpha\nbeta\ngamma\n").expect("fixture");
+    let tool = EditTool::new(temp.path().to_str().expect("utf-8 test path"));
+    let result = execute(
+        &tool,
+        json!({"path": file.to_str().expect("utf-8 test path"), "edits": [{"oldText": "beta", "newText": "BETA"}]}),
+    )
+    .expect("edit result");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("edited file"),
+        "alpha\nBETA\ngamma\n"
+    );
+    let details = result.details.expect("details");
+    let patch = details["patch"].as_string().expect("patch").to_utf8_lossy();
+    assert!(patch.contains("\n alpha\n-beta\n+BETA\n gamma\n"), "{patch}");
+    let diff = details["diff"].as_string().expect("diff").to_utf8_lossy();
+    assert!(diff.contains("-2 beta") && diff.contains("+2 BETA"), "{diff}");
+}
+
 #[test]
 fn edit_fails_when_text_is_missing_or_ambiguous() {
     let temp = tempfile::tempdir().expect("temp dir");
