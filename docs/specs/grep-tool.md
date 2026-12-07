@@ -23,7 +23,7 @@ The grep tool searches files with ripgrep and returns formatted matches. This sp
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-tools/src/core/tools/grep.rs`: grep execution, event collection, result formatting, errors, and renderers.
+- `crates/pi-coding-agent-tools/src/core/tools/grep.rs`: grep execution, result formatting and errors; `grep/rg_search.rs`: rg spawning and event collection; `grep/render.rs`: renderers.
 - `crates/pi-coding-agent-tools/src/core/tools/grep_glob.rs`: ripgrep glob arguments and directory-qualified filtering.
 - `crates/pi-coding-agent-tool-support/src/core/tools/path_utils.rs`: search-root and `.git` path behavior.
 - `crates/pi-coding-agent-tool-support/src/core/tools/truncate.rs`: shared output and line truncation.

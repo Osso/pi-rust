@@ -18,7 +18,7 @@ One byte-to-line authority for agent-core file reads and coding-agent fd output.
 - `crates/pi-js-compat/src/node_readline.rs`: shared LineBuffer, originally moved from agent-core. At `230fb91f1`, scans for CR/LF delimiters and decodes complete lines directly from the input slice when no partial bytes are pending. Only unfinished lines need accumulation across chunks; a completed split line appends its final slice before lossy UTF-8 decoding. A CR emits the line immediately and leaves a flag to consume one following LF, even after an empty chunk or a completed-line drain. The limit comparison remains after line emission; reaching it discards the unconsumed suffix of that feed call, preserving the pending CRLF flag. The frozen file reader separately returns an empty result for nonpositive limits before opening the stream (`harness/env/nodejs.ts:407–423`).
 - `crates/pi-agent-core/src/harness/env/nodejs/read_lines.rs`: existing file/limit/abort reader; finishes an already-completed line when early limit reached.
 - `crates/pi-coding-agent-tools/src/core/tools/find.rs`: existing FD reader consumes bytes through the shared buffer; retains EOF-driven lifetime, not another module's idle-grace capture policy.
-- `crates/pi-coding-agent-tools/src/core/tools/grep.rs`: online rg consumer drains completed lines through mem::take only.
+- `crates/pi-coding-agent-tools/src/core/tools/grep/rg_search.rs`: online rg consumer drains completed lines through mem::take only.
 - `crates/pi-coding-agent-base/src/utils/child_process.rs`: existing per-chunk UTF-8 pipe reader moved from find for shared find/grep stderr decoding, without a second reader algorithm.
 
 ## Tests asserting this spec
