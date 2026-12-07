@@ -1,7 +1,6 @@
 //! Unix-socket server daemon mapped from `coding-agent/src/cli/server-daemon.ts`.
 
 use std::io::{self, IsTerminal};
-use std::net::IpAddr;
 use std::ops::ControlFlow;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -21,9 +20,9 @@ use pi_js_compat::js_json::{
 use rustix::fs::{FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat};
 use rustix::net::{SocketAddrUnix, bind, listen};
 use rustix::process::umask;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::net::{TcpListener, TcpStream, UnixListener, UnixSocket, UnixStream};
+use tokio::net::{TcpListener, UnixListener, UnixSocket, UnixStream};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -35,11 +34,11 @@ use crate::cli::server_command_handlers::{
     dispatch_command, release_client, restart_crashed_sessions, restore_owned_sessions,
 };
 #[cfg(unix)]
-use crate::cli::server_device_frames::{read_device_line, verify_device_frame};
+use crate::cli::server_device_http::serve_devices;
 use crate::cli::server_device_push::{
     LocalPushTriggers, PushKind, PushNotifier, RelayedPushTriggers, ServiceAccount, open_push_queue, run_push_sender,
 };
-use crate::cli::server_devices::{DeviceAction, DeviceConnection, DeviceListenerSettings, DeviceRegistry};
+use crate::cli::server_devices::{DeviceListenerSettings, DeviceRegistry};
 use crate::cli::server_federation::launch_configured_federation;
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_hub_requests::{LinkRequestHandler, LinkRequester, create_local_hub_request};
@@ -311,12 +310,7 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let spoke_link = launch_configured_spoke(&settings, &host_id, &state, &clients)?;
     let federation =
         launch_configured_federation(settings.federation, host_id, &bind_worker, shutdown_sender.subscribe()).await;
-    let devices = launch_device_listener(
-        device_socket.zip(settings.device_listener),
-        &state,
-        &clients,
-        &shutdown_sender,
-    );
+    let devices = launch_device_listener(device_socket, &state, &clients, &shutdown_sender);
 
     let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender.clone()).await;
     let _ = shutdown_sender.send(true);
@@ -689,141 +683,17 @@ async fn bind_device_listener(settings: Option<&DeviceListenerSettings>) -> Resu
 
 #[cfg(unix)]
 fn launch_device_listener(
-    listener: Option<(TcpListener, DeviceListenerSettings)>,
+    listener: Option<TcpListener>,
     state: &Arc<ServerState>,
     clients: &ServerClients,
     shutdown: &watch::Sender<bool>,
 ) -> Option<JoinHandle<()>> {
-    let (socket, settings) = listener?;
     Some(tokio::spawn(serve_devices(
-        socket,
-        settings,
+        listener?,
         Arc::clone(state),
         Arc::clone(clients),
         shutdown.subscribe(),
     )))
-}
-
-#[cfg(unix)]
-async fn serve_devices(
-    listener: TcpListener,
-    settings: DeviceListenerSettings,
-    state: Arc<ServerState>,
-    clients: ServerClients,
-    mut shutdown: watch::Receiver<bool>,
-) {
-    const MAX_CONNECTIONS: usize = 8;
-    let mut connections = JoinSet::new();
-    let mut expiry = tokio::time::interval(Duration::from_secs(1));
-    let registry = state.devices.as_ref().expect("configured device registry");
-    loop {
-        let accepted = tokio::select! {
-            biased;
-            _ = wait_for_shutdown(&mut shutdown) => break,
-            Some(result) = connections.join_next(), if !connections.is_empty() => {
-                log_device_join_failure(result);
-                continue;
-            }
-            _ = expiry.tick() => {
-                registry.expire_nonces();
-                continue;
-            }
-            accepted = listener.accept() => accepted,
-        };
-        match accepted {
-            Ok((socket, peer)) if settings.admits(peer.ip()) && connections.len() < MAX_CONNECTIONS => {
-                connections.spawn(serve_device_connection(
-                    socket,
-                    peer.ip().to_canonical(),
-                    Arc::clone(&state),
-                    Arc::clone(&clients),
-                    shutdown.clone(),
-                ));
-            }
-            Ok(_) => {}
-            Err(error) => {
-                eprintln!("pi server device listener: {error}");
-                break;
-            }
-        }
-    }
-    drop(listener);
-    // On an accept failure existing connections may still be open; hold them only until daemon shutdown.
-    while connections.join_next().await.is_some() {}
-}
-
-#[cfg(unix)]
-fn log_device_join_failure(result: Result<(), tokio::task::JoinError>) {
-    if let Err(error) = result {
-        eprintln!("pi server device connection: {error}");
-    }
-}
-
-#[cfg(unix)]
-async fn serve_device_connection(
-    socket: TcpStream,
-    source_ip: IpAddr,
-    state: Arc<ServerState>,
-    clients: ServerClients,
-    mut shutdown: watch::Receiver<bool>,
-) {
-    let registry = state.devices.as_ref().expect("configured device registry");
-    let device = registry.register_connection();
-    let mut revoked = device.revoked.clone();
-    let (reader, writer) = socket.into_split();
-    let (output, mut writer_task) = FrameWriteQueue::spawn(writer);
-    let client = create_socket_client(&output, &state, &clients);
-    let outcome = tokio::select! {
-        biased;
-        _ = wait_for_shutdown(&mut revoked) => ConnectionExit::Shutdown,
-        _ = wait_for_shutdown(&mut shutdown) => ConnectionExit::Shutdown,
-        result = &mut writer_task => ConnectionExit::Writer(result),
-        result = read_device_frames(BufReader::new(reader), &device, source_ip, &output, &client, &state) => ConnectionExit::Read(result),
-    };
-    log_connection_exit(&outcome);
-    release_protocol_client(&client, &state, &clients);
-    output.finish();
-    let stop_writer = async {
-        tokio::select! {
-            _ = wait_for_shutdown(&mut revoked) => {},
-            _ = wait_for_shutdown(&mut shutdown) => {},
-        }
-    };
-    finish_connection_writer(writer_task, outcome, stop_writer).await;
-}
-
-#[cfg(unix)]
-async fn read_device_frames(
-    mut reader: impl tokio::io::AsyncBufRead + Unpin,
-    device: &DeviceConnection<'_>,
-    source_ip: IpAddr,
-    output: &FrameWriteQueue,
-    client: &SharedClient,
-    state: &Arc<ServerState>,
-) -> Result<(), JsString> {
-    let mut line = Vec::new();
-    while read_device_line(&mut reader, &mut line)
-        .await
-        .map_err(|error| JsString::from(error.to_string()))?
-    {
-        if std::str::from_utf8(&line).is_ok_and(|text| pi_js_compat::string::js_trim(text).is_empty()) {
-            continue;
-        }
-        let action = match verify_device_frame(&line, pi_js_compat::date::js_now_millis()) {
-            Ok(frame) => match device.authorize(frame, source_ip) {
-                Some(action) => action,
-                None => return Err("Device approval was revoked".into()),
-            },
-            Err(error) => DeviceAction::Reply(error),
-        };
-        match action {
-            DeviceAction::Dispatch(request) => dispatch_command(request, Arc::clone(client), state),
-            DeviceAction::Reply(reply) => {
-                let _ = output.enqueue(&reply);
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(unix)]
@@ -938,7 +808,11 @@ enum ConnectionExit {
 
 #[cfg(unix)]
 fn create_socket_client(output: &FrameWriteQueue, state: &ServerState, clients: &ServerClients) -> SharedClient {
-    let send = queue_frame_sender(output);
+    create_client(queue_frame_sender(output), state, clients)
+}
+
+#[cfg(unix)]
+pub(super) fn create_client(send: ClientSend, state: &ServerState, clients: &ServerClients) -> SharedClient {
     let hub_client = state
         .hub
         .lock()
@@ -1177,7 +1051,7 @@ fn reject_link_hello(output: &FrameWriteQueue, code: &str, message: &str) -> Opt
 }
 
 #[cfg(unix)]
-fn release_protocol_client(client: &SharedClient, state: &ServerState, clients: &ServerClients) {
+pub(super) fn release_protocol_client(client: &SharedClient, state: &ServerState, clients: &ServerClients) {
     clients
         .lock()
         .expect("server clients lock")
@@ -1635,7 +1509,7 @@ fn hub_event_scope(frame: &JsValue) -> Option<Subscription> {
 }
 
 #[cfg(unix)]
-async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
+pub(super) async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
     if !*shutdown.borrow() {
         let _ = shutdown.changed().await;
     }

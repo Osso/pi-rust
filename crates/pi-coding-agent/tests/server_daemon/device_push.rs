@@ -20,7 +20,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::device_listener::{
-    DeviceKey, TEST_FINGERPRINT, approve, assert_failure, connect_device, hello, reserve_address, seed_inbox_question,
+    DeviceKey, TEST_FINGERPRINT, approve, assert_failure, device_client, hello, reserve_address, seed_inbox_question,
     settings, signed, write_settings,
 };
 use super::{RealDaemonFixture, connect_to_starting_daemon, daemon_data, daemon_request};
@@ -227,7 +227,7 @@ fn write_service_account(fixture: &RealDaemonFixture, key: &RsaKeyPair, token_ur
 }
 
 fn push_settings(address: SocketAddr, service_account: Value) -> Value {
-    let mut server = settings(address, "127.0.0.0/8");
+    let mut server = settings(address);
     server["push"] = service_account;
     server
 }
@@ -273,11 +273,11 @@ impl PushHost {
 
     async fn pair_phone(&mut self) {
         let key = DeviceKey::fixture();
-        let mut phone = connect_device(self.address).await;
-        let pending = signed(&mut phone, &key, hello("pair", 1)).await;
+        let phone = device_client(self.address);
+        let pending = signed(&phone, &key, hello("pair", 1)).await;
         assert_eq!(pending["error"]["code"], "device_not_approved");
         approve(&mut self.admin, TEST_FINGERPRINT).await;
-        let registered = signed(&mut phone, &key, register("register", 2, json!(PHONE_TOKEN))).await;
+        let registered = signed(&phone, &key, register("register", 2, json!(PHONE_TOKEN))).await;
         assert_eq!(daemon_data(registered), json!({}));
     }
 
@@ -302,8 +302,8 @@ fn question_message(kind: &str) -> Value {
 async fn device_push_stores_lists_and_revokes_registered_tokens() {
     let mut host = PushHost::start(Vec::new()).await;
     let key = DeviceKey::fixture();
-    let mut phone = connect_device(host.address).await;
-    let pending = signed(&mut phone, &key, hello("pair", 1)).await;
+    let phone = device_client(host.address);
+    let pending = signed(&phone, &key, hello("pair", 1)).await;
     assert_eq!(pending["error"]["code"], "device_not_approved");
     approve(&mut host.admin, TEST_FINGERPRINT).await;
     let mut missing = register("missing", 5, Value::Null);
@@ -314,7 +314,7 @@ async fn device_push_stores_lists_and_revokes_registered_tokens() {
         missing,
     ] {
         let id = request["id"].clone();
-        let result = signed(&mut phone, &key, request).await;
+        let result = signed(&phone, &key, request).await;
         assert_failure(&result, &id, "register_push_token", "invalid_request");
         assert_eq!(result["error"]["message"], "token is required");
     }
@@ -322,7 +322,7 @@ async fn device_push_stores_lists_and_revokes_registered_tokens() {
 
     let mut elsewhere = register("register", 6, json!(PHONE_TOKEN));
     elsewhere["hostId"] = json!("another-host");
-    let result = signed(&mut phone, &key, elsewhere).await;
+    let result = signed(&phone, &key, elsewhere).await;
     assert!(
         result.get("hostId").is_none(),
         "registration is never forwarded: {result}"

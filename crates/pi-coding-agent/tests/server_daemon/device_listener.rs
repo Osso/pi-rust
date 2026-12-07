@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use aws_lc_rs::encoding::AsDer;
@@ -13,7 +14,7 @@ use pi_coding_agent::core::session_control_db::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::process::Child;
 
@@ -72,8 +73,8 @@ pub(super) fn write_settings(fixture: &RealDaemonFixture, server: Value) {
     std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
 }
 
-pub(super) fn settings(address: SocketAddr, cidr: &str) -> Value {
-    json!({"deviceListener":{"listen":address.to_string(),"allowedSources":[cidr]}})
+pub(super) fn settings(address: SocketAddr) -> Value {
+    json!({"deviceListener":{"listen":address.to_string()}})
 }
 
 async fn start_host(fixture: &RealDaemonFixture, host: &str) -> (Child, BufReader<UnixStream>) {
@@ -83,55 +84,73 @@ async fn start_host(fixture: &RealDaemonFixture, host: &str) -> (Child, BufReade
     (child, BufReader::new(client))
 }
 
-async fn device_frame(client: &mut BufReader<TcpStream>, mut matches: impl FnMut(&Value) -> bool) -> Value {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let mut line = String::new();
-            assert_ne!(
-                client.read_line(&mut line).await.unwrap(),
-                0,
-                "device connection closed before response"
-            );
-            let frame = serde_json::from_str(&line).unwrap();
-            if matches(&frame) {
-                return frame;
-            }
-        }
-    })
-    .await
-    .expect("device gets expected frame")
+/// Address of a device listener; every request uses a new connection.
+pub(super) struct DeviceClient(SocketAddr);
+
+pub(super) fn device_client(address: SocketAddr) -> DeviceClient {
+    DeviceClient(address)
 }
 
-async fn send(client: &mut BufReader<TcpStream>, frame: &Value, id: &Value) -> Value {
-    client
-        .get_mut()
-        .write_all(format!("{frame}\n").as_bytes())
+/// Sends one HTTP/1.1 request and returns the status and body.
+pub(super) async fn http_exchange(address: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+    let mut stream = TcpStream::connect(address)
         .await
+        .expect("configured listener accepts TCP on loopback");
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(body).await.unwrap();
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut response))
+        .await
+        .expect("device listener answers")
         .unwrap();
-    device_frame(client, |frame| frame["type"] == "response" && frame["id"] == *id).await
+    let split = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("HTTP response head");
+    let status_line = std::str::from_utf8(&response[..split]).unwrap().lines().next().unwrap();
+    let status = status_line.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, response[split + 4..].to_vec())
 }
 
-pub(super) async fn signed(client: &mut BufReader<TcpStream>, key: &DeviceKey, request: Value) -> Value {
-    send(client, &key.sign(&request), &request["id"]).await
+async fn send(client: &DeviceClient, frame: &Value) -> Value {
+    let (status, body) = http_exchange(client.0, "POST", "/device", frame.to_string().as_bytes()).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    serde_json::from_slice(&body).unwrap()
 }
 
-pub(super) async fn connect_device(address: SocketAddr) -> BufReader<TcpStream> {
-    BufReader::new(
-        TcpStream::connect(address)
-            .await
-            .expect("configured listener accepts TCP on loopback"),
-    )
+pub(super) async fn signed(client: &DeviceClient, key: &DeviceKey, request: Value) -> Value {
+    send(client, &key.sign(&request)).await
 }
 
-async fn expect_closed(stream: &mut TcpStream) {
-    let result = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut [0]))
-        .await
-        .expect("connection closes");
-    match result {
-        Ok(0) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
-        other => panic!("expected EOF or reset without a frame, got {other:?}"),
+/// Repeats `request` with fresh nonces until `done` accepts the response.
+async fn poll_signed(
+    client: &DeviceClient,
+    key: &DeviceKey,
+    request: Value,
+    mut done: impl FnMut(&Value) -> bool,
+) -> Value {
+    static NEXT_NONCE: AtomicU32 = AtomicU32::new(0);
+    for _ in 0..100 {
+        let mut attempt = request.clone();
+        attempt["ts"] = json!(now_ms());
+        attempt["nonce"] = json!(format!("poll-nonce-{:08}", NEXT_NONCE.fetch_add(1, Ordering::Relaxed)));
+        let reply = signed(client, key, attempt).await;
+        if done(&reply) {
+            return reply;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    panic!("{} never returned the expected data", request["type"]);
+}
+
+fn command(id: &str, nonce: u32, command: &str) -> Value {
+    let mut request = hello(id, nonce);
+    request["type"] = json!(command);
+    request
 }
 
 pub(super) fn assert_failure(frame: &Value, id: &Value, command: &str, code: &str) {
@@ -164,9 +183,10 @@ pub(super) async fn approve(admin: &mut BufReader<UnixStream>, fingerprint: &str
 async fn device_listener_accepts_loopback_only_at_configured_address() {
     let fixture = RealDaemonFixture::new();
     let address = reserve_address();
-    write_settings(&fixture, settings(address, "127.0.0.0/8"));
+    write_settings(&fixture, settings(address));
     let (mut server, _) = fixture.start().await;
-    let _device = connect_device(address).await;
+    let reply = signed(&device_client(address), &DeviceKey::fixture(), hello("loopback", 1)).await;
+    assert_failure(&reply, &json!("loopback"), "hello", "device_not_approved");
     let other = SocketAddr::from(([127, 0, 0, 2], address.port()));
     assert_eq!(
         TcpStream::connect(other).await.unwrap_err().kind(),
@@ -182,7 +202,7 @@ async fn device_listener_ignores_project_settings_and_rejects_malformed_global_s
     std::fs::create_dir(fixture.path("work/.pi")).unwrap();
     std::fs::write(
         fixture.path("work/.pi/settings.json"),
-        json!({"server":settings(address, "127.0.0.0/8")}).to_string(),
+        json!({"server":settings(address)}).to_string(),
     )
     .unwrap();
     let (mut server, _) = fixture.start().await;
@@ -193,8 +213,9 @@ async fn device_listener_ignores_project_settings_and_rejects_malformed_global_s
     fixture.stop(&mut server).await;
     for malformed in [
         Value::Null,
-        json!({"listen":"localhost:1234","allowedSources":["127.0.0.0/8"]}),
-        settings(address, "127.0.0.0/33"),
+        json!({"listen":"localhost:1234"}),
+        json!({"listen":address.to_string(),"allowedSources":["127.0.0.0/8"]}),
+        json!({"listen":format!("0.0.0.0:{}", address.port())}),
     ] {
         write_settings(&fixture, json!({"deviceListener":malformed}));
         let child = fixture.spawn_server();
@@ -217,11 +238,11 @@ async fn device_listener_ignores_project_settings_and_rejects_malformed_global_s
 async fn device_listener_checks_frame_signature_time_replay_approval_and_allowlist_in_order() {
     let fixture = RealDaemonFixture::new();
     let address = reserve_address();
-    write_settings(&fixture, settings(address, "127.0.0.0/8"));
+    write_settings(&fixture, settings(address));
     let (mut server, mut admin) = fixture.start().await;
     let key = DeviceKey::fixture();
     assert_eq!(key.spki(), TEST_SPKI);
-    let mut client = connect_device(address).await;
+    let client = device_client(address);
     let mut request = hello("ordered", 1);
     request["type"] = json!("list_devices");
     request["ts"] = json!(now_ms() - 61_000);
@@ -229,37 +250,37 @@ async fn device_listener_checks_frame_signature_time_replay_approval_and_allowli
     let mut bad = key.sign(&request);
     bad["key"] = json!("not a DER key");
     assert_failure(
-        &send(&mut client, &bad, &request["id"]).await,
+        &send(&client, &bad).await,
         &request["id"],
         "list_devices",
         "invalid_frame",
     );
     bad["key"] = json!(DeviceKey::generate().spki());
     assert_failure(
-        &send(&mut client, &bad, &request["id"]).await,
+        &send(&client, &bad).await,
         &request["id"],
         "list_devices",
         "bad_signature",
     );
-    let stale = signed(&mut client, &key, request.clone()).await;
+    let stale = signed(&client, &key, request.clone()).await;
     assert_failure(&stale, &request["id"], "list_devices", "stale_request");
     request["ts"] = json!(now_ms() + 61_000);
     assert_failure(
-        &signed(&mut client, &key, request.clone()).await,
+        &signed(&client, &key, request.clone()).await,
         &request["id"],
         "list_devices",
         "stale_request",
     );
     request["ts"] = json!(now_ms());
-    let pending = signed(&mut client, &key, request.clone()).await;
+    let pending = signed(&client, &key, request.clone()).await;
     assert_failure(&pending, &request["id"], "list_devices", "device_not_approved");
     assert_eq!(pending["data"], json!({"fingerprint":TEST_FINGERPRINT}));
 
     approve(&mut admin, TEST_FINGERPRINT).await;
-    let mut other = connect_device(address).await;
-    let replay = signed(&mut other, &key, request.clone()).await;
+    let other = device_client(address);
+    let replay = signed(&other, &key, request.clone()).await;
     assert_failure(&replay, &request["id"], "list_devices", "replay");
-    let per_key = signed(&mut other, &DeviceKey::generate(), request.clone()).await;
+    let per_key = signed(&other, &DeviceKey::generate(), request.clone()).await;
     assert_failure(&per_key, &request["id"], "list_devices", "device_not_approved");
 
     for (nonce, command) in [
@@ -278,21 +299,15 @@ async fn device_listener_checks_frame_signature_time_replay_approval_and_allowli
     {
         let mut request = hello("forbidden", 10 + nonce as u32);
         request["type"] = json!(command);
-        let reply = signed(&mut client, &key, request).await;
+        let reply = signed(&client, &key, request).await;
         assert_failure(&reply, &json!("forbidden"), command, "forbidden");
     }
     let mut malformed = hello("short-nonce", 100);
     malformed["nonce"] = json!("short");
-    let reply = signed(&mut client, &key, malformed).await;
+    let reply = signed(&client, &key, malformed).await;
     assert_failure(&reply, &json!("short-nonce"), "hello", "invalid_frame");
 
-    let frame = key.sign(&hello("normal-dispatch", 101));
-    let line = format!("{frame}");
-    let slice = line.as_bytes();
-    client.get_mut().write_all(&slice[..32]).await.unwrap();
-    client.get_mut().write_all(&slice[32..]).await.unwrap();
-    client.get_mut().write_all(b"\r\n").await.unwrap();
-    let reply = device_frame(&mut client, |reply| reply["id"] == "normal-dispatch").await;
+    let reply = signed(&client, &key, hello("normal-dispatch", 101)).await;
     assert_eq!(daemon_data(reply)["version"], 1);
     fixture.stop(&mut server).await;
 }
@@ -301,17 +316,17 @@ async fn device_listener_checks_frame_signature_time_replay_approval_and_allowli
 async fn device_listener_expires_nonces_after_two_minutes() {
     let fixture = RealDaemonFixture::new();
     let address = reserve_address();
-    write_settings(&fixture, settings(address, "127.0.0.0/8"));
+    write_settings(&fixture, settings(address));
     let (mut server, mut admin) = fixture.start().await;
     let key = DeviceKey::fixture();
-    let mut client = connect_device(address).await;
-    let result = signed(&mut client, &key, hello("before", 1)).await;
+    let client = device_client(address);
+    let result = signed(&client, &key, hello("before", 1)).await;
     assert_eq!(result["error"]["code"], "device_not_approved");
     approve(&mut admin, TEST_FINGERPRINT).await;
-    let result = signed(&mut client, &key, hello("early", 1)).await;
+    let result = signed(&client, &key, hello("early", 1)).await;
     assert_eq!(result["error"]["code"], "replay");
     tokio::time::sleep(Duration::from_secs(120)).await;
-    let result = signed(&mut client, &key, hello("expired", 1)).await;
+    let result = signed(&client, &key, hello("expired", 1)).await;
     assert_eq!(daemon_data(result)["version"], 1);
     fixture.stop(&mut server).await;
 }
@@ -320,60 +335,56 @@ async fn device_listener_expires_nonces_after_two_minutes() {
 async fn device_listener_caps_remembered_nonces_and_rejects_new_ones_when_full() {
     let fixture = RealDaemonFixture::new();
     let address = reserve_address();
-    write_settings(&fixture, settings(address, "127.0.0.0/8"));
+    write_settings(&fixture, settings(address));
     let (mut server, mut admin) = fixture.start().await;
     let flooder = DeviceKey::generate();
     let phone = DeviceKey::fixture();
-    let mut client = connect_device(address).await;
-    let result = signed(&mut client, &phone, hello("pair", 0)).await;
+    let client = device_client(address);
+    let result = signed(&client, &phone, hello("pair", 0)).await;
     assert_failure(&result, &json!("pair"), "hello", "device_not_approved");
     approve(&mut admin, TEST_FINGERPRINT).await;
     for nonce in 0..1023 {
-        let result = signed(&mut client, &flooder, hello(&format!("flood-{nonce}"), nonce)).await;
+        let result = signed(&client, &flooder, hello(&format!("flood-{nonce}"), nonce)).await;
         assert_eq!(result["error"]["code"], "device_not_approved", "{result}");
     }
-    let result = signed(&mut client, &flooder, hello("replayed", 7)).await;
+    let result = signed(&client, &flooder, hello("replayed", 7)).await;
     assert_failure(&result, &json!("replayed"), "hello", "replay");
-    let result = signed(&mut client, &flooder, hello("full", 5000)).await;
+    let result = signed(&client, &flooder, hello("full", 5000)).await;
     assert_failure(&result, &json!("full"), "hello", "rate_limited");
     assert_eq!(result["error"]["message"], "Too many device requests");
-    let result = signed(&mut client, &phone, hello("approved-full", 5001)).await;
+    let result = signed(&client, &phone, hello("approved-full", 5001)).await;
     assert_failure(&result, &json!("approved-full"), "hello", "rate_limited");
     fixture.stop(&mut server).await;
 }
 
 #[tokio::test]
-async fn device_listener_filters_sources_caps_connections_and_bounds_frames() {
+async fn device_listener_serves_only_post_device_and_bounds_bodies() {
     let fixture = RealDaemonFixture::new();
     let address = reserve_address();
-    write_settings(&fixture, settings(address, "192.0.2.0/24"));
+    write_settings(&fixture, settings(address));
     let (mut server, _) = fixture.start().await;
-    expect_closed(connect_device(address).await.get_mut()).await;
-    fixture.stop(&mut server).await;
-
-    write_settings(&fixture, settings(address, "127.0.0.0/8"));
-    let (mut server, _) = fixture.start().await;
-    let mut sockets = Vec::new();
     let key = DeviceKey::fixture();
-    for nonce in 1..=8 {
-        let mut client = connect_device(address).await;
-        let pending = signed(&mut client, &key, hello("slot", nonce)).await;
-        assert_failure(&pending, &json!("slot"), "hello", "device_not_approved");
-        sockets.push(client);
-    }
-    expect_closed(connect_device(address).await.get_mut()).await;
-    let mut client = sockets.pop().unwrap();
     let frame = key.sign(&hello("max-size", 20)).to_string();
-    let padded = format!("{}{frame}\r\n", " ".repeat(64 * 1024 - frame.len()));
-    client.get_mut().write_all(padded.as_bytes()).await.unwrap();
-    let pending = device_frame(&mut client, |reply| reply["id"] == "max-size").await;
-    assert_failure(&pending, &json!("max-size"), "hello", "device_not_approved");
-    client.get_mut().write_all(&vec![b'x'; 64 * 1024 + 1]).await.unwrap();
-    expect_closed(client.get_mut()).await;
-    // The closed connection does not consume a slot.
-    let mut replacement = connect_device(address).await;
-    let pending = signed(&mut replacement, &key, hello("replacement", 21)).await;
-    assert_failure(&pending, &json!("replacement"), "hello", "device_not_approved");
+    let padded = format!("{}{frame}", " ".repeat(64 * 1024 - frame.len()));
+    let (status, body) = http_exchange(address, "POST", "/device", padded.as_bytes()).await;
+    assert_eq!(status, 200);
+    let reply = serde_json::from_slice(&body).unwrap();
+    assert_failure(&reply, &json!("max-size"), "hello", "device_not_approved");
+    let oversized = format!("{padded} ");
+    let (status, body) = http_exchange(address, "POST", "/device", oversized.as_bytes()).await;
+    assert_eq!((status, body.len()), (413, 0));
+    assert_eq!(http_exchange(address, "GET", "/device", b"").await, (405, Vec::new()));
+    assert_eq!(
+        http_exchange(address, "POST", "/devices", frame.as_bytes()).await,
+        (404, Vec::new())
+    );
+    assert_eq!(http_exchange(address, "GET", "/", b"").await, (404, Vec::new()));
+    let (status, body) = http_exchange(address, "POST", "/device", b"not json").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["error"]["code"],
+        "invalid_frame"
+    );
     fixture.stop(&mut server).await;
 }
 
@@ -385,17 +396,17 @@ async fn pending_event(admin: &mut BufReader<UnixStream>) -> Value {
 async fn device_listener_deduplicates_caps_and_publishes_pending_requests() {
     let fixture = RealDaemonFixture::new();
     let address = reserve_address();
-    write_settings(&fixture, settings(address, "127.0.0.0/8"));
+    write_settings(&fixture, settings(address));
     let (mut server, mut admin) = fixture.start().await;
     let initial =
         daemon_data(daemon_request(&mut admin, json!({"type":"list_device_requests","id":"subscribe"})).await);
     assert_eq!(initial, json!({"requests":[]}));
-    let mut client = connect_device(address).await;
+    let client = device_client(address);
     let key = DeviceKey::fixture();
     let fingerprint = key.fingerprint();
     let mut request = hello("pending", 1);
     request["device"] = json!("First name");
-    let pending = signed(&mut client, &key, request.clone()).await;
+    let pending = signed(&client, &key, request.clone()).await;
     assert_eq!(pending["data"], json!({"fingerprint":fingerprint}));
     let first = pending_event(&mut admin).await;
     let list = first["requests"].as_array().unwrap();
@@ -407,7 +418,7 @@ async fn device_listener_deduplicates_caps_and_publishes_pending_requests() {
     tokio::time::sleep(Duration::from_millis(5)).await;
     request["device"] = json!("New name");
     request["nonce"] = json!("different-nonce-02");
-    signed(&mut client, &key, request).await;
+    signed(&client, &key, request).await;
     let update = pending_event(&mut admin).await;
     assert_eq!(update["requests"].as_array().unwrap().len(), 1);
     assert_eq!(update["requests"][0]["device"], "New name");
@@ -415,17 +426,15 @@ async fn device_listener_deduplicates_caps_and_publishes_pending_requests() {
     assert!(update["requests"][0]["lastSeen"].as_str() > list[0]["lastSeen"].as_str());
 
     let mut expected = vec![fingerprint.clone()];
-    let mut second_key = None;
-    for nonce in 3..=18 {
+    for nonce in 3..=17 {
         let key = DeviceKey::generate();
-        let result = signed(&mut client, &key, hello("pending", nonce)).await;
+        let result = signed(&client, &key, hello("pending", nonce)).await;
         assert_eq!(result["error"]["code"], "device_not_approved");
         expected.insert(0, key.fingerprint());
-        if nonce == 3 {
-            second_key = Some(key);
-        }
     }
-    expected.truncate(16);
+    let rejected = DeviceKey::generate();
+    let result = signed(&client, &rejected, hello("over-cap", 18)).await;
+    assert_failure(&result, &json!("over-cap"), "hello", "rate_limited");
     let result = daemon_data(daemon_request(&mut admin, json!({"type":"list_device_requests","id":"cap"})).await);
     let actual: Vec<_> = result["requests"]
         .as_array()
@@ -435,6 +444,7 @@ async fn device_listener_deduplicates_caps_and_publishes_pending_requests() {
         .collect();
     assert_eq!(actual, expected);
     let denied = expected.last().unwrap();
+    assert_eq!(*denied, fingerprint);
     assert_eq!(
         daemon_data(
             daemon_request(
@@ -451,22 +461,25 @@ async fn device_listener_deduplicates_caps_and_publishes_pending_requests() {
     )
     .await;
     assert_failure(&missing, &json!("again"), "deny_device", "not_found");
-    let result = signed(&mut client, &second_key.unwrap(), hello("retry", 19)).await;
-    assert_eq!(result["data"]["fingerprint"], *denied);
+    let result = signed(&client, &rejected, hello("retry", 19)).await;
+    assert_eq!(result["data"]["fingerprint"], rejected.fingerprint());
     let event = pending_event(&mut admin).await;
-    assert_eq!(event["requests"][0]["fingerprint"], *denied);
+    assert_eq!(event["requests"][0]["fingerprint"], rejected.fingerprint());
+    assert_eq!(event["requests"].as_array().unwrap().len(), 16);
+    let result = signed(&client, &key, hello("denied-retry", 20)).await;
+    assert_failure(&result, &json!("denied-retry"), "hello", "rate_limited");
     fixture.stop(&mut server).await;
 }
 
 #[tokio::test]
-async fn device_listener_persists_approvals_and_revokes_live_connections() {
+async fn device_listener_persists_approvals_and_revokes_devices() {
     let fixture = RealDaemonFixture::new();
     let address = reserve_address();
-    write_settings(&fixture, settings(address, "127.0.0.0/8"));
+    write_settings(&fixture, settings(address));
     let key = DeviceKey::fixture();
     let (mut server, mut admin) = fixture.start().await;
-    let mut client = connect_device(address).await;
-    let pending = signed(&mut client, &key, hello("before", 1)).await;
+    let client = device_client(address);
+    let pending = signed(&client, &key, hello("before", 1)).await;
     assert_eq!(pending["error"]["code"], "device_not_approved");
     approve(&mut admin, TEST_FINGERPRINT).await;
     let path = fixture.path("agent/devices.json");
@@ -478,10 +491,10 @@ async fn device_listener_persists_approvals_and_revokes_live_connections() {
     assert!(pi_js_compat::date::date_parse_millis(record["approvedAt"].as_str().unwrap()).is_some());
     assert_eq!(record["device"], Value::Null);
     assert_eq!(
-        daemon_data(signed(&mut client, &key, hello("after", 2)).await)["version"],
+        daemon_data(signed(&client, &key, hello("after", 2)).await)["version"],
         1
     );
-    let pending = signed(&mut client, &DeviceKey::generate(), hello("volatile", 3)).await;
+    let pending = signed(&client, &DeviceKey::generate(), hello("volatile", 3)).await;
     assert_eq!(pending["error"]["code"], "device_not_approved");
     fixture.stop(&mut server).await;
 
@@ -493,20 +506,13 @@ async fn device_listener_persists_approvals_and_revokes_live_connections() {
     let pending =
         daemon_data(daemon_request(&mut admin, json!({"type":"list_device_requests","id":"after-restart"})).await);
     assert_eq!(pending, json!({"requests":[]}));
-    let mut first = connect_device(address).await;
-    let mut second = connect_device(address).await;
+    let client = device_client(address);
     assert_eq!(
-        daemon_data(signed(&mut first, &key, hello("first", 2)).await)["version"],
-        1
-    );
-    assert_eq!(
-        daemon_data(signed(&mut second, &key, hello("second", 3)).await)["version"],
+        daemon_data(signed(&client, &key, hello("restarted", 2)).await)["version"],
         1
     );
     let revoke = json!({"type":"revoke_device","id":"revoke","fingerprint":TEST_FINGERPRINT});
     assert_eq!(daemon_data(daemon_request(&mut admin, revoke.clone()).await), json!({}));
-    expect_closed(first.get_mut()).await;
-    expect_closed(second.get_mut()).await;
     assert_failure(
         &daemon_request(&mut admin, revoke).await,
         &json!("revoke"),
@@ -517,9 +523,8 @@ async fn device_listener_persists_approvals_and_revokes_live_connections() {
         serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(),
         json!([])
     );
-    let mut retry = connect_device(address).await;
     assert_eq!(
-        signed(&mut retry, &key, hello("revoked", 4)).await["error"]["code"],
+        signed(&client, &key, hello("revoked", 4)).await["error"]["code"],
         "device_not_approved"
     );
     fixture.stop(&mut server).await;
@@ -581,27 +586,27 @@ async fn device_listener_routes_remote_commands_and_admin_events_and_shares_cli_
     let hub = RealDaemonFixture::new();
     let spoke = RealDaemonFixture::new();
     let hub_addr = reserve_address();
-    let mut hub_settings = settings(hub_addr, "127.0.0.0/8");
+    let mut hub_settings = settings(hub_addr);
     hub_settings["hub"] = json!("test-hub");
     write_settings(&hub, hub_settings);
     let (mut hub_server, mut admin) = start_host(&hub, "test-hub").await;
     assert_spoke_cannot_administer_hub(&hub).await;
     let key = DeviceKey::fixture();
-    let mut hub_device = connect_device(hub_addr).await;
+    let hub_device = device_client(hub_addr);
     assert_eq!(
-        signed(&mut hub_device, &key, hello("hub-pending", 1)).await["error"]["code"],
+        signed(&hub_device, &key, hello("hub-pending", 1)).await["error"]["code"],
         "device_not_approved"
     );
     approve(&mut admin, TEST_FINGERPRINT).await;
     let mut machines = hello("machines", 2);
     machines["type"] = json!("list_machines");
     assert_eq!(
-        daemon_data(signed(&mut hub_device, &key, machines).await)["machines"][0]["hostId"],
+        daemon_data(signed(&hub_device, &key, machines).await)["machines"][0]["hostId"],
         "test-hub"
     );
 
     let spoke_addr = reserve_address();
-    let mut spoke_settings = settings(spoke_addr, "127.0.0.0/8");
+    let mut spoke_settings = settings(spoke_addr);
     spoke_settings["hub"] = json!("test-hub");
     spoke_settings["hubCommand"] = json!([
         "env",
@@ -613,24 +618,27 @@ async fn device_listener_routes_remote_commands_and_admin_events_and_shares_cli_
     write_settings(&spoke, spoke_settings);
     spoke.seed_ended_session("on-spoke");
     let (mut spoke_server, _) = start_host(&spoke, "test-spoke").await;
-    let machine = device_frame(&mut hub_device, |frame| {
-        frame["type"] == "machine_updated" && frame["machine"]["hostId"] == "test-spoke"
-    })
+    poll_signed(
+        &hub_device,
+        &key,
+        command("spoke-online", 8, "list_machines"),
+        |reply| {
+            let machines = reply["data"]["machines"].as_array().unwrap();
+            machines
+                .iter()
+                .any(|machine| machine["hostId"] == "test-spoke" && machine["status"] == "online")
+        },
+    )
     .await;
-    assert_eq!(machine["machine"]["status"], "online");
 
-    assert_spoke_questions_dispatch(&spoke, &mut hub_device, &key).await;
+    assert_spoke_questions_dispatch(&spoke, &hub_device, &key).await;
     assert_spoke_approval_through_hub(&mut admin, spoke_addr, &key).await;
-    assert_asked_entries_match_cli(&hub, &mut admin, &mut hub_device, &key).await;
+    assert_asked_entries_match_cli(&hub, &mut admin, &hub_device, &key).await;
     spoke.stop(&mut spoke_server).await;
     hub.stop(&mut hub_server).await;
 }
 
-async fn assert_spoke_questions_dispatch(
-    spoke: &RealDaemonFixture,
-    hub_device: &mut BufReader<TcpStream>,
-    key: &DeviceKey,
-) {
+async fn assert_spoke_questions_dispatch(spoke: &RealDaemonFixture, hub_device: &DeviceClient, key: &DeviceKey) {
     let mut sessions = hello("sessions", 3);
     sessions["type"] = json!("list_sessions");
     sessions["hostId"] = json!("test-spoke");
@@ -645,17 +653,25 @@ async fn assert_spoke_questions_dispatch(
     assert_eq!(daemon_data(result)["questions"], json!([]));
 
     spoke.seed_ended_session("new-on-spoke");
-    let session_event = device_frame(hub_device, |frame| {
-        frame["type"] == "session_updated" && frame["session"]["sessionId"] == "new-on-spoke"
+    let mut sessions = command("new-sessions", 9, "list_sessions");
+    sessions["hostId"] = json!("test-spoke");
+    let result = poll_signed(hub_device, key, sessions, |reply| {
+        let sessions = reply["data"]["sessions"].as_array().unwrap();
+        sessions.iter().any(|session| session["sessionId"] == "new-on-spoke")
     })
     .await;
-    assert_eq!(session_event["hostId"], "test-spoke");
+    assert_eq!(result["hostId"], "test-spoke");
     let agent_question = seed_inbox_question(spoke);
-    let question_event = device_frame(hub_device, |frame| {
-        frame["type"] == "question_updated" && frame["question"]["questionId"] == agent_question
+    let mut questions = command("new-questions", 10, "list_questions");
+    questions["hostId"] = json!("test-spoke");
+    let result = poll_signed(hub_device, key, questions, |reply| {
+        let questions = reply["data"]["questions"].as_array().unwrap();
+        questions
+            .iter()
+            .any(|question| question["questionId"] == agent_question)
     })
     .await;
-    assert_eq!(question_event["hostId"], "test-spoke");
+    assert_eq!(result["hostId"], "test-spoke");
     let mut answer = hello("answer", 7);
     answer["type"] = json!("answer_question");
     answer["hostId"] = json!("test-spoke");
@@ -677,9 +693,9 @@ async fn assert_spoke_approval_through_hub(admin: &mut BufReader<UnixStream>, sp
     .await;
     assert_eq!(list["hostId"], "test-spoke");
     assert_eq!(daemon_data(list), json!({"requests":[]}));
-    let mut spoke_device = connect_device(spoke_addr).await;
+    let spoke_device = device_client(spoke_addr);
     assert_eq!(
-        signed(&mut spoke_device, key, hello("spoke-pending", 1)).await["error"]["code"],
+        signed(&spoke_device, key, hello("spoke-pending", 1)).await["error"]["code"],
         "device_not_approved"
     );
     let event = pending_event(admin).await;
@@ -688,7 +704,7 @@ async fn assert_spoke_approval_through_hub(admin: &mut BufReader<UnixStream>, sp
     let mut refresh = hello("spoke-refresh", 3);
     refresh["device"] = json!("Spoke phone");
     assert_eq!(
-        signed(&mut spoke_device, key, refresh).await["error"]["code"],
+        signed(&spoke_device, key, refresh).await["error"]["code"],
         "device_not_approved"
     );
     let refresh = pending_event(admin).await;
@@ -702,7 +718,7 @@ async fn assert_spoke_approval_through_hub(admin: &mut BufReader<UnixStream>, sp
     assert_eq!(approval["hostId"], "test-spoke");
     assert_eq!(daemon_data(approval), json!({}));
     assert_eq!(
-        daemon_data(signed(&mut spoke_device, key, hello("spoke-approved", 2)).await)["hostId"],
+        daemon_data(signed(&spoke_device, key, hello("spoke-approved", 2)).await)["hostId"],
         "test-spoke"
     );
 }
@@ -710,7 +726,7 @@ async fn assert_spoke_approval_through_hub(admin: &mut BufReader<UnixStream>, sp
 async fn assert_asked_entries_match_cli(
     hub: &RealDaemonFixture,
     admin: &mut BufReader<UnixStream>,
-    hub_device: &mut BufReader<TcpStream>,
+    hub_device: &DeviceClient,
     key: &DeviceKey,
 ) {
     let mut ask = hello("ask", 5);

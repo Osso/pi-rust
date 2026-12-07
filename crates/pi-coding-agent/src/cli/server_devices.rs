@@ -1,4 +1,4 @@
-//! Pending approvals, replay protection, and device administration on the normal server socket.
+//! Device authorization (replay protection, pending approvals) and device administration on the normal server socket.
 
 use std::collections::{HashSet, VecDeque};
 use std::fs;
@@ -9,11 +9,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use ipnet::IpNet;
 use pi_coding_agent_base::server_wire::frame_object;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::server_command::{CommandContext, ServerClients, SharedClient, Subscription, failure_frame, success_frame};
@@ -28,22 +26,18 @@ const MAX_NONCES: usize = 1024;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct DeviceListenerSettings {
     pub listen: SocketAddr,
-    allowed_sources: Vec<IpNet>,
 }
 
 impl DeviceListenerSettings {
+    /// The listener only serves the local tunnel connector, so it must bind a loopback address.
     pub fn read(value: Option<&JsValue>) -> Result<Option<Self>, JsString> {
         let Some(value) = value else { return Ok(None) };
-        js_json::from_value(value)
-            .map(Some)
-            .map_err(|error| format!("server.deviceListener: {error}").into())
-    }
-
-    pub fn admits(&self, address: IpAddr) -> bool {
-        let canonical = address.to_canonical();
-        self.allowed_sources
-            .iter()
-            .any(|source| source.contains(&address) || source.contains(&canonical))
+        let settings: Self = js_json::from_value(value).map_err(|error| format!("server.deviceListener: {error}"))?;
+        if !settings.listen.ip().is_loopback() {
+            let listen = settings.listen;
+            return Err(format!("server.deviceListener: listen must be a loopback address, not {listen}").into());
+        }
+        Ok(Some(settings))
     }
 }
 
@@ -154,18 +148,11 @@ impl RecentNonces {
     }
 }
 
-struct OpenConnection {
-    close: watch::Sender<bool>,
-    keys: HashSet<String>,
-}
-
 #[derive(Default)]
 struct Devices {
     pending: IndexMap<String, PendingDevice>,
     approved: IndexMap<String, ApprovedDevice>,
     nonces: RecentNonces,
-    connections: IndexMap<u64, OpenConnection>,
-    next_connection: u64,
 }
 
 impl Devices {
@@ -175,16 +162,13 @@ impl Devices {
         js_json::to_value(&newest_first).expect("pending device records serialize")
     }
 
-    fn refresh_pending(&mut self, frame: &VerifiedDeviceFrame, source_ip: IpAddr, now: String) {
-        let first_seen = self
-            .pending
-            .shift_remove(&frame.fingerprint)
-            .map_or_else(|| now.clone(), |previous| previous.first_seen);
-        if self.pending.len() == MAX_PENDING
-            && let Some((evicted, _)) = self.pending.shift_remove_index(0)
-        {
-            self.forget_pending_key(&evicted);
+    /// Records or refreshes a pending request; returns false when the list is full and the key is new.
+    fn refresh_pending(&mut self, frame: &VerifiedDeviceFrame, source_ip: IpAddr, now: String) -> bool {
+        let previous = self.pending.shift_remove(&frame.fingerprint);
+        if previous.is_none() && self.pending.len() == MAX_PENDING {
+            return false;
         }
+        let first_seen = previous.map_or_else(|| now.clone(), |previous| previous.first_seen);
         self.pending.insert(
             frame.fingerprint.clone(),
             PendingDevice {
@@ -196,12 +180,7 @@ impl Devices {
                 last_seen: now,
             },
         );
-    }
-
-    fn forget_pending_key(&mut self, fingerprint: &str) {
-        for connection in self.connections.values_mut() {
-            connection.keys.remove(fingerprint);
-        }
+        true
     }
 }
 
@@ -225,28 +204,46 @@ impl DeviceRegistry {
         })
     }
 
-    pub(super) fn register_connection(&self) -> DeviceConnection<'_> {
-        let (close, revoked) = watch::channel(false);
+    pub(super) fn authorize(&self, frame: VerifiedDeviceFrame, source_ip: IpAddr) -> DeviceAction {
         let mut devices = self.devices.lock().expect("device registry lock");
-        let id = devices.next_connection;
-        devices.next_connection = id.wrapping_add(1);
-        devices.connections.insert(
-            id,
-            OpenConnection {
-                close,
-                keys: HashSet::new(),
-            },
-        );
-        DeviceConnection {
-            registry: self,
-            id,
-            revoked,
+        match self.check_approval(&mut devices, &frame, source_ip) {
+            Err(reply) => DeviceAction::Reply(reply),
+            Ok(()) if frame.registers_push_token() => {
+                DeviceAction::Reply(self.register_push_token(&mut devices, &frame))
+            }
+            Ok(()) => DeviceAction::Dispatch(frame.request),
         }
     }
 
-    pub(super) fn expire_nonces(&self) {
-        let mut devices = self.devices.lock().expect("device registry lock");
-        devices.nonces.expire(Instant::now());
+    fn check_approval(
+        &self,
+        devices: &mut Devices,
+        frame: &VerifiedDeviceFrame,
+        source_ip: IpAddr,
+    ) -> Result<(), JsValue> {
+        let nonce = (frame.fingerprint.clone(), frame.nonce.clone());
+        devices
+            .nonces
+            .record(Instant::now(), nonce)
+            .map_err(|error| error.response(&frame.request))?;
+        if !devices.approved.contains_key(&frame.fingerprint) {
+            let now = crate::utils::iso_time::now_iso_string();
+            if !devices.refresh_pending(frame, source_ip, now) {
+                let message = "Too many pending device requests";
+                return Err(failure_frame(&frame.request, "rate_limited", message, None));
+            }
+            self.publish_pending(devices);
+            return Err(not_approved_response(frame));
+        }
+        if !frame.command_allowed() {
+            return Err(failure_frame(
+                &frame.request,
+                "forbidden",
+                "Command is not allowed for devices",
+                None,
+            ));
+        }
+        Ok(())
     }
 
     fn publish_pending(&self, devices: &Devices) {
@@ -335,7 +332,6 @@ impl DeviceRegistry {
     fn deny(&self, devices: &mut Devices, fingerprint: &str) -> bool {
         let removed = devices.pending.shift_remove(fingerprint).is_some();
         if removed {
-            devices.forget_pending_key(fingerprint);
             self.publish_pending(devices);
         }
         removed
@@ -351,69 +347,7 @@ impl DeviceRegistry {
             .filter(|device| device.fingerprint != fingerprint);
         persist_approved(&self.path, updated)?;
         devices.approved.shift_remove(fingerprint);
-        for connection in devices.connections.values() {
-            if connection.keys.contains(fingerprint) {
-                connection.close.send_replace(true);
-            }
-        }
         Ok(true)
-    }
-}
-
-pub(super) struct DeviceConnection<'a> {
-    registry: &'a DeviceRegistry,
-    id: u64,
-    pub revoked: watch::Receiver<bool>,
-}
-
-impl DeviceConnection<'_> {
-    /// Returns None if revocation won the race with this frame; the reader must stop.
-    pub fn authorize(&self, frame: VerifiedDeviceFrame, source_ip: IpAddr) -> Option<DeviceAction> {
-        let mut devices = self.registry.devices.lock().expect("device registry lock");
-        if *self.revoked.borrow() {
-            return None;
-        }
-        let action = match self.check_approval(&mut devices, &frame, source_ip) {
-            Err(reply) => DeviceAction::Reply(reply),
-            Ok(()) if frame.registers_push_token() => {
-                DeviceAction::Reply(self.registry.register_push_token(&mut devices, &frame))
-            }
-            Ok(()) => DeviceAction::Dispatch(frame.request),
-        };
-        Some(action)
-    }
-
-    fn check_approval(
-        &self,
-        devices: &mut Devices,
-        frame: &VerifiedDeviceFrame,
-        source_ip: IpAddr,
-    ) -> Result<(), JsValue> {
-        let nonce = (frame.fingerprint.clone(), frame.nonce.clone());
-        devices
-            .nonces
-            .record(Instant::now(), nonce)
-            .map_err(|error| error.response(&frame.request))?;
-        devices
-            .connections
-            .get_mut(&self.id)
-            .expect("registered device connection")
-            .keys
-            .insert(frame.fingerprint.clone());
-        if !devices.approved.contains_key(&frame.fingerprint) {
-            devices.refresh_pending(frame, source_ip, crate::utils::iso_time::now_iso_string());
-            self.registry.publish_pending(devices);
-            return Err(not_approved_response(frame));
-        }
-        if !frame.command_allowed() {
-            return Err(failure_frame(
-                &frame.request,
-                "forbidden",
-                "Command is not allowed for devices",
-                None,
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -425,13 +359,6 @@ fn not_approved_response(frame: &VerifiedDeviceFrame) -> JsValue {
         "Device is not approved",
         Some(data),
     )
-}
-
-impl Drop for DeviceConnection<'_> {
-    fn drop(&mut self) {
-        let mut devices = self.registry.devices.lock().expect("device registry lock");
-        devices.connections.swap_remove(&self.id);
-    }
 }
 
 pub(super) fn dispatch_device_admin(command: &str, context: &CommandContext<'_>) -> Result<(), JsString> {

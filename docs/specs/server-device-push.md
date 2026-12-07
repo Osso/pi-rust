@@ -1,6 +1,6 @@
 # Pi server device push
 
-Phones must not keep a connection or a VPN keepalive open just to hear about new questions. The hub wakes them with a content-free Firebase Cloud Messaging (FCM) push; the phone then connects over WireGuard, fetches, and disconnects. Google sees only that something changed, never question text, IDs, or session names. Builds on the [device listener](server-device-listener.md).
+Phones must not keep a connection open just to hear about new questions. The hub wakes them with a content-free Firebase Cloud Messaging (FCM) push; the phone then calls the device listener over HTTPS and fetches. Google sees only that something changed, never question text, IDs, or session names. Builds on the [device listener](server-device-listener.md).
 
 ## What it must do
 

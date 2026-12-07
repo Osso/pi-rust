@@ -43,7 +43,8 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 
 - `aws-lc-rs = 1.18.2` (exact; already locked) — validates P-256 SPKI keys separately from DER ECDSA-SHA256 signatures for the device listener; ring's verifier combines key and signature errors. Also parses the FCM service-account PKCS#8 RSA key and signs its RS256 OAuth assertion (device push); no JWT crate is added.
 - Device push sends its OAuth and FCM HTTP v1 requests through `pi-ai`'s shared `Fetch` client (`reqwest = 0.13.5`); `pi-coding-agent` gains no HTTP client dependency. Push backoff jitter uses the existing `getrandom` pin, and `Retry-After` parsing reuses `pi_ai::utils::retry_after`.
-- `base64 = 0.22.1` and `ipnet = 2.12.2` (exact; already locked) — decode device keys and signatures, encode fingerprints, and parse/test IPv4 and IPv6 source CIDRs.
+- `base64 = 0.22.1` (exact; already locked) — decodes device keys and signatures and encodes fingerprints.
+- `hyper = 1.12.0` (`http1`, `server`), `hyper-util = 0.1.21` (`tokio`) and `http-body-util = 0.1.5` (exact; already locked through reqwest) — serve the loopback HTTP device listener (`POST /device`), adapt tokio sockets, and cap request bodies at 64 KiB. Enabling hyper's `server` feature adds only the already locked `httpdate`. No web framework.
 - `tempfile = 3.27.0` (exact; promoted from test-only) — atomically replaces `devices.json` using a private sibling file.
 
 - `regex-replace-mcp = 0.1.0` (`pi-coding-agent-extensions` only; git revision `98ba11a9f8bd3fcc0ac42042430e0ed64c9e6739` from `https://github.com/Osso/regex-replace-mcp.git`) — links the shared regex replacement engine directly for bounded read-only planning and hash-checked apply. Replaces the installed executable and request-file protocol; no external runtime helper is needed. Upstream also declares MCP server dependencies in the same package, which Cargo resolves even though Pi calls only its library.

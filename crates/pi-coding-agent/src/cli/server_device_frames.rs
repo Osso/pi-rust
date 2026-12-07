@@ -1,46 +1,15 @@
-//! Transport framing and cryptographic validation for the WireGuard device listener.
-
-use std::io;
+//! Size limit and cryptographic validation of signed device frames.
 
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, ParsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use pi_js_compat::js_json::{JsObject, JsValue, parse_lossless};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
 use super::server_command::failure_frame;
 
-const MAX_FRAME_BYTES: usize = 64 * 1024;
+pub(super) const MAX_FRAME_BYTES: usize = 64 * 1024;
 const MAX_CLOCK_SKEW_MS: f64 = 60_000.0;
-
-pub(super) async fn read_device_line(reader: &mut (impl AsyncBufRead + Unpin), line: &mut Vec<u8>) -> io::Result<bool> {
-    line.clear();
-    reader
-        .take((MAX_FRAME_BYTES + 1) as u64)
-        .read_until(b'\n', line)
-        .await?;
-    if line.last() == Some(&b'\n') {
-        line.pop();
-        if line.last() == Some(&b'\r') {
-            line.pop();
-        }
-        return Ok(true);
-    }
-    if line.len() <= MAX_FRAME_BYTES {
-        return Ok(false);
-    }
-    // The first byte beyond the cap may still be the start of a CRLF delimiter.
-    if line.last() == Some(&b'\r') && reader.fill_buf().await?.first() == Some(&b'\n') {
-        reader.consume(1);
-        line.pop();
-        return Ok(true);
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        "Device frame exceeds 64 KiB",
-    ))
-}
 
 pub(super) struct VerifiedDeviceFrame {
     pub request: JsObject,
