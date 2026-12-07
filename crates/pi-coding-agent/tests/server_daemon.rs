@@ -294,6 +294,92 @@ async fn crashed_session_workers_are_logged_restarted_and_then_given_up() {
     fixture.stop(&mut server).await;
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_gap_tool_owner_stop_finishes_before_daemon_shutdown() {
+    use pi_coding_agent::core::runtime_process::{read_process_identity, read_process_identity_liveness};
+    use pi_coding_agent::core::session_control_db::{RuntimeMailboxAddress, read_runtime_mailbox_listener};
+    use rustix::process::{Pid, Signal, kill_process};
+    use serde_json::json;
+
+    struct ResumeOnDrop(Pid);
+    impl Drop for ResumeOnDrop {
+        fn drop(&mut self) {
+            if let Err(error) = kill_process(self.0, Signal::CONT) {
+                eprintln!("resume fixture worker: {error}");
+            }
+        }
+    }
+
+    let fixture = RealDaemonFixture::new();
+    let (mut daemon, mut client) = fixture.start().await;
+    let hello = daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
+    let mut owner = tokio::process::Command::new("sleep")
+        .arg("60")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let owner_identity = read_process_identity(owner.id().unwrap()).unwrap();
+    let worker = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({
+                "id":"start-tool","type":"start_session","cwd":fixture.path("work"),"toolSession":true,
+                "toolOwner":{"hostId":hello["hostId"],"process":owner_identity}
+            }),
+        )
+        .await,
+    )["session"]
+        .clone();
+    let address = RuntimeMailboxAddress {
+        session_id: worker["sessionId"].as_str().unwrap().into(),
+        agent_id: None,
+    };
+    let listener = read_runtime_mailbox_listener(fixture.db(), &address).unwrap().unwrap();
+    let identity = read_process_identity(listener.pid).unwrap();
+    let pid = Pid::from_raw(listener.pid as i32).unwrap();
+    kill_process(pid, Signal::STOP).unwrap();
+    let resume = ResumeOnDrop(pid);
+    owner.kill().await.unwrap();
+    // The worker becomes external when the daemon starts stopping it. SIGSTOP keeps it alive.
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_sessions"})).await);
+            if list["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|session| session["sessionId"] == worker["sessionId"] && session["owner"] == "external")
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("owner death starts the worker stop");
+    assert_eq!(read_process_identity_liveness(&identity), Some(true));
+    let daemon_pid = Pid::from_raw(daemon.id().unwrap() as i32).unwrap();
+    kill_process(daemon_pid, Signal::TERM).unwrap();
+    let early_exit = tokio::time::timeout(Duration::from_secs(2), daemon.wait()).await.ok();
+    let worker_alive_at_exit = early_exit.is_some() && read_process_identity_liveness(&identity) == Some(true);
+    drop(resume);
+    let status = match early_exit {
+        Some(status) => status.unwrap(),
+        None => tokio::time::timeout(Duration::from_secs(10), daemon.wait())
+            .await
+            .unwrap()
+            .unwrap(),
+    };
+    assert!(status.success(), "daemon exited with {status}");
+    assert!(
+        !worker_alive_at_exit,
+        "daemon exited while its owner-stop worker was still alive"
+    );
+    assert_eq!(read_process_identity_liveness(&identity), Some(false));
+    assert!(!fixture.path("runtime/pi/server.sock").exists());
+}
+
 #[tokio::test]
 async fn daemon_shutdown_does_not_treat_terminated_workers_as_crashed() {
     let fixture = RealDaemonFixture::new();

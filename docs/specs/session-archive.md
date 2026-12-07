@@ -15,19 +15,20 @@ Deletion diagnostics match Node's Linux executable handling, including executabl
 
 ## Server archived-session administration
 
-- [ ] `list_archived_sessions` returns archived session summaries in the specified shape, including
-  health defaults, `ended` status, `eligibleToReceive: false`, `owner: external`, and no attachment
-  (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] The list and unarchive exclude empty, resident and sub-agent archive rows before resolving
-  active visibility (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] Hide an archived copy only when the same ID is visible in the ordinary active list; an empty,
+- [x] `list_archived_sessions` returns archived session summaries in the specified shape, including
+  health defaults, `ended` status, `eligibleToReceive: false`, `owner: external`, and no attachment.
+  `server_command::native_gap_archive_summary_shape`.
+- [x] The list and unarchive exclude empty, resident and sub-agent archive rows before resolving
+  active visibility. `server_command::native_gap_archive_filters_list_and_restore`.
+- [x] Hide an archived copy only when the same ID is visible in the ordinary active list. An empty,
   ended active copy alone does not hide it. Keep the newest eligible archive once, in descending
-  modified time, updated time and path order (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] Cap the list at 500 after filtering and deduplication; unarchive is not capped. Do not
+  modified time, updated time and path order. `server_command::native_gap_archive_visibility_and_order`.
+- [x] Cap the list at 500 after filtering and deduplication. Unarchive is not capped. Do not
   reconcile active directory state if no eligible archive ID intersects the active main-session
-  index (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] `unarchive_session` validates `sessionId`, reports `not_found` for an unavailable archived ID
-  (native test missing; the oracle test was deleted in 5885d8c56).
+  index. `server_command::native_gap_archive_cap_after_filtering_and_deduplication` and
+  `server_command::native_gap_archive_disjoint_ids_do_not_retire_listeners`.
+- [x] `unarchive_session` validates `sessionId` and reports `not_found` for an unavailable archived ID.
+  `server_command::native_gap_unarchive_validates_id_and_reports_missing`.
 - [x] `unarchive_session` restores the transcript and metadata, and returns the restored summary.
 - [x] Unarchive publishes the update events and reports `unarchive_failed` when restore fails;
   a failed restore publishes nothing and keeps the archive.
@@ -36,8 +37,7 @@ Tests: `server_daemon::native_gap_session_admin_updates_listing_and_disk` checks
 response, archive listing ID, and restored transcript bytes.
 `session_control_db::session_metadata_round_trips_and_archives` checks metadata archive/unarchive.
 `server_daemon::daemon_unarchive_failure_preserves_archive_and_retry_publishes_update` forces a
-restore failure, then retries and checks the single `session_updated` frame. The full archive
-response shape, filtering, ordering, cap, and invalid/missing unarchive IDs have no native test yet.
+restore failure, then retries and checks the single `session_updated` frame.
 
 Approved delta `06688e713`: [live proof and scope](../porting/deltas/archive-list.json).
 
