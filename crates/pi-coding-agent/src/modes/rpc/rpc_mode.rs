@@ -163,11 +163,7 @@ impl RpcState {
     }
 
     fn model_error(&self, session: &AgentSession) -> Option<JsString> {
-        if session.has_model() {
-            None
-        } else {
-            self.runtime.model_fallback_message()
-        }
+        session_model_error(&self.runtime, session)
     }
 
     fn clear_subscriptions(&self) {
@@ -228,7 +224,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
     let local = LocalSet::new();
     local
         .run_until(async {
-            resume_interrupted_session(state.current_session());
+            resume_interrupted_session(&state.runtime);
             loop {
                 tokio::select! {
                     line = receiver.recv() => {
@@ -255,10 +251,28 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
     Ok(())
 }
 
+/// Why the session has no model (the restore fallback message), if it has none.
+fn session_model_error(runtime: &AgentSessionRuntime, session: &AgentSession) -> Option<JsString> {
+    if session.has_model() {
+        None
+    } else {
+        runtime.model_fallback_message()
+    }
+}
+
 /// Continues a restored session that was interrupted or asked for a continuation.
-fn resume_interrupted_session(session: AgentSession) {
+fn resume_interrupted_session(runtime: &AgentSessionRuntime) {
+    let session = runtime.session();
     let extension_requested = session.consume_resume_continuation_request();
     if !extension_requested && !crate::core::agent_session::should_continue_interrupted_session(&session.messages()) {
+        return;
+    }
+    // Report the unavailable model, as a prompt would, rather than a credentials error for it.
+    if let Some(model_error) = session_model_error(runtime, &session) {
+        eprintln!(
+            "Failed to continue restored session: {}",
+            encode_node_utf8(&model_error)
+        );
         return;
     }
     // An extension command callback can execute outside the RPC LocalSet.
@@ -617,7 +631,7 @@ fn switch_with_continuation(
         Box::pin(async move {
             let result = pending_switch.await?;
             if !result.cancelled {
-                resume_interrupted_session(runtime.session());
+                resume_interrupted_session(&runtime);
             }
             Ok(result)
         })

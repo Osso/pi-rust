@@ -384,6 +384,76 @@ fn pool_without_member_credentials_names_its_members() {
     }
 }
 
+/// QA round 29: RPC auto-resume of a pending user turn whose configured default model does not
+/// exist reports that model error (the `get_state.modelError` text), not a missing API key.
+#[test]
+fn rpc_auto_resume_reports_the_unavailable_model() {
+    use std::io::Write;
+    let temp = tempfile::tempdir().unwrap();
+    let agent_dir = temp.path().join("agent");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::write(
+        agent_dir.join("models.json"),
+        serde_json::json!({"providers": {"qa-a": {
+            "api": "openai-completions",
+            "baseUrl": "http://127.0.0.1:9/v1",
+            "apiKey": "fixture-key",
+            "models": [{"id": "alpha", "reasoning": false}]
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        agent_dir.join("settings.json"),
+        r#"{"defaultProvider":"qa-a","defaultModel":"unavailable-xyz"}"#,
+    )
+    .unwrap();
+    let session = temp.path().join("pending.jsonl");
+    std::fs::write(
+        &session,
+        format!(
+            "{}\n{}\n",
+            serde_json::json!({"type":"session","version":3,"id":"11111111-1111-4111-8111-111111111111","timestamp":"2026-11-27T00:00:00Z","cwd":temp.path()}),
+            serde_json::json!({"type":"message","id":"ask","parentId":null,"timestamp":"2026-11-27T00:00:01Z","message":{"role":"user","content":[{"type":"text","text":"pending question"}],"timestamp":1795737601000.0}}),
+        ),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(["--mode", "rpc", "--session", session.to_str().unwrap()])
+        .current_dir(temp.path())
+        .env("HOME", temp.path())
+        .env("PI_CODING_AGENT_DIR", &agent_dir)
+        .env("PI_CODING_AGENT_STATE_DIR", temp.path().join("state"))
+        .env("PI_OFFLINE", "1")
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"{\"id\":\"state\",\"type\":\"get_state\"}\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let state = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|line| line["id"] == "state")
+        .unwrap_or_else(|| panic!("no get_state response: {stdout}\n{stderr}"));
+    let model_error = state["data"]["modelError"].as_str().unwrap_or_default();
+    assert!(!model_error.is_empty(), "{state}");
+    assert!(
+        stderr.contains(&format!("Failed to continue restored session: {model_error}")),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("No API key"), "{stderr}");
+}
+
 /// A model from the fresh OpenRouter catalog cache keeps its unknown top-level properties, in order,
 /// in every RPC command that returns a model.
 #[test]
