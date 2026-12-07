@@ -668,12 +668,6 @@ impl AgentSessionRuntime {
         assert_main_session_runtime_available(&control_db_path, session_manager.get_session_id())
             .map_err(CallbackError::from)?;
         let cwd = session_manager.get_cwd().to_owned();
-        if let Some(result) = options.source_tool_result.clone() {
-            self.session()
-                .session_manager()
-                .append_message(pi_agent_core::agent::types::AgentMessage::ToolResult(result))
-                .map_err(CallbackError::from)?;
-        }
         self.teardown_current(
             SessionShutdownReason::Resume,
             session_manager.get_session_file().cloned(),
@@ -693,6 +687,14 @@ impl AgentSessionRuntime {
                 context,
             )
             .await?;
+        // The switch has committed: record the requesting tool call's result in the outgoing
+        // transcript. Its agent loop was disposed in teardown and can no longer persist it.
+        if let Some(tool_result) = options.source_tool_result.clone() {
+            self.session()
+                .session_manager()
+                .append_message(pi_agent_core::agent::types::AgentMessage::ToolResult(tool_result))
+                .map_err(CallbackError::from)?;
+        }
         self.apply(result);
         self.finish_session_replacement(options.with_session).await?;
         Ok(SessionTransitionResult { cancelled: false })

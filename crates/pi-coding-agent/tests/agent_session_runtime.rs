@@ -1647,7 +1647,7 @@ async fn session_replacement_rebinds_the_shared_extension_handle() {
 /// the outgoing transcript (Supervisor answer to an ask_questions request, 2026-12-07).
 #[tokio::test]
 async fn resume_session_tool_records_its_result_in_the_outgoing_transcript() {
-    let (source_file, target_file, results) = run_model_requested_resume(false).await;
+    let (source_file, target_file, results) = run_model_requested_resume(false, false).await;
     assert_eq!(results.len(), 1, "{results:?}");
     let message = &results[0]["message"];
     assert_eq!(message["toolCallId"], "resume-call");
@@ -1664,7 +1664,7 @@ async fn resume_session_tool_records_its_result_in_the_outgoing_transcript() {
 /// A switch cancelled by an extension records only the ordinary cancelled result.
 #[tokio::test]
 async fn cancelled_resume_session_tool_records_only_the_cancelled_result() {
-    let (_source_file, target_file, results) = run_model_requested_resume(true).await;
+    let (_source_file, target_file, results) = run_model_requested_resume(true, false).await;
     assert_eq!(results.len(), 1, "{results:?}");
     assert_eq!(
         results[0]["message"]["content"][0]["text"],
@@ -1673,9 +1673,21 @@ async fn cancelled_resume_session_tool_records_only_the_cancelled_result() {
     assert_eq!(results[0]["message"]["details"]["resumed"], false);
 }
 
+/// A switch that fails during teardown records only the failure, never a success result.
+#[tokio::test]
+async fn resume_session_failing_in_teardown_records_only_the_error() {
+    let (_source_file, _target_file, results) = run_model_requested_resume(false, true).await;
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(results[0]["message"]["isError"], true);
+    assert_eq!(results[0]["message"]["content"][0]["text"], "fixture teardown failure");
+}
+
 /// Runs one model turn that calls `resume_session` on a fresh target session and returns the
 /// outgoing transcript path, the target path and the outgoing transcript's tool-result entries.
-async fn run_model_requested_resume(cancel_switch: bool) -> (JsString, JsString, Vec<serde_json::Value>) {
+async fn run_model_requested_resume(
+    cancel_switch: bool,
+    fail_teardown: bool,
+) -> (JsString, JsString, Vec<serde_json::Value>) {
     let harness = build_harness_with_runtime_observer(
         cancel_switch,
         false,
@@ -1721,7 +1733,12 @@ async fn run_model_requested_resume(cancel_switch: bool) -> (JsString, JsString,
 
     let prompt_session = session.clone();
     let prompt = tokio::spawn(async move { prompt_session.prompt("switch now", PromptOptions::default()).await });
-    let expected_file = if cancel_switch {
+    if fail_teardown {
+        harness
+            .runtime
+            .set_before_session_invalidate(Some(Arc::new(|| Err("fixture teardown failure".into()))));
+    }
+    let expected_file = if cancel_switch || fail_teardown {
         source_file.clone()
     } else {
         target_file.clone()
