@@ -20,7 +20,7 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_review_evidence.rs` — per-session user context and durable evidence assembly.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_scheduling.rs` — active child-agent query and review-evidence fields.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/index.rs` — input, tool-result, and mailbox observer registration.
-- `crates/pi-coding-agent-tools/src/core/tools/ask_questions.rs` — mailbox reply identity and answer readers.
+- `crates/pi-coding-agent-tools/src/core/tools/ask_questions/inbox.rs` — mailbox reply identity and answer readers.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_state.rs` — durable goal evidence storage and consumption.
 
 ## Tests asserting this spec

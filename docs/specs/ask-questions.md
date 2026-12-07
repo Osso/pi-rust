@@ -36,7 +36,7 @@ The question tools support local user questions and child-parent question relay.
 
 ## Implementation inventory
 
-- `src/core/tools/ask_questions.rs` — explicit blocking, validation, per-UI FIFO, queued inbox delivery, and RPC question dispatch.
+- `src/core/tools/ask_questions.rs` — explicit blocking and validation; `ask_questions/queue.rs` — per-UI FIFO and RPC question dialogs; `ask_questions/inbox.rs` — queued inbox delivery; `ask_questions/execution.rs` — question dispatch.
 - `src/core/tools/ask_questions_panel.rs` — UI-local tabbed panel and first-answer completion.
 - `src/core/tools/ask_questions_supervisor.rs` — routed Supervisor question requests and reply handling.
 - `src/bundled_extensions/agents_core/question_relay_tools.rs` — parent request and direct-child answer routing.

@@ -21,7 +21,7 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions-supervisor.ts` at `e7
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_supervisor.rs` — request eligibility, routing, reply parsing, and escalation notification.
-- `crates/pi-coding-agent-tools/src/core/tools/ask_questions.rs` — answer race, abort subscription, withdrawal, and inbox delivery.
+- `crates/pi-coding-agent-tools/src/core/tools/ask_questions.rs` — answer race; `ask_questions/queue.rs` — abort subscription and withdrawal; `ask_questions/inbox.rs` — inbox delivery.
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_panel.rs` — UI-local completion of a winning answer.
 - `crates/pi-coding-agent-tools/src/supervisor/mail.rs` — persisted request and reply transport, including local-answer withdrawal.
 - `crates/pi-coding-agent-storage/src/core/session_control_db/requests.rs` — escalation, answer, revision, and listing state.

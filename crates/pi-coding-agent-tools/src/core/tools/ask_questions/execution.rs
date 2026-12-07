@@ -1,0 +1,146 @@
+//! Tool execution: UI lookup, blocking and nonblocking question requests, and blocking result formatting.
+
+use super::*;
+
+fn find_question_ui(
+    context: &ExtensionContext,
+    mode: ExtensionMode,
+) -> Result<Option<Arc<dyn ExtensionUiContext>>, CallbackError> {
+    if mode == ExtensionMode::Tui {
+        return Ok(None);
+    }
+    let ui = context.ui().map_err(|error| CallbackError::new(error.message))?;
+    Ok(ui.supports_questions().then_some(ui))
+}
+
+pub(super) fn execute_questions(
+    tool_call_id: String,
+    params: JsValue,
+    signal: Option<AbortSignal>,
+    context: Option<ExtensionContext>,
+) -> BoxFuture<'static, Result<AgentToolResult, CallbackError>> {
+    Box::pin(async move {
+        let parsed = parse_params(&params).map_err(|error| CallbackError::new(error.message))?;
+        let context = context.ok_or_else(|| {
+            CallbackError::from(pi_js_compat::node_error::NativeNodeError::from_constructor(
+                pi_js_compat::node_error::NativeErrorClass::TypeError,
+                "Cannot read properties of undefined (reading 'hasUI')",
+            ))
+        })?;
+        let has_ui = context.has_ui().map_err(|error| CallbackError::new(error.message))?;
+        if !has_ui {
+            return Ok(unavailable_result(&params));
+        }
+        let mode = context.mode().map_err(|error| CallbackError::new(error.message))?;
+        let question_ui = find_question_ui(&context, mode)?;
+        if mode != ExtensionMode::Tui && question_ui.is_none() {
+            return Ok(unavailable_result(&params));
+        }
+        validate_questions(&parsed.questions).map_err(|error| CallbackError::new(error.message))?;
+        let ui = match question_ui {
+            Some(ui) => ui,
+            None => context.ui().map_err(|error| CallbackError::new(error.message))?,
+        };
+        let target = if parsed.blocking {
+            None
+        } else {
+            Some(capture_inbox(&context).map_err(|error| CallbackError::new(error.message))?)
+        };
+        let request = JsString::from(&tool_call_id);
+        // Start in call order, but make setup errors part of the pending result.
+        let started = start_question_request(&context, &ui, mode, &request, &params, parsed, signal.as_ref());
+        let pending = async move { started?.await };
+        if let Some(target) = target {
+            let result = queued_question_result(&params, &request);
+            tokio::spawn(async move {
+                if let Err(error) = deliver_queued(ui, target, &request, pending).await {
+                    crate::core::desktop_notification::report_callback_error(
+                        js_format!("Failed question delivery handler (request {}):", request),
+                        &error,
+                    );
+                }
+            });
+            return Ok(result);
+        }
+        Ok(format_blocking_question_result(&params, pending.await?))
+    })
+}
+
+fn start_question_request(
+    context: &ExtensionContext,
+    ui: &Arc<dyn ExtensionUiContext>,
+    mode: ExtensionMode,
+    request: &JsString,
+    params: &JsValue,
+    parsed: AskQuestionsParams,
+    signal: Option<&AbortSignal>,
+) -> Result<impl Future<Output = Result<PanelResult, CallbackError>> + use<>, CallbackError> {
+    let race = Arc::new(QuestionRace::default());
+    let abort_subscription = subscribe_question_abort(signal.filter(|_| parsed.blocking), &race);
+    let escalated = Arc::new(Notify::new());
+    let from_tui_session = mode == ExtensionMode::Tui;
+    let supervisor = super::super::ask_questions_supervisor::ask_supervisor_questions(
+        context,
+        request,
+        params,
+        Arc::clone(&race),
+        from_tui_session,
+        Arc::clone(&escalated),
+        Arc::clone(ui),
+    )?;
+    let dialog = if from_tui_session {
+        QuestionDialog::Inline(parsed.questions)
+    } else {
+        let questions = params["questions"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| CallbackError::new("ask_questions requires questions"))?;
+        let has_supervisor = supervisor.is_some();
+        let options = ExtensionUiDialogOptions {
+            signal: Some(race.dismissal.signal()),
+            blocking: Some(parsed.blocking),
+            tool_call_id: Some(request.clone()),
+            review: has_supervisor.then_some(ExtensionUiQuestionReview::Supervisor),
+            escalated: has_supervisor.then_some(escalated),
+            ..Default::default()
+        };
+        QuestionDialog::Rpc { questions, options }
+    };
+    let notification_session_manager = context
+        .session_manager()
+        .map_err(|error| CallbackError::new(error.message));
+    let (queue, pending) = queue_questions(
+        Arc::clone(ui),
+        notification_session_manager,
+        dialog,
+        Arc::clone(&race),
+        supervisor.clone(),
+        abort_subscription,
+    );
+    Ok(async move {
+        let result = wait_for_question_result(pending, &race).await;
+        let result = finish_supervisor_question(supervisor, result).await;
+        drop(queue);
+        result
+    })
+}
+
+fn format_blocking_question_result(params: &JsValue, result: PanelResult) -> AgentToolResult {
+    let answers_text = format_answers(&result.answers);
+    let text = if result.cancelled {
+        if answers_text.is_empty() {
+            JsString::from("Questions cancelled")
+        } else {
+            JsString::from("Questions cancelled; answers given so far:\n") + answers_text
+        }
+    } else {
+        let answerer = if result.answered_by.as_ref().is_some_and(|value| value == "supervisor") {
+            "Supervisor"
+        } else {
+            "User"
+        };
+        JsString::from(answerer) + " answered questions:\n" + answers_text
+    };
+    let answered_by = result.answered_by.clone();
+    question_result_with_answerer(params, text, &result.answers, result.cancelled, answered_by.as_ref())
+}
