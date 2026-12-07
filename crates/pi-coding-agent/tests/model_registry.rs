@@ -179,6 +179,41 @@ async fn get_api_key_and_headers_reports_failed_auth_header_resolution() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// Model headers belong to one provider/model pair: `at-lab` + `sub:echo` and `at-lab:sub` + `echo`
+/// each send their own header (QA round 24).
+#[tokio::test]
+async fn model_headers_stay_with_their_provider_and_model_when_joined_ids_match() {
+    let dir = temp_dir("model-header-identity");
+    let path = dir.join("models.json");
+    let provider = |id: &str, origin: &str| {
+        json!({
+            "api": "openai-completions",
+            "baseUrl": "http://127.0.0.1:9/v1",
+            "apiKey": "fixture",
+            "models": [{"id": id, "headers": {"X-Origin": origin}}]
+        })
+    };
+    fs::write(
+        &path,
+        json!({"providers": {"at-lab": provider("sub:echo", "first"), "at-lab:sub": provider("echo", "second")}})
+            .to_string(),
+    )
+    .unwrap();
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+    for (provider, id, origin) in [("at-lab", "sub:echo", "first"), ("at-lab:sub", "echo", "second")] {
+        let model = registry.find(provider, id).unwrap();
+        match registry.get_api_key_and_headers(&model).await.unwrap() {
+            ResolvedRequestAuth::Ok { headers, .. } => assert_eq!(
+                headers.unwrap().get("X-Origin"),
+                Some(&Some(JsString::from(origin))),
+                "{provider}/{id}"
+            ),
+            other => panic!("unexpected auth: {other:?}"),
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[tokio::test]
 async fn compatibility_auth_includes_static_model_headers() {
     let registry = registry(storage_with(&[]), None).await;

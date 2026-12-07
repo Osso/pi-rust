@@ -15,6 +15,7 @@ Built-in registry entries follow the [retained catalog](chat-catalogs.md). The [
 - [x] Accept `openRouterRouting` in OpenAI completions and Responses compat records. Merge provider-level and model-level routing settings at the top level. When both values for a routing field are non-null objects and not arrays, merge their fields one level deep; arrays and scalars replace. Send the merged routing value in the OpenAI-completions request's `provider` field.
 - [x] `create(AuthStorage, optional models path)` and `in_memory(AuthStorage)` synchronously load models; `refresh()` reloads auth/config and reapplies registered providers synchronously.
 - [x] Custom model validation, default fields, replacement order, provider/model overrides, headers and compat merges match frozen behavior; human strings and unknown model fields remain lossless.
+- [x] Model request headers belong to one provider/model pair; `at-lab` + `sub:echo` and `at-lab:sub` + `echo` each send their own (`model_headers_stay_with_their_provider_and_model_when_joined_ids_match`).
 - [x] Request auth uses AuthStorage before provider config; provider/model/static header precedence, authHeader errors, status labels and display names match frozen behavior.
 - [x] SDK/session/RPC/UI/CLI consumers use the registry and AuthStorage directly. OAuth provider discovery and API-key login options match the frozen interactive helpers. Startup uses only a fresh OpenRouter cache, merged with bundled models winning collisions.
 

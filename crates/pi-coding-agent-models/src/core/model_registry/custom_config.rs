@@ -103,9 +103,11 @@ pub(super) fn store_request_config(state: &mut RegistryState, provider: &str, co
     );
 }
 pub(super) fn store_model_headers(state: &mut RegistryState, provider: &str, id: &JsString, headers: Option<&JsValue>) {
-    let key = js_format!("{}:{}", provider, id);
     // Model and provider identities use the approved scalar domain.
-    let key = key.to_utf8().expect("model identity must be scalar");
+    let key = (
+        provider.to_owned(),
+        id.to_utf8().expect("model identity must be scalar"),
+    );
     let headers: Option<IndexMap<String, JsString>> =
         headers.map(|value| js_json::from_value(value).expect("validated headers"));
     if let Some(headers) = headers.filter(|headers| !headers.is_empty()) {
@@ -120,7 +122,7 @@ pub(super) fn store_typed_model_headers(
     id: &str,
     headers: Option<IndexMap<String, JsString>>,
 ) {
-    let key = format!("{provider}:{id}");
+    let key = (provider.to_owned(), id.to_owned());
     if let Some(headers) = headers.filter(|headers| !headers.is_empty()) {
         state.model_headers.insert(key, headers);
     } else {

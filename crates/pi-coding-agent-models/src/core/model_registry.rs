@@ -178,7 +178,8 @@ struct RegistryState {
     disabled_providers: HashSet<String>,
     disabled_models: IndexMap<String, Vec<Minimatch>>,
     provider_requests: IndexMap<String, ProviderRequestConfig>,
-    model_headers: IndexMap<String, IndexMap<String, JsString>>,
+    /// Headers per `(provider, model id)`; a pair key keeps `a`+`b:c` apart from `a:b`+`c`.
+    model_headers: IndexMap<(String, String), IndexMap<String, JsString>>,
     registered: RegisteredProviders,
     error: Option<JsString>,
 }

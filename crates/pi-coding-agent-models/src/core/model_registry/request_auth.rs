@@ -111,7 +111,7 @@ impl ModelRegistry {
 
         let model_headers = lock(state)
             .model_headers
-            .get(&format!("{}:{}", model.provider, model.id))
+            .get(&(model.provider.clone(), model.id.clone()))
             .cloned();
         let mut headers: ProviderHeaders = model
             .headers
