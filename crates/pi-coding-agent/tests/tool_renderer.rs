@@ -277,3 +277,34 @@ fn component_errors_surface_as_none() {
     // `undefined` path. This test documents that `ToolError` is not involved.
     let _ = ToolError::new("unused");
 }
+
+/// A reusable HTML renderer bound to an owner shows a reused edit renderer's on-disk preview only
+/// after the owner applies the completion; until then every render keeps the pending header.
+#[test]
+fn owner_bound_html_renderer_shows_the_edit_preview_after_the_owner_applies_it() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("note.txt"), "hello world\n").unwrap();
+    let owner = crate::shared_render_owner::RenderOwner::new();
+    let render_call: RenderCall = Arc::new(pi_coding_agent::core::tools::edit::render_call);
+    let tool = tool_definition(Some(render_call), None);
+    let renderer = create_tool_html_renderer(ToolHtmlRendererDeps {
+        get_tool_definition: Arc::new(move |name: &str| Some(tool.clone()).filter(|tool| tool.name == name)),
+        theme: dark_theme(),
+        cwd: JsString::from(temp.path().to_str().unwrap()),
+        width: Some(80),
+        completion_executor: Some(owner.executor()),
+    });
+    let args = JsValue::from(json!({"path": "note.txt", "edits": [{"oldText": "hello", "newText": "goodbye"}]}));
+    let render = || renderer.render_call("c1", "custom", &args).expect("custom call html");
+
+    let pending = render();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(render(), pending, "an undrained owner must not change the snapshot");
+    assert!(pending.contains("note.txt"));
+    assert!(!pending.contains("goodbye"), "pending call must not show a diff");
+
+    owner.wait_for(|| render() != pending);
+    let previewed = render();
+    assert!(previewed.contains("-1 hello world"));
+    assert!(previewed.contains("+1 goodbye world"));
+}

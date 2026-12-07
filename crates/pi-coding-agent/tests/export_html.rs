@@ -319,6 +319,94 @@ async fn export_agent_session_probe() {
     assert_eq!(session_data["entries"].as_array().expect("entries").len(), 13);
 }
 
+/// A custom tool that reuses the edit renderer and whose preview rejects (a remote `file://` host)
+/// is fatal only after the synchronous one-shot export has written the complete HTML file.
+#[test]
+fn ownerless_export_writes_html_before_a_rejected_edit_preview_is_fatal() {
+    let package = export_fixture::fixture_package_dir();
+    let work = tempfile::tempdir().expect("work dir");
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env(env_probe::PROBE_ENV, "1")
+        .env("PI_PACKAGE_DIR", package.path())
+        .env("PI_CODING_AGENT_DIR", work.path().join("agent"))
+        .env("EXPORT_PROBE_DIR", work.path())
+        .args([
+            "--ignored",
+            "--exact",
+            "rejected_edit_preview_export_probe",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .output()
+        .expect("probe child must spawn");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(
+        stderr,
+        "TypeError [ERR_INVALID_FILE_URL_HOST]: File URL host must be \"localhost\" or empty on linux\n"
+    );
+    let html = std::fs::read_to_string(work.path().join("export.html")).expect("export wrote html");
+    assert!(html.trim_end().ends_with("</html>"), "html must be complete");
+    assert!(
+        decode_session_data(&html)["renderedTools"]["c1"]["callHtml"]
+            .as_str()
+            .is_some_and(|call| call.contains("note.txt"))
+    );
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn rejected_edit_preview_export_probe() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    use std::sync::Arc;
+
+    use pi_coding_agent::core::export_html::{ExportOptions, ToolHtmlRendererDeps, create_tool_html_renderer};
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use pi_coding_agent::core::tools::edit::create_edit_tool_definition;
+
+    pi_coding_agent::utils::uncaught::install_uncaught_handler();
+    let dir = PathBuf::from(std::env::var_os("EXPORT_PROBE_DIR").expect("probe dir"));
+    let cwd = dir.display().to_string();
+    let header = serde_json::json!({"type":"session","version":3,"id":"rejected-preview","timestamp":"2026-01-01T00:00:00.000Z","cwd":cwd});
+    let call = serde_json::json!({"type":"toolCall","id":"c1","name":"custom","arguments":{"path":"file://remote-host/note.txt","edits":[{"oldText":"a","newText":"b"}]}});
+    let usage = serde_json::json!({"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}});
+    let assistant = serde_json::json!({"type":"message","id":"m1","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"assistant","content":[call],"api":"faux","provider":"faux","model":"model","usage":usage,"stopReason":"toolUse","timestamp":1}});
+    let session_path = dir.join("session.jsonl");
+    std::fs::write(&session_path, format!("{header}\n{assistant}\n")).expect("session fixture");
+
+    let mut custom = create_edit_tool_definition(JsString::from(&cwd), Default::default());
+    custom.name = "custom".to_owned();
+    pi_coding_agent::modes::interactive::theme::init_theme(Some(&JsString::from("dark")), false).expect("dark theme");
+    let renderer = create_tool_html_renderer(ToolHtmlRendererDeps {
+        get_tool_definition: Arc::new(move |name: &str| Some(custom.clone()).filter(|tool| tool.name == name)),
+        theme: pi_coding_agent::modes::interactive::theme::current_theme(),
+        cwd: JsString::from(&cwd),
+        width: None,
+        completion_executor: None,
+    });
+    let session = SessionManager::open(&JsString::from(session_path.display().to_string()), None, None).expect("open");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime
+        .block_on(pi_coding_agent::core::export_html::export_session_to_html(
+            &session,
+            None,
+            Some(ExportOptions {
+                output_path: Some(JsString::from(dir.join("export.html").display().to_string())),
+                theme_name: Some(JsString::from("dark")),
+                tool_renderer: Some(renderer),
+            }),
+        ))
+        .expect("export succeeds");
+    std::thread::sleep(std::time::Duration::from_secs(10));
+}
+
 fn decode_session_data(html: &str) -> serde_json::Value {
     let marker = "<script id=\"session-data\" type=\"application/json\">";
     let start = html.find(marker).expect("session data script") + marker.len();
