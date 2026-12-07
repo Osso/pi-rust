@@ -44,9 +44,9 @@ async fn unsuccessful_status_reads_broken_body_and_catches_terminated_error() {
 // it under their own label and continue with an empty list.
 #[tokio::test]
 async fn send_failure_logs_fetch_failed_under_each_catalog_label() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    drop(listener);
+    // Port 1 (tcpmux) is privileged and unused, so the connection is refused without racing a
+    // released ephemeral port that another process could take.
+    let url = "http://127.0.0.1:1/".to_owned();
     let result = tokio::time::timeout(Duration::from_secs(4), fetch_native(&url))
         .await
         .unwrap();
