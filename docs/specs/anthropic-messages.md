@@ -29,7 +29,7 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 
 ## Tests asserting this spec
 - `crates/pi-ai/tests/anthropic_messages.rs`
-- `crates/pi-ai/src/api/openai_sdk.rs` — tests for Anthropic error-body read rejection and raw string/object formatting.
+- `crates/pi-ai/src/api/openai_sdk/tests.rs` — tests for Anthropic error-body read rejection and raw string/object formatting.
 
 - `crates/pi-ai/tests/anthropic_messages.rs::root_tool_schema_keyword_reaches_anthropic_request` — checks the root `$schema` value on the wire.
 - `crates/pi-ai/tests/anthropic_messages.rs::errored_tool_images_follow_grouped_results_in_order` — checks the relocation and grouped wire content.

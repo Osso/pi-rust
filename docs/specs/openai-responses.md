@@ -50,7 +50,7 @@ The direct Azure OpenAI adapter is not part of this contract. See the [direct-pr
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/differential_openai_responses.rs` — request, error, routing, service-tier (including `fast`), reasoning, retry-delay, and session-header differentials.
-- `crates/pi-ai/src/api/openai_sdk.rs` — `sse_defers_cr_tail_until_next_segment_or_clean_eof` is the focused native regression for CR CR at clean EOF and body rejection, with LF LF as the rejection control. The separate pinned SDK runtime probe is in `target/verify-pinned-openai-deferred-cr.log`.
+- `crates/pi-ai/src/api/openai_sdk/tests.rs` — `sse_defers_cr_tail_until_next_segment_or_clean_eof` is the focused native regression for CR CR at clean EOF and body rejection, with LF LF as the rejection control. The separate pinned SDK runtime probe is in `target/verify-pinned-openai-deferred-cr.log`.
 - `crates/pi-ai/tests/openai_responses_shared.rs` — native output-state assertions for malformed arguments, failed images, incomplete responses, and unfinished calls.
 - `crates/pi-ai/tests/types.rs` — `AssistantMessage.retryAfterMs` round-trip and omission.
 
