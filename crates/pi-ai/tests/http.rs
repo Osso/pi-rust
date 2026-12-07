@@ -233,12 +233,9 @@ async fn latin1_header_values_cross_the_wire_as_single_bytes() {
 
 #[tokio::test]
 async fn refused_connection_has_fetch_identity_without_url_secrets() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!(
-        "http://user-secret:password-secret@{}/private-secret?token=query-secret",
-        listener.local_addr().unwrap()
-    );
-    drop(listener);
+    // Port 1 (tcpmux) is privileged and unused, so the connection is refused without racing a
+    // released ephemeral port.
+    let url = "http://user-secret:password-secret@127.0.0.1:1/private-secret?token=query-secret".to_owned();
     let request = HttpRequest {
         method: "GET".into(),
         url,
