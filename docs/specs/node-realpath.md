@@ -8,8 +8,8 @@ Shared filesystem lookup for coding-agent tools. [Proof map](../porting/traceabi
 - [x] Encode valid paths only at the OS boundary; decode returned path bytes with Node UTF-8 replacement.
 - [x] Preserve OS failures as native Error data: message, negative errno, code, realpath syscall and original API-specific path projection.
 - [x] Canonical aliases use the same queue, and operations on the same file do not overlap.
-- [ ] Serialize key resolution and registration in call order. Only ENOENT and ENOTDIR use the
-  resolved-path key. No native test covers this full ordering and error rule.
+- [x] Serialize key resolution and registration in call order. Only ENOENT and ENOTDIR use the
+  resolved-path key.
 - [x] Read config-root checks share the async authority.
   Test: `read_tool::config_root_reads_use_canonical_paths_and_reject_escapes_before_access`.
 - [x] ask_architect shares synchronous native lookup; its catch replaces lookup failures with the
@@ -30,6 +30,10 @@ Typed string inputs only; Windows filesystem behavior remains the recorded platf
   checks alias serialization. `crates/pi-coding-agent/tests/file_mutation_queue.rs::serializes_operations_for_the_same_file`
   checks same-file order and lack of overlap. No native write-queue test checks NUL rejection
   before pre-abort.
+- `crates/pi-coding-agent/tests/file_mutation_queue.rs::queue_later_validation_waits_for_earlier_key_resolution`
+  holds a filesystem lookup and checks that a later NUL path cannot return before it.
+- `crates/pi-coding-agent/tests/file_mutation_queue.rs::queue_only_admits_missing_and_not_a_directory_paths_after_lookup_errors`
+  checks admission after ENOENT and ENOTDIR and rejection after ELOOP and invalid path input.
 - `read_tool::config_root_reads_use_canonical_paths_and_reject_escapes_before_access`: checks symlink
   aliases, escapes, missing paths, and raw UTF-16 NUL diagnostics. No native test covers raw UTF-16
   NUL rejection across all local read, write, edit, ls and grep operations yet.

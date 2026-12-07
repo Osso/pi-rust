@@ -2,15 +2,19 @@
 
 `pi-js-compat::number::js_slice_index(index, length)` is used to select a prefix of read lines, RTK `ls` output, and `find` results. `find` first normalizes the supplied limit with `Math.max(1, Math.floor(limit))`; both its custom-glob and `fd` paths slice with that normalized value.
 
-- [ ] Apply ToIntegerOrInfinity before testing sign. Negative fractions in (-1, 0) select zero.
-  No native test covers this case.
+- [x] Apply ToIntegerOrInfinity before testing sign. Negative fractions in (-1, 0) select zero.
 - [x] NaN selects zero; positive infinity selects the length.
-- [ ] Negative infinity selects zero. The native `find` test clamps this input to one before slicing.
-- [ ] Negative integers count from the end. Clamp the index to the range from zero to the length.
-  No native test covers negative indices and both clamp boundaries.
+- [x] Negative infinity selects zero.
+- [x] Negative integers count from the end. Clamp the index to the range from zero to the length.
 
 ## Proof
 
+- `crates/pi-js-compat/tests/number.rs::slice_index_truncates_negative_fractions_before_using_the_sign`
+  checks a negative fraction and a negative subnormal.
+- `crates/pi-js-compat/tests/number.rs::slice_index_clamps_negative_infinity_to_the_start`
+  checks the helper directly because `find` clamps negative infinity to one before slicing.
+- `crates/pi-js-compat/tests/number.rs::slice_index_counts_negative_integers_from_the_end_and_clamps`
+  checks a relative index and both clamp boundaries.
 - `crates/pi-coding-agent/tests/find_tool.rs::find_custom_binary64_limits_have_explicit_slice_and_notice_semantics`
   checks NaN, both infinities, and a large positive limit on the custom-glob path.
 - `crates/pi-coding-agent/tests/find_tool.rs::find_custom_normalizes_limit_and_probes_one_extra_result`

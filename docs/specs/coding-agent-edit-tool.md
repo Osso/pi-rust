@@ -11,41 +11,37 @@ The [agent-core Edit record](edit.md) is a separate module.
   all other values, UTF-16 and JS key order. Overriding an existing edits property retains its slot.
   `edit_write_tools::gap_e_prepare_appends_legacy_edits_preserving_utf16_and_key_order`.
 - [x] Reject an empty edit array without editing the file.
-- [ ] Validate nonempty arrays and malformed field pairs before path resolution or execution.
-  No native test covers this full validation order. JavaScript runtime-error text for excluded
-  input types is not modeled.
+- [x] Validate nonempty arrays and malformed field pairs before path resolution or execution.
+  JavaScript runtime-error text for excluded input types is not modeled.
 
 ## Execution
-- [ ] Preserve original path and content units across local and injected access, read, and write
-  operations and the shared mutation queue. No native test covers the full sequence.
-- [ ] Keep the queue locked through operation settlement. Access failures observe abort first;
-  read and write failures retain their original order. No native edit test covers the full gated
-  sequence.
+- [x] Preserve original path and content units across local and injected access, read, and write
+  operations and the shared mutation queue.
+- [x] Keep the queue locked through operation settlement. Access failures observe abort first;
+  read and write failures retain their original order.
 - [x] Match access-error code/String(error) selection at the actual catch boundary, including
   original name/code, empty messages/names and failing JSON code coercion.
   `custom_operation_errors::gap_e_edit_access_error_selection_at_execution_boundary`.
 - [x] Apply edits and return the diff, patch, and details. Preserve the BOM in the file and patch.
-- [ ] Preserve Node byte decoding and filesystem effects across the full default filesystem
-  corpus. No native test covers the removed corpus cases as a set.
+- [x] Preserve Node byte decoding and filesystem effects across the full default filesystem
+  corpus.
 - [x] Match each original line ending outside edited groups. Preserve the original ending immediately after an edited range when its final edit does not consume that ending.
 - [x] Join restored line pieces in linear time so edits of large files do not rebuild the growing output once per line.
-- [ ] Generate the display diff and patch from stored content before writing the file. Native
-  tests assert the generated output, not the order of generation and writing.
+- [ ] Generate the display diff and patch from stored content before writing the file. The
+  native API exposes the output and write, but not when pure diff or patch generation runs.
 
 ## Preview and result
 - [x] Show the pending header before the on-disk preview, and discard the old preview when
   arguments change.
-- [ ] Enforce all renderable-input, argument-key, and invalidation rules. No native test covers
-  the full sequence.
+- [x] Enforce renderable-input, argument-key, and invalidation rules.
 - [x] Show the preview background and suppress duplicate output when the preview matches the result.
-- [ ] Reuse the result container, clear stale children, and render exact diff and error output
-  across call and result changes. No native test covers this full sequence.
+- [x] Reuse the result container, clear stale children, and render exact diff and error output
+  across call and result changes.
 - [x] Use zero vertical padding in the edit call header. A settled execution error takes priority over a successful preview.
-- [ ] An empty primary preview path prevents IO and invalidation even when `file_path` supplies
-  a display alias. No native test covers this case.
+- [x] An empty primary preview path prevents IO and invalidation even when `file_path` supplies
+  a display alias.
 - [x] Apply preview completion on the [owner loop](renderer-owner-completions.md).
-- [ ] Apply completion and invalidation only after the full synchronous render sequence yields.
-  No native test covers this full sequence.
+- [x] Apply completion and invalidation only after the full synchronous render sequence yields.
 - [x] Unhandled preview path-resolution rejection reaches the shared process boundary even without a rerender owner; original native error and default exit/stderr match.
 
 ## Proof
@@ -66,16 +62,35 @@ branding, JSON codes, coercion failure, empty values and phase-specific abort pr
   check stored line endings and patch output.
 - `crates/pi-coding-agent/tests/edit_write_tools.rs::edit_rejects_empty_and_overlapping_edits`
   checks rejection without changing the file.
+- `crates/pi-coding-agent/tests/edit_write_tools.rs::edit_validates_every_replacement_before_resolving_the_path`
+  checks that an invalid edit wins over an invalid path.
+- `crates/pi-coding-agent/tests/edit_write_tools.rs::edit_keeps_path_and_content_units_until_the_io_boundary`
+  checks injected access, read, and write inputs and local bytes for a path and replacement with unpaired UTF-16 units.
+- `crates/pi-coding-agent/tests/edit_write_tools.rs::edit_default_filesystem_preserves_decoding_and_applies_exact_bytes`,
+  `crates/pi-coding-agent/tests/edit_write_tools.rs::edit_default_filesystem_keeps_bytes_on_unmatchable_or_identical_replacements`,
+  `crates/pi-coding-agent/tests/edit_write_tools.rs::edit_default_filesystem_rejects_bad_paths_without_artifacts`,
+  and `crates/pi-coding-agent/tests/edit_write_tools.rs::edit_default_filesystem_keeps_modes_and_writes_through_symlinks`
+  check local bytes, matching and path errors, permissions, and symlink effects.
 - `crates/pi-coding-agent/tests/edit_write_tools.rs::edits_one_line_of_a_large_file_without_quadratic_line_joining`
   checks the large-file edit with a time bound.
 - `crates/pi-coding-agent/tests/file_mutation_queue.rs::serializes_operations_for_the_same_file`,
   `crates/pi-coding-agent/tests/file_mutation_queue.rs::allows_different_files_to_proceed_in_parallel`,
   and `crates/pi-coding-agent/tests/file_mutation_queue.rs::a_waiter_dropped_before_its_turn_keeps_later_mutations_queued`
-  check shared queue behavior, not edit-specific phase ordering.
+  check shared queue behavior.
+- `crates/pi-coding-agent/tests/edit_write_tools.rs::edit_queue_holds_abort_and_failure_until_each_io_phase_settles`
+  gates access, read, and write and checks when the next same-file operation can run and which error wins.
 - `crates/pi-coding-agent/tests/edit_tool_preview.rs::edit_call_renders_the_pending_header_then_the_on_disk_preview`,
   `crates/pi-coding-agent/tests/edit_tool_preview.rs::edit_args_change_discards_the_previous_preview`,
   and `crates/pi-coding-agent/tests/edit_tool_preview.rs::settled_error_overrides_a_successful_edit_preview_background`
   check preview rendering, stale preview removal, and error precedence.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::edit_preview_uses_complete_renderable_args_and_invalidates_only_current_requests`
+  checks incomplete and malformed arguments, legacy arguments, display-only changes, key order, and stale completions.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::edit_result_reuses_the_component_and_clears_stale_diff_and_error_output`
+  checks result reuse, clearing, and the transfer of the diff to the call preview.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::edit_empty_primary_path_shows_alias_without_requesting_preview`
+  checks display without preview IO, with an alias-only preview as the control.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::edit_preview_completion_waits_for_owner_across_synchronous_call_and_result_renders`
+  checks that completed IO cannot change the preview or invalidate until the owner applies it.
 - `crates/pi-coding-agent/tests/tool_renderer.rs::owner_bound_html_renderer_shows_the_edit_preview_after_the_owner_applies_it`
   checks owner-bound preview completion.
 - `crates/pi-coding-agent/tests/export_html.rs::ownerless_export_writes_html_before_a_rejected_edit_preview_is_fatal`

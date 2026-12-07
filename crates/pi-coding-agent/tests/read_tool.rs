@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use pi_agent_core::agent::{AgentTool, AgentToolResult};
 use pi_ai::request::BoxFuture;
@@ -8,8 +9,10 @@ use pi_coding_agent::core::tools::read::{
     ReadOperations, ReadRange, ReadStream, ReadStreamReader, ReadTool, ReadToolOptions,
 };
 use pi_coding_agent::core::tools::truncate::DEFAULT_MAX_BYTES;
+use pi_js_compat::abort::{AbortController, AbortReason};
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue};
+use tokio::sync::Notify;
 
 fn execute(tool: &ReadTool, params: JsValue) -> Result<AgentToolResult, JsString> {
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
@@ -621,6 +624,123 @@ fn aborted_reads_return_the_source_error() {
         ))
         .expect_err("aborted");
     assert_eq!(error.message, "Operation aborted");
+}
+
+#[test]
+fn preaborted_read_rejects_before_polling_the_producer() {
+    use futures_util::FutureExt;
+
+    let controller = AbortController::new();
+    controller.abort(Some(AbortReason::Value(json!("user canceled"))));
+    let tool = ReadTool::new("/repo");
+    // Invalid input distinguishes polling the producer from rejecting before it can start.
+    // No Tokio runtime is active, so starting a detached producer would also fail this test.
+    let error = tool
+        .execute(
+            "call".into(),
+            json!({}),
+            Some(controller.signal()),
+            Arc::new(|_| Ok(())),
+            None,
+        )
+        .now_or_never()
+        .expect("an already-aborted read resolves immediately")
+        .expect_err("abort takes precedence over validation");
+    assert_eq!(error.message, "Operation aborted");
+}
+
+#[derive(Default)]
+struct StatGatedRead {
+    abort_during_stat: Option<AbortController>,
+    stat_entered: Notify,
+    release_stat: Notify,
+    file_read: Notify,
+}
+
+impl ReadOperations for StatGatedRead {
+    fn access<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, std::io::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stat<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, std::io::Result<Option<f64>>> {
+        Box::pin(async move {
+            if let Some(controller) = &self.abort_during_stat {
+                controller.abort(Some(AbortReason::Value(json!("stop reading"))));
+            }
+            self.stat_entered.notify_one();
+            self.release_stat.notified().await;
+            Ok(None)
+        })
+    }
+
+    fn read_file<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, std::io::Result<Vec<u8>>> {
+        Box::pin(async move {
+            self.file_read.notify_one();
+            Ok(b"alpha\nbeta".to_vec())
+        })
+    }
+}
+
+const ABORT_TEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn start_stat_gated_read(
+    operations: Arc<StatGatedRead>,
+    controller: &AbortController,
+) -> BoxFuture<'static, Result<AgentToolResult, pi_agent_core::agent::ToolError>> {
+    ReadTool::with_options(
+        "/repo",
+        ReadToolOptions {
+            operations: Some(operations),
+            auto_resize_images: None,
+        },
+    )
+    .execute(
+        "call".into(),
+        json!({"path": "page.txt"}),
+        Some(controller.signal()),
+        Arc::new(|_| Ok(())),
+        None,
+    )
+}
+
+#[tokio::test]
+async fn read_abort_settles_before_gated_stat_then_reads_file() {
+    let controller = AbortController::new();
+    let operations = Arc::new(StatGatedRead {
+        abort_during_stat: Some(controller.clone()),
+        ..Default::default()
+    });
+    let observer = start_stat_gated_read(operations.clone(), &controller);
+
+    let error = tokio::time::timeout(ABORT_TEST_TIMEOUT, observer)
+        .await
+        .expect("abort during stat settles without releasing stat")
+        .expect_err("read is aborted");
+    assert_eq!(error.message, "Operation aborted");
+
+    operations.release_stat.notify_one();
+    tokio::time::timeout(ABORT_TEST_TIMEOUT, operations.file_read.notified())
+        .await
+        .expect("the producer reads the file after the observer settles");
+}
+
+#[tokio::test]
+async fn read_producer_continues_after_dropping_its_pending_observer() {
+    let controller = AbortController::new();
+    let operations = Arc::new(StatGatedRead::default());
+    let mut observer = start_stat_gated_read(operations.clone(), &controller);
+    tokio::select! {
+        entered = tokio::time::timeout(ABORT_TEST_TIMEOUT, operations.stat_entered.notified()) => {
+            entered.expect("read producer enters stat");
+        }
+        result = &mut observer => panic!("read settled before stat was released: {result:?}"),
+    }
+    drop(observer);
+
+    operations.release_stat.notify_one();
+    tokio::time::timeout(ABORT_TEST_TIMEOUT, operations.file_read.notified())
+        .await
+        .expect("the producer reads the file after its observer is dropped");
 }
 
 fn base64_png() -> Vec<u8> {

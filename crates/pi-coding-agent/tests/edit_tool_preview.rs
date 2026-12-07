@@ -17,9 +17,12 @@ use pi_coding_agent::modes::interactive::theme::{ColorMode, Theme, ThemeBg, load
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 use pi_tui::Component;
+use pi_tui::tui::ComponentRef;
 use pi_tui::utils::strip_terminal_sequences;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 fn theme() -> Arc<Theme> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
@@ -308,6 +311,211 @@ fn edit_call_falls_back_to_path_for_a_null_file_path() {
     let args = json!({"file_path": null, "path": "notes.txt", "edits": [{"oldText": "a", "newText": "b"}]});
     let rendered = edit_render_call(&args, &theme, &context).expect("call renderer");
     assert_eq!(plain(&rendered.borrow_mut().render(80)).trim(), "edit notes.txt");
+}
+
+fn visible_lines(component: &ComponentRef) -> Vec<JsString> {
+    component
+        .borrow_mut()
+        .render(100)
+        .iter()
+        .map(|line| strip_terminal_sequences(line).trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+struct PreviewOwner {
+    owner: render_owner::RenderOwner,
+    submitted: mpsc::Receiver<()>,
+    invalidations: Arc<AtomicUsize>,
+}
+
+impl PreviewOwner {
+    fn bind(context: &mut ToolRenderContext) -> Self {
+        let owner = render_owner::RenderOwner::new();
+        let executor = owner.executor();
+        let (send, submitted) = mpsc::channel();
+        context.state.set_completion_executor(Some(Arc::new(move |completion| {
+            executor(completion);
+            let _ = send.send(());
+        })));
+        let invalidations = Arc::new(AtomicUsize::new(0));
+        let count = invalidations.clone();
+        context.invalidate = Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        Self {
+            owner,
+            submitted,
+            invalidations,
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.invalidations.load(Ordering::SeqCst)
+    }
+
+    fn wait_for_io(&self) {
+        self.submitted
+            .recv_timeout(Duration::from_secs(5))
+            .expect("preview IO did not finish");
+    }
+
+    fn assert_no_request(&self) {
+        assert_eq!(
+            self.submitted.recv_timeout(Duration::from_millis(200)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+    }
+
+    fn apply_until(&self, count: usize) {
+        self.owner.wait_for(|| self.count() >= count);
+        assert_eq!(self.count(), count);
+    }
+}
+
+#[test]
+fn edit_preview_uses_complete_renderable_args_and_invalidates_only_current_requests() {
+    let theme = theme();
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().to_str().unwrap();
+    std::fs::write(temp.path().join("note.txt"), "alpha\nbeta\n").unwrap();
+    let mut ctx = context(Value::Null, cwd, ToolRenderState::new());
+    let owner = PreviewOwner::bind(&mut ctx);
+    let obsolete = json!({"path":"note.txt","edits":[{"oldText":"alpha","newText":"obsolete"}]});
+    let current = json!({"path":"note.txt","edits":[{"oldText":"alpha","newText":"current","extra":1}]});
+    for (complete, args) in [
+        (false, obsolete.clone()),
+        (true, json!({"path":"note.txt","edits":[{"oldText":7,"newText":"bad"}]})),
+    ] {
+        ctx.args_complete = complete;
+        let call = edit_render_call(&args, &theme, &ctx).unwrap();
+        assert_eq!(visible_lines(&call), ["edit note.txt"]);
+        owner.assert_no_request();
+    }
+    edit_render_call(&obsolete, &theme, &ctx).unwrap();
+    owner.wait_for_io();
+    edit_render_call(&current, &theme, &ctx).unwrap();
+    owner.wait_for_io();
+    owner.apply_until(1);
+    assert_eq!(
+        visible_lines(&edit_render_call(&current, &theme, &ctx).unwrap()),
+        ["edit note.txt", "-1 alpha", "+1 current", "2 beta"]
+    );
+
+    let mut display_only = current.clone();
+    display_only
+        .as_object_mut()
+        .unwrap()
+        .insert("file_path".into(), json!("display.txt"));
+    let call = edit_render_call(&display_only, &theme, &ctx).unwrap();
+    assert_eq!(
+        visible_lines(&call),
+        ["edit display.txt", "-1 alpha", "+1 current", "2 beta"]
+    );
+    owner.assert_no_request();
+
+    let reordered = json!({"path":"note.txt","edits":[{"extra":1,"oldText":"alpha","newText":"current"}]});
+    assert_eq!(
+        visible_lines(&edit_render_call(&reordered, &theme, &ctx).unwrap()),
+        ["edit note.txt"]
+    );
+    owner.wait_for_io();
+    owner.apply_until(2);
+    let legacy = json!({"file_path":"note.txt","edits":"not an array","oldText":"beta","newText":"legacy"});
+    edit_render_call(&legacy, &theme, &ctx).unwrap();
+    owner.wait_for_io();
+    owner.apply_until(3);
+    assert_eq!(
+        visible_lines(&edit_render_call(&legacy, &theme, &ctx).unwrap()),
+        ["edit note.txt", "1 alpha", "-2 beta", "+2 legacy"]
+    );
+}
+
+#[test]
+fn edit_empty_primary_path_shows_alias_without_requesting_preview() {
+    let theme = theme();
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("alias.txt"), "before\n").unwrap();
+    let mut ctx = context(Value::Null, temp.path().to_str().unwrap(), ToolRenderState::new());
+    let owner = PreviewOwner::bind(&mut ctx);
+    let args = json!({"path":"","file_path":"alias.txt","edits":[{"oldText":"before","newText":"after"}]});
+    let call = edit_render_call(&args, &theme, &ctx).unwrap();
+    assert_eq!(visible_lines(&call), ["edit alias.txt"]);
+    owner.assert_no_request();
+    assert_eq!(owner.count(), 0);
+
+    let alias_only = json!({"file_path":"alias.txt","edits":[{"oldText":"before","newText":"after"}]});
+    edit_render_call(&alias_only, &theme, &ctx).unwrap();
+    owner.wait_for_io();
+    owner.apply_until(1);
+    let call = edit_render_call(&alias_only, &theme, &ctx).unwrap();
+    assert_eq!(visible_lines(&call), ["edit alias.txt", "-1 before", "+1 after"]);
+}
+
+#[test]
+fn edit_preview_completion_waits_for_owner_across_synchronous_call_and_result_renders() {
+    let theme = theme();
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("note.txt"), "before\n").unwrap();
+    let args = json!({"path":"note.txt","edits":[{"oldText":"before","newText":"after"}]});
+    let mut ctx = context(args.clone(), temp.path().to_str().unwrap(), ToolRenderState::new());
+    let owner = PreviewOwner::bind(&mut ctx);
+    let call = edit_render_call(&args, &theme, &ctx).unwrap();
+    owner.wait_for_io();
+    assert_eq!(visible_lines(&call), ["edit note.txt"]);
+    assert_eq!(owner.count(), 0, "IO completed inside the synchronous render sequence");
+    let mut result_ctx = ctx.clone();
+    result_ctx.call_component = Some(call.clone());
+    let opts = ToolRenderResultOptions {
+        expanded: false,
+        is_partial: true,
+    };
+    let rendered = edit_render_result(&result("", None, false), &opts, &theme, &result_ctx).unwrap();
+    assert!(rendered.borrow_mut().render(100).is_empty());
+    ctx.last_component = Some(call);
+    let pending = edit_render_call(&args, &theme, &ctx).unwrap();
+    assert_eq!(visible_lines(&pending), ["edit note.txt"]);
+    assert_eq!(owner.count(), 0);
+
+    owner.apply_until(1);
+    let settled = edit_render_call(&args, &theme, &ctx).unwrap();
+    assert_eq!(visible_lines(&settled), ["edit note.txt", "-1 before", "+1 after"]);
+}
+
+#[test]
+fn edit_result_reuses_the_component_and_clears_stale_diff_and_error_output() {
+    let theme = theme();
+    let mut ctx = context(json!({"path":"note.txt"}), "/repo", ToolRenderState::new());
+    let opts = ToolRenderResultOptions {
+        expanded: false,
+        is_partial: false,
+    };
+    let diff = result(
+        "not shown",
+        Some(json!({"diff":"-1 before\n+1 after","firstChangedLine":1})),
+        false,
+    );
+    let component = edit_render_result(&diff, &opts, &theme, &ctx).unwrap();
+    assert_eq!(visible_lines(&component), ["-1 before", "+1 after"]);
+    ctx.last_component = Some(component.clone());
+    let empty = result("not shown", None, false);
+    let cleared = edit_render_result(&empty, &opts, &theme, &ctx).unwrap();
+    assert!(Rc::ptr_eq(&component, &cleared));
+    assert!(cleared.borrow_mut().render(100).is_empty());
+
+    ctx.call_component = Some(edit_render_call(&ctx.args, &theme, &ctx).unwrap());
+    ctx.is_error = true;
+    let failed = edit_render_result(&result("disk full", None, true), &opts, &theme, &ctx).unwrap();
+    assert!(Rc::ptr_eq(&component, &failed));
+    assert_eq!(visible_lines(&failed), ["disk full"]);
+    ctx.is_error = false;
+    let moved = edit_render_result(&diff, &opts, &theme, &ctx).unwrap();
+    assert!(Rc::ptr_eq(&component, &moved));
+    assert!(moved.borrow_mut().render(100).is_empty());
+    assert_eq!(
+        visible_lines(ctx.call_component.as_ref().unwrap()),
+        ["edit note.txt", "-1 before", "+1 after"]
+    );
 }
 
 #[test]
@@ -610,6 +818,97 @@ fn gap_e_write_interactive_result_boundary_catches_and_resets() {
                 assert!(!frame.contains(other), "stale {other}: {frame:?}");
             }
         }
+    }
+}
+
+#[test]
+fn write_streaming_preview_keeps_output_and_native_path_error_across_callbacks() {
+    use pi_coding_agent::core::tools::write::render_call;
+    use pi_js_compat::node_error::NativeNodeError;
+
+    let theme = theme();
+    let mut ctx = context(Value::Null, "/repo", ToolRenderState::new());
+    ctx.is_partial = true;
+    for (content, complete, expected) in [
+        ("const first = 1;", false, vec!["const first = 1;"]),
+        (
+            "const first = 1;\nconst second = 2;",
+            false,
+            vec!["const first = 1;", "const second = 2;"],
+        ),
+        (
+            "const first = 1;\nconst second = 2;",
+            false,
+            vec!["const first = 1;", "const second = 2;"],
+        ),
+        (
+            "const first = 1;\nconst second = 2;\n",
+            true,
+            vec!["const first = 1;", "const second = 2;"],
+        ),
+    ] {
+        ctx.args_complete = complete;
+        let args = json!({"path":"stream.ts","content":content});
+        let call = render_call(&args, &theme, &ctx).unwrap();
+        assert_eq!(visible_lines(&call), [vec!["write stream.ts"], expected].concat());
+        ctx.last_component = Some(call);
+    }
+
+    ctx.args_complete = false;
+    let args = json!({"path":"file:///repo%2Fbad.ts","content":"const hidden = 3;"});
+    let capabilities = pi_tui::get_capabilities();
+    pi_tui::set_capabilities(pi_tui::TerminalCapabilities {
+        hyperlinks: true,
+        ..capabilities
+    });
+    let callback = render_call(&args, &theme, &ctx);
+    pi_tui::set_capabilities(capabilities);
+    let error = callback.err().expect("an invalid hyperlink target rejects the render");
+    let native = std::error::Error::source(&error)
+        .unwrap()
+        .downcast_ref::<NativeNodeError>()
+        .unwrap();
+    assert_eq!(error.message, "File URL path must not include encoded / characters");
+    assert_eq!(native.name, "TypeError");
+    assert_eq!(native.value()["code"].as_string().unwrap(), "ERR_INVALID_FILE_URL_PATH");
+    assert_eq!(native.value()["input"].as_string().unwrap(), "file:///repo%2Fbad.ts");
+    assert_eq!(
+        native.string_value(),
+        "TypeError [ERR_INVALID_FILE_URL_PATH]: File URL path must not include encoded / characters"
+    );
+
+    let args = json!({"path":"stream.ts","content":"const recovered = 4;"});
+    let call = render_call(&args, &theme, &ctx).unwrap();
+    assert_eq!(visible_lines(&call), ["write stream.ts", "const recovered = 4;"]);
+    assert!(call.borrow_mut().render(100)[2].contains("\x1b[38;2;86;156;214mconst\x1b[39m"));
+}
+
+#[test]
+fn write_unknown_extension_renders_tool_output_without_syntax_colors() {
+    use pi_coding_agent::core::tools::write::render_call;
+
+    let theme = theme();
+    let mut ctx = context(Value::Null, "/repo", ToolRenderState::new());
+    ctx.args_complete = false;
+    let args = json!({"path":"notes.ts","content":"\tconst count = 42;"});
+    let known = render_call(&args, &theme, &ctx).unwrap();
+    assert!(known.borrow_mut().render(100)[2].contains("\x1b[38;2;86;156;214mconst\x1b[39m"));
+    ctx.last_component = Some(known);
+    let args = json!({"path":"notes.unknown","content":"\tconst count = 42;\n// plain\n\n"});
+    for complete in [false, true] {
+        ctx.args_complete = complete;
+        let call = render_call(&args, &theme, &ctx).unwrap();
+        let lines = call.borrow_mut().render(100);
+        assert_eq!(
+            visible_lines(&call),
+            ["write notes.unknown", "const count = 42;", "// plain"]
+        );
+        assert!(
+            lines[2].contains("\x1b[38;2;128;128;128m   const count = 42;\x1b[39m"),
+            "{lines:?}"
+        );
+        assert!(lines[3].contains("\x1b[38;2;128;128;128m// plain\x1b[39m"), "{lines:?}");
+        ctx.last_component = Some(call);
     }
 }
 

@@ -1,9 +1,13 @@
+use std::future::{Future, poll_fn};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
+use pi_coding_agent::core::extensions::types::HandlerError;
 use pi_coding_agent::core::tools::file_mutation_queue::with_file_mutation_queue;
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::node_error::NativeNodeError;
 use tokio::sync::Barrier;
 
 fn path(name: &str) -> JsString {
@@ -156,6 +160,63 @@ async fn uses_the_same_queue_for_symlink_aliases() {
         recorder.order(),
         ["target:start", "target:end", "alias:start", "alias:end"]
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn queue_only_admits_missing_and_not_a_directory_paths_after_lookup_errors() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("leaf"), b"regular file").unwrap();
+    std::os::unix::fs::symlink("loop", root.path().join("loop")).unwrap();
+    for suffix in ["absent", "leaf/child"] {
+        let path = JsString::from(root.path().join(suffix).to_str().unwrap());
+        let result = with_file_mutation_queue(&path, async || "admitted").await;
+        assert_eq!(result.unwrap(), "admitted", "{suffix}");
+    }
+    for (suffix, code) in [("loop", "ELOOP"), ("nul\0path", "ERR_INVALID_ARG_VALUE")] {
+        let path = JsString::from(root.path().join(suffix).to_str().unwrap());
+        let result = with_file_mutation_queue(&path, async || "must not enter").await;
+        assert_queue_lookup_error(result.unwrap_err(), code);
+    }
+}
+
+fn assert_queue_lookup_error(error: std::io::Error, code: &str) {
+    use std::error::Error;
+    let handler = error.into_inner().unwrap().downcast::<HandlerError>().unwrap();
+    let native = handler.source().unwrap().downcast_ref::<NativeNodeError>().unwrap();
+    assert_eq!(native.value()["code"].as_string().unwrap(), code);
+}
+
+#[test]
+fn queue_later_validation_waits_for_earlier_key_resolution() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (started, started_rx) = tokio::sync::oneshot::channel();
+        let (unblock, unblock_rx) = std::sync::mpsc::channel();
+        let blocker = tokio::task::spawn_blocking(move || {
+            started.send(()).unwrap();
+            let _ = unblock_rx.recv();
+        });
+        started_rx.await.unwrap();
+        let file = path("pi-queue-resolving");
+        let invalid = path("pi-queue-with\0nul");
+        let first = with_file_mutation_queue(&file, async || "first completed");
+        let second = with_file_mutation_queue(&invalid, async || "must not enter");
+        tokio::pin!(first, second);
+        let first_poll = poll_fn(|cx| Poll::Ready(first.as_mut().poll(cx))).await;
+        let second_poll = poll_fn(|cx| Poll::Ready(second.as_mut().poll(cx))).await;
+        unblock.send(()).unwrap();
+        blocker.await.unwrap();
+        assert!(first_poll.is_pending(), "{first_poll:?}");
+        assert!(second_poll.is_pending(), "later key finished first: {second_poll:?}");
+        let (first, second) = tokio::join!(first, second);
+        assert_eq!(first.unwrap(), "first completed");
+        assert_queue_lookup_error(second.unwrap_err(), "ERR_INVALID_ARG_VALUE");
+    });
 }
 
 #[tokio::test]

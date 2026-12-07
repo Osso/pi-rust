@@ -1,6 +1,25 @@
 //! `Number`, `parseInt`, `parseFloat`, and `Number::toString` parity.
 
-use pi_js_compat::number::{js_number_to_string, parse_float, parse_int, parse_number};
+use pi_js_compat::number::{js_number_to_string, js_slice_index, parse_float, parse_int, parse_number};
+
+#[test]
+fn slice_index_truncates_negative_fractions_before_using_the_sign() {
+    let negative_subnormal = -f64::from_bits(1);
+    assert_eq!(js_slice_index(-0.625, 5), 0);
+    assert_eq!(js_slice_index(negative_subnormal, 5), 0);
+}
+
+#[test]
+fn slice_index_clamps_negative_infinity_to_the_start() {
+    assert_eq!(js_slice_index(f64::NEG_INFINITY, 5), 0);
+}
+
+#[test]
+fn slice_index_counts_negative_integers_from_the_end_and_clamps() {
+    for (index, expected) in [(-2.0, 3), (-5.0, 0), (-8.0, 0), (5.0, 5), (8.0, 5)] {
+        assert_eq!(js_slice_index(index, 5), expected, "index {index}");
+    }
+}
 
 #[test]
 fn parses_raw_utf16_prefix_without_replacing_surrogates() {

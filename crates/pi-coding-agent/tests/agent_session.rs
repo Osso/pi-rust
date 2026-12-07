@@ -1829,6 +1829,73 @@ async fn session_stats_count_messages_tools_and_usage() {
 }
 
 #[tokio::test]
+async fn session_stats_sum_usage_and_cost_across_assistant_replies() {
+    use pi_ai::types::{AssistantMessageEvent, DoneReason, StopReason};
+    use pi_ai::utils::event_stream::create_assistant_message_event_stream;
+
+    let fixture = fixture().await;
+    let mut first = completed_text_message("first reply");
+    first.usage = pi_ai::types::Usage {
+        input: 10.0,
+        output: 2.0,
+        cache_read: 3.0,
+        cache_write: 5.0,
+        total_tokens: 20.0,
+        cost: pi_ai::types::UsageCost {
+            input: 0.125,
+            total: 0.125,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut second = completed_text_message("second reply");
+    second.usage = pi_ai::types::Usage {
+        input: 40.0,
+        output: 7.0,
+        cache_read: 11.0,
+        cache_write: 13.0,
+        total_tokens: 71.0,
+        cost: pi_ai::types::UsageCost {
+            output: 0.25,
+            total: 0.25,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let replies = std::sync::Mutex::new(std::collections::VecDeque::from([first, second]));
+    fixture.session.agent().set_stream_fn(Arc::new(move |_, _, _| {
+        let mut message = replies.lock().unwrap().pop_front().expect("scripted reply");
+        message.stop_reason = StopReason::ToolUse;
+        Box::pin(async move {
+            let (sender, stream) = create_assistant_message_event_stream();
+            sender.push(AssistantMessageEvent::Done {
+                reason: DoneReason::ToolUse,
+                message,
+            });
+            Ok(stream)
+        })
+    }));
+    for prompt in ["first question", "second question"] {
+        fixture
+            .session
+            .prompt(prompt, PromptOptions::default())
+            .await
+            .expect("prompt");
+    }
+
+    let stats = fixture.session.get_session_stats();
+    assert_eq!(stats.user_messages, 2);
+    assert_eq!(stats.assistant_messages, 2);
+    assert_eq!(stats.tool_results, 2);
+    assert_eq!(stats.tokens.input, 50.0);
+    assert_eq!(stats.tokens.output, 9.0);
+    assert_eq!(stats.tokens.cache_read, 14.0);
+    assert_eq!(stats.tokens.cache_write, 18.0);
+    assert_eq!(stats.tokens.total, 91.0);
+    assert_eq!(stats.cost, 0.375);
+}
+
+#[tokio::test]
 async fn get_last_assistant_text_skips_empty_aborted_messages() {
     let fixture = fixture().await;
     assert_eq!(fixture.session.get_last_assistant_text(), None);
@@ -3071,6 +3138,60 @@ async fn navigate_tree_moves_leaf_and_returns_editor_text() {
     // Frozen :6129-6132 branches to the user's parent, which is the restriction context.
     assert_eq!(fixture.session.session_manager().get_leaf_id(), entries[0].id());
     assert!(fixture.session.messages().is_empty());
+}
+
+#[tokio::test]
+async fn session_stats_follow_tree_navigation_without_erasing_saved_history() {
+    let fixture = fixture_with_multi_agent(
+        Default::default(),
+        Vec::new(),
+        None,
+        Some(Vec::new()),
+        FixtureOverrides {
+            persist_session: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let session = &fixture.session;
+    let (root, long_reply, follow_up, long_leaf, short_leaf, file) = {
+        let mut manager = session.session_manager();
+        let root = append_context_user(&mut manager, "initial question");
+        let long_reply = append_context_assistant(&mut manager, "longer reply", 17.0);
+        let follow_up = append_context_user(&mut manager, "follow-up question");
+        let long_leaf = append_context_assistant(&mut manager, "follow-up reply", 9.0);
+        manager.branch(&root).expect("branch at initial question");
+        let short_leaf = append_context_assistant(&mut manager, "alternate reply", 5.0);
+        let file = manager.get_session_file().cloned().expect("saved session file");
+        (root, long_reply, follow_up, long_leaf, short_leaf, file)
+    };
+
+    for (branch, leaf, users, assistants, messages, tokens) in [
+        ("long branch", &long_leaf, 2, 2, 4, 26.0),
+        ("short branch", &short_leaf, 1, 1, 2, 5.0),
+    ] {
+        session.navigate_tree(leaf, Default::default()).await.expect("navigate");
+        let stats = session.get_session_stats();
+        assert_eq!(stats.user_messages, users, "{branch}");
+        assert_eq!(stats.assistant_messages, assistants, "{branch}");
+        assert_eq!(stats.total_messages, messages, "{branch}");
+        assert_eq!(stats.tokens.input, tokens, "{branch}");
+        assert_eq!(stats.tokens.total, tokens, "{branch}");
+    }
+
+    let saved = SessionManager::open(&file, None, None).expect("reopen saved history");
+    let saved_branch_ids = |leaf| {
+        saved
+            .get_branch(Some(leaf))
+            .iter()
+            .filter_map(|entry| entry.id().cloned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        saved_branch_ids(&long_leaf),
+        vec![root.clone(), long_reply, follow_up, long_leaf.clone()]
+    );
+    assert_eq!(saved_branch_ids(&short_leaf), vec![root, short_leaf.clone()]);
 }
 
 #[tokio::test]
@@ -6434,6 +6555,10 @@ async fn wait_for_faux_calls(fixture: &Fixture, count: u64) {
 }
 
 fn completed_text_response(text: &str) -> pi_ai::providers::faux::FauxResponseStep {
+    completed_text_message(text).into()
+}
+
+fn completed_text_message(text: &str) -> pi_ai::types::AssistantMessage {
     faux_assistant_message(
         vec![
             pi_ai::providers::faux::faux_text(text),
@@ -6445,7 +6570,6 @@ fn completed_text_response(text: &str) -> pi_ai::providers::faux::FauxResponseSt
         ],
         FauxAssistantMessageOptions::default(),
     )
-    .into()
 }
 
 /// A recovered reply: visible text, then end_turn (frozen end_turn rejects a main turn with no public text).

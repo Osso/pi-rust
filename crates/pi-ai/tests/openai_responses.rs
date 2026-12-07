@@ -154,6 +154,37 @@ async fn collect_stream(mut stream: AssistantMessageEventStream) -> (Vec<Value>,
 }
 
 #[tokio::test]
+async fn retry_after_header_is_kept_on_the_responses_failure() {
+    let response =
+        ScriptedResponse::json(429, r#"{"error":{"message":"Rate limited"}}"#).with_header("retry-after-ms", "1500");
+    assert_responses_failure_retry_delay(response, 1500.0).await;
+}
+
+#[tokio::test]
+async fn retry_after_from_streamed_error_text_is_kept_on_the_responses_failure() {
+    let response = ScriptedResponse::sse(&[
+        "data: {\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"Please try again in 2s.\"}}\n\n",
+    ]);
+    assert_responses_failure_retry_delay(response, 2000.0).await;
+}
+
+async fn assert_responses_failure_retry_delay(response: ScriptedResponse, expected_delay: f64) {
+    let fetch = RecordingFetch::new(vec![response]);
+    let options = stream_options(&json!({"maxRetries": 0}), &json!({}), fetch, None);
+    let model = serde_json::from_value(base_model("openai", "gpt-5.5", false)).expect("model");
+    let context = serde_json::from_value(json!({"messages": [{"role": "user", "content": "hi", "timestamp": 1}]}))
+        .expect("context");
+    let (events, result) = collect_stream(stream(model, context, options)).await;
+
+    assert_eq!(result["stopReason"], "error");
+    assert_eq!(result["retryAfterMs"].as_f64(), Some(expected_delay));
+    assert_eq!(
+        events.last(),
+        Some(&json!({"type": "error", "reason": "error", "error": result}))
+    );
+}
+
+#[tokio::test]
 async fn sdk_sse_error_with_empty_message_uses_serialized_error() {
     let expected = r#"{"code":"rate_limit_exceeded","message":""}"#;
     let body = format!("data: {{\"error\":{expected}}}\n\n");

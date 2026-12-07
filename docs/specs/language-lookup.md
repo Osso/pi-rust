@@ -5,10 +5,8 @@
 - [x] Lowercase JS extension units; return a named language for explicit extension-map keys, otherwise no language.
 - [x] On a grammar failure, return plain or Markdown-styled lines.
 - [x] At the interactive write-result boundary, catch renderer errors and discard stale output.
-- [ ] Preserve all renderer callback error data and streaming call history. No native test covers
-  the full sequence.
-- [ ] Render unknown extensions without highlighting. Native lookup tests return no language,
-  but do not assert the rendered output for an unknown extension.
+- [x] Preserve renderer callback error data and streaming call history.
+- [x] Render unknown extensions without highlighting.
 
 ## Approved gap
 
@@ -26,5 +24,9 @@
   checks result reuse and native TypeError data for incompatible components.
 - `crates/pi-coding-agent/tests/edit_tool_preview.rs::gap_e_write_interactive_result_boundary_catches_and_resets`
   checks error recovery and stale output across partial and final results.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::write_streaming_preview_keeps_output_and_native_path_error_across_callbacks`
+  checks partial, repeated, and final render calls, native hyperlink error data, and recovery.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs::write_unknown_extension_renders_tool_output_without_syntax_colors`
+  checks the visible text and tool output color after a change from a known to an unknown extension.
 
 Arbitrary non-string API input types remain excluded. Approved Mathematica/R grammar gaps remain unchanged.

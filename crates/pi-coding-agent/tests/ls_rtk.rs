@@ -122,6 +122,106 @@ fn run_rtk_cases() {
     );
 }
 
+#[test]
+fn normalizes_numeric_limits_for_local_and_rtk_listings() {
+    if let Ok(mode @ ("numeric-local" | "numeric-rtk")) = std::env::var(MODE_VAR).as_deref() {
+        assert_numeric_listings(mode == "numeric-rtk");
+        return;
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    let empty = temp.path().join("empty");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::create_dir(&empty).unwrap();
+    fake_rtk(&bin, &format!("printf '%s\\n' '{}'", numbered_entries(501)));
+    let outputs = [("numeric-local", empty), ("numeric-rtk", bin)].map(|(mode, path)| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "normalizes_numeric_limits_for_local_and_rtk_listings",
+                "--nocapture",
+            ])
+            .env(MODE_VAR, mode)
+            .env("PATH", path)
+            .output()
+            .unwrap()
+    });
+    let [local, rtk] = outputs;
+    assert!(
+        local.status.success() && rtk.status.success(),
+        "local: {}\nRTK: {}",
+        String::from_utf8_lossy(&local.stderr),
+        String::from_utf8_lossy(&rtk.stderr),
+    );
+}
+
+fn numbered_entries(count: usize) -> String {
+    (0..count)
+        .map(|index| format!("e{index:03}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn assert_numeric_listings(rtk: bool) {
+    let directory = tempfile::tempdir().unwrap();
+    if !rtk {
+        for name in numbered_entries(501).lines() {
+            std::fs::write(directory.path().join(name), "").unwrap();
+        }
+    }
+    let tool = LsTool::new(directory.path().to_str().unwrap());
+    let default_output = numbered_entries(500) + "\n\n[500 entries limit reached. Use limit=1000 for more]";
+    let single = "e000\n\n[1 entries limit reached. Use limit=2 for more]";
+    let two = "e000\ne001\n\n[2 entries limit reached. Use limit=4 for more]";
+    let all = numbered_entries(501);
+    let nan_output = if rtk { "(empty directory)" } else { &all };
+    let number = |limit| {
+        let mut params = json!({});
+        params
+            .as_object_mut()
+            .unwrap()
+            .insert("limit".into(), JsValue::Number(limit));
+        params
+    };
+    for (params, expected, details) in [
+        (
+            json!({}),
+            default_output.as_str(),
+            Some(json!({"entryLimitReached":500})),
+        ),
+        (
+            json!({"limit":null}),
+            &default_output,
+            Some(json!({"entryLimitReached":500})),
+        ),
+        (json!({"limit":0}), single, Some(json!({"entryLimitReached":1}))),
+        (json!({"limit":-4}), single, Some(json!({"entryLimitReached":1}))),
+        (json!({"limit":2.9}), two, Some(json!({"entryLimitReached":2}))),
+        (number(f64::NEG_INFINITY), single, Some(json!({"entryLimitReached":1}))),
+        (json!({"limit":501}), all.as_str(), None),
+        (number(f64::INFINITY), &all, None),
+        (number(f64::NAN), nan_output, None),
+    ] {
+        let result = execute(&tool, params.clone()).unwrap();
+        assert_eq!(text(&result).to_utf8_lossy(), expected, "{params:?}");
+        assert_eq!(result.details, details, "{params:?}");
+    }
+}
+
+#[test]
+fn reports_an_rtk_nul_argument_before_a_nul_working_directory() {
+    let tool = LsTool::new("bad\0cwd");
+    assert_eq!(
+        execute(&tool, json!({"path":"bad\0entry"})).unwrap_err(),
+        "The argument 'args[1]' must be a string without null bytes. Received 'bad\\x00entry'"
+    );
+    assert_eq!(
+        execute(&tool, json!({"path":"valid"})).unwrap_err(),
+        "The property 'options.cwd' must be a string, Uint8Array, or URL without null bytes. Received 'bad\\x00cwd'"
+    );
+}
+
 fn run_fallback_case() {
     let temp = tempfile::tempdir().expect("temp dir");
     let empty = std::path::PathBuf::from(std::env::var(DIR_VAR).expect("empty dir"));

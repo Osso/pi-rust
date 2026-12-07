@@ -399,6 +399,18 @@ async fn parses_retry_delay_from_final_sse_error_message() {
 }
 
 #[tokio::test]
+async fn prefers_final_sse_http_retry_after_over_the_codex_error_text() {
+    let response = ScriptedResponse::json(403, r#"{"error":{"message":"Please try again in 2s."}}"#)
+        .with_header("retry-after-ms", "1500");
+    let fetch = RecordingFetch::new(vec![response]);
+
+    let (_, result) = collect(stream(model(), context(), options(fetch, Transport::Sse))).await;
+
+    assert_eq!(result.stop_reason, StopReason::Error);
+    assert_eq!(result.retry_after_ms, Some(1500.0));
+}
+
+#[tokio::test]
 async fn diagnostic_callback_rejection_does_not_change_provider_failure() {
     let response = || {
         RecordingFetch::new(vec![ScriptedResponse::json(

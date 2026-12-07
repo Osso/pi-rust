@@ -4,36 +4,31 @@ use pi_agent_core::agent::AgentTool;
 use pi_coding_agent::core::tools::ls::LsTool;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsValue};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const CHILD_CASE_ENV: &str = "PI_FAKE_RTK_IO_CASE";
+const PROBE_ARGS_ENV: &str = "PI_LS_RTK_IO_ARGS";
+const OVERFLOW_TAIL: usize = 2_000_000;
 
-fn fake_rtk(root: &std::path::Path) -> String {
+fn fake_rtk(root: &Path, stdout: &str, stderr: &str) -> PathBuf {
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
-    let node = std::process::Command::new("node")
-        .args(["-p", "process.execPath"])
-        .output()
-        .unwrap();
-    assert!(node.status.success());
-    let node = String::from_utf8(node.stdout).unwrap();
-    let script = format!(
-        // A reader closing mid-write makes Linux return a short count instead of EPIPE, so the
-        // marker records completion only when every byte was delivered.
-        "#!{}\nconst fs=require('node:fs');const p=JSON.parse(process.env.PI_FAKE_RTK_IO_CASE);\nconst put=(fd,s)=>{{const b=Buffer.from(s.repeat(p.repeat||1));return fs.writeSync(fd,b)===b.length;}};\nconst done=put(1,p.stdout)&&put(2,p.stderr);\nif(p.marker&&done)fs.writeFileSync(p.marker,'completed');process.exit(p.code);\n",
-        node.trim()
+    std::fs::write(root.join("stdout"), stdout).unwrap();
+    std::fs::write(root.join("stderr"), stderr).unwrap();
+    executable_script::write_executable_script(
+        &bin.join("rtk"),
+        "#!/bin/sh\n/usr/bin/cat stdout && /usr/bin/cat stderr >&2 && printf completed > completed\n",
     );
-    executable_script::write_executable_script(&bin.join("rtk"), &script);
-    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
+    bin
 }
 
 /// Runs `rtk_io_child_probe` in a child process so the fake `rtk` is the only one on its PATH.
-fn native_child(root: &std::path::Path, path: &str, case: &JsValue) -> JsValue {
+fn native_child(root: &Path, path: &Path, args: &JsValue) -> JsValue {
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "rtk_io_child_probe", "--nocapture"])
         .env("PI_RTK_IO_CWD", root)
         .env("PATH", path)
-        .env(CHILD_CASE_ENV, js_json::stringify_lossless(case))
+        .env(PROBE_ARGS_ENV, js_json::stringify_lossless(args))
         .output()
         .unwrap();
     assert!(
@@ -52,38 +47,54 @@ fn native_child(root: &std::path::Path, path: &str, case: &JsValue) -> JsValue {
 #[tokio::test]
 #[ignore = "child process spawned by native_child"]
 async fn rtk_io_child_probe() {
-    // The fake rtk inherits the case from this environment; without it this is not a probe child.
-    if std::env::var_os(CHILD_CASE_ENV).is_none() {
-        return;
-    }
+    let args = js_json::parse_lossless(std::env::var(PROBE_ARGS_ENV).unwrap()).unwrap();
     let tool = LsTool::new(std::env::var("PI_RTK_IO_CWD").unwrap());
-    let args = json!({"path":"list"});
-    let output = match tool
+    let value = tool
         .execute("rtk-io".into(), args, None, Arc::new(|_| Ok(())), None)
         .await
-    {
-        Ok(value) => json!({"ok":true,"value":js_json::to_value(&value).unwrap()}),
-        Err(error) => json!({"ok":false,"error":error.message}),
-    };
-    println!("RTK_IO:{}", js_json::stringify_lossless(&output));
+        .unwrap();
+    println!(
+        "RTK_IO:{}",
+        js_json::stringify_lossless(&js_json::to_value(&value).unwrap())
+    );
 }
 
-#[tokio::test]
-async fn rtk_overflow_discards_unterminated_output_and_terminates_the_child() {
-    let root = tempfile::tempdir().unwrap();
-    let path = fake_rtk(root.path());
-    for (index, (stdout, stderr)) in [("€", ""), ("", "€")].into_iter().enumerate() {
-        let marker = root.path().join(format!("overflow-completed-{index}"));
-        let input = json!({"stdout":stdout,"stderr":stderr,"repeat":2_000_000,"code":0,"marker":marker});
-        let result = native_child(root.path(), &path, &input);
-        assert_eq!(result["ok"], json!(true), "overflow stream {index}");
-        assert_eq!(
-            result["value"]["content"][0]["text"],
-            json!("(empty directory)"),
-            "overflow stream {index} must discard the incomplete final line",
-        );
-        assert!(!marker.exists(), "overflow must terminate before producer completion");
+#[test]
+fn rtk_overflow_discards_unterminated_output_and_terminates_the_child() {
+    let tail = "€".repeat(OVERFLOW_TAIL);
+    for (stdout, stderr) in [(tail.as_str(), ""), ("", tail.as_str())] {
+        let root = tempfile::tempdir().unwrap();
+        let path = fake_rtk(root.path(), stdout, stderr);
+        let result = native_child(root.path(), &path, &json!({"path":"list"}));
+        assert_eq!(result["content"][0]["text"], json!("(empty directory)"));
+        assert!(!root.path().join("completed").exists());
     }
+}
+
+#[test]
+fn rtk_overflow_keeps_complete_lines_and_applies_entry_and_byte_limits() {
+    let tail = "z".repeat(OVERFLOW_TAIL);
+    let root = tempfile::tempdir().unwrap();
+    let path = fake_rtk(root.path(), &format!("alpha\nbeta\n{tail}"), "");
+    let result = native_child(root.path(), &path, &json!({"path":"list"}));
+    assert_eq!(result["content"][0]["text"], json!("alpha\nbeta"));
+    assert!(result.get("details").is_none());
+
+    let root = tempfile::tempdir().unwrap();
+    let long_line = "x".repeat(6_000);
+    let stdout = format!("alpha\n{long_line}\n{long_line}\n{long_line}\nomega\n{tail}");
+    let path = fake_rtk(root.path(), &stdout, "");
+    let result = native_child(root.path(), &path, &json!({"path":"list","limit":4}));
+    assert_eq!(
+        result["content"][0]["text"],
+        json!(format!(
+            "alpha\n{long_line}\n\n[4 entries limit reached. Use limit=8 for more. 10.0KB limit reached]"
+        )),
+    );
+    assert_eq!(result["details"]["entryLimitReached"], json!(4));
+    assert_eq!(result["details"]["truncation"]["outputLines"], json!(2));
+    assert_eq!(result["details"]["truncation"]["totalLines"], json!(4));
+    assert!(!root.path().join("completed").exists());
 }
 
 // Shared support is compiled once per integration target.
