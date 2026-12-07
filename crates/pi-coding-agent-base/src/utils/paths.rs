@@ -511,3 +511,16 @@ fn file_url_to_path(value: &JsString) -> Result<JsString, PathError> {
     file.into_posix_path(url.host_str().unwrap_or(""))
         .map_err(PathError::from)
 }
+
+/// Whether two paths name the same existing file, including through hard links or symlinks.
+/// Export writers use it to refuse overwriting the session transcript they read.
+pub fn is_same_existing_file(first: &JsString, second: &JsString) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(first), Ok(second)) = (
+        std::fs::metadata(encode_node_utf8(first)),
+        std::fs::metadata(encode_node_utf8(second)),
+    ) else {
+        return false;
+    };
+    first.dev() == second.dev() && first.ino() == second.ino()
+}

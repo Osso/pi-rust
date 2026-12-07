@@ -7,7 +7,7 @@ use std::io::Write;
 
 use indexmap::map::Entry;
 use pi_coding_agent_base::utils::iso_time;
-use pi_coding_agent_base::utils::paths::{PathError, PathInputOptions, resolve_path};
+use pi_coding_agent_base::utils::paths::{PathError, PathInputOptions, is_same_existing_file, resolve_path};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossless};
 use pi_js_compat::node_error::NativeNodeError;
@@ -121,6 +121,14 @@ pub fn export_session_to_jsonl(
         )
         .map_err(path_error)?
     };
+    if let Some(session_file) = session.get_session_file()
+        && is_same_existing_file(&file_path, session_file)
+    {
+        return Err(SessionManagerError::new(js_format!(
+            "Cannot export to the session file itself: {}",
+            file_path
+        )));
+    }
     let directory = pi_coding_agent_base::utils::paths::node_dirname(&file_path);
     ensure_export_directory(&directory)?;
 

@@ -1354,6 +1354,34 @@ fn package_update_reports_the_offline_skip() {
     );
 }
 
+/// `--export <source> <output>` must not replace the transcript it reads, whether the output is
+/// the same path or a hard link to it.
+#[test]
+fn export_refuses_to_overwrite_its_source_transcript() {
+    let fixture = fixture();
+    let source = fixture.work.join("cli-source.jsonl");
+    let transcript = [
+        serde_json::json!({"type":"session","version":3,"id":"export-src","timestamp":"2026-01-01T00:00:00.000Z","cwd":fixture.work}),
+        serde_json::json!({"type":"message","id":"u1","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z",
+            "message":{"role":"user","content":"hello","timestamp":1}}),
+    ]
+    .iter()
+    .map(|entry| entry.to_string() + "\n")
+    .collect::<String>();
+    std::fs::write(&source, &transcript).unwrap();
+    std::fs::hard_link(&source, fixture.work.join("linked.html")).unwrap();
+    for output in ["cli-source.jsonl", "linked.html"] {
+        let result = run_rust(&fixture, &["--export", "cli-source.jsonl", output]);
+        assert_eq!(result.code, 1, "{output}: {}{}", result.stdout, result.stderr);
+        assert!(
+            result.stderr.contains("Cannot export to the session file itself: "),
+            "{output}: {}",
+            result.stderr
+        );
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), transcript, "{output}");
+    }
+}
+
 /// A startup error makes the listing commands fail like print mode: the error is reported, nothing
 /// is listed, and the exit code is 1. Warnings alone still list (see the test below).
 #[test]

@@ -140,3 +140,23 @@ fn export_rejects_parent_cycles_without_writing_output() {
     );
     assert!(!output.exists());
 }
+
+/// Exporting onto the open session file (directly or through a hard link) would truncate the
+/// transcript to the active branch; the export must fail and leave the source untouched.
+#[test]
+fn export_refuses_to_overwrite_the_session_file() {
+    let temp = compacted_fixture();
+    let source = temp.path().join("compacted.jsonl");
+    let linked = temp.path().join("linked.jsonl");
+    std::fs::hard_link(&source, &linked).unwrap();
+    let before = std::fs::read(&source).unwrap();
+    let session = open_fixture(&temp);
+    for target in [&source, &linked] {
+        let error = export_session_to_jsonl(&session, Some(&JsString::from(target.to_str().unwrap()))).unwrap_err();
+        assert_eq!(
+            error.message().to_utf8_lossy(),
+            format!("Cannot export to the session file itself: {}", target.display())
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), before);
+    }
+}
