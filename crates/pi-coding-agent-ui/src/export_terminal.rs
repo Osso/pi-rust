@@ -34,15 +34,19 @@ use crate::utils::shell::sanitize_binary_output;
 
 type PendingTools = HashMap<String, Rc<RefCell<ToolExecutionComponent>>>;
 
-/// DCS, SOS, PM and APC strings (7-bit and C1) and C1 OSC strings, payload included. An
-/// unterminated string runs to the end of the text, as it would in a terminal.
+/// DCS, SOS, PM or APC introducer: `ESC P`, `ESC X`, `ESC ^`, `ESC _`, or the C1 form.
+const STRING_INTRODUCER: &str = r"(?:\x1B[PX^_]|[\u0090\u0098\u009E\u009F])";
+/// String terminator `ESC \` or C1 ST; an unterminated string runs to the end of the text.
+const STRING_TERMINATOR: &str = r"(?:\x1B\\|\u009C|$)";
+/// C1 OSC (`ESC ]` OSC is already removed by `strip_ansi`), which BEL may also end.
+const C1_OSC: &str = r"\u009D[\s\S]*?(?:\x07|\x1B\\|\u009C|$)";
+
+/// Terminal control strings with their payloads, which `strip_ansi` would leave as visible text.
 fn control_string_regex() -> &'static JsRegex {
     static REGEX: OnceLock<JsRegex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        JsRegex::new(
-            r"(?:\x1B[PX^_]|[\u0090\u0098\u009E\u009F])[\s\S]*?(?:\x1B\\|\u009C|$)|\u009D[\s\S]*?(?:\x07|\x1B\\|\u009C|$)",
-        )
-        .expect("the control string pattern must compile")
+        JsRegex::new(&format!("{STRING_INTRODUCER}[\\s\\S]*?{STRING_TERMINATOR}|{C1_OSC}"))
+            .expect("the control string pattern must compile")
     })
 }
 
@@ -58,9 +62,9 @@ fn strip_control_strings(text: &JsString) -> JsString {
 }
 
 fn sanitize_saved_text(text: &JsString) -> JsString {
-    let text = sanitize_binary_output(&strip_ansi(&strip_control_strings(text)))
-        .replace("\r\n", "\n")
-        .replace("\r", "\n");
+    let text = strip_control_strings(text);
+    let text = strip_ansi(&text);
+    let text = sanitize_binary_output(&text).replace("\r\n", "\n").replace("\r", "\n");
     JsString::from_utf16(
         text.units()
             .iter()
