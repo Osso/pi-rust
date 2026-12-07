@@ -78,6 +78,9 @@ pub struct NavigateTreeOptions {
 #[derive(Clone, Default)]
 pub struct SwitchSessionOptions {
     pub with_session: Option<WithSessionCallback>,
+    /// Result for the tool call that requested this switch. It is appended to the outgoing
+    /// session's transcript once the switch commits, just before that session is torn down.
+    pub source_tool_result: Option<pi_ai::types::ToolResultMessage>,
 }
 
 pub type SupervisorReviewCancellationHandler = Arc<dyn Fn() + Send + Sync>;

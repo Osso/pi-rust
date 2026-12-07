@@ -139,6 +139,9 @@ pub struct SwitchSessionOptions {
     pub cwd_override: Option<JsString>,
     pub with_session: Option<ReplacedSessionCallback>,
     pub project_trust_context_factory: Option<ProjectTrustContextFactory>,
+    /// Result for the tool call that requested this switch. It is appended to the outgoing
+    /// session's transcript once the switch commits, just before that session is torn down.
+    pub source_tool_result: Option<pi_ai::types::ToolResultMessage>,
 }
 
 /// Cloneable owner of the current session and its serialized lifecycle.
@@ -665,6 +668,12 @@ impl AgentSessionRuntime {
         assert_main_session_runtime_available(&control_db_path, session_manager.get_session_id())
             .map_err(CallbackError::from)?;
         let cwd = session_manager.get_cwd().to_owned();
+        if let Some(result) = options.source_tool_result.clone() {
+            self.session()
+                .session_manager()
+                .append_message(pi_agent_core::agent::types::AgentMessage::ToolResult(result))
+                .map_err(CallbackError::from)?;
+        }
         self.teardown_current(
             SessionShutdownReason::Resume,
             session_manager.get_session_file().cloned(),

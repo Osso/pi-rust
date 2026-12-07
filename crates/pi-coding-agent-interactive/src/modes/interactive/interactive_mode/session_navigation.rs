@@ -604,15 +604,20 @@ impl InteractiveMode {
         options: Option<crate::core::extensions::types::SwitchSessionOptions>,
     ) -> Result<SessionTransitionResult, CallbackError> {
         self.clear_session_transition_status();
+        let options = options.unwrap_or_default();
         let with_session = options
-            .and_then(|options| options.with_session)
+            .with_session
             .map(crate::modes::extension_actions::adapt_with_session);
+        let source_tool_result = options.source_tool_result;
         match self
-            .switch_and_continue_resumed_session(session_path, with_session.clone(), None)
+            .switch_and_continue_resumed_session(session_path, with_session.clone(), source_tool_result.clone(), None)
             .await
         {
             Ok(result) => Ok(result),
-            Err(error) => self.handle_resume_rejection(session_path, with_session, error).await,
+            Err(error) => {
+                self.handle_resume_rejection(session_path, with_session, source_tool_result, error)
+                    .await
+            }
         }
     }
 
@@ -620,6 +625,7 @@ impl InteractiveMode {
         &self,
         session_path: &JsString,
         with_session: Option<crate::core::agent_session_runtime::ReplacedSessionCallback>,
+        source_tool_result: Option<pi_ai::types::ToolResultMessage>,
         cwd_override: Option<JsString>,
     ) -> Result<SessionTransitionResult, CallbackError> {
         let status = if cwd_override.is_some() {
@@ -635,6 +641,7 @@ impl InteractiveMode {
                     cwd_override,
                     with_session,
                     project_trust_context_factory: Some(self.project_trust_context_factory()),
+                    source_tool_result,
                 },
             )
             .await?;
@@ -663,6 +670,7 @@ impl InteractiveMode {
         &self,
         session_path: &JsString,
         with_session: Option<crate::core::agent_session_runtime::ReplacedSessionCallback>,
+        source_tool_result: Option<pi_ai::types::ToolResultMessage>,
         error: CallbackError,
     ) -> Result<SessionTransitionResult, CallbackError> {
         if Self::resume_error_source::<ControlDbError>(&error)
@@ -686,7 +694,12 @@ impl InteractiveMode {
             return Ok(SessionTransitionResult { cancelled: true });
         }
         // The retry is inside the catch, so neither switch nor continuation errors are caught again.
-        self.switch_and_continue_resumed_session(session_path, with_session, Some(issue.fallback_cwd.clone()))
-            .await
+        self.switch_and_continue_resumed_session(
+            session_path,
+            with_session,
+            source_tool_result,
+            Some(issue.fallback_cwd.clone()),
+        )
+        .await
     }
 }

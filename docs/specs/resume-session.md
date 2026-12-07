@@ -14,6 +14,7 @@ The resume-session tool selects a persisted session and asks the main session ru
 - [x] Reject the current session when selected by path, ID, or name. Compare canonical paths so a symlink alias of the current transcript is rejected too.
 - [x] Pass a switch-options object for every successful target. `with_session` is optional; when present, send the trimmed starter prompt through its replacement context.
 - [x] Return the frozen cancelled/resumed state and terminating result. Preserve text-only renderer output and reuse compatible `Text` components; incompatible retained components return the native TypeError.
+- [x] When the switch commits, append the success result for this tool call to the outgoing transcript just before the outgoing session is torn down, so the outgoing transcript holds exactly one result for the call. A cancelled or failed switch records only its ordinary result in the still-active session (Supervisor answer to an ask_questions request, 2026-12-07).
 
 ## How it works
 
@@ -29,6 +30,7 @@ The resume-session tool selects a persisted session and asks the main session ru
 
 - `crates/pi-coding-agent/tests/resume_session_tool.rs`
 - `crates/pi-coding-agent/tests/session_tools.rs`
+- `crates/pi-coding-agent/tests/agent_session_runtime.rs::resume_session_tool_records_its_result_in_the_outgoing_transcript` and `::cancelled_resume_session_tool_records_only_the_cancelled_result` — a real model-requested switch, then the outgoing transcript is read back.
 
 ## Known gaps (current cycle)
 

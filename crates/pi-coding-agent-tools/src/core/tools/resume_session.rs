@@ -11,6 +11,7 @@ use pi_agent_core::{
     AgentToolExecutionContext, AgentToolResult, AgentToolUpdateCallback, ToolError, ToolExecutionMode,
 };
 use pi_ai::request::BoxFuture;
+use pi_ai::types::ToolResultMessage;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value, encode_node_utf8};
@@ -377,7 +378,48 @@ fn assert_resume_target_is_different(
     Ok(())
 }
 
-fn create_switch_options(starter_prompt: Option<JsString>) -> SwitchSessionOptions {
+fn resume_result(session_path: &JsString, sends_instructions: bool, cancelled: bool) -> AgentToolResult {
+    let details = json!({
+        "cancelled": cancelled,
+        "resumed": !cancelled,
+        "sessionPath": session_path
+    });
+    let action = if cancelled {
+        "Resume cancelled"
+    } else {
+        "Resumed session"
+    };
+    let starter = if sends_instructions && !cancelled {
+        " and sent instructions"
+    } else {
+        ""
+    };
+    terminating_text_result(js_format!("{}: {}{}", action, session_path, starter), details)
+}
+
+/// The success result, persisted in the outgoing transcript when the switch commits: the
+/// outgoing session is torn down before this tool call can return through its agent loop.
+fn committed_switch_result_message(
+    tool_call_id: String,
+    session_path: &JsString,
+    sends_instructions: bool,
+) -> ToolResultMessage {
+    let result = resume_result(session_path, sends_instructions, false);
+    ToolResultMessage {
+        role: pi_ai::types::ToolResultRole::Tag,
+        tool_call_id,
+        tool_name: NAME.to_owned(),
+        content: result.content,
+        details: result.details,
+        is_error: false,
+        timestamp: pi_ai::request::now_millis() as f64,
+    }
+}
+
+fn create_switch_options(
+    starter_prompt: Option<JsString>,
+    source_tool_result: ToolResultMessage,
+) -> SwitchSessionOptions {
     let with_session = starter_prompt.map(|prompt| {
         let callback: WithSessionCallback = Arc::new(move |replaced| {
             let prompt = prompt.clone();
@@ -385,7 +427,10 @@ fn create_switch_options(starter_prompt: Option<JsString>) -> SwitchSessionOptio
         });
         callback
     });
-    SwitchSessionOptions { with_session }
+    SwitchSessionOptions {
+        with_session,
+        source_tool_result: Some(source_tool_result),
+    }
 }
 
 impl ContextTool<Option<ExtensionContext>> for ResumeSessionTool {
@@ -411,7 +456,7 @@ impl ContextTool<Option<ExtensionContext>> for ResumeSessionTool {
 
     fn execute(
         &self,
-        _tool_call_id: String,
+        tool_call_id: String,
         params: JsValue,
         _signal: Option<AbortSignal>,
         _on_update: Option<AgentToolUpdateCallback>,
@@ -438,27 +483,11 @@ impl ContextTool<Option<ExtensionContext>> for ResumeSessionTool {
                 session_path
             };
             let starter_prompt = resume_params.starter_prompt.clone();
-            let options = create_switch_options(starter_prompt.clone());
+            let sends_instructions = starter_prompt.is_some();
+            let committed = committed_switch_result_message(tool_call_id, &session_path, sends_instructions);
+            let options = create_switch_options(starter_prompt, committed);
             let result = context.switch_session(session_path.clone(), Some(options)).await?;
-            let details = json!({
-                "cancelled": result.cancelled,
-                "resumed": !result.cancelled,
-                "sessionPath": session_path
-            });
-            let action = if result.cancelled {
-                "Resume cancelled"
-            } else {
-                "Resumed session"
-            };
-            let starter = if starter_prompt.is_some() && !result.cancelled {
-                " and sent instructions"
-            } else {
-                ""
-            };
-            Ok(terminating_text_result(
-                js_format!("{}: {}{}", action, session_path, starter),
-                details,
-            ))
+            Ok(resume_result(&session_path, sends_instructions, result.cancelled))
         })
     }
 }

@@ -1642,6 +1642,104 @@ async fn session_replacement_rebinds_the_shared_extension_handle() {
     );
 }
 
+/// A model-requested `resume_session` tears the outgoing session down before its tool call can
+/// return through the agent loop. The committed switch still records exactly one tool result in
+/// the outgoing transcript (Supervisor answer to an ask_questions request, 2026-12-07).
+#[tokio::test]
+async fn resume_session_tool_records_its_result_in_the_outgoing_transcript() {
+    let (source_file, target_file, results) = run_model_requested_resume(false).await;
+    assert_eq!(results.len(), 1, "{results:?}");
+    let message = &results[0]["message"];
+    assert_eq!(message["toolCallId"], "resume-call");
+    assert_eq!(message["toolName"], "resume_session");
+    assert_eq!(message["isError"], false);
+    assert_eq!(
+        message["content"][0]["text"],
+        format!("Resumed session: {}", encode_node_utf8(&target_file))
+    );
+    assert_eq!(message["details"]["resumed"], true);
+    assert_ne!(source_file, target_file);
+}
+
+/// A switch cancelled by an extension records only the ordinary cancelled result.
+#[tokio::test]
+async fn cancelled_resume_session_tool_records_only_the_cancelled_result() {
+    let (_source_file, target_file, results) = run_model_requested_resume(true).await;
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(
+        results[0]["message"]["content"][0]["text"],
+        format!("Resume cancelled: {}", encode_node_utf8(&target_file))
+    );
+    assert_eq!(results[0]["message"]["details"]["resumed"], false);
+}
+
+/// Runs one model turn that calls `resume_session` on a fresh target session and returns the
+/// outgoing transcript path, the target path and the outgoing transcript's tool-result entries.
+async fn run_model_requested_resume(cancel_switch: bool) -> (JsString, JsString, Vec<serde_json::Value>) {
+    let harness = build_harness_with_runtime_observer(
+        cancel_switch,
+        false,
+        false,
+        None,
+        false,
+        vec!["resume_session".to_owned()],
+    )
+    .await;
+    let target_cwd = harness._temp.path().join("target-project");
+    std::fs::create_dir(&target_cwd).expect("target cwd");
+    let target_cwd = target_cwd.display().to_string();
+    let mut target_manager = SessionManager::create(
+        &JsString::from(&target_cwd),
+        Some(&JsString::from(
+            harness._temp.path().join("target-sessions").display().to_string(),
+        )),
+        None,
+    )
+    .expect("target manager");
+    target_manager.persist_for_recovery().expect("persist target");
+    let target_file = target_manager.get_session_file().expect("target file").to_owned();
+
+    let session = harness.runtime.session();
+    let source_file = session.session_file().expect("source file");
+    let mut runner = session.extension_runner();
+    runner.bind_command_context(Some(
+        pi_coding_agent::modes::extension_actions::command_context_actions(
+            Arc::new(Mutex::new(session.clone())),
+            harness.runtime.clone(),
+        ),
+    ));
+    let arguments = pi_js_compat::js_json::JsObject::from([("path".into(), JsValue::String(target_file.clone()))]);
+    harness
+        .faux
+        .set_responses(vec![FauxResponseStep::Message(Box::new(faux_assistant_message(
+            faux_tool_call("resume_session", arguments, Some("resume-call".into())),
+            FauxAssistantMessageOptions {
+                stop_reason: Some(StopReason::ToolUse),
+                ..Default::default()
+            },
+        )))]);
+
+    let prompt_session = session.clone();
+    let prompt = tokio::spawn(async move { prompt_session.prompt("switch now", PromptOptions::default()).await });
+    let expected_file = if cancel_switch {
+        source_file.clone()
+    } else {
+        target_file.clone()
+    };
+    let _prompt_outcome = tokio::time::timeout(std::time::Duration::from_secs(5), prompt)
+        .await
+        .expect("outgoing prompt settles");
+    assert_eq!(harness.runtime.session().session_file(), Some(expected_file));
+
+    let transcript = std::fs::read_to_string(encode_node_utf8(&source_file)).expect("source transcript");
+    let results = transcript
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("jsonl entry"))
+        .filter(|entry| entry["message"]["role"] == "toolResult")
+        .collect();
+    (source_file, target_file, results)
+}
+
 #[tokio::test]
 async fn bound_runtime_actions_relocate_through_the_extension_context() {
     let Harness {

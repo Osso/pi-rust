@@ -70,6 +70,7 @@ pub fn command_context_actions(session: SharedSession, runtime: SharedRuntime) -
                         &session_path,
                         crate::core::agent_session_runtime::SwitchSessionOptions {
                             with_session,
+                            source_tool_result: options.source_tool_result,
                             ..Default::default()
                         },
                     )
