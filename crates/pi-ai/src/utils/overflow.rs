@@ -37,9 +37,13 @@ const OVERFLOW_PATTERNS: [&str; 29] = [
 
 const CEREBRAS_BODYLESS_OVERFLOW_PATTERN: &str = r"^4(?:00|13)\s*(?:status code)?\s*\(no body\)";
 
-/// Non-overflow errors that also match an overflow pattern.
-const NON_OVERFLOW_PATTERNS: [&str; 3] = [
-    r"^(Throttling error|Service unavailable):",
+/// Non-overflow errors that also match an overflow pattern. The service-unavailable phrase can
+/// sit inside a JSON body after a status prefix, so it is not anchored; HTTP 503 uses the status
+/// formats of the 413 rule.
+const NON_OVERFLOW_PATTERNS: [&str; 5] = [
+    r"^Throttling error:",
+    r"service unavailable:",
+    r"^(?:[\w -]+ API error \(503\):|503(?:\s|:|$))",
     r"rate limit",
     r"too many requests",
 ];

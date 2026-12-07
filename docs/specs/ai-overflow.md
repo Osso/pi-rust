@@ -7,7 +7,7 @@ This feature classifies provider errors and completed usage that mean the model 
 - [x] Match provider context-overflow phrases and the accepted HTTP 413 request-size formats.
 - [x] Recognize OpenCode Go's `decoded body exceeds <digits> bytes` request-size error (HTTP 400). Match it case-insensitively at word boundaries, without a provider or status-code restriction. Reject unrelated 400 errors and partial matches.
 - [x] Treat bodyless HTTP 400 errors as overflow only for Cerebras; the general HTTP 413 rule applies regardless of provider.
-- [x] Do not classify rate limits or service-unavailable errors as overflow when they overlap an overflow phrase.
+- [x] Do not classify rate limits or service-unavailable errors as overflow when they overlap an overflow phrase. This includes HTTP 503 (`503 ...`, `<name> API error (503): ...`) and `Service unavailable:` inside a provider body after a status prefix; these take the normal retry path (`overflow::does_not_treat_http_503_with_an_overflow_phrase_as_overflow`).
 - [x] Detect silent overflow when input plus cache-read and cache-write tokens exceed the context window.
 - [x] Detect a length stop with zero output when input fills at least 99% of the context window.
 

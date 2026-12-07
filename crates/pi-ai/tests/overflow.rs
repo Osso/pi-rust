@@ -174,6 +174,22 @@ fn does_not_treat_bedrock_throttling_as_overflow() {
     assert!(!is_context_overflow(&unavailable, Some(200_000.0)));
 }
 
+/// A 503 is retried, not compacted, even when its body quotes an overflow phrase.
+#[test]
+fn does_not_treat_http_503_with_an_overflow_phrase_as_overflow() {
+    for text in [
+        r#"503: {"message":"Service unavailable: prompt is too long","type":"mock_error"}"#,
+        "503 prompt is too long",
+        "OpenAI API error (503): prompt is too long",
+    ] {
+        assert!(!is_context_overflow(&error_message(text), Some(8_192.0)), "{text}");
+    }
+    assert!(is_context_overflow(
+        &error_message("400 prompt is too long"),
+        Some(8_192.0)
+    ));
+}
+
 #[test]
 fn does_not_treat_rate_limits_as_overflow() {
     assert!(!is_context_overflow(
