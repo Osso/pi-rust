@@ -8,9 +8,8 @@
   or the observer is dropped.
 - [x] Return `Operation aborted` before a gated find operation finishes and let that operation finish.
 - [x] Retain the producer through settlement and let its later operations run.
-- [ ] Remove the subscription when the producer finishes. Do not substitute the abort reason or
-  use panic to return the error. The result is observable, but subscription removal has no public
-  effect after the observer settles.
+- [ ] Settle the observer once, with the original reason if it rejects.
+  Supervisor answer to an ask_questions request, 2026-12-07.
 
 ## Proof
 

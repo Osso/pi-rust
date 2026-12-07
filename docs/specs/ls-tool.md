@@ -9,10 +9,9 @@
   limit notice. An empty directory returns the empty-directory result without a notice.
 - [x] With a one-entry limit, RTK returns the first entry and a limit notice.
 - [x] Use the floored filesystem limit in details and in the notice with its doubled value.
-- [ ] Use the normalized limit for all RTK slice and notice cases. Serialize non-finite numbers
-  as null on the wire. The native limit tests cover slicing and notices, but `ls` does not emit
-  non-finite `entryLimitReached` values: NaN and positive infinity suppress the notice, and negative
-  infinity becomes `1`.
+- [x] Use the normalized limit to select the RTK entries and decide whether to report the limit notice.
+  `ls_rtk::normalizes_numeric_limits_for_local_and_rtk_listings`.
+  Supervisor answer to an ask_questions request, 2026-12-07.
 
 RTK uses the shared [slice-index helper](js-slice-index.md).
 - [x] On RTK overflow, discard an incomplete final line instead of returning a maxBuffer error.

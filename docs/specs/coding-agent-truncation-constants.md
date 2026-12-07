@@ -6,13 +6,15 @@ This specification covers the public coding-agent truncation constants.
 
 - [x] Expose `DEFAULT_MAX_LINES` from `pi_coding_agent::core::tools::truncate` with value `2_000` and type `usize`.
 - [x] Expose `DEFAULT_MAX_BYTES` from `pi_coding_agent::core::tools::truncate` with value `10 * 1024` and type `usize`.
-- [x] Expose `GREP_MAX_LINE_LENGTH` from `pi_coding_agent::core::tools::truncate` with value `500` and type `usize`.
+- [x] `GREP_MAX_LINE_LENGTH` in `pi_coding_agent::core::tools::truncate` has the value `500`
+  and the type `usize`. `truncation_constants::truncation_constants_match_values_and_export_boundaries`.
+  Supervisor answer to an ask_questions request, 2026-12-07.
 - [x] Re-export `DEFAULT_MAX_LINES` and `DEFAULT_MAX_BYTES` from
   `pi_coding_agent::core::tools` and the crate root.
-- [ ] Do not re-export `GREP_MAX_LINE_LENGTH` from the tools index or crate root. No native
-  compile-fail test checks that these exports are absent.
-- [ ] Expose the corresponding `pi_agent_core::harness::utils` constants as aliases.
-  The native test checks public values and types, not the alias relationship.
+- [x] In `pi_agent_core::harness::utils`, `DEFAULT_MAX_LINES` is `2_000`, `DEFAULT_MAX_BYTES`
+  is `10_240`, and `GREP_MAX_LINE_LENGTH` is `500`.
+  `truncate::constants_and_default_options_match_source`.
+  Supervisor answer to an ask_questions request, 2026-12-07.
 
 The `usize` mapping is the approved typed non-negative truncation-limit boundary for these exact source constants. It does not generalize to arbitrary JavaScript `number` values.
 
