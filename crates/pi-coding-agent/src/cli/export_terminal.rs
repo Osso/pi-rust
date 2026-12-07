@@ -87,6 +87,10 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
         detect_terminal_background_from_env(&env).theme,
     );
     init_theme(theme.as_ref(), false).map_err(CallbackError::from)?;
+    // Collapsed rows name their expand key; read the user's bindings without writing anything.
+    crate::core::keybindings::KeybindingsManager::create(None)
+        .map_err(CallbackError::from)?
+        .install();
     let output: JsString =
         pi_coding_agent_interactive::export_terminal::export_session_to_terminal(&path, columns as f64)?;
     std::io::stdout()

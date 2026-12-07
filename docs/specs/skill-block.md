@@ -45,8 +45,8 @@ This specification covers the typed Rust boundary for parsing a complete skill b
 
 ## Known gaps
 
-- [ ] Export-terminal includes a saved skill block without writing session data (native test
-  missing; the oracle test was deleted in 5885d8c56).
+- [x] Export-terminal includes a saved skill block, with its expand key, without writing session
+  data (`export_terminal::terminal_export_renders_a_saved_skill_block_without_writing_session_data`).
 - [x] Interactive skill-invocation rendering (`tool_output_shortcut_toggles_mounted_skill_and_summary_messages`,
   `interactive_components::skill_invocation_message_*`) and prompt classification
   (`interactive_mode.rs` `parse_skill_block` checks).

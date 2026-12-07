@@ -231,3 +231,58 @@ fn terminal_export_with_kitty_and_a_saved_jpeg_tool_result_succeeds() {
     assert_eq!(plain.status.code(), Some(0));
     assert_eq!(kitty.stdout, plain.stdout);
 }
+
+fn strip_sgr(bytes: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == 0x1b {
+            while index < bytes.len() && bytes[index] != b'm' {
+                index += 1;
+            }
+        } else {
+            plain.push(bytes[index]);
+        }
+        index += 1;
+    }
+    plain
+}
+
+/// A saved user message that starts with a skill block exports as the `[skill]` invocation line plus
+/// the remaining user text with its expand key, and the read-only export leaves the session file and root untouched.
+#[test]
+fn terminal_export_renders_a_saved_skill_block_without_writing_session_data() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("history.jsonl");
+    let header = json!({"type":"session","version":3,"id":"11111111-1111-4111-8111-111111111111","timestamp":"2026-01-01T00:00:00.000Z","cwd":root.path()});
+    let text = "<skill name=\"deploy-checklist\" location=\"/skills/deploy/SKILL.md\">\nRun the release steps.\n</skill>\n\nPlease ship build 42";
+    let message = json!({"type":"message","id":"first","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":text,"timestamp":1}});
+    let saved = format!("{header}\n{message}\n");
+    std::fs::write(&path, &saved).unwrap();
+
+    let output = run_export(
+        root.path(),
+        &["--export-terminal", path.to_str().unwrap(), "--export-columns", "80"],
+    );
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let skill_line = stdout
+        .lines()
+        .find(|line| line.contains("[skill]"))
+        .unwrap_or_else(|| panic!("no skill line in {stdout:?}"));
+    let plain_skill_line = String::from_utf8(strip_sgr(skill_line.as_bytes())).unwrap();
+    assert!(
+        plain_skill_line.contains("[skill] deploy-checklist (ctrl+o to expand)"),
+        "{plain_skill_line:?}"
+    );
+    assert!(stdout.contains("Please ship build 42"), "{stdout:?}");
+    assert!(!stdout.contains("<skill"), "raw skill markup leaked: {stdout:?}");
+    assert!(
+        !stdout.contains("Run the release steps."),
+        "collapsed skill shows its body: {stdout:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
