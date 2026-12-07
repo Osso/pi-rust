@@ -45,7 +45,7 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 ## Implementation inventory
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/session_proxy.rs` — named-session socket proxy and client.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/runner.rs` — JSONL runner client and wire types.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/runner.rs` — JSONL runner client; `runner/wire.rs` — wire types.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/detached_runner.rs` — launch manifest and detached settlement.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/detached_evaluation.rs` and `detached_evaluation/{restore,results,foreground_bridge,json_lines}.rs` — durable launch, restore and foreground observation.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/eval_tool.rs` — result formatting and bounded console history.
