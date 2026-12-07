@@ -30,6 +30,7 @@ Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{a
 ## Re-pin 258073c32 contract delta
 
 - [x] When steering arrives during a thinking or text block on a tool-free assistant message, let that block end, abort only the provider request, retain the completed block, append `(Interrupted by a steering message.)`, and process the queued steering message. Steering before a block or during a tool-call response aborts at once. Tests: `agent::steering_waits_for_a_thinking_block_and_replays_its_completed_content`, `agent::steering_waits_for_a_text_block_and_replays_its_completed_content`, `agent::steering_aborts_before_a_block_and_during_a_tool_call`.
+- [x] If the steering is removed from the queue before the block ends (`clear_queue`, dequeue to the editor), the block ends without an interruption and the response finishes normally. Test: `agent::cleared_steering_does_not_interrupt_the_open_block`.
 - [x] If an active tool batch is aborted, emit a result and execution start/end events for every tool call. Do not execute calls that have not started. Test: `agent_loop::aborted_tool_batches_emit_results_for_every_call`.
 - [x] Preserve explicit `null` from `afterToolCall` as tool-result details. Test: `agent_loop::after_tool_call_can_replace_details_with_null`.
 - [x] Cap tool text at 11,264 UTF-8 bytes or 2,010 lines, and cap serialized details independently at 1 MiB. Tests: the `agent_loop::caps_tool_result_text_*`, `caps_tool_result_details_with_a_capped_preview`, and `js_details_at_storage_boundary_are_not_truncated` tests.

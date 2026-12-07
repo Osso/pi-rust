@@ -245,7 +245,12 @@ impl Agent {
             get_follow_up_messages,
             should_interrupt_after_block: Some({
                 let agent = self.clone();
-                Arc::new(move || agent.state_lock().interrupt_after_block)
+                // Steering removed from the queue after it requested the interrupt (clear_queue,
+                // dequeue to the editor) no longer interrupts the block.
+                Arc::new(move || {
+                    let requested = agent.state_lock().interrupt_after_block;
+                    requested && Self::queue_lock(&agent.inner.steering_queue).has_items()
+                })
             }),
             tool_execution: *self
                 .inner

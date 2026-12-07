@@ -1542,6 +1542,85 @@ async fn steering_waits_for_a_text_block_and_replays_its_completed_content() {
     assert_eq!(interrupted.stop_reason, StopReason::Stop);
 }
 
+/// QA round 28: steering removed from the queue while its text block is still open no longer
+/// interrupts the response; it finishes normally with one request.
+#[tokio::test]
+async fn cleared_steering_does_not_interrupt_the_open_block() {
+    use tokio::sync::{Notify, oneshot};
+
+    let requests = Arc::new(Mutex::new(Vec::<Option<AbortSignal>>::new()));
+    let requests_hook = Arc::clone(&requests);
+    let release_text = Arc::new(Notify::new());
+    let release_hook = Arc::clone(&release_text);
+    let (started_tx, started_rx) = oneshot::channel();
+    let started_hook = Arc::new(Mutex::new(Some(started_tx)));
+    let agent = Agent::new(AgentOptions {
+        stream_fn: Some(Arc::new(move |_model, _context, options: SimpleStreamOptions| {
+            requests_hook.lock().unwrap().push(options.stream.request.signal);
+            let release_text = Arc::clone(&release_hook);
+            let started_hook = Arc::clone(&started_hook);
+            Box::pin(async move {
+                let (sender, stream) = create_assistant_message_event_stream();
+                tokio::spawn(async move {
+                    sender.push(AssistantMessageEvent::Start {
+                        partial: assistant(Vec::new(), StopReason::Stop),
+                    });
+                    let open = assistant(
+                        vec![AssistantContent::Text(TextContent::new("Writing"))],
+                        StopReason::Stop,
+                    );
+                    sender.push(AssistantMessageEvent::TextStart {
+                        content_index: 0,
+                        partial: open.clone(),
+                    });
+                    sender.push(AssistantMessageEvent::TextDelta {
+                        content_index: 0,
+                        delta: "Writing".into(),
+                        partial: open,
+                    });
+                    if let Some(started) = started_hook.lock().unwrap().take() {
+                        let _ = started.send(());
+                    }
+                    release_text.notified().await;
+                    let closed = assistant(
+                        vec![AssistantContent::Text(TextContent::new("Writing the answer"))],
+                        StopReason::Stop,
+                    );
+                    sender.push(AssistantMessageEvent::TextEnd {
+                        content_index: 0,
+                        content: "Writing the answer".into(),
+                        partial: closed.clone(),
+                    });
+                    sender.push(AssistantMessageEvent::Done {
+                        reason: pi_ai::types::DoneReason::Stop,
+                        message: closed,
+                    });
+                });
+                Ok(stream)
+            })
+        })),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let prompt_agent = agent.clone();
+    let prompt = tokio::spawn(async move { prompt_agent.prompt("hello").await });
+    started_rx.await.unwrap();
+    agent.steer(user_message("change course"));
+    assert_eq!(agent.clear_steering_queue().len(), 1);
+
+    release_text.notify_one();
+    prompt.await.unwrap().unwrap();
+
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1, "no second request after the steering was removed");
+    assert!(!requests[0].as_ref().unwrap().aborted());
+    assert_eq!(
+        agent.messages().last().unwrap().as_assistant().unwrap().content,
+        vec![AssistantContent::Text(TextContent::new("Writing the answer"))]
+    );
+}
+
 #[tokio::test]
 async fn abort_after_a_tool_batch_starts_a_paired_failure_turn() {
     let tool_started = Arc::new(tokio::sync::Notify::new());
