@@ -134,14 +134,13 @@ async fn execute_update_package_action(
             UpdateTarget::Extensions { source } => source.clone(),
             _ => None,
         };
+        // Offline mode skips package updates; say so instead of reporting them as done.
+        let offline = crate::core::package_manager::is_offline_mode_enabled();
         let result = effects
             .update_packages(settings, update_source.as_ref(), output.progress_sink())
             .await;
         match result {
-            Ok(()) => match &update_source {
-                Some(source) => output.log(chalk_out.green(&pi_js_compat::js_format!("Updated {}", source))),
-                None => output.log(chalk_out.green("Updated packages")),
-            },
+            Ok(()) => output.log(update_outcome_line(chalk_out, update_source.as_ref(), offline)),
             Err(message) => return package_error(output, &message),
         }
     }
@@ -151,6 +150,15 @@ async fn execute_update_package_action(
             .unwrap_or_else(|message| package_error(output, &message));
     }
     0
+}
+
+fn update_outcome_line(chalk: &Chalk, source: Option<&JsString>, offline: bool) -> JsString {
+    match (source, offline) {
+        (Some(source), true) => chalk.yellow(&pi_js_compat::js_format!("Skipped {} (offline mode)", source)),
+        (None, true) => chalk.yellow("Skipped package updates (offline mode)"),
+        (Some(source), false) => chalk.green(&pi_js_compat::js_format!("Updated {}", source)),
+        (None, false) => chalk.green("Updated packages"),
+    }
 }
 
 fn package_error(output: &PackageCommandOutput, message: &JsString) -> i32 {

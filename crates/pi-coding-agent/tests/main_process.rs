@@ -1301,6 +1301,59 @@ fn startup_warns_once_about_malformed_global_settings() {
     );
 }
 
+/// The project-trust bootstrap reloads settings before `pi list` reports them; a broken global
+/// file must still produce one warning.
+#[test]
+fn package_list_warns_once_about_malformed_global_settings() {
+    let fixture = fixture();
+    std::fs::write(fixture.agent_dir.join("settings.json"), "{broken").unwrap();
+    std::fs::create_dir_all(fixture.work.join(".pi")).unwrap();
+    std::fs::write(fixture.work.join(".pi/settings.json"), "{}").unwrap();
+    let output = run_rust(&fixture, &["list"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let warnings: Vec<&str> = output
+        .stderr
+        .lines()
+        .filter(|line| line.contains("global settings)"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{}", output.stderr);
+    assert!(
+        warnings[0].starts_with("Warning (package command, global settings): "),
+        "{}",
+        output.stderr
+    );
+}
+
+/// Offline mode skips package updates, so `pi update` must not claim they were done.
+#[test]
+fn package_update_reports_the_offline_skip() {
+    let fixture = fixture();
+    let package = fixture.work.join("local-ext");
+    std::fs::create_dir_all(&package).unwrap();
+    let source = package.display().to_string();
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        serde_json::json!({ "packages": [source] }).to_string(),
+    )
+    .unwrap();
+    let single = run_rust(&fixture, &["update", "--extension", &source]);
+    assert_eq!(single.code, 0, "{}", single.stderr);
+    assert_eq!(
+        single.stdout.trim_end(),
+        format!("Skipped {source} (offline mode)"),
+        "{}",
+        single.stderr
+    );
+    let all = run_rust(&fixture, &["update", "--extensions"]);
+    assert_eq!(all.code, 0, "{}", all.stderr);
+    assert_eq!(
+        all.stdout.trim_end(),
+        "Skipped package updates (offline mode)",
+        "{}",
+        all.stderr
+    );
+}
+
 /// A startup error makes the listing commands fail like print mode: the error is reported, nothing
 /// is listed, and the exit code is 1. Warnings alone still list (see the test below).
 #[test]

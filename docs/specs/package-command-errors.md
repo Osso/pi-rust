@@ -9,6 +9,7 @@ Package command execution follows frozen `packages/coding-agent/src/package-mana
 - [x] Report missing update executables as `spawn <command> ENOENT` and child termination with Node signal names.
 - [x] Include the release lookup's original error message in its wrapper.
 
+- [x] With offline mode on (`PI_OFFLINE`), `pi update` skips package updates and says so: `Skipped <source> (offline mode)` for one package, `Skipped package updates (offline mode)` for all; never `Updated` (`main_process::package_update_reports_the_offline_skip`).
 - [x] Read stdout terminal width for update notes, independent of stdin. Empty source/option arguments follow frozen truthiness.
 
 ## How it works

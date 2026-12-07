@@ -151,7 +151,8 @@ fn resource_precedence_rank(metadata: &PathMetadata) -> u8 {
     scope_base + u8::from(metadata.source != "local")
 }
 
-fn is_offline_mode_enabled() -> bool {
+/// `PI_OFFLINE` is set: package installs and updates make no network requests and are skipped.
+pub fn is_offline_mode_enabled() -> bool {
     let Some(value) = pi_js_compat::process_env::get("PI_OFFLINE").filter(|value| !value.is_empty()) else {
         return false;
     };

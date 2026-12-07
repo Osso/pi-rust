@@ -4,8 +4,7 @@ impl SettingsManager {
     pub fn reload(&mut self) {
         self.flush();
         let global_load = Self::try_load_from_storage(self.storage.as_mut(), SettingsScope::Global, true);
-        self.errors
-            .extend(load_errors_for_scope(SettingsScope::Global, &global_load));
+        self.record_unreported_errors(load_errors_for_scope(SettingsScope::Global, &global_load));
         if let Some(error) = global_load.error {
             self.global_settings_load_error = Some(error)
         } else {
@@ -20,8 +19,7 @@ impl SettingsManager {
 
         let project_load =
             Self::try_load_from_storage(self.storage.as_mut(), SettingsScope::Project, self.project_trusted);
-        self.errors
-            .extend(load_errors_for_scope(SettingsScope::Project, &project_load));
+        self.record_unreported_errors(load_errors_for_scope(SettingsScope::Project, &project_load));
         if let Some(error) = project_load.error {
             self.project_settings_load_error = Some(error)
         } else {
@@ -58,6 +56,16 @@ impl SettingsManager {
             ));
         }
         Ok(())
+    }
+
+    /// A reload before the pending errors are drained finds the same broken file again; keep one
+    /// copy so each error is reported once.
+    fn record_unreported_errors(&mut self, errors: Vec<SettingsError>) {
+        for error in errors {
+            if !self.errors.contains(&error) {
+                self.errors.push(error);
+            }
+        }
     }
 
     pub(super) fn record_error(&mut self, scope: SettingsScope, error: impl Into<JsString>) {
