@@ -127,9 +127,7 @@ impl AgentSession {
                 model.provider, model.provider
             )));
         }
-        Err(error(crate::core::auth_guidance::format_no_api_key_found_message(
-            &model.provider,
-        )?))
+        Err(error(self.format_no_api_key_message(model)?))
     }
 
     // =========================================================================

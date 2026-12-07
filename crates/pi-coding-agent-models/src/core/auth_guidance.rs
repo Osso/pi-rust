@@ -31,6 +31,16 @@ pub fn format_no_model_selected_message() -> Result<JsString, ConfigError> {
     ))
 }
 
+/// A pool authenticates through its members only, so name the pool and its member providers.
+pub fn format_no_pool_member_api_key_message(pool: &str, providers: &[String]) -> Result<JsString, ConfigError> {
+    Ok(js_format!(
+        "No API key found for any member of pool {} ({}).\n\n{}",
+        pool,
+        providers.join(", "),
+        get_provider_login_help()?
+    ))
+}
+
 pub fn format_no_api_key_found_message(provider: &str) -> Result<JsString, ConfigError> {
     let provider_display = if provider == UNKNOWN_PROVIDER {
         "the selected model"

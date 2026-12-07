@@ -252,9 +252,20 @@ impl AgentSession {
                 model.provider, model.provider
             )));
         }
-        Err(error(crate::core::auth_guidance::format_no_api_key_found_message(
-            &model.provider,
-        )?))
+        Err(error(self.format_no_api_key_message(&model)?))
+    }
+
+    /// The missing-credentials message for `model`; a pool names its member providers.
+    pub(super) fn format_no_api_key_message(&self, model: &Model) -> Result<JsString, AgentSessionError> {
+        let members = self.inner.model_registry.pool_member_providers(model);
+        if members.is_empty() {
+            return Ok(crate::core::auth_guidance::format_no_api_key_found_message(
+                &model.provider,
+            )?);
+        }
+        Ok(crate::core::auth_guidance::format_no_pool_member_api_key_message(
+            &model.id, &members,
+        )?)
     }
 
     pub(super) fn finish_exhausted_retry(&self, message: &AssistantMessage) {

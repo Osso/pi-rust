@@ -336,6 +336,53 @@ fn architect_loads_the_model_catalog_before_entering_its_service() {
     );
 }
 
+/// A pool without member credentials names the pool and its member providers. A key stored for
+/// the synthetic `pool` provider does not count (model-pools.md; QA round 20).
+#[test]
+fn pool_without_member_credentials_names_its_members() {
+    let temp = tempfile::tempdir().unwrap();
+    let agent_dir = temp.path().join("agent");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    let provider = |id: &str| {
+        serde_json::json!({
+            "api": "openai-completions",
+            "baseUrl": "http://127.0.0.1:9/v1",
+            "models": [{"id": id, "reasoning": false}]
+        })
+    };
+    std::fs::write(
+        agent_dir.join("models.json"),
+        serde_json::json!({
+            "providers": {"member-a": provider("model-a"), "member-b": provider("model-b")},
+            "pools": {"flash": ["member-a/model-a", "member-b/model-b"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        agent_dir.join("auth.json"),
+        r#"{"pool":{"type":"api_key","key":"synthetic-pool-key"}}"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(["-p", "--no-session", "--model", "pool/flash", "hello"])
+        .current_dir(temp.path())
+        .env("HOME", temp.path())
+        .env("PI_CODING_AGENT_DIR", &agent_dir)
+        .env("PI_CODING_AGENT_STATE_DIR", temp.path().join("state"))
+        .env("PI_OFFLINE", "1")
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("No API key found for any member of pool flash (member-a, member-b).\n\nUse /login"),
+        "{stderr}"
+    );
+}
+
 /// A model from the fresh OpenRouter catalog cache keeps its unknown top-level properties, in order,
 /// in every RPC command that returns a model.
 #[test]

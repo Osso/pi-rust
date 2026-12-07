@@ -334,6 +334,16 @@ impl ModelRegistry {
             .iter()
             .any(|member| member.provider == message.provider && member.id == message.model)
     }
+    /// Member providers of a pool model in configured order, without repeats; empty for other models.
+    pub fn pool_member_providers(&self, model: &Model) -> Vec<String> {
+        let mut providers: Vec<String> = Vec::new();
+        for member in self.model_pools.get_members(model).iter() {
+            if !providers.contains(&member.provider) {
+                providers.push(member.provider.clone());
+            }
+        }
+        providers
+    }
     pub fn is_using_oauth(&self, model: &Model) -> bool {
         self.auth_storage
             .get(model.provider.as_str())
