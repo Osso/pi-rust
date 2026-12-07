@@ -45,8 +45,17 @@ mod cursor_motion;
 mod history;
 mod key_handling;
 mod line_editing;
+mod paste_markers;
 mod text_input;
+mod word_wrap;
 mod yank_undo;
+
+use paste_markers::{
+    expand_registered_paste_markers, is_paste_marker, merge_paste_markers, merge_word_paste_markers, paste_marker,
+};
+use word_wrap::{split_text_segments, wrap_overflowing_line};
+
+pub use word_wrap::word_wrap_line;
 
 static PASTE_MARKER_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[paste #(\d+)( (\+\d+ lines|\d+ chars))?\]").expect("paste marker regex"));
@@ -886,36 +895,6 @@ fn is_word_character(character: &JsString) -> bool {
         .any(|unit| matches!(unit,48..=57|65..=90|97..=122|46|45|95))
 }
 
-fn is_paste_marker(segment: &JsString) -> bool {
-    segment.len() >= 10 && PASTE_MARKER_SINGLE.is_match(segment)
-}
-
-fn paste_marker(id: i64, content: &JsString) -> JsString {
-    let line_count = content.split('\n').count();
-    if line_count > 10 {
-        JsString::from(format!("[paste #{id} +{line_count} lines]"))
-    } else {
-        JsString::from(format!("[paste #{id} {} chars]", content.len()))
-    }
-}
-
-fn expand_registered_paste_markers(text: &JsString, pastes: &BTreeMap<i64, JsString>) -> JsString {
-    PASTE_MARKER_REGEX.replace_all_with(text, |captures: &JsCaptures| {
-        let Some(id) = parse_capture_number::<i64>(captures, 1) else {
-            return captures.get(0).expect("whole capture").text();
-        };
-        let marker = captures.get(0).expect("whole capture").text();
-        let Some(content) = pastes.get(&id) else {
-            return marker;
-        };
-        if marker == paste_marker(id, content) {
-            content.clone()
-        } else {
-            marker
-        }
-    })
-}
-
 fn create_scroll_border(direction: &str, hidden_line_count: usize, width: usize) -> JsString {
     let indicator = JsString::from("─── ") + direction + " " + hidden_line_count.to_string() + " more ";
     let indicator_width = visible_width(&indicator);
@@ -923,205 +902,6 @@ fn create_scroll_border(direction: &str, hidden_line_count: usize, width: usize)
         return truncate_to_width(&indicator, width);
     }
     indicator + &"─".repeat(width.saturating_sub(indicator_width))
-}
-
-fn merge_paste_markers(text: &JsString, base: Vec<TextSegment>, pastes: &BTreeMap<i64, JsString>) -> Vec<TextSegment> {
-    if pastes.is_empty() || !text.contains("[paste #") {
-        return base;
-    }
-    let markers = paste_marker_spans(text, pastes);
-    if markers.is_empty() {
-        return base;
-    }
-    let mut result = Vec::new();
-    let mut marker_index = 0;
-    for segment in base {
-        while marker_index < markers.len() && markers[marker_index].1 <= segment.index {
-            marker_index += 1;
-        }
-        let marker = markers.get(marker_index).copied();
-        if let Some((start, end)) = marker
-            && segment.index >= start
-            && segment.index < end
-        {
-            if segment.index == start {
-                result.push(TextSegment {
-                    text: text.slice(start, end),
-                    index: start,
-                });
-            }
-            continue;
-        }
-        result.push(segment);
-    }
-    result
-}
-
-fn merge_word_paste_markers(
-    text: &JsString,
-    base: Vec<WordSegment>,
-    pastes: &BTreeMap<i64, JsString>,
-) -> Vec<WordSegment> {
-    if pastes.is_empty() || !text.contains("[paste #") {
-        return base;
-    }
-    let markers = paste_marker_spans(text, pastes);
-    if markers.is_empty() {
-        return base;
-    }
-    let mut result = Vec::new();
-    let mut marker_index = 0;
-    let mut index = 0;
-    for segment in base {
-        let start = index;
-        index += segment.segment.len();
-        while marker_index < markers.len() && markers[marker_index].1 <= start {
-            marker_index += 1;
-        }
-        let marker = markers.get(marker_index).copied();
-        if let Some((marker_start, marker_end)) = marker
-            && start >= marker_start
-            && start < marker_end
-        {
-            if start == marker_start {
-                result.push(WordSegment {
-                    segment: text.slice(marker_start, marker_end),
-                    is_word_like: false,
-                });
-            }
-            continue;
-        }
-        result.push(segment);
-    }
-    result
-}
-
-fn paste_marker_spans(text: &JsString, pastes: &BTreeMap<i64, JsString>) -> Vec<(usize, usize)> {
-    PASTE_MARKER_REGEX
-        .captures_iter(text)
-        .filter_map(|captures| {
-            let id = parse_capture_number::<i64>(&captures, 1)?;
-            let content = pastes.get(&id)?;
-            let matched = captures.get(0)?;
-            if matched.text() != paste_marker(id, content) {
-                return None;
-            }
-            Some((matched.start(), matched.end()))
-        })
-        .collect()
-}
-
-fn split_text_segments(text: &JsString) -> Vec<TextSegment> {
-    grapheme_ranges(text.units())
-        .map(|(index, end)| TextSegment {
-            text: text.slice(index, end),
-            index,
-        })
-        .collect()
-}
-
-/// Split a line into word-wrapped chunks.
-pub fn word_wrap_line(line: &JsString, max_width: usize, pre_segmented: Option<&[TextSegment]>) -> Vec<TextChunk> {
-    if max_width > 0 && visible_width(line) <= max_width {
-        return vec![TextChunk {
-            text: line.clone(),
-            start_index: 0,
-            end_index: line.len(),
-        }];
-    }
-    wrap_overflowing_line(line, max_width, pre_segmented)
-}
-
-fn wrap_overflowing_line(line: &JsString, max_width: usize, pre_segmented: Option<&[TextSegment]>) -> Vec<TextChunk> {
-    if max_width == 0 {
-        return vec![TextChunk {
-            text: JsString::default(),
-            start_index: 0,
-            end_index: 0,
-        }];
-    }
-    let generated;
-    let segments = if let Some(segments) = pre_segmented {
-        segments
-    } else {
-        generated = split_text_segments(line);
-        &generated
-    };
-    let mut chunks = Vec::new();
-    let mut current_width = 0;
-    let mut chunk_start = 0;
-    let mut wrap_opportunity: Option<(usize, usize)> = None;
-
-    for index in 0..segments.len() {
-        let segment = &segments[index];
-        let grapheme = &segment.text;
-        let grapheme_width = visible_width(grapheme);
-        let char_index = segment.index;
-        let is_whitespace = !is_paste_marker(grapheme) && is_whitespace_char(grapheme);
-
-        if current_width + grapheme_width > max_width {
-            if let Some((opportunity_index, opportunity_width)) = wrap_opportunity
-                && current_width - opportunity_width + grapheme_width <= max_width
-            {
-                chunks.push(TextChunk {
-                    text: line.slice(chunk_start, opportunity_index),
-                    start_index: chunk_start,
-                    end_index: opportunity_index,
-                });
-                chunk_start = opportunity_index;
-                current_width -= opportunity_width;
-            } else if chunk_start < char_index {
-                chunks.push(TextChunk {
-                    text: line.slice(chunk_start, char_index),
-                    start_index: chunk_start,
-                    end_index: char_index,
-                });
-                chunk_start = char_index;
-                current_width = 0;
-            }
-            wrap_opportunity = None;
-        }
-
-        // Only merged segments can be split further. An indivisible grapheme
-        // overflows alone rather than recursing without progress.
-        if grapheme_width > max_width && grapheme_ranges(grapheme.units()).nth(1).is_some() {
-            let sub_chunks = word_wrap_line(grapheme, max_width, None);
-            for sub_chunk in &sub_chunks[..sub_chunks.len() - 1] {
-                chunks.push(TextChunk {
-                    text: sub_chunk.text.clone(),
-                    start_index: char_index + sub_chunk.start_index,
-                    end_index: char_index + sub_chunk.end_index,
-                });
-            }
-            let last = sub_chunks.last().expect("word wrap always returns a chunk");
-            chunk_start = char_index + last.start_index;
-            current_width = visible_width(&last.text);
-            wrap_opportunity = None;
-            continue;
-        }
-
-        current_width += grapheme_width;
-
-        if let Some(next) = segments.get(index + 1) {
-            let next_is_whitespace = is_whitespace_char(&next.text);
-            if is_whitespace && (is_paste_marker(&next.text) || !next_is_whitespace) {
-                wrap_opportunity = Some((next.index, current_width));
-            } else if !is_whitespace && !next_is_whitespace {
-                let is_cjk = !is_paste_marker(grapheme) && scalar_values(grapheme).any(is_cjk_break);
-                let next_is_cjk = !is_paste_marker(&next.text) && scalar_values(&next.text).any(is_cjk_break);
-                if is_cjk || next_is_cjk {
-                    wrap_opportunity = Some((next.index, current_width));
-                }
-            }
-        }
-    }
-
-    chunks.push(TextChunk {
-        text: line.slice(chunk_start, line.len()),
-        start_index: chunk_start,
-        end_index: line.len(),
-    });
-    chunks
 }
 
 impl Default for EditorState {
