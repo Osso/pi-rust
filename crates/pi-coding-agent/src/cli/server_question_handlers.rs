@@ -161,6 +161,13 @@ fn prepare_direct_answer(worker: &SharedWorker, question_id: &JsString, answers:
 
 fn record_direct_answer(worker: &SharedWorker, question_id: &JsString, answers: &JsObject, question: JsObject) {
     let mut worker = worker.lock().expect("worker state lock");
+    if let Some(dialog_id) = worker
+        .direct_questions
+        .get(question_id)
+        .map(|direct| direct.dialog_id.clone())
+    {
+        super::server_worker::dismiss_answered_dialog(&mut worker, &dialog_id);
+    }
     worker.direct_questions.shift_remove(question_id);
     worker.answered_direct_questions.insert(
         question_id.clone(),

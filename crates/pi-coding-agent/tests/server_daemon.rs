@@ -1355,6 +1355,70 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
     }
 }
 
+/// A question answered through `answer_question` (phone, inbox, another desktop) must close the
+/// dialog in every attached client, or their chat view keeps it open and hides later questions.
+#[tokio::test]
+async fn answer_question_dismisses_the_dialog_in_attached_clients() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let mut inbox = tokio::io::BufReader::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    daemon_data(daemon_request(&mut inbox, json!({"id":"list","type":"list_questions"})).await);
+    daemon_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"Ask one question."}),
+    )
+    .await;
+    let (request, _) = provider.request().await;
+    reply_with_tool(
+        request,
+        "remote-answer",
+        "ask_questions",
+        json!({"blocking":true,"questions":[{"question":"Answered elsewhere?"}]}),
+        None,
+    )
+    .await;
+    let dialog = daemon_event(&mut client, |event| event["event"]["method"] == "questions").await["event"].clone();
+    let pending = daemon_event(&mut inbox, |event| {
+        event["question"]["toolCallId"] == "remote-answer" && event["question"]["state"] == "pending"
+    })
+    .await;
+    let answered = daemon_data(
+        daemon_request(
+            &mut inbox,
+            json!({"id":"answer","type":"answer_question","questionId":pending["question"]["questionId"],"answers":{"Answered elsewhere?":"Yes"}}),
+        )
+        .await,
+    );
+    assert_eq!(answered["delivery"], "accepted");
+    let (request, _) = provider.request().await;
+    reply_with_tool(
+        request,
+        "finish",
+        "end_turn",
+        json!({"reason":"done"}),
+        Some("Answered."),
+    )
+    .await;
+    let first = daemon_event(&mut client, |event| {
+        event["event"]["type"] == "extension_ui_dismiss" || event["event"]["type"] == "agent_end"
+    })
+    .await;
+    assert_eq!(
+        first["event"],
+        json!({"type":"extension_ui_dismiss","id":dialog["id"]}),
+        "the controller must receive the dismissal before the turn ends"
+    );
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn native_gap_worker_exit_cancels_pending_question() {
     use serde_json::json;

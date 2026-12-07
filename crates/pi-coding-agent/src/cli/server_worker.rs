@@ -542,8 +542,14 @@ pub(super) fn question_key(session_id: &JsString, dialog_id: &JsString) -> JsStr
     JsString::join([session_id.clone(), dialog_id.clone()], ":")
 }
 
+/// Tells every attached client to close dialog `id` once it is answered, whichever client
+/// answered it (the controller, or `answer_question` from an inbox or phone).
 pub(super) fn dismiss_answered_dialog(worker: &mut Worker, id: &JsString) {
-    if worker.pending_dialogs.shift_remove(id).is_some() {
+    let was_pending = worker.pending_dialogs.shift_remove(id).is_some();
+    let is_question = worker
+        .direct_questions
+        .contains_key(&question_key(&worker.session_id, id));
+    if was_pending || is_question {
         let event = JsValue::object([
             ("type", JsValue::String("extension_ui_dismiss".into())),
             ("id", JsValue::String(id.clone())),
