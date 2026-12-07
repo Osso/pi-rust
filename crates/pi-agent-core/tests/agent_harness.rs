@@ -339,3 +339,202 @@ async fn request_snapshot_refreshes_after_turn_and_defers_pending_mutations() {
     assert!(second.contains("pending"));
     assert!(second.contains("follow"));
 }
+
+fn deferred_user(text: &str) -> pi_agent_core::AgentMessage {
+    pi_agent_core::AgentMessage::from(pi_ai::types::UserMessage {
+        role: pi_ai::types::UserRole::Tag,
+        content: pi_ai::types::UserContent::Text(text.into()),
+        timestamp: 0.0,
+        input_source: None,
+        provider_native: None,
+    })
+}
+
+#[tokio::test]
+async fn flushes_deferred_writes_on_prompt_preparation_failure() {
+    for queue_failure in [true, false] {
+        let harness = harness();
+        let message = deferred_user("deferred before failure");
+        let error = || AgentHarnessError::new(AgentHarnessErrorCode::Auth, "preparation rejected");
+        if queue_failure {
+            harness.next_turn("queued request".into(), None).await.unwrap();
+            let writer = harness.clone();
+            let deferred = message.clone();
+            let _remove = harness.subscribe(Arc::new(move |event, _| {
+                let writer = writer.clone();
+                let deferred = deferred.clone();
+                Box::pin(async move {
+                    if matches!(event, HarnessEvent::QueueUpdate { next_turn, .. } if next_turn.is_empty()) {
+                        writer.append_message(deferred).await?;
+                        return Err(error());
+                    }
+                    Ok(())
+                })
+            }));
+        } else {
+            let writer = harness.clone();
+            let deferred = message.clone();
+            let _remove = harness.on(
+                HarnessHookKind::BeforeAgentStart,
+                Arc::new(move |_| {
+                    let writer = writer.clone();
+                    let deferred = deferred.clone();
+                    Box::pin(async move {
+                        writer.append_message(deferred).await?;
+                        Err(error())
+                    })
+                }),
+            );
+        }
+        let failure = harness.prompt("request".into(), None).await.unwrap_err();
+        assert_eq!(failure.code, AgentHarnessErrorCode::Auth);
+        assert_eq!(failure.message, "preparation rejected");
+        assert_eq!(harness.phase(), AgentHarnessPhase::Idle);
+        assert_eq!(harness.session().build_context().await.unwrap().messages, vec![message]);
+    }
+}
+
+async fn seed_turns(harness: &AgentHarness, count: usize) -> Vec<JsString> {
+    let mut assistant_ids = Vec::new();
+    for index in 0..count {
+        harness
+            .session()
+            .append_message(deferred_user(&format!("request {index}")))
+            .await
+            .unwrap();
+        let answer = pi_ai::providers::faux::faux_assistant_message(format!("answer {index}"), Default::default());
+        assistant_ids.push(
+            harness
+                .session()
+                .append_message(pi_agent_core::AgentMessage::Assistant(Box::new(answer)))
+                .await
+                .unwrap(),
+        );
+    }
+    assistant_ids
+}
+
+fn queue_structural_write(
+    harness: &AgentHarness,
+    event_kind: &'static str,
+    message: pi_agent_core::AgentMessage,
+) -> Unsubscribe {
+    let writer = harness.clone();
+    harness.subscribe(Arc::new(move |event, _| {
+        let writer = writer.clone();
+        let message = message.clone();
+        Box::pin(async move {
+            if event.kind() == event_kind {
+                assert_ne!(writer.phase(), AgentHarnessPhase::Idle);
+                writer.append_message(message.clone()).await?;
+                assert!(
+                    !writer
+                        .session()
+                        .get_entries()
+                        .await
+                        .unwrap()
+                        .iter()
+                        .any(|entry| entry.message() == Some(&message))
+                );
+            }
+            Ok(())
+        })
+    }))
+}
+
+#[tokio::test]
+async fn flushes_tree_listener_writes_before_idle() {
+    let harness = harness();
+    let ids = seed_turns(&harness, 2).await;
+    let message = deferred_user("tree listener write");
+    let _remove = queue_structural_write(&harness, "session_tree", message.clone());
+    let result = harness.navigate_tree(ids[0].clone(), None).await.unwrap();
+    assert!(!result.cancelled);
+    assert_eq!(harness.phase(), AgentHarnessPhase::Idle);
+    let branch = harness.session().get_branch(None).await.unwrap();
+    assert_eq!(branch[1].id(), &ids[0]);
+    assert_eq!(branch[2].message(), Some(&message));
+    assert_eq!(branch.len(), 3);
+}
+
+#[tokio::test]
+async fn navigation_persists_only_truthy_option_labels() {
+    for (summary, option_label) in [
+        (true, Some("option label")),
+        (false, Some("option label")),
+        (true, Some("")),
+        (false, None),
+    ] {
+        let harness = harness();
+        let ids = seed_turns(&harness, 2).await;
+        let _remove = harness.on(
+            HarnessHookKind::SessionBeforeTree,
+            Arc::new(move |_| {
+                Box::pin(async move {
+                    Ok(Some(HarnessHookResult::SessionBeforeTree(SessionBeforeTreeResult {
+                        summary: summary.then(|| ("provided summary".into(), None)),
+                        label: Some("hook label".into()),
+                        ..Default::default()
+                    })))
+                })
+            }),
+        );
+        let result = harness
+            .navigate_tree(
+                ids[0].clone(),
+                Some(NavigateTreeOptions {
+                    label: option_label.map(Into::into),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap();
+        assert!(!result.cancelled);
+        assert_eq!(result.summary_entry.is_some(), summary);
+        let target = result.summary_entry.as_ref().map_or(&ids[0], |entry| entry.id());
+        let expected = option_label.filter(|label| !label.is_empty()).map(JsString::from);
+        assert_eq!(harness.session().get_label(target).await.unwrap(), expected);
+        if summary {
+            assert_eq!(harness.session().get_label(&ids[0]).await.unwrap(), None);
+        }
+        let entries = harness.session().get_entries().await.unwrap();
+        assert_eq!(
+            entries.iter().filter(|entry| entry.kind() == "label").count(),
+            usize::from(expected.is_some())
+        );
+    }
+}
+
+#[tokio::test]
+async fn flushes_compaction_listener_writes_before_idle() {
+    let harness = harness();
+    let ids = seed_turns(&harness, 12).await;
+    let first_kept_entry_id = ids[2].clone();
+    let _remove_hook = harness.on(
+        HarnessHookKind::SessionBeforeCompact,
+        Arc::new(move |_| {
+            let first_kept_entry_id = first_kept_entry_id.clone();
+            Box::pin(async move {
+                Ok(Some(HarnessHookResult::SessionBeforeCompact {
+                    cancel: false,
+                    compaction: Some(HarnessCompactResult {
+                        summary: "provided summary".into(),
+                        first_kept_entry_id,
+                        tokens_before: 100.0,
+                        details: None,
+                        duration_ms: None,
+                    }),
+                }))
+            })
+        }),
+    );
+    let message = deferred_user("compaction listener write");
+    let _remove = queue_structural_write(&harness, "session_compact", message.clone());
+    let result = harness.compact(None).await.unwrap();
+    assert_eq!(result.summary, "provided summary");
+    assert_eq!(harness.phase(), AgentHarnessPhase::Idle);
+    let entries = harness.session().get_entries().await.unwrap();
+    assert_eq!(entries.len(), 26);
+    assert_eq!(entries[24].kind(), "compaction");
+    assert_eq!(entries[25].message(), Some(&message));
+}

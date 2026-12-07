@@ -1572,3 +1572,93 @@ impl Models for ScriptedModels {
         Box::pin(async move { Ok(response) })
     }
 }
+
+#[test]
+fn compaction_number_indices_preserve_empty_loop_results() {
+    let mut factory = EntryFactory::new();
+    let entries = [factory.message(user_message("request"), None)];
+    for (entry, start) in [
+        (f64::NAN, 0.0),
+        (0.0, f64::NAN),
+        (f64::NEG_INFINITY, 0.0),
+        (0.5, 1.0),
+        (-1.0, 0.0),
+        (0.0, f64::INFINITY),
+    ] {
+        assert_eq!(
+            find_turn_start_index(&entries, entry, start).unwrap(),
+            -1.0,
+            "entry={entry}, start={start}"
+        );
+    }
+    let negative_zero = find_turn_start_index(&entries, -0.0, 0.0).unwrap();
+    assert_eq!(negative_zero.to_bits(), (-0.0_f64).to_bits());
+    for (start, end) in [
+        (f64::NAN, 1.0),
+        (0.0, f64::NAN),
+        (f64::INFINITY, 1.0),
+        (0.0, f64::NEG_INFINITY),
+        (0.5, 0.0),
+        (-1.0, -2.0),
+        (-0.0, 0.0),
+        (1.0, 1.0),
+    ] {
+        let result = find_cut_point(&entries, start, end, 1.0).unwrap();
+        if start.is_nan() {
+            assert!(result.first_kept_entry_index.is_nan());
+        } else {
+            assert_eq!(
+                result.first_kept_entry_index.to_bits(),
+                start.to_bits(),
+                "start={start}, end={end}"
+            );
+        }
+        assert_eq!(result.turn_start_index, -1.0);
+        assert!(!result.is_split_turn);
+    }
+    assert_eq!(
+        find_cut_point(&[], 0.0, 0.0, 1.0).unwrap(),
+        CutPointResult {
+            first_kept_entry_index: 0.0,
+            turn_start_index: -1.0,
+            is_split_turn: false,
+        }
+    );
+}
+
+#[test]
+fn compaction_number_indices_report_missing_entries() {
+    let mut factory = EntryFactory::new();
+    let entries = [factory.message(user_message("request"), None)];
+    for (entry, start, expected) in [
+        (0.5, 0.0, "0.5"),
+        (1.0, 0.0, "1"),
+        (-1.0, -1.0, "-1"),
+        (f64::INFINITY, 0.0, "Infinity"),
+        (f64::NEG_INFINITY, f64::NEG_INFINITY, "-Infinity"),
+    ] {
+        let error = find_turn_start_index(&entries, entry, start).unwrap_err();
+        assert_eq!(error.name, "Error");
+        assert_eq!(
+            error.message,
+            JsString::from(format!("Missing session entry at index {expected}"))
+        );
+    }
+    for (start, end, expected) in [
+        (0.0, 1.5, "0.5"),
+        (0.0, 2.0, "1"),
+        (-1.0, 1.0, "-1"),
+        (0.0, f64::INFINITY, "Infinity"),
+        (0.5, 1.0, "0.5"),
+    ] {
+        let error = find_cut_point(&entries, start, end, 1.0).unwrap_err();
+        assert_eq!(error.name, "Error");
+        assert_eq!(
+            error.message,
+            JsString::from(format!("Missing session entry at index {expected}"))
+        );
+    }
+    let error = find_turn_start_index(&[], -0.0, 0.0).unwrap_err();
+    assert_eq!(error.name, "Error");
+    assert_eq!(error.message, "Missing session entry at index 0");
+}

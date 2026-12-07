@@ -561,3 +561,114 @@ async fn non_contiguous_proxy_index_is_an_explicit_protocol_error() {
         );
     }
 }
+
+async fn proxy_wire(status: u16, wire: &str) -> (Vec<AssistantMessageEvent>, AssistantMessage) {
+    let fetch = Arc::new(ScriptedFetch {
+        status,
+        status_text: "OK".into(),
+        chunks: wire.as_bytes().chunks(7).map(<[u8]>::to_vec).collect(),
+        requests: Arc::new(Mutex::new(vec![])),
+        honour_cancel: false,
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        collect(stream_proxy(
+            model(),
+            Context {
+                system_prompt: None,
+                messages: vec![],
+                tools: None,
+            },
+            options(fetch, None),
+        )),
+    )
+    .await
+    .expect("proxy must settle after EOF")
+}
+
+#[tokio::test]
+async fn proxy_processes_unterminated_event_and_ignores_done_marker() {
+    let terminal = json!({"type":"done","reason":"stop","usage":pi_ai::types::Usage::default()});
+    let wire = format!(
+        "data: {{\"type\":\"start\"}}\r\ndata: {{\"type\":\"text_start\",\"contentIndex\":0}}\ndata: [DONE]\ndata: {{\"type\":\"text_delta\",\"contentIndex\":0,\"delta\":\"hi\"}}\ndata: {{\"type\":\"text_end\",\"contentIndex\":0}}\ndata: {terminal}"
+    );
+    let (events, result) = proxy_wire(200, &wire).await;
+    assert!(matches!(
+        events.as_slice(),
+        [
+            AssistantMessageEvent::Start { .. },
+            AssistantMessageEvent::TextStart { .. },
+            AssistantMessageEvent::TextDelta { .. },
+            AssistantMessageEvent::TextEnd { .. },
+            AssistantMessageEvent::Done { .. }
+        ]
+    ));
+    assert_eq!(result.stop_reason, StopReason::Stop);
+    assert_eq!(result.error_message, None);
+    assert!(matches!(result.content.as_slice(), [pi_ai::types::AssistantContent::Text(text)] if text.text == "hi"));
+}
+
+#[tokio::test]
+async fn proxy_rejects_malformed_and_wrongly_shaped_sse_payloads() {
+    for (payload, expected) in [
+        (
+            "{bad-json",
+            "Invalid proxy SSE JSON payload: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+        ),
+        ("[]", "Invalid proxy SSE payload: expected JSON object with string type"),
+        (
+            "{\"type\":5}",
+            "Invalid proxy SSE payload: expected JSON object with string type",
+        ),
+    ] {
+        let (events, result) = proxy_wire(200, &format!("data: {payload}\n")).await;
+        assert_eq!(result.stop_reason, StopReason::Error);
+        assert_eq!(result.error_message, Some(expected.into()));
+        assert!(
+            matches!(events.as_slice(), [AssistantMessageEvent::Error { reason: ErrorReason::Error, error }] if error == &result)
+        );
+    }
+}
+
+#[tokio::test]
+async fn proxy_reports_missing_body_for_204_and_205() {
+    for status in [204, 205] {
+        let (events, result) = proxy_wire(status, "").await;
+        assert_eq!(result.stop_reason, StopReason::Error);
+        assert_eq!(result.error_message, Some("Proxy response body is missing".into()));
+        assert!(matches!(
+            events.as_slice(),
+            [AssistantMessageEvent::Error {
+                reason: ErrorReason::Error,
+                ..
+            }]
+        ));
+    }
+}
+
+#[tokio::test]
+async fn proxy_rejects_clean_eof_without_terminal_event() {
+    let partial = "data: {\"type\":\"start\"}\ndata: {\"type\":\"text_start\",\"contentIndex\":0}\ndata: {\"type\":\"text_delta\",\"contentIndex\":0,\"delta\":\"partial\"}\ndata: [DONE]\n";
+    for wire in ["", partial] {
+        let (events, result) = proxy_wire(200, wire).await;
+        assert_eq!(result.stop_reason, StopReason::Error);
+        assert_eq!(
+            result.error_message,
+            Some("Connection closed by proxy server before the response completed".into())
+        );
+        assert!(matches!(
+            events.last(),
+            Some(AssistantMessageEvent::Error {
+                reason: ErrorReason::Error,
+                ..
+            })
+        ));
+        if wire.is_empty() {
+            assert!(result.content.is_empty());
+        } else {
+            assert!(
+                matches!(result.content.as_slice(), [pi_ai::types::AssistantContent::Text(text)] if text.text == "partial")
+            );
+        }
+    }
+}

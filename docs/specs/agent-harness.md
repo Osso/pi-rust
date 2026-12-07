@@ -12,14 +12,14 @@ Whole-module map, proof levels and approved exclusions: [traceability](../portin
 
 ## Re-pin 258073c32 requirements
 
-- [ ] Flush deferred session writes when queue draining or `before_agent_start` fails
-  (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] Flush writes queued by listeners during tree navigation before the harness becomes idle
-  (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] Persist a truthy `navigateTree` option label on the created summary or target entry; ignore a
-  label returned only by the tree hook. Empty labels do not create entries
-  (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] Flush writes queued by listeners during `compact()` before the harness becomes idle
-  (native test missing; the oracle test was deleted in 5885d8c56).
+- [x] Flush deferred session writes when queue draining or `before_agent_start` fails.
+  Test: `agent_harness::flushes_deferred_writes_on_prompt_preparation_failure`.
+- [x] Flush writes queued by listeners during tree navigation before the harness becomes idle.
+  Test: `agent_harness::flushes_tree_listener_writes_before_idle`.
+- [x] Persist a truthy `navigateTree` option label on the created summary or target entry; ignore a
+  label returned only by the tree hook. Empty labels do not create entries.
+  Test: `agent_harness::navigation_persists_only_truthy_option_labels`.
+- [x] Flush writes queued by listeners during `compact()` before the harness becomes idle.
+  Test: `agent_harness::flushes_compaction_listener_writes_before_idle`.
 - [x] Collect branch-summary file operations from every abandoned-branch message and stored compaction/branch-summary details before token-budget selection; do not carry hook-generated details. Tests: `branch_summarization::tracks_files_from_the_whole_branch_before_applying_the_token_budget`, `...::carries_branch_summary_details_and_compaction_entries_into_preparation`, and the frozen branch-summary differential.
 - [x] Limit branch-summary output to 4096 tokens, further limited by a positive model output cap. A length stop fails with `Branch summary failed: generation hit the token cap and the summary is incomplete`. Tests: `branch_summarization::respects_the_model_output_cap_for_branch_summary_requests`, `...::returns_branch_summary_errors_for_failed_or_aborted_generations`, and the frozen branch-summary differential.

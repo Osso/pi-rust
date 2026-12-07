@@ -1969,6 +1969,15 @@ async fn restarts_unfinished_tool_call_before_requesting_the_model() {
             .count(),
         1
     );
+    let turns = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::TurnStart => Some(("start", 0)),
+            AgentEvent::TurnEnd { tool_results, .. } => Some(("end", tool_results.len())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(turns, vec![("start", 0), ("end", 1), ("start", 0), ("end", 0)]);
 }
 
 #[tokio::test]
