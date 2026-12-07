@@ -14,6 +14,7 @@ The grep tool searches files with ripgrep and returns formatted matches. This sp
 - [x] Preserve ripgrep line numbers for CRLF and bare-CR content. Normalize line text as the source does, truncate long lines, and keep the result within the shared byte cap.
 - [x] If ripgrep exits with code 2 without a match-limit stop, keep matches and report unsearchable paths. When the search stops at the match limit and has matches, keep the unsearchable-path notices ripgrep wrote before it was stopped. Show only the final 160 UTF-16 units of a long first error line and count later lines.
 - [x] Preserve literal backslashes in POSIX filename components. Normalize path separators, not filename characters.
+- [x] Sandboxed grep (bwrap profiles) shows the same match-limit and long-line notices as local grep, in the same order: match limit, byte limit, long lines.
 - [x] Keep missing-tool, invalid-pattern process, abort, and renderer behavior at the source boundary. Render errors only; preserve the existing warning details and expansion hint.
 
 ## How it works
@@ -29,6 +30,7 @@ The grep tool searches files with ripgrep and returns formatted matches. This sp
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/bwrap/operation_tests.rs::grep_notices_match_the_local_grep_text_and_order`: sandboxed grep notice text and order.
 - `crates/pi-coding-agent/tests/grep_rg.rs`: file and directory glob results, ripgrep arguments, missing binary, and ambient configuration behavior.
 - `crates/pi-coding-agent/tests/grep_rg.rs::grep_fractional_limits_and_trailing_context` — fractional and nonfinite limits, default and minimum limits, context flooring, exact trailing-context output and notice.
 - `crates/pi-coding-agent/tests/grep_rg.rs::grep_uses_real_ripgrep_argv_and_reports_missing_binary` — context cap, scripted match/context decoding, text over bytes, per-execution cached reads, code-2 errors and errors before limit stop, missing binary, and running-child abort.

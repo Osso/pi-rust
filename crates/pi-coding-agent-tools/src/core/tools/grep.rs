@@ -323,6 +323,20 @@ fn build_grep_result(
     text_result(output, (!details.is_empty()).then_some(Value::Object(details)))
 }
 
+/// Result notice for a reached match limit, shared with sandboxed grep.
+pub fn match_limit_notice(limit: f64) -> JsString {
+    js_format!(
+        "{} matches limit reached. Use limit={} for more, or refine pattern",
+        pi_js_compat::number::js_number_to_string(limit),
+        pi_js_compat::number::js_number_to_string(limit * 2.0)
+    )
+}
+
+/// Result notice for lines shortened to `GREP_MAX_LINE_LENGTH`, shared with sandboxed grep.
+pub fn lines_truncated_notice() -> JsString {
+    format!("Some lines truncated to {GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines").into()
+}
+
 fn grep_notices(
     matches: &MatchCollection,
     effective_limit: f64,
@@ -344,11 +358,7 @@ fn add_limit_notices(
     details: &mut Map,
 ) {
     if matches.match_limit_reached {
-        notices.push(js_format!(
-            "{} matches limit reached. Use limit={} for more, or refine pattern",
-            pi_js_compat::number::js_number_to_string(effective_limit),
-            pi_js_compat::number::js_number_to_string(effective_limit * 2.0)
-        ));
+        notices.push(match_limit_notice(effective_limit));
         details.insert("matchLimitReached".into(), json!(effective_limit));
     }
     if truncation.truncated {
@@ -367,9 +377,7 @@ fn add_line_and_search_notices(
     details: &mut Map,
 ) {
     if lines_truncated {
-        notices.push(
-            format!("Some lines truncated to {GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines").into(),
-        );
+        notices.push(lines_truncated_notice());
         details.insert("linesTruncated".into(), Value::Bool(true));
     }
     if !matches.search_errors.is_empty() {

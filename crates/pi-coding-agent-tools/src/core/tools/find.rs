@@ -307,12 +307,7 @@ fn format_custom_find_output(
         .map(|path| relativize_custom_result_path(path, search_path))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ToolError::new(error.message().clone()))?;
-    Ok(format_find_results(
-        relativized,
-        effective_limit,
-        result_limit_reached,
-        false,
-    ))
+    Ok(format_find_results(relativized, effective_limit, result_limit_reached))
 }
 
 fn format_fd_output(
@@ -346,12 +341,7 @@ fn format_fd_output(
     let result_limit_reached = relativized.len() as f64 > effective_limit;
     let visible_count = js_slice_index(effective_limit, relativized.len());
     relativized.truncate(visible_count);
-    Ok(format_find_results(
-        relativized,
-        effective_limit,
-        result_limit_reached,
-        true,
-    ))
+    Ok(format_find_results(relativized, effective_limit, result_limit_reached))
 }
 
 fn normalize_find_limit(limit: Option<f64>) -> f64 {
@@ -410,12 +400,7 @@ fn relativize_fd_result_path(result_path: &JsString, search_path: &JsString) -> 
     Ok(relative)
 }
 
-fn format_find_results(
-    paths: Vec<JsString>,
-    effective_limit: f64,
-    result_limit_reached: bool,
-    include_refine_hint: bool,
-) -> AgentToolResult {
+fn format_find_results(paths: Vec<JsString>, effective_limit: f64, result_limit_reached: bool) -> AgentToolResult {
     let raw_output = JsString::join(paths, "\n");
     let truncation = truncate_head(
         &raw_output,
@@ -429,14 +414,10 @@ fn format_find_results(
     let mut notices = Vec::new();
     if result_limit_reached {
         let limit = pi_js_compat::number::js_number_to_string(effective_limit);
-        notices.push(if include_refine_hint {
-            format!(
-                "{limit} results limit reached. Use limit={} for more, or refine pattern",
-                pi_js_compat::number::js_number_to_string(effective_limit * 2.0)
-            )
-        } else {
-            format!("{limit} results limit reached")
-        });
+        notices.push(format!(
+            "{limit} results limit reached. Use limit={} for more, or refine pattern",
+            pi_js_compat::number::js_number_to_string(effective_limit * 2.0)
+        ));
         details.insert("resultLimitReached".into(), json!(effective_limit));
     }
     if truncation.truncated {

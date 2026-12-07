@@ -250,21 +250,19 @@ pub(super) fn build_grep_notices(
     let mut notices = Vec::new();
     if let Some(limit) = details
         .get("matchLimitReached")
-        .filter(|value| value.as_f64().is_some_and(|limit| limit != 0.0))
+        .and_then(Value::as_f64)
+        .filter(|limit| *limit != 0.0)
     {
-        notices.push(js_format!(
-            "{} matches limit reached",
-            js_json::stringify_lossless(limit)
-        ));
-    }
-    if details.get("linesTruncated").and_then(Value::as_bool) == Some(true) {
-        notices.push("long lines truncated".into());
+        notices.push(crate::core::tools::grep::match_limit_notice(limit));
     }
     if truncation.truncated {
         notices.push(js_format!(
             "{} limit reached",
             pi_agent_core::harness::utils::format_size(DEFAULT_MAX_BYTES as f64)
         ));
+    }
+    if details.get("linesTruncated").and_then(Value::as_bool) == Some(true) {
+        notices.push(crate::core::tools::grep::lines_truncated_notice());
     }
     notices
 }

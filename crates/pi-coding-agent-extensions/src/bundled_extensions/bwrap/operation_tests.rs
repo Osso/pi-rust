@@ -310,6 +310,28 @@ fn zero_grep_limit_does_not_emit_a_notice() {
     assert!(build_grep_notices(details.as_object().unwrap(), &truncation).is_empty());
 }
 
+#[test]
+fn grep_notices_match_the_local_grep_text_and_order() {
+    let details = js_json::parse_lossless(r#"{"matchLimitReached":3,"linesTruncated":true}"#).unwrap();
+    let truncation = crate::core::tools::truncate::truncate_head(
+        "x".repeat(DEFAULT_MAX_BYTES + 1),
+        pi_agent_core::harness::utils::TruncationOptions {
+            max_lines: usize::MAX as f64,
+            max_bytes: DEFAULT_MAX_BYTES as f64,
+        },
+    );
+    assert!(truncation.truncated);
+    assert_eq!(
+        build_grep_notices(details.as_object().unwrap(), &truncation),
+        [
+            "3 matches limit reached. Use limit=6 for more, or refine pattern",
+            "10.0KB limit reached",
+            "Some lines truncated to 500 chars. Use read tool to see full lines",
+        ]
+        .map(JsString::from)
+    );
+}
+
 #[tokio::test]
 async fn signalled_worker_reports_null_exit_code() {
     use std::os::unix::fs::PermissionsExt;

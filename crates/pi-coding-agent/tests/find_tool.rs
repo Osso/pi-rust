@@ -179,19 +179,19 @@ fn find_custom_normalizes_limit_and_probes_one_extra_result() {
         (
             json!({"pattern":"*","limit":-2}),
             2.0,
-            "alpha\n\n[1 results limit reached]",
+            "alpha\n\n[1 results limit reached. Use limit=2 for more, or refine pattern]",
             Some(1),
         ),
         (
             json!({"pattern":"*","limit":0.9}),
             2.0,
-            "alpha\n\n[1 results limit reached]",
+            "alpha\n\n[1 results limit reached. Use limit=2 for more, or refine pattern]",
             Some(1),
         ),
         (
             json!({"pattern":"*","limit":2.9}),
             3.0,
-            "alpha\nbeta\n\n[2 results limit reached]",
+            "alpha\nbeta\n\n[2 results limit reached. Use limit=4 for more, or refine pattern]",
             Some(2),
         ),
         (json!({"pattern":"*","limit":3}), 4.0, "alpha\nbeta\ngamma", None),
@@ -211,7 +211,7 @@ fn find_custom_binary64_limits_have_explicit_slice_and_notice_semantics() {
         (
             f64::NEG_INFINITY,
             2.0,
-            "alpha\n\n[1 results limit reached]",
+            "alpha\n\n[1 results limit reached. Use limit=2 for more, or refine pattern]",
             Some(json!({"resultLimitReached":1})),
         ),
         (1e20, 1e20, "alpha\nbeta", None),
@@ -451,7 +451,9 @@ fn find_custom_combined_caps_keep_warning_order_and_metadata() {
     let result = execute(&tool, json!({"pattern":"*","limit":600.9})).unwrap();
     let output = text(&result).to_utf8().unwrap();
     assert!(
-        output.ends_with("\n\n[600 results limit reached. 10.0KB limit reached]"),
+        output.ends_with(
+            "\n\n[600 results limit reached. Use limit=1200 for more, or refine pattern. 10.0KB limit reached]"
+        ),
         "unexpected warning: {:?}",
         output.lines().last()
     );

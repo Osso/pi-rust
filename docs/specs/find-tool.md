@@ -60,6 +60,7 @@ Match the 258073c32 re-pin of `coding-agent/src/core/tools/find.ts` from 4f9e6f8
 - `crates/pi-coding-agent/tests/find_tool.rs::find_fd_reports_missing_command_and_exec_disappearance`: empty PATH directory and removal of a discovered executable.
 - `crates/pi-coding-agent/tests/find_tool.rs::find_rejects_deleted_ambient_cwd`: relative supplied cwd fails with the contextual native error.
 - `crates/pi-coding-agent/tests/find_tool.rs::find_custom_combined_caps_keep_warning_order_and_metadata`: both caps and exact truncation metadata.
+- `crates/pi-coding-agent/tests/find_tool.rs::find_custom_combined_caps_keep_warning_order_and_metadata`: custom glob operations (sandboxed find) emit the same refinement hint before the byte warning.
 - `crates/pi-coding-agent/tests/find_tool.rs::find_fd_combined_caps_emit_refinement_then_byte_warning`: normalized limit, doubled refinement hint and byte warning order.
 - `crates/pi-coding-agent/tests/tool_renderers.rs::find_renderer_reuses_call_component_and_recovers_from_incompatible_prior`: call slot identity, displayed text, error source and recovery.
 - `crates/pi-coding-agent/tests/tool_renderers.rs::find_renderer_reuses_result_for_collapsed_and_expanded_output`: result slot identity, exact hint spacing, expanded lines, error source and recovery.
