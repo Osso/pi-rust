@@ -4,19 +4,21 @@ Match frozen `agent-core/src/harness/env/nodejs.ts` at `4f9e6f8a4`, including sh
 
 ## Requirements
 
-- [ ] Normalize slashes and apply native JS lowercase before matching drive-letter Windows
-  System32/Sysnative bash.exe paths, including Unicode lowercase mappings
-  (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] Matching paths receive `-s` and command bytes on stdin, without an argv command. All other
-  shells receive `-c` plus the command argument
-  (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] Stdin commands permit embedded NUL and encode native text at the Node UTF-8 boundary. Argv
-  command validation remains unchanged (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] Large stdin writes run concurrently with output collection/process lifetime; source-ignored
-  pipe errors do not become execution failures (native test missing; the oracle test was deleted in 5885d8c56).
-- [ ] Child exit closes pending stdin writing even when descendants retain an input descriptor.
-  Output descriptors retain their existing EOF settlement semantics
-  (native test missing; the oracle test was deleted in 5885d8c56).
+- [x] Normalize slashes and apply native JS lowercase before matching drive-letter Windows
+  System32/Sysnative bash.exe paths, including Unicode lowercase mappings.
+  Test: `harness_env::legacy_shell_path_matching_selects_stdin_or_argv`.
+- [x] Matching paths receive `-s` and command bytes on stdin, without an argv command. All other
+  shells receive `-c` plus the command argument.
+  Test: `harness_env::legacy_shell_path_matching_selects_stdin_or_argv`.
+- [x] Stdin commands permit embedded NUL and encode native text at the Node UTF-8 boundary. Argv
+  command validation remains unchanged.
+  Test: `harness_env::legacy_shell_stdin_preserves_nul_and_encodes_raw_utf16`.
+- [x] Large stdin writes run concurrently with output collection/process lifetime. Ignored pipe
+  errors do not become execution failures.
+  Test: `harness_env::legacy_shell_large_stdin_runs_with_output_and_ignores_closed_pipe`.
+- [x] Child exit closes pending stdin writing even when descendants retain an input descriptor.
+  Output descriptors retain their existing EOF settlement semantics.
+  Test: `harness_env::legacy_shell_exit_closes_inherited_stdin_but_waits_for_output_eof`.
 
 ## Argument rejections
 
@@ -27,9 +29,8 @@ Match frozen `agent-core/src/harness/env/nodejs.ts` at `4f9e6f8a4`, including sh
 ## Implementation and proof
 
 [Node environment traceability](../porting/traceability/harness-nodejs-env.md).
-The Node environment has no native test yet for the legacy shell process matrix: System32/Sysnative/
-Unicode drive normalization, ordinary/raw/NUL/large commands, early pipe closure, inherited stdin
-after exit and nonmatching argv control.
+Native tests in `crates/pi-agent-core/tests/harness_env.rs` use executable fixtures with legacy
+shell names on Linux. They verify the actual arguments, input bytes, output and exit status.
 
 ## Exclusions
 

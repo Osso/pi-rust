@@ -645,3 +645,72 @@ fn tiny_bmp() -> Vec<u8> {
     buffer[56] = 0xff;
     buffer
 }
+
+async fn config_root_read(cwd: &str, root: &str, path: &JsString) -> Result<JsString, JsString> {
+    let definition = pi_coding_agent::core::tools::read::create_agent_config_read_tool_definition(cwd, root);
+    (definition.execute)("root-read".into(), json!({"path":path}), None, None, None)
+        .await
+        .map(|result| text(&result))
+        .map_err(|error| error.message)
+}
+
+#[tokio::test]
+async fn config_root_reads_use_canonical_paths_and_reject_escapes_before_access() {
+    use std::os::unix::fs::symlink;
+    let cwd = tempfile::tempdir().unwrap();
+    let root = cwd.path().join("allowed");
+    let sibling = cwd.path().join("allowed-sibling");
+    let alias = cwd.path().join("alias");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&sibling).unwrap();
+    std::fs::write(root.join("inside.txt"), "inside").unwrap();
+    std::fs::write(sibling.join("outside.txt"), "outside").unwrap();
+    symlink(&root, &alias).unwrap();
+    symlink(sibling.join("outside.txt"), root.join("escape.txt")).unwrap();
+    symlink(root.join("inside.txt"), root.join("inside-link.txt")).unwrap();
+    let cwd = cwd.path().to_str().unwrap();
+    let root = root.to_str().unwrap();
+    let alias = alias.to_str().unwrap();
+    for (root, path, expected) in [
+        (root, "allowed/inside.txt", "inside"),
+        (root, "allowed/inside-link.txt", "inside"),
+        (alias, "alias/inside.txt", "inside"),
+        ("", "allowed-sibling/outside.txt", "outside"),
+    ] {
+        assert_eq!(
+            config_root_read(cwd, root, &path.into()).await.unwrap(),
+            expected,
+            "{path}"
+        );
+    }
+    for path in [
+        "allowed/escape.txt",
+        "allowed-sibling/outside.txt",
+        "allowed/../allowed-sibling/outside.txt",
+    ] {
+        assert_eq!(
+            config_root_read(cwd, root, &path.into()).await.unwrap_err(),
+            format!("Read access denied: {path} resolves outside allowed roots")
+        );
+    }
+    assert_eq!(
+        config_root_read(cwd, root, &"allowed/missing.txt".into())
+            .await
+            .unwrap_err(),
+        format!("ENOENT: no such file or directory, realpath '{root}/missing.txt'")
+    );
+    let missing_root = format!("{cwd}/missing-root");
+    assert_eq!(
+        config_root_read(cwd, &missing_root, &"allowed/inside.txt".into())
+            .await
+            .unwrap_err(),
+        format!("ENOENT: no such file or directory, realpath '{missing_root}'")
+    );
+    let invalid = JsString::from("allowed/") + JsString::from_utf16(vec![0xd800, 0, 0xdfff]);
+    assert_eq!(
+        config_root_read(cwd, root, &invalid).await.unwrap_err(),
+        format!(
+            r"The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '{root}/\ud800\x00\udfff'"
+        )
+    );
+}

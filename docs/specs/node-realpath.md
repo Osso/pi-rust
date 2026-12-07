@@ -8,8 +8,8 @@ Shared filesystem authority for the frozen coding-agent tool callers. [Proof map
 - [x] Encode valid paths only at the OS boundary; decode returned path bytes with Node UTF-8 replacement.
 - [x] Preserve OS failures as native Error data: message, negative errno, code, realpath syscall and original API-specific path projection.
 - [x] Serialize mutation-queue key resolution and registration in source call order. Only ENOENT/ENOTDIR use the frozen resolved-path key.
-- [ ] Read config-root checks share the async authority (native test missing; the oracle test was
-  deleted in 5885d8c56).
+- [x] Read config-root checks share the async authority.
+  Test: `read_tool::config_root_reads_use_canonical_paths_and_reject_escapes_before_access`.
 - [x] ask_architect shares synchronous native lookup; its catch replaces lookup failures with the
   fixed tool message. Test: `session_coordination_tools::ask_architect_rejects_invalid_explicit_project_paths`.
 
@@ -24,5 +24,7 @@ Typed string inputs only; Windows filesystem behavior remains the recorded platf
 - `differential_write_queue`: nine actual frozen gated-operation scenarios, including NUL key rejection before pre-abort; a later independent native registration proves the same-file waiter passed async key resolution before releasing the active operation.
 - `file_mutation_queue`: queue regressions.
 - `node_realpath::shared_realpath_keeps_node_values_and_original_error_identity`: shared realpath
-  validation, including NUL with raw UTF-16 and long paths. No native test covers read config-root
-  checks or raw UTF-16 NUL rejection across local read, write, edit, ls and grep operations yet.
+  validation, including NUL with raw UTF-16 and long paths.
+- `read_tool::config_root_reads_use_canonical_paths_and_reject_escapes_before_access`: checks symlink
+  aliases, escapes, missing paths, and raw UTF-16 NUL diagnostics. No native test covers raw UTF-16
+  NUL rejection across all local read, write, edit, ls and grep operations yet.
