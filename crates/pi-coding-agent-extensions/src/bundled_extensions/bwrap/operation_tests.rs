@@ -220,6 +220,61 @@ fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     );
 }
 
+fn run_in_workspace(operation: &str, workspace: &Path, path: &str, content: Option<&str>) -> Result<Value, String> {
+    let mut payload = path_payload(&JsString::from(path));
+    payload.insert(
+        "workspace".into(),
+        Value::String(JsString::from(workspace.to_str().unwrap())),
+    );
+    if let Some(content) = content {
+        payload.insert("content".into(), Value::String(content.into()));
+    }
+    crate::bundled_extensions::bwrap::worker::run_operation_json(operation, &Value::Object(payload))
+        .map_err(|error| error.message.to_utf8().unwrap())
+}
+
+#[test]
+fn worker_writes_never_leave_the_workspace_through_paths_or_symlinks() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(workspace.join("inner")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("existing.txt"), "outside").unwrap();
+    symlink(&outside, workspace.join("dir_link")).unwrap();
+    symlink(outside.join("existing.txt"), workspace.join("file_link")).unwrap();
+    symlink(workspace.join("inner"), workspace.join("inner_link")).unwrap();
+
+    let outside_new = outside.join("new.txt");
+    let escapes = [
+        ("writeFile", "dir_link/new.txt", "sandbox path parent escapes workspace"),
+        ("writeFile", "file_link", "sandbox path symlink escapes workspace"),
+        (
+            "writeFile",
+            outside_new.to_str().unwrap(),
+            "sandbox path escapes workspace",
+        ),
+        ("writeFile", "../outside/new.txt", "sandbox path escapes workspace"),
+        ("mkdir", "dir_link/sub", "sandbox path parent escapes workspace"),
+    ];
+    for (operation, path, expected) in escapes {
+        let error = run_in_workspace(operation, &workspace, path, Some("x")).unwrap_err();
+        assert!(error.starts_with(expected), "{operation} {path}: {error}");
+    }
+    assert!(!outside_new.exists());
+    assert!(!outside.join("sub").exists());
+    assert_eq!(
+        std::fs::read_to_string(outside.join("existing.txt")).unwrap(),
+        "outside"
+    );
+
+    run_in_workspace("writeFile", &workspace, "inner_link/ok.txt", Some("inside")).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("inner/ok.txt")).unwrap(),
+        "inside"
+    );
+}
+
 #[test]
 fn zero_grep_limit_does_not_emit_a_notice() {
     let details = js_json::parse_lossless(r#"{"matchLimitReached":0}"#).unwrap();
