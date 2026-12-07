@@ -397,13 +397,37 @@ pub(super) async fn dispatch_builtin_pyrun_request(
         Ok("sessions.resume") => {
             let params = normalize_resume_session_params(Some(&request.params))?;
             let session_file = resolve_resume_session_file(&params, ctx)?;
-            let result = ctx.switch_session(session_file, None).await?;
+            let options = crate::core::extensions::types::SwitchSessionOptions {
+                with_session: None,
+                source_tool_result: active_tool_call_id
+                    .map(|tool_call_id| session_switch_tool_result(tool_call_id, &session_file)),
+            };
+            let result = ctx.switch_session(session_file, Some(options)).await?;
             Ok(Some(json!({
                 "cancelled": result.cancelled,
                 "resumed": !result.cancelled
             })))
         }
         _ => Ok(None),
+    }
+}
+
+/// The pyrun_eval result recorded in the outgoing transcript when `pi.sessions.resume` commits a
+/// switch: the outgoing session is torn down before the evaluation can return its own result.
+fn session_switch_tool_result(tool_call_id: &str, session_file: &JsString) -> pi_ai::types::ToolResultMessage {
+    pi_ai::types::ToolResultMessage {
+        role: pi_ai::types::ToolResultRole::Tag,
+        tool_call_id: tool_call_id.to_owned(),
+        tool_name: "pyrun_eval".to_owned(),
+        content: vec![pi_ai::types::ToolResultContent::Text(pi_ai::types::TextContent::new(
+            js_format!(
+                "Switched to session {}. Later output of this evaluation is not recorded here.",
+                session_file
+            ),
+        ))],
+        details: Some(json!({"sessionSwitched": true, "sessionPath": session_file})),
+        is_error: false,
+        timestamp: pi_ai::request::now_millis() as f64,
     }
 }
 

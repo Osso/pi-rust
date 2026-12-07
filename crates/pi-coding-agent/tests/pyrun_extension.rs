@@ -926,6 +926,70 @@ async fn dispatches_builtin_pi_requests() {
     assert_eq!(error.to_string(), "Pi capability is unavailable: unknown.method");
 }
 
+/// `pi.sessions.resume` hands the runtime the pyrun_eval result to record in the outgoing
+/// transcript when the switch commits (Supervisor answer to an ask_questions request, 2026-12-07).
+#[tokio::test]
+async fn sessions_resume_passes_the_eval_result_for_the_outgoing_transcript() {
+    use pi_coding_agent::core::extensions::types::{
+        ExtensionCommandContextActions, SessionTransitionResult, SwitchSessionOptions,
+    };
+    let mut harness = harness().await;
+    let cwd = harness.runner.create_context().cwd().unwrap();
+    let target = format!("{}/target.jsonl", js_json::encode_node_utf8(&cwd));
+    std::fs::write(
+        &target,
+        "{\"type\":\"session\",\"version\":3,\"id\":\"target-id\",\"timestamp\":\"2025-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\"}\n",
+    )
+    .unwrap();
+    let recorded: Arc<Mutex<Option<SwitchSessionOptions>>> = Arc::new(Mutex::new(None));
+    let record = Arc::clone(&recorded);
+    harness
+        .runner
+        .bind_command_context(Some(ExtensionCommandContextActions {
+            show_approval_selector: Arc::new(|| Ok(())),
+            show_sandbox_selector: Arc::new(|| Ok(())),
+            wait_for_idle: Arc::new(|| Box::pin(async {})),
+            new_session: Arc::new(|_| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+            fork: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+            navigate_tree: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+            switch_session: Arc::new(move |_, options| {
+                *record.lock().unwrap() = options;
+                Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })
+            }),
+            reload: Arc::new(|| Box::pin(async { Ok(()) })),
+            restart: Arc::new(|_| Box::pin(async { Ok(()) })),
+        }));
+    let dispatcher = Arc::clone(&harness.dispatcher);
+    let result = dispatcher(
+        PiRequest {
+            method: "sessions.resume".into(),
+            params: json!({"path": "target.jsonl"}),
+        },
+        harness.runner.create_context(),
+        None,
+        Some("eval-call".into()),
+    )
+    .await
+    .unwrap()
+    .expect("handled");
+    assert_eq!(result, json!({"cancelled": false, "resumed": true}));
+
+    let options = recorded.lock().unwrap().take().expect("switch options");
+    let message = options
+        .source_tool_result
+        .expect("eval result for the outgoing transcript");
+    assert_eq!(message.tool_call_id, "eval-call");
+    assert_eq!(message.tool_name, "pyrun_eval");
+    assert!(!message.is_error);
+    let TextOrImageContent::Text(text) = &message.content[0] else {
+        panic!("text result");
+    };
+    assert_eq!(
+        text.text,
+        format!("Switched to session {target}. Later output of this evaluation is not recorded here.")
+    );
+}
+
 async fn assert_builtin_command_dispatch(
     dispatcher: &pi_coding_agent::bundled_extensions::pyrun::eval_tool::PyrunPiRequestDispatcher,
     ctx: &pi_coding_agent::core::extensions::ExtensionContext,

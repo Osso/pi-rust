@@ -15,6 +15,7 @@ The resume-session tool selects a persisted session and asks the main session ru
 - [x] Pass a switch-options object for every successful target. `with_session` is optional; when present, send the trimmed starter prompt through its replacement context.
 - [x] Return the frozen cancelled/resumed state and terminating result. Preserve text-only renderer output and reuse compatible `Text` components; incompatible retained components return the native TypeError.
 - [x] When the switch commits (the outgoing session is torn down and the target runtime is created), append the success result for this tool call to the outgoing transcript, so it holds exactly one result for the call. A cancelled switch, or one that fails before it commits, records only its ordinary result or error (Supervisor answer to an ask_questions request, 2026-12-07).
+- [x] Pyrun's `pi.sessions.resume` uses the same mechanism: when its switch commits, the outgoing transcript records one `pyrun_eval` result, `Switched to session <path>. Later output of this evaluation is not recorded here.` It does not claim the evaluation finished (Supervisor answer to an ask_questions request, 2026-12-07). Test: `pyrun_extension::sessions_resume_passes_the_eval_result_for_the_outgoing_transcript` (the runtime append is covered by the `agent_session_runtime` tests above).
 
 ## How it works
 
