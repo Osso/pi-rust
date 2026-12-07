@@ -46,8 +46,8 @@ name = "suite_tools"
 path = "tests/suite_tools.rs"
 
 [[test]]
-name = "differential_node_env"
-path = "tests/differential_node_env.rs"
+name = "node_env"
+path = "tests/node_env.rs"
 
 [[test]]
 name = "process_env_reads"

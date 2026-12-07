@@ -1,58 +1,50 @@
 use pi_js_compat::js_json::{self, JsString};
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 #[test]
-fn spawn_argument_rejections_match_node_before_exec() {
+fn spawn_argument_validation_rejects_empty_files_and_embedded_nuls() {
+    let long_argument = JsString::from("x".repeat(115)) + JsString::from_utf16(vec![0xd800, 0]) + "tail";
+    let long_message = format!(
+        r"The argument 'args[0]' must be a string without null bytes. Received '{}\ud800\x00ta...",
+        "x".repeat(115)
+    );
     let cases = [
-        (JsString::from(""), vec![]),
-        (JsString::from("bad\0file"), vec!["bad\0argument".into()]),
+        (
+            JsString::from(""),
+            vec![],
+            Some("The argument 'file' cannot be empty. Received ''"),
+        ),
+        (
+            JsString::from("bad\0file"),
+            vec!["bad\0argument".into()],
+            Some(r"The argument 'file' must be a string without null bytes. Received 'bad\x00file'"),
+        ),
         (
             JsString::from("/bin/true"),
             vec!["first".into(), "second\0argument".into()],
+            Some(r"The argument 'args[1]' must be a string without null bytes. Received 'second\x00argument'"),
         ),
         (
             JsString::from("/bin/true"),
-            vec![JsString::from("x".repeat(115)) + JsString::from_utf16(vec![0xd800, 0]) + "tail"],
+            vec![long_argument],
+            Some(long_message.as_str()),
         ),
-        (JsString::from("/bin/true"), vec![JsString::from_utf16(vec![0xd800])]),
-        (JsString::from("/missing/unused"), vec![]),
+        (
+            JsString::from("/bin/true"),
+            vec![JsString::from_utf16(vec![0xd800])],
+            None,
+        ),
+        (JsString::from("/missing/unused"), vec![], None),
     ];
-    for (file, args) in cases {
+    for (file, args, message) in cases {
         let request = pi_js_compat::js_json!({"file":file,"args":args});
-        let mut child = Command::new("node")
-            .args([
-                "--input-type=commonjs",
-                "-e",
-                r"
-const {spawnSync} = require('node:child_process');
-const request = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-try {
-    spawnSync(request.file, request.args, {stdio:'ignore'});
-    console.log(JSON.stringify({ok:true}));
-} catch (error) {
-    const value = {name:error.name, message:error.message};
-    for (const key of Object.getOwnPropertyNames(error)) {
-        if (!['stack','name','message'].includes(key)) value[key] = error[key];
-    }
-    console.log(JSON.stringify({error:value, constructor:error.constructor.name, text:String(error)}));
-}
-",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(js_json::stringify_lossless(&request).as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let expected = js_json::parse_lossless(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+        let expected = match message {
+            Some(message) => pi_js_compat::js_json!({
+                "error": {"name": "TypeError", "message": message, "code": "ERR_INVALID_ARG_VALUE"},
+                "constructor": "TypeError",
+                "text": format!("TypeError [ERR_INVALID_ARG_VALUE]: {message}"),
+            }),
+            None => pi_js_compat::js_json!({"ok":true}),
+        };
         let actual = match pi_js_compat::node_child_process::validate_spawn_arguments(&file, &args) {
             Ok(()) => pi_js_compat::js_json!({"ok":true}),
             Err(error) => pi_js_compat::js_json!({

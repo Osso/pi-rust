@@ -1,3 +1,4 @@
+use nix::unistd::{Uid, User};
 use pi_js_compat::{
     js_json::{JsString, JsValueParts},
     node_error::NativeErrorClass,
@@ -6,36 +7,31 @@ use pi_js_compat::{
 use std::{ffi::OsString, os::unix::ffi::OsStringExt, process::Command};
 
 #[test]
-fn homedir_matches_node_environment_and_passwd_boundaries() {
-    for home in [
-        Some(OsString::from("/tmp/native-home")),
-        Some(OsString::new()),
-        None,
-        Some(OsString::from_vec(b"/tmp/\xff\xed\xa0\x80".to_vec())),
+fn homedir_uses_home_when_present_and_passwd_when_unset() {
+    let user = User::from_uid(Uid::effective())
+        .unwrap()
+        .expect("passwd entry for test user");
+    let passwd_home = user.dir.to_string_lossy();
+    for (home, expected) in [
+        (Some(OsString::from("/tmp/native-home")), "/tmp/native-home"),
+        (Some(OsString::new()), ""),
+        (None, passwd_home.as_ref()),
+        (Some(OsString::from_vec(b"/tmp/\xff\xed\xa0\x80".to_vec())), "/tmp/����"),
     ] {
         let mut native = Command::new(std::env::current_exe().unwrap());
         native.args(["--ignored", "--exact", "homedir_child", "--nocapture"]);
-        let mut source = Command::new("node");
-        source.args(["-e","const s=require('os').homedir();console.log('RESULT:'+JSON.stringify(Array.from({length:s.length},(_,i)=>s.charCodeAt(i))))"]);
-        for command in [&mut native, &mut source] {
-            command.env("USERPROFILE", "/not-the-posix-home");
-            if let Some(home) = &home {
-                command.env("HOME", home);
-            } else {
-                command.env_remove("HOME");
-            }
+        native.env("USERPROFILE", "/not-the-posix-home");
+        if let Some(home) = &home {
+            native.env("HOME", home);
+        } else {
+            native.env_remove("HOME");
         }
-        let result = |mut command: Command| {
-            let output = command.output().unwrap();
-            assert!(output.status.success(), "{:?}", output);
-            String::from_utf8(output.stdout)
-                .unwrap()
-                .lines()
-                .find_map(|line| line.strip_prefix("RESULT:"))
-                .unwrap()
-                .to_owned()
-        };
-        assert_eq!(result(native), result(source), "HOME {home:?}");
+        let output = native.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let result = stdout.lines().find_map(|line| line.strip_prefix("RESULT:")).unwrap();
+        let expected: Vec<u16> = expected.encode_utf16().collect();
+        assert_eq!(result, serde_json::to_string(&expected).unwrap(), "HOME {home:?}");
     }
 }
 #[test]
@@ -45,18 +41,30 @@ fn homedir_child() {
 }
 
 #[test]
-fn homedir_system_error_matches_node_error_data() {
-    for (errno, code, message) in [(-5, "EIO", "i/o error"), (-2, "ENOENT", "no such file or directory")] {
-        let script = format!(
-            "const E=require('internal/errors').codes.ERR_SYSTEM_ERROR;const e=new E({{errno:{errno},code:'{code}',message:'{message}',syscall:'uv_os_homedir'}});console.log(JSON.stringify({{text:String(e),message:e.message,code:e.code,info:e.info,errno:e.errno,syscall:e.syscall}}))"
-        );
-        let output = Command::new("node")
-            .args(["--expose-internals", "-e", &script])
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        let expected: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        let error = homedir_system_error(errno, code, message);
+fn homedir_system_error_preserves_binding_context() {
+    for (errno, code, description, message) in [
+        (
+            -5,
+            "EIO",
+            "i/o error",
+            "A system error occurred: uv_os_homedir returned EIO (i/o error)",
+        ),
+        (
+            -2,
+            "ENOENT",
+            "no such file or directory",
+            "A system error occurred: uv_os_homedir returned ENOENT (no such file or directory)",
+        ),
+    ] {
+        let expected = serde_json::json!({
+            "text": format!("SystemError [ERR_SYSTEM_ERROR]: {message}"),
+            "message": message,
+            "code": "ERR_SYSTEM_ERROR",
+            "info": {"errno": errno, "code": code, "message": description, "syscall": "uv_os_homedir"},
+            "errno": errno,
+            "syscall": "uv_os_homedir",
+        });
+        let error = homedir_system_error(errno, code, description);
         assert_eq!(error.constructor_class(), NativeErrorClass::SystemError);
         let JsValueParts::Object(value) = error.value().into_parts() else {
             panic!()

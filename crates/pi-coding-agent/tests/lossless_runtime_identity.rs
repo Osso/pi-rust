@@ -10,23 +10,14 @@ fn process_error_keeps_raw_message_until_display_boundary() {
 }
 
 #[test]
-fn runtime_incarnation_survives_lossless_json_and_node_roundtrip() {
+fn runtime_incarnation_survives_lossless_json_roundtrip() {
     let wire = r#"{"pid":1,"startTimeTicks":2,"incarnation":"run-\ud800\udfff\ud801"}"#;
     let value = parse_lossless(wire).unwrap();
     let identity: ProcessIdentity = from_value(&value).unwrap();
     let incarnation = identity.incarnation.clone().unwrap();
     assert_eq!(incarnation, value["incarnation"].as_string().unwrap().clone());
-    let output = std::process::Command::new("node")
-        .args([
-            "-e",
-            "process.stdout.write(JSON.stringify(JSON.parse(process.argv[1])))",
-            wire,
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
     assert_eq!(
         stringify_lossless(&to_value(&identity).unwrap()),
-        String::from_utf8(output.stdout).unwrap()
+        r#"{"pid":1,"startTimeTicks":2,"incarnation":"run-𐏿\ud801"}"#
     );
 }

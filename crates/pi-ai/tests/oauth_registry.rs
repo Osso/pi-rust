@@ -116,32 +116,50 @@ async fn builtin_response_handoff_preserves_utf16_tokens() {
 }
 
 #[test]
-fn outbound_json_form_and_header_match_node_without_mutating_tokens() {
+fn outbound_json_form_and_header_keep_boundary_values_without_mutating_tokens() {
     use pi_ai::auth::oauth::support::{form_encode, json_request, to_form_usv_string};
     use pi_js_compat::js_json::{JsObject, JsString, JsValue};
-    for units in [vec![65, 0xdfff], vec![65, 10], vec![65, 255], vec![0xd83d, 0xde00]] {
-        let output = std::process::Command::new("node").args(["-e",r"const units=JSON.parse(process.argv[1]);const text=String.fromCharCode(...units);let header=null;try{new Headers({authorization:text})}catch(e){header={name:e.name,message:e.message,code:e.code}};console.log(JSON.stringify({json:JSON.stringify({refresh_token:text}),form:new URLSearchParams({refresh_token:text}).toString(),header}));",&serde_json::to_string(&units).unwrap()]).output().unwrap();
-        assert!(output.status.success());
-        let source: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        let token = JsString::from_utf16(units.clone());
+    let cases = [
+        (
+            [65, 0xdfff],
+            r#"{"refresh_token":"A\udfff"}"#,
+            "refresh_token=A%EF%BF%BD",
+            Some(
+                "Cannot convert argument to a ByteString because the character at index 1 has a value of 57343 which is greater than 255.",
+            ),
+        ),
+        ([65, 10], r#"{"refresh_token":"A\n"}"#, "refresh_token=A%0A", None),
+        ([65, 255], r#"{"refresh_token":"Aÿ"}"#, "refresh_token=A%C3%BF", None),
+        (
+            [0xd83d, 0xde00],
+            r#"{"refresh_token":"😀"}"#,
+            "refresh_token=%F0%9F%98%80",
+            Some(
+                "Cannot convert argument to a ByteString because the character at index 0 has a value of 55357 which is greater than 255.",
+            ),
+        ),
+    ];
+    for (units, expected_json, expected_form, expected_header_error) in cases {
+        let token = JsString::from_utf16(units.to_vec());
         let body = JsValue::Object(JsObject::from_iter([(
             "refresh_token".into(),
             JsValue::String(token.clone()),
         )]));
         let request = json_request("http://localhost.invalid", body, false);
-        assert_eq!(String::from_utf8(request.body.unwrap()).unwrap(), source["json"]);
+        assert_eq!(String::from_utf8(request.body.unwrap()).unwrap(), expected_json);
         assert_eq!(
             form_encode(&[("refresh_token", &to_form_usv_string(&token))]),
-            source["form"]
+            expected_form
         );
         let credential = OAuthCredential::new(token, "unused", 0.0);
-        match pi_ai::request::header_value(&credential.refresh) {
-            Ok(_) => assert_eq!(source["header"], serde_json::Value::Null),
-            Err(error) => {
-                assert_eq!(error.name, source["header"]["name"].as_str().unwrap());
-                assert_eq!(error.message, source["header"]["message"].as_str().unwrap());
-                assert_eq!(error.code.as_deref(), source["header"]["code"].as_str());
-            }
+        let header = pi_ai::request::header_value(&credential.refresh);
+        if let Some(message) = expected_header_error {
+            let error = header.unwrap_err();
+            assert_eq!(error.name, "TypeError");
+            assert_eq!(error.message, message);
+            assert_eq!(error.code, None);
+        } else {
+            assert!(header.is_ok(), "{header:?}");
         }
         assert_eq!(credential.refresh.units(), units);
     }

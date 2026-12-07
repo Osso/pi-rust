@@ -9,12 +9,15 @@ use std::io;
 use std::path::PathBuf;
 
 #[test]
-fn pathless_close_and_eio_messages_match_nodes_uv_exception() {
-    for (syscall, path) in [("close", ""), ("open", "fixture")] {
-        let input = json!({"errno":-5,"syscall":syscall,"path":path});
-        let output=std::process::Command::new("node").args(["--expose-internals","-e",r"const p=JSON.parse(process.argv[1]);const {UVException}=require('internal/errors');const ctx={errno:p.errno,syscall:p.syscall};if(p.path)ctx.path=p.path;const e=new UVException(ctx);console.log(JSON.stringify({message:e.message,path:e.path??null}));"]).arg(input.to_string()).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let expected: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+fn eio_messages_omit_the_path_for_pathless_close() {
+    for (syscall, path, expected) in [
+        ("close", "", json!({"message": "EIO: i/o error, close", "path": null})),
+        (
+            "open",
+            "fixture",
+            json!({"message": "EIO: i/o error, open 'fixture'", "path": "fixture"}),
+        ),
+    ] {
         let record = node_fs_error_record(&io::Error::from_raw_os_error(5), syscall, &path.into());
         assert_eq!(json!({"message":record.message,"path":record.path}), expected);
     }
@@ -50,28 +53,30 @@ fn exists_sync_checks_node_encoded_paths_and_follows_symlinks() {
 }
 
 #[test]
-fn console_messages_match_node_inspection() {
+fn console_messages_escape_paths_and_format_spawnargs() {
+    let full_row = "    'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x',\n";
+    let folded_spawnargs = format!(
+        "'cargo',\n  spawnargs: [\n{}    'x', 'x', 'x', 'x',\n    ... 1 more item\n  ]",
+        full_row.repeat(8)
+    );
     let cases = [
-        ("plain", None),
-        ("single'quote", None),
-        ("both'\"quotes", None),
-        ("all'\"`quotes\n\t\u{0}\u{1b}", None),
-        ("cargo", Some(vec!["test".into(), "-p".into(), "pi-evals".into()])),
-        ("cargo", Some(vec!["x".into(); 101])),
+        ("plain", None, "'plain'"),
+        ("single'quote", None, r#""single'quote""#),
+        ("both'\"quotes", None, r#"`both'"quotes`"#),
+        ("all'\"`quotes\n\t\u{0}\u{1b}", None, r#"'all\'"`quotes\n\t\x00\x1B'"#),
+        (
+            "cargo",
+            Some(vec!["test".into(), "-p".into(), "pi-evals".into()]),
+            "'cargo',\n  spawnargs: [ 'test', '-p', 'pi-evals' ]",
+        ),
+        ("cargo", Some(vec!["x".into(); 101]), folded_spawnargs.as_str()),
     ];
-    for (path, args) in cases {
+    for (path, args, path_and_args) in cases {
         let record = node_fs_error_record(&io::Error::from_raw_os_error(2), "mkdir", &path.into());
-        let input = json!({"name":record.name,"message":record.message,"errno":record.errno,
-            "code":record.code,"syscall":record.syscall,"path":record.path,"args":args});
-        let node = std::process::Command::new("node")
-            .args(["-e", r"const p=JSON.parse(process.argv[1]); const e=Object.assign(new Error(p.message), {errno:p.errno,code:p.code,syscall:p.syscall,path:p.path}); e.stack=`${p.name}: ${p.message}\n    at fixture`; if(p.args!==null)e.spawnargs=p.args; console.log(require('node:util').inspect(e).replace('\n    at fixture',''));"])
-            .arg(input.to_string())
-            .output().unwrap();
-        assert!(node.status.success());
-        assert_eq!(
-            record.console_message(args.as_deref()) + "\n",
-            JsString::from(String::from_utf8(node.stdout).unwrap())
+        let expected = format!(
+            "Error: ENOENT: no such file or directory, mkdir '{path}' {{\n  errno: -2,\n  code: 'ENOENT',\n  syscall: 'mkdir',\n  path: {path_and_args}\n}}\n"
         );
+        assert_eq!(record.console_message(args.as_deref()) + "\n", JsString::from(expected));
     }
 }
 
@@ -149,7 +154,7 @@ fn removed_current_directory_error_has_node_message_and_pathless_own_fields() {
 }
 
 #[test]
-fn actual_vertical_tab_filesystem_error_console_matches_node() {
+fn filesystem_error_console_escapes_vertical_tab_in_the_path_field() {
     let directory = std::env::temp_dir().join(format!("pi-node-vt-{}", std::process::id()));
     fs::create_dir(&directory).unwrap();
     let fixture = Fixture(directory);
@@ -157,18 +162,15 @@ fn actual_vertical_tab_filesystem_error_console_matches_node() {
     fs::write(&file, "fixture").unwrap();
     let error = fs::create_dir(&file).unwrap_err();
     let record = node_fs_error_record(&error, "mkdir", &file.to_str().unwrap().into());
-    let node = std::process::Command::new("node")
-        .args(["-e", r"const fs=require('node:fs');const util=require('node:util');try{fs.mkdirSync(process.argv[1]);process.exitCode=1;}catch(e){e.stack=`${e.name}: ${e.message}\n    at fixture`;console.log(util.inspect(e).replace('\n    at fixture',''));}"])
-        .arg(&file).output().unwrap();
-    assert!(node.status.success());
-    assert_eq!(
-        record.console_message(None) + "\n",
-        JsString::from(String::from_utf8(node.stdout).unwrap())
+    let directory = fixture.0.to_str().unwrap();
+    let expected = format!(
+        "Error: EEXIST: file already exists, mkdir '{directory}/vertical\u{b}tab' {{\n  errno: -17,\n  code: 'EEXIST',\n  syscall: 'mkdir',\n  path: '{directory}/vertical\\x0Btab'\n}}\n"
     );
+    assert_eq!(record.console_message(None) + "\n", JsString::from(expected));
 }
 
 #[test]
-fn two_path_rename_and_copyfile_messages_match_node() {
+fn rename_and_copyfile_errors_show_both_paths() {
     let root = std::env::temp_dir().join(format!("pi-node-fs-dest-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let source = root.join("missing ' source");
@@ -178,13 +180,11 @@ fn two_path_rename_and_copyfile_messages_match_node() {
             "rename" => fs::rename(&source, &dest).unwrap_err(),
             _ => fs::copy(&source, &dest).map(|_| ()).unwrap_err(),
         };
-        let script = r"const fs=require('fs');const [op,s,d]=process.argv.slice(1);try{op==='rename'?fs.renameSync(s,d):fs.copyFileSync(s,d)}catch(e){console.log(JSON.stringify(e.message))}";
-        let output = std::process::Command::new("node")
-            .args(["-e", script, syscall, source.to_str().unwrap(), dest.to_str().unwrap()])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let expected: String = serde_json::from_slice(&output.stdout).unwrap();
+        let expected = format!(
+            "ENOENT: no such file or directory, {syscall} '{}' -> '{}'",
+            source.display(),
+            dest.display()
+        );
         let actual = node_fs_dest_error(
             &error,
             syscall,

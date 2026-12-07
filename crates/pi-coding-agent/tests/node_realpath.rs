@@ -1,36 +1,32 @@
 #![cfg(unix)]
 
 use pi_js_compat::js_json as json;
-use pi_js_compat::js_json::{self, JsString, JsValue};
+use pi_js_compat::js_json::{JsString, JsValue};
 use pi_js_compat::node_error::NativeNodeError;
 use pi_js_compat::node_fs::{realpath, realpath_sync_native};
 use std::os::unix::ffi::OsStringExt;
-use std::process::Command;
 
-const NODE_REALPATH: &str = r"
-const fs = require('node:fs');
-const [sync, path] = JSON.parse(process.argv[1]);
-(async () => {
-    try {
-        const value = sync ? fs.realpathSync.native(path) : await fs.promises.realpath(path);
-        console.log(JSON.stringify({ok:true, value}));
-    } catch (error) {
-        const properties = Object.fromEntries(Object.getOwnPropertyNames(error)
-            .filter(key => key !== 'stack').map(key => [key, error[key]]));
-        console.log(JSON.stringify({ok:false, value:{name:error.name, message:error.message, ...properties},
-            constructor:error.constructor.name, string:String(error)}));
-    }
-})();
-";
+fn expected_system_error(path: &str, errno: i32, code: &str, description: &str) -> JsValue {
+    let message = format!("{code}: {description}, realpath '{path}'");
+    json!({
+        "ok": false,
+        "value": {"name": "Error", "message": message.as_str(), "errno": errno,
+            "code": code, "syscall": "realpath", "path": path},
+        "constructor": "Error",
+        "string": format!("Error: {message}"),
+    })
+}
 
-fn node_result(sync: bool, path: &JsString) -> JsValue {
-    let request = js_json::stringify_lossless(&json!([sync, path]));
-    let output = Command::new("node")
-        .args(["-e", NODE_REALPATH, &request])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    js_json::parse_lossless(String::from_utf8(output.stdout).unwrap()).unwrap()
+fn expected_null_byte_error(received: JsString) -> JsValue {
+    let message =
+        JsString::from("The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received ")
+            + received;
+    json!({
+        "ok": false,
+        "value": {"name": "TypeError", "message": message.clone(), "code": "ERR_INVALID_ARG_VALUE"},
+        "constructor": "TypeError",
+        "string": JsString::from("TypeError [ERR_INVALID_ARG_VALUE]: ") + message,
+    })
 }
 
 fn native_result(result: Result<JsString, Box<NativeNodeError>>) -> JsValue {
@@ -42,7 +38,7 @@ fn native_result(result: Result<JsString, Box<NativeNodeError>>) -> JsValue {
 }
 
 #[tokio::test]
-async fn shared_realpath_keeps_node_values_and_original_error_identity() {
+async fn shared_realpath_keeps_path_values_and_original_error_identity() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("directory")).unwrap();
     std::fs::write(root.path().join("file"), "fixture").unwrap();
@@ -51,27 +47,59 @@ async fn shared_realpath_keeps_node_values_and_original_error_identity() {
     let raw_name = std::ffi::OsString::from_vec(b"raw-\xff".to_vec());
     std::fs::create_dir(root.path().join(&raw_name)).unwrap();
     std::os::unix::fs::symlink(&raw_name, root.path().join("raw-alias")).unwrap();
-    let prefix = JsString::from(root.path().to_str().unwrap()) + "/";
+    let prefix = format!("{}/", root.path().to_str().unwrap());
+    let canonical_root = root.path().canonicalize().unwrap();
+    let resolved_prefix = format!("{}/", canonical_root.to_str().unwrap());
+    let long_component = "x".repeat(140);
+    let long_received = format!("'{prefix}{long_component}");
+    const MAX_RECEIVED_UNITS: usize = 128;
+    let truncated = JsString::from_utf16(long_received.encode_utf16().take(MAX_RECEIVED_UNITS).collect());
+    let path = |suffix: &str| JsString::from(format!("{prefix}{suffix}"));
+    let success = |suffix: &str| json!({"ok": true, "value": format!("{resolved_prefix}{suffix}")});
     let cases = [
-        prefix.clone() + "directory",
-        prefix.clone() + "alias/../file",
-        prefix.clone() + "raw-alias",
-        prefix.clone() + "missing/deep/file",
-        prefix.clone() + "file/child",
-        prefix.clone() + "loop",
-        prefix.clone() + "null\0path",
-        prefix.clone() + JsString::from_utf16(vec![0xd800]) + "\0path",
-        prefix + "x".repeat(140) + "🐱\0path",
+        (path("directory"), success("directory")),
+        (path("alias/../file"), success("file")),
+        (path("raw-alias"), success("raw-�")),
+        (
+            path("missing/deep/file"),
+            expected_system_error(
+                &format!("{prefix}missing/deep/file"),
+                -2,
+                "ENOENT",
+                "no such file or directory",
+            ),
+        ),
+        (
+            path("file/child"),
+            expected_system_error(&format!("{prefix}file/child"), -20, "ENOTDIR", "not a directory"),
+        ),
+        (
+            path("loop"),
+            expected_system_error(
+                &format!("{prefix}loop"),
+                -40,
+                "ELOOP",
+                "too many symbolic links encountered",
+            ),
+        ),
+        (
+            path("null\0path"),
+            expected_null_byte_error(format!(r"'{prefix}null\x00path'").into()),
+        ),
+        (
+            JsString::from(prefix.as_str()) + JsString::from_utf16(vec![0xd800]) + "\0path",
+            expected_null_byte_error(format!(r"'{prefix}\ud800\x00path'").into()),
+        ),
+        (
+            path(&format!("{long_component}🐱\0path")),
+            expected_null_byte_error(truncated + "..."),
+        ),
     ];
-    for path in cases {
-        assert_eq!(
-            native_result(realpath(&path).await),
-            node_result(false, &path),
-            "async {path:?}"
-        );
+    for (path, expected) in cases {
+        assert_eq!(native_result(realpath(&path).await), expected, "async {path:?}");
         assert_eq!(
             native_result(realpath_sync_native(&path)),
-            node_result(true, &path),
+            expected,
             "sync native {path:?}"
         );
     }

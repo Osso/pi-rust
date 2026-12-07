@@ -35,27 +35,7 @@ fn group(child: &tokio::process::Child) -> PrivateGroup {
 #[tokio::test]
 async fn overflow_uses_requested_sigterm_and_closes_pipes_before_the_child_trap() {
     let root = tempfile::tempdir().unwrap();
-    let source_marker = root.path().join("source.json");
     let native_marker = root.path().join("native.json");
-    let javascript = "require('node:child_process').execFile('/usr/bin/python3',['-c',process.argv[1],process.argv[2]],{maxBuffer:1024},error=>{if(!error)process.exit(7);process.stdout.write(JSON.stringify({code:error.code}));});";
-    let source = tokio::process::Command::new("node")
-        .args(["-e", javascript, WRITER])
-        .arg(&source_marker)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    let _source_group = group(&source);
-    let output = tokio::time::timeout(Duration::from_secs(5), source.wait_with_output())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let source_error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(source_error["code"], "ERR_CHILD_PROCESS_STDIO_MAXBUFFER");
-    let expected: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(source_marker).unwrap()).unwrap();
-    assert_eq!(expected, serde_json::json!({"signal":"SIGTERM","stdoutClosed":true}));
     let mut child = tokio::process::Command::new("/usr/bin/python3")
         .args(["-c", WRITER])
         .arg(&native_marker)
@@ -75,7 +55,7 @@ async fn overflow_uses_requested_sigterm_and_closes_pipes_before_the_child_trap(
     assert_eq!(output.stopped, Some(CaptureStop::StdoutLimit));
     let actual: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(native_marker).expect("requested TERM trap must run")).unwrap();
-    assert_eq!(actual, expected);
+    assert_eq!(actual, serde_json::json!({"signal":"SIGTERM","stdoutClosed":true}));
     let kill_marker = root.path().join("kill.json");
     let mut child = tokio::process::Command::new("/usr/bin/python3")
         .args(["-c", WRITER])

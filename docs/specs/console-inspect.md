@@ -24,14 +24,14 @@ SDK examples use the shared Node IO/argument inspection authority in `pi-js-comp
 
 ## Tests asserting this spec
 
-- `crates/pi-js-compat/tests/console_inspect.rs`: `console_log_colors_follow_node_for_pipe_and_terminal_stdout` checks automatic color selection for a pipe and a pty.
+- `crates/pi-js-compat/tests/console_inspect.rs`: `console_log_colors_respect_environment_and_stdout_terminal_status` checks automatic color selection for a pipe and a pty.
 - `crates/pi-coding-agent/tests/example_sdk_custom_model.rs`
 - `crates/pi-coding-agent/tests/example_sdk_skills.rs::sdk04_skill_and_diagnostic_console_values_have_node_formatting`: SDK04 skill-array and warning-object output, plain and colored.
 
 ## Known gaps (current cycle)
 
 - [x] Fourteen default-inspection cases plus13 IO regression cases pass at3129cc56; SDK02 full-output/error cases pass. SDK04 warning-object integration remains pending.
-- [x] TTY automatic-color behavior is ported and compared with Node on a pipe and a pty.
+- [x] TTY automatic-color behavior is ported and asserted with literal expected output on a pipe and a pty.
 - Recorded gaps: the win32 `getColorDepth` branch; Node's one-time `process.emitWarning` when `FORCE_COLOR` overrides `NO_COLOR`/`NODE_DISABLE_COLORS`; inherited `Object.prototype` names as `TERM`.
 
 ## Out of scope

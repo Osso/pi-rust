@@ -42,8 +42,8 @@ Agent-core exposes the typed filesystem, process-execution, compaction, and bran
 
 - `crates/pi-agent-core/tests/harness_errors.rs`
 - `crates/pi-agent-core/tests/compaction_errors.rs`
-- `crates/pi-agent-core/tests/differential_node_env.rs::native_node_filesystem_errors_keep_codes_messages_and_state` and `native_node_filesystem_read_and_mutation_failure_matrix` — metadata, FIFO, broken symlink, native read/create/write/list/canonicalize errors and file mutation state.
-- `crates/pi-agent-core/tests/differential_node_env.rs::native_node_execution_reports_missing_working_directory_and_merges_env` — merged environment and structured spawn failure.
+- `crates/pi-agent-core/tests/node_env.rs::native_node_filesystem_errors_keep_codes_messages_and_state` and `native_node_filesystem_read_and_mutation_failure_matrix` — metadata, FIFO, broken symlink, native read/create/write/list/canonicalize errors and file mutation state.
+- `crates/pi-agent-core/tests/node_env.rs::native_node_execution_reports_missing_working_directory_and_merges_env` — merged environment and structured spawn failure.
 
 ## Known gaps (current cycle)
 
