@@ -12,8 +12,6 @@ use crate::core::extensions::types::{
     BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, ExtensionApi, ExtensionCommandContext,
     ExtensionContext, HandlerError, NotifyType, SessionTreeEvent, ThinkingLevelSelectEvent,
 };
-use crate::core::session_history::read_session_custom_history_reverse;
-use crate::core::session_manager::KnownSessionEntry;
 use crate::modes::interactive::theme::ThemeColor;
 
 const DELEGATION_MODE_ENTRY: &str = "multi-agent-mode";
@@ -128,22 +126,9 @@ fn clear_editor(ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
 
 fn restore_delegation_mode(state: &DelegationState, ctx: &ExtensionContext) -> Result<(), HandlerError> {
     let session_manager = ctx.session_manager()?;
-    let history = read_session_custom_history_reverse(
-        session_manager.get_branch(None),
-        session_manager.get_session_file(),
-        DELEGATION_MODE_ENTRY,
-    );
-    for entry in history {
-        let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
-        let known = entry.known();
-        let Some(KnownSessionEntry::Custom(custom)) = known.as_deref() else {
-            continue;
-        };
-        if custom.custom_type != DELEGATION_MODE_ENTRY {
-            continue;
-        }
-        let Some(mode) = custom
-            .data
+    for data in session_manager.custom_entry_data_reverse(DELEGATION_MODE_ENTRY) {
+        let data = data.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
+        let Some(mode) = data
             .as_ref()
             .and_then(|data| data.get("mode"))
             .and_then(JsValue::as_string)

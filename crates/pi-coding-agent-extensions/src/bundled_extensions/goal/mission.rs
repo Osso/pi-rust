@@ -10,8 +10,6 @@ use crate::core::extensions::types::{
 };
 use crate::core::footer_data_provider::ExtensionStatus;
 use crate::core::readonly_session_manager::ReadonlySessionManager;
-use crate::core::session_history::read_session_custom_history_reverse;
-use crate::core::session_manager::KnownSessionEntry;
 
 use super::goal_presentation::goal_footer_status;
 use super::goal_state::{
@@ -112,17 +110,12 @@ fn mission_footer_status(mission: &Mission) -> JsString {
 }
 
 fn read_latest_mission(session: &ReadonlySessionManager) -> Result<Option<Mission>, HandlerError> {
-    let history =
-        read_session_custom_history_reverse(session.get_branch(None), session.get_session_file(), MISSION_ENTRY_TYPE);
-    for entry in history {
-        let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
-        if let Some(KnownSessionEntry::Custom(custom)) = entry.known().as_deref()
-            && custom.custom_type == MISSION_ENTRY_TYPE
-        {
-            return Ok(parse_mission(custom.data.as_ref()));
-        }
-    }
-    Ok(None)
+    let latest = session
+        .custom_entry_data_reverse(MISSION_ENTRY_TYPE)
+        .next()
+        .transpose()
+        .map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
+    Ok(latest.and_then(|data| parse_mission(data.as_ref())))
 }
 
 impl MissionController {

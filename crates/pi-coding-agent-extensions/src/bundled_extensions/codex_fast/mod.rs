@@ -10,8 +10,6 @@ use crate::core::extensions::types::{
     BeforeProviderRequestEvent, BoxFuture, ExtensionApi, ExtensionCommandContext, ExtensionContext, ExtensionUiContext,
     HandlerError, ModelSelectEvent, NotifyType, SessionTreeEvent,
 };
-use crate::core::session_history::read_session_custom_history_reverse;
-use crate::core::session_manager::KnownSessionEntry;
 
 const FAST_MODE_ENTRY: &str = "codex-fast-mode";
 const FAST_STATUS_KEY: &str = "codex-fast";
@@ -156,21 +154,10 @@ fn parse_persisted_service_tier(data: &JsValue) -> Option<PersistedServiceTier> 
 
 pub fn read_persisted_fast_mode(ctx: &ExtensionContext) -> Result<Option<PersistedServiceTier>, HandlerError> {
     let session_manager = ctx.session_manager()?;
-    let history = read_session_custom_history_reverse(
-        session_manager.get_branch(None),
-        session_manager.get_session_file(),
-        FAST_MODE_ENTRY,
-    );
-    for entry in history {
-        let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
-        let known = entry.known();
-        let Some(KnownSessionEntry::Custom(custom)) = known.as_deref() else {
-            continue;
-        };
-        if custom.custom_type != FAST_MODE_ENTRY {
-            continue;
-        }
-        let data = custom.data.clone().unwrap_or(JsValue::Null);
+    for data in session_manager.custom_entry_data_reverse(FAST_MODE_ENTRY) {
+        let data = data
+            .map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?
+            .unwrap_or(JsValue::Null);
         if let Some(tier) = parse_persisted_service_tier(&data) {
             return Ok(Some(tier));
         }

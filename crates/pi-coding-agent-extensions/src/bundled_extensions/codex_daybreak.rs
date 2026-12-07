@@ -10,8 +10,6 @@ use crate::core::extensions::types::{
     BeforeProviderRequestEvent, ExtensionApi, ExtensionContext, HandlerError, NotifyType,
 };
 use crate::core::footer_data_provider::ExtensionStatus;
-use crate::core::session_history::read_session_custom_history_reverse;
-use crate::core::session_manager::KnownSessionEntry;
 
 const DAYBREAK_ENTRY: &str = "codex-daybreak";
 const DAYBREAK_BLUE: &str = "daybreak_blue";
@@ -54,18 +52,9 @@ fn update_status(ctx: &ExtensionContext, enabled: bool, model: Option<&Model>) -
 
 fn read_persisted_program(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
     let manager = ctx.session_manager()?;
-    let history =
-        read_session_custom_history_reverse(manager.get_branch(None), manager.get_session_file(), DAYBREAK_ENTRY);
-    for entry in history {
-        let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
-        let known = entry.known();
-        let Some(KnownSessionEntry::Custom(custom)) = known.as_deref() else {
-            continue;
-        };
-        if custom.custom_type != DAYBREAK_ENTRY {
-            continue;
-        }
-        let Some(data) = custom.data.as_ref().and_then(JsValue::as_object) else {
+    for data in manager.custom_entry_data_reverse(DAYBREAK_ENTRY) {
+        let data = data.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
+        let Some(data) = data.as_ref().and_then(JsValue::as_object) else {
             continue;
         };
         match data.get("cyber") {
