@@ -367,6 +367,25 @@ fn no_themes_reports_saved_custom_theme_missing_and_applies_dark() {
     assert!(!outcome.stdout.contains("\x1b[38;2;18;52;86m"), "{text:?}");
 }
 
+/// The project-trust prompt runs on a worker thread before the TUI; `--no-themes` must apply there
+/// too, so the excluded custom accent never renders.
+#[test]
+fn no_themes_applies_to_the_project_trust_prompt() {
+    let fixture = fixture();
+    write_saved_custom_theme(&fixture);
+    std::fs::create_dir_all(fixture.work.join(".pi")).unwrap();
+    std::fs::write(fixture.work.join(".pi/settings.json"), "{}").unwrap();
+    let mut env = agent_environment(&fixture);
+    env.extend([("COLORTERM".into(), "truecolor".into()), ("NO_COLOR".into(), "".into())]);
+    let mut inputs = vec![input("Trust project folder?", "\r")];
+    inputs.extend(double_ctrl_c("to show full startup help and loaded resources."));
+    let outcome = run_under_pty(&fixture, &["--no-themes"], &env, &inputs);
+    let text = encode_node_utf8(&visible(&outcome.stdout));
+    assert_eq!(outcome.code, 0, "{text:?}");
+    assert!(text.contains("Trust project folder?"), "{text:?}");
+    assert!(!outcome.stdout.contains("\x1b[38;2;18;52;86m"), "{text:?}");
+}
+
 /// A saved custom theme starts a file watcher; startup must not fail because no local task set
 /// exists yet (QA round 17).
 #[test]

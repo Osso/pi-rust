@@ -7,7 +7,6 @@ use super::*;
 pub(super) struct ThemeState {
     pub(super) builtin: Option<JsObject>,
     pub(super) registered: indexmap::IndexMap<JsString, Arc<Theme>>,
-    discovery_disabled: bool,
     pub(super) current_theme_name: Option<JsString>,
     pub(super) global_theme: Option<Arc<Theme>>,
     pub(super) on_theme_change: Option<Rc<dyn Fn()>>,
@@ -51,13 +50,16 @@ pub fn with_theme<R>(f: impl FnOnce(&Theme) -> R) -> R {
     f(&theme)
 }
 
-/// Enable or disable unregistered custom theme discovery for the current UI thread.
+/// `--no-themes` for the whole process: startup prompts resolve themes on worker threads too.
+static THEME_DISCOVERY_DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Enable or disable unregistered custom theme discovery for the process.
 pub fn set_theme_discovery_enabled(enabled: bool) {
-    with_state(|state| state.discovery_disabled = !enabled);
+    THEME_DISCOVERY_DISABLED.store(!enabled, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn theme_discovery_enabled() -> bool {
-    with_state(|state| !state.discovery_disabled)
+    !THEME_DISCOVERY_DISABLED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Replace the registered theme set.
