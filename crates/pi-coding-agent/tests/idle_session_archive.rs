@@ -229,6 +229,57 @@ fn archive_restore_prefers_newer_plain_and_clears_metadata() {
     }
 }
 
+/// QA round 26: a directory at the restore path is not a restored transcript. Restore fails and
+/// keeps the archive and its metadata for a retry (session-archive.md).
+#[test]
+fn restore_keeps_the_archive_when_a_directory_occupies_the_restore_path() {
+    use pi_coding_agent::core::session_archive_storage::{archive_persisted_session, restore_archived_session};
+    use pi_coding_agent::core::session_control_db::read_session_metadata;
+    let temp = tempfile::tempdir().unwrap();
+    let (file, db, _) = idle_fixture(temp.path());
+    let plain = JsString::from(file.to_str().unwrap());
+    write_session_metadata(
+        &db,
+        &WritableSessionMetadata {
+            session_path: plain.clone(),
+            id: "idle-old".into(),
+            cwd: "/fixture-project".into(),
+            name: None,
+            parent_session_path: None,
+            archived_at: None,
+            is_archived: Some(false),
+            is_subagent: Some(false),
+            subagent_name: None,
+            model_provider: None,
+            model_id: None,
+            thinking_level: None,
+            created_at: "2020-01-01T00:00:00.000Z".into(),
+            modified_at: "2020-01-01T00:00:00.000Z".into(),
+            message_count: 1,
+            first_message: "archive fixture".into(),
+        },
+    )
+    .unwrap();
+    let archived = archive_persisted_session(&db, &plain).unwrap();
+    let compressed = std::fs::read(encode_node_path(&archived)).unwrap();
+    std::fs::create_dir(&file).unwrap();
+
+    let error = restore_archived_session(&db, &archived).unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        format!("Restored session file already exists: {}", file.display())
+    );
+    assert_eq!(std::fs::read(encode_node_path(&archived)).unwrap(), compressed);
+    assert_eq!(
+        read_session_metadata(&db, &archived).unwrap().unwrap().is_archived,
+        Some(true)
+    );
+    std::fs::remove_dir(&file).unwrap();
+    assert_eq!(restore_archived_session(&db, &archived).unwrap(), plain);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), CONTENT);
+}
+
 #[cfg(unix)]
 #[test]
 fn archive_and_restore_preserve_filesystem_and_decoder_errors() {

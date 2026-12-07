@@ -32,6 +32,9 @@ Deletion diagnostics match Node's Linux executable handling, including executabl
 - [x] `unarchive_session` restores the transcript and metadata, and returns the restored summary.
 - [x] Unarchive publishes the update events and reports `unarchive_failed` when restore fails;
   a failed restore publishes nothing and keeps the archive.
+- [x] Only a regular file at the restore path counts as an already restored transcript. A directory
+  or other occupant fails the restore and keeps the archive and its archived flag for a retry.
+  `idle_session_archive::restore_keeps_the_archive_when_a_directory_occupies_the_restore_path`.
 
 Tests: `server_daemon::native_gap_session_admin_updates_listing_and_disk` checks the archive
 response, archive listing ID, and restored transcript bytes.

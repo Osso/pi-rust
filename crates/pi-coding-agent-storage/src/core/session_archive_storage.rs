@@ -35,6 +35,11 @@ fn archive_io_error(cause: io::Error) -> SessionManagerError {
     }
     error(cause)
 }
+/// A finished restore leaves a transcript file; any other occupant (such as a directory) must not
+/// count as restored, or the archive would be removed with nothing to replace it.
+fn is_regular_file(path: &JsString) -> bool {
+    fs::metadata(encode_node_utf8(path)).is_ok_and(|metadata| metadata.is_file())
+}
 fn with_archive_suffix(path: &JsString) -> JsString {
     path.clone() + ARCHIVED_SESSION_SUFFIX
 }
@@ -59,7 +64,7 @@ pub fn restore_archived_session(db: &JsString, path: &JsString) -> Result<JsStri
         with_archive_suffix(&path)
     };
     let restored = without_archive_suffix(&archived);
-    if exists_sync(&restored) {
+    if is_regular_file(&restored) {
         if read_session_metadata(db, &archived)
             .map_err(control_db_error)?
             .is_some()
@@ -121,7 +126,7 @@ pub fn restore_archived_session_file(path: &JsString) -> Result<JsString, Sessio
     }
     let restored = without_archive_suffix(path);
     if !exists_sync(path) {
-        if exists_sync(&restored) {
+        if is_regular_file(&restored) {
             return Ok(restored);
         }
         return Err(SessionManagerError::new(
