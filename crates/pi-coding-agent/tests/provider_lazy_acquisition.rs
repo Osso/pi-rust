@@ -1,8 +1,19 @@
 use pi_ai::{
     api::lazy::lazy_api,
+    compat,
     request::{CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions},
-    types::{Context, Model},
-    utils::event_stream::AssistantMessageEventStream,
+    types::{
+        AssistantContent, AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason, Model, StopReason,
+        TextContent, ThinkingLevel,
+    },
+    utils::event_stream::{AssistantMessageEventStream, create_assistant_message_event_stream},
+};
+use pi_coding_agent::core::{
+    auth_storage::{AuthStatus, AuthStorage},
+    model_registry::{
+        ExtensionOAuthConfig, ModelRegistry, ProviderConfigInput, ProviderModelInput, ResolvedRequestAuth,
+        StreamSimpleFn,
+    },
 };
 use pi_js_compat::{
     abort::AbortReason,
@@ -11,9 +22,297 @@ use pi_js_compat::{
     node_error::{NativeErrorClass, NativeNodeError},
 };
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
+
+const PROVIDER: &str = "native-registry-dispatch";
+const OUTSIDE: &str = "native-registry-outside";
+const OUTSIDE_API: &str = "native-outside-api";
+
+fn oauth_config(name: &str) -> ExtensionOAuthConfig {
+    ExtensionOAuthConfig {
+        name: name.into(),
+        uses_callback_server: None,
+        login: Arc::new(|_| panic!("fixture does not start OAuth login")),
+        refresh_token: Arc::new(|_, _| panic!("fixture has no OAuth token to refresh")),
+        get_api_key: Arc::new(|_| panic!("fixture has no stored OAuth credentials")),
+        modify_models: None,
+    }
+}
+
+#[derive(Default)]
+struct DispatchCapture(Mutex<Option<JsValue>>);
+
+impl DispatchCapture {
+    fn reply_with(self: &Arc<Self>, text: &'static str) -> StreamSimpleFn {
+        let capture = self.clone();
+        Arc::new(move |model, context, options| {
+            let options = options.expect("dispatch options");
+            *capture.0.lock().unwrap() = Some(js_json!({
+                "model": model, "context": context,
+                "apiKey": options.stream.request.api_key,
+                "headers": options.stream.request.headers,
+                "temperature": options.stream.temperature,
+                "maxTokens": options.stream.max_tokens,
+                "reasoning": options.reasoning,
+            }));
+            let message = lifecycle_message(text);
+            let (sender, stream) = create_assistant_message_event_stream();
+            sender.push(AssistantMessageEvent::Start {
+                partial: message.clone(),
+            });
+            sender.push(AssistantMessageEvent::Done {
+                reason: DoneReason::Stop,
+                message,
+            });
+            sender.end(None);
+            Ok(stream)
+        })
+    }
+}
+
+fn lifecycle_message(text: &str) -> AssistantMessage {
+    let mut result = AssistantMessage::empty("openai-responses", PROVIDER, "one", 0.0);
+    result.content = vec![AssistantContent::Text(TextContent::new(text))];
+    result
+}
+
+fn lifecycle_model() -> JsValue {
+    js_json!({
+        "id":"one", "name":"One", "api":"openai-responses", "provider":PROVIDER,
+        "baseUrl":"https://fixture.invalid", "reasoning":false, "input":["text"],
+        "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},
+        "contextWindow":128, "maxTokens":32
+    })
+}
+
+fn lifecycle_context() -> JsValue {
+    js_json!({"systemPrompt":"", "messages":[{
+        "role":"user", "content":JsString::from("request-") + JsString::from_utf16(vec![0xd800]), "timestamp":1
+    }]})
+}
+
+async fn assert_lifecycle_dispatch(model: &Model, capture: &DispatchCapture, text: &str) {
+    for simple in [false, true] {
+        let header = JsString::from("caller-") + JsString::from_utf16(vec![0xd800]);
+        let mut options = StreamOptions {
+            temperature: Some(0.5),
+            max_tokens: Some(7.0),
+            ..Default::default()
+        };
+        options.request.api_key = Some("wire-key".into());
+        options.request.headers = Some([("X-Call".into(), Some(header.clone()))].into());
+        let context = js_json::from_value(&lifecycle_context()).unwrap();
+        let mut stream = if simple {
+            compat::stream_simple(
+                model.clone(),
+                context,
+                SimpleStreamOptions {
+                    stream: options,
+                    reasoning: Some(ThinkingLevel::High),
+                    ..Default::default()
+                },
+            )
+        } else {
+            compat::stream(model.clone(), context, options)
+        }
+        .expect("acquisition");
+        let reasoning = if simple { js_json!("high") } else { JsValue::Null };
+        let payload = capture.0.lock().unwrap().take().expect("registered provider request");
+        assert_eq!(
+            payload,
+            js_json!({
+                "model":lifecycle_model(), "context":lifecycle_context(), "apiKey":"wire-key",
+                "headers":{"X-Call":header}, "temperature":0.5, "maxTokens":7, "reasoning":reasoning,
+            })
+        );
+        let expected = lifecycle_message(text);
+        assert_eq!(
+            stream.next().await.unwrap().unwrap(),
+            AssistantMessageEvent::Start {
+                partial: expected.clone()
+            }
+        );
+        assert_eq!(
+            stream.next().await.unwrap().unwrap(),
+            AssistantMessageEvent::Done {
+                reason: DoneReason::Stop,
+                message: expected.clone()
+            }
+        );
+        assert!(stream.next().await.is_none());
+        assert_eq!(stream.result().await.unwrap(), expected);
+    }
+}
+
+fn oauth_name(registry: &ModelRegistry, provider: &str) -> Option<String> {
+    registry
+        .auth_storage()
+        .get_oauth_providers()
+        .into_iter()
+        .find(|oauth| oauth.id() == provider)
+        .map(|oauth| oauth.name().to_owned())
+}
+
+fn assert_outside_registration(registry: &ModelRegistry, present: bool) {
+    assert_eq!(compat::get_api_provider(OUTSIDE_API).is_some(), present);
+    assert_eq!(oauth_name(registry, OUTSIDE).as_deref(), present.then_some("Outside"));
+}
+
+async fn assert_registered_state(registry: &ModelRegistry, model: &Model, phase: &str, oauth: &str) {
+    let found = registry.find(PROVIDER, "one").expect("registered model");
+    assert_eq!(js_json::to_value(&found).unwrap(), lifecycle_model());
+    assert_eq!(oauth_name(registry, PROVIDER).as_deref(), Some(oauth));
+    assert_eq!(registry.get_provider_display_name(PROVIDER), oauth);
+    assert_eq!(
+        registry.get_provider_auth_status(PROVIDER),
+        AuthStatus {
+            configured: true,
+            source: Some("models_json_key".into()),
+            label: None,
+        }
+    );
+    assert!(registry.has_configured_auth(model).unwrap());
+    assert_eq!(
+        registry.get_api_key_for_provider(PROVIDER).await.unwrap(),
+        Some("config-key".into())
+    );
+    assert_eq!(
+        registry.get_api_key_and_headers(model).await.unwrap(),
+        ResolvedRequestAuth::Ok {
+            api_key: Some("config-key".into()),
+            headers: Some([("X-Phase".into(), Some(phase.into()))].into()),
+            env: None,
+        }
+    );
+}
+
+async fn assert_unregistered_state(registry: &ModelRegistry, model: &Model) {
+    assert!(registry.find(PROVIDER, "one").is_none());
+    assert_eq!(oauth_name(registry, PROVIDER), None);
+    assert_eq!(registry.get_provider_display_name(PROVIDER), PROVIDER);
+    assert_eq!(
+        registry.get_provider_auth_status(PROVIDER),
+        AuthStatus {
+            configured: false,
+            source: None,
+            label: None,
+        }
+    );
+    assert!(!registry.has_configured_auth(model).unwrap());
+    assert_eq!(registry.get_api_key_for_provider(PROVIDER).await.unwrap(), None);
+    assert_eq!(
+        registry.get_api_key_and_headers(model).await.unwrap(),
+        ResolvedRequestAuth::Ok {
+            api_key: None,
+            headers: None,
+            env: None,
+        }
+    );
+}
+
+async fn assert_builtin_restored(model: Model) {
+    let context = js_json::from_value(&lifecycle_context()).unwrap();
+    let mut stream =
+        compat::stream_simple(model, context, SimpleStreamOptions::default()).expect("built-in acquisition");
+    let result = stream.result().await.unwrap();
+    assert_eq!(result.stop_reason, StopReason::Error);
+    assert_eq!(
+        result.error_message.as_ref().unwrap(),
+        "No API key for provider: native-registry-dispatch"
+    );
+    assert_eq!(
+        stream.next().await.unwrap().unwrap(),
+        AssistantMessageEvent::Error {
+            reason: ErrorReason::Error,
+            error: result
+        }
+    );
+    assert!(stream.next().await.is_none());
+}
+
+#[tokio::test]
+async fn provider_dispatch_matrix_registered_lifecycle() {
+    tokio::time::timeout(std::time::Duration::from_secs(5), check_registry_dispatch_lifecycle())
+        .await
+        .unwrap();
+}
+
+async fn check_registry_dispatch_lifecycle() {
+    let registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
+    let outside = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
+    let capture = Arc::new(DispatchCapture::default());
+    outside
+        .register_provider(
+            OUTSIDE,
+            ProviderConfigInput {
+                api: Some(OUTSIDE_API.into()),
+                stream_simple: Some(capture.reply_with("outside")),
+                oauth: Some(oauth_config("Outside")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    registry.unregister_provider("never-registered").unwrap();
+    assert_outside_registration(&registry, true);
+
+    let definition: ProviderModelInput = js_json::from_value(&lifecycle_model()).unwrap();
+    registry
+        .register_provider(
+            PROVIDER,
+            ProviderConfigInput {
+                api: Some("openai-responses".into()),
+                base_url: Some("https://fixture.invalid".into()),
+                api_key: Some("config-key".into()),
+                headers: Some([("X-Phase".into(), "first".into())].into()),
+                models: Some(vec![definition]),
+                stream_simple: Some(capture.reply_with("first")),
+                oauth: Some(oauth_config("OAuth First")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let model = registry.find(PROVIDER, "one").unwrap();
+    assert_registered_state(&registry, &model, "first", "OAuth First").await;
+    assert_lifecycle_dispatch(&model, &capture, "first").await;
+
+    registry
+        .register_provider(
+            PROVIDER,
+            ProviderConfigInput {
+                api: Some("openai-responses".into()),
+                stream_simple: Some(capture.reply_with("second")),
+                headers: Some([("X-Phase".into(), "second".into())].into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_registered_state(&registry, &model, "second", "OAuth First").await;
+    assert_lifecycle_dispatch(&model, &capture, "second").await;
+
+    registry
+        .register_provider(
+            PROVIDER,
+            ProviderConfigInput {
+                oauth: Some(oauth_config("OAuth Second")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_registered_state(&registry, &model, "second", "OAuth Second").await;
+    assert_outside_registration(&registry, true);
+    registry.refresh().unwrap();
+    assert_outside_registration(&registry, false);
+    assert_registered_state(&registry, &model, "second", "OAuth Second").await;
+    assert_lifecycle_dispatch(&model, &capture, "second").await;
+
+    registry.unregister_provider(PROVIDER).unwrap();
+    assert_unregistered_state(&registry, &model).await;
+    assert_builtin_restored(model.clone()).await;
+    registry.unregister_provider(PROVIDER).unwrap();
+    assert_unregistered_state(&registry, &model).await;
+}
 
 fn model_value() -> JsValue {
     js_json!({"id":"one","name":"One","api":"test-api","provider":"lazy-fixture","baseUrl":"https://fixture.invalid","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":128,"maxTokens":32})

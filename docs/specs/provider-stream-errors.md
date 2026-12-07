@@ -17,8 +17,22 @@ Preserve frozen `compat.ts`, `api/lazy.ts`, `types.ts`, agent-loop.ts and Agent 
   (`agent::stream_acquisition_failure_ends_the_run_and_the_next_prompt_succeeds`,
   `agent_loop::rejects_stream_acquisition_without_fabricating_an_assistant_message`,
   `agent_loop::continue_rejects_stream_acquisition_with_the_original_value`).
-- [ ] Successful request/event behavior stays unchanged; optional deferred methods are not modified.
-  The full dispatch lifecycle matrix has no native test yet (the oracle test was deleted in 5885d8c56).
+- [x] The six registered built-in chat APIs accept raw and simple requests. A scripted text response
+  emits `start`, `text_start`, `text_delta`, `text_end`, and `done` in that order. The final message
+  matches the `done` message. The tests check the POST endpoint, headers, prompt, temperature,
+  applicable token limit, and final message (see the success matrix).
+- [x] A registered OpenAI Responses override receives the model, context, and caller options without
+  loss. Raw dispatch omits simple reasoning; simple dispatch preserves it. Registration, partial
+  upsert, and refresh replay each preserve ordered `start`/`done` events and settlement. OAuth-only
+  upsert preserves the model and request auth. Refresh clears unrelated global registrations.
+  Unknown and repeated unregister are no-ops; unregister restores the built-in API and removes the
+  override's model, request auth, and OAuth entry
+  (`provider_lazy_acquisition::provider_dispatch_matrix_registered_lifecycle`).
+- [ ] Preserve successful per-API requests and events on the catalog-model route through
+  `ModelsCollection`. The new built-in cases use synthetic models and exercise registered dispatch
+  instead.
+- [ ] Optional deferred fetch/cancel remain absent. The methods were retired; no callable interface
+  or runtime outcome remains for a behavioral test.
 
 ## How it works
 
@@ -37,7 +51,19 @@ ProviderStreams, registered callback and Provider/createProvider acquisition ret
 | Agent and low-level loop | `agent::emits_full_lifecycle_events_for_run_failures` and `agent::stream_acquisition_failure_ends_the_run_and_the_next_prompt_succeeds` check Agent failure events, cleared run state and recovery. `agent_loop::rejects_stream_acquisition_without_fabricating_an_assistant_message` and `agent_loop::continue_rejects_stream_acquisition_with_the_original_value` check raw UTF16 rejections for loop and continue. A failing String conversion has no native test. |
 | Lazy setup | `provider_lazy_acquisition`:4full raw/simple Error/raw UTF16 event/result outcomes; separate source/native process proof for uncaught conversion rejection |
 | GitLab required consumer | `example_gitlab_duo`:4full backend acquisition negatives across Anthropic/OpenAI paths; source/native process proof for the catch's conversion rejection;6active tests pass |
-| Positive lifecycle | `compat::registered_provider_receives_the_explicit_api_key`, `compat::stream_simple_injects_the_env_key_and_keeps_reasoning_options`, and `compat::unregister_removes_only_the_named_source` cover parts of dispatch and registration. The full callback/input/event/result and registration/upsert/OAuth/reset/unregister matrix has no native test yet. |
+| Registered override lifecycle | `provider_lazy_acquisition::provider_dispatch_matrix_registered_lifecycle` replaces the lifecycle test deleted in `5885d8c56`. Its six successful dispatches check exact callback inputs (including unpaired UTF-16 units), events, and results. It also checks the model, auth, and OAuth state through registration, upsert, refresh, and unregister. |
+| Registered key and source selection | `compat::registered_provider_receives_the_explicit_api_key`, `compat::stream_simple_injects_the_env_key_and_keeps_reasoning_options`, and `compat::unregister_removes_only_the_named_source`. |
+
+### Registered built-in success matrix
+
+| API | Test in `crates/pi-ai/tests/compat.rs` |
+|---|---|
+| `anthropic-messages` | `provider_dispatch_matrix_anthropic` |
+| `openai-completions` | `provider_dispatch_matrix_openai_completions` |
+| `openai-responses` | `provider_dispatch_matrix_openai_responses` |
+| `openai-codex-responses` | `provider_dispatch_matrix_codex` |
+| `google-generative-ai` | `provider_dispatch_matrix_google_generative_ai` |
+| `google-vertex` | `provider_dispatch_matrix_google_vertex` |
 
 Codex direct/lazy2controls pass; shared lazy/compat/alias/models47regressions and Agent31/loop43regressions pass. All16existing authority tests pass after the pure move and parent hook-diagnostic merge. Private ignored process entrypoints are exercised by active parent tests, not omitted behavior.
 
@@ -47,4 +73,4 @@ Parent36aba9a2 merged at0639d2d8. Workspace/all-target check0errors/0warnings; a
 
 ## Out of scope
 
-Protocol changes, source patches, dependencies, live endpoints/credentials and unrelated callback interfaces. The raw/simple Result migration does not widen deferred APIs.
+Protocol changes, source patches, dependencies, live endpoints or credentials, and unrelated callback interfaces. The retired deferred fetch/cancel methods have no replacement.

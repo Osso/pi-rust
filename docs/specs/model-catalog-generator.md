@@ -6,9 +6,11 @@ Apply the [direct-provider removal decision](retired-direct-providers.md) before
 
 ## Required behavior
 
-- [ ] Match the retained fetchers, models.dev provider branches, transforms, metadata mutations,
-  overrides/supplements and first-source grouping. Preserve UTF16 strings/keys and source ordering.
-  The full metadata and catalog matrices have no native test yet.
+- [x] Fetch models.dev, NVIDIA NIM when requested by the models.dev data, OpenRouter, and Vercel AI Gateway in source order. Read valid bodies regardless of status; catch failures per source. Transform OpenRouter and Vercel tool models with the source-specific eligibility, modalities, reasoning, prices, and limits (`catalog_matrix_fetch_failures_continue`, `catalog_matrix_http_transforms`).
+- [x] Map tool models from each retained models.dev branch: primary providers (including Google aliases, Vertex filters, and Cloudflare routing), regional Z.ai, Hugging Face, Fireworks, NVIDIA, Together, OpenCode and Go, MiniMax, Kimi Coding, Moonshot, and Xiaomi (`catalog_matrix_models_dev_*`, `catalog_matrix_first_source_grouping_and_utf16`).
+- [x] Apply the API-, model-, and provider-specific thinking maps and compatibility rules. Keep unrelated metadata and let explicit compatibility values override detected defaults (`catalog_matrix_metadata_*`, `gap_openrouter_gemini_reasoning_metadata`).
+- [x] Apply the limit, pricing, API, and compatibility overrides and the MiniMax and OpenCode filters. Add the direct, Codex, and missing-provider supplements without replacing source records (`catalog_matrix_overrides_*`, `catalog_matrix_supplements_*`, `catalog_matrix_first_source_grouping_and_utf16`).
+- [x] Retain the first record for each provider and model ID. Preserve source enumeration order before grouping, sort grouped keys by UTF-16 units, and preserve the UTF-16 units in upstream model strings (`catalog_matrix_models_dev_primary`, `catalog_matrix_first_source_grouping_and_utf16`).
 - [x] For a reasoning OpenRouter model whose ID begins with `google/gemini-` case-insensitively,
   set `thinkingLevelMap.off` to `null` when its ID matches `gemini-2\.5-pro`,
   `gemini-3(?:\.\d+)?-pro`, `gemini-3\.[5-9]-flash`, or `gemini-4-`. Keep the other map entries
@@ -34,6 +36,8 @@ Apply the [direct-provider removal decision](retired-direct-providers.md) before
 - `crates/pi-ai/src/bin/generate-models.rs`: explicit maintenance entrypoint; no ordinary runtime refresh.
 
 ## Proof scope
+
+The native matrices above are in `crates/pi-ai/tests/model_catalog_generator_artifacts.rs`. They use literal expected records and scripted JSON responses without network access.
 
 Before the direct-provider removal, `generator_repin_{metadata,fetch,catalog,ingress,emission,filesystem,artifacts}` covered the unfiltered generator. That proof included 7,056 ordered metadata cases across 24 providers and seven APIs, evaluated TypeScript artifacts, native materialization, filesystem failures, and the GPT-6.1 Terra supplement. It does not prove the retained-provider projection. See [traceability](../porting/traceability/model-catalog-generator.md). Live refresh is outside the proof scope.
 
