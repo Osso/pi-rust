@@ -26,8 +26,7 @@ use crate::core::terminal_outbox_delivery::{DeliverTerminalOutboxOptions, delive
 
 use super::mailbox_runtime::mirror_pending_lifecycle_runtime_mailbox_messages;
 use super::shared::{
-    CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, WaitAgentsWakeUp, WaitWakeListeners, is_child_agent_runtime,
-    is_explore_consultation,
+    CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, WaitAgentsWakeUp, WaitWakeListeners, is_explore_consultation,
 };
 use super::tool_results::{empty_tool_result, tool_result};
 
@@ -278,7 +277,7 @@ pub async fn wait_notifications_runtime(
     ctx: Option<&ExtensionContext>,
 ) -> Result<WaitNotificationsWake, HandlerError> {
     if let Some(ctx) = ctx
-        && is_child_agent_runtime(ctx)?
+        && ctx.is_child_agent_runtime()?
     {
         return Ok(WaitNotificationsWake::Unavailable {
             message: CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE.into(),

@@ -101,10 +101,10 @@ impl ContextTool<Option<ExtensionContext>> for ChannelPostTool {
             let agent_id = context
                 .multi_agent_agent_id()
                 .map_err(|error| ToolError::new(error.message))?;
-            let requires_agent_id = context
-                .multi_agent_requires_agent_id()
-                .map_err(|error| ToolError::new(error.message))?;
-            if agent_id.as_ref().is_some_and(|id| !id.is_empty()) || requires_agent_id {
+            if context
+                .is_child_agent_runtime()
+                .map_err(|error| ToolError::new(error.message))?
+            {
                 return Err(ToolError::new("channel_post is only available from main sessions"));
             }
             let control_db_path = context

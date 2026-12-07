@@ -122,13 +122,10 @@ impl ContextTool<Option<ExtensionContext>> for AskArchitectTool {
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         Box::pin(async move {
             let context = context.ok_or_else(|| ToolError::new("ask_architect requires a control database path"))?;
-            let agent_id = context
-                .multi_agent_agent_id()
-                .map_err(|error| ToolError::new(error.message))?;
-            let requires_agent_id = context
-                .multi_agent_requires_agent_id()
-                .map_err(|error| ToolError::new(error.message))?;
-            if agent_id.is_some() || requires_agent_id {
+            if context
+                .is_child_agent_runtime()
+                .map_err(|error| ToolError::new(error.message))?
+            {
                 return Err(ToolError::new("ask_architect is only available from main sessions"));
             }
             let control_db_path = context

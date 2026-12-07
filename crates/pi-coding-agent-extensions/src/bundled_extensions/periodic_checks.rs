@@ -495,8 +495,7 @@ fn notify(ctx: &ExtensionContext, message: &str, notify_type: NotifyType) -> Res
 }
 
 fn read_audit_disabled_reason(pi: &ExtensionApi, ctx: &ExtensionContext) -> Result<Option<String>, HandlerError> {
-    let child_id = ctx.multi_agent_agent_id()?;
-    if child_id.is_some_and(|id| !id.is_empty()) || ctx.multi_agent_requires_agent_id()? {
+    if ctx.is_child_agent_runtime()? {
         return Ok(Some("Child session".to_owned()));
     }
     let mode = ctx.mode()?;

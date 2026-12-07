@@ -445,7 +445,7 @@ pub fn register_question_relay_tools(pi: &ExtensionApi, store: Arc<MultiAgentSto
         let user_execute = user_execute.clone();
         Box::pin(async move {
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-            if ctx.multi_agent_agent_id()?.is_some() || ctx.multi_agent_requires_agent_id()? {
+            if ctx.is_child_agent_runtime()? {
                 ask_parent(store, id.into(), params, signal, ctx).await
             } else {
                 user_execute(id, params, signal, update, Some(ctx)).await

@@ -143,7 +143,7 @@ fn describe_ineligible_session(ctx: &ExtensionContext, name: &JsString) -> Resul
         return Ok(Some("Session name must be a non-empty string.".into()));
     }
     let manager = ctx.session_manager()?;
-    if ctx.multi_agent_agent_id()?.is_some_and(|id| !id.is_empty()) || manager.is_subagent_session() {
+    if ctx.multi_agent_agent_id()?.is_some() || manager.is_subagent_session() {
         return Ok(Some("Child agent sessions cannot be named.".into()));
     }
     if manager.get_session_file().is_none() {

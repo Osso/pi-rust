@@ -86,10 +86,6 @@ impl DelegationState {
     }
 }
 
-fn is_child_runtime(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
-    Ok(ctx.multi_agent_agent_id()?.is_some() || ctx.multi_agent_requires_agent_id()?)
-}
-
 pub fn parse_multi_agent_mode(value: impl Into<JsString>) -> Option<MultiAgentMode> {
     match value.into() {
         value if value == "proactive" => Some(MultiAgentMode::Proactive),
@@ -312,7 +308,7 @@ pub async fn handle_delegation_command(
     pi: &ExtensionApi,
     state: &DelegationState,
 ) -> Result<(), HandlerError> {
-    if is_child_runtime(ctx)? {
+    if ctx.is_child_agent_runtime()? {
         ctx.ui()?.notify(
             &"Multi-agent mode is controlled by the main thread".into(),
             Some(NotifyType::Warning),
@@ -343,7 +339,7 @@ fn restore_and_update_delegation_mode(
     state: &DelegationState,
     ctx: &ExtensionContext,
 ) -> Result<(), HandlerError> {
-    if is_child_runtime(ctx)? {
+    if ctx.is_child_agent_runtime()? {
         return Ok(());
     }
     restore_delegation_mode(state, ctx)?;
@@ -361,8 +357,9 @@ fn set_effort(
     effort: ThinkingLevel,
 ) -> Result<(), HandlerError> {
     ctx.set_thinking_level(effort)?;
-    let activates_proactive_delegation =
-        effort == ThinkingLevel::Ultra && !is_child_runtime(ctx)? && pi.get_thinking_level()? == ThinkingLevel::Ultra;
+    let activates_proactive_delegation = effort == ThinkingLevel::Ultra
+        && !ctx.is_child_agent_runtime()?
+        && pi.get_thinking_level()? == ThinkingLevel::Ultra;
     if activates_proactive_delegation {
         apply_delegation_mode(pi, ctx, state, MultiAgentMode::Proactive)?;
     }
@@ -495,11 +492,13 @@ fn register_delegation_control(pi: &ExtensionApi, state: DelegationState) -> Res
     pi.on_thinking_level_select({
         let state = state.clone();
         let pi = pi.clone();
-        move |event: ThinkingLevelSelectEvent, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+        move |event: ThinkingLevelSelectEvent,
+              ctx: ExtensionContext|
+              -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let state = state.clone();
             let pi = pi.clone();
             Box::pin(async move {
-                if is_child_runtime(&ctx)?
+                if ctx.is_child_agent_runtime()?
                     || event.level != ThinkingLevel::Ultra
                     || state.mode() == MultiAgentMode::Proactive
                 {
@@ -514,11 +513,11 @@ fn register_delegation_control(pi: &ExtensionApi, state: DelegationState) -> Res
 
     pi.on_before_agent_start({
         move |event: BeforeAgentStartEvent,
-              ctx|
+              ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
             let state = state.clone();
             Box::pin(async move {
-                if is_child_runtime(&ctx)? {
+                if ctx.is_child_agent_runtime()? {
                     return Ok(None);
                 }
                 Ok(Some(BeforeAgentStartEventResult {

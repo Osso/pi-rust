@@ -33,7 +33,7 @@ pub fn rename_agent_schema() -> Value {
 }
 
 pub fn rename_agent(ctx: &ExtensionContext, params: RenameAgentParams) -> Result<AgentToolResult, HandlerError> {
-    if ctx.multi_agent_agent_id()?.is_some() || ctx.multi_agent_requires_agent_id()? {
+    if ctx.is_child_agent_runtime()? {
         return Err(HandlerError::new("rename_agent is controlled by the main thread"));
     }
     let store = ctx

@@ -25,10 +25,6 @@ fn write_state(state: &SharedState, enabled: bool) {
     *state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = enabled;
 }
 
-fn is_child_runtime(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
-    Ok(ctx.multi_agent_agent_id()?.is_some() || ctx.multi_agent_requires_agent_id()?)
-}
-
 fn is_codex_provider(model: Option<&Model>) -> bool {
     model.is_some_and(|model| SUPPORTED_PROVIDERS.contains(&model.provider.as_str()))
 }
@@ -88,7 +84,7 @@ fn apply_command(
     state: &SharedState,
 ) -> Result<(), HandlerError> {
     let ui = ctx.ui()?;
-    if is_child_runtime(ctx)? {
+    if ctx.is_child_agent_runtime()? {
         ui.notify(
             &"Daybreak applies only to the main thread".into(),
             Some(NotifyType::Warning),
@@ -128,7 +124,7 @@ fn apply_request(
     if !enabled {
         return Ok(None);
     }
-    if is_child_runtime(ctx)? {
+    if ctx.is_child_agent_runtime()? {
         return Ok(None);
     }
     if !is_codex_provider(Some(&event.model)) {
@@ -159,7 +155,7 @@ fn apply_request(
 }
 
 fn restore_program(ctx: &ExtensionContext, state: &SharedState) -> Result<(), HandlerError> {
-    if is_child_runtime(ctx)? {
+    if ctx.is_child_agent_runtime()? {
         return Ok(());
     }
     let enabled = read_persisted_program(ctx)?;

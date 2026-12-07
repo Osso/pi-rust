@@ -228,14 +228,10 @@ fn read_control_db_path(context: &ExtensionContext) -> Result<Option<JsString>, 
 }
 
 fn find_main_session_id(context: &ExtensionContext) -> Result<Option<JsString>, CallbackError> {
-    let has_agent_id = context
-        .multi_agent_agent_id()
+    if context
+        .is_child_agent_runtime()
         .map_err(|error| CallbackError::new(error.message))?
-        .is_some();
-    let requires_agent_id = context
-        .multi_agent_requires_agent_id()
-        .map_err(|error| CallbackError::new(error.message))?;
-    if has_agent_id || requires_agent_id {
+    {
         return Ok(None);
     }
     let session_id = context

@@ -36,8 +36,8 @@ use super::remote_child_session::{create_remote_attached_session_factory, create
 use super::session_factories::{spawn_prompt_validation_message, validate_goal_objective};
 use super::shared::{
     AttachedSessionFactory, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, ChildAgentDispatchInput, ChildAgentSession,
-    ChildAgentSessionFactory, SpawnContext, empty_agent, is_child_agent_runtime, is_explore_consultation,
-    is_in_flight_lifecycle, mark_explore_consultation,
+    ChildAgentSessionFactory, SpawnContext, empty_agent, is_explore_consultation, is_in_flight_lifecycle,
+    mark_explore_consultation,
 };
 use super::tool_results::tool_result;
 

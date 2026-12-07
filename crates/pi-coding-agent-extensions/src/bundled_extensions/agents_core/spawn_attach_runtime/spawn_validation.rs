@@ -137,7 +137,7 @@ fn require_active_consultation_parent(
     store: &MultiAgentStore,
     ctx: &ExtensionContext,
 ) -> Result<Option<AgentSnapshot>, HandlerError> {
-    if !is_child_agent_runtime(ctx)? {
+    if !ctx.is_child_agent_runtime()? {
         return Ok(None);
     }
     let Some(parent_id) = ctx.multi_agent_agent_id()? else {

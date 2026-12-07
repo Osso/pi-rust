@@ -546,7 +546,7 @@ async fn gap_ask_supervisor_early_guards() {
             false,
             Some(""),
             false,
-            "ask_supervisor requires a control database path",
+            "ask_supervisor is only available from main sessions",
         ),
         (
             "missing-db",

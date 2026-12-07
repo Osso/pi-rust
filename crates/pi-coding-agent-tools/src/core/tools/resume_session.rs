@@ -421,13 +421,10 @@ impl ContextTool<Option<ExtensionContext>> for ResumeSessionTool {
         Box::pin(async move {
             let context =
                 context.ok_or_else(|| ToolError::new("resume_session is not available in this session mode"))?;
-            let agent_id = context
-                .multi_agent_agent_id()
-                .map_err(|error| ToolError::new(error.message))?;
-            let requires_agent_id = context
-                .multi_agent_requires_agent_id()
-                .map_err(|error| ToolError::new(error.message))?;
-            if agent_id.as_ref().is_some_and(|id| !id.is_empty()) || requires_agent_id {
+            if context
+                .is_child_agent_runtime()
+                .map_err(|error| ToolError::new(error.message))?
+            {
                 return Err(ToolError::new(
                     "resume_session is only available from the main supervisor session",
                 ));

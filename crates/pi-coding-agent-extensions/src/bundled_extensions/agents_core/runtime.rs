@@ -325,7 +325,7 @@ impl MultiAgentPiRequestHandler {
             .and_then(Value::as_string)
             .cloned()
             .unwrap_or_default();
-        let is_child_runtime = super::shared::is_child_agent_runtime(ctx)?;
+        let is_child_runtime = ctx.is_child_agent_runtime()?;
         if !is_child_runtime {
             self.mirror.bind(ctx)?;
         }

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::agent_session::{AgentSessionEvent, AgentSessionEventListener, ContextUsage};
-use crate::core::extensions::types::{ExtensionContext, HandlerError};
+use crate::core::extensions::types::ExtensionContext;
 use crate::core::multi_agent_store::{
     AgentLifecycle, AgentPermission, AgentSnapshot, AgentTranscriptMetadata, is_active_lifecycle,
 };
@@ -188,10 +188,6 @@ pub fn is_explore_consultation(agent: &AgentSnapshot) -> bool {
 
 pub fn mark_explore_consultation(agent: &mut AgentSnapshot) {
     agent.extra.insert("exploreConsultation".into(), JsValue::Bool(true));
-}
-
-pub fn is_child_agent_runtime(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
-    Ok(ctx.multi_agent_agent_id()?.is_some() || ctx.multi_agent_requires_agent_id()?)
 }
 
 pub fn is_in_flight_lifecycle(lifecycle: AgentLifecycle) -> bool {

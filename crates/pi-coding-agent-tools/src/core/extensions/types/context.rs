@@ -386,6 +386,12 @@ impl ExtensionContext {
         self.callback(|state| Arc::clone(&state.get_multi_agent_requires_agent_id_fn))
     }
 
+    /// Whether this context belongs to a child agent runtime: it has any agent id (an empty one
+    /// included, so a malformed identity never gains main-session tools), or its runtime requires one.
+    pub fn is_child_agent_runtime(&self) -> Result<bool, HandlerError> {
+        Ok(self.multi_agent_agent_id()?.is_some() || self.multi_agent_requires_agent_id()?)
+    }
+
     pub fn multi_agent_store(&self) -> Result<Option<Arc<MultiAgentStore>>, HandlerError> {
         self.callback(|state| Arc::clone(&state.get_multi_agent_store_fn))
     }

@@ -102,10 +102,6 @@ pub fn fast_mode_label(service_tier: Option<FastServiceTier>) -> &'static str {
     }
 }
 
-fn is_child_runtime(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
-    Ok(ctx.multi_agent_agent_id()?.is_some() || ctx.multi_agent_requires_agent_id()?)
-}
-
 fn update_fast_status(
     ctx: &ExtensionContext,
     authority: &FastModeAuthority,
@@ -216,7 +212,7 @@ pub fn handle_fast_command(
     if args.is_empty() {
         return report_fast_mode(ui.as_ref(), authority);
     }
-    if is_child_runtime(ctx)? {
+    if ctx.is_child_agent_runtime()? {
         ui.notify(
             &"Fast mode is controlled by the main thread".into(),
             Some(NotifyType::Warning),
@@ -247,7 +243,7 @@ pub fn handle_fast_command(
 }
 
 fn restore_fast_mode(ctx: &ExtensionContext, authority: &FastModeAuthority) -> Result<(), HandlerError> {
-    if !is_child_runtime(ctx)? {
+    if !ctx.is_child_agent_runtime()? {
         let persisted = read_persisted_fast_mode(ctx)?;
         authority.set_service_tier(match persisted {
             None => read_configured_fast_mode(ctx)?,

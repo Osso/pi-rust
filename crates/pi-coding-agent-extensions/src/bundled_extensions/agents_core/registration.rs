@@ -36,7 +36,7 @@ use super::session_factories::{
 };
 use super::shared::{
     AttachedSessionFactory, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, ChildAgentSession, ChildAgentSessionFactory,
-    SpawnContext, is_child_agent_runtime,
+    SpawnContext,
 };
 use super::spawn_attach_runtime::{
     AttachSessionAgentParams, AttachSessionAgentRuntimeInput, RecoverAgentsInput, SpawnAgentRuntimeInput,
@@ -106,15 +106,15 @@ fn register_session_start_hook(
 ) -> Result<(), HandlerError> {
     let model_request_started = registration.runtime_handles.latest_model_request_started_at.clone();
     let registration = registration.clone_for_hooks();
-    pi.on_session_start(move |_event, ctx| {
+    pi.on_session_start(move |_event, ctx: crate::core::extensions::types::ExtensionContext| {
         let registration = registration.clone();
         let model_request_started = model_request_started.clone();
         let future: crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> =
             Box::pin(async move {
-                if !is_child_agent_runtime(&ctx)? {
+                if !ctx.is_child_agent_runtime()? {
                     *model_request_started.lock().expect("model request start") = None;
                 }
-                if !is_child_agent_runtime(&ctx)? {
+                if !ctx.is_child_agent_runtime()? {
                     registration.runtime_lifecycle_mirror.bind(&ctx)?;
                 }
                 recover_agents(&RecoverAgentsInput {
@@ -140,55 +140,57 @@ fn register_session_shutdown_hook(
     registration: &AgentsCoreRegistrationContext,
 ) -> Result<(), HandlerError> {
     let registration = registration.clone_for_hooks();
-    pi.on_session_shutdown(move |event: SessionShutdownEvent, ctx| {
-        let registration = registration.clone();
-        let future: crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> =
-            Box::pin(async move {
-                registration.runtime_lifecycle_mirror.dispose();
-                let is_child = is_child_agent_runtime(&ctx)?;
-                if !is_child {
-                    crate::core::remote_host::stop_remote_tool_sessions().await;
-                }
-                if event.reason == crate::core::extensions::types::SessionShutdownReason::Reload || is_child {
-                    return Ok(None);
-                }
-                registration.store.invalidate_in_flight_dispatches();
-                for runtime in registration.ownerships.lock().expect("ownerships").values() {
-                    runtime.abort_controller.abort(None);
-                }
-                let background_ids: Vec<JsString> = registration
-                    .background_sessions
-                    .lock()
-                    .expect("sessions")
-                    .keys()
-                    .cloned()
-                    .collect();
-                for agent_id in background_ids {
-                    if !registration
-                        .ownerships
-                        .lock()
-                        .expect("ownerships")
-                        .contains_key(&agent_id)
-                    {
-                        abort_agent_handle_safely(&registration.store, &agent_id);
+    pi.on_session_shutdown(
+        move |event: SessionShutdownEvent, ctx: crate::core::extensions::types::ExtensionContext| {
+            let registration = registration.clone();
+            let future: crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> =
+                Box::pin(async move {
+                    registration.runtime_lifecycle_mirror.dispose();
+                    let is_child = ctx.is_child_agent_runtime()?;
+                    if !is_child {
+                        crate::core::remote_host::stop_remote_tool_sessions().await;
                     }
-                }
-                let waiting_ids: Vec<pi_js_compat::js_json::JsString> = registration
-                    .waiting_desktop_notifications
-                    .lock()
-                    .expect("waiting notifications")
-                    .keys()
-                    .cloned()
-                    .collect();
-                for agent_id in waiting_ids {
-                    close_waiting_desktop_notification(&agent_id, &registration.waiting_desktop_notifications);
-                }
-                registration.background_sessions.lock().expect("sessions").clear();
-                registration.active_dispatches.lock().expect("dispatches").clear();
-                Ok(None)
-            });
-        future
-    })
+                    if event.reason == crate::core::extensions::types::SessionShutdownReason::Reload || is_child {
+                        return Ok(None);
+                    }
+                    registration.store.invalidate_in_flight_dispatches();
+                    for runtime in registration.ownerships.lock().expect("ownerships").values() {
+                        runtime.abort_controller.abort(None);
+                    }
+                    let background_ids: Vec<JsString> = registration
+                        .background_sessions
+                        .lock()
+                        .expect("sessions")
+                        .keys()
+                        .cloned()
+                        .collect();
+                    for agent_id in background_ids {
+                        if !registration
+                            .ownerships
+                            .lock()
+                            .expect("ownerships")
+                            .contains_key(&agent_id)
+                        {
+                            abort_agent_handle_safely(&registration.store, &agent_id);
+                        }
+                    }
+                    let waiting_ids: Vec<pi_js_compat::js_json::JsString> = registration
+                        .waiting_desktop_notifications
+                        .lock()
+                        .expect("waiting notifications")
+                        .keys()
+                        .cloned()
+                        .collect();
+                    for agent_id in waiting_ids {
+                        close_waiting_desktop_notification(&agent_id, &registration.waiting_desktop_notifications);
+                    }
+                    registration.background_sessions.lock().expect("sessions").clear();
+                    registration.active_dispatches.lock().expect("dispatches").clear();
+                    Ok(None)
+                });
+            future
+        },
+    )
     .map_err(HandlerError::from)?;
     Ok(())
 }
@@ -322,7 +324,7 @@ fn register_spawn_agent_tool(
             let mirror = mirror.clone();
             Box::pin(async move {
                 let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-                if !is_child_agent_runtime(&ctx)? {
+                if !ctx.is_child_agent_runtime()? {
                     mirror.bind(&ctx)?;
                 }
                 spawn_agent(SpawnAgentRuntimeInput {
@@ -562,11 +564,11 @@ fn register_wait_slice_hooks(
 ) -> Result<(), HandlerError> {
     let started = registration.runtime_handles.latest_model_request_started_at.clone();
     let wake_listeners = registration.runtime_handles.wait_wake_listeners.clone();
-    pi.on_model_request_start(move |_event, ctx| {
+    pi.on_model_request_start(move |_event, ctx: crate::core::extensions::types::ExtensionContext| {
         let started = started.clone();
         let wake_listeners = wake_listeners.clone();
         Box::pin(async move {
-            if !is_child_agent_runtime(&ctx)? {
+            if !ctx.is_child_agent_runtime()? {
                 wake_listeners.clear_undelivered_steering();
                 *started.lock().expect("model request start") = Some(
                     std::time::SystemTime::now()
@@ -580,10 +582,10 @@ fn register_wait_slice_hooks(
     })
     .map_err(HandlerError::from)?;
     let started = registration.runtime_handles.latest_model_request_started_at.clone();
-    pi.on_agent_end(move |_event, ctx| {
+    pi.on_agent_end(move |_event, ctx: crate::core::extensions::types::ExtensionContext| {
         let started = started.clone();
         Box::pin(async move {
-            if !is_child_agent_runtime(&ctx)? {
+            if !ctx.is_child_agent_runtime()? {
                 *started.lock().expect("model request start") = None;
             }
             Ok(None)
@@ -702,7 +704,7 @@ fn validate_and_notify_background_command(
     args: &pi_js_compat::js_json::JsString,
     ctx: &ExtensionCommandContext,
 ) -> Result<Option<pi_js_compat::js_json::JsString>, HandlerError> {
-    if is_child_agent_runtime(&ctx.context)? {
+    if ctx.context.is_child_agent_runtime()? {
         notify(ctx, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, NotifyType::Error)?;
         return Ok(None);
     }

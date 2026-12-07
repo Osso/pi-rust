@@ -31,7 +31,7 @@ struct AttachSessionTarget {
 }
 
 pub async fn attach_session_agent(input: &AttachSessionAgentRuntimeInput) -> Result<AgentToolResult, HandlerError> {
-    if is_child_agent_runtime(&input.ctx)? {
+    if input.ctx.is_child_agent_runtime()? {
         return Ok(attach_error(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, None));
     }
     let resolution = load_attach_session_target(&input.params, &input.ctx).await?;
