@@ -20,7 +20,7 @@ use pi_tui::{Spacer, Text};
 
 use super::keybinding_hints::{key_hint, key_text};
 use super::session_selector_search::{
-    NameFilter, SortMode, filter_and_sort_sessions, has_session_messages, has_session_name,
+    NameFilter, SortMode, filter_and_sort_sessions, has_session_messages, has_session_name, parse_search_query,
 };
 use crate::core::keybindings::KeybindingsManager;
 use crate::core::session_archive_storage::archive_persisted_session;

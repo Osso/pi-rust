@@ -517,21 +517,7 @@ impl SessionList {
         lines.push(JsString::default());
 
         if self.filtered_sessions.is_empty() {
-            let empty_message = if self.name_filter == NameFilter::Named {
-                let toggle_key = key_text("app.session.toggleNamedFilter");
-                if self.show_cwd {
-                    js_format!("  No named sessions found. Press {} to show all.", toggle_key)
-                } else {
-                    js_format!(
-                        "  No named sessions in current folder. Press {} to show all, or Tab to view all.",
-                        toggle_key
-                    )
-                }
-            } else if self.show_cwd {
-                JsString::from("  No sessions found")
-            } else {
-                JsString::from("  No sessions in current folder. Press Tab to view all.")
-            };
+            let empty_message = self.empty_list_message();
             lines.push(with_theme(|theme| {
                 theme.fg(ThemeColor::Muted, truncate(&empty_message, width, "…"))
             }));
@@ -596,5 +582,34 @@ impl Focusable for SessionList {
     fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
         self.search_input.set_focused(focused);
+    }
+}
+
+impl SessionList {
+    /// Why the list is empty: an unusable search, a search without matches, or no sessions in scope.
+    fn empty_list_message(&self) -> JsString {
+        let query = self.search_input.get_value();
+        if !query.trim().is_empty() {
+            if let Some(error) = parse_search_query(query).error {
+                return js_format!("  Invalid search: {}", error);
+            }
+            return JsString::from("  No sessions match the search.");
+        }
+        if self.name_filter == NameFilter::Named {
+            let toggle_key = key_text("app.session.toggleNamedFilter");
+            return if self.show_cwd {
+                js_format!("  No named sessions found. Press {} to show all.", toggle_key)
+            } else {
+                js_format!(
+                    "  No named sessions in current folder. Press {} to show all, or Tab to view all.",
+                    toggle_key
+                )
+            };
+        }
+        if self.show_cwd {
+            JsString::from("  No sessions found")
+        } else {
+            JsString::from("  No sessions in current folder. Press Tab to view all.")
+        }
     }
 }

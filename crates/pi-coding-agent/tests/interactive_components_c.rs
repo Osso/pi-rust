@@ -2119,6 +2119,42 @@ fn session_selector_restores_selection_after_empty_search_navigation() {
     }
 }
 
+/// QA round 29: an empty list caused by the search says so, and an unusable regex shows its error,
+/// instead of claiming the folder has no sessions.
+#[test]
+fn session_selector_empty_message_names_the_search_problem() {
+    theme();
+    let rendered_message = |query: &str| {
+        let mut list = SessionList::new(
+            vec![session_info("/sessions/rose.jsonl", None, "rose", 60_000, false)],
+            false,
+            pi_coding_agent::modes::interactive::components::session_selector_search::SortMode::Recent,
+            pi_coding_agent::modes::interactive::components::session_selector_search::NameFilter::All,
+            KeybindingsManager::new(Vec::new(), None),
+            None,
+        );
+        for key in query.chars() {
+            list.handle_input(&JsString::from(key.to_string().as_str()));
+        }
+        let lines = list.render(120);
+        pi_coding_agent::utils::ansi::strip_ansi(&lines[2])
+            .to_utf8_lossy()
+            .trim_end()
+            .to_owned()
+    };
+
+    assert_eq!(
+        rendered_message("re:["),
+        "  Invalid search: Invalid regular expression: /[/i: Unterminated character class"
+    );
+    assert_eq!(rendered_message("re:"), "  Invalid search: Empty regex");
+    assert_eq!(rendered_message("zzzz-no-such"), "  No sessions match the search.");
+    assert!(
+        rendered_message("").contains("rose"),
+        "an empty query lists the session"
+    );
+}
+
 #[tokio::test]
 async fn session_selector_rename_appends_to_prefilled_name_and_submits() {
     theme();
