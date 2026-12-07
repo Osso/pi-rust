@@ -268,6 +268,16 @@ impl Extension {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Entries of one registration list (event handlers, gates, reviewers) in registration order.
+    /// Each step re-reads the list under a short lock, so an entry registered during dispatch
+    /// still runs and no lock is held across awaits.
+    pub fn live_registrations<'a, T: Clone + 'a>(
+        &'a self,
+        list: fn(&ExtensionState) -> &Vec<T>,
+    ) -> impl Iterator<Item = T> + 'a {
+        (0..).map_while(move |index| list(&self.read()).get(index).cloned())
+    }
+
     /// A non-owning handle to this extension's shared registration state.
     pub fn downgrade(&self) -> std::sync::Weak<Mutex<ExtensionState>> {
         Arc::downgrade(&self.0)

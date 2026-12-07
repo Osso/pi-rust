@@ -6,12 +6,7 @@ impl ExtensionRunner {
     async fn emit_session_before_switch(&self, event: &SessionBeforeSwitchEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.session_before_switch.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.session_before_switch) {
                 match handler.call(event.clone(), ctx.clone()).await {
                     Ok(Some(handler_result)) => {
                         if handler_result.cancel == Some(true) {
@@ -33,12 +28,7 @@ impl ExtensionRunner {
     async fn emit_session_before_fork(&self, event: &SessionBeforeForkEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.session_before_fork.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.session_before_fork) {
                 match handler.call(event.clone(), ctx.clone()).await {
                     Ok(Some(handler_result)) => {
                         if handler_result.cancel == Some(true) {
@@ -64,16 +54,7 @@ impl ExtensionRunner {
     ) -> EmitResult {
         let mut result = None;
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration
-                    .handlers
-                    .session_before_compact
-                    .get(callback_index)
-                    .cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.session_before_compact) {
                 match handler.call(event.clone(), ctx.clone()).await {
                     Ok(Some(handler_result)) => {
                         if handler_result.cancel == Some(true) {
@@ -95,12 +76,7 @@ impl ExtensionRunner {
     async fn emit_session_before_tree(&self, event: &SessionBeforeTreeEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.session_before_tree.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.session_before_tree) {
                 match handler.call(event.clone(), ctx.clone()).await {
                     Ok(Some(handler_result)) => {
                         if handler_result.cancel == Some(true) {
@@ -122,12 +98,7 @@ impl ExtensionRunner {
     async fn emit_compaction(&self, event: &CompactionEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.compaction.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.compaction) {
                 match handler.call(event.clone(), ctx.clone()).await {
                     Ok(Some(handler_result)) => {
                         if handler_result.cancel == Some(true) || handler_result.compaction.is_some() {
@@ -178,16 +149,7 @@ impl ExtensionRunner {
             ExtensionEvent::SessionCompactionSource(event) => {
                 let mut result = None;
                 for extension in &self.extensions {
-                    let mut callback_index = 0;
-                    while let Some(handler) = {
-                        let registration = extension.read();
-                        registration
-                            .handlers
-                            .session_compaction_source
-                            .get(callback_index)
-                            .cloned()
-                    } {
-                        callback_index += 1;
+                    for handler in extension.live_registrations(|state| &state.handlers.session_compaction_source) {
                         match handler.call(event.clone(), ctx.clone()).await {
                             Ok(Some(handler_result)) => result = Some(handler_result),
                             Ok(None) => {}
@@ -234,12 +196,7 @@ impl ExtensionRunner {
     async fn emit_agent_settled_handlers(&self, event: &AgentSettledEvent, ctx: &ExtensionContext) {
         let mut first_handler = true;
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.agent_settled.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.agent_settled) {
                 let result = handler.call(event.clone(), ctx.clone()).await;
                 if first_handler {
                     first_handler = false;
@@ -256,12 +213,7 @@ impl ExtensionRunner {
         macro_rules! dispatch {
             ($payload:expr, $field:ident, $name:literal) => {{
                 for extension in &self.extensions {
-                    let mut callback_index = 0;
-                    while let Some(handler) = {
-                        let registration = extension.read();
-                        registration.handlers.$field.get(callback_index).cloned()
-                    } {
-                        callback_index += 1;
+                    for handler in extension.live_registrations(|state| &state.handlers.$field) {
                         if let Err(error) = handler.call((*$payload).clone(), ctx.clone()).await {
                             self.emit_handler_error(extension, $name, error);
                         }
@@ -336,12 +288,7 @@ impl ExtensionRunner {
         let ctx = self.create_context();
         let mut registrations = Vec::new();
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.runtime_mailbox.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.runtime_mailbox) {
                 registrations.push((extension, handler.clone()));
             }
         }
@@ -380,12 +327,7 @@ impl ExtensionRunner {
         let mut modified = false;
 
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.message_end.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.message_end) {
                 let current_event = MessageEndEvent {
                     message: current_message.clone(),
                 };
@@ -422,15 +364,10 @@ impl ExtensionRunner {
         let mut modified = false;
 
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.tool_result.get(callback_index).cloned()
-            } {
+            for handler in extension.live_registrations(|state| &state.handlers.tool_result) {
                 if self.assert_active().is_err() {
                     return None;
                 }
-                callback_index += 1;
                 match handler.call(current_event.clone(), ctx.clone()).await {
                     Ok(Some(handler_result)) => {
                         if let Some(content) = handler_result.content {
@@ -513,12 +450,7 @@ impl ExtensionRunner {
             return Ok(None);
         };
         let ctx = self.create_context();
-        let mut callback_index = 0;
-        while let Some(handler) = {
-            let registration = authority.read();
-            registration.handlers.tool_call.get(callback_index).cloned()
-        } {
-            callback_index += 1;
+        for handler in authority.live_registrations(|state| &state.handlers.tool_call) {
             if let Some(result) = handler.call(event.clone(), ctx.clone()).await? {
                 if let Some(input) = &result.input {
                     event.input = input.clone();
@@ -538,12 +470,7 @@ impl ExtensionRunner {
         let ctx = self.create_context();
         let mut result = None;
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.tool_call.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.tool_call) {
                 let handler_result = handler.call(event.clone(), ctx.clone()).await?;
                 if let Some(handler_result) = handler_result {
                     if let Some(input) = &handler_result.input {
@@ -565,12 +492,7 @@ impl ExtensionRunner {
     ) -> Result<Option<ToolCallEventResult>, HandlerError> {
         let ctx = self.create_context();
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(gate) = {
-                let registration = extension.read();
-                registration.tool_gates.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for gate in extension.live_registrations(|state| &state.tool_gates) {
                 let result = gate.call(event.clone(), ctx.clone()).await?;
                 if let Some(result) = &result
                     && let Some(input) = &result.input
@@ -591,12 +513,7 @@ impl ExtensionRunner {
     ) -> Result<Option<ApprovalReviewerResult>, HandlerError> {
         let ctx = self.create_context();
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(reviewer) = {
-                let registration = extension.read();
-                registration.approval_reviewers.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for reviewer in extension.live_registrations(|state| &state.approval_reviewers) {
                 let result = reviewer.call(event.clone(), ctx.clone()).await?;
                 let decision = apply_approval_reviewer_result(event, result);
                 if decision.is_some() {
@@ -610,12 +527,7 @@ impl ExtensionRunner {
     pub async fn emit_user_bash(&self, event: &UserBashEvent) -> Result<Option<UserBashEventResult>, HandlerError> {
         let ctx = self.create_context();
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.user_bash.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.user_bash) {
                 let result = match handler.call(event.clone(), ctx.clone()).await {
                     Ok(Some(result)) => result,
                     Ok(None) => continue,
@@ -646,12 +558,7 @@ impl ExtensionRunner {
         let mut current_messages = messages;
 
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.context.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.context) {
                 let event = ContextEvent {
                     messages: current_messages.clone(),
                 };
@@ -684,16 +591,7 @@ impl ExtensionRunner {
         let ctx = self.create_context();
         let mut current_payload = payload;
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration
-                    .handlers
-                    .before_provider_request
-                    .get(callback_index)
-                    .cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.before_provider_request) {
                 let event = BeforeProviderRequestEvent {
                     payload: current_payload.clone(),
                     model: model.clone(),
@@ -731,12 +629,7 @@ impl ExtensionRunner {
         let mut system_prompt_modified = false;
 
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.before_agent_start.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.before_agent_start) {
                 let event = BeforeAgentStartEvent {
                     prompt: prompt.to_owned(),
                     images: images.clone(),
@@ -790,12 +683,7 @@ impl ExtensionRunner {
         let ctx = self.create_context();
         let mut result = ResourcesDiscoverPaths::default();
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.resources_discover.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.resources_discover) {
                 let event = ResourcesDiscoverEvent {
                     cwd: cwd.to_owned(),
                     reason,
@@ -842,12 +730,7 @@ impl ExtensionRunner {
         let mut current_images = images.clone();
 
         for extension in &self.extensions {
-            let mut callback_index = 0;
-            while let Some(handler) = {
-                let registration = extension.read();
-                registration.handlers.input.get(callback_index).cloned()
-            } {
-                callback_index += 1;
+            for handler in extension.live_registrations(|state| &state.handlers.input) {
                 let event = InputEvent {
                     text: current_text.clone(),
                     images: current_images.clone(),

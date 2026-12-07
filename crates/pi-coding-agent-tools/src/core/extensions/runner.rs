@@ -300,12 +300,7 @@ pub async fn emit_project_trust_event(
 ) -> (Option<ProjectTrustEventResult>, Vec<ExtensionError>) {
     let mut errors = Vec::new();
     for extension in &extensions_result.extensions {
-        let mut callback_index = 0;
-        while let Some(handler) = {
-            let registration = extension.read();
-            registration.handlers.project_trust.get(callback_index).cloned()
-        } {
-            callback_index += 1;
+        for handler in extension.live_registrations(|state| &state.handlers.project_trust) {
             match handler.call(event.clone(), ctx.clone()).await {
                 Ok(result) if result.trusted == ProjectTrustEventDecision::Undecided => {}
                 Ok(result) => return (Some(result), errors),
