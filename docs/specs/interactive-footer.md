@@ -9,5 +9,6 @@ Authority: whole common-pin `modes/interactive/components/footer.ts` ([lock](../
 - Subscription indication is exactly the displayed model provider's live AuthStorage credential type being `oauth`. A null displayed model has no subscription indicator. Do not special-case provider names or use the main model's credentials.
 - Preserve token formatting thresholds and JS rounding/toFixed, context unknown/percentage/color thresholds, auto/experimental indicators, model/provider/effort composition, separate dim styles, all width/truncation branches and formatted extension status lines. Retain raw UTF-16 until terminal IO.
 - `formatTokens` is source-private; prove it through full footer rendering. `formatCwdForFooter` is exported. Shared Rust numeric/path helpers may be reused by other native consumers without manufacturing a frozen export.
+- The auto indicator shows the effective auto-compaction value. After `/settings` changes it, a trusted project value that overrides the written global value still decides the indicator (`auto_compact_toggle_footer_shows_the_effective_project_value`).
 
 [Whole-module proof](../porting/traceability/interactive-footer.md).

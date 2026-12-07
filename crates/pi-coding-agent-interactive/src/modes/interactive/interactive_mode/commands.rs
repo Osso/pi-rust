@@ -150,6 +150,9 @@ impl InteractiveMode {
             self.show_loaded_resources(false, true)?;
             let saved_project_trust = self.maybe_save_implicit_project_trust_after_reload()?;
             self.show_config_file_errors();
+            for diagnostic in self.runtime.take_settings_diagnostics("reload") {
+                self.show_warning(diagnostic.message);
+            }
             self.show_status(if saved_project_trust {
                 "Reloaded keybindings, extensions, skills, prompts, themes; saved project trust"
             } else {

@@ -1832,6 +1832,92 @@ async fn extension_tools_expansion_is_visible_before_draining_ui_requests() {
         .await;
 }
 
+/// Turning auto-compaction on in /settings writes the global value; when a trusted project keeps
+/// it off, the footer shows the effective value, without "(auto)" (QA round 23).
+#[tokio::test]
+async fn auto_compact_toggle_footer_shows_the_effective_project_value() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let agent_dir = tempfile::tempdir().expect("agent dir");
+            let cwd = tempfile::tempdir().expect("cwd");
+            std::fs::write(
+                agent_dir.path().join("settings.json"),
+                r#"{"compaction":{"enabled":true}}"#,
+            )
+            .unwrap();
+            std::fs::create_dir_all(cwd.path().join(".pi")).unwrap();
+            std::fs::write(
+                cwd.path().join(".pi/settings.json"),
+                r#"{"compaction":{"enabled":false}}"#,
+            )
+            .unwrap();
+            let settings = SettingsManager::create(
+                &js_path(cwd.path()),
+                Some(&js_path(agent_dir.path())),
+                SettingsManagerCreateOptions::default(),
+            )
+            .expect("settings manager");
+            let (mode, _terminal, _faux, _temp) = build_mode_with_settings(
+                StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                None,
+                settings,
+            )
+            .await;
+            assert!(!mode.session().auto_compaction_enabled());
+
+            mode.apply_auto_compact_setting(true);
+
+            assert!(!mode.session().auto_compaction_enabled());
+            let footer =
+                pi_tui::utils::strip_terminal_sequences(JsString::join(mode.footer.borrow_mut().render(200), "\n"));
+            assert!(!footer.to_utf8_lossy().contains("(auto)"), "{}", footer.to_utf8_lossy());
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
+/// /reload shows settings file errors, like startup (settings-manager.md: the removed
+/// `thresholdPercent` names `thresholdTokens` on reload; QA round 23).
+#[tokio::test]
+async fn reload_shows_settings_file_errors() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let agent_dir = tempfile::tempdir().expect("agent dir");
+            let cwd = tempfile::tempdir().expect("cwd");
+            let settings = SettingsManager::create(
+                &js_path(cwd.path()),
+                Some(&js_path(agent_dir.path())),
+                SettingsManagerCreateOptions::default(),
+            )
+            .expect("settings manager");
+            let (mode, _terminal, _faux, _temp) = build_mode_with_settings(
+                StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                None,
+                settings,
+            )
+            .await;
+            mode.bind_extensions().await.unwrap();
+            std::fs::write(
+                agent_dir.path().join("settings.json"),
+                r#"{"compaction":{"thresholdPercent":64}}"#,
+            )
+            .unwrap();
+            mode.handle_reload_command().await;
+
+            let lines = mode.chat_container.borrow_mut().render(512);
+            let visible: Vec<_> = lines
+                .iter()
+                .map(|line| pi_tui::utils::strip_terminal_sequences(line).trim())
+                .collect();
+            let expected = JsString::from(
+                "Warning: (reload, global settings) compaction.thresholdPercent was removed and is ignored; set compaction.thresholdTokens",
+            );
+            assert!(visible.contains(&expected), "{visible:?}");
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn reload_warns_with_node_fs_error_for_readonly_trust_store() {

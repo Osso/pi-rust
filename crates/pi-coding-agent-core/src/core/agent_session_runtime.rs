@@ -283,6 +283,20 @@ impl AgentSessionRuntime {
         unreported
     }
 
+    /// Drains pending settings load/write errors as warnings worded
+    /// `(<context>, <scope> settings) <message>`, like the startup diagnostics.
+    pub fn take_settings_diagnostics(&self, context: &str) -> Vec<AgentSessionRuntimeDiagnostic> {
+        let settings_manager = lock(&self.inner.state).services.settings_manager.clone();
+        let errors = crate::core::settings_manager::lock_settings_manager(&settings_manager).drain_errors();
+        errors
+            .into_iter()
+            .map(|error| AgentSessionRuntimeDiagnostic {
+                diagnostic_type: "warning".to_owned(),
+                message: pi_js_compat::js_format!("({}, {} settings) {}", context, error.scope.as_str(), error.message),
+            })
+            .collect()
+    }
+
     pub fn model_fallback_message(&self) -> Option<JsString> {
         lock(&self.inner.state).model_fallback_message.clone()
     }

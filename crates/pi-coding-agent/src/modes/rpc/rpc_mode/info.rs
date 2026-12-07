@@ -270,6 +270,7 @@ async fn reload_session(state: &RpcState, session: &AgentSession, command: &JsVa
         return Ok(error_response(command, "Session is busy".into()));
     }
     state.runtime.reload(None).await?;
+    crate::modes::runtime_diagnostics::write_diagnostics_to_stderr(&state.runtime.take_settings_diagnostics("reload"));
     Ok(success_without_data(command))
 }
 

@@ -171,7 +171,9 @@ impl InteractiveMode {
 
     pub(super) fn apply_auto_compact_setting(&self, enabled: bool) {
         self.session().set_auto_compaction_enabled(enabled);
-        self.footer.borrow_mut().set_auto_compact_enabled(enabled);
+        // The setter writes the global value; a trusted project value can still override it.
+        let effective = self.session().auto_compaction_enabled();
+        self.footer.borrow_mut().set_auto_compact_enabled(effective);
     }
 
     pub(super) fn apply_show_images_setting(&self, enabled: bool) {

@@ -1122,6 +1122,27 @@ fn rpc_info_commands_return_wire_data() {
     s.finish("rpc_info_commands_return_wire_data");
 }
 
+/// `reload` reports a settings file that loads with an error on stderr, like startup does
+/// (settings-manager.md: the removed `thresholdPercent` names `thresholdTokens` on reload).
+#[test]
+fn rpc_reload_reports_settings_file_errors_on_stderr() {
+    let mut s = Session::start();
+    std::fs::write(
+        s.root.path().join("agent/settings.json"),
+        r#"{"compaction":{"thresholdPercent":64}}"#,
+    )
+    .unwrap();
+    assert_eq!(s.command(json!({"id":"reload","type":"reload"}))["success"], true);
+    let (_lines, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+    assert!(
+        error.contains(
+            "Warning: (reload, global settings) compaction.thresholdPercent was removed and is ignored; set compaction.thresholdTokens"
+        ),
+        "{error}"
+    );
+}
+
 fn open_compaction_fixture(s: &mut Session, native: bool) -> PathBuf {
     let path = s.root.path().join("sessions/summary-edit.jsonl");
     let mut entries = [
