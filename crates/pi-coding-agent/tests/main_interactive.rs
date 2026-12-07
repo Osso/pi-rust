@@ -280,6 +280,50 @@ fn interactive_startup_reports_migrated_credentials() {
     );
 }
 
+fn write_saved_custom_theme(fixture: &Fixture) {
+    let themes = fixture.agent_dir.join("themes");
+    std::fs::create_dir_all(&themes).expect("themes dir");
+    let dark =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json")).expect("dark theme");
+    let mut theme: serde_json::Value = serde_json::from_str(&dark).expect("dark theme JSON");
+    theme["name"] = "saved-custom".into();
+    std::fs::write(themes.join("saved-custom.json"), theme.to_string()).expect("custom theme");
+    std::fs::write(fixture.agent_dir.join("settings.json"), r#"{"theme":"saved-custom"}"#).expect("settings");
+}
+
+/// A saved custom theme starts a file watcher; startup must not fail because no local task set
+/// exists yet (QA round 17).
+#[test]
+fn interactive_startup_with_a_saved_custom_theme_reaches_the_tui() {
+    let fixture = fixture();
+    write_saved_custom_theme(&fixture);
+    let outcome = run_under_pty(
+        &fixture,
+        &[],
+        &agent_environment(&fixture),
+        &double_ctrl_c("to show full startup help and loaded resources."),
+    );
+    let text = visible(&outcome.stdout);
+    assert_eq!(outcome.code, 0, "stdout:\n{text:?}");
+    assert!(!text.contains("spawn_local"), "stdout:\n{text:?}");
+}
+
+/// `pi config` initializes the saved theme before its selector opens.
+#[test]
+fn config_selector_with_a_saved_custom_theme_opens_and_closes() {
+    let fixture = fixture();
+    write_saved_custom_theme(&fixture);
+    let outcome = run_under_pty(
+        &fixture,
+        &["config"],
+        &agent_environment(&fixture),
+        &[input("Resource Configuration", ESCAPE)],
+    );
+    let text = visible(&outcome.stdout);
+    assert_eq!(outcome.code, 0, "stdout:\n{text:?}");
+    assert!(!text.contains("spawn_local"), "stdout:\n{text:?}");
+}
+
 #[test]
 fn interactive_mode_starts_the_tui_and_exits_on_double_ctrl_c() {
     let fixture = fixture();

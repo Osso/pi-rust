@@ -1435,7 +1435,8 @@ async fn prepare_main_input(
 
     let initial = prepare_initial_message(parsed, cwd, image_auto_resize, stdin_content.as_deref()).await?;
     time(&"prepareInitialMessage".into(), TimingLabel::Main);
-    init_theme(theme, *app_mode == AppMode::Interactive).map_err(CallbackError::from)?;
+    // The interactive theme controller starts the file watcher inside its LocalSet.
+    init_theme(theme, false).map_err(CallbackError::from)?;
     time(&"initTheme".into(), TimingLabel::Main);
 
     if *app_mode == AppMode::Interactive && !migrations.deprecation_warnings.is_empty() {

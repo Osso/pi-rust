@@ -43,7 +43,8 @@ pub fn select_config(
     terminal: Rc<RefCell<dyn Terminal>>,
 ) -> Result<SelectConfigOutcome, pi_ai::request::CallbackError> {
     let theme = options.settings_manager.borrow().get_theme_setting().cloned();
-    init_theme(theme.as_ref(), true).map_err(|error| error.message())?;
+    // The blocking poll loop below never runs local tasks, so a theme file watcher could not reload.
+    init_theme(theme.as_ref(), false).map_err(|error| error.message())?;
     crate::core::keybindings::KeybindingsManager::create(Some(&options.agent_dir))
         .map_err(pi_ai::request::CallbackError::from)?
         .install();
