@@ -30,7 +30,7 @@ The client submits a decision request to the configured Supervisor session and r
 - `crates/pi-coding-agent-tools/src/supervisor/ensure_running.rs` — resolve the configured session and availability.
 - `crates/pi-coding-agent-tools/src/supervisor/mail.rs` — local mailbox and remote relay routes.
 - `crates/pi-coding-agent-storage/src/core/session_control_db/requests.rs` — durable request lifecycle.
-- `crates/pi-coding-agent-storage/src/core/session_control_db/mailbox.rs` — durable runtime-mailbox lifecycle.
+- `crates/pi-coding-agent-storage/src/core/session_control_db/mailbox/` — durable runtime-mailbox lifecycle.
 - `crates/pi-coding-agent-tools/src/core/tools/ask_supervisor.rs` and `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/supervisor_review.rs` — current callers.
 
 ## Tests asserting this spec

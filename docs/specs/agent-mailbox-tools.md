@@ -27,7 +27,8 @@ These model tools send messages to local or remote agents and their parent sessi
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/mailbox_runtime/runtime_enqueue.rs` — runtime mailbox enqueue and transport-failure marking; `mailbox_runtime/lifecycle_mirror.rs` — lifecycle notification mirroring.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/session_message_route.rs` — local/remote route validation.
 - `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` — persisted direct mailbox messages, including the main-parent target exception.
-- `crates/pi-coding-agent-storage/src/core/session_control_db/mailbox.rs` — canonical runtime-mailbox eligibility, claims and delivery.
+- `crates/pi-coding-agent-storage/src/core/session_control_db/mailbox/claims.rs` — runtime mailbox eligibility, claims, and claim recovery.
+- `crates/pi-coding-agent-storage/src/core/session_control_db/mailbox/delivery.rs` — runtime mailbox reads and delivery acknowledgements.
 
 ## Tests asserting this spec
 
