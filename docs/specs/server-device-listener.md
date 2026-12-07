@@ -49,5 +49,8 @@ These are normal server commands (available on the socket too), the server equiv
 - [x] `ask_question { sessionId, text, hostId? }` → `{ ref }`, with the same effect as `pi control questions ask <sessionId> [--host <hostId>] <text>`. The question is stored locally (on the hub for a hub connection). Here `hostId` identifies the target session's host, not the host that stores the question.
 - [x] `list_asked_questions` → `{ entries: [...] }`, the user-to-agent entries of `pi control questions list --json` from the local store, with the same fields.
 
+## Known gaps
+- Seen nonces have no entry cap; only the 120 s expiry bounds them. Any key holder at an allowed source (today only the phone's WireGuard address) can grow the map within that window.
+
 ## Tests
 `crates/pi-coding-agent/tests/server_daemon/device_listener.rs` runs against real daemons on loopback with P-256 keys, including an OpenSSL-generated SPKI fixture. It checks admission, the 64 KiB boundary, failure order, nonce expiry, pairing, approval persistence, revocation, admin events, and spoke routing. It also checks question subscriptions and compares the server's user-question list with the CLI's mixed-direction list.
