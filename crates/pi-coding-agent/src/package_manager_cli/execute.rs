@@ -1,0 +1,311 @@
+//! Async execution of package and config commands through `PackageCommandEffects`: install/remove/list/update, self-update and the config selector.
+
+use super::*;
+
+/// Execute a package command and write output immediately. Returns the exit code,
+/// or `None` for an unhandled command. Settings creation and trust-store failures
+/// propagate as `Err`.
+pub async fn execute_package_command(
+    args: &[JsString],
+    effects: &dyn PackageCommandEffects,
+    output: &PackageCommandOutput,
+) -> Result<Option<i32>, CallbackError> {
+    let Some(outcome) = handle_package_command(args) else {
+        return Ok(None);
+    };
+    let Some(action) = outcome.action else {
+        output.log_lines(outcome.stdout);
+        output.error_lines(outcome.stderr);
+        return Ok(Some(outcome.exit_code.unwrap_or(0)));
+    };
+    let chalk_out = Chalk::stdout();
+    let chalk_err = Chalk::stdout();
+
+    let cwd = effects.cwd();
+    let agent_dir = effects.agent_dir();
+    let writes_project_package_config = matches!(action, PackageAction::Install { .. } | PackageAction::Remove { .. })
+        && matches!(
+            action,
+            PackageAction::Install { local: true, .. } | PackageAction::Remove { local: true, .. }
+        );
+    let settings = effects
+        .create_settings(CreateCommandSettingsOptions {
+            cwd: cwd.clone(),
+            agent_dir: agent_dir.clone(),
+            project_trust_override: outcome.project_trust_override,
+            use_saved_project_trust_only: matches!(action, PackageAction::Update { .. }),
+            extension_factories: effects.extension_factories(),
+            startup_ui: None,
+        })
+        .await?;
+    output.error_lines(report_project_trust_warnings_lines(&settings.project_trust_warnings));
+    let trusted = settings.store.with(|manager| manager.is_project_trusted());
+    if !trusted && writes_project_package_config {
+        output.error(chalk_err.red("Project is not trusted. Use --approve to modify local package config."));
+        return Ok(Some(1));
+    }
+    output.error_lines(report_settings_errors(&settings.store, "package command"));
+    let npm_command: Option<Vec<JsString>> = settings.store.with(|manager| {
+        manager
+            .get_global_settings()
+            .get("npmCommand")
+            .and_then(|value| pi_js_compat::js_json::from_value(value).ok())
+    });
+
+    let exit_code = match action {
+        PackageAction::Install { source, local } => {
+            let result = effects
+                .install_packages(&settings.store, &source, local, output.progress_sink())
+                .await;
+            match result {
+                Ok(()) => {
+                    output.log(chalk_out.green(&pi_js_compat::js_format!("Installed {}", source)));
+                    0
+                }
+                Err(message) => package_error(output, &message),
+            }
+        }
+        PackageAction::Remove { source, local } => {
+            let result = effects
+                .remove_packages(&settings.store, &source, local, output.progress_sink())
+                .await;
+            match result {
+                Ok(true) => {
+                    output.log(chalk_out.green(&pi_js_compat::js_format!("Removed {}", source)));
+                    0
+                }
+                Ok(false) => {
+                    output.error(chalk_err.red(&pi_js_compat::js_format!("No matching package found for {}", source)));
+                    1
+                }
+                Err(message) => package_error(output, &message),
+            }
+        }
+        PackageAction::List => match effects.list_packages(&settings.store) {
+            Ok(packages) => {
+                output.log(format_package_list(&packages));
+                0
+            }
+            Err(message) => package_error(output, &message),
+        },
+        action @ PackageAction::Update { .. } => {
+            execute_update_package_action(
+                output,
+                effects,
+                &settings.store,
+                npm_command.as_deref(),
+                action,
+                &chalk_out,
+            )
+            .await
+        }
+        PackageAction::Config => 0,
+    };
+    // Node stays alive until queued settings writes finish; the detached drain worker does not
+    // keep this process alive, so settle the queue before the command returns.
+    settings.store.with(SettingsManager::flush);
+    Ok(Some(exit_code))
+}
+
+async fn execute_update_package_action(
+    output: &PackageCommandOutput,
+    effects: &dyn PackageCommandEffects,
+    settings: &Arc<SettingsManagerStore>,
+    npm_command: Option<&[JsString]>,
+    action: PackageAction,
+    chalk_out: &Chalk,
+) -> i32 {
+    let PackageAction::Update {
+        target,
+        force,
+        show_extensions_skipped_note,
+    } = action
+    else {
+        unreachable!("update action")
+    };
+    if show_extensions_skipped_note {
+        output.log(chalk_out.dim(&pi_js_compat::js_format!(
+            "Extensions are skipped. Run {} update --extensions to update extensions.",
+            config::package_config().app_name
+        )));
+    }
+    if update_target_includes_extensions(&target) {
+        let update_source = match &target {
+            UpdateTarget::Extensions { source } => source.clone(),
+            _ => None,
+        };
+        let result = effects
+            .update_packages(settings, update_source.as_ref(), output.progress_sink())
+            .await;
+        match result {
+            Ok(()) => match &update_source {
+                Some(source) => output.log(chalk_out.green(&pi_js_compat::js_format!("Updated {}", source))),
+                None => output.log(chalk_out.green("Updated packages")),
+            },
+            Err(message) => return package_error(output, &message),
+        }
+    }
+    if update_target_includes_self(&target) {
+        return run_self_update_target(output, effects, force, npm_command)
+            .await
+            .unwrap_or_else(|message| package_error(output, &message));
+    }
+    0
+}
+
+fn package_error(output: &PackageCommandOutput, message: &JsString) -> i32 {
+    output.error(Chalk::stdout().red(&pi_js_compat::js_format!("Error: {}", message)));
+    1
+}
+
+async fn run_self_update_target(
+    output: &PackageCommandOutput,
+    effects: &dyn PackageCommandEffects,
+    force: bool,
+    npm_command: Option<&[JsString]>,
+) -> Result<i32, JsString> {
+    let chalk_out = Chalk::stdout();
+    let chalk_err = Chalk::stdout();
+    let current_version = config::package_config().version.clone();
+    let release = effects.latest_release().await?;
+    let (plan, up_to_date_line) = self_update_plan(force, &release, &JsString::from(&current_version));
+    if let Some(line) = up_to_date_line {
+        output.log(line);
+        return Ok(0);
+    }
+    if !plan.should_run {
+        return Ok(0);
+    }
+    let install_context = effects.install_context();
+    let install_method = config::detect_install_method(&install_context);
+    if install_context.platform == "win32"
+        && install_method != config::InstallMethod::Npm
+        && install_method != config::InstallMethod::Pnpm
+    {
+        output.error(chalk_err.red(&pi_js_compat::js_format!(
+            "{} self-update on Windows is only supported for npm and pnpm installs.",
+            config::package_config().app_name
+        )));
+        output.error(chalk_err.dim(&pi_js_compat::js_format!(
+            "Detected install method: {}. Update {} manually.",
+            install_method.as_str(),
+            config::package_config().app_name
+        )));
+        return Ok(1);
+    }
+    let package_name = config::package_config().package_name.clone();
+    let target = config::SelfUpdatePackageTarget {
+        package_name: plan.package_name.clone(),
+        install_spec: Some(plan.install_spec.clone()),
+    };
+    let Some(command) =
+        config::get_self_update_command(&install_context, &package_name.clone(), npm_command, Some(&target))
+            .map_err(|error| error.message().clone())?
+    else {
+        output.error_lines(self_update_unavailable_lines(
+            &install_context,
+            npm_command,
+            &target,
+            effects.entrypoint().as_ref(),
+        )?);
+        return Ok(1);
+    };
+    if let Some(note) = &plan.note {
+        output.log_lines(self_update_note_lines(note, effects.stdout_columns()));
+    }
+    if install_method == config::InstallMethod::Npm {
+        prepare_windows_npm_self_update(&install_context).map_err(|error| error.message().clone())?;
+    }
+    output.log(chalk_out.dim(&pi_js_compat::js_format!(
+        "Updating {} with {}...",
+        config::package_config().app_name,
+        command.display
+    )));
+    match effects.run_self_update(&command).await {
+        Ok(()) => {
+            output.log(chalk_out.green(&pi_js_compat::js_format!(
+                "Updated {} from {} to {}",
+                config::package_config().app_name,
+                current_version,
+                plan.version
+            )));
+            Ok(0)
+        }
+        Err(message) => {
+            output.error(chalk_err.red(&pi_js_compat::js_format!("Error: {}", message)));
+            if install_method == config::InstallMethod::Pnpm {
+                output.error_lines(pnpm_self_update_metadata_hint_lines());
+            }
+            output.error(self_update_fallback_line(&command));
+            Ok(1)
+        }
+    }
+}
+
+/// `prepareWindowsNpmSelfUpdate`: no-op outside Windows.
+fn prepare_windows_npm_self_update(context: &config::InstallContext) -> Result<(), config::ConfigError> {
+    if context.platform != "win32" {
+        return Ok(());
+    }
+    let package_dir = std::path::PathBuf::from(pi_js_compat::js_json::encode_node_utf8(&config::get_package_dir()?));
+    crate::utils::windows_self_update::cleanup_windows_self_update_quarantine(&package_dir);
+    let _ = crate::utils::windows_self_update::quarantine_windows_native_dependencies(&package_dir, &[]);
+    Ok(())
+}
+
+/// `executeConfigCommand`: the execution half of `handleConfigCommand`.
+pub async fn execute_config_command(
+    args: &[JsString],
+    effects: &dyn PackageCommandEffects,
+) -> Result<Option<CommandOutcome>, CallbackError> {
+    let Some(mut outcome) = handle_config_command(args) else {
+        return Ok(None);
+    };
+    if effects.command_app_mode() != AppMode::Interactive {
+        return Err("pi config requires an interactive terminal".into());
+    }
+    let action = outcome.action.take();
+    let Some(PackageAction::Config) = action else {
+        return Ok(Some(outcome));
+    };
+    let cwd = effects.cwd();
+    let agent_dir = effects.agent_dir();
+    let settings = effects
+        .create_settings(CreateCommandSettingsOptions {
+            cwd: cwd.clone(),
+            agent_dir: agent_dir.clone(),
+            project_trust_override: outcome.project_trust_override,
+            use_saved_project_trust_only: false,
+            extension_factories: effects.extension_factories(),
+            startup_ui: None,
+        })
+        .await?;
+    outcome
+        .stderr
+        .extend(report_project_trust_warnings_lines(&settings.project_trust_warnings));
+    outcome
+        .stderr
+        .extend(report_settings_errors(&settings.store, "config command"));
+
+    let package_manager = DefaultPackageManager::new(
+        &cwd,
+        &agent_dir,
+        Arc::clone(&settings.store) as Arc<dyn PackageSettingsStore>,
+    )
+    .map_err(|error| error.message().clone())?;
+    let resolved_paths = package_manager
+        .resolve(None)
+        .await
+        .map_err(|error| error.message().clone())?;
+
+    effects
+        .select_config(SelectConfigRequest {
+            resolved_paths,
+            settings: Arc::clone(&settings.store),
+            cwd,
+            agent_dir,
+        })
+        .await?;
+    outcome.exit_code = Some(0);
+    Ok(Some(outcome))
+}

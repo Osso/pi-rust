@@ -17,7 +17,7 @@ Package command execution follows frozen `packages/coding-agent/src/package-mana
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent/src/package_manager_cli.rs`: command execution and diagnostics.
+- `crates/pi-coding-agent/src/package_manager_cli/execute.rs`: command execution and diagnostics.
 
 ## Tests asserting this spec
 
