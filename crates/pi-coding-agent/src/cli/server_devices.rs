@@ -113,7 +113,8 @@ struct Devices {
 
 impl Devices {
     fn pending_list(&self) -> JsValue {
-        let newest_first: Vec<_> = self.pending.values().rev().collect();
+        let mut newest_first: Vec<_> = self.pending.values().rev().collect();
+        newest_first.sort_by(|left, right| right.last_seen.cmp(&left.last_seen));
         js_json::to_value(&newest_first).expect("pending device records serialize")
     }
 
@@ -285,13 +286,7 @@ impl DeviceConnection<'_> {
         if !devices.approved.contains_key(&frame.fingerprint) {
             devices.refresh_pending(&frame, source_ip, crate::utils::iso_time::now_iso_string());
             self.registry.publish_pending(devices);
-            let data = frame_object([("fingerprint", JsValue::String(frame.fingerprint.into()))]);
-            return Err(failure_frame(
-                &frame.request,
-                "device_not_approved",
-                "Device is not approved",
-                Some(data),
-            ));
+            return Err(not_approved_response(frame));
         }
         if !frame.command_allowed() {
             return Err(failure_frame(
@@ -303,6 +298,16 @@ impl DeviceConnection<'_> {
         }
         Ok(frame.request)
     }
+}
+
+fn not_approved_response(frame: VerifiedDeviceFrame) -> JsValue {
+    let data = frame_object([("fingerprint", JsValue::String(frame.fingerprint.into()))]);
+    failure_frame(
+        &frame.request,
+        "device_not_approved",
+        "Device is not approved",
+        Some(data),
+    )
 }
 
 impl Drop for DeviceConnection<'_> {

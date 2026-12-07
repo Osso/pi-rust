@@ -297,15 +297,12 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let spoke_link = launch_configured_spoke(&settings, &host_id, &state, &clients)?;
     let federation =
         launch_configured_federation(settings.federation, host_id, &bind_worker, shutdown_sender.subscribe()).await;
-    let devices = device_socket.zip(settings.device_listener).map(|(listener, settings)| {
-        tokio::spawn(serve_devices(
-            listener,
-            settings,
-            Arc::clone(&state),
-            Arc::clone(&clients),
-            shutdown_sender.subscribe(),
-        ))
-    });
+    let devices = launch_device_listener(
+        device_socket.zip(settings.device_listener),
+        &state,
+        &clients,
+        &shutdown_sender,
+    );
 
     let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender.clone()).await;
     let _ = shutdown_sender.send(true);
@@ -660,6 +657,23 @@ async fn bind_device_listener(settings: Option<&DeviceListenerSettings>) -> Resu
 }
 
 #[cfg(unix)]
+fn launch_device_listener(
+    listener: Option<(TcpListener, DeviceListenerSettings)>,
+    state: &Arc<ServerState>,
+    clients: &ServerClients,
+    shutdown: &watch::Sender<bool>,
+) -> Option<JoinHandle<()>> {
+    let (socket, settings) = listener?;
+    Some(tokio::spawn(serve_devices(
+        socket,
+        settings,
+        Arc::clone(state),
+        Arc::clone(clients),
+        shutdown.subscribe(),
+    )))
+}
+
+#[cfg(unix)]
 async fn serve_devices(
     listener: TcpListener,
     settings: DeviceListenerSettings,
@@ -672,30 +686,46 @@ async fn serve_devices(
     let mut expiry = tokio::time::interval(Duration::from_secs(1));
     let registry = state.devices.as_ref().expect("configured device registry");
     loop {
-        tokio::select! {
+        let accepted = tokio::select! {
             biased;
             _ = wait_for_shutdown(&mut shutdown) => break,
             Some(result) = connections.join_next(), if !connections.is_empty() => {
-                if let Err(error) = result {
-                    eprintln!("pi server device connection: {error}");
-                }
+                log_device_join_failure(result);
+                continue;
             }
-            _ = expiry.tick() => registry.expire_nonces(),
-            accepted = listener.accept() => match accepted {
-                Ok((socket, peer)) if settings.admits(peer.ip()) && connections.len() < MAX_CONNECTIONS => {
-                    connections.spawn(serve_device_connection(socket, peer.ip().to_canonical(), Arc::clone(&state), Arc::clone(&clients), shutdown.clone()));
-                }
-                Ok(_) => {},
-                Err(error) => {
-                    eprintln!("pi server device listener: {error}");
-                    break;
-                }
+            _ = expiry.tick() => {
+                registry.expire_nonces();
+                continue;
+            }
+            accepted = listener.accept() => accepted,
+        };
+        match accepted {
+            Ok((socket, peer)) if settings.admits(peer.ip()) && connections.len() < MAX_CONNECTIONS => {
+                connections.spawn(serve_device_connection(
+                    socket,
+                    peer.ip().to_canonical(),
+                    Arc::clone(&state),
+                    Arc::clone(&clients),
+                    shutdown.clone(),
+                ));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("pi server device listener: {error}");
+                break;
             }
         }
     }
     drop(listener);
     // On an accept failure existing connections may still be open; hold them only until daemon shutdown.
     while connections.join_next().await.is_some() {}
+}
+
+#[cfg(unix)]
+fn log_device_join_failure(result: Result<(), tokio::task::JoinError>) {
+    if let Err(error) = result {
+        eprintln!("pi server device connection: {error}");
+    }
 }
 
 #[cfg(unix)]

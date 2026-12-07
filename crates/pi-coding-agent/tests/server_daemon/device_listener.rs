@@ -591,27 +591,39 @@ async fn device_listener_routes_remote_commands_and_admin_events_and_shares_cli_
     .await;
     assert_eq!(machine["machine"]["status"], "online");
 
+    assert_spoke_questions_dispatch(&spoke, &mut hub_device, &key).await;
+    assert_spoke_approval_through_hub(&mut admin, spoke_addr, &key).await;
+    assert_asked_entries_match_cli(&hub, &mut admin, &mut hub_device, &key).await;
+    spoke.stop(&mut spoke_server).await;
+    hub.stop(&mut hub_server).await;
+}
+
+async fn assert_spoke_questions_dispatch(
+    spoke: &RealDaemonFixture,
+    hub_device: &mut BufReader<TcpStream>,
+    key: &DeviceKey,
+) {
     let mut sessions = hello("sessions", 3);
     sessions["type"] = json!("list_sessions");
     sessions["hostId"] = json!("test-spoke");
-    let result = signed(&mut hub_device, &key, sessions).await;
+    let result = signed(hub_device, key, sessions).await;
     assert_eq!(result["hostId"], "test-spoke");
     assert_eq!(daemon_data(result)["sessions"][0]["sessionId"], "on-spoke");
     let mut questions = hello("questions", 4);
     questions["type"] = json!("list_questions");
     questions["hostId"] = json!("test-spoke");
-    let result = signed(&mut hub_device, &key, questions).await;
+    let result = signed(hub_device, key, questions).await;
     assert_eq!(result["hostId"], "test-spoke");
     assert_eq!(daemon_data(result)["questions"], json!([]));
 
     spoke.seed_ended_session("new-on-spoke");
-    let session_event = device_frame(&mut hub_device, |frame| {
+    let session_event = device_frame(hub_device, |frame| {
         frame["type"] == "session_updated" && frame["session"]["sessionId"] == "new-on-spoke"
     })
     .await;
     assert_eq!(session_event["hostId"], "test-spoke");
-    let agent_question = seed_inbox_question(&spoke);
-    let question_event = device_frame(&mut hub_device, |frame| {
+    let agent_question = seed_inbox_question(spoke);
+    let question_event = device_frame(hub_device, |frame| {
         frame["type"] == "question_updated" && frame["question"]["questionId"] == agent_question
     })
     .await;
@@ -621,15 +633,17 @@ async fn device_listener_routes_remote_commands_and_admin_events_and_shares_cli_
     answer["hostId"] = json!("test-spoke");
     answer["questionId"] = json!(agent_question);
     answer["answers"] = json!({"Is the page open?":"Yes"});
-    let result = signed(&mut hub_device, &key, answer).await;
+    let result = signed(hub_device, key, answer).await;
     assert_eq!(result["hostId"], "test-spoke");
     assert_eq!(
         daemon_data(result)["question"]["answers"],
         json!({"Is the page open?":"Yes"})
     );
+}
 
+async fn assert_spoke_approval_through_hub(admin: &mut BufReader<UnixStream>, spoke_addr: SocketAddr, key: &DeviceKey) {
     let list = daemon_request(
-        &mut admin,
+        admin,
         json!({"type":"list_device_requests","id":"remote-list","hostId":"test-spoke"}),
     )
     .await;
@@ -637,49 +651,56 @@ async fn device_listener_routes_remote_commands_and_admin_events_and_shares_cli_
     assert_eq!(daemon_data(list), json!({"requests":[]}));
     let mut spoke_device = connect_device(spoke_addr).await;
     assert_eq!(
-        signed(&mut spoke_device, &key, hello("spoke-pending", 1)).await["error"]["code"],
+        signed(&mut spoke_device, key, hello("spoke-pending", 1)).await["error"]["code"],
         "device_not_approved"
     );
-    let event = pending_event(&mut admin).await;
+    let event = pending_event(admin).await;
     assert_eq!(event["hostId"], "test-spoke");
     assert_eq!(event["requests"][0]["fingerprint"], TEST_FINGERPRINT);
     let mut refresh = hello("spoke-refresh", 3);
     refresh["device"] = json!("Spoke phone");
     assert_eq!(
-        signed(&mut spoke_device, &key, refresh).await["error"]["code"],
+        signed(&mut spoke_device, key, refresh).await["error"]["code"],
         "device_not_approved"
     );
-    let refresh = pending_event(&mut admin).await;
+    let refresh = pending_event(admin).await;
     assert_eq!(refresh["hostId"], "test-spoke");
     assert_eq!(refresh["requests"][0]["device"], "Spoke phone");
     let approval = daemon_request(
-        &mut admin,
+        admin,
         json!({"type":"approve_device","id":"approve-spoke","hostId":"test-spoke","fingerprint":TEST_FINGERPRINT}),
     )
     .await;
     assert_eq!(approval["hostId"], "test-spoke");
     assert_eq!(daemon_data(approval), json!({}));
     assert_eq!(
-        daemon_data(signed(&mut spoke_device, &key, hello("spoke-approved", 2)).await)["hostId"],
+        daemon_data(signed(&mut spoke_device, key, hello("spoke-approved", 2)).await)["hostId"],
         "test-spoke"
     );
+}
 
+async fn assert_asked_entries_match_cli(
+    hub: &RealDaemonFixture,
+    admin: &mut BufReader<UnixStream>,
+    hub_device: &mut BufReader<TcpStream>,
+    key: &DeviceKey,
+) {
     let mut ask = hello("ask", 5);
     ask["type"] = json!("ask_question");
     ask["hostId"] = json!("test-spoke");
     ask["sessionId"] = json!("on-spoke");
     ask["text"] = json!("  Which page was open?  ");
-    let result = signed(&mut hub_device, &key, ask).await;
+    let result = signed(hub_device, key, ask).await;
     assert!(result.get("hostId").is_none(), "ask writes to the local question store");
     let reference = daemon_data(result)["ref"].clone();
     assert!(reference.as_str().unwrap().starts_with('u'));
-    let local_agent_question = seed_inbox_question(&hub);
+    let local_agent_question = seed_inbox_question(hub);
     let mut list = hello("asked", 6);
     list["type"] = json!("list_asked_questions");
-    let result = daemon_data(signed(&mut hub_device, &key, list).await);
+    let result = daemon_data(signed(hub_device, key, list).await);
     assert_eq!(
         result,
-        daemon_data(daemon_request(&mut admin, json!({"type":"list_asked_questions","id":"socket-asked"})).await)
+        daemon_data(daemon_request(admin, json!({"type":"list_asked_questions","id":"socket-asked"})).await)
     );
     let cli = hub.server_command();
     // Reuse the same CLI environment but replace the server subcommand.
@@ -712,6 +733,4 @@ async fn device_listener_routes_remote_commands_and_admin_events_and_shares_cli_
         user_entries[0]["session"],
         json!({"sessionId":"on-spoke","host":"test-spoke"})
     );
-    spoke.stop(&mut spoke_server).await;
-    hub.stop(&mut hub_server).await;
 }
