@@ -121,13 +121,7 @@ impl AgentSession {
             }
             ResolvedRequestAuth::Ok { .. } => {}
         }
-        if self.inner.model_registry.is_using_oauth(model) {
-            return Err(error(format!(
-                "Authentication failed for \"{}\". Credentials may have expired or network is unavailable. Run '/login {}' to re-authenticate.",
-                model.provider, model.provider
-            )));
-        }
-        Err(error(self.format_no_api_key_message(model)?))
+        Err(self.missing_auth_error(model))
     }
 
     // =========================================================================

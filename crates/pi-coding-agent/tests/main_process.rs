@@ -337,7 +337,7 @@ fn architect_loads_the_model_catalog_before_entering_its_service() {
 }
 
 /// A pool without member credentials names the pool and its member providers. A key stored for
-/// the synthetic `pool` provider does not count (model-pools.md; QA round 20).
+/// the synthetic `pool` provider, API key or OAuth, does not count (model-pools.md; QA round 20).
 #[test]
 fn pool_without_member_credentials_names_its_members() {
     let temp = tempfile::tempdir().unwrap();
@@ -359,28 +359,29 @@ fn pool_without_member_credentials_names_its_members() {
         .to_string(),
     )
     .unwrap();
-    std::fs::write(
-        agent_dir.join("auth.json"),
+    for synthetic_credential in [
         r#"{"pool":{"type":"api_key","key":"synthetic-pool-key"}}"#,
-    )
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pi"))
-        .args(["-p", "--no-session", "--model", "pool/flash", "hello"])
-        .current_dir(temp.path())
-        .env("HOME", temp.path())
-        .env("PI_CODING_AGENT_DIR", &agent_dir)
-        .env("PI_CODING_AGENT_STATE_DIR", temp.path().join("state"))
-        .env("PI_OFFLINE", "1")
-        .env("NO_COLOR", "1")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(
-        stderr.starts_with("No API key found for any member of pool flash (member-a, member-b).\n\nUse /login"),
-        "{stderr}"
-    );
+        r#"{"pool":{"type":"oauth","access":"synthetic","refresh":"synthetic","expires":4102444800000}}"#,
+    ] {
+        std::fs::write(agent_dir.join("auth.json"), synthetic_credential).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args(["-p", "--no-session", "--model", "pool/flash", "hello"])
+            .current_dir(temp.path())
+            .env("HOME", temp.path())
+            .env("PI_CODING_AGENT_DIR", &agent_dir)
+            .env("PI_CODING_AGENT_STATE_DIR", temp.path().join("state"))
+            .env("PI_OFFLINE", "1")
+            .env("NO_COLOR", "1")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{synthetic_credential}: {stderr}");
+        assert!(
+            stderr.starts_with("No API key found for any member of pool flash (member-a, member-b).\n\nUse /login"),
+            "{synthetic_credential}: {stderr}"
+        );
+    }
 }
 
 /// A model from the fresh OpenRouter catalog cache keeps its unknown top-level properties, in order,

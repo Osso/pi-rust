@@ -12,7 +12,7 @@ Model pools expose an ordered set of configured provider models as one selectabl
 - [x] Treat a pool as authenticated when at least one member has configured auth; attribute a member response to its pool. AgentSession must also accept that response for idle eligibility and context-overflow recovery, and use the member's API/model when it calculates the idle deadline.
 
 ### Streaming and authentication
-- [x] When no member has credentials, reject the run with `No API key found for any member of pool <name> (<member providers>).` followed by the usual login help. A key stored for the synthetic `pool` provider does not count (`pool_without_member_credentials_names_its_members`). Supervisor answer to an ask_questions request, 2026-12-07.
+- [x] When no member has credentials, reject the run with `No API key found for any member of pool <name> (<member providers>).` followed by the usual login help. A credential stored for the synthetic `pool` provider, API key or OAuth, does not count (`pool_without_member_credentials_names_its_members`). Supervisor answer to an ask_questions request, 2026-12-07.
 - [x] Resolve each attempted member's credentials through the registry and stream through the normal SDK path. Member credentials must not be replaced by credentials attached to the synthetic pool.
 - [x] If a member returns a quota error before visible output, try the next eligible member in configured order.
 - [x] Rotate on rate limits and over-cap retry delays; retain per-member cooldowns across refresh, expire timed cooldowns, preserve abort identity, forward partial output without retry, report streams without a final event, and return an error when no member is eligible.

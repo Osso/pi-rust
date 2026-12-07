@@ -246,26 +246,25 @@ impl AgentSession {
         if has_configured_auth {
             return Ok(());
         }
-        if self.inner.model_registry.is_using_oauth(&model) {
-            return Err(error(format!(
-                "Authentication failed for \"{}\". Credentials may have expired or network is unavailable. Run '/login {}' to re-authenticate.",
-                model.provider, model.provider
-            )));
-        }
-        Err(error(self.format_no_api_key_message(&model)?))
+        Err(self.missing_auth_error(&model))
     }
 
-    /// The missing-credentials message for `model`; a pool names its member providers.
-    pub(super) fn format_no_api_key_message(&self, model: &Model) -> Result<JsString, AgentSessionError> {
+    /// The error for a model without usable credentials. A pool names its member providers, since
+    /// credentials stored for the synthetic pool provider (API key or OAuth) are never used.
+    pub(super) fn missing_auth_error(&self, model: &Model) -> AgentSessionError {
         let members = self.inner.model_registry.pool_member_providers(model);
-        if members.is_empty() {
-            return Ok(crate::core::auth_guidance::format_no_api_key_found_message(
-                &model.provider,
-            )?);
+        if !members.is_empty() {
+            return crate::core::auth_guidance::format_no_pool_member_api_key_message(&model.id, &members)
+                .map_or_else(AgentSessionError::from, error);
         }
-        Ok(crate::core::auth_guidance::format_no_pool_member_api_key_message(
-            &model.id, &members,
-        )?)
+        if self.inner.model_registry.is_using_oauth(model) {
+            return error(format!(
+                "Authentication failed for \"{}\". Credentials may have expired or network is unavailable. Run '/login {}' to re-authenticate.",
+                model.provider, model.provider
+            ));
+        }
+        crate::core::auth_guidance::format_no_api_key_found_message(&model.provider)
+            .map_or_else(AgentSessionError::from, error)
     }
 
     pub(super) fn finish_exhausted_retry(&self, message: &AssistantMessage) {
