@@ -246,6 +246,11 @@ fn worker_file_operations_never_leave_the_workspace_through_paths_or_symlinks() 
     symlink(workspace.join("inner"), workspace.join("inner_link")).unwrap();
     symlink(outside.join("dangling.txt"), workspace.join("dangling_link")).unwrap();
     symlink("inner/new_target.txt", workspace.join("inside_dangling")).unwrap();
+    symlink(outside.join("chain.txt"), workspace.join("chain_end")).unwrap();
+    symlink("chain_end", workspace.join("chain_start")).unwrap();
+    symlink("../../outside/climb.txt", workspace.join("inner/climb")).unwrap();
+    symlink(workspace.join("dir_link/via.txt"), workspace.join("via_outside")).unwrap();
+    symlink(outside.join("new_dir"), workspace.join("dangling_dir")).unwrap();
 
     let outside_new = outside.join("new.txt");
     let escapes = [
@@ -261,14 +266,24 @@ fn worker_file_operations_never_leave_the_workspace_through_paths_or_symlinks() 
         ("writeFile", "dangling_link", "sandbox path symlink escapes workspace"),
         ("readFile", "file_link", "sandbox path symlink escapes workspace"),
         ("readFile", "../outside/existing.txt", "sandbox path escapes workspace"),
+        ("writeFile", "chain_start", "sandbox path symlink escapes workspace"),
+        ("mkdir", "inner/climb", "sandbox path symlink escapes workspace"),
+        ("writeFile", "via_outside", "sandbox path symlink escapes workspace"),
+        ("mkdir", "dangling_dir", "sandbox path symlink escapes workspace"),
     ];
     for (operation, path, expected) in escapes {
         let error = run_in_workspace(operation, &workspace, path, Some("x")).unwrap_err();
         assert!(error.starts_with(expected), "{operation} {path}: {error}");
     }
-    assert!(!outside_new.exists());
-    assert!(!outside.join("sub").exists());
-    assert!(!outside.join("dangling.txt").exists());
+    // The kernel refuses to create files or directories below a dangling directory link.
+    assert!(run_in_workspace("writeFile", &workspace, "dangling_dir/f.txt", Some("x")).is_err());
+    assert!(run_in_workspace("mkdir", &workspace, "dangling_dir/sub", None).is_err());
+    let mut outside_entries = std::fs::read_dir(&outside)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<Vec<_>>();
+    outside_entries.sort();
+    assert_eq!(outside_entries, ["existing.txt"]);
     assert_eq!(
         std::fs::read_to_string(outside.join("existing.txt")).unwrap(),
         "outside"
