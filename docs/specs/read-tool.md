@@ -15,7 +15,9 @@ Frozen authority: `packages/coding-agent/src/core/tools/read.ts` at `e731bb033`,
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-tools/src/core/tools/read.rs` — tool execution, filesystem operations, range/stream selection, and output formatting.
+- `crates/pi-coding-agent-tools/src/core/tools/read.rs` — tool execution, file-access interfaces, and image output.
+- `crates/pi-coding-agent-tools/src/core/tools/read/local_operations.rs` — local filesystem operations.
+- `crates/pi-coding-agent-tools/src/core/tools/read/text.rs` — range/stream selection and text output formatting.
 - `crates/pi-coding-agent-tools/src/core/tools/read/render.rs` — call and result renderers.
 - `crates/pi-coding-agent-tools/src/core/tools/read_stream.rs` — incremental UTF-8 decoding and bounded line selection.
 - `crates/pi-coding-agent/tests/read_tool.rs` — local, injected-stream, sparse-file, pagination, truncation, and error behavior.
