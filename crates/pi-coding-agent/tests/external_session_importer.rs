@@ -277,3 +277,41 @@ fn reimport_preserves_archived_and_plain_pi_entries() {
         transcript.as_bytes()
     );
 }
+
+#[test]
+fn a_transcript_without_importable_messages_is_an_error_and_creates_no_session() {
+    let home = TempDir::new().expect("home");
+    let sessions = TempDir::new().expect("sessions");
+    write_source(home.path(), ".claude/projects/p/broken.jsonl", &["{broken"]);
+    let source = home.path().join(".claude/projects/p/broken.jsonl");
+
+    let error = import_external_session_alias(&"claude/broken".into(), &options(&home, &sessions))
+        .expect_err("nothing importable");
+
+    assert_eq!(
+        error.message(),
+        &JsString::from(format!("No importable messages in claude session {}", source.display()))
+    );
+    assert_eq!(fs::read_dir(sessions.path()).expect("sessions dir").count(), 0);
+}
+
+#[test]
+fn a_transcript_with_some_bad_lines_imports_the_readable_messages() {
+    let home = TempDir::new().expect("home");
+    let sessions = TempDir::new().expect("sessions");
+    write_source(
+        home.path(),
+        ".claude/projects/p/partial.jsonl",
+        &[
+            "{broken",
+            r#"{"sessionId":"partial","message":{"role":"user","content":"kept"}}"#,
+        ],
+    );
+
+    let imported = import_external_session_alias(&"claude/partial".into(), &options(&home, &sessions))
+        .expect("import")
+        .expect("found");
+
+    let written = fs::read_to_string(imported.path.to_utf8_lossy()).expect("written");
+    assert!(written.contains(r#""text":"kept""#), "{written}");
+}

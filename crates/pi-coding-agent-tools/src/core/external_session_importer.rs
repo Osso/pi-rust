@@ -116,6 +116,13 @@ pub fn import_external_session_alias(
     let destination_path = node_join(destination_dir, js_format!("{}.jsonl", sanitize_file_name(&session_id)));
     let existing_destination_path = read_session_transcript_path(&destination_path);
     if !exists_sync(&existing_destination_path) {
+        if source.messages.is_empty() {
+            return Err(SessionManagerError::new(js_format!(
+                "No importable messages in {} session {}",
+                alias.provider.as_str(),
+                source.path
+            )));
+        }
         write_imported_session(&destination_path, &session_id, &source)?;
     }
 
