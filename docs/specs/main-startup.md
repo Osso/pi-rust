@@ -4,7 +4,7 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 
 ## What it must do
 
-- [x] Recognize `tools`, `extensions` and `login` wherever no message, `@file` or `--print` precedes them. Recognize every other subcommand (`install`, `remove`, `uninstall`, `update`, `list`, `config`, `server`, `questions`, `control`, `debug`, `sessions`) only as the first argument; after an option its words are prompt text (Supervisor-approved 2026-12-05). `--help` states this. Test: `args::subcommands_other_than_metadata_commands_are_messages_after_options`.
+- [x] Recognize `tools`, `extensions` and `login` wherever no message, `@file` or `--print` precedes them. Recognize every other subcommand (`install`, `remove`, `uninstall`, `update`, `list`, `config`, `server`, `questions`, `control`, `debug`, `sessions`) only as the first argument; after an option its words are prompt text (Supervisor-approved 2026-12-05). `--help` states this. `login` after options receives the rest of the arguments unchanged, so its output and exit code match `login` as the first argument. Tests: `args::subcommands_other_than_metadata_commands_are_messages_after_options`, `args::login_in_command_position_takes_the_rest_of_the_arguments`, `login_command::login_after_options_behaves_like_login_first`.
 - [x] Apply global `httpProxy` before bootstrap HTTP configuration and after runtime settings load. Trim it, and preserve existing HTTP_PROXY/HTTPS_PROXY values, including empty strings.
 - [x] Keep one AuthStorage across runtime recreation so runtime API keys survive switches.
 - [x] Open cross-project sessions and restore archived selections as specified in [session cwd](session-cwd.md).

@@ -60,7 +60,7 @@ fn command_words_are_positional_after_messages_files_or_print() {
     assert_eq!(print.messages, messages(&["tools"]));
 
     let login = parse(&["hello", "login", "provider"]);
-    assert_eq!(login.login_provider, None);
+    assert_eq!(login.login_args, None);
     assert_eq!(login.messages, messages(&["hello", "login", "provider"]));
 }
 
@@ -80,20 +80,15 @@ fn subcommands_other_than_metadata_commands_are_messages_after_options() {
 }
 
 #[test]
-fn parses_login_provider_and_missing_provider() {
+fn login_in_command_position_takes_the_rest_of_the_arguments() {
     let login = parse(&["login", "openai-codex-gc"]);
-    assert_eq!(login.login_provider.as_deref(), Some("openai-codex-gc"));
+    assert_eq!(login.login_args, Some(messages(&["login", "openai-codex-gc"])));
     assert!(login.messages.is_empty());
 
-    let missing = parse(&["login"]);
-    assert_eq!(missing.login_provider, None);
-    assert_eq!(
-        missing.diagnostics,
-        vec![pi_coding_agent::cli::args::Diagnostic {
-            kind: DiagnosticType::Error,
-            message: "login requires a provider".to_owned(),
-        }]
-    );
+    let after_options = parse(&["--no-extensions", "login", "--help"]);
+    assert_eq!(after_options.no_extensions, Some(true));
+    assert_eq!(after_options.login_args, Some(messages(&["login", "--help"])));
+    assert!(after_options.diagnostics.is_empty());
 }
 
 #[test]

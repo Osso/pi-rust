@@ -826,8 +826,9 @@ async fn handle_main_cli_commands(
         return Ok(Some(None));
     }
 
+    let login_args = parse_args(args).login_args.unwrap_or_default();
     let login = handle_login_command(
-        args,
+        &login_args,
         LoginCommandDependencies {
             auth_storage: None,
             io: None,

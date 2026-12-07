@@ -149,7 +149,8 @@ pub struct Args {
     pub refresh_models: Option<bool>,
     pub list_tools: Option<bool>,
     pub list_extensions: Option<bool>,
-    pub login_provider: Option<String>,
+    /// `login` and every argument after it, when `login` is in command position.
+    pub login_args: Option<Vec<String>>,
     pub offline: Option<bool>,
     pub verbose: Option<bool>,
     pub project_trust_override: Option<bool>,
@@ -221,12 +222,8 @@ pub fn parse_args(args: &[String]) -> Args {
             "tools" if is_command_position => result.list_tools = Some(true),
             "extensions" if is_command_position => result.list_extensions = Some(true),
             "login" if is_command_position => {
-                if let Some(provider) = next.filter(|value| !value.starts_with('-') && !value.starts_with('@')) {
-                    result.login_provider = Some(provider.to_owned());
-                    index += 1;
-                } else {
-                    result.diagnostics.push(error("login requires a provider"));
-                }
+                result.login_args = Some(args[index - 1..].to_vec());
+                break;
             }
             "--verbose" => result.verbose = Some(true),
             "--approve" | "-a" => result.project_trust_override = Some(true),

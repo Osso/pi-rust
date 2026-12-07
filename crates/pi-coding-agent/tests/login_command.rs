@@ -373,6 +373,38 @@ async fn assert_select_credential(answer: &str, empty: bool, selected: &str) {
 }
 
 #[cfg(unix)]
+/// `pi --help` says login also works after options; the options must not change its behavior.
+#[test]
+fn login_after_options_behaves_like_login_first() {
+    use std::process::{Command, Stdio};
+    let root = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args(args)
+            .env_clear()
+            .env("TERM", "dumb")
+            .env("HOME", root.path())
+            .env("PI_CODING_AGENT_DIR", root.path())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let unknown = run(&["--no-extensions", "--offline", "login", "missing-provider"]);
+    let stderr = String::from_utf8(unknown.stderr).unwrap();
+    assert_eq!(unknown.status.code(), Some(1), "{stderr}");
+    assert_eq!(
+        stderr.lines().next(),
+        Some("Unknown OAuth provider: missing-provider"),
+        "{stderr}"
+    );
+
+    let help = run(&["--no-extensions", "login", "--help"]);
+    let stdout = String::from_utf8(help.stdout).unwrap();
+    assert_eq!(help.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("login <provider>"), "{stdout}");
+    assert!(help.stderr.is_empty(), "{:?}", String::from_utf8_lossy(&help.stderr));
+}
+
 #[test]
 fn login_error_color_follows_stdout_tty_not_stderr() {
     use std::io::Read;
