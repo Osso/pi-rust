@@ -129,20 +129,10 @@ async fn execute_update_package_action(
             config::package_config().app_name
         )));
     }
-    if update_target_includes_extensions(&target) {
-        let update_source = match &target {
-            UpdateTarget::Extensions { source } => source.clone(),
-            _ => None,
-        };
-        // Offline mode skips package updates; say so instead of reporting them as done.
-        let offline = crate::core::package_manager::is_offline_mode_enabled();
-        let result = effects
-            .update_packages(settings, update_source.as_ref(), output.progress_sink())
-            .await;
-        match result {
-            Ok(()) => output.log(update_outcome_line(chalk_out, update_source.as_ref(), offline)),
-            Err(message) => return package_error(output, &message),
-        }
+    if update_target_includes_extensions(&target)
+        && let Err(message) = update_extension_packages(output, effects, settings, &target, chalk_out).await
+    {
+        return package_error(output, &message);
     }
     if update_target_includes_self(&target) {
         return run_self_update_target(output, effects, force, npm_command)
@@ -150,6 +140,26 @@ async fn execute_update_package_action(
             .unwrap_or_else(|message| package_error(output, &message));
     }
     0
+}
+
+async fn update_extension_packages(
+    output: &PackageCommandOutput,
+    effects: &dyn PackageCommandEffects,
+    settings: &Arc<SettingsManagerStore>,
+    target: &UpdateTarget,
+    chalk_out: &Chalk,
+) -> Result<(), JsString> {
+    let update_source = match target {
+        UpdateTarget::Extensions { source } => source.as_ref(),
+        _ => None,
+    };
+    // Offline mode skips package updates; say so instead of reporting them as done.
+    let offline = crate::core::package_manager::is_offline_mode_enabled();
+    effects
+        .update_packages(settings, update_source, output.progress_sink())
+        .await?;
+    output.log(update_outcome_line(chalk_out, update_source, offline));
+    Ok(())
 }
 
 fn update_outcome_line(chalk: &Chalk, source: Option<&JsString>, offline: bool) -> JsString {
