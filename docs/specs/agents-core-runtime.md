@@ -92,7 +92,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 - `dispatch_runtime.rs`, `control_runtime.rs`, `lifecycle_runtime.rs` — dispatch lifetime, cancellation, steering and terminal publication.
 - `remote_child_session.rs` — remote child start, attach, grant delivery, and cleanup through the [shared store](server-remote-grant-storage.md).
 - `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` and `shared.rs` — transient one-start admission and the persisted consultation marker carried by `AgentNode.extra`.
-- `wait_runtime.rs`, `mailbox_runtime.rs`, `registration.rs`, `viewer.rs` — wait/claim semantics, messaging, hooks, commands and listing.
+- `wait_runtime.rs`, `mailbox_runtime.rs` (+ `mailbox_runtime/`), `registration.rs` (+ `registration/background_command.rs`), `viewer.rs` — wait/claim semantics, messaging, hooks, commands and listing.
 
 ## Tests asserting this spec
 
