@@ -26,7 +26,7 @@ Frozen `modes/interactive/theme/theme.ts` defines theme loading, styling, global
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-tool-support/src/modes/interactive/theme/mod.rs` — theme state, styling, loading and reload lifecycle.
+- `crates/pi-coding-agent-tool-support/src/modes/interactive/theme/mod.rs` — theme types and styling; `theme/color_resolution.rs` — hex/256-color/ANSI conversion and `vars` resolution; `theme/global_theme.rs` — global theme state and reload lifecycle; `theme/loading.rs` — loading.
 
 ## Tests asserting this spec
 
