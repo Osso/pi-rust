@@ -1306,8 +1306,13 @@ async fn run_started_main(
         )
     };
     let (image_auto_resize, theme) = configure_runtime_display(&services)?;
-    if handle_runtime_metadata_commands(parsed, runtime, &session, &services).await? {
-        return Ok(Some(0));
+    let startup_failed = diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.diagnostic_type == "error");
+    if let Some(exit_code) =
+        handle_runtime_metadata_commands(parsed, runtime, &session, &services, startup_failed).await?
+    {
+        return Ok(Some(exit_code));
     }
 
     let initial = prepare_main_input(
@@ -1320,10 +1325,7 @@ async fn run_started_main(
     )
     .await?;
     write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
-    if diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.diagnostic_type == "error")
-    {
+    if startup_failed {
         if diagnostics
             .iter()
             .any(|diagnostic| diagnostic.message.contains("Failed to load extension"))
@@ -1363,26 +1365,32 @@ fn configure_runtime_display(services: &AgentSessionServices) -> Result<(bool, O
     Ok((image_auto_resize, theme))
 }
 
+/// Handles `--help` and the listing commands; `Some(exit code)` when one ran. A listing reports
+/// startup diagnostics first and lists nothing when startup reported an error.
 async fn handle_runtime_metadata_commands(
     parsed: &Args,
     runtime: &AgentSessionRuntime,
     session: &crate::core::agent_session::AgentSession,
     services: &AgentSessionServices,
-) -> Result<bool, CallbackError> {
+    startup_failed: bool,
+) -> Result<Option<i32>, CallbackError> {
     let model_registry = services.model_registry.clone();
     let resource_loader = Arc::clone(&services.resource_loader);
     if parsed.help == Some(true) {
         write_stdout(print_help(&extension_flags_from_loader(&resource_loader)));
-        return Ok(true);
+        return Ok(Some(0));
     }
 
     if let Some(search_pattern) = list_models_search(parsed) {
         write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
+        if startup_failed {
+            return Ok(Some(1));
+        }
         let search_pattern = search_pattern.map(JsString::from);
         list_models(&model_registry, search_pattern.as_ref(), &StdioListModelsIo)
             .await
             .map_err(CallbackError::from)?;
-        return Ok(true);
+        return Ok(Some(0));
     }
 
     if parsed.list_tools == Some(true) || parsed.list_extensions == Some(true) {
@@ -1392,6 +1400,9 @@ async fn handle_runtime_metadata_commands(
             .map_err(CallbackError::from)?;
         // Binding can report diagnostics too, so collect them afterward.
         write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
+        if startup_failed {
+            return Ok(Some(1));
+        }
         if parsed.list_tools == Some(true) {
             let tools: Vec<crate::core::extensions::types::ToolInfo> = session
                 .get_all_tools()
@@ -1408,10 +1419,10 @@ async fn handle_runtime_metadata_commands(
         } else {
             write_stdout(list_extensions(&resource_loader.get_extensions().extensions));
         }
-        return Ok(true);
+        return Ok(Some(0));
     }
 
-    Ok(false)
+    Ok(None)
 }
 
 async fn prepare_main_input(

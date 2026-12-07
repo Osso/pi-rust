@@ -1112,6 +1112,26 @@ fn startup_warns_once_about_malformed_global_settings() {
     );
 }
 
+/// A startup error makes the listing commands fail like print mode: the error is reported, nothing
+/// is listed, and the exit code is 1. Warnings alone still list (see the test below).
+#[test]
+fn listing_commands_exit_1_without_output_when_startup_reports_an_error() {
+    let fixture = fixture();
+    for args in [
+        &["--list-models", "--bogus"][..],
+        &["--list-models", "--provider", "faux"][..],
+        &["tools", "--bogus"][..],
+        &["extensions", "--bogus"][..],
+    ] {
+        let mut full = args.to_vec();
+        full.extend(["--offline", "--no-supervisor", "--no-session"]);
+        let output = run_rust(&fixture, &full);
+        assert_eq!(output.code, 1, "{args:?}: {}{}", output.stdout, output.stderr);
+        assert_eq!(output.stdout, "", "{args:?}");
+        assert!(output.stderr.starts_with("Error: "), "{args:?}: {}", output.stderr);
+    }
+}
+
 #[test]
 fn startup_reports_runtime_diagnostics_once_for_list_and_print() {
     let fixture = fixture();
