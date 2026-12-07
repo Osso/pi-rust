@@ -32,7 +32,7 @@
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tools/src/core/tools/search_current_session_history.rs` — shared search behavior, current and parent tool definitions, filtering, pagination, and rendering.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/session_factories.rs` — registers parent search for child sessions.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/session_factories/profile.rs` — registers parent search for child sessions.
 - `crates/pi-coding-agent/tests/search_current_session_history_tool.rs` — native behavior tests for bounds, cursors, sources, and errors.
 - `crates/pi-coding-agent/tests/support/tool_context.rs` — test context with a parent persistence target.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — child-tool registration and browser read tests.

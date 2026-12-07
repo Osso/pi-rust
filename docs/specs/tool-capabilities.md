@@ -17,7 +17,7 @@ The module has three data exports and no input functions. Rust arrays and an imm
 ## Implementation inventory
 
 - `crates/pi-coding-agent-data/src/core/tool_capabilities.rs`: the two arrays and ordered standalone set.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/session_factories.rs`: child profile tools, control tools and additional child-only exclusions.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/session_factories.rs` and `session_factories/profile.rs`: child profile tools, control tools and additional child-only exclusions.
 - `crates/pi-coding-agent/tests/core_constants.rs::exposes_tool_capability_constants`.
 
 ## Tests asserting this spec
