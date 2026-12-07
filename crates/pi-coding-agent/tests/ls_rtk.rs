@@ -85,9 +85,41 @@ fn run_rtk_cases() {
         "alpha.txt\n\n[1 entries limit reached. Use limit=2 for more]"
     );
 
-    fake_rtk(&bin, "printf 'ignored\\n' >&2\nexit 3");
-    let error = execute(&tool, json!({})).expect_err("rtk failure");
-    assert_eq!(error, "ignored");
+    for (script, expected) in [
+        ("printf '  alpha\\n\\nbeta\u{feff}'", "  alpha\nbeta"),
+        ("printf 'alpha\\nbeta\\n'; printf 'diagnostic' >&2", "alpha\nbeta"),
+        ("printf ' \\t\\n\u{feff}'; printf 'diagnostic' >&2", "(empty directory)"),
+    ] {
+        fake_rtk(&bin, script);
+        assert_eq!(text(&execute(&tool, json!({})).unwrap()), expected);
+    }
+
+    for (script, expected) in [
+        ("exit 3", "Command failed: rtk ls list\n"),
+        ("printf ' fallback \\n'; printf ' \\n\u{feff}' >&2; exit 3", "fallback"),
+        ("printf '\u{85}'; exit 3", "\u{85}"),
+        (
+            "printf ' ignored \\n'; printf ' diagnostic \\n' >&2; exit 3",
+            "diagnostic",
+        ),
+        ("printf ' out \\n'; printf '\\n' >&2; exit 3", "out"),
+    ] {
+        fake_rtk(&bin, script);
+        assert_eq!(execute(&tool, json!({"path":"list"})).unwrap_err(), expected);
+    }
+
+    let entries = (0..120)
+        .map(|index| format!("{index:03}-{}\n", "x".repeat(200)))
+        .collect::<String>();
+    fake_rtk(&bin, &format!("printf '%s' '{entries}'"));
+    let result = execute(&tool, json!({"limit":1})).unwrap();
+    assert_eq!(
+        text(&result),
+        format!(
+            "000-{}\n\n[1 entries limit reached. Use limit=2 for more]",
+            "x".repeat(200)
+        )
+    );
 }
 
 fn run_fallback_case() {

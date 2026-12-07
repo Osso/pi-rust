@@ -163,6 +163,67 @@ fn unknown_api_throws_the_registration_error_before_returning_a_stream() {
 }
 
 #[test]
+fn registered_stream_rejections_preserve_branding_and_raw_values() {
+    use pi_js_compat::js_json;
+    use pi_js_compat::{
+        abort::AbortReason,
+        js_json::{JsString, JsValue},
+        node_error::{NativeErrorClass, NativeNodeError},
+    };
+
+    let _guard = serial();
+    reset_api_providers();
+    let raw = JsString::from_utf16(vec![0x61, 0xd800, 0x62]);
+    let error = NativeNodeError::from_constructor(NativeErrorClass::TypeError, raw.clone())
+        .with_property("name", JsValue::String("renamed".into()))
+        .with_property("code", JsValue::String("E_STREAM".into()))
+        .with_property("detail", js_json!({"raw":raw.clone()}))
+        .with_cause(NativeNodeError::new("Error", "root cause").into());
+    let cases = [
+        AbortReason::Error(error),
+        AbortReason::Value(JsValue::String(raw.clone())),
+        AbortReason::Value(js_json!({"name":"TypeError","message":raw.clone(),"toString":null})),
+        AbortReason::Value(js_json!([raw, 1, false])),
+        AbortReason::Value(JsValue::Null),
+        AbortReason::Value(JsValue::Bool(false)),
+        AbortReason::Value(JsValue::Number(42.0)),
+    ];
+    for reason in cases {
+        let raw_failure = CallbackError::from_rejection(reason.clone());
+        let simple_failure = raw_failure.clone();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let raw_calls = calls.clone();
+        let simple_calls = calls.clone();
+        register_api_provider(
+            ApiProvider::new(
+                "fixture-rejecting-api",
+                move |_, _, _| {
+                    raw_calls.lock().unwrap().push("raw");
+                    Err(raw_failure.clone())
+                },
+                move |_, _, _| {
+                    simple_calls.lock().unwrap().push("simple");
+                    Err(simple_failure.clone())
+                },
+            ),
+            Some("fixture-rejections".into()),
+        );
+        let fixture = model("fixture-rejecting-api", "custom", "rejecting-model");
+        let raw = stream(fixture.clone(), context(), stream_options())
+            .err()
+            .expect("raw acquisition must reject");
+        assert_eq!(raw.thrown_value(), reason);
+        assert_eq!(*calls.lock().unwrap(), ["raw"]);
+        let simple = pi_ai::compat::stream_simple(fixture, context(), SimpleStreamOptions::default())
+            .err()
+            .expect("simple acquisition must reject");
+        assert_eq!(simple.thrown_value(), reason);
+        assert_eq!(*calls.lock().unwrap(), ["raw", "simple"]);
+        unregister_api_providers("fixture-rejections");
+    }
+}
+
+#[test]
 fn registered_provider_receives_the_explicit_api_key() {
     let _guard = serial();
     reset_api_providers();

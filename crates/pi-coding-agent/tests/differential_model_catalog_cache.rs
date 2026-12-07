@@ -510,6 +510,39 @@ async fn catalog_gap_transport_retry_uses_constructor_not_mutable_name() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn catalog_terminated_body_retry_uses_constructor_not_mutable_name() {
+    let temp = tempfile::tempdir().unwrap();
+    for (class, name, expected_calls) in [
+        (NativeErrorClass::Error, "TypeError", 1),
+        (NativeErrorClass::TypeError, "renamed", 2),
+    ] {
+        let path = temp.path().join(name);
+        let original =
+            NativeNodeError::from_constructor(class, "terminated").with_property("name", JsValue::String(name.into()));
+        let fetch = ScriptedFetch::new(vec![
+            Response::Body(original.clone().into()),
+            Response::Http(200, vec![], VALID_PAYLOAD.into()),
+        ]);
+        let catalog = ModelCatalogCache::default();
+        let result = catalog.ensure_fresh(&path, options(fetch.clone())).await;
+        assert_eq!(fetch.calls(), expected_calls);
+        if expected_calls == 1 {
+            let error = result.unwrap_err();
+            let cause = nested_error(&error);
+            assert_eq!(cause.message, "OpenRouter model catalog response failed");
+            assert_eq!(cause.cause(), Some(&AbortReason::Error(original)));
+            assert_eq!(cause.value()["retryable"], JsValue::Bool(false));
+            assert!(!path.exists());
+        } else {
+            let result = result.unwrap();
+            assert_eq!((result.source, result.fetched_count), ("network", 1));
+            assert_eq!(model_id(result.models.last().unwrap()), "gap-network");
+            assert!(path.is_file());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn catalog_gap_retry_after_whitespace_repetition_and_abort_during_delay() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("openrouter.json");

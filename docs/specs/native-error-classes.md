@@ -33,5 +33,5 @@ Handler carrier proof: `core::extensions::types::tests::handler_error_round_trip
   `pi-ai::http` creates for `fetch failed`/`terminated`.
   `differential_model_catalog_cache::catalog_gap_transport_retry_uses_constructor_not_mutable_name`
   verifies the constructor-sensitive `fetch failed` retry decision. The models.json `SyntaxError` split and the attach-session header `SyntaxError` skip branch on the JSON parse failure itself. `validation.ts`'s TypeBox `Compile` fallback has no native counterpart, and `debug-repl.ts` is an approved gap. Production producers of JSON `SyntaxError`, V8 `TypeError`, `toISOString` `RangeError` and harness `AggregateError` use `from_constructor`; `new("TypeError", …)` remains only in test fixtures.
-- [ ] Constructor-sensitive catalog retry on `terminated` (native test missing; the oracle test
-  was deleted in 5885d8c56).
+- [x] Constructor-sensitive catalog retry on `terminated`
+  (`differential_model_catalog_cache::catalog_terminated_body_retry_uses_constructor_not_mutable_name`).
