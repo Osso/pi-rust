@@ -162,6 +162,62 @@ fn unknown_api_throws_the_registration_error_before_returning_a_stream() {
     assert_eq!(error.name, "Error");
 }
 
+/// A failing environment lookup rejects acquisition before a stream exists. The probe runs as a uid
+/// with no passwd entry and no `HOME`, so the Vertex ADC check cannot resolve a home directory.
+#[test]
+fn failing_environment_lookup_rejects_acquisition_before_a_stream_exists() {
+    let output = std::process::Command::new("unshare")
+        .args(["--user", "--map-user=4242", "--"])
+        .arg(std::env::current_exe().expect("test executable"))
+        .args([
+            "--ignored",
+            "--exact",
+            "failing_environment_lookup_probe",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .output()
+        .expect("unshare must spawn the probe");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // libtest prints the test name on the same line before the probe's output.
+    let result = stdout
+        .split_once("RESULT:")
+        .and_then(|(_, rest)| rest.lines().next())
+        .unwrap_or_else(|| panic!("probe result missing: {stdout}"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(result).expect("probe JSON"),
+        serde_json::json!({
+            "name": "SystemError",
+            "message": "A system error occurred: uv_os_homedir returned ENOENT (no such file or directory)",
+            "providerCalls": 0,
+        })
+    );
+}
+
+#[test]
+#[ignore = "child probe for failing_environment_lookup_rejects_acquisition_before_a_stream_exists"]
+fn failing_environment_lookup_probe() {
+    reset_api_providers();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    register_api_provider(fake_provider("env-lookup", Arc::clone(&captured)), None);
+    let error = match stream(model("env-lookup", "google-vertex", "m"), context(), stream_options()) {
+        Ok(_) => panic!("a failing home-directory lookup must reject before a stream exists"),
+        Err(error) => error,
+    };
+    let calls = captured.lock().unwrap().len();
+    println!(
+        "RESULT:{}",
+        serde_json::json!({"name": error.name.to_utf8_lossy(), "message": error.message.to_utf8_lossy(), "providerCalls": calls})
+    );
+}
+
 #[test]
 fn registered_stream_rejections_preserve_branding_and_raw_values() {
     use pi_js_compat::js_json;
