@@ -295,6 +295,11 @@ impl Editor {
 
     pub(super) fn apply_autocomplete_suggestions(&mut self, suggestions: &AutocompleteSuggestions, force: bool) {
         self.autocomplete_prefix = suggestions.prefix.clone();
+        self.autocomplete_list_source = Some(AutocompleteListSource {
+            text: self.get_text(),
+            cursor_line: self.state.cursor_line,
+            cursor_col: self.state.cursor_col,
+        });
         self.autocomplete_list = Some(self.create_autocomplete_list(&suggestions.prefix, &suggestions.items));
         let best = Self::get_best_autocomplete_match_index(&suggestions.items, &suggestions.prefix);
         if best >= 0
@@ -323,6 +328,7 @@ impl Editor {
     pub(super) fn clear_autocomplete_ui(&mut self) {
         self.autocomplete_state = None;
         self.autocomplete_list = None;
+        self.autocomplete_list_source = None;
         clear(&mut self.autocomplete_prefix);
     }
 
@@ -364,6 +370,16 @@ impl Editor {
         let Some(provider) = self.autocomplete_provider.clone() else {
             return false;
         };
+        // The list may still describe an earlier editor state while its refresh is pending. Apply
+        // it at the cursor it was computed for; after a text edit, wait for the refreshed list.
+        let Some(source) = self.autocomplete_list_source.clone() else {
+            return false;
+        };
+        if source.text != self.get_text() {
+            return false;
+        }
+        self.state.cursor_line = source.cursor_line;
+        self.set_cursor_col(source.cursor_col);
         let item = AutocompleteItem {
             value: selected.value.clone(),
             label: selected.label.clone(),

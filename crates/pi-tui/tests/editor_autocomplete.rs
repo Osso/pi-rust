@@ -592,6 +592,46 @@ async fn does_not_show_argument_completions_when_command_has_no_argument_complet
     assert!(!editor.is_showing_autocomplete());
 }
 
+/// Tab right after a cursor move, before the picker refresh runs, must not apply the old list at
+/// the new cursor (`/name` became `/namname`).
+#[tokio::test]
+async fn tab_before_the_picker_refresh_completes_the_whole_command() {
+    let (mut editor, _) = editor();
+    let combined = Rc::new(CombinedAutocompleteProvider::new(
+        vec![CommandEntry::Command(SlashCommand::new("name"))],
+        ".",
+        None,
+    ));
+    editor.set_autocomplete_provider(combined);
+    for ch in ["/", "n", "a", "m", "e"] {
+        send(&mut editor, ch);
+    }
+    settle(&mut editor).await;
+    assert!(editor.is_showing_autocomplete());
+
+    send(&mut editor, "\x1b[D");
+    send(&mut editor, "\t");
+
+    assert_eq!(editor.get_text(), "/name ");
+}
+
+/// After a text edit the visible list is stale; Tab waits for the refreshed list instead of
+/// applying the old one.
+#[tokio::test]
+async fn tab_after_an_unrefreshed_edit_does_not_apply_the_stale_list() {
+    let (mut editor, _) = editor();
+    editor.set_autocomplete_provider(stale_command_provider());
+    editor.set_text("/cmd re");
+    send(&mut editor, "\t");
+    flush_with_debounce(&mut editor).await;
+    assert!(editor.is_showing_autocomplete());
+
+    send(&mut editor, "x");
+    send(&mut editor, "\t");
+
+    assert_eq!(editor.get_text(), "/cmd rex");
+}
+
 #[tokio::test]
 async fn does_not_trigger_autocomplete_during_single_line_paste() {
     let (mut editor, _) = editor();

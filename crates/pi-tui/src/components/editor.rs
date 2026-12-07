@@ -236,6 +236,14 @@ enum CursorPlacement {
     End,
 }
 
+/// The editor text and cursor that the visible suggestion list was computed for.
+#[derive(Clone)]
+struct AutocompleteListSource {
+    text: JsString,
+    cursor_line: usize,
+    cursor_col: usize,
+}
+
 struct PendingAutocomplete {
     request_id: u64,
     controller: pi_js_compat::abort::AbortController,
@@ -290,6 +298,7 @@ pub struct Editor {
     autocomplete_list: Option<SelectList>,
     autocomplete_state: Option<AutocompleteState>,
     autocomplete_prefix: JsString,
+    autocomplete_list_source: Option<AutocompleteListSource>,
     autocomplete_max_visible: usize,
     autocomplete_abort: Option<pi_js_compat::abort::AbortController>,
     autocomplete_start_token: u64,
@@ -372,6 +381,7 @@ impl Editor {
             autocomplete_list: None,
             autocomplete_state: None,
             autocomplete_prefix: JsString::default(),
+            autocomplete_list_source: None,
             autocomplete_max_visible,
             autocomplete_abort: None,
             autocomplete_start_token: 0,
