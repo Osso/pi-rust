@@ -17,7 +17,7 @@ The detached Bash runner writes JSON artifact records atomically. This contract 
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-tools/src/core/detached_bash_runner.rs`: write/close, read-open/fsync/close, rename and directory-sync sequence.
+- `crates/pi-coding-agent-tools/src/core/detached_bash_runner/artifact_io.rs`: write/close, read-open/fsync/close, rename and directory-sync sequence.
 - `crates/pi-js-compat/src/node_fs.rs`: existing Node diagnostics; fd-only fsync omits a pathname like fd-only write/close.
 
 ## Tests asserting this spec

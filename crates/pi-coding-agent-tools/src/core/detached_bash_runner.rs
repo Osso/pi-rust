@@ -42,6 +42,17 @@ use crate::utils::iso_time;
 pub use crate::core::runtime_process::is_process_identity_alive;
 pub use crate::internal_runner::DETACHED_BASH_RUNNER_MODE;
 
+mod artifact_io;
+mod launch_files;
+use artifact_io::write_atomic_json;
+use launch_files::{bash_activation_intent_path, has_string_field, parse_json_object_file};
+
+pub use artifact_io::{JsonLinesChunk, append_artifact_record, fsync_directory, hash_json, read_json_lines};
+pub use launch_files::{
+    read_detached_bash_activation, request_detached_bash_foreground_cancellation, with_detached_bash_activation_intent,
+    write_detached_bash_activation, write_detached_bash_launch_manifest,
+};
+
 /// Launch manifest schema version.
 pub const DETACHED_BASH_LAUNCH_VERSION: i64 = 3;
 const LAUNCH_MANIFEST_POLL_MS: u64 = 10;
@@ -158,139 +169,6 @@ impl From<ControlDbError> for DetachedBashRunnerError {
     fn from(source: ControlDbError) -> Self {
         Self::new(source.message().clone())
     }
-}
-
-/// `writeDetachedBashLaunchManifest`.
-pub fn write_detached_bash_launch_manifest(
-    path: &JsString,
-    data: &DetachedBashLaunchManifestData,
-) -> Result<(), DetachedBashRunnerError> {
-    let unsigned = manifest_unsigned_value(data)?;
-    let checksum = hash_json(&JsValue::Object(unsigned.clone()));
-    let mut manifest = unsigned;
-    manifest.insert("checksum".into(), JsValue::String(checksum.into()));
-    write_atomic_json(path, &JsValue::Object(manifest))
-}
-
-fn manifest_unsigned_value(data: &DetachedBashLaunchManifestData) -> Result<JsObject, DetachedBashRunnerError> {
-    let manifest = DetachedBashLaunchManifest {
-        data: data.clone(),
-        version: DETACHED_BASH_LAUNCH_VERSION,
-        checksum: String::new(),
-    };
-    let JsValueParts::Object(mut unsigned) = js_json::to_value(&manifest)?.into_parts() else {
-        return Err(DetachedBashRunnerError::new(
-            "Detached Bash launch manifest must serialize to an object".to_owned(),
-        ));
-    };
-    unsigned.shift_remove("checksum");
-    Ok(unsigned)
-}
-
-/// `writeDetachedBashActivation`.
-pub fn write_detached_bash_activation(
-    path: &JsString,
-    identity: &DetachedJobOwnershipIdentity,
-) -> Result<(), DetachedBashRunnerError> {
-    write_atomic_json(path, &js_json::to_value(identity)?)
-}
-
-fn bash_activation_intent_path(activation_path: &JsString) -> JsString {
-    activation_path.clone() + ".pending"
-}
-
-/// Mark an activation attempt until `activate` returns, including when it returns an error.
-pub fn with_detached_bash_activation_intent<T>(
-    activation_path: &JsString,
-    activate: impl FnOnce() -> Result<T, DetachedBashRunnerError>,
-) -> Result<T, DetachedBashRunnerError> {
-    let intent_path = bash_activation_intent_path(activation_path);
-    let result = (|| {
-        let identity =
-            read_process_identity(std::process::id()).map_err(|error| DetachedBashRunnerError::new(error.message))?;
-        write_atomic_json(&intent_path, &js_json::to_value(&identity)?)?;
-        activate()
-    })();
-    remove_activation_intent(&intent_path)?;
-    result
-}
-
-fn remove_activation_intent(path: &JsString) -> Result<(), DetachedBashRunnerError> {
-    match fs::remove_file(encode_node_utf8(path)) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(
-            &error, "unlink", path,
-        ))),
-    }
-}
-
-/// Create the marker that tells the detached runner to kill a foreground Bash payload.
-pub fn request_detached_bash_foreground_cancellation(directory: &JsString) -> Result<(), DetachedBashRunnerError> {
-    let path = node_join(directory, FOREGROUND_BASH_CANCELLATION_MARKER);
-    OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(encode_node_utf8(&path))
-        .map_err(|error| DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(&error, "open", &path)))?;
-    Ok(())
-}
-
-fn parse_json_object_file(path: &JsString, label: &str) -> Result<JsObject, DetachedBashRunnerError> {
-    let data = fs::read_to_string(encode_node_utf8(path)).map_err(|error| {
-        let cause = pi_js_compat::node_fs::node_fs_error(&error, "open", path);
-        DetachedBashRunnerError::new(js_format!("Invalid {} JSON in {}: {}", label, path, cause))
-    })?;
-    let parsed = js_json::parse_lossless(&data).map_err(|error| {
-        DetachedBashRunnerError::new(js_format!(
-            "Invalid {} JSON in {}: {}",
-            label,
-            path,
-            error.into_message()
-        ))
-    })?;
-    parsed
-        .as_object()
-        .cloned()
-        .ok_or_else(|| DetachedBashRunnerError::new(js_format!("Invalid {} in {}: expected JSON object", label, path)))
-}
-
-fn has_string_field(object: &JsObject, key: &str) -> bool {
-    object.get(key).and_then(JsValue::as_string).is_some()
-}
-
-fn is_valid_detached_bash_activation(value: &JsValue) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    let Some(owner) = object.get("owner").and_then(JsValue::as_object) else {
-        return false;
-    };
-    let valid_agent_id = matches!(owner.get("agentId"), Some(JsValue::Null | JsValue::String(_)));
-    let valid_owner = owner.get("sessionId").and_then(JsValue::as_string).is_some() && valid_agent_id;
-    let valid_identity = object.get("processIdentity").and_then(JsValue::as_object).is_some();
-    has_string_field(object, "jobId") && valid_owner && valid_identity && has_string_field(object, "outputLabel")
-}
-
-/// `readDetachedBashActivation`; `None` when the file does not exist.
-pub fn read_detached_bash_activation(
-    path: &JsString,
-) -> Result<Option<DetachedJobOwnershipIdentity>, DetachedBashRunnerError> {
-    if !exists_sync(path) {
-        return Ok(None);
-    }
-    let value = JsValue::Object(parse_json_object_file(path, "detached Bash activation")?);
-    if !is_valid_detached_bash_activation(&value) {
-        return Err(DetachedBashRunnerError::new(js_format!(
-            "Invalid detached Bash activation: {}",
-            path
-        )));
-    }
-    Ok(Some(
-        js_json::from_value(&value).map_err(DetachedBashRunnerError::from)?,
-    ))
 }
 
 /// `getDetachedBashRunnerInvocation`.
@@ -827,129 +705,6 @@ fn has_valid_detached_bash_launch_manifest_shape(object: &JsObject) -> bool {
         && artifacts_are_valid
         && env_is_valid
         && runner_address_is_valid
-}
-
-/// `hashJson`.
-pub fn hash_json(value: &pi_js_compat::js_json::JsValue) -> String {
-    let serialized = pi_js_compat::js_json::stringify_lossless(value);
-    crate::core::detached_job_runner::sha256_hex(serialized.as_bytes())
-}
-
-/// `fsyncDirectory`.
-pub fn fsync_directory(path: &JsString) -> Result<(), DetachedBashRunnerError> {
-    fsync_artifact_path(path)
-}
-
-fn write_atomic_json(path: &JsString, value: &JsValue) -> Result<(), DetachedBashRunnerError> {
-    let temporary_path = js_format!("{}.tmp", path);
-    write_temporary_json(&temporary_path, value)?;
-    fsync_artifact_path(&temporary_path)?;
-    std::fs::rename(encode_node_utf8(&temporary_path), encode_node_utf8(path)).map_err(|error| {
-        DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_dest_error(
-            &error,
-            "rename",
-            &temporary_path,
-            path,
-        ))
-    })?;
-    fsync_directory(&node_dirname(path))
-}
-
-fn validate_artifact_path(path: &JsString) -> Result<(), DetachedBashRunnerError> {
-    match pi_js_compat::node_fs::node_path_argument_error(path) {
-        Some(error) => Err(DetachedBashRunnerError::new(error.message)),
-        None => Ok(()),
-    }
-}
-
-fn write_temporary_json(path: &JsString, value: &JsValue) -> Result<(), DetachedBashRunnerError> {
-    validate_artifact_path(path)?;
-    let mut file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(encode_node_utf8(path))
-        .map_err(|error| DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(&error, "open", path)))?;
-    let line = format!("{}\n", js_json::stringify_lossless(value));
-    let written = file.write_all(line.as_bytes()).map_err(|error| {
-        DetachedBashRunnerError::new(pi_js_compat::node_fs::node_file_write_error_record(&error).message)
-    });
-    // writeFileSync closes in finally: close errors override failed writes.
-    close_artifact_descriptor(file)?;
-    written
-}
-
-fn fsync_artifact_path(path: &JsString) -> Result<(), DetachedBashRunnerError> {
-    validate_artifact_path(path)?;
-    let file = std::fs::File::open(encode_node_utf8(path))
-        .map_err(|error| DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(&error, "open", path)))?;
-    let synced = file.sync_all().map_err(|error| {
-        DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(
-            &error,
-            "fsync",
-            &JsString::default(),
-        ))
-    });
-    // Source fsyncFile/fsyncDirectory both close in finally after fsync.
-    close_artifact_descriptor(file)?;
-    synced
-}
-
-fn close_artifact_descriptor(file: std::fs::File) -> Result<(), DetachedBashRunnerError> {
-    nix::unistd::close(file).map_err(|error| {
-        DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(
-            &std::io::Error::from(error),
-            "close",
-            &JsString::default(),
-        ))
-    })
-}
-
-/// Appends one JSON line (`appendArtifactRecord`).
-pub fn append_artifact_record(path: &JsString, record: &pi_js_compat::js_json::JsValue) -> Result<(), std::io::Error> {
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(encode_node_utf8(path))?;
-    let line = format!("{}\n", pi_js_compat::js_json::stringify_lossless(record));
-    file.write_all(line.as_bytes())
-}
-
-/// One `readJsonLines` chunk.
-#[derive(Debug, Clone, PartialEq)]
-pub struct JsonLinesChunk {
-    pub offset: u64,
-    pub values: Vec<pi_js_compat::js_json::JsValue>,
-}
-
-/// Reads newline-delimited JSON records after `offset` (`readJsonLines`).
-pub fn read_json_lines(path: &JsString, offset: u64) -> Result<JsonLinesChunk, std::io::Error> {
-    if !exists_sync(path) {
-        return Ok(JsonLinesChunk {
-            offset,
-            values: Vec::new(),
-        });
-    }
-    let data = std::fs::read(encode_node_utf8(path))?;
-    if data.len() as u64 <= offset {
-        return Ok(JsonLinesChunk {
-            offset,
-            values: Vec::new(),
-        });
-    }
-    let text = String::from_utf8_lossy(&data[offset as usize..]);
-    let mut values = Vec::new();
-    for line in text.split('\n').filter(|line| !line.is_empty()) {
-        values.push(pi_js_compat::js_json::parse_lossless(line).map_err(|error| {
-            std::io::Error::other(crate::core::extensions::types::HandlerError::new(error.into_message()))
-        })?);
-    }
-    Ok(JsonLinesChunk {
-        offset: data.len() as u64,
-        values,
-    })
 }
 
 /// `terminateForegroundRunner`: signal the process group, then the process.
