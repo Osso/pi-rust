@@ -207,6 +207,47 @@ fn grep_globs_distinguish_explicit_files_and_directories() {
     }
 }
 
+/// ripgrep type definitions split on `:`, so a filename glob containing a colon used to fail
+/// with `rg: invalid definition`. It must match exactly that file name.
+#[test]
+fn grep_glob_with_a_colon_matches_the_exact_file_name() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(temp.path().join("dir/sub")).expect("test directories");
+    std::fs::write(temp.path().join("dir/has:colon.txt"), "needle\n").expect("colon file");
+    std::fs::write(temp.path().join("dir/sub/has:colon.txt"), "needle\n").expect("nested colon file");
+    std::fs::write(temp.path().join("dir/hasXcolon.txt"), "needle\n").expect("wildcard decoy");
+    std::fs::write(temp.path().join("dir/normal.txt"), "needle\n").expect("other file");
+    let tool = GrepTool::new(temp.path().to_str().expect("utf-8 test path"));
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    for glob in ["has:colon.txt", "has\\:colon.txt", "*:colon.txt"] {
+        let result = runtime
+            .block_on(tool.execute(
+                "grep-glob-colon".to_owned(),
+                json!({"pattern": "needle", "path": "dir", "glob": glob}),
+                None,
+                Arc::new(|_result| Ok(())),
+                None,
+            ))
+            .expect("grep result");
+        let text = result
+            .content
+            .iter()
+            .filter_map(|entry| match entry {
+                pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.to_utf8_lossy()),
+                pi_ai::types::TextOrImageContent::Image(_) => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        assert_eq!(
+            lines,
+            ["has:colon.txt:1: needle", "sub/has:colon.txt:1: needle"],
+            "glob {glob:?}"
+        );
+    }
+}
+
 fn grep_result(tool: &GrepTool, args: json::JsValue) -> pi_agent_core::agent::AgentToolResult {
     tokio::runtime::Runtime::new()
         .unwrap()
