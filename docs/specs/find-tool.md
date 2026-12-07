@@ -39,7 +39,7 @@ Match the 258073c32 re-pin of `coding-agent/src/core/tools/find.ts` from 4f9e6f8
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tools/src/core/tools/find.rs`: native find API, custom/fd execution and rendering.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/bwrap/index.rs`: direct custom-glob consumer forwards the same numeric value in its existing payload.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/bwrap/index/sandbox_operations.rs`: direct custom-glob consumer forwards the same numeric value in its existing payload.
 
 ## Tests asserting this spec
 
