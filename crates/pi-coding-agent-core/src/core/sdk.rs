@@ -124,6 +124,16 @@ pub struct CreateAgentSessionResult {
     pub model_fallback_message: Option<JsString>,
 }
 
+/// Rules scope for a session started from the CLI: a sub-agent transcript (`--subagent-of`, or one
+/// reopened later) is SubAgent even when its ID matches the configured Supervisor; otherwise the
+/// configured Supervisor session is Supervisor and every other session is Main.
+pub fn cli_session_rules_scope(settings_manager: &SettingsManager, session_manager: &SessionManager) -> RulesScope {
+    if session_manager.is_subagent_session() {
+        return RulesScope::SubAgent;
+    }
+    main_session_rules_scope(settings_manager, session_manager)
+}
+
 pub fn main_session_rules_scope(settings_manager: &SettingsManager, session_manager: &SessionManager) -> RulesScope {
     let settings = settings_manager.get_merged_settings();
     let supervisor_session_id = settings

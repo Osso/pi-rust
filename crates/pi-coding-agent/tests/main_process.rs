@@ -587,8 +587,10 @@ fn spawn_sse_capture_server() -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
     let port = listener.local_addr().expect("mock provider address").port();
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("mock provider request");
-        serve_sse(stream, Some(sender));
+        // One request per connection; serve every process that the test starts.
+        for stream in listener.incoming() {
+            serve_sse(stream.expect("mock provider request"), Some(sender.clone()));
+        }
     });
     (port, receiver)
 }
@@ -784,14 +786,7 @@ fn json_mode_exits_without_emitting_output_for_unrestorable_model() {
     assert_cli_rejects_unrestorable_model(&["--mode", "json"]);
 }
 
-#[test]
-fn configured_supervisor_session_loads_supervisor_rules_in_main_process() {
-    use pi_coding_agent::core::session_manager::SessionManager;
-    use pi_js_compat::js_json::JsString;
-
-    let fixture = fixture();
-    let (port, requests) = spawn_sse_capture_server();
-    write_models(&fixture, port);
+fn write_scope_marker_rules(fixture: &Fixture) {
     let rules_dir = fixture.agent_dir.join("rules");
     for (scope, marker) in [
         ("", "SHARED_SCOPE_MARKER"),
@@ -807,12 +802,9 @@ fn configured_supervisor_session_loads_supervisor_rules_in_main_process() {
         std::fs::create_dir_all(&directory).expect("rule directory");
         std::fs::write(directory.join("scope.md"), marker).expect("scope rule");
     }
-    let cwd = JsString::from(fixture.work.to_str().expect("fixture cwd"));
-    let session_id = SessionManager::in_memory(Some(&cwd), None)
-        .expect("session ID source")
-        .get_session_id()
-        .to_utf8()
-        .expect("session ID must be UTF-8");
+}
+
+fn write_supervisor_session_setting(fixture: &Fixture, session_id: &str) {
     std::fs::write(
         fixture.agent_dir.join("settings.json"),
         serde_json::to_vec(&serde_json::json!({
@@ -821,6 +813,85 @@ fn configured_supervisor_session_loads_supervisor_rules_in_main_process() {
         .expect("settings JSON"),
     )
     .expect("settings.json");
+}
+
+/// QA round 30: a CLI sub-agent (`--subagent-of`, and the same transcript reopened) loads shared and
+/// sub-agent rules only, even when its ID matches the configured Supervisor (rules-scope.md).
+#[test]
+fn cli_subagent_session_loads_sub_agent_rules_even_with_the_supervisor_id() {
+    let fixture = fixture();
+    let (port, requests) = spawn_sse_capture_server();
+    write_models(&fixture, port);
+    write_scope_marker_rules(&fixture);
+    let parent_id = "1c58564c-4d42-4cef-b2e0-2bf397d5658b";
+    let child_id = "c4b77a30-1043-43c7-b4b0-ceffd03d0b66";
+    write_supervisor_session_setting(&fixture, child_id);
+    let common = ["--print", "--model", "demo/demo-model", "--api-key", "test"];
+    let parent = run_rust(
+        &fixture,
+        &[&common[..], &["--session-id", parent_id, "parent"]].concat(),
+    );
+    assert_eq!(parent.code, 0, "{}", parent.stderr);
+    requests.recv_timeout(Duration::from_secs(5)).expect("parent request");
+
+    let child_transcript = || {
+        let mut pending = vec![fixture.agent_dir.clone()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(directory).expect("session directory") {
+                let path = entry.expect("session entry").path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path.to_string_lossy().ends_with(&format!("{child_id}.jsonl")) {
+                    return path.to_string_lossy().into_owned();
+                }
+            }
+        }
+        panic!("child transcript not found");
+    };
+    for step in ["create", "reopen"] {
+        let args = if step == "create" {
+            vec![
+                "--session-id".to_owned(),
+                child_id.to_owned(),
+                "--subagent-of".to_owned(),
+                parent_id.to_owned(),
+                "child".to_owned(),
+            ]
+        } else {
+            vec!["--session".to_owned(), child_transcript(), "again".to_owned()]
+        };
+        let args: Vec<&str> = common.iter().copied().chain(args.iter().map(String::as_str)).collect();
+        let output = run_rust(&fixture, &args);
+        assert_eq!(output.code, 0, "{args:?}: {}", output.stderr);
+        let request = requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("child must send a provider request");
+        let request = String::from_utf8(request).expect("provider request UTF-8");
+        for marker in ["SHARED_SCOPE_MARKER", "SUB_AGENT_SCOPE_MARKER"] {
+            assert!(request.contains(marker), "{args:?}: missing {marker}");
+        }
+        for marker in ["MAIN_SCOPE_MARKER", "SUPERVISOR_SCOPE_MARKER"] {
+            assert!(!request.contains(marker), "{args:?}: {marker} leaked into a sub-agent");
+        }
+    }
+}
+
+#[test]
+fn configured_supervisor_session_loads_supervisor_rules_in_main_process() {
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use pi_js_compat::js_json::JsString;
+
+    let fixture = fixture();
+    let (port, requests) = spawn_sse_capture_server();
+    write_models(&fixture, port);
+    write_scope_marker_rules(&fixture);
+    let cwd = JsString::from(fixture.work.to_str().expect("fixture cwd"));
+    let session_id = SessionManager::in_memory(Some(&cwd), None)
+        .expect("session ID source")
+        .get_session_id()
+        .to_utf8()
+        .expect("session ID must be UTF-8");
+    write_supervisor_session_setting(&fixture, &session_id);
 
     let output = run_rust(
         &fixture,

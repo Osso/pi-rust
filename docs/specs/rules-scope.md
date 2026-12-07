@@ -8,6 +8,7 @@ Runtime rule scopes select the `rules/` directories loaded for a session. The fr
 - [x] Load `rules/main` for Main, `rules/sub-agent` for SubAgent, and both `rules/main` then `rules/supervisor` for Supervisor; Shared adds no scoped directory.
 - [x] Select Supervisor for the main session only when `settings.supervisor.sessionId` matches its session ID; otherwise select Main.
 - [x] Keep Child and Observer roles in SubAgent and Shared scopes, even when the session ID matches the configured Supervisor.
+- [x] A CLI session created with `--subagent-of`, or that transcript reopened later, uses SubAgent scope even when its ID matches the configured Supervisor. Test: `main_process::cli_subagent_session_loads_sub_agent_rules_even_with_the_supervisor_id`.
 - [x] Keep Architect sessions in Main scope; do not restore the removed Architect-only scope.
 
 ## How it works

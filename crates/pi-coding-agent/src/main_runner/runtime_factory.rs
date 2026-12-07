@@ -313,7 +313,7 @@ async fn load_runtime_services(
         additional_theme_paths: options.additional_theme_paths.clone(),
         extension_factories: options.extension_factories.clone(),
         extension_registry: Some(native_user_extension_registry()),
-        rules_scope: Some(crate::core::sdk::main_session_rules_scope(
+        rules_scope: Some(crate::core::sdk::cli_session_rules_scope(
             &runtime_settings_manager,
             session_manager,
         )),
