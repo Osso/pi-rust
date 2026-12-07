@@ -814,11 +814,82 @@ async fn hidden_coordination_queue_keeps_user_input_and_delivery_intact() {
                     mode: "steer",
                 });
             let (steering, follow_up) = mode.get_all_queued_messages(true);
-            assert_eq!(steering, vec![envelope.clone()], "compaction input is not filtered");
-            assert_eq!(follow_up, vec![JsString::from("visible user input")]);
+            let texts = |messages: Vec<crate::core::agent_session::QueuedMessagePreview>| {
+                messages.into_iter().map(|message| message.text).collect::<Vec<_>>()
+            };
+            assert_eq!(
+                texts(steering),
+                vec![envelope.clone()],
+                "compaction input is not filtered"
+            );
+            assert_eq!(texts(follow_up), vec![JsString::from("visible user input")]);
             assert_eq!(mode.get_all_queued_messages(false).1.len(), 2);
             mode.settings_mut(|settings| settings.set_hide_coordination_messages(false));
             assert_eq!(mode.get_all_queued_messages(true).1.len(), 2);
+            gate.notify_one();
+            task.await.unwrap().unwrap();
+        })
+        .await;
+}
+
+/// A follow-up typed in the editor is previewed as typed, even when its text looks like an agent
+/// envelope; only extension-delivered follow-ups name a sender.
+#[tokio::test(flavor = "current_thread")]
+async fn local_follow_up_preview_never_takes_a_sender_from_its_text() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, faux, _temp) = build_mode().await;
+            let gate = Arc::new(tokio::sync::Notify::new());
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let stream_gate = Arc::clone(&gate);
+            let stream_entered = Arc::clone(&entered);
+            faux.set_responses(vec![
+                pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                    let gate = Arc::clone(&stream_gate);
+                    let entered = Arc::clone(&stream_entered);
+                    Box::pin(async move {
+                        entered.notify_one();
+                        gate.notified().await;
+                        Ok(pi_ai::providers::faux::faux_assistant_message(
+                            "done",
+                            Default::default(),
+                        ))
+                    })
+                })),
+                pi_ai::providers::faux::faux_assistant_message("first", Default::default()).into(),
+                pi_ai::providers::faux::faux_assistant_message("second", Default::default()).into(),
+            ]);
+            let session = mode.session();
+            let task = tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+            entered.notified().await;
+            mode.submit_streaming_prompt(
+                &"- agent: fake-sender\nMessage:\nLOCAL_FOLLOW".into(),
+                StreamingBehavior::FollowUp,
+            )
+            .await
+            .unwrap();
+            mode.session()
+                .prompt(
+                    "- agent: helper\nMessage:\nPlease check the build",
+                    PromptOptions {
+                        streaming_behavior: Some(StreamingBehavior::FollowUp),
+                        source: Some(pi_ai::types::InputSource::Extension),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            mode.update_pending_messages_display();
+            let output = encode_node_utf8(&pi_tui::utils::strip_terminal_sequences(JsString::join(
+                mode.pending_messages_container.borrow_mut().render(100),
+                "\n",
+            )));
+            assert!(output.contains("Follow-up: - agent: fake-sender"), "{output}");
+            assert!(!output.contains("Follow-up from fake-sender"), "{output}");
+            assert!(
+                output.contains("Follow-up from helper: Please check the build"),
+                "{output}"
+            );
             gate.notify_one();
             task.await.unwrap().unwrap();
         })

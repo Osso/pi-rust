@@ -9,6 +9,7 @@ Preserve frozen `4f9e6f8a4` display queue provenance and coordination visibility
 - [x] Identify shared-channel previews and extension mailbox envelopes exactly, including optional host/session and joined user text blocks.
 - [x] Hide only coordination session previews when configured, not user input or compaction queues; delivery remains untouched.
 - [x] Retain unmatched UTF-16 units in text, envelope classification and snapshots.
+- [x] Pending follow-up rows name a sender (`Follow-up from <sender>: ...`) only for extension-delivered follow-ups. Follow-ups typed in the editor show `Follow-up: <text>`, like `Steering: <text>`, and never take a sender from their text (Supervisor answer to an ask_questions request, 2026-12-07).
 
 ## How it works
 
@@ -25,6 +26,7 @@ Preserve frozen `4f9e6f8a4` display queue provenance and coordination visibility
 - `tests/agent_session.rs::queued_previews_keep_input_provenance_and_are_non_consuming_snapshots`: real streaming queue/snapshot boundary.
 - `tests/coordination_visibility.rs`: pinned helper differential and raw-envelope case.
 - `interactive_mode::ui_tests::hidden_coordination_queue_keeps_user_input_and_delivery_intact`: real UI/session integration.
+- `interactive_mode::ui_tests::local_follow_up_preview_never_takes_a_sender_from_its_text`: editor follow-up vs extension follow-up rows while streaming.
 
 ## Known gaps (current cycle)
 

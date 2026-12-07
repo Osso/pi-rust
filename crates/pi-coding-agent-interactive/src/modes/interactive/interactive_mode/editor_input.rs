@@ -1,31 +1,34 @@
 use super::*;
+use crate::core::agent_session::QueuedMessagePreview;
 
 impl InteractiveMode {
-    pub(super) fn get_all_queued_messages(&self, visible_only: bool) -> (Vec<JsString>, Vec<JsString>) {
+    pub(super) fn get_all_queued_messages(
+        &self,
+        visible_only: bool,
+    ) -> (Vec<QueuedMessagePreview>, Vec<QueuedMessagePreview>) {
         use crate::modes::interactive::coordination_visibility::is_coordination_preview;
         let hide = visible_only
             && self.settings(
                 pi_coding_agent_core::core::settings_manager::SettingsManager::get_hide_coordination_messages,
             );
-        let session = self.session();
-        let (mut steering, mut follow_up) = if hide {
-            let queued = session.get_queued_message_previews();
-            let visible = |messages: Vec<crate::core::agent_session::QueuedMessagePreview>| {
-                messages
-                    .into_iter()
-                    .filter(|message| !is_coordination_preview(message))
-                    .map(|message| message.text)
-                    .collect::<Vec<_>>()
-            };
-            (visible(queued.steering), visible(queued.follow_up))
-        } else {
-            (session.get_steering_messages(), session.get_follow_up_messages())
+        let queued = self.session().get_queued_message_previews();
+        let visible = |messages: Vec<QueuedMessagePreview>| {
+            messages
+                .into_iter()
+                .filter(|message| !hide || !is_coordination_preview(message))
+                .collect::<Vec<_>>()
         };
+        let (mut steering, mut follow_up) = (visible(queued.steering), visible(queued.follow_up));
         for message in self.compaction_queued_messages.borrow().iter() {
+            let preview = QueuedMessagePreview {
+                text: message.text.clone(),
+                input_source: None,
+                custom_type: None,
+            };
             if message.mode == "steer" {
-                steering.push(message.text.clone());
+                steering.push(preview);
             } else if message.mode == "followUp" {
-                follow_up.push(message.text.clone());
+                follow_up.push(preview);
             }
         }
         (steering, follow_up)
@@ -46,11 +49,17 @@ impl InteractiveMode {
         }
         container.add_child(component(Spacer::new(1)));
         for message in steering {
-            let text = with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("Steering: {}", message)));
+            let text = with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("Steering: {}", message.text)));
             container.add_child(component(TruncatedText::new(text, 1, 0)));
         }
         for message in follow_up {
-            let text = with_theme(|theme| theme.fg(ThemeColor::Dim, format_follow_up_preview(&message)));
+            // Only extension-delivered follow-ups carry a sender envelope; local input is shown as typed.
+            let label = if message.input_source == Some(pi_ai::types::InputSource::Extension) {
+                format_follow_up_preview(&message.text)
+            } else {
+                js_format!("Follow-up: {}", message.text)
+            };
+            let text = with_theme(|theme| theme.fg(ThemeColor::Dim, label));
             container.add_child(component(TruncatedText::new(text, 1, 0)));
         }
         let hint = key_display_text("app.message.dequeue");
