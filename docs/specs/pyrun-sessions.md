@@ -49,7 +49,8 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/detached_runner.rs` — launch manifest and detached settlement.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/detached_evaluation.rs` and `detached_evaluation/{restore,results,foreground_bridge,json_lines}.rs` — durable launch, restore and foreground observation.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/eval_tool.rs` — result formatting and bounded console history.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/index.rs` — extension registration and runner cwd selection.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/index.rs` — extension registration.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/index/executor.rs` — runner cwd selection.
 - `crates/pi-coding-agent/src/bin/pi.rs` — internal proxy dispatch before Tokio startup.
 - `crates/pi-coding-agent/src/cli_entry.rs` — asynchronous internal proxy dispatch for library callers.
 - `crates/pi-coding-agent/src/internal_runner.rs` — internal mode constant and synchronous dispatch.

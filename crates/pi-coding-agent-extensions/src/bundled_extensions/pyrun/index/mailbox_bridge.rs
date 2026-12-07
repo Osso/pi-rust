@@ -1,0 +1,115 @@
+//! Answers `pi.*` bridge requests from detached Pyrun runners that arrive through the runtime mailbox.
+
+use super::*;
+
+pub(super) fn register_detached_pyrun_bridge(
+    pi: &ExtensionApi,
+    dispatch: PyrunPiRequestDispatcher,
+) -> Result<(), HandlerError> {
+    pi.on_runtime_mailbox(
+        move |event: crate::core::extensions::types::RuntimeMailboxEvent, ctx: ExtensionContext| {
+            let dispatch = dispatch.clone();
+            Box::pin(async move {
+                handle_detached_pyrun_bridge_request(event, ctx, dispatch)
+                    .await
+                    .map(Some)
+            })
+                as BoxFuture<
+                    'static,
+                    Result<Option<crate::core::extensions::types::RuntimeMailboxEventResult>, HandlerError>,
+                >
+        },
+    )?;
+    Ok(())
+}
+
+async fn handle_detached_pyrun_bridge_request(
+    event: crate::core::extensions::types::RuntimeMailboxEvent,
+    ctx: ExtensionContext,
+    dispatch: PyrunPiRequestDispatcher,
+) -> Result<crate::core::extensions::types::RuntimeMailboxEventResult, HandlerError> {
+    use super::super::detached_bridge::{
+        BridgeRequestState, ValidateDetachedPyrunBridgeRequestInput, parse_detached_pyrun_bridge_request,
+        read_bridge_request_state,
+    };
+    let Some(request) = parse_detached_pyrun_bridge_request(&event.message) else {
+        return Ok(crate::core::extensions::types::RuntimeMailboxEventResult { handled: false });
+    };
+    let control_db_path = ctx
+        .control_db_path()?
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| HandlerError::new("Detached Pyrun bridge requires the control database"))?;
+    let session_path = &event.message.store_ref.session_path;
+    let state = read_bridge_request_state(&ValidateDetachedPyrunBridgeRequestInput {
+        control_db_path: &control_db_path,
+        message: &event.message,
+        request: &request,
+        session_path,
+        supervisor_session_id: &ctx.session_manager()?.get_session_id(),
+    })
+    .map_err(HandlerError::new)?;
+    match state {
+        BridgeRequestState::Running => {}
+        // The job settled after queueing this request; its runner can no longer receive a reply.
+        BridgeRequestState::Terminal => {
+            return Ok(crate::core::extensions::types::RuntimeMailboxEventResult { handled: true });
+        }
+        BridgeRequestState::Invalid => {
+            return Err(HandlerError::new(
+                JsString::from("Detached Pyrun bridge request is stale or foreign: ") + &request.request_id,
+            ));
+        }
+    }
+    respond_to_detached_pyrun_bridge_request(
+        &control_db_path,
+        &ctx,
+        &dispatch,
+        &request,
+        session_path,
+        &event.message.recipient,
+    )
+    .await?;
+    Ok(crate::core::extensions::types::RuntimeMailboxEventResult { handled: true })
+}
+
+async fn respond_to_detached_pyrun_bridge_request(
+    control_db_path: &JsString,
+    ctx: &ExtensionContext,
+    dispatch: &PyrunPiRequestDispatcher,
+    request: &super::super::detached_bridge::DetachedPyrunBridgeRequest,
+    session_path: &JsString,
+    supervisor: &crate::core::session_control_db::RuntimeMailboxAddress,
+) -> Result<(), HandlerError> {
+    use super::super::detached_bridge::{
+        EnqueueDetachedPyrunBridgeResponseInput, enqueue_detached_pyrun_bridge_response,
+    };
+    let respond = |result, error| {
+        enqueue_detached_pyrun_bridge_response(EnqueueDetachedPyrunBridgeResponseInput {
+            control_db_path: control_db_path.clone(),
+            error,
+            request: request.clone(),
+            result,
+            session_path: session_path.clone(),
+            supervisor_address: supervisor.clone(),
+        })
+        .map_err(HandlerError::new)
+    };
+    let response = async {
+        let result = dispatch(
+            PiRequest {
+                method: request.method.clone(),
+                params: request.params.clone(),
+            },
+            ctx.clone(),
+            ctx.signal()?,
+            request.tool_call_id.as_ref().map(encode_node_utf8),
+        )
+        .await?;
+        respond(result, None)
+    }
+    .await;
+    match response {
+        Ok(()) => Ok(()),
+        Err(error) => respond(None, Some(error.message)),
+    }
+}
