@@ -571,11 +571,13 @@ async fn rejects_invalid_date_bounds_and_reversed_ranges() {
         .await
         .is_err()
     );
-    assert!(
-        search_result(&manager, json!({"query":"needle", "limit":0}))
-            .await
-            .is_err()
-    );
+    for limit in [json!(0), json!(1.5)] {
+        assert!(
+            search_result(&manager, json!({"query":"needle", "limit":limit}))
+                .await
+                .is_err()
+        );
+    }
 }
 
 #[tokio::test]

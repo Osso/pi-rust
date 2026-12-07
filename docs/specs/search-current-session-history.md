@@ -15,7 +15,7 @@
 - [x] Trim the literal query and search case-insensitively. Reject an empty query.
 - [x] Accept inclusive ISO timestamps with a timezone as `since` and/or `until`; reject invalid timestamps and reversed ranges.
 - [x] Keep unbounded results chronological. Return bounded results newest first.
-- [x] Default `limit` to 20 and cap direct execution at 50. Reject non-positive, fractional, or unsafe integer limits.
+- [x] Default `limit` to 20 and cap direct execution at 50. Direct execution rejects non-positive, fractional, or unsafe integer limits. Model tool calls first pass shared argument validation, which truncates a fractional `integer` value (see [validation](validation.md)), so `1.5` arrives as `1`.
 - [x] Keep unbounded offset cursors. Scope bounded cursors to the normalized query and parsed time bounds; reject mismatched cursors and keep continuation stable when new matches are appended.
 
 ### Output and tool metadata
