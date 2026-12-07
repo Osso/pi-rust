@@ -105,22 +105,15 @@ fn write_export_file(path: &JsString, contents: &str) -> Result<(), SessionManag
         .map_err(|error| filesystem_error(&error, "write", path))
 }
 
-/// Write a fresh header and the complete active branch with linear parent IDs.
-pub fn export_session_to_jsonl(
-    session: &SessionManager,
-    output_path: Option<&JsString>,
-) -> Result<JsString, SessionManagerError> {
-    let file_path = if let Some(path) = output_path {
-        resolve_path(path.clone(), session.get_cwd().clone(), &PathInputOptions::default()).map_err(path_error)?
-    } else {
+/// Resolves the output against the session cwd (default `session-<timestamp>.jsonl`) and refuses
+/// the session file itself, which the export would truncate to the active branch.
+fn export_file_path(session: &SessionManager, output_path: Option<&JsString>) -> Result<JsString, SessionManagerError> {
+    let requested = output_path.cloned().unwrap_or_else(|| {
         let timestamp = iso_time::now_iso_string().replace([':', '.'], "-");
-        resolve_path(
-            JsString::from(format!("session-{timestamp}.jsonl")),
-            session.get_cwd().clone(),
-            &PathInputOptions::default(),
-        )
-        .map_err(path_error)?
-    };
+        JsString::from(format!("session-{timestamp}.jsonl"))
+    });
+    let file_path =
+        resolve_path(requested, session.get_cwd().clone(), &PathInputOptions::default()).map_err(path_error)?;
     if let Some(session_file) = session.get_session_file()
         && is_same_existing_file(&file_path, session_file)
     {
@@ -129,6 +122,15 @@ pub fn export_session_to_jsonl(
             file_path
         )));
     }
+    Ok(file_path)
+}
+
+/// Write a fresh header and the complete active branch with linear parent IDs.
+pub fn export_session_to_jsonl(
+    session: &SessionManager,
+    output_path: Option<&JsString>,
+) -> Result<JsString, SessionManagerError> {
+    let file_path = export_file_path(session, output_path)?;
     let directory = pi_coding_agent_base::utils::paths::node_dirname(&file_path);
     ensure_export_directory(&directory)?;
 

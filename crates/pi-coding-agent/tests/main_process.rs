@@ -59,6 +59,16 @@ fn fixture() -> Fixture {
     }
 }
 
+fn copy_directory_files(source: &Path, target: &Path) {
+    std::fs::create_dir_all(target).expect("asset directory");
+    for entry in std::fs::read_dir(source).expect("asset entries") {
+        let entry = entry.expect("asset entry");
+        if entry.file_type().expect("asset type").is_file() {
+            std::fs::copy(entry.path(), target.join(entry.file_name())).expect("asset copy");
+        }
+    }
+}
+
 fn copy_directory(source: &Path, target: &Path) {
     std::fs::create_dir_all(target).expect("theme directory");
     for entry in std::fs::read_dir(source).expect("theme entries") {
@@ -1370,6 +1380,14 @@ fn export_refuses_to_overwrite_its_source_transcript() {
     .collect::<String>();
     std::fs::write(&source, &transcript).unwrap();
     std::fs::hard_link(&source, fixture.work.join("linked.html")).unwrap();
+    // Supply the HTML assets so an unguarded export would reach the write and overwrite the source.
+    let templates =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pi-coding-agent-tools/src/core/export_html/templates");
+    copy_directory_files(&templates, &fixture.package_dir.join("export-html"));
+    copy_directory_files(
+        &templates.join("vendor"),
+        &fixture.package_dir.join("export-html/vendor"),
+    );
     for output in ["cli-source.jsonl", "linked.html"] {
         let result = run_rust(&fixture, &["--export", "cli-source.jsonl", output]);
         assert_eq!(result.code, 1, "{output}: {}{}", result.stdout, result.stderr);

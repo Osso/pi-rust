@@ -237,20 +237,8 @@ impl Editor {
             return;
         };
         if pending.options.force && pending.explicit_tab && suggestions.items.len() == 1 {
-            let item = suggestions.items[0].clone();
-            self.push_undo_snapshot();
-            self.last_action = None;
             if let Some(provider) = self.autocomplete_provider.clone() {
-                let result = provider.apply_completion(
-                    &self.state.lines,
-                    self.state.cursor_line,
-                    self.state.cursor_col,
-                    &item,
-                    &suggestions.prefix,
-                );
-                self.state.lines = result.lines;
-                self.state.cursor_line = result.cursor_line;
-                self.set_cursor_col(result.cursor_col);
+                self.apply_completion_item(provider.as_ref(), &suggestions.items[0], &suggestions.prefix);
                 self.emit_change();
                 self.tui.request_render();
             }
@@ -370,8 +358,23 @@ impl Editor {
         let Some(provider) = self.autocomplete_provider.clone() else {
             return false;
         };
-        // The list may still describe an earlier editor state while its refresh is pending. Apply
-        // it at the cursor it was computed for; after a text edit, wait for the refreshed list.
+        if !self.move_cursor_to_list_source() {
+            return false;
+        }
+        let item = AutocompleteItem {
+            value: selected.value.clone(),
+            label: selected.label.clone(),
+            description: selected.description,
+        };
+        let prefix = self.autocomplete_prefix.clone();
+        self.apply_completion_item(provider.as_ref(), &item, &prefix);
+        self.cancel_autocomplete();
+        true
+    }
+
+    /// The list may still describe an earlier editor state while its refresh is pending. Move the
+    /// cursor back to where the list was computed; after a text edit, refuse until it refreshes.
+    fn move_cursor_to_list_source(&mut self) -> bool {
         let Some(source) = self.autocomplete_list_source.clone() else {
             return false;
         };
@@ -380,25 +383,28 @@ impl Editor {
         }
         self.state.cursor_line = source.cursor_line;
         self.set_cursor_col(source.cursor_col);
-        let item = AutocompleteItem {
-            value: selected.value.clone(),
-            label: selected.label.clone(),
-            description: selected.description,
-        };
+        true
+    }
+
+    /// Replaces `prefix` before the cursor with `item` as one undoable edit.
+    fn apply_completion_item(
+        &mut self,
+        provider: &dyn AutocompleteProvider,
+        item: &AutocompleteItem,
+        prefix: &JsString,
+    ) {
         self.push_undo_snapshot();
         self.last_action = None;
         let result = provider.apply_completion(
             &self.state.lines,
             self.state.cursor_line,
             self.state.cursor_col,
-            &item,
-            &self.autocomplete_prefix,
+            item,
+            prefix,
         );
         self.state.lines = result.lines;
         self.state.cursor_line = result.cursor_line;
         self.set_cursor_col(result.cursor_col);
-        self.cancel_autocomplete();
-        true
     }
 
     pub(super) fn update_autocomplete(&mut self) {
