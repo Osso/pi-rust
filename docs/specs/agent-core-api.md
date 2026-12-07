@@ -34,11 +34,17 @@ Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{a
 - [x] Preserve explicit `null` from `afterToolCall` as tool-result details. Test: `agent_loop::after_tool_call_can_replace_details_with_null`.
 - [x] Cap tool text at 11,264 UTF-8 bytes or 2,010 lines, and cap serialized details independently at 1 MiB. Tests: the `agent_loop::caps_tool_result_text_*`, `caps_tool_result_details_with_a_capped_preview`, and `js_details_at_storage_boundary_are_not_truncated` tests.
 - [x] `clear_steering_queue` and `clear_follow_up_queue` return their respective removed messages; `clear_all_queues` returns steering messages before follow-ups. With `process_queued_messages_first`, continuation can start from an empty transcript when queued messages exist. Tests: `agent_continue_queue::clear_all_queues_returns_steering_then_follow_up_messages`, `agent_continue_queue::continues_an_empty_transcript_from_queued_steering`, and `relocation_preserves_queued_steering_and_follow_up_messages` (1/1, 2026-11-26).
-- [x] After a restored tool batch closes its turn, emit a new `turn_start`; if failure occurs between turns, pair the failure's `turn_end` with a `turn_start`. Tests: `differential_agent_loop::agent_loop_scenarios_match_the_pinned_typescript_source`, `agent::abort_after_a_tool_batch_starts_a_paired_failure_turn`.
+- [ ] After a restored tool batch closes its turn, emit a new `turn_start` (native test missing;
+  the oracle test was deleted in 5885d8c56).
+- [x] If failure occurs between turns, pair the failure's `turn_end` with a `turn_start`.
+  Test: `agent::abort_after_a_tool_batch_starts_a_paired_failure_turn`.
 - [x] Export `prefixIgnorePattern` through the package index. Rebase nested ignore rules without changing anchoring, negation, escaped markers, or literal prefix glob characters. Test: `skill_loading::rebases_nested_ignore_patterns_without_changing_their_meaning`, with root import in `public_entrypoints`.
 - [x] Export `sliceHead` through the package index. Return the requested UTF-16 prefix without splitting a valid surrogate pair. Tests: `truncate::root_slice_head_keeps_surrogate_pairs_whole`, `truncate::truncate_line_does_not_split_a_surrogate_pair`.
 
-- [x] Proxy SSE streams process the final unterminated event line, ignore `[DONE]`, and reject malformed or wrongly shaped payloads with frozen errors. Successful bodyless 204/205 responses report `Proxy response body is missing`; clean EOF without a `done` or `error` event fails. Tests: `proxy_eof_and_sse_framing_match_current_frozen`, `proxy_event_matrix_matches_frozen_module`.
+- [ ] Proxy SSE streams process the final unterminated event line, ignore `[DONE]`, and reject
+  malformed or wrongly shaped payloads with the specified errors. Successful bodyless 204/205
+  responses report `Proxy response body is missing`; clean EOF without a `done` or `error` event
+  fails (native test missing; the oracle tests were deleted in 5885d8c56).
 
 ## Re-pin e731bb033 contract delta
 

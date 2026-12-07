@@ -4,11 +4,19 @@ Match frozen `agent-core/src/harness/env/nodejs.ts` at `4f9e6f8a4`, including sh
 
 ## Requirements
 
-- [x] Normalize slashes and apply native JS lowercase before matching drive-letter Windows System32/Sysnative bash.exe paths, including Unicode lowercase mappings.
-- [x] Matching paths receive `-s` and command bytes on stdin, without an argv command. All other shells receive `-c` plus the command argument.
-- [x] Stdin commands permit embedded NUL and encode native text at the Node UTF-8 boundary. Argv command validation remains unchanged.
-- [x] Large stdin writes run concurrently with output collection/process lifetime; source-ignored pipe errors do not become execution failures.
-- [x] Child exit closes pending stdin writing even when descendants retain an input descriptor. Output descriptors retain their existing EOF settlement semantics.
+- [ ] Normalize slashes and apply native JS lowercase before matching drive-letter Windows
+  System32/Sysnative bash.exe paths, including Unicode lowercase mappings
+  (native test missing; the oracle test was deleted in 5885d8c56).
+- [ ] Matching paths receive `-s` and command bytes on stdin, without an argv command. All other
+  shells receive `-c` plus the command argument
+  (native test missing; the oracle test was deleted in 5885d8c56).
+- [ ] Stdin commands permit embedded NUL and encode native text at the Node UTF-8 boundary. Argv
+  command validation remains unchanged (native test missing; the oracle test was deleted in 5885d8c56).
+- [ ] Large stdin writes run concurrently with output collection/process lifetime; source-ignored
+  pipe errors do not become execution failures (native test missing; the oracle test was deleted in 5885d8c56).
+- [ ] Child exit closes pending stdin writing even when descendants retain an input descriptor.
+  Output descriptors retain their existing EOF settlement semantics
+  (native test missing; the oracle test was deleted in 5885d8c56).
 
 ## Argument rejections
 
@@ -18,7 +26,10 @@ Match frozen `agent-core/src/harness/env/nodejs.ts` at `4f9e6f8a4`, including sh
 
 ## Implementation and proof
 
-[Node environment traceability](../porting/traceability/harness-nodejs-env.md). `repin_node_legacy_wsl` compares actual frozen/native processes, not shell-config construction. It covers16 cases: System32/Sysnative/Unicode drive normalization, ordinary/raw/NUL/large commands, early pipe closure, inherited stdin after exit and nonmatching argv control.
+[Node environment traceability](../porting/traceability/harness-nodejs-env.md).
+The Node environment has no native test yet for the legacy shell process matrix: System32/Sysnative/
+Unicode drive normalization, ordinary/raw/NUL/large commands, early pipe closure, inherited stdin
+after exit and nonmatching argv control.
 
 ## Exclusions
 

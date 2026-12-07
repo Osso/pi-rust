@@ -14,7 +14,9 @@ Frozen `interactive-mode.ts:7540–7661` at the [common pin](../porting/source-l
 
 - `interactive_mode.rs`: hotkey tables and command rendering.
 - `ExtensionShortcut.description` and `ExtensionApi::register_shortcut`: `Option<JsString>`.
-- `rank5_hotkeys_command_renders_the_complete_frozen_page`: actual frozen/native rendered UTF-16 frames.
-- `rank5_hotkeys_preserve_lone_surrogate_empty_and_absent_descriptions`: registered shortcuts through the actual native mode versus frozen rendering.
+- `ui_tests_commands::hotkeys_render_every_row_at_wide_and_narrow_widths`: complete visible
+  rows at 25 and 120 columns with default and custom keybindings.
+- The same test covers empty and absent extension descriptions. No native test covers lone
+  surrogate descriptions yet; the oracle test was deleted in 5885d8c56.
 
 [Branch/proof map](../porting/traceability/interactive-mode.md#hotkeys-page).

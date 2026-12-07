@@ -23,7 +23,12 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
 - [x] Preserve raw input values and UTF-16 cursor positions, including edits inside surrogate pairs and their rendered lines.
 - [x] Core execution/hook parameters use those same authorities; coding-agent tool wrappers remain pending.
 - [x] Agent result text/details survive agent loop, JSONL append/reload (`pi-agent-core` `lossless_agent`; `lossless_session::session_jsonl_retains_message_summary_and_custom_units_on_reload`).
-- [x] Question relay, ask-questions, mailbox and session-name tools preserve arbitrary UTF-16 (`ask_questions_tool::panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state`, `lossless_coordination_format`, `lossless_runtime_mailbox`, `lossless_session::in_memory_session_name_keeps_units_after_source_normalization`).
+- [x] Question relay, ask-questions parsing and results, mailbox and session-name tools preserve
+  arbitrary UTF-16 (`lossless_session::question_parser_and_answer_results_keep_raw_units_and_metadata`,
+  `lossless_coordination_format`, `lossless_runtime_mailbox`,
+  `lossless_session::in_memory_session_name_keeps_units_after_source_normalization`).
+- [ ] Ask-questions panel history preserves arbitrary UTF-16, exact colors, focus, render requests
+  and finished state (native test missing; the oracle test was deleted in 5885d8c56).
 - [x] Coding tool caps preserve retained UTF-16 lines/prefixes; only the UTF-8 Buffer suffix boundary decodes encoded bytes (`lossless_session::tool_truncation_keeps_units_until_the_source_utf8_suffix_boundary`, `lossless_tools::tool_spill_keeps_raw_tail_and_detail_keys_but_encodes_file_bytes_like_node`).
 - [x] Incoming control-message producer and claimed/delivered content use native UTF-16. SQLite TEXT encoding alone applies Node replacement; completion/failure transitions must not mutate the caller's text.
 

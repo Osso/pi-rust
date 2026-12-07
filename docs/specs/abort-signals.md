@@ -50,7 +50,9 @@ One shared native signal carrier implements Node AbortController/AbortSignal sem
 ## Known gaps (current cycle)
 
 - [x] Migrate production consumers off tokio_util CancellationToken; no compatibility aliases or token fallback.
-- [x] Propagate supplied reasons through Node IO nested causes and coding/provider consumers. Audit of every frozen `signal.reason`/`throwIfAborted` reader at the pin: harness `readFile` keeps the reason as the AbortError `cause` (`pi-agent-core::abort_reasons::in_flight_file_abort_preserves_supplied_reason_in_nested_node_cause`); agents-core child construction forwards it to the child signal (`agents_core_runtime::spawn_agent_fails_if_parent_turn_aborts_during_child_construction`); claude-memory-enrich reports an Error reason and otherwise `operation aborted` (`claude_memory_enrich_lifecycle::pre_aborted_signal_reports_its_error_reason_without_starting_a_child`); Codex hosted tools, auth, SDK wrappers and Google are the rows above. Write/edit/ask-secret/browser-cli throw fixed messages and auto-compaction discards the message once aborted, so the reason is not observable there; Mistral is retired.
+- [ ] Propagate supplied reasons through Node IO nested causes: harness `readFile` keeps the reason
+  as the AbortError `cause` (native test missing; the oracle test was deleted in 5885d8c56).
+- [x] Propagate supplied reasons through coding/provider consumers: agents-core child construction forwards it to the child signal (`agents_core_runtime::spawn_agent_fails_if_parent_turn_aborts_during_child_construction`); claude-memory-enrich reports an Error reason and otherwise `operation aborted` (`claude_memory_enrich_lifecycle::pre_aborted_signal_reports_its_error_reason_without_starting_a_child`); Codex hosted tools, auth, SDK wrappers and Google are the rows above. Write/edit/ask-secret/browser-cli throw fixed messages and auto-compaction discards the message once aborted, so the reason is not observable there; Mistral is retired.
 
 ## Out of scope
 

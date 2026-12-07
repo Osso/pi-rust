@@ -5,7 +5,8 @@ Port of frozen `packages/orchestrator/src/handler.ts`. Native boundary decisions
 ## What it must do
 - [x] handleIpcRequest list/status/stop/rpc + unknown instance branches: frozen full child lifecycle differential; unknown status/stop/rpc/rpc_stream fixtures: supervisor.
 - [x] toInstanceSummary; openRpcStream: optional session fields, response/event/UI forwarding, no response leakage into event subscribers: supervisor.
-- [x] Successful spawn and rpc_stream-ready dispatch go through the real frozen `handleIpcRequest` in `supervisor::supervisor_handler_stream_lifecycle_matches_frozen` (spawn_result and rpc_ready summaries compared).
+- [x] Successful spawn and rpc_stream-ready dispatch produce the expected `spawn_result` and
+  `rpc_ready` summaries. Test: `supervisor::handler_stream_delivers_events_dialogs_and_command_response`.
 
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-handler.md)

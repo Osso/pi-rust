@@ -54,7 +54,16 @@ Provider cancellation now spans the whole control/steer protocol, including full
 
 **VERIFIED:** Frozen `usage.ts:34–49` calls `calculateCost` with the supplied model. Native `stream.rs:493` recalculates from the decoder's model; `claude_bridge_usage_recalculates_cost_with_model_rates` supplies nonzero custom rates across successive frames.
 
-**VERIFIED:** Frozen `index.ts:477–595` receives the host's typed `Context` and passes `context.messages` directly to `syncSharedSession`; no `transcript.ts` exists in the active bridge source or ext-a lane. The native provider receives the same typed `Context`; `convert.rs::claude_bridge_conversion_matches_frozen_provider_fixture` covers message ingress, and `session_tests::cc_session_records_match_frozen_writer_and_round_trip_through_ts_reader` covers native-write/TypeScript-read plus TypeScript-write/Rust-read JSONL. No separate transcript adapter or bidirectional wire gap remains. Missed-steer delivery/rebuild is implemented and tested. See [native Claude Bridge traceability](../porting/traceability/native-claude-bridge.md) for the exact source/native mapping.
+Frozen `index.ts:477–595` receives the host's typed `Context` and passes `context.messages`
+directly to `syncSharedSession`; no `transcript.ts` exists in the active bridge source or ext-a lane.
+The native provider receives the same typed `Context` without a separate transcript adapter.
+`convert.rs::claude_bridge_conversion_matches_frozen_provider_fixture` covers message ingress.
+`session_tests::claude_bridge_session_mirror_rebuilds_in_new_cwd_and_carries_old_native_data`
+checks native JSONL writes, reads, and attachment retention on rebuild. Bidirectional JSONL
+compatibility with existing session records remains required, but has no full native test yet.
+Missed-steer delivery/rebuild is implemented and tested. See
+[native Claude Bridge traceability](../porting/traceability/native-claude-bridge.md) for the exact
+source/native mapping.
 
 SDK launch fidelity and effort overrides are implemented for provider and summary options: source-ordered argv, inherited environment defaults/removals, exact cwd and initialize fields, SDK MCP manifests, debug-file precedence, Node script launch, model flags and model-specific thinkingLevelMap/null suppression. Six offline SDK captures and provider/MCP subprocess tests cover these boundaries; no fallback-model flag is added because the bridge supplies none. See [SDK launch proof](../porting/bridge-sdk-proof.md). This does not close broader MCP control-frame and teardown parity gaps.
 

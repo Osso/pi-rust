@@ -6,9 +6,17 @@ Apply the [direct-provider removal decision](retired-direct-providers.md) before
 
 ## Required behavior
 
-- [x] Match the retained fetchers, models.dev provider branches, transforms, metadata mutations, overrides/supplements and first-source grouping. Preserve UTF16 strings/keys and source ordering.
-- [x] For a reasoning OpenRouter model whose ID begins with `google/gemini-` case-insensitively, set `thinkingLevelMap.off` to `null` when its ID matches `gemini-2\.5-pro`, `gemini-3(?:\.\d+)?-pro`, `gemini-3\.[5-9]-flash`, or `gemini-4-`. Keep the other map entries. Tests: `generator_repin_metadata::frozen_metadata_branch_matrix_preserves_order_and_utf16`, `generator_repin_metadata::openrouter_gemini_mandatory_reasoning_respects_reasoning_flag`.
-- [x] Include the explicit `gpt-6.1-terra` Codex supplement with API `openai-codex-responses`, provider `openai-codex`, base URL `https://chatgpt.com/backend-api`, reasoning enabled, `thinkingLevelMap: { max: "max" }`, text/image input, costs 1/5/0.05/1.25, context 922,000 and max output 128,000. Test: `generator_repin_catalog::final_catalog_matches_frozen_overrides_supplements_and_source_priority`.
+- [ ] Match the retained fetchers, models.dev provider branches, transforms, metadata mutations,
+  overrides/supplements and first-source grouping. Preserve UTF16 strings/keys and source ordering.
+  The full metadata and catalog matrices have no native test yet.
+- [ ] For a reasoning OpenRouter model whose ID begins with `google/gemini-` case-insensitively,
+  set `thinkingLevelMap.off` to `null` when its ID matches `gemini-2\.5-pro`,
+  `gemini-3(?:\.\d+)?-pro`, `gemini-3\.[5-9]-flash`, or `gemini-4-`. Keep the other map entries
+  (native test missing; the oracle test was deleted in 5885d8c56).
+- [ ] Include the explicit `gpt-6.1-terra` Codex supplement with API `openai-codex-responses`,
+  provider `openai-codex`, base URL `https://chatgpt.com/backend-api`, reasoning enabled,
+  `thinkingLevelMap: { max: "max" }`, text/image input, costs 1/5/0.05/1.25, context 922,000 and
+  max output 128,000 (native test missing; the oracle test was deleted in 5885d8c56).
 - [x] Match external JSON field uses/defaults/coercions/throws. External HTTP/JSON is not typed-core input. The2026-10-20 custom native receiver/emission TypeError deviation is superseded by2026-10-24 ruling; no schema validation replaces frozen operations. Test consumed malformed fields, not untouched fields.
 - [x] Ignore argv like frozen; fetch sequentially, consume HTTP bodies regardless of status, catch each fetch to its frozen empty result and console arguments. Top-level script throws reach console.error without an added failure exit.
 - [x] Delete old provider JSON before writing any new provider, then write include glue, then print statistics in frozen order. No transactions, rollback, manifest/timestamp validation, selected-subset hydration or alternate public/JSON-only/data-only modes.

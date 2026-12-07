@@ -15,6 +15,9 @@ Windows shell execution remains the project-wide recorded gap, not POSIX proof.
 
 ## Proof
 
-`tmpdir_external_editor_matches_frozen_inline_flow` uses isolated native and actual frozen method execution, real TUI terminal lifecycle snapshots and a real fake-editor process. It validates the physical temp parent and literal filename pattern/time range before normalizing only the clock nonce for exact trace comparison. The process heartbeat distinguishes asynchronous waiting from blocking execution. No real user editor or clipboard runs.
+`crates/pi-coding-agent/tests/interactive_crash.rs::external_editor_read_failure_is_reported_and_tui_continues`
+uses a real fake-editor process and checks TUI restart after a read failure. The full editor
+lifecycle, exact temporary path and filename, and asynchronous process heartbeat have no native
+test yet.
 
 [Traceability](../porting/traceability/interactive-external-editor.md).

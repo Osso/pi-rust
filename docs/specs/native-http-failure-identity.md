@@ -29,7 +29,11 @@ Shared `CallbackError` in `crates/pi-ai/src/request.rs` carries native fetch fai
 ## Known gaps (current cycle)
 
 
-- [x] Parent integration wires generator consumers to read error name/cause: the catalog generator logs `Failed to fetch <label> models:` with the shared `TypeError` thrown value (`fetch failed`/`terminated`, sanitized cause), proven by `pi-ai::model_catalog_generator_native_http::generator_native_send_and_body_failures_use_shared_identity_and_sanitized_causes` and `unsuccessful_status_reads_broken_body_and_catches_terminated_error` against real Node fetch identity.
+- [x] The catalog generator logs the shared `TypeError` thrown value for a terminated body:
+  `model_catalog_generator_native_http::unsuccessful_status_reads_broken_body_and_catches_terminated_error`.
+- [ ] The catalog generator logs `Failed to fetch <label> models:` with the shared `TypeError` thrown
+  value (`fetch failed`/`terminated`, sanitized cause) for send and body failures. The full
+  generator consumer matrix has no native test yet (the oracle test was deleted in 5885d8c56).
 
 ## Out of scope
 
