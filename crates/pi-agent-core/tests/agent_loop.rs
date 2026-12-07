@@ -2305,6 +2305,36 @@ async fn rejects_stream_acquisition_without_fabricating_an_assistant_message() {
 }
 
 #[tokio::test]
+async fn continue_rejects_stream_acquisition_with_the_original_value() {
+    let failure = JsString::from_utf16(vec![0xd800, 0x3f, 0xdfff]);
+    let stream_fn: pi_agent_core::agent::StreamFn = Arc::new({
+        let failure = failure.clone();
+        move |_, _, _| {
+            let failure = failure.clone();
+            Box::pin(async move { Err(pi_agent_core::agent::AgentError::new(failure)) })
+        }
+    });
+    let stream = agent_loop_continue(
+        context(vec![agent_message(user("prompt"))], Vec::new()),
+        config(),
+        None,
+        Some(stream_fn),
+    )
+    .unwrap();
+    let (events, error) = collect_events_allowing_failure(stream).await;
+    assert_eq!(error, Some(failure));
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        AgentEvent::MessageStart {
+            message: AgentMessage::Assistant(_)
+        } | AgentEvent::MessageEnd {
+            message: AgentMessage::Assistant(_)
+        } | AgentEvent::TurnEnd { .. }
+            | AgentEvent::AgentEnd { .. }
+    )));
+}
+
+#[tokio::test]
 async fn rejects_steering_and_follow_up_queue_failures_at_the_poll_boundary() {
     for steering in [true, false] {
         let failure = JsString::from_utf16(vec![0xd800, 0x21, 0xdfff]);

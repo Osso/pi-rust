@@ -525,6 +525,61 @@ async fn emits_full_lifecycle_events_for_run_failures() {
     );
 }
 
+/// A stream acquisition rejection becomes the run's assistant error at Agent's own catch, and the
+/// run state is cleared so the next prompt runs normally.
+#[tokio::test]
+async fn stream_acquisition_failure_ends_the_run_and_the_next_prompt_succeeds() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_hook = Arc::clone(&calls);
+    let agent = Agent::new(AgentOptions {
+        stream_fn: Some(Arc::new(move |_model, _context, _options| {
+            let call = calls_hook.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if call == 0 {
+                    return Err(pi_agent_core::agent::AgentError::new("acquisition refused"));
+                }
+                let (sender, stream) = create_assistant_message_event_stream();
+                sender.push(AssistantMessageEvent::Done {
+                    reason: pi_ai::types::DoneReason::Stop,
+                    message: text_assistant("recovered"),
+                });
+                Ok(stream)
+            })
+        })),
+        ..Default::default()
+    })
+    .unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    agent.subscribe(message_listener(Arc::clone(&events)));
+
+    agent.prompt("first").await.unwrap();
+    assert!(!agent.is_streaming());
+    let failed = agent
+        .messages()
+        .last()
+        .unwrap()
+        .as_assistant()
+        .cloned()
+        .expect("assistant error");
+    assert_eq!(failed.stop_reason, StopReason::Error);
+    assert_eq!(failed.error_message, Some(JsString::from("acquisition refused")));
+    assert_eq!(agent.error_message(), Some(JsString::from("acquisition refused")));
+    assert_eq!(event_types(&events.lock().unwrap()).last().copied(), Some("agent_end"));
+
+    agent.prompt("second").await.unwrap();
+    assert!(!agent.is_streaming());
+    assert_eq!(agent.error_message(), None);
+    let recovered = agent
+        .messages()
+        .last()
+        .unwrap()
+        .as_assistant()
+        .cloned()
+        .expect("assistant reply");
+    assert_eq!(recovered.stop_reason, StopReason::Stop);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
 #[tokio::test]
 async fn awaits_async_subscribers_before_prompt_resolves() {
     let agent = Agent::new(AgentOptions {
