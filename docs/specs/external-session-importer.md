@@ -7,7 +7,7 @@ Import Codex and Claude transcripts through `codex/<id>` and `claude/<id>` alias
 - [x] Skip Claude JSONL records whose `isSidechain` value is exactly `true`; keep main-conversation records.
 - [x] When Codex `session_meta` has no usable ID, prefer a trailing lowercase UUID in the rollout filename over the generic filename-stem fallback.
 - [x] Reuse an existing plain or archived `.jsonl.zst` destination without replacing Pi-only transcript entries.
-- [x] Skip unparsable source lines. When a new import yields no messages at all, fail with `No importable messages in <provider> session <source path>` and create no destination (user decision 2026-12-07).
+- [x] Skip unparsable source lines. When a new import yields no messages at all, fail with `No importable messages in <provider> session <source path>` and create no destination (Supervisor answer to an ask_questions request, 2026-12-07).
 
 ## How it works
 
