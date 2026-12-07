@@ -59,11 +59,7 @@ fn process_image_blocking(bytes: &[u8], mime_type: &str, options: ProcessImageOp
     if options.auto_resize_images.unwrap_or(true) {
         let resized = match resize_image_or_explain(&normalized.bytes, &normalized.mime_type, options.resize_options) {
             Ok(resized) => resized,
-            Err(failure) => {
-                return ProcessImageResult::Omitted {
-                    message: omission_message(failure).to_owned(),
-                };
-            }
+            Err(failure) => return omitted(failure),
         };
 
         let mut hints = Vec::new();
@@ -91,10 +87,13 @@ fn process_image_blocking(bytes: &[u8], mime_type: &str, options: ProcessImageOp
     }
 }
 
-fn omission_message(failure: ImageResizeFailure) -> &'static str {
-    match failure {
+fn omitted(failure: ImageResizeFailure) -> ProcessImageResult {
+    let message = match failure {
         ImageResizeFailure::Undecodable => "[Image omitted: could not be decoded as an image.]",
         ImageResizeFailure::TooLarge => "[Image omitted: could not be resized below the inline image size limit.]",
+    };
+    ProcessImageResult::Omitted {
+        message: message.to_owned(),
     }
 }
 

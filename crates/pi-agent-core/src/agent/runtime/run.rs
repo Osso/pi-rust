@@ -243,15 +243,7 @@ impl Agent {
             prepare_next_turn: self.build_prepare_next_turn_hook(),
             get_steering_messages,
             get_follow_up_messages,
-            should_interrupt_after_block: Some({
-                let agent = self.clone();
-                // Steering removed from the queue after it requested the interrupt (clear_queue,
-                // dequeue to the editor) no longer interrupts the block.
-                Arc::new(move || {
-                    let requested = agent.state_lock().interrupt_after_block;
-                    requested && Self::queue_lock(&agent.inner.steering_queue).has_items()
-                })
-            }),
+            should_interrupt_after_block: Some(self.interrupt_after_block_hook()),
             tool_execution: *self
                 .inner
                 .tool_execution
@@ -260,6 +252,16 @@ impl Agent {
             before_tool_call: Self::hook(&self.inner.before_tool_call),
             after_tool_call: Self::hook(&self.inner.after_tool_call),
         }
+    }
+
+    /// Whether the open block should end the request for steering. Steering removed from the queue
+    /// after it asked for the interrupt (clear_queue, dequeue to the editor) no longer interrupts.
+    fn interrupt_after_block_hook(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        let agent = self.clone();
+        Arc::new(move || {
+            let requested = agent.state_lock().interrupt_after_block;
+            requested && Self::queue_lock(&agent.inner.steering_queue).has_items()
+        })
     }
 
     fn build_stream_options(&self, thinking_level: ThinkingLevel) -> SimpleStreamOptions {
