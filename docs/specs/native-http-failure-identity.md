@@ -31,9 +31,11 @@ Shared `CallbackError` in `crates/pi-ai/src/request.rs` carries native fetch fai
 
 - [x] The catalog generator logs the shared `TypeError` thrown value for a terminated body:
   `model_catalog_generator_native_http::unsuccessful_status_reads_broken_body_and_catches_terminated_error`.
-- [ ] The catalog generator logs `Failed to fetch <label> models:` with the shared `TypeError` thrown
-  value (`fetch failed`/`terminated`, sanitized cause) for send and body failures. The full
-  generator consumer matrix has no native test yet (the oracle test was deleted in 5885d8c56).
+- [x] The catalog generator logs `Failed to fetch <label> models:` with the shared `TypeError` thrown
+  value (`fetch failed`/`terminated`, sanitized cause) for send and body failures:
+  `model_catalog_generator_native_http::send_failure_logs_fetch_failed_under_each_catalog_label`
+  (OpenRouter and Vercel AI Gateway) and the terminated-body test above. The NVIDIA NIM branch
+  shares `log_error` and has no separate test.
 
 ## Out of scope
 
