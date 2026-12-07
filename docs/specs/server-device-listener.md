@@ -28,6 +28,7 @@ Checks, in this order; the first failure answers with the request `id` when it c
 - [x] Signature does not verify over `payload` with `key` → `bad_signature`.
 - [x] `|now - ts| > 60 s` → `stale_request`.
 - [x] `nonce` already seen for this key within the last 120 s → `replay`. Keep seen nonces per key in memory and expire them after 120 s.
+- [ ] Remember at most 1024 nonces across all keys. When full, a new nonce → `rate_limited` / `Too many device requests`, without recording it, until entries expire.
 - [x] Key not approved → `device_not_approved`, with response-level `data: { "fingerprint": "SHA256:<unpadded base64 of SHA-256(SPKI DER)>" }`, and record or refresh a pending request (below).
 - [x] `type` not in the device allowlist → `forbidden`.
 - [x] Otherwise dispatch exactly as a normal client request, including `hostId` routing to spokes and the subscriptions `list_questions` / `list_machines` / `list_sessions` create.
@@ -48,9 +49,6 @@ Device allowlist: `hello`, `list_machines`, `list_sessions`, `list_questions`, `
 These are normal server commands (available on the socket too), the server equivalents of `pi control questions ask/list`, using the same question-center functions as the CLI:
 - [x] `ask_question { sessionId, text, hostId? }` → `{ ref }`, with the same effect as `pi control questions ask <sessionId> [--host <hostId>] <text>`. The question is stored locally (on the hub for a hub connection). Here `hostId` identifies the target session's host, not the host that stores the question.
 - [x] `list_asked_questions` → `{ entries: [...] }`, the user-to-agent entries of `pi control questions list --json` from the local store, with the same fields.
-
-## Known gaps
-- Seen nonces have no entry cap; only the 120 s expiry bounds them. Any key holder at an allowed source (today only the phone's WireGuard address) can grow the map within that window.
 
 ## Tests
 `crates/pi-coding-agent/tests/server_daemon/device_listener.rs` runs against real daemons on loopback with P-256 keys, including an OpenSSL-generated SPKI fixture. It checks admission, the 64 KiB boundary, failure order, nonce expiry, pairing, approval persistence, revocation, admin events, and spoke routing. It also checks question subscriptions and compares the server's user-question list with the CLI's mixed-direction list.

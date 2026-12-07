@@ -317,6 +317,29 @@ async fn device_listener_expires_nonces_after_two_minutes() {
 }
 
 #[tokio::test]
+async fn device_listener_caps_remembered_nonces_and_rejects_new_ones_when_full() {
+    let fixture = RealDaemonFixture::new();
+    let address = reserve_address();
+    write_settings(&fixture, settings(address, "127.0.0.0/8"));
+    let (mut server, mut admin) = fixture.start().await;
+    let flooder = DeviceKey::generate();
+    let phone = DeviceKey::fixture();
+    approve(&mut admin, TEST_FINGERPRINT).await;
+    let mut client = connect_device(address).await;
+    for nonce in 0..1024 {
+        let result = signed(&mut client, &flooder, hello(&format!("flood-{nonce}"), nonce)).await;
+        assert_eq!(result["error"]["code"], "device_not_approved", "{result}");
+    }
+    let result = signed(&mut client, &flooder, hello("replayed", 7)).await;
+    assert_failure(&result, &json!("replayed"), "hello", "replay");
+    let result = signed(&mut client, &flooder, hello("full", 5000)).await;
+    assert_failure(&result, &json!("full"), "hello", "rate_limited");
+    let result = signed(&mut client, &phone, hello("approved-full", 5001)).await;
+    assert_failure(&result, &json!("approved-full"), "hello", "rate_limited");
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn device_listener_filters_sources_caps_connections_and_bounds_frames() {
     let fixture = RealDaemonFixture::new();
     let address = reserve_address();
