@@ -36,13 +36,16 @@ use crate::cli::server_command_handlers::{
 };
 #[cfg(unix)]
 use crate::cli::server_device_frames::{read_device_line, verify_device_frame};
-use crate::cli::server_devices::{DeviceConnection, DeviceListenerSettings, DeviceRegistry};
+use crate::cli::server_device_push::{
+    LocalPushTriggers, PushKind, PushNotifier, RelayedPushTriggers, ServiceAccount, open_push_queue, run_push_sender,
+};
+use crate::cli::server_devices::{DeviceAction, DeviceConnection, DeviceListenerSettings, DeviceRegistry};
 use crate::cli::server_federation::launch_configured_federation;
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_hub_requests::{LinkRequestHandler, LinkRequester, create_local_hub_request};
 use crate::cli::server_launch::remove_stale_socket;
 use crate::cli::server_load::{LOAD_INTERVAL, parse_load};
-use crate::cli::server_question_utils::{WorkerQuestionView, question_updates};
+use crate::cli::server_question_utils::{QuestionPoll, WorkerQuestionView, any_user_question_answered, poll_questions};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
 use crate::cli::server_spoke_link::start_spoke_link;
 use crate::cli::server_worker::{end_worker, session_summaries};
@@ -95,6 +98,7 @@ struct PublishedSessions {
 struct UpdateSnapshots {
     sessions: PublishedSessions,
     questions: UpdateSnapshot,
+    push: LocalPushTriggers,
 }
 
 struct ServerSettings {
@@ -104,6 +108,7 @@ struct ServerSettings {
     allow_remote_execution: bool,
     federation: Option<FederationSettings>,
     device_listener: Option<DeviceListenerSettings>,
+    push: Option<ServiceAccount>,
 }
 
 /// Handles the `server` command before normal CLI startup.
@@ -275,11 +280,20 @@ async fn run_stdio_connector(_path: &Path) -> Result<(), JsString> {
 async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> Result<(), JsString> {
     let default_worker_executable = std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?;
     let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
-    let settings = load_server_settings()?;
+    let mut settings = load_server_settings()?;
     let host_id = server_host_id();
     let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
     let (crashed_sender, crashed_receiver) = tokio::sync::mpsc::unbounded_channel();
-    let state = initialize_server_state(&settings, &host_id, &clients, default_worker_executable, crashed_sender)?;
+    let (push, push_queue) = settings.push.take().map(open_push_queue).unzip();
+    let state = initialize_server_state(
+        &settings,
+        &host_id,
+        &clients,
+        default_worker_executable,
+        crashed_sender,
+        push,
+    )?;
+    let push_task = push_queue.map(|queue| tokio::spawn(run_push_sender(queue, Arc::clone(&state))));
     let device_socket = bind_device_listener(settings.device_listener.as_ref()).await?;
     let (listener, bind_worker) = bind_server_listener(&path, find_bind_worker).await?;
     let (shutdown_sender, shutdown_receiver) = watch::channel(false);
@@ -317,6 +331,9 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
         let _ = task.await;
     }
     update_task.abort();
+    if let Some(task) = push_task {
+        task.abort();
+    }
     let _ = owner_task.await;
     load_task.abort();
     restore_task.abort();
@@ -346,15 +363,27 @@ fn initialize_server_state(
     clients: &ServerClients,
     default_worker_executable: PathBuf,
     crashed_sessions: tokio::sync::mpsc::UnboundedSender<CrashedSession>,
+    push: Option<PushNotifier>,
 ) -> Result<Arc<ServerState>, JsString> {
     let mut hub = (settings.hub.as_ref() == Some(host_id)).then(|| ServerHub::new(host_id.clone()));
     let workers = Arc::new(Mutex::new(IndexMap::new()));
     let revisions = Arc::new(Mutex::new(RevisionCounters::default()));
-    let publish_updates = create_update_publisher(Arc::clone(&workers), Arc::clone(clients), Arc::clone(&revisions));
+    let publish_updates = create_update_publisher(
+        Arc::clone(&workers),
+        Arc::clone(clients),
+        Arc::clone(&revisions),
+        push.clone(),
+    );
     if let Some(hub) = hub.as_mut() {
         hub.sample_initial_load()?;
         let clients = Arc::clone(clients);
+        let relayed = Mutex::new(RelayedPushTriggers::default());
         hub.add_listener(Arc::new(move |frame| {
+            if let Some(push) = &push
+                && relayed.lock().expect("relayed push triggers lock").observe(&frame)
+            {
+                push.notify(PushKind::Question);
+            }
             if let Some(subscription) = hub_event_scope(&frame) {
                 broadcast(&clients, subscription, &[frame]);
             }
@@ -532,6 +561,7 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
     let global = settings.get_global_settings();
     let worker_executables = load_worker_executables(global.get("server").and_then(|s| s.get("workerExecutables")))?;
     let device_listener = DeviceListenerSettings::read(global.get("server").and_then(|s| s.get("deviceListener")))?;
+    let push = ServiceAccount::read_setting(global.get("server").and_then(|s| s.get("push")))?;
     let settings = settings.get_merged_settings();
     let server = settings.get("server").and_then(JsValue::as_object);
     let hub = server
@@ -550,6 +580,7 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
         allow_remote_execution,
         federation,
         device_listener,
+        push,
     })
 }
 
@@ -778,17 +809,17 @@ async fn read_device_frames(
         if std::str::from_utf8(&line).is_ok_and(|text| pi_js_compat::string::js_trim(text).is_empty()) {
             continue;
         }
-        let command = match verify_device_frame(&line, pi_js_compat::date::js_now_millis()) {
+        let action = match verify_device_frame(&line, pi_js_compat::date::js_now_millis()) {
             Ok(frame) => match device.authorize(frame, source_ip) {
-                Some(result) => result,
+                Some(action) => action,
                 None => return Err("Device approval was revoked".into()),
             },
-            Err(error) => Err(error),
+            Err(error) => DeviceAction::Reply(error),
         };
-        match command {
-            Ok(frame) => dispatch_command(frame, Arc::clone(client), state),
-            Err(error) => {
-                let _ = output.enqueue(&error);
+        match action {
+            DeviceAction::Dispatch(request) => dispatch_command(request, Arc::clone(client), state),
+            DeviceAction::Reply(reply) => {
+                let _ = output.enqueue(&reply);
             }
         }
     }
@@ -1165,10 +1196,11 @@ fn create_update_publisher(
     workers: Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
     clients: ServerClients,
     revisions: Arc<Mutex<RevisionCounters>>,
+    push: Option<PushNotifier>,
 ) -> Arc<dyn Fn() + Send + Sync> {
     let snapshots = Arc::new(Mutex::new(UpdateSnapshots::default()));
     Arc::new(move || {
-        if let Err(error) = publish_updates(&workers, &clients, &revisions, &snapshots) {
+        if let Err(error) = publish_updates(&workers, &clients, &revisions, &snapshots, push.as_ref()) {
             eprintln!("pi server update: {}", encode_node_utf8(&error));
         }
     })
@@ -1180,8 +1212,9 @@ fn publish_updates(
     clients: &ServerClients,
     revisions: &Arc<Mutex<RevisionCounters>>,
     snapshots: &Arc<Mutex<UpdateSnapshots>>,
+    push: Option<&PushNotifier>,
 ) -> Result<(), JsString> {
-    let (current_sessions, current_questions) = collect_update_snapshots(workers)?;
+    let (current_sessions, current_questions, open_asks) = collect_update_snapshots(workers)?;
     let mut previous = snapshots.lock().expect("server update snapshot lock");
     let (session_events, question_events) = {
         let mut revisions = revisions.lock().expect("server revisions lock");
@@ -1197,7 +1230,28 @@ fn publish_updates(
     };
     broadcast(clients, Subscription::Sessions, &session_events);
     broadcast(clients, Subscription::Questions, &question_events);
+    if let Some(push) = push {
+        request_local_pushes(push, &mut previous.push, &current_questions, open_asks)?;
+    }
     previous.questions = current_questions;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn request_local_pushes(
+    push: &PushNotifier,
+    triggers: &mut LocalPushTriggers,
+    questions: &UpdateSnapshot,
+    open_asks: std::collections::HashSet<i64>,
+) -> Result<(), JsString> {
+    let changes = triggers.observe(questions.values().map(|(_, question)| question), open_asks);
+    if changes.question_became_visible {
+        push.notify(PushKind::Question);
+    }
+    let closed = changes.closed_asks;
+    if !closed.is_empty() && any_user_question_answered(&closed).map_err(|error| error.message().clone())? {
+        push.notify(PushKind::AskAnswer);
+    }
     Ok(())
 }
 
@@ -1341,7 +1395,7 @@ fn next_revision_event(revision: &mut u64, event_type: &str, value_key: &'static
 #[cfg(unix)]
 fn collect_update_snapshots(
     workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
-) -> Result<(UpdateSnapshot, UpdateSnapshot), JsString> {
+) -> Result<(UpdateSnapshot, UpdateSnapshot, std::collections::HashSet<i64>), JsString> {
     let workers = workers.lock().expect("server worker map lock");
     let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
     let worker_states = workers
@@ -1352,10 +1406,12 @@ fn collect_update_snapshots(
         .iter()
         .map(|worker| WorkerQuestionView::from(&**worker))
         .collect::<Vec<_>>();
-    let questions = question_updates(&worker_views).map_err(|error| error.message().clone())?;
+    let QuestionPoll { questions, open_asks } =
+        poll_questions(&worker_views).map_err(|error| error.message().clone())?;
     Ok((
         snapshot_entries(sessions, "sessionId"),
         snapshot_entries(questions, "questionId"),
+        open_asks,
     ))
 }
 

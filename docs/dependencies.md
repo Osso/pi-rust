@@ -41,7 +41,8 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 
 ### `pi-coding-agent`
 
-- `aws-lc-rs = 1.18.2` (exact; already locked) — validates P-256 SPKI keys separately from DER ECDSA-SHA256 signatures for the device listener; ring's verifier combines key and signature errors.
+- `aws-lc-rs = 1.18.2` (exact; already locked) — validates P-256 SPKI keys separately from DER ECDSA-SHA256 signatures for the device listener; ring's verifier combines key and signature errors. Also parses the FCM service-account PKCS#8 RSA key and signs its RS256 OAuth assertion (device push); no JWT crate is added.
+- Device push sends its OAuth and FCM HTTP v1 requests through `pi-ai`'s shared `Fetch` client (`reqwest = 0.13.5`); `pi-coding-agent` gains no HTTP client dependency. Push backoff jitter uses the existing `getrandom` pin, and `Retry-After` parsing reuses `pi_ai::utils::retry_after`.
 - `base64 = 0.22.1` and `ipnet = 2.12.2` (exact; already locked) — decode device keys and signatures, encode fingerprints, and parse/test IPv4 and IPv6 source CIDRs.
 - `tempfile = 3.27.0` (exact; promoted from test-only) — atomically replaces `devices.json` using a private sibling file.
 

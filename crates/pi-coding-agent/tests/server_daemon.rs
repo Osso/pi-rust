@@ -11,6 +11,8 @@ use tokio::net::{UnixListener, UnixStream};
 
 #[path = "server_daemon/device_listener.rs"]
 mod device_listener;
+#[path = "server_daemon/device_push.rs"]
+mod device_push;
 
 struct RealDaemonFixture {
     root: tempfile::TempDir,

@@ -52,10 +52,9 @@ pub(super) struct VerifiedDeviceFrame {
 
 impl VerifiedDeviceFrame {
     pub fn command_allowed(&self) -> bool {
-        let command = self.request.get("type").and_then(JsValue::as_string);
-        command.is_some_and(|command| {
+        self.command().is_some_and(|command| {
             matches!(
-                command.to_utf8_lossy().as_str(),
+                command.as_str(),
                 "hello"
                     | "list_machines"
                     | "list_sessions"
@@ -63,10 +62,23 @@ impl VerifiedDeviceFrame {
                     | "answer_question"
                     | "ask_question"
                     | "list_asked_questions"
+                    | REGISTER_PUSH_TOKEN
             )
         })
     }
+
+    /// `register_push_token` belongs to the device itself, so the listener answers it without dispatching.
+    pub fn registers_push_token(&self) -> bool {
+        self.command().as_deref() == Some(REGISTER_PUSH_TOKEN)
+    }
+
+    fn command(&self) -> Option<String> {
+        let command = self.request.get("type").and_then(JsValue::as_string)?;
+        Some(command.to_utf8_lossy())
+    }
 }
+
+const REGISTER_PUSH_TOKEN: &str = "register_push_token";
 
 struct SignedFrame<'a> {
     payload: &'a str,

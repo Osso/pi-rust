@@ -22,17 +22,17 @@ use super::{RealDaemonFixture, connect_to_starting_daemon, daemon_data, daemon_e
 // Public test fixture generated with OpenSSL, never used for a real device.
 const TEST_PKCS8: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgpMRy0DzeQGscwKWjAsojOCCco2pzbufMpYHcGQr0/xehRANCAAQAk/mbVvJGeOA11Oersv5siOU+Nx0Fep73RYpr6sy7f5lP0L7PQonFbKkWQ9d3S5r5iW+bfTEikBe8fhf+dJNX";
 const TEST_SPKI: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAJP5m1byRnjgNdTnq7L+bIjlPjcdBXqe90WKa+rMu3+ZT9C+z0KJxWypFkPXd0ua+Ylvm30xIpAXvH4X/nSTVw==";
-const TEST_FINGERPRINT: &str = "SHA256:xnqUoHe4Vtf+7upMx/D4BFqoqYrYIuJihF82G4ErNh8";
+pub(super) const TEST_FINGERPRINT: &str = "SHA256:xnqUoHe4Vtf+7upMx/D4BFqoqYrYIuJihF82G4ErNh8";
 
-struct DeviceKey(EcdsaKeyPair);
+pub(super) struct DeviceKey(EcdsaKeyPair);
 
 impl DeviceKey {
-    fn fixture() -> Self {
+    pub(super) fn fixture() -> Self {
         let pkcs8 = STANDARD.decode(TEST_PKCS8).unwrap();
         Self(EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &pkcs8).unwrap())
     }
 
-    fn generate() -> Self {
+    pub(super) fn generate() -> Self {
         Self(EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).unwrap())
     }
 
@@ -40,7 +40,7 @@ impl DeviceKey {
         STANDARD.encode(self.0.public_key().as_der().unwrap().as_ref())
     }
 
-    fn fingerprint(&self) -> String {
+    pub(super) fn fingerprint(&self) -> String {
         let digest = Sha256::digest(self.0.public_key().as_der().unwrap().as_ref());
         format!("SHA256:{}", STANDARD_NO_PAD.encode(digest))
     }
@@ -56,23 +56,23 @@ fn now_ms() -> i64 {
     pi_js_compat::date::js_now_millis() as i64
 }
 
-fn hello(id: &str, nonce: u32) -> Value {
+pub(super) fn hello(id: &str, nonce: u32) -> Value {
     json!({"id":id,"type":"hello","version":1,"ts":now_ms(),"nonce":format!("test-nonce-{nonce:08}")})
 }
 
-fn reserve_address() -> SocketAddr {
+pub(super) fn reserve_address() -> SocketAddr {
     std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
 }
 
-fn write_settings(fixture: &RealDaemonFixture, server: Value) {
+pub(super) fn write_settings(fixture: &RealDaemonFixture, server: Value) {
     let settings = json!({"server":server,"supervisor":{"sessionId":"test-supervisor"}});
     std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
 }
 
-fn settings(address: SocketAddr, cidr: &str) -> Value {
+pub(super) fn settings(address: SocketAddr, cidr: &str) -> Value {
     json!({"deviceListener":{"listen":address.to_string(),"allowedSources":[cidr]}})
 }
 
@@ -111,11 +111,11 @@ async fn send(client: &mut BufReader<TcpStream>, frame: &Value, id: &Value) -> V
     device_frame(client, |frame| frame["type"] == "response" && frame["id"] == *id).await
 }
 
-async fn signed(client: &mut BufReader<TcpStream>, key: &DeviceKey, request: Value) -> Value {
+pub(super) async fn signed(client: &mut BufReader<TcpStream>, key: &DeviceKey, request: Value) -> Value {
     send(client, &key.sign(&request), &request["id"]).await
 }
 
-async fn connect_device(address: SocketAddr) -> BufReader<TcpStream> {
+pub(super) async fn connect_device(address: SocketAddr) -> BufReader<TcpStream> {
     BufReader::new(
         TcpStream::connect(address)
             .await
@@ -134,7 +134,7 @@ async fn expect_closed(stream: &mut TcpStream) {
     }
 }
 
-fn assert_failure(frame: &Value, id: &Value, command: &str, code: &str) {
+pub(super) fn assert_failure(frame: &Value, id: &Value, command: &str, code: &str) {
     assert_eq!(frame["id"], *id);
     assert_eq!(frame["type"], "response");
     assert_eq!(frame["command"], command);
@@ -151,7 +151,7 @@ fn assert_failure(frame: &Value, id: &Value, command: &str, code: &str) {
     }
 }
 
-async fn approve(admin: &mut BufReader<UnixStream>, fingerprint: &str) {
+pub(super) async fn approve(admin: &mut BufReader<UnixStream>, fingerprint: &str) {
     let result = daemon_request(
         admin,
         json!({"type":"approve_device","id":"approve","fingerprint":fingerprint}),
@@ -487,7 +487,9 @@ async fn device_listener_persists_approvals_and_revokes_live_connections() {
 
     let (mut server, mut admin) = fixture.start().await;
     let devices = daemon_data(daemon_request(&mut admin, json!({"type":"list_devices","id":"persisted"})).await);
-    assert_eq!(devices, json!({"devices":persisted}));
+    let mut listed = persisted.clone();
+    listed[0]["push"] = json!(false);
+    assert_eq!(devices, json!({"devices":listed}));
     let pending =
         daemon_data(daemon_request(&mut admin, json!({"type":"list_device_requests","id":"after-restart"})).await);
     assert_eq!(pending, json!({"requests":[]}));
@@ -538,7 +540,7 @@ async fn assert_spoke_cannot_administer_hub(hub: &RealDaemonFixture) {
     assert_failure(&reply["frame"], &json!("spoke-admin"), "list_devices", "not_allowed");
 }
 
-fn seed_inbox_question(fixture: &RealDaemonFixture) -> String {
+pub(super) fn seed_inbox_question(fixture: &RealDaemonFixture) -> String {
     let db = fixture.db();
     let input = PostSupervisorRequestInput {
         sender_session_id: "on-spoke".into(),

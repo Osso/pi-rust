@@ -116,9 +116,7 @@ pub struct CommandContext<'a> {
 
 impl CommandContext<'_> {
     pub fn respond(&self, data: JsValue) {
-        let mut response = response_frame(self.frame, true);
-        response.insert("data".into(), data);
-        self.send(JsValue::Object(response));
+        self.send(success_frame(self.frame, data));
     }
 
     pub fn fail(&self, code: impl Into<JsString>, message: impl Into<JsString>) {
@@ -133,6 +131,12 @@ impl CommandContext<'_> {
         let send = Arc::clone(&self.client.lock().expect("client lock").send);
         send(frame);
     }
+}
+
+pub(super) fn success_frame(frame: &JsObject, data: JsValue) -> JsValue {
+    let mut response = response_frame(frame, true);
+    response.insert("data".into(), data);
+    JsValue::Object(response)
 }
 
 pub(super) fn failure_frame(

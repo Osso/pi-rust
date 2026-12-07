@@ -33,7 +33,7 @@ Checks, in this order; the first failure answers with the request `id` when it c
 - [x] `type` not in the device allowlist → `forbidden`.
 - [x] Otherwise dispatch exactly as a normal client request, including `hostId` routing to spokes and the subscriptions `list_questions` / `list_machines` / `list_sessions` create.
 
-Device allowlist: `hello`, `list_machines`, `list_sessions`, `list_questions`, `answer_question`, `ask_question`, `list_asked_questions`.
+Device allowlist: `hello`, `list_machines`, `list_sessions`, `list_questions`, `answer_question`, `ask_question`, `list_asked_questions`, `register_push_token` (answered by the listener itself; see [device push](server-device-push.md)).
 
 ### Pending requests and approval
 - [x] A pending request is `{ fingerprint, key, device, sourceIp, firstSeen, lastSeen }` (ISO timestamps). Deduplicate by fingerprint; a repeat refreshes `device`, `sourceIp` and `lastSeen`. Keep at most 16; when full, drop the least recently seen. Pending requests live in memory only.
@@ -42,7 +42,7 @@ Device allowlist: `hello`, `list_machines`, `list_sessions`, `list_questions`, `
   - `list_device_requests` → `{ requests: [...] }`, newest `lastSeen` first; subscribes the client to `device_requests_updated` events (`{ type, requests }`, with `hostId` when relayed through the hub) sent whenever the list changes.
   - `approve_device { fingerprint }` → moves the pending request to `devices.json` and returns `{}`; `not_found` if no such pending request.
   - `deny_device { fingerprint }` → removes the pending request and returns `{}`; `not_found` if absent. A denied key that retries becomes pending again.
-  - `list_devices` → `{ devices: [...] }`.
+  - `list_devices` → `{ devices: [...] }`; each entry adds `push: true|false` and never includes `pushToken`.
   - `revoke_device { fingerprint }` → removes it from `devices.json`, closes its open device connections and returns `{}`; `not_found` if absent.
 
 ### Ask commands

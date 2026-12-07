@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use super::server_command::{CommandContext, ServerClients, SharedClient, Subscription, failure_frame};
+use super::server_command::{CommandContext, ServerClients, SharedClient, Subscription, failure_frame, success_frame};
 use super::server_daemon::broadcast;
 use super::server_device_frames::VerifiedDeviceFrame;
 
@@ -65,6 +65,43 @@ struct ApprovedDevice {
     key: String,
     device: Option<String>,
     approved_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    push_token: Option<String>,
+}
+
+/// `list_devices` entry: reports whether a push token is stored, never the token.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedDevice<'a> {
+    fingerprint: &'a str,
+    key: &'a str,
+    device: Option<&'a str>,
+    approved_at: &'a str,
+    push: bool,
+}
+
+impl<'a> From<&'a ApprovedDevice> for ListedDevice<'a> {
+    fn from(device: &'a ApprovedDevice) -> Self {
+        Self {
+            fingerprint: &device.fingerprint,
+            key: &device.key,
+            device: device.device.as_deref(),
+            approved_at: &device.approved_at,
+            push: device.push_token.is_some(),
+        }
+    }
+}
+
+/// An approved device that registered an FCM token.
+pub(super) struct PushTarget {
+    pub fingerprint: String,
+    pub token: String,
+}
+
+/// What the listener does with an authorized frame.
+pub(super) enum DeviceAction {
+    Dispatch(JsObject),
+    Reply(JsValue),
 }
 
 type Nonce = (String, String);
@@ -220,6 +257,62 @@ impl DeviceRegistry {
         broadcast(&self.clients, Subscription::DeviceRequests, &[event]);
     }
 
+    pub(super) fn read_push_targets(&self) -> Vec<PushTarget> {
+        let devices = self.devices.lock().expect("device registry lock");
+        devices
+            .approved
+            .values()
+            .filter_map(|device| {
+                let token = device.push_token.clone()?;
+                let fingerprint = device.fingerprint.clone();
+                Some(PushTarget { fingerprint, token })
+            })
+            .collect()
+    }
+
+    /// Forgets `target`'s token unless the device has registered a different one since.
+    pub(super) fn clear_push_token(&self, target: &PushTarget) -> io::Result<()> {
+        let mut devices = self.devices.lock().expect("device registry lock");
+        let current = devices.approved.get(&target.fingerprint);
+        if current.and_then(|device| device.push_token.as_ref()) != Some(&target.token) {
+            return Ok(());
+        }
+        self.write_push_token(&mut devices, &target.fingerprint, None)
+    }
+
+    fn register_push_token(&self, devices: &mut Devices, frame: &VerifiedDeviceFrame) -> JsValue {
+        let token = frame
+            .request
+            .get("token")
+            .and_then(JsValue::as_string)
+            .filter(|token| !token.is_empty())
+            .map(JsString::to_utf8_lossy);
+        let Some(token) = token else {
+            return failure_frame(&frame.request, "invalid_request", "token is required", None);
+        };
+        match self.write_push_token(devices, &frame.fingerprint, Some(token)) {
+            Ok(()) => success_frame(&frame.request, frame_object([])),
+            Err(error) => {
+                eprintln!("pi server: writing {}: {error}", self.path.display());
+                failure_frame(&frame.request, "server_error", "Could not write devices.json", None)
+            }
+        }
+    }
+
+    fn write_push_token(&self, devices: &mut Devices, fingerprint: &str, token: Option<String>) -> io::Result<()> {
+        let device = devices.approved.get_mut(fingerprint).expect("approved device");
+        let previous = std::mem::replace(&mut device.push_token, token);
+        let persisted = persist_approved(&self.path, devices.approved.values());
+        if persisted.is_err() {
+            devices
+                .approved
+                .get_mut(fingerprint)
+                .expect("approved device")
+                .push_token = previous;
+        }
+        persisted
+    }
+
     fn approve(&self, devices: &mut Devices, fingerprint: &str) -> io::Result<bool> {
         let Some(pending) = devices.pending.get(fingerprint) else {
             return Ok(false);
@@ -229,6 +322,7 @@ impl DeviceRegistry {
             key: pending.key.clone(),
             device: pending.device.clone(),
             approved_at: crate::utils::iso_time::now_iso_string(),
+            push_token: None,
         };
         let updated = devices.approved.values().chain(std::iter::once(&approved));
         persist_approved(&self.path, updated)?;
@@ -274,20 +368,27 @@ pub(super) struct DeviceConnection<'a> {
 
 impl DeviceConnection<'_> {
     /// Returns None if revocation won the race with this frame; the reader must stop.
-    pub fn authorize(&self, frame: VerifiedDeviceFrame, source_ip: IpAddr) -> Option<Result<JsObject, JsValue>> {
+    pub fn authorize(&self, frame: VerifiedDeviceFrame, source_ip: IpAddr) -> Option<DeviceAction> {
         let mut devices = self.registry.devices.lock().expect("device registry lock");
         if *self.revoked.borrow() {
             return None;
         }
-        Some(self.check_approval(&mut devices, frame, source_ip))
+        let action = match self.check_approval(&mut devices, &frame, source_ip) {
+            Err(reply) => DeviceAction::Reply(reply),
+            Ok(()) if frame.registers_push_token() => {
+                DeviceAction::Reply(self.registry.register_push_token(&mut devices, &frame))
+            }
+            Ok(()) => DeviceAction::Dispatch(frame.request),
+        };
+        Some(action)
     }
 
     fn check_approval(
         &self,
         devices: &mut Devices,
-        frame: VerifiedDeviceFrame,
+        frame: &VerifiedDeviceFrame,
         source_ip: IpAddr,
-    ) -> Result<JsObject, JsValue> {
+    ) -> Result<(), JsValue> {
         let nonce = (frame.fingerprint.clone(), frame.nonce.clone());
         devices
             .nonces
@@ -300,7 +401,7 @@ impl DeviceConnection<'_> {
             .keys
             .insert(frame.fingerprint.clone());
         if !devices.approved.contains_key(&frame.fingerprint) {
-            devices.refresh_pending(&frame, source_ip, crate::utils::iso_time::now_iso_string());
+            devices.refresh_pending(frame, source_ip, crate::utils::iso_time::now_iso_string());
             self.registry.publish_pending(devices);
             return Err(not_approved_response(frame));
         }
@@ -312,12 +413,12 @@ impl DeviceConnection<'_> {
                 None,
             ));
         }
-        Ok(frame.request)
+        Ok(())
     }
 }
 
-fn not_approved_response(frame: VerifiedDeviceFrame) -> JsValue {
-    let data = frame_object([("fingerprint", JsValue::String(frame.fingerprint.into()))]);
+fn not_approved_response(frame: &VerifiedDeviceFrame) -> JsValue {
+    let data = frame_object([("fingerprint", JsValue::String(frame.fingerprint.as_str().into()))]);
     failure_frame(
         &frame.request,
         "device_not_approved",
@@ -344,7 +445,7 @@ pub(super) fn dispatch_device_admin(command: &str, context: &CommandContext<'_>)
             context.respond(frame_object([("requests", devices.pending_list())]));
         }
         "list_devices" => {
-            let approved: Vec<_> = devices.approved.values().collect();
+            let approved: Vec<_> = devices.approved.values().map(ListedDevice::from).collect();
             let data = js_json::to_value(&approved).expect("approved device records serialize");
             context.respond(frame_object([("devices", data)]));
         }

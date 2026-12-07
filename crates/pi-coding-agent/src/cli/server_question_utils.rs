@@ -1,10 +1,14 @@
 //! Question-store selection and summary helpers mapped from `server-question-utils.ts`.
 
+use std::collections::HashSet;
+
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::config::{get_agent_dir, get_user_state_root};
-use crate::core::session_control_db::{ControlDbError, get_control_db_path, list_user_questions_for_poll};
+use crate::core::session_control_db::{
+    ControlDbError, UserQuestionStatus, get_control_db_path, list_user_questions_for_poll, read_user_question,
+};
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use crate::questions::question_center::{
     AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, list_question_entries_with_users,
@@ -95,28 +99,64 @@ fn insert_optional_answers(summary: &mut JsObject, entry: &AgentQuestionEntry) {
     }
 }
 
-/// Lists stored and direct question summaries in source order.
-pub fn question_updates(workers: &[WorkerQuestionView<'_>]) -> Result<Vec<JsObject>, ControlDbError> {
-    let center = control_center()?;
-    let stored = stored_question_summaries(center.as_ref())?;
-    let pending = pending_question_summaries(workers);
-    let answered = answered_question_summaries(workers);
-    Ok(stored.into_iter().chain(pending).chain(answered).collect())
+/// One read of the question store and the workers' direct questions.
+pub struct QuestionPoll {
+    /// Stored and direct question summaries in source order.
+    pub questions: Vec<JsObject>,
+    /// IDs of user-to-agent questions in the `open` state.
+    pub open_asks: HashSet<i64>,
 }
 
-fn stored_question_summaries(center: Option<&QuestionCenter>) -> Result<Vec<JsObject>, ControlDbError> {
-    let Some(center) = center else {
-        return Ok(Vec::new());
+pub fn poll_questions(workers: &[WorkerQuestionView<'_>]) -> Result<QuestionPoll, ControlDbError> {
+    let center = control_center()?;
+    let (stored, open_asks) = read_stored_questions(center.as_ref())?;
+    let pending = pending_question_summaries(workers);
+    let answered = answered_question_summaries(workers);
+    let questions = stored.into_iter().chain(pending).chain(answered).collect();
+    Ok(QuestionPoll { questions, open_asks })
+}
+
+/// Lists stored and direct question summaries in source order.
+pub fn question_updates(workers: &[WorkerQuestionView<'_>]) -> Result<Vec<JsObject>, ControlDbError> {
+    Ok(poll_questions(workers)?.questions)
+}
+
+/// Returns true if any of `ids` names a user-to-agent question that is now answered.
+pub fn any_user_question_answered(ids: &[i64]) -> Result<bool, ControlDbError> {
+    let Some(center) = control_center()? else {
+        return Ok(false);
     };
-    Ok(list_question_entries_with_users(center, list_user_questions_for_poll)?
-        .into_iter()
+    for id in ids {
+        let question = read_user_question(center.control_db_path.clone(), *id)?;
+        if question.is_some_and(|question| question.status == UserQuestionStatus::Answered) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn read_stored_questions(center: Option<&QuestionCenter>) -> Result<(Vec<JsObject>, HashSet<i64>), ControlDbError> {
+    let Some(center) = center else {
+        return Ok((Vec::new(), HashSet::new()));
+    };
+    let entries = list_question_entries_with_users(center, list_user_questions_for_poll)?;
+    let open_asks = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            QuestionEntry::User(entry) if entry.state == UserQuestionStatus::Open => Some(entry.id),
+            _ => None,
+        })
+        .collect();
+    let summaries = entries
+        .iter()
         .filter_map(|entry| match entry {
             QuestionEntry::Agent(entry) if entry.inbox && entry.state != AgentQuestionState::Supervisor => {
-                Some(make_question_summary(&entry))
+                Some(make_question_summary(entry))
             }
             _ => None,
         })
-        .collect())
+        .collect();
+    Ok((summaries, open_asks))
 }
 
 fn pending_question_summaries(workers: &[WorkerQuestionView<'_>]) -> Vec<JsObject> {
