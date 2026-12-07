@@ -493,7 +493,9 @@ async fn run_server(_find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> 
     Err(JsString::from("pi server requires Unix domain sockets"))
 }
 
-fn load_server_settings() -> Result<ServerSettings, JsString> {
+/// Global and untrusted-project settings for the daemon. Unreadable global settings fail here:
+/// treating them as empty would silently drop `server.workerExecutables`.
+fn open_server_settings() -> Result<SettingsManager, JsString> {
     let cwd = crate::utils::paths::process_cwd().map_err(|error| JsString::from(error.to_string()))?;
     let agent_dir = crate::config::get_agent_dir().map_err(|error| error.message().clone())?;
     let settings = SettingsManager::create(
@@ -504,10 +506,14 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
         },
     )
     .map_err(|error| error.message().clone())?;
-    // Unreadable global settings would otherwise look empty and drop `server.workerExecutables`.
     if let Some(error) = settings.global_settings_load_error() {
         return Err(format!("global settings: {}", error.to_utf8_lossy()).into());
     }
+    Ok(settings)
+}
+
+fn load_server_settings() -> Result<ServerSettings, JsString> {
+    let settings = open_server_settings()?;
     let global = settings.get_global_settings();
     let worker_executables = load_worker_executables(global.get("server").and_then(|s| s.get("workerExecutables")))?;
     let settings = settings.get_merged_settings();

@@ -107,6 +107,16 @@ impl InteractiveMode {
         self.ui.request_render_force();
         tokio::task::yield_now().await;
 
+        match self.reload_runtime_and_ui().await {
+            Ok(()) => self.mount_reload_editor(self.editor_handle.borrow().clone()),
+            Err(error) => {
+                self.mount_reload_editor(previous_editor);
+                self.show_error(&js_format!("Reload failed: {}", error.message));
+            }
+        }
+    }
+
+    async fn reload_runtime_and_ui(&self) -> Result<(), CallbackError> {
         let restored = Arc::new(AtomicBool::new(false));
         let mode_id = self.ui_id.get();
         let before_session_start = Arc::new({
@@ -117,57 +127,53 @@ impl InteractiveMode {
                 Box::pin(async {}) as pi_ai::request::BoxFuture<'static, ()>
             }
         });
-        let result = async {
-            self.runtime.reload(Some(before_session_start)).await?;
-            self.restore_chat_before_reload_start(&restored);
-            let timeout = self
-                .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_http_idle_timeout_ms)
-                .map_err(CallbackError::from)?;
-            *self.http_fetch.borrow_mut() =
-                Some(crate::core::http_dispatcher::configure_http_dispatcher(timeout as f64)?);
-            self.keybindings.clone().reload();
-            self.expand_active_header()?;
-            let registered = self
-                .session()
-                .resource_loader()
-                .get_themes()
-                .themes
-                .into_iter()
-                .map(Arc::new)
-                .collect();
-            crate::modes::interactive::theme::set_registered_themes(registered)
-                .map_err(|error| CallbackError::from_error(error.message(), error))?;
-            self.theme_controller.borrow_mut().apply_from_settings();
-            self.apply_editor_runtime_settings();
-            self.ui.set_show_hardware_cursor(
-                self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_hardware_cursor),
-            );
-            self.ui.set_clear_on_shrink(
-                self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_clear_on_shrink),
-            );
-            self.setup_autocomplete_provider();
-            self.setup_extension_shortcuts();
-            self.show_loaded_resources(false, true)?;
-            let saved_project_trust = self.maybe_save_implicit_project_trust_after_reload()?;
-            self.show_config_file_errors();
-            for diagnostic in self.runtime.take_settings_diagnostics("reload") {
-                self.show_warning(diagnostic.message);
-            }
-            self.show_status(if saved_project_trust {
-                "Reloaded keybindings, extensions, skills, prompts, themes; saved project trust"
-            } else {
-                "Reloaded keybindings, extensions, skills, prompts, themes"
-            });
-            Ok::<(), CallbackError>(())
+        self.runtime.reload(Some(before_session_start)).await?;
+        self.restore_chat_before_reload_start(&restored);
+        self.apply_reloaded_settings()?;
+        self.show_loaded_resources(false, true)?;
+        let saved_project_trust = self.maybe_save_implicit_project_trust_after_reload()?;
+        self.show_config_file_errors();
+        for diagnostic in self.runtime.take_settings_diagnostics("reload") {
+            self.show_warning(diagnostic.message);
         }
-        .await;
-        match result {
-            Ok(()) => self.mount_reload_editor(self.editor_handle.borrow().clone()),
-            Err(error) => {
-                self.mount_reload_editor(previous_editor);
-                self.show_error(&js_format!("Reload failed: {}", error.message));
-            }
-        }
+        self.show_status(if saved_project_trust {
+            "Reloaded keybindings, extensions, skills, prompts, themes; saved project trust"
+        } else {
+            "Reloaded keybindings, extensions, skills, prompts, themes"
+        });
+        Ok(())
+    }
+
+    /// Re-read every UI-facing setting (HTTP timeout, keybindings, themes, editor, cursor,
+    /// autocomplete, shortcuts) from the reloaded runtime.
+    fn apply_reloaded_settings(&self) -> Result<(), CallbackError> {
+        let timeout = self
+            .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_http_idle_timeout_ms)
+            .map_err(CallbackError::from)?;
+        *self.http_fetch.borrow_mut() = Some(crate::core::http_dispatcher::configure_http_dispatcher(timeout as f64)?);
+        self.keybindings.clone().reload();
+        self.expand_active_header()?;
+        let registered = self
+            .session()
+            .resource_loader()
+            .get_themes()
+            .themes
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        crate::modes::interactive::theme::set_registered_themes(registered)
+            .map_err(|error| CallbackError::from_error(error.message(), error))?;
+        self.theme_controller.borrow_mut().apply_from_settings();
+        self.apply_editor_runtime_settings();
+        self.ui.set_show_hardware_cursor(
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_hardware_cursor),
+        );
+        self.ui.set_clear_on_shrink(
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_clear_on_shrink),
+        );
+        self.setup_autocomplete_provider();
+        self.setup_extension_shortcuts();
+        Ok(())
     }
 
     pub(super) fn maybe_save_implicit_project_trust_after_reload(&self) -> Result<bool, CallbackError> {

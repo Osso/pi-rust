@@ -20,7 +20,7 @@ The old-only cache settings APIs and typed package autoload field have been remo
 
 ## Proof
 
-- `/reload` in the TUI and the RPC `reload` command report settings load errors as `(reload, <scope> settings) <message>` warnings, in the chat and on stderr (`reload_shows_settings_file_errors`, `rpc_reload_reports_settings_file_errors_on_stderr`).
+- [x] `/reload` in the TUI and the RPC `reload` command report settings load errors as `(reload, <scope> settings) <message>` warnings, in the chat and on stderr (`reload_shows_settings_file_errors`, `rpc_reload_reports_settings_file_errors_on_stderr`).
 - The file-creation race test `file_settings_storage_reloads_a_file_created_before_lock_acquisition` exercises the real file backend and verifies that the concurrent writer's theme survives with the local model update.
 - `sdk_settings_overrides_survive_resource_reload_and_unrelated_save` exercises a real `DefaultResourceLoader` reload and confirms runtime overrides remain effective but do not persist.
 - `removed_compaction_percentage_is_reported_when_trusted_and_on_reload` asserts exact error text and scope order for project trust and reload. The frozen settings-manager differential covers those paths and the `full-access` configured-profile default.
