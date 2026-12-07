@@ -354,7 +354,7 @@ async fn send_rpc_command(worker: &SharedWorker, mut command: JsObject, until_ex
         let unbounded = until_exit
             || matches!(
                 kind.to_utf8_lossy().as_str(),
-                "prompt" | "steer" | "follow_up" | "compact" | "materialize_compaction_summary"
+                "prompt" | "steer" | "follow_up" | "compact" | "materialize_compaction_summary" | "call_tool"
             );
         command.insert("id".into(), JsValue::String(id.clone()));
         let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -1091,11 +1091,12 @@ mod tests {
         assert!(child.kill().await, "fixture process stops");
     }
 
-    /// Both commands wait for a model-written summary, which often takes longer than 30 s.
-    /// 2026-12-06: Desktop's /compact reported a timeout while the worker went on to compact.
+    /// Summaries are model-written and remote tool calls run as long as their tool; both often
+    /// take longer than 30 s. 2026-12-06: Desktop's /compact and host="aso" tool calls reported
+    /// a timeout while the worker went on to finish them.
     #[tokio::test(start_paused = true)]
-    async fn summary_commands_wait_past_normal_rpc_deadline() {
-        for kind in ["compact", "materialize_compaction_summary"] {
+    async fn long_running_commands_wait_past_normal_rpc_deadline() {
+        for kind in ["compact", "materialize_compaction_summary", "call_tool"] {
             let worker = fixture_worker("silent").await;
             worker.lock().unwrap().session_id = "fixture-session".into();
             let event_receiver = attach_event_client(&worker).await;
@@ -1107,8 +1108,11 @@ mod tests {
             let still_waiting = !pending.is_finished();
             let child = worker.lock().unwrap().child.clone().unwrap();
             assert!(child.kill().await);
-            let _ = pending.await;
+            let response = pending.await.expect("RPC task completes").expect("exit response");
             assert!(still_waiting, "{kind} timed out before its worker answered");
+            // A worker that dies still fails the waiting command.
+            assert_eq!(response.get("success"), Some(&JsValue::Bool(false)), "{kind}");
+            assert_eq!(response.get("command"), Some(&JsValue::String(kind.into())), "{kind}");
         }
     }
 
