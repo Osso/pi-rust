@@ -101,6 +101,26 @@ fn mission_replaces_goal(goal: Option<&Goal>) -> bool {
     has_value(goal.paused_at.as_ref()) && goal.pause_reason.as_ref() != Some(&user_pause_reason)
 }
 
+/// `/mission set` amends the mission: an existing mission goal takes the new objective and keeps
+/// its history and continuation count. Any pause ends, because the user asked for this mission.
+fn amend_mission_goal(
+    cwd: &JsString,
+    session: &ReadonlySessionManager,
+    objective: &JsString,
+) -> Result<bool, HandlerError> {
+    let Some(goal) = load_or_migrate_active_goal(cwd, session)?.filter(|goal| goal.mission == Some(true)) else {
+        return Ok(false);
+    };
+    let amended = Goal {
+        objective: objective.clone(),
+        paused_at: None,
+        pause_reason: None,
+        ..goal
+    };
+    save_goal(session, &amended)?;
+    Ok(true)
+}
+
 fn mission_footer_status(mission: &Mission) -> JsString {
     if mission_is_paused(mission) {
         JsString::from("mission paused: ") + &mission.objective
@@ -234,14 +254,14 @@ impl MissionController {
             ctx,
             pi,
         )?;
-        let cwd = ctx.cwd()?;
-        let session = ctx.session_manager()?;
-        if load_or_migrate_active_goal(&cwd, &session)?.is_some_and(|goal| goal.mission == Some(true)) {
-            clear_goal(&cwd, &session)?;
-        }
+        let amended = amend_mission_goal(&ctx.cwd()?, &ctx.session_manager()?, objective)?;
         ctx.ui()?
             .notify(&(JsString::from("Mission set: ") + objective), Some(NotifyType::Info))?;
-        self.continue_mission(ctx, goal_work)
+        if !amended {
+            return self.continue_mission(ctx, goal_work);
+        }
+        self.update_footer_status(ctx)?;
+        goal_work.start(ctx)
     }
 
     fn pause_mission(

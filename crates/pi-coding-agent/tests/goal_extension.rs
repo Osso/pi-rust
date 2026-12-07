@@ -1055,6 +1055,50 @@ async fn mission_pause_resume_and_clear_keep_the_goal_and_status_in_sync() {
     assert!(records.statuses.contains(&("mission".into(), None)));
 }
 
+/// `/mission set` amends the mission: the user-paused mission goal takes the new objective,
+/// keeps its history, resumes, and starts one run (user decision 2026-12-07).
+#[tokio::test]
+async fn mission_set_amends_and_resumes_a_user_paused_mission_goal() {
+    let harness = harness(
+        "mission-amend-paused",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    harness.run_agent_start().await;
+    harness.idle.store(true, Ordering::SeqCst);
+    harness.run_command("pause").await;
+    let paused = harness.stored_goal().expect("paused mission goal");
+    assert!(paused.paused_at.is_some());
+    {
+        let mut records = harness.records.lock().unwrap();
+        records.user_messages.clear();
+        records.user_message_deliveries.clear();
+    }
+    // A replacement goal would get a later millisecond `created_at`.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    assert!(
+        harness
+            .run_named_command("mission", "set maintain the compiler and its docs")
+            .await
+    );
+
+    let amended = harness.stored_goal().expect("amended mission goal");
+    assert_eq!(amended.objective, "maintain the compiler and its docs");
+    assert_eq!(amended.paused_at, None);
+    assert_eq!(amended.pause_reason, None);
+    assert_eq!(amended.created_at, paused.created_at);
+    assert_eq!(amended.continuation_turns, paused.continuation_turns);
+    assert_eq!(amended.mission, Some(true));
+    let records = harness.records.lock().unwrap();
+    assert_eq!(records.user_message_deliveries, [Some(UserMessageDelivery::FollowUp)]);
+}
+
 #[tokio::test]
 async fn clearing_the_goal_command_starts_the_active_mission_again() {
     let harness = harness(

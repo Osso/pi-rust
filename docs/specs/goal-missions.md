@@ -11,6 +11,7 @@ The goal mission feature keeps a user-owned continuous objective active across c
 - [x] Show mission state separately from the active goal. Restore an unpaused mission as a goal unless active work or a user-paused goal must keep its place.
 - [x] Keep mission goals continuous. Reject model completion with `Mission goals are continuous; only the user stops a mission.`; a Supervisor completion decision increments the continuation count instead of completing the mission.
 - [x] Hand the mission to a goal after the working goal completes or is cleared. Preserve a running goal and a goal paused by the user.
+- [x] `/mission set` amends the mission. An existing mission goal takes the new objective in place, keeps its creation time and continuation count, ends any pause, and starts one run. An ordinary (non-mission) goal stays as it is (user decision 2026-12-07; `goal_extension::mission_set_amends_and_resumes_a_user_paused_mission_goal`).
 
 ### Follow-up coordination
 - [x] Send at most one generic goal prompt per session until its run starts, and deliver it as `FollowUp`.
