@@ -1122,6 +1122,36 @@ fn rpc_info_commands_return_wire_data() {
     s.finish("rpc_info_commands_return_wire_data");
 }
 
+/// The saved history is over `thresholdTokens`, so the prompt starts a threshold compaction
+/// whose summarization request never answers; only `abort` can end it.
+#[test]
+fn rpc_abort_cancels_a_running_threshold_compaction() {
+    let mut s = Session::start_with_responses(&[], r#"[{"pending":true}]"#);
+    std::fs::write(
+        s.root.path().join("agent/settings.json"),
+        r#"{"compaction":{"enabled":true,"thresholdTokens":50}}"#,
+    )
+    .unwrap();
+    assert_eq!(s.command(json!({"id":"reload","type":"reload"}))["success"], true);
+    let path = write_long_session_fixture(&s);
+    let switched = s.command(json!({"id":"switch","type":"switch_session","sessionPath":path}));
+    assert_eq!(switched["success"], true, "{switched}");
+
+    s.send(r#"{"id":"prompt","type":"prompt","message":"one more question"}"#);
+    s.event("compaction_start");
+    let abort = s.command(json!({"id":"abort","type":"abort"}));
+    assert_eq!(abort["success"], true, "{abort}");
+    let end = s.event("compaction_end");
+
+    assert_eq!(end["aborted"], true, "{end}");
+    let stats = s.command(json!({"id":"state","type":"get_state"}));
+    assert_eq!(stats["data"]["isCompacting"], false, "{stats}");
+    let transcript = std::fs::read_to_string(&path).unwrap();
+    assert!(!transcript.contains("\"type\":\"compaction\""), "{transcript}");
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
 /// `reload` reports a settings file that loads with an error on stderr, like startup does
 /// (settings-manager.md: the removed `thresholdPercent` names `thresholdTokens` on reload).
 #[test]
