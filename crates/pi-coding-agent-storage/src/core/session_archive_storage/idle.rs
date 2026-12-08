@@ -197,7 +197,7 @@ fn archive_pass(
     let Some(references) = read_linux_process_references().map_err(CallbackError::from)? else {
         return Ok(result);
     };
-    let mut protected = read_protected_paths(db)?;
+    let mut protected = read_live_session_paths(db)?;
     if let Some(current) = options.current_session_path.as_ref().filter(|path| !path.is_empty()) {
         protected.insert(node_resolve("", current).map_err(CallbackError::from)?);
     }
@@ -281,7 +281,9 @@ fn is_process_present(pid: u32) -> bool {
     !matches!(rustix::process::test_kill_process(pid), Err(rustix::io::Errno::SRCH))
 }
 
-fn read_protected_paths(db: &JsString) -> Result<HashSet<JsString>, CallbackError> {
+/// Resolved transcript paths that a live Pi process or an unfinished agent still owns; archiving
+/// them would pull the file out from under its writer.
+pub fn read_live_session_paths(db: &JsString) -> Result<HashSet<JsString>, CallbackError> {
     let mut paths = HashSet::new();
     for listener in list_runtime_mailbox_listeners(db).map_err(CallbackError::from)? {
         if let Some(path) = listener.session_path.filter(|path| !path.is_empty())
@@ -448,7 +450,7 @@ fn can_publish(db: &JsString, path: &JsString, before: &Metadata) -> Result<bool
         return Ok(false);
     };
     if references.contains(&realpath(path)?)
-        || read_protected_paths(db)?.contains(&node_resolve("", path).map_err(CallbackError::from)?)
+        || read_live_session_paths(db)?.contains(&node_resolve("", path).map_err(CallbackError::from)?)
     {
         return Ok(false);
     }

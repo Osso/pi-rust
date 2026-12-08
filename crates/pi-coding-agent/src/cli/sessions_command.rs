@@ -9,7 +9,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
 use crate::config::{get_agent_dir, get_user_state_root};
-use crate::core::session_archive_storage::archive_persisted_session;
+use crate::core::session_archive_storage::{archive_persisted_session, read_live_session_paths};
 use crate::core::session_control_db::{
     SessionMetadata, WritableSessionMetadata, archive_sessions_older_than, get_control_db_path,
     list_archived_session_metadata, list_session_metadata, write_session_metadata_batch,
@@ -75,10 +75,13 @@ pub trait SessionsCommandDependencies {
         })
     }
 
+    /// Sessions that a live process still has open are skipped, as in idle archiving.
     fn archive_older_than(&self, control_db_path: &JsString, cutoff_iso: &str) -> Result<Vec<JsString>, JsString> {
+        let live = read_live_session_paths(control_db_path).map_err(|error| error.message.clone())?;
         archive_sessions_older_than(control_db_path, cutoff_iso)
             .map_err(|error| error.message().clone())?
             .iter()
+            .filter(|path| !live.contains(*path))
             .map(|path| archive_persisted_session(control_db_path, path).map_err(|error| error.message().clone()))
             .collect()
     }

@@ -2,7 +2,8 @@
 
 mod idle;
 pub use idle::{
-    IdleSessionArchiveOptions, IdleSessionArchiveResult, archive_idle_session_transcripts, run_idle_session_archive,
+    IdleSessionArchiveOptions, IdleSessionArchiveResult, archive_idle_session_transcripts, read_live_session_paths,
+    run_idle_session_archive,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};

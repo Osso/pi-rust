@@ -5,6 +5,7 @@ Port `packages/coding-agent/src/cli/sessions-command.ts` from pinned `e731bb033`
 ## What it must do
 
 - [x] Preserve exact help, argument validation, stdout/stderr writes and exit codes for archive, compress-archived and truncate-tool-output.
+- [x] Archive skips sessions that a live Pi process or an unfinished agent still owns, the same set idle archiving protects (bug fix 2026-12-08, QA r71: archiving an open session removed its transcript; `sessions_command::archive_skips_sessions_open_in_a_live_process`).
 - [x] Archive with a five-day default or positive finite day count; the default effect compresses selected files, removes old files and relocates archived metadata. During refresh, preserve the indexed cwd after session relocation instead of restoring the transcript's initial cwd.
 - [x] Compress only archived .jsonl candidates, excluding resident ids/directories; dry-run changes no files. Preserve order, continue after per-file failures and report failures with exit1.
 - [x] Preserve complete truncation reports and UTF-16 error text.

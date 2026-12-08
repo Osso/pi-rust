@@ -151,6 +151,53 @@ fn default_archive_compresses_the_file_and_relocates_metadata() {
     );
 }
 
+/// QA r71: `pi sessions archive` removed the transcript of a session a live process had open.
+/// Like idle archiving, it now skips sessions whose health row names a running process.
+#[test]
+fn archive_skips_sessions_open_in_a_live_process() {
+    use pi_coding_agent::core::session_control_db::{
+        WritableSessionMetadata, write_session_health, write_session_metadata,
+    };
+    use pi_coding_agent::core::session_health::{SessionCheckStatus, SessionHealthRecord, empty_session_health};
+    struct Defaults;
+    impl SessionsCommandDependencies for Defaults {}
+    let directory = tempfile::tempdir().unwrap();
+    let db: JsString = directory.path().join("control.sqlite").to_str().unwrap().into();
+    for id in ["idle", "live"] {
+        let source = directory.path().join(format!("{id}.jsonl"));
+        std::fs::write(
+            &source,
+            format!("{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\"}}\n"),
+        )
+        .unwrap();
+        let metadata: WritableSessionMetadata = serde_json::from_value(json!({
+            "sessionPath": source, "id": id, "cwd": "/work",
+            "createdAt": "2020-01-01T00:00:00.000Z", "modifiedAt": "2020-01-01T00:00:00.000Z",
+            "messageCount": 0, "firstMessage": "",
+        }))
+        .unwrap();
+        write_session_metadata(&db, &metadata).unwrap();
+    }
+    write_session_health(
+        &db,
+        &SessionHealthRecord {
+            pid: Some(std::process::id()),
+            check_status: SessionCheckStatus::Ok,
+            ..empty_session_health("live", "2026-01-01T00:00:00.000Z")
+        },
+    )
+    .unwrap();
+
+    let archived = Defaults.archive_older_than(&db, "2026-01-01T00:00:00.000Z").unwrap();
+
+    let idle: JsString = format!("{}.zst", directory.path().join("idle.jsonl").display()).into();
+    assert_eq!(archived, vec![idle]);
+    assert!(
+        directory.path().join("live.jsonl").exists(),
+        "the live session was archived"
+    );
+}
+
 #[test]
 fn archives_sessions_using_a_five_day_default_cutoff() {
     runtime().block_on(async {
