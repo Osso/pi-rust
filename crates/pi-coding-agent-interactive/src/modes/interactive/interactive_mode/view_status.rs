@@ -168,7 +168,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn show_status(&self, message: impl Into<JsString>) {
-        let message = message.into();
+        let message = display_message(&message.into());
         let last = self.chat_container.borrow().children().last().cloned();
         let second_last = {
             let container = self.chat_container.borrow();
@@ -218,7 +218,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn show_extension_error(&self, extension_path: &JsString, error: &JsString, stack: Option<&str>) {
-        let message = js_format!("Extension \"{}\" error: {}", extension_path, error);
+        let message = display_message(&js_format!("Extension \"{}\" error: {}", extension_path, error));
         self.chat_container.borrow_mut().add_child(component(Text::new(
             with_theme(|theme| theme.fg(ThemeColor::Error, &message)),
             1,
@@ -244,7 +244,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn show_error(&self, message: impl Into<JsString>) {
-        let message = message.into();
+        let message = display_message(&message.into());
         self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
         let text = component(Text::new(
             with_theme(|theme| theme.fg(ThemeColor::Error, &js_format!("Error: {}", message))),
@@ -256,7 +256,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn show_warning(&self, message: impl Into<JsString>) {
-        let message = message.into();
+        let message = display_message(&message.into());
         self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
         let text = component(Text::new(
             with_theme(|theme| theme.fg(ThemeColor::Warning, &js_format!("Warning: {}", message))),
@@ -311,4 +311,11 @@ pub(super) fn terminal_title(session_name: Option<&JsString>, cwd: &JsString) ->
         None => js_format!("{} - {}", app_title, basename),
     };
     pi_tui::utils::blank_control_characters(&title)
+}
+
+/// Status, warning and error lines carry text from providers, tools, paths and extensions:
+/// drop terminal escape sequences and control characters (keeping tabs and line feeds) so the
+/// text cannot drive the terminal.
+fn display_message(message: &JsString) -> JsString {
+    crate::core::tools::render_utils::normalize_display_text(message)
 }

@@ -37,6 +37,28 @@ use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOption
 /// A stored session name with ESC and BEL must not reach the terminal as a control sequence:
 /// the title, footer, `/name` and `/session` show each control character as a space.
 #[tokio::test(flavor = "current_thread")]
+async fn status_warning_and_error_lines_drop_terminal_sequences() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, _faux, _temp) = build_mode().await;
+            mode.show_status("job\u{1b}]2;S\u{7} done\u{9b}2J");
+            mode.show_warning("w\u{1b}[2Jarn");
+            mode.show_error("bad\u{7}\r\u{1b}]0;E\u{7} body\nnext");
+            let chat = JsString::join(mode.chat_container.borrow_mut().render(100), "\n");
+            for sequence in ["\u{1b}]2;", "\u{1b}]0;", "\u{1b}[2J", "\u{9b}", "\u{7}", "\r"] {
+                assert!(!chat.contains(sequence), "{sequence:?}: {chat:?}");
+            }
+            let plain = pi_tui::utils::strip_terminal_sequences(chat);
+            for visible in ["job done", "Warning: warn", "Error: bad body", "next"] {
+                assert!(plain.contains(visible), "{visible}: {plain:?}");
+            }
+            // The C1 CSI sequence is removed whole, parameters included.
+            assert!(!plain.contains("2J"), "{plain:?}");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn tool_waiting_message_blanks_control_characters_in_the_tool_name() {
     tokio::task::LocalSet::new()
         .run_until(async {
