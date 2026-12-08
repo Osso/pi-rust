@@ -22,7 +22,7 @@ use pi_coding_agent_core::supervisor::mail::{
 use pi_coding_agent_core::supervisor::request_evaluation::{
     SupervisorFeedbackSender, SupervisorInstructionReviewer, apply_supervisor_instruction_veto,
     create_supervisor_instruction_evaluator, create_supervisor_instruction_reviewer,
-    evaluate_and_complete_supervisor_request,
+    evaluate_and_complete_supervisor_request, reply_to_finished_supervisor_request,
 };
 use pi_coding_agent_core::supervisor::request_wake::{SupervisorRequestWakeServer, notify_supervisor_request};
 use pi_coding_agent_core::supervisor::response_tool::{SUPERVISOR_RESPONSE_TOOL_NAME, create_supervisor_response_tool};
@@ -174,7 +174,12 @@ impl SupervisorSessionServer {
         wake_server: Arc<SupervisorRequestWakeServer>,
         signal: AbortSignal,
     ) -> Result<(), HandlerError> {
-        recover_supervisor_requests(control_db_path.clone()).map_err(control_db_error)?;
+        let expired = recover_supervisor_requests(control_db_path.clone()).map_err(control_db_error)?;
+        let session_id = context.session_manager()?.get_session_id();
+        for request_id in expired {
+            reply_to_finished_supervisor_request(&control_db_path, request_id, &session_id)
+                .map_err(control_db_error)?;
+        }
         self.reopen_escalations(&context, &control_db_path)?;
         while !signal.aborted() {
             let generation = wake_server.current_generation();

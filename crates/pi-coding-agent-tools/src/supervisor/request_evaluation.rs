@@ -408,7 +408,16 @@ pub async fn evaluate_and_complete_supervisor_request(
     supervisor_session_id: &JsString,
 ) -> Result<(), ControlDbError> {
     record_supervisor_request_outcome(control_db_path, &request, evaluate).await?;
-    let Some(completed) = read_supervisor_request(control_db_path, request.id)? else {
+    reply_to_finished_supervisor_request(control_db_path, request.id, supervisor_session_id)
+}
+
+/// Sends a completed or escalated request's stored response to the runtime that asked, if it has a route.
+pub fn reply_to_finished_supervisor_request(
+    control_db_path: &JsString,
+    request_id: i64,
+    supervisor_session_id: &JsString,
+) -> Result<(), ControlDbError> {
+    let Some(completed) = read_supervisor_request(control_db_path, request_id)? else {
         return Ok(());
     };
     let (Some(response), Some(reply_to)) = (completed.response, completed.reply_to) else {

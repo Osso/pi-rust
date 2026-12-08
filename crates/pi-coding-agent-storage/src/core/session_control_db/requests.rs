@@ -495,19 +495,28 @@ fn read_next_supervisor_request_to_claim(db: &Connection) -> Result<Option<Super
         .optional()?)
 }
 
-/// `recoverSupervisorRequests`.
-pub fn recover_supervisor_requests(control_db_path: impl Into<JsString>) -> Result<(), ControlDbError> {
+/// `recoverSupervisorRequests`: expire overdue requests and requeue claimed ones.
+/// Returns the IDs of the requests completed with the deadline error, so their callers get a reply.
+pub fn recover_supervisor_requests(control_db_path: impl Into<JsString>) -> Result<Vec<i64>, ControlDbError> {
     let control_db_path = control_db_path.into();
     let now_iso = crate::utils::iso_time::now_iso_string();
     with_control_db(&control_db_path, |db| {
         if !has_supervisor_recovery_work(db, &now_iso)? {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let error_response = js_json::stringify_lossless(&pi_js_compat::js_json!({
             "kind": "error",
             "reason": "Supervisor request deadline expired",
         }));
         with_immediate_transaction(db, |db| {
+            let expired = db
+                .prepare(
+                    "SELECT id FROM supervisor_requests
+				 WHERE status IN ('pending', 'claimed') AND deadline_at <= ?
+				 ORDER BY id ASC",
+                )?
+                .query_map(params![now_iso], |row| row.get::<_, i64>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
             db.execute(
                 "UPDATE supervisor_requests
 				 SET status = 'completed', completed_at = ?, response_json = ?, claim_token = NULL
@@ -520,7 +529,7 @@ pub fn recover_supervisor_requests(control_db_path: impl Into<JsString>) -> Resu
 				 WHERE status = 'claimed'",
                 [],
             )?;
-            Ok(())
+            Ok(expired)
         })
     })
 }

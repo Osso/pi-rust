@@ -1500,6 +1500,42 @@ async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
 }
 
 #[tokio::test]
+async fn startup_recovery_replies_to_the_caller_of_an_expired_request() {
+    let harness = build_harness(true, None, DueTaskOptions::default()).await;
+    let reply_to = JsValue::object([
+        ("sessionId", JsValue::String("asking-session".into())),
+        ("agentId", JsValue::Null),
+        ("requestId", JsValue::String("expired-advisory".into())),
+    ]);
+    let id = post_supervisor_request(
+        harness.control_db_path.clone(),
+        &PostSupervisorRequestInput {
+            sender_session_id: "asking-session".into(),
+            project_id: "pi".into(),
+            kind: SupervisorRequestKind::SupervisorAdvisory,
+            payload: JsObject::new(),
+            reply_to: Some(reply_to),
+            deadline_at: "2000-01-01T00:00:00.000Z".into(),
+        },
+    )
+    .unwrap();
+
+    harness.start().await;
+    let completed = wait_for_request_status(&harness.control_db_path, id, SupervisorRequestStatus::Completed).await;
+    assert_eq!(
+        completed
+            .response
+            .as_ref()
+            .and_then(|response| response.get("reason"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("Supervisor request deadline expired"))
+    );
+    let messages = list_runtime_mailbox_messages(harness.control_db_path.clone()).unwrap();
+    assert_eq!(supervisor_replies_with_kind(&messages, "error").len(), 1);
+    harness.shutdown().await;
+}
+
+#[tokio::test]
 async fn reopens_only_persisted_escalated_questions_at_startup() {
     let harness = build_harness(true, None, DueTaskOptions::default()).await;
     let escalated_id = post_path_question_request(&harness.control_db_path, "restart-escalated");

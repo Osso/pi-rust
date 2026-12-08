@@ -18,6 +18,7 @@ This contract covers `packages/coding-agent/src/supervisor/request-evaluation.ts
 
 ### Completion and reply
 - [x] Store evaluator failures as typed error responses. Send a reply only for a completed or escalated request with both a response and a reply route.
+- [x] When Supervisor startup recovery completes overdue requests with `Supervisor request deadline expired`, send that error to each routed caller (`supervisor_session::startup_recovery_replies_to_the_caller_of_an_expired_request`).
 - [x] Mark model-produced question answers with `answeredBy: "supervisor"`.
 - [x] Do not send a reply for cancelled, preempted, or otherwise incomplete requests.
 
