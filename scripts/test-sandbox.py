@@ -239,7 +239,11 @@ def launch(command):
         "/proc",
     ]
     node_inputs = [node_directory] if node_directory else []
-    for source in dict.fromkeys([ROOT, *pyrun_inputs(), *test_tools, *node_inputs]):
+    # A CARGO_TARGET_DIR outside the checkout (for example a verifier worktree
+    # sharing the main checkout's target/verify) holds the test binaries; /home
+    # is a tmpfs, so it must be bound like the checkout itself.
+    target_inputs = [os.environ["CARGO_TARGET_DIR"]] if os.environ.get("CARGO_TARGET_DIR") else []
+    for source in dict.fromkeys([ROOT, *pyrun_inputs(), *test_tools, *node_inputs, *target_inputs]):
         bind(arguments, source)
     # Parent-created literal fixture files and sockets must survive nested guards.
     # Never expose the host's TMPDIR; the initial guard supplies private TMPDIR.
