@@ -182,6 +182,11 @@ pub fn empty_agent(agent_id: impl Into<JsString>) -> AgentSnapshot {
     }
 }
 
+/// The trimmed value, or `None` when it is absent or blank.
+pub fn trimmed_nonblank(value: Option<&JsString>) -> Option<JsString> {
+    value.map(JsString::trim).filter(|value| !value.is_empty())
+}
+
 pub fn is_explore_consultation(agent: &AgentSnapshot) -> bool {
     agent.extra.get("exploreConsultation").and_then(JsValue::as_bool) == Some(true)
 }

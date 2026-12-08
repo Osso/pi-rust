@@ -37,7 +37,7 @@ use super::session_factories::{spawn_prompt_validation_message, validate_goal_ob
 use super::shared::{
     AttachedSessionFactory, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, ChildAgentDispatchInput, ChildAgentSession,
     ChildAgentSessionFactory, SpawnContext, empty_agent, is_explore_consultation, is_in_flight_lifecycle,
-    mark_explore_consultation,
+    mark_explore_consultation, trimmed_nonblank,
 };
 use super::tool_results::tool_result;
 
@@ -229,18 +229,8 @@ enum PrepareResult {
 }
 
 fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError> {
-    let agent_type = input
-        .params
-        .agent_type
-        .as_ref()
-        .map(JsString::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "default".into());
-    let requested = input
-        .params
-        .agent_type
-        .as_ref()
-        .is_some_and(|name| !name.trim().is_empty());
+    let agent_type = trimmed_nonblank(input.params.agent_type.as_ref()).unwrap_or_else(|| "default".into());
+    let requested = trimmed_nonblank(input.params.agent_type.as_ref()).is_some();
     let profile = require_configured_agent_profile(&agent_type, requested, &input.ctx)?.unwrap_or_default();
     if let Some(display_name) = input
         .params
@@ -254,20 +244,8 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
             &input.params.prompt,
         ))));
     }
-    let display_name = input
-        .params
-        .display_name
-        .as_ref()
-        .map(JsString::trim)
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            input
-                .params
-                .agent_type
-                .as_ref()
-                .map(JsString::trim)
-                .filter(|value| !value.is_empty())
-        })
+    let display_name = trimmed_nonblank(input.params.display_name.as_ref())
+        .or_else(|| trimmed_nonblank(input.params.agent_type.as_ref()))
         .unwrap_or_else(|| "Agent".into());
     let Some(coordinator) = create_lifecycle_coordinator(&input.store) else {
         return Ok(PrepareResult::Error(Box::new(spawn_error(
@@ -280,13 +258,7 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
     } else {
         spawn_model_metadata(&profile, &input.ctx)?
     };
-    let cwd = match input
-        .params
-        .cwd
-        .as_ref()
-        .map(JsString::trim)
-        .filter(|cwd| !cwd.is_empty())
-    {
+    let cwd = match trimmed_nonblank(input.params.cwd.as_ref()) {
         Some(cwd) => cwd,
         None => input.ctx.cwd()?,
     };

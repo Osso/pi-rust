@@ -53,12 +53,7 @@ pub async fn attach_session_agent(input: &AttachSessionAgentRuntimeInput) -> Res
         Ok(target) => target,
         Err(message) => return Ok(attach_error(&message, None)),
     };
-    let prompt = input
-        .params
-        .prompt
-        .as_ref()
-        .map(JsString::trim)
-        .filter(|value| !value.is_empty());
+    let prompt = trimmed_nonblank(input.params.prompt.as_ref());
     if let Some(prompt) = prompt.as_ref()
         && input.create_attached_session.is_none()
     {
@@ -126,12 +121,7 @@ fn create_attached_agent(
     target: &AttachSessionTarget,
     ctx: &ExtensionContext,
 ) -> Result<Result<AgentSnapshot, (JsString, Option<AgentSnapshot>)>, HandlerError> {
-    let agent_type = params
-        .agent_type
-        .as_ref()
-        .map(JsString::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "resumed-session".into());
+    let agent_type = trimmed_nonblank(params.agent_type.as_ref()).unwrap_or_else(|| "resumed-session".into());
     let parent = params
         .parent_id
         .as_ref()
@@ -139,11 +129,7 @@ fn create_attached_agent(
     let Some(coordinator) = create_lifecycle_coordinator(store) else {
         return Ok(Err(("lifecycle_coordinator_unavailable".into(), None)));
     };
-    let display_name = params
-        .display_name
-        .as_ref()
-        .map(JsString::trim)
-        .filter(|value| !value.is_empty())
+    let display_name = trimmed_nonblank(params.display_name.as_ref())
         .or_else(|| {
             target
                 .name
@@ -217,21 +203,9 @@ async fn load_attach_session_target(
     ctx: &ExtensionContext,
 ) -> Result<Result<AttachSessionTarget, JsString>, HandlerError> {
     let selectors = (
-        params
-            .name
-            .as_ref()
-            .map(JsString::trim)
-            .filter(|value| !value.is_empty()),
-        params
-            .path
-            .as_ref()
-            .map(JsString::trim)
-            .filter(|value| !value.is_empty()),
-        params
-            .session_id
-            .as_ref()
-            .map(JsString::trim)
-            .filter(|value| !value.is_empty()),
+        trimmed_nonblank(params.name.as_ref()),
+        trimmed_nonblank(params.path.as_ref()),
+        trimmed_nonblank(params.session_id.as_ref()),
     );
     let count = [selectors.0.is_some(), selectors.1.is_some(), selectors.2.is_some()]
         .into_iter()
