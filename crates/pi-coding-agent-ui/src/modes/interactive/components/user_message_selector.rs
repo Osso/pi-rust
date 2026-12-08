@@ -75,7 +75,7 @@ impl Component for UserMessageList {
         for index in start_index..end_index {
             let message = &self.messages[index];
             let is_selected = index == self.selected_index;
-            let normalized_message = message.text.replace("\n", " ").trim();
+            let normalized_message = pi_tui::utils::blank_control_characters(&message.text).trim();
             let cursor = if is_selected {
                 with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
             } else {

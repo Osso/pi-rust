@@ -429,6 +429,21 @@ fn extension_selector_short_and_empty_lists_have_no_scroll_indicator() {
     assert!(empty_lines.iter().all(|line| !line.contains("→")));
 }
 
+/// `/fork` rows show control characters in user text as spaces, so the text cannot drive the terminal.
+#[test]
+fn user_message_selector_blanks_control_characters() {
+    install_dark_theme();
+    let messages = vec![UserMessageItem {
+        id: JsString::from("m0"),
+        text: JsString::from("ask\u{1b}]2;T\u{7}me\nnext"),
+    }];
+    let selector = UserMessageSelectorComponent::new(messages, Rc::new(|_| {}), Rc::new(|| {}), None);
+    let raw = JsString::join(selector.get_message_list().borrow_mut().render(60), "\n");
+    assert!(!raw.contains("\u{1b}]2;"), "{raw:?}");
+    let rendered = pi_tui::utils::strip_terminal_sequences(raw);
+    assert!(rendered.contains("ask ]2;T me next"), "{rendered:?}");
+}
+
 #[test]
 fn user_message_metadata_fits_the_available_width() {
     install_dark_theme();

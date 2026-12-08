@@ -10,6 +10,7 @@ Frozen `interactive-mode.ts` defines these visible input results:
 - Tree selection compares the selected entry with the current session leaf when the user activates it. If the leaf moved while the selector was open, navigate to the selected entry instead of reporting `Already at this point` from the stale opening leaf.
 - In `/tree`, the configured backward-character deletion key (including Shift+Backspace by default) removes the last whole grapheme from the search query, preserving the preceding UTF-16 text. A successful deletion clears folds and reapplies the filter; an empty query is unchanged. While the label editor is active, it receives the key instead of the search query.
 - `/tree` rows render control characters in message previews, summaries, tool-call text, labels and titles as spaces, so transcript text cannot send terminal control sequences (`interactive_components_c::tree_selector_blanks_control_characters_in_previews_and_labels`).
+- `/fork` user-message rows render control characters, including line breaks, as spaces (`components::user_message_selector_blanks_control_characters`).
 
 ## Escape and compaction delivery
 
