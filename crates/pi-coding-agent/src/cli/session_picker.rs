@@ -135,43 +135,7 @@ pub async fn select_session<T: 'static>(
     keybindings.clone().install();
 
     let (sender, receiver) = channel::<SelectEvent<T>>();
-    let resolved = Rc::new(RefCell::new(false));
-
-    let on_select = {
-        let sender = sender.clone();
-        let resolved = Rc::clone(&resolved);
-        let validate_selection = options.validate_selection;
-        Rc::new(move |path: JsString| {
-            if *resolved.borrow() {
-                return;
-            }
-            let selection = match validate_selection(&path) {
-                Ok(selection) => selection,
-                Err(message) => {
-                    let _ = sender.send(SelectEvent::ValidationError(message));
-                    return;
-                }
-            };
-            *resolved.borrow_mut() = true;
-            let _ = sender.send(SelectEvent::Selected(selection));
-        })
-    };
-    let on_cancel = {
-        let sender = sender.clone();
-        let resolved = Rc::clone(&resolved);
-        Rc::new(move || {
-            if *resolved.borrow() {
-                return;
-            }
-            *resolved.borrow_mut() = true;
-            let _ = sender.send(SelectEvent::Cancelled);
-        })
-    };
-    let on_exit = {
-        Rc::new(move || {
-            let _ = sender.send(SelectEvent::Exited);
-        })
-    };
+    let callbacks = picker_callbacks(sender, options.validate_selection);
     let request_render = {
         let ui = Rc::clone(&ui);
         Rc::new(move || ui.request_render(false)) as Rc<dyn Fn()>
@@ -181,9 +145,9 @@ pub async fn select_session<T: 'static>(
     let selector = SessionSelectorComponent::new(
         session_list_loader(current_sessions_loader, false),
         session_list_loader(all_sessions_loader, false),
-        on_select,
-        on_cancel,
-        on_exit,
+        callbacks.on_select,
+        callbacks.on_cancel,
+        callbacks.on_exit,
         request_render,
         crate::modes::interactive::components::session_selector::SessionSelectorOptions {
             rename_session: None,
@@ -206,6 +170,55 @@ pub async fn select_session<T: 'static>(
     let outcome = wait_for_picker_outcome(&ui, &host, &receiver);
     ui.stop()?;
     Ok(outcome)
+}
+
+/// Selector callbacks that report the first selection or cancellation, and every exit, to the picker loop.
+struct PickerCallbacks {
+    on_select: Rc<dyn Fn(JsString)>,
+    on_cancel: Rc<dyn Fn()>,
+    on_exit: Rc<dyn Fn()>,
+}
+
+fn picker_callbacks<T: 'static>(
+    sender: std::sync::mpsc::Sender<SelectEvent<T>>,
+    validate_selection: ValidateSelection<T>,
+) -> PickerCallbacks {
+    let resolved = Rc::new(RefCell::new(false));
+    let on_select = {
+        let sender = sender.clone();
+        let resolved = Rc::clone(&resolved);
+        Rc::new(move |path: JsString| {
+            if *resolved.borrow() {
+                return;
+            }
+            match validate_selection(&path) {
+                Ok(selection) => {
+                    *resolved.borrow_mut() = true;
+                    let _ = sender.send(SelectEvent::Selected(selection));
+                }
+                Err(message) => {
+                    let _ = sender.send(SelectEvent::ValidationError(message));
+                }
+            }
+        })
+    };
+    let on_cancel = {
+        let sender = sender.clone();
+        Rc::new(move || {
+            if resolved.replace(true) {
+                return;
+            }
+            let _ = sender.send(SelectEvent::Cancelled);
+        })
+    };
+    let on_exit = Rc::new(move || {
+        let _ = sender.send(SelectEvent::Exited);
+    });
+    PickerCallbacks {
+        on_select,
+        on_cancel,
+        on_exit,
+    }
 }
 
 fn wait_for_picker_outcome<T>(
