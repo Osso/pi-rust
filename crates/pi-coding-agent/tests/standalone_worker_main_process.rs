@@ -96,6 +96,7 @@ fn real_main_cli_forwards_standalone_flag_without_orchestration_or_persistence()
 
 /// `--approval-preset` applies to this run only (user decision 2026-12-08): it overrides a saved
 /// auto-approve setting, blocks the review-required call, and leaves settings.json unchanged.
+/// `end_turn` needs no approval, so the never-ask-deny run still ends its turn and exits 0.
 #[test]
 fn approval_preset_flag_overrides_saved_settings_for_one_run() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -149,6 +150,11 @@ fn approval_preset_flag_overrides_saved_settings_for_one_run() {
     let mut child = OwnedChild(Some(child));
     let output = child.0.take().unwrap().wait_with_output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "stdout={stdout} stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let blocked = r#""toolCallId":"call-1","toolName":"bash","content":[{"type":"text","text":"Blocked by approval policy: never"}]"#;
     assert!(stdout.contains(blocked), "{stdout}");
     assert!(!marker.exists(), "the blocked bash call ran");

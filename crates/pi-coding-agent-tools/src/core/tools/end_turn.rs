@@ -139,5 +139,7 @@ pub fn create_end_turn_tool_definition_for_scope(
         crate::core::extensions::wrapper::context_tool_definition(&std::sync::Arc::new(EndTurnTool::with_scope(scope)));
     definition.prompt_snippet = Some(PROMPT_SNIPPET.into());
     definition.prompt_guidelines = Some(PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect());
+    // Ending the turn has no side effects; a deny-all policy must still let the turn finish.
+    definition.approval_required = Some(false);
     definition
 }
