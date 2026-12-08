@@ -186,8 +186,13 @@ impl AgentSession {
             let Some(auth) = auth else {
                 return Err(error(BUILT_IN_COMPACTION_DISABLED_MESSAGE));
             };
-            self.run_local_compaction(&preparation, &auth, custom_instructions, abort)
-                .await?
+            let summarized = self
+                .run_local_compaction(&preparation, &auth, custom_instructions, abort)
+                .await;
+            match summarized {
+                Err(_) if abort.aborted() => return Err(error("Compaction cancelled")),
+                summarized => summarized?,
+            }
         };
         if abort.aborted() {
             return Err(error("Compaction cancelled"));
@@ -532,6 +537,10 @@ impl AgentSession {
         }
         if same_model && pi_ai::utils::overflow::is_context_overflow(assistant_message, Some(context_window)) {
             return self.recover_context_overflow(assistant_message, post_run_check).await;
+        }
+        // With built-in compaction off, only a compaction extension can act on the threshold.
+        if !settings.enabled && !self.extension_runner().has_handlers("compaction") {
+            return Ok(false);
         }
 
         let direct_context_tokens = crate::core::compaction::calculate_context_tokens(&assistant_message.usage);

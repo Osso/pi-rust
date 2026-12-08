@@ -676,3 +676,27 @@ async fn transient_background_failure_waits_before_restarting() {
     assert_eq!(request_count.load(Ordering::SeqCst), 2);
     session.dispose();
 }
+
+#[tokio::test]
+async fn threshold_compaction_is_skipped_when_disabled_without_a_compaction_extension() {
+    let (session, faux, _directory) = create_session_with_compaction_settings(
+        serde_json::json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 99_000}),
+        true,
+        4096.0,
+        None,
+    )
+    .await;
+    faux.set_responses(vec![faux_assistant_message("done", Default::default()).into()]);
+    let compaction_events = Arc::new(Mutex::new(Vec::new()));
+    let events = Arc::clone(&compaction_events);
+    session.subscribe(Arc::new(move |event| match event {
+        AgentSessionEvent::CompactionStart(start) => events.lock().unwrap().push(start.reason.clone()),
+        AgentSessionEvent::CompactionEnd(end) => events.lock().unwrap().push(end.reason.clone()),
+        _ => {}
+    }));
+
+    session.prompt("go", PromptOptions::default()).await.expect("prompt");
+
+    assert!(compaction_events.lock().unwrap().is_empty(), "{compaction_events:?}");
+    session.dispose();
+}

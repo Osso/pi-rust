@@ -12,6 +12,7 @@ This spec covers `packages/coding-agent/src/core/compaction/compaction.ts` at pi
 - [x] If a split turn has no new history, carry its previous summary forward without the old file-list suffix. Do not use the removed OpenAI remote-compaction endpoint path.
 - [x] Exclude legacy objective reminders and the generic active-goal continuation from compaction input. Keep ordinary extension messages.
 - [x] If cancellation arrives during a materialization retry wait, return the aborted result instead of interpreting the last provider error.
+- [x] With `compaction.enabled` false and no extension handling `compaction`, a turn above the threshold starts no automatic compaction and reports nothing; a compaction extension still runs (user-approved 2026-12-07; `agent_session::compaction_retry_tests::threshold_compaction_is_skipped_when_disabled_without_a_compaction_extension`, `agent_session_compaction_extensions::auto_compaction_runs_extension_handlers_when_builtin_is_disabled`).
 
 ## How it works
 

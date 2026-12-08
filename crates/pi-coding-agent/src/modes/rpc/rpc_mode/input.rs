@@ -406,7 +406,10 @@ async fn dispatch_prompting(
                     .await?;
             }
         }
-        "abort" => session.abort().await?,
+        "abort" => {
+            session.abort_compaction();
+            session.abort().await?;
+        }
         "interrupt" => {
             let session = session.clone();
             let message = JsString::default();

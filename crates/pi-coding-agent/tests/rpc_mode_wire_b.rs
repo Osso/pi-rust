@@ -1216,3 +1216,50 @@ fn rpc_compaction_summary_materializes_and_aborts_without_persisting() {
     let (_, code, error) = s.rpc.finish();
     assert_eq!(code, 0, "{error}");
 }
+
+#[test]
+fn rpc_abort_cancels_a_running_manual_compaction() {
+    let mut s = Session::start_with_responses(&[], r#"[{"pending":true}]"#);
+    let path = s.root.path().join("sessions/long.jsonl");
+    let mut entries = vec![
+        json!({"type":"session","version":3,"id":"long","timestamp":"2026-11-27T00:00:00Z","cwd":s.root.path().join("cwd")}),
+    ];
+    let mut parent = Value::Null;
+    for index in 0..24 {
+        let user = format!("u{index}");
+        let reply = format!("a{index}");
+        entries.push(json!({"type":"message","id":user,"parentId":parent,"timestamp":"2026-11-27T00:00:01Z",
+            "message":{"role":"user","content":[{"type":"text","text":format!("question {index}")}],"timestamp":1795737601000.0}}));
+        entries.push(json!({"type":"message","id":reply,"parentId":user,"timestamp":"2026-11-27T00:00:02Z",
+            "message":{"role":"assistant","content":[{"type":"text","text":format!("answer {index}")}],"api":"faux","provider":"faux","model":"faux-1",
+                "usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},
+                "stopReason":"stop","timestamp":1795737602000.0}}));
+        parent = json!(reply);
+    }
+    std::fs::write(
+        &path,
+        entries.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n",
+    )
+    .unwrap();
+    let switched = s.command(json!({"id":"switch","type":"switch_session","sessionPath":path}));
+    assert_eq!(switched["success"], true, "{switched}");
+    let before = std::fs::read_to_string(&path).unwrap();
+
+    s.send(r#"{"id":"compact","type":"compact"}"#);
+    s.event("compaction_start");
+    let abort = s.command(json!({"id":"abort","type":"abort"}));
+    assert_eq!(abort["success"], true, "{abort}");
+    let compact = s
+        .rpc
+        .collected
+        .iter()
+        .map(|line| decode(line))
+        .find(|line| line["id"] == "compact")
+        .unwrap_or_else(|| s.response("compact"));
+
+    assert_eq!(compact["success"], false, "{compact}");
+    assert_eq!(compact["error"], "Compaction cancelled", "{compact}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
