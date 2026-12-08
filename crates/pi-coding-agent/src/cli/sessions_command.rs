@@ -12,7 +12,7 @@ use crate::config::{get_agent_dir, get_user_state_root};
 use crate::core::session_archive_storage::archive_persisted_session;
 use crate::core::session_control_db::{
     SessionMetadata, WritableSessionMetadata, archive_sessions_older_than, get_control_db_path,
-    list_archived_session_metadata, list_session_metadata, write_session_metadata,
+    list_archived_session_metadata, list_session_metadata, write_session_metadata_batch,
 };
 use crate::core::session_manager::{SessionInfo, SessionManager};
 use crate::core::session_tool_output::{ToolResultSessionMigrationReport, migrate_tool_result_session_files};
@@ -114,14 +114,17 @@ fn refresh_session_metadata(control_db_path: &JsString, sessions: &[SessionInfo]
         .into_iter()
         .map(|metadata| (metadata.session_path, metadata.cwd))
         .collect::<HashMap<_, _>>();
-    for session in sessions {
-        let mut metadata = writable_metadata(session).map_err(|cause| JsString::from(cause.to_string()))?;
-        if let Some(indexed_cwd) = indexed_cwds.get(&metadata.session_path) {
-            metadata.cwd = indexed_cwd.clone();
-        }
-        write_session_metadata(control_db_path, &metadata).map_err(CallbackError::from)?;
-    }
-    Ok(())
+    let rows = sessions
+        .iter()
+        .map(|session| {
+            let mut metadata = writable_metadata(session).map_err(|cause| JsString::from(cause.to_string()))?;
+            if let Some(indexed_cwd) = indexed_cwds.get(&metadata.session_path) {
+                metadata.cwd = indexed_cwd.clone();
+            }
+            Ok(metadata)
+        })
+        .collect::<Result<Vec<_>, JsString>>()?;
+    write_session_metadata_batch(control_db_path, &rows).map_err(CallbackError::from)
 }
 
 fn writable_metadata(session: &SessionInfo) -> Result<WritableSessionMetadata, pi_js_compat::date::InvalidTimeValue> {

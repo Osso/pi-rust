@@ -65,6 +65,26 @@ pub fn write_session_metadata(
     })
 }
 
+/// Write many metadata rows through one connection and one transaction. Opening the control DB
+/// for each row made indexing thousands of sessions take tens of seconds.
+pub fn write_session_metadata_batch(
+    control_db_path: impl Into<JsString>,
+    rows: &[WritableSessionMetadata],
+) -> Result<(), ControlDbError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    with_control_db(&control_db_path.into(), |db| {
+        with_immediate_transaction(db, |db| {
+            for metadata in rows {
+                let values = read_session_metadata_write_values(db, metadata)?;
+                write_session_metadata_row(db, metadata, &values)?;
+            }
+            Ok(())
+        })
+    })
+}
+
 fn read_session_metadata_write_values(
     db: &Connection,
     metadata: &WritableSessionMetadata,

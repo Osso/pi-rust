@@ -1,6 +1,8 @@
 use super::*;
 use crate::core::resident_session::is_resident_session_identity;
-use crate::core::session_control_db::{list_active_session_metadata_by_id, list_resume_session_metadata_read_only};
+use crate::core::session_control_db::{
+    list_active_session_metadata_by_id, list_resume_session_metadata_read_only, write_session_metadata_batch,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct MetadataScope<'a> {
@@ -160,10 +162,10 @@ pub(super) fn cache_session_metadata(
     control_db_path: &JsString,
     sessions: Vec<SessionInfo>,
 ) -> Result<(), SessionManagerError> {
-    for session in sessions {
-        write_session_metadata(
-            control_db_path,
-            &WritableSessionMetadata {
+    let rows = sessions
+        .into_iter()
+        .map(|session| {
+            Ok(WritableSessionMetadata {
                 session_path: session.path,
                 id: session.id,
                 cwd: session.cwd,
@@ -180,11 +182,10 @@ pub(super) fn cache_session_metadata(
                 modified_at: pi_js_compat::date::to_iso_string_value(session.modified)?.into(),
                 message_count: i64::try_from(session.message_count).unwrap_or(i64::MAX),
                 first_message: session.first_message,
-            },
-        )
-        .map_err(control_db_error)?;
-    }
-    Ok(())
+            })
+        })
+        .collect::<Result<Vec<_>, SessionManagerError>>()?;
+    write_session_metadata_batch(control_db_path, &rows).map_err(control_db_error)
 }
 
 pub(super) fn uses_default_session_dir_for(cwd: &JsString, dir: &JsString) -> Result<bool, SessionManagerError> {

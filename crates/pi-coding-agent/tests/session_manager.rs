@@ -2340,3 +2340,31 @@ fn native_new_session_preserves_header_and_message_wire_format() {
     ].join("\n") + "\n";
     assert_eq!(contents, expected);
 }
+
+/// QA round 69: indexing opened the control DB once per session, so the first listing of 3,000
+/// sessions took 17-36 s. All missing rows are now written in one transaction.
+#[test]
+fn first_listing_indexes_thousands_of_sessions_quickly() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("sessions");
+    fs::create_dir_all(&dir).unwrap();
+    for index in 0..2_000 {
+        let id = format!("{index:08}-1111-4111-8111-111111111111");
+        let header = serde_json::json!({"type":"session","version":3,"id":id,"timestamp":"2026-01-01T00:00:00.000Z","cwd":format!("/project-{}", index % 20)});
+        let message = serde_json::json!({"type":"message","id":"first","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":format!("hello {index}"),"timestamp":1}});
+        fs::write(dir.join(format!("{id}.jsonl")), format!("{header}\n{message}\n")).unwrap();
+    }
+    let dir = JsString::from(dir.to_str().unwrap());
+    let db = JsString::from(root.path().join("control.sqlite").to_str().unwrap());
+
+    let started = std::time::Instant::now();
+    let sessions = SessionManager::list_all(Some(&dir), None, Some(&db)).unwrap();
+    let elapsed = started.elapsed();
+
+    assert_eq!(sessions.len(), 2_000);
+    assert!(
+        read_session_metadata(&db, sessions[0].path.clone()).unwrap().is_some(),
+        "listing must index the sessions"
+    );
+    assert!(elapsed < std::time::Duration::from_secs(5), "indexing took {elapsed:?}");
+}
