@@ -176,40 +176,63 @@ pub fn list_resume_session_metadata(
     control_db_path: impl Into<JsString>,
     options: &ResumeSessionMetadataOptions,
 ) -> Result<Vec<SessionMetadata>, ControlDbError> {
-    with_control_db(&control_db_path.into(), |db| {
-        let mut predicates = vec![
-            if options.archived {
-                "archived_at IS NOT NULL"
-            } else {
-                "archived_at IS NULL"
-            },
-            "is_subagent = 0",
-        ];
-        // Sorting archived main rows is cheaper than walking the global time index, which includes subagents.
-        let index = if options.archived {
-            " INDEXED BY session_metadata_main_idx"
+    with_control_db(&control_db_path.into(), |db| query_resume_session_metadata(db, options))
+}
+
+/// [`list_resume_session_metadata`] through a read-only connection, without creating or migrating
+/// the database. A missing database has no rows.
+pub fn list_resume_session_metadata_read_only(
+    control_db_path: &JsString,
+    options: &ResumeSessionMetadataOptions,
+) -> Result<Vec<SessionMetadata>, ControlDbError> {
+    let path = encode_node_utf8(control_db_path);
+    if !std::path::Path::new(&path).exists() {
+        return Ok(Vec::new());
+    }
+    let db = crate::core::sqlite::create_read_only_sqlite_database(&path)?;
+    crate::core::sqlite::configure_read_only_sqlite_database(
+        &db,
+        crate::core::sqlite::DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS,
+    )?;
+    query_resume_session_metadata(&db, options)
+}
+
+fn query_resume_session_metadata(
+    db: &Connection,
+    options: &ResumeSessionMetadataOptions,
+) -> Result<Vec<SessionMetadata>, ControlDbError> {
+    let mut predicates = vec![
+        if options.archived {
+            "archived_at IS NOT NULL"
         } else {
-            ""
-        };
-        let mut values = Vec::new();
-        if let Some(cwd) = options.cwd.as_ref().filter(|value| !value.is_empty()) {
-            predicates.push("cwd = ?");
-            values.push(encode_node_utf8(cwd));
-        }
-        if let Some(prefix) = options.session_path_prefix.as_ref().filter(|value| !value.is_empty()) {
-            predicates.push("substr(session_path,1,length(?)) = ?");
-            let prefix = encode_node_utf8(prefix);
-            values.extend([prefix.clone(), prefix]);
-        }
-        let mut statement = db.prepare(&format!(
-            "{SESSION_METADATA_SELECT}{index} WHERE {} ORDER BY modified_at DESC,updated_at DESC,session_path DESC",
-            predicates.join(" AND ")
-        ))?;
-        let rows = statement
-            .query_map(rusqlite::params_from_iter(values), query_session_metadata_row)?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows.into_iter().map(session_metadata_from_row).collect())
-    })
+            "archived_at IS NULL"
+        },
+        "is_subagent = 0",
+    ];
+    // Sorting archived main rows is cheaper than walking the global time index, which includes subagents.
+    let index = if options.archived {
+        " INDEXED BY session_metadata_main_idx"
+    } else {
+        ""
+    };
+    let mut values = Vec::new();
+    if let Some(cwd) = options.cwd.as_ref().filter(|value| !value.is_empty()) {
+        predicates.push("cwd = ?");
+        values.push(encode_node_utf8(cwd));
+    }
+    if let Some(prefix) = options.session_path_prefix.as_ref().filter(|value| !value.is_empty()) {
+        predicates.push("substr(session_path,1,length(?)) = ?");
+        let prefix = encode_node_utf8(prefix);
+        values.extend([prefix.clone(), prefix]);
+    }
+    let mut statement = db.prepare(&format!(
+        "{SESSION_METADATA_SELECT}{index} WHERE {} ORDER BY modified_at DESC,updated_at DESC,session_path DESC",
+        predicates.join(" AND ")
+    ))?;
+    let rows = statement
+        .query_map(rusqlite::params_from_iter(values), query_session_metadata_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows.into_iter().map(session_metadata_from_row).collect())
 }
 
 /// `listActiveSessionMetadata`.

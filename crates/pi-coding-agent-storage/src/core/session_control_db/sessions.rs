@@ -22,7 +22,8 @@ pub use metadata_reads::{
     find_active_session_metadata_by_id, find_active_session_metadata_by_name, is_session_root_indexed,
     list_active_main_session_ids, list_active_main_session_metadata, list_active_session_metadata,
     list_active_session_metadata_by_id, list_archived_session_metadata, list_empty_main_session_candidates,
-    list_resume_session_metadata, list_session_metadata, mark_session_root_indexed, read_session_metadata,
+    list_resume_session_metadata, list_resume_session_metadata_read_only, list_session_metadata,
+    mark_session_root_indexed, read_session_metadata,
 };
 pub use metadata_writes::{
     clear_session_sandbox_profile, read_session_goal, read_session_sandbox_profile, write_session_goal,

@@ -10,9 +10,19 @@ use crate::cli::args::{Args, DiagnosticType};
 use crate::core::settings_manager::{
     InMemorySettingsStorage, SettingsManager, SettingsManagerCreateOptions, SettingsScope,
 };
-use crate::main_runner::{ResolvedSession, resolve_session_path};
+use crate::main_runner::{ResolvedSession, find_archived_session_read_only, resolve_session_path};
 use crate::modes::interactive::theme::{detect_terminal_background_from_env, init_theme, resolve_theme_setting};
 use crate::utils::paths::{PathInputOptions, node_join, process_cwd, resolve_path};
+
+/// Archived sessions are indexed only in the control DB, which export reads without writing.
+fn find_archived_export_session(
+    session_arg: &JsString,
+    session_dir: Option<&JsString>,
+) -> Result<Option<JsString>, CallbackError> {
+    let state_root = crate::config::get_user_state_root().map_err(CallbackError::from)?;
+    let control_db_path = crate::core::session_control_db::get_control_db_path(state_root);
+    find_archived_session_read_only(session_arg, session_dir, &control_db_path).map_err(CallbackError::from)
+}
 
 fn read_terminal_export_settings() -> Result<SettingsManager, CallbackError> {
     let path = node_join(crate::config::get_agent_dir()?, "settings.json");
@@ -73,13 +83,16 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
         resolve_session_path(&session.into(), &cwd, session_dir.as_ref(), None).map_err(CallbackError::from)?;
     let path = match resolved {
         ResolvedSession::Path(path) | ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => path,
-        ResolvedSession::NotFound(arg) => {
-            let text = pi_js_compat::js_format!("Error: No session found matching '{}'\n", arg);
-            std::io::stderr()
-                .write_all(encode_node_utf8(&text).as_bytes())
-                .map_err(|error| CallbackError::from(error.to_string()))?;
-            return Ok(4);
-        }
+        ResolvedSession::NotFound(arg) => match find_archived_export_session(&arg, session_dir.as_ref())? {
+            Some(path) => path,
+            None => {
+                let text = pi_js_compat::js_format!("Error: No session found matching '{}'\n", arg);
+                std::io::stderr()
+                    .write_all(encode_node_utf8(&text).as_bytes())
+                    .map_err(|error| CallbackError::from(error.to_string()))?;
+                return Ok(4);
+            }
+        },
     };
     let env: BTreeMap<String, String> = std::env::vars().collect();
     let theme = resolve_theme_setting(

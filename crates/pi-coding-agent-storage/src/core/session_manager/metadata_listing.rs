@@ -1,6 +1,6 @@
 use super::*;
 use crate::core::resident_session::is_resident_session_identity;
-use crate::core::session_control_db::list_active_session_metadata_by_id;
+use crate::core::session_control_db::{list_active_session_metadata_by_id, list_resume_session_metadata_read_only};
 
 #[derive(Clone, Copy)]
 pub(super) struct MetadataScope<'a> {
@@ -49,12 +49,26 @@ pub(super) fn list_metadata_sessions(
     scope: MetadataScope<'_>,
 ) -> Result<Vec<SessionInfo>, SessionManagerError> {
     let options = resolve_metadata_scope(scope)?;
-    Ok(list_resume_session_metadata(control_db_path, &options)
-        .map_err(control_db_error)?
+    let metadata = list_resume_session_metadata(control_db_path, &options).map_err(control_db_error)?;
+    Ok(main_sessions_from_metadata(metadata))
+}
+
+/// [`list_metadata_sessions`] without creating or migrating the control DB.
+pub(super) fn list_metadata_sessions_read_only(
+    control_db_path: &JsString,
+    scope: MetadataScope<'_>,
+) -> Result<Vec<SessionInfo>, SessionManagerError> {
+    let options = resolve_metadata_scope(scope)?;
+    let metadata = list_resume_session_metadata_read_only(control_db_path, &options).map_err(control_db_error)?;
+    Ok(main_sessions_from_metadata(metadata))
+}
+
+fn main_sessions_from_metadata(metadata: Vec<SessionMetadata>) -> Vec<SessionInfo> {
+    metadata
         .into_iter()
         .map(|metadata| session_info_from_metadata(&metadata))
         .filter(|session| !is_resident_session(session))
-        .collect())
+        .collect()
 }
 
 pub(super) fn find_metadata_session_path_by_id(

@@ -338,3 +338,59 @@ fn terminal_export_accepts_widths_up_to_ten_thousand_columns() {
         }
     }
 }
+
+/// QA round 65 (Supervisor-approved 2026-12-08): an archived session exports by its ID through a
+/// read-only control DB lookup; the archive is not restored and the control DB is not changed.
+#[test]
+fn terminal_export_finds_an_archived_session_by_id_without_restoring_it() {
+    use pi_coding_agent::core::session_archive_storage::archive_persisted_session;
+    use pi_coding_agent::core::session_control_db::{WritableSessionMetadata, write_session_metadata};
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let plain = one_message_session(&sessions, "archived history text");
+    let db_path = root.path().join("state").join("control.sqlite");
+    let db = JsString::from(db_path.to_str().unwrap());
+    let plain_path = JsString::from(plain.to_str().unwrap());
+    write_session_metadata(
+        &db,
+        &WritableSessionMetadata {
+            session_path: plain_path.clone(),
+            id: "11111111-1111-4111-8111-111111111111".into(),
+            cwd: JsString::from(sessions.to_str().unwrap()),
+            name: None,
+            parent_session_path: None,
+            archived_at: None,
+            is_archived: Some(false),
+            is_subagent: Some(false),
+            subagent_name: None,
+            model_provider: None,
+            model_id: None,
+            thinking_level: None,
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            modified_at: "2026-01-01T00:00:01.000Z".into(),
+            message_count: 1,
+            first_message: "archived history text".into(),
+        },
+    )
+    .unwrap();
+    let archived = archive_persisted_session(&db, &plain_path).unwrap();
+    let archived = Path::new(archived.to_utf8().unwrap().as_str()).to_owned();
+    let archive_bytes = fs::read(&archived).unwrap();
+    let db_bytes = fs::read(&db_path).unwrap();
+
+    for session in ["11111111-1111-4111-8111-111111111111", "11111111"] {
+        let output = run_export_with_session_dir(
+            root.path(),
+            &["--export-terminal", session, "--export-columns", "80"],
+            Some(&sessions),
+        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let plain_text = String::from_utf8(strip_sgr(&output.stdout)).unwrap();
+        assert!(plain_text.contains("archived history text"), "{plain_text:?}");
+    }
+
+    assert!(!plain.exists(), "export restored the archive");
+    assert_eq!(fs::read(&archived).unwrap(), archive_bytes);
+    assert_eq!(fs::read(&db_path).unwrap(), db_bytes);
+}

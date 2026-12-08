@@ -588,6 +588,23 @@ impl SessionManager {
         )
     }
 
+    /// [`Self::list_archived`] through a read-only connection; a missing control DB lists nothing
+    /// and is not created.
+    pub fn list_archived_read_only(
+        session_dir: Option<&JsString>,
+        control_db_path: &JsString,
+    ) -> Result<Vec<SessionInfo>, SessionManagerError> {
+        let dir = session_dir.filter(|dir| !dir.is_empty()).map(resolve).transpose()?;
+        list_metadata_sessions_read_only(
+            control_db_path,
+            MetadataScope {
+                cwd: None,
+                dir: dir.as_ref(),
+                archived: true,
+            },
+        )
+    }
+
     /// List sessions across all project directories (or one custom directory).
     pub fn list_all(
         session_dir: Option<&JsString>,

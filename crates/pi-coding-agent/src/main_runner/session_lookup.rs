@@ -121,6 +121,17 @@ fn find_indexed_session(
     Ok(ResolvedSession::NotFound(session_arg.clone()))
 }
 
+/// Archived transcript path for an ID, read without restoring the archive or writing the control DB.
+pub(crate) fn find_archived_session_read_only(
+    session_arg: &JsString,
+    session_dir: Option<&JsString>,
+    control_db_path: &JsString,
+) -> Result<Option<JsString>, JsString> {
+    let archived_sessions = SessionManager::list_archived_read_only(session_dir, control_db_path)
+        .map_err(|error| error.message().clone())?;
+    Ok(find_session_match(&archived_sessions, session_arg).map(|session| session.path.clone()))
+}
+
 fn resolve_listed_session(session: &SessionInfo, cwd: &JsString) -> ResolvedSession {
     if session_belongs_to_project(&session.cwd, cwd) {
         return ResolvedSession::Local(session.path.clone());
