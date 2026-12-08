@@ -345,7 +345,7 @@ fn commit_full_or_repaint(
         height,
         allow_full_render,
         repaint_viewport,
-        update_scrollback,
+        update_scrollback: _,
     } = *frame;
     if state.previous_lines.is_empty() && !width_changed && !height_changed {
         log_redraw(base, "first render", 0, new_lines.len(), height);
@@ -355,20 +355,7 @@ fn commit_full_or_repaint(
         full_render(base, state, new_lines, cursor_pos, width, height, false);
         return Some(true);
     }
-    let rebuild_reason = if width_changed {
-        Some(format!("terminal width changed ({} -> {width})", state.previous_width))
-    } else if height_changed && !base.is_termux_session() {
-        Some(format!(
-            "terminal height changed ({} -> {height})",
-            state.previous_height
-        ))
-    } else if update_scrollback && scrollback_rows_changed(&state.previous_lines, new_lines, prev_viewport_top as usize)
-    {
-        Some("scrollback update requested".to_owned())
-    } else {
-        None
-    };
-    if let Some(reason) = rebuild_reason {
+    if let Some(reason) = full_rebuild_reason(base, state, frame, width_changed, height_changed, prev_viewport_top) {
         log_redraw(base, &reason, state.previous_lines.len(), new_lines.len(), height);
         if !allow_full_render {
             return Some(false);
@@ -422,6 +409,30 @@ fn commit_full_or_repaint(
         return Some(true);
     }
     None
+}
+
+/// Why the whole frame, scrollback included, must be redrawn; `None` keeps the incremental paths.
+fn full_rebuild_reason(
+    base: &TuiBase,
+    state: &RenderFrameState,
+    frame: &CommitFrame<'_>,
+    width_changed: bool,
+    height_changed: bool,
+    prev_viewport_top: i64,
+) -> Option<String> {
+    let (width, height) = (frame.width, frame.height);
+    if width_changed {
+        return Some(format!("terminal width changed ({} -> {width})", state.previous_width));
+    }
+    if height_changed && !base.is_termux_session() {
+        return Some(format!(
+            "terminal height changed ({} -> {height})",
+            state.previous_height
+        ));
+    }
+    let viewport_top = usize::try_from(prev_viewport_top).unwrap_or(0);
+    (frame.update_scrollback && scrollback_rows_changed(&state.previous_lines, frame.new_lines, viewport_top))
+        .then(|| "scrollback update requested".to_owned())
 }
 
 fn scrollback_rows_changed(previous: &[JsString], next: &[JsString], viewport_top: usize) -> bool {

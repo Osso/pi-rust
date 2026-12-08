@@ -1801,14 +1801,13 @@ fn exact_session_id_reopens_persisted_cli_subagent_without_duplicate() {
     assert_eq!(child_transcripts(), original_transcripts);
 }
 
-#[test]
-fn session_id_prefix_opens_and_restores_an_archived_session() {
+/// Seed a session in this project, archive it, and return its directory, ID and plain path.
+fn archived_seeded_session(fixture: &Fixture) -> (std::path::PathBuf, String, std::path::PathBuf) {
     use pi_coding_agent::core::session_control_db::get_control_db_path;
     use pi_coding_agent::core::session_manager::SessionManager;
     use pi_js_compat::js_json::JsString;
 
-    let fixture = fixture();
-    let (session_dir, session_id) = seed_unrestorable_model_session(&fixture);
+    let (session_dir, session_id) = seed_unrestorable_model_session(fixture);
     let session_dir_string = JsString::from(session_dir.to_str().unwrap());
     let control_db = get_control_db_path(JsString::from(fixture.state_dir.to_str().expect("state dir")));
     let listed = SessionManager::list(
@@ -1823,32 +1822,48 @@ fn session_id_prefix_opens_and_restores_an_archived_session() {
         .expect("archive the session");
     let plain_path = std::path::PathBuf::from(plain.to_utf8().unwrap());
     assert!(!plain_path.exists(), "archiving removes the plain transcript");
+    (session_dir, session_id, plain_path)
+}
 
-    let mut fork_command = Command::new(env!("CARGO_BIN_EXE_pi"));
-    fork_command
-        .args(["--mode", "rpc", "--offline", "--session-dir"])
-        .arg(&session_dir)
-        .args(["--fork", &session_id[..8]]);
-    let mut fork = spawn_rpc_command(&fixture, fork_command);
-    fork.send(serde_json::json!({"id": "fork-state", "type": "get_state"}));
-    let fork_state = fork.response("fork-state");
-    assert_ne!(fork_state["data"]["sessionId"], session_id.as_str(), "{fork_state}");
-    assert_ne!(
-        fork_state["data"]["sessionFile"],
-        plain_path.to_str().unwrap(),
-        "{fork_state}"
-    );
-    drop(fork);
-    assert!(!plain_path.exists(), "forking reads the archive without restoring it");
+#[test]
+fn session_id_prefix_opens_and_restores_an_archived_session() {
+    let fixture = fixture();
+    let (session_dir, session_id, plain_path) = archived_seeded_session(&fixture);
 
-    // The fork's time-ordered ID can share the prefix, so open the archive by its full ID.
-    let mut rpc = spawn_rpc_process(&fixture, &session_dir, &session_id);
+    let mut rpc = spawn_rpc_process(&fixture, &session_dir, &session_id[..8]);
     rpc.send(serde_json::json!({"id": "state", "type": "get_state"}));
     let state = rpc.response("state");
 
     assert_eq!(state["data"]["sessionId"], session_id.as_str(), "{state}");
     assert_eq!(state["data"]["sessionFile"], plain_path.to_str().unwrap(), "{state}");
     assert!(plain_path.exists(), "opening restores the plain transcript");
+}
+
+#[test]
+fn fork_by_id_prefix_copies_an_archived_session_without_restoring_it() {
+    let fixture = fixture();
+    let (session_dir, session_id, plain_path) = archived_seeded_session(&fixture);
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args(["--mode", "rpc", "--offline", "--session-dir"])
+        .arg(&session_dir)
+        .args(["--fork", &session_id[..8]]);
+    let mut fork = spawn_rpc_command(&fixture, command);
+    fork.send(serde_json::json!({"id": "state", "type": "get_state"}));
+    let state = fork.response("state");
+    fork.send(serde_json::json!({"id": "messages", "type": "get_messages"}));
+    let messages = fork.response("messages");
+
+    assert_ne!(state["data"]["sessionId"], session_id.as_str(), "{state}");
+    assert_ne!(state["data"]["sessionFile"], plain_path.to_str().unwrap(), "{state}");
+    assert!(
+        messages["data"]["messages"]
+            .as_array()
+            .is_some_and(|messages| !messages.is_empty()),
+        "the fork copies the archived history: {messages}"
+    );
+    assert!(!plain_path.exists(), "forking reads the archive without restoring it");
 }
 
 #[test]
