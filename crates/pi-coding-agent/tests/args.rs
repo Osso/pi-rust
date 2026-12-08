@@ -705,6 +705,9 @@ fn prints_help_with_and_without_extension_flags() {
     assert!(help.starts_with("pi - AI coding assistant with file, command, and structural code tools\n"));
     assert!(help.contains("\nUsage:\n  pi [options] [@files...] [messages...]\n"));
     assert!(help.contains("  --help, -h                     Show this help\n"));
+    assert!(help.contains(
+        "  --no-tools, -nt                Disable all tools except end_turn by default (built-in and extension)\n"
+    ));
     assert!(!help.contains("Extension CLI Flags:"));
     assert!(help.contains("\n  pi --exclude-tools ask_questions\n"));
     assert!(help.ends_with(concat!(
