@@ -4,6 +4,7 @@ Common-pin `interactive-mode.ts` event handling must preserve these visible resu
 
 - Visible assistant deltas update the assistant tail only. Interleaved tool-call snapshots must not create or update standalone tool rows before the completed assistant message or tool-execution event does so. Completed assistant text stays before its tool rows.
 - Failed automatic retry uses `Unknown error` when its final error is absent or empty.
+- Failed automatic retry reads `Retry failed after 1 attempt: ...` for one attempt and `N attempts` otherwise, e.g. after Escape cancels the first wait (QA r80). Test: `retry_failure_message_uses_singular_for_one_attempt`.
 - Provider retries show `provider retry (attempt N)` or `provider retry (N/MAX)`, with ` in SECONDSs` when delay is supplied; seconds are rounded up. Transport fallback instead shows `falling back to TRANSPORT`, in uppercase. Each message ends with `: REASON`.
 - An empty compaction error does not emit a failure notification. Manual cancellation still reports `Compaction cancelled`, clears the compaction status, and ends terminal progress.
 

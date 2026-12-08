@@ -623,17 +623,16 @@ impl InteractiveMode {
         self.stop_retry_loader();
         self.set_prompt_activity(PromptActivitySource::Retry, false);
         if !event.success {
-            self.show_error(&js_format!(
-                "Retry failed after {} attempts: {}",
-                event.attempt,
-                event
-                    .final_error
-                    .as_ref()
-                    .filter(|error| !error.is_empty())
-                    .unwrap_or(&JsString::from("Unknown error"))
-            ));
+            self.show_error(Self::retry_failure_message(event.attempt, event.final_error.as_ref()));
         }
         self.ui.request_render();
+    }
+
+    pub(super) fn retry_failure_message(attempt: u64, final_error: Option<&JsString>) -> JsString {
+        let attempts = if attempt == 1 { "attempt" } else { "attempts" };
+        let unknown = JsString::from("Unknown error");
+        let error = final_error.filter(|error| !error.is_empty()).unwrap_or(&unknown);
+        js_format!("Retry failed after {} {}: {}", attempt, attempts, error)
     }
 
     pub(super) fn format_provider_stream_retry_message(retry: &pi_ai::types::ProviderRetryEvent) -> JsString {

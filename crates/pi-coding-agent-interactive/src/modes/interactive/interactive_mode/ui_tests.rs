@@ -7677,6 +7677,19 @@ async fn retry_loader_counts_down_and_reports_final_failure() {
         .await;
 }
 
+#[test]
+fn retry_failure_message_uses_singular_for_one_attempt() {
+    let cancelled = JsString::from("Retry cancelled");
+    assert_eq!(
+        InteractiveMode::retry_failure_message(1, Some(&cancelled)),
+        "Retry failed after 1 attempt: Retry cancelled"
+    );
+    assert_eq!(
+        InteractiveMode::retry_failure_message(2, Some(&JsString::from(""))),
+        "Retry failed after 2 attempts: Unknown error"
+    );
+}
+
 fn compaction_source(
     source_type: crate::core::compaction::CompactionSourceType,
     provider: &str,
