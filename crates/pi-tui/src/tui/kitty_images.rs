@@ -7,6 +7,10 @@ struct KittyImageHeader {
 }
 
 fn parse_kitty_image_header(line: &JsString) -> Option<KittyImageHeader> {
+    // Called for every line of every frame; most lines have no Kitty sequence.
+    if !units_contain_escape_sequence(line.units(), KITTY_SEQUENCE_PREFIX) {
+        return None;
+    }
     let sequence_start = line.find(KITTY_SEQUENCE_PREFIX)?;
     let params_start = sequence_start + KITTY_SEQUENCE_PREFIX.len();
     let params_end = line.find_from(";", params_start)?;
@@ -71,8 +75,10 @@ pub(super) fn get_kitty_image_reserved_rows(lines: &[JsString], index: usize, ma
         .min(lines.len().saturating_sub(index));
     let mut reserved_rows = 1;
     while reserved_rows < max_rows {
-        let line = lines.get(index + reserved_rows).cloned().unwrap_or_default();
-        if has_image_sequence(line.units()) || visible_width(&line) > 0 {
+        let Some(line) = lines.get(index + reserved_rows) else {
+            break;
+        };
+        if has_image_sequence(line.units()) || visible_width(line) > 0 {
             break;
         }
         reserved_rows += 1;
