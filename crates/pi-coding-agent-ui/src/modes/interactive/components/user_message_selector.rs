@@ -21,6 +21,17 @@ pub struct UserMessageItem {
     pub text: JsString,
 }
 
+/// Most messages the fork list shows at once; each message takes three rows.
+const MAX_VISIBLE_MESSAGES: usize = 10;
+const ROWS_PER_MESSAGE: usize = 3;
+/// Rows kept for the selector header, borders and scroll line plus the footer below it.
+const RESERVED_ROWS: usize = 15;
+
+/// Messages that fit a terminal of `terminal_rows`, so the selected row is never scrolled off.
+fn visible_messages_for_rows(terminal_rows: usize) -> usize {
+    (terminal_rows.saturating_sub(RESERVED_ROWS) / ROWS_PER_MESSAGE).clamp(1, MAX_VISIBLE_MESSAGES)
+}
+
 /// Scrollable user-message list used for forking.
 pub struct UserMessageList {
     messages: Vec<UserMessageItem>,
@@ -43,7 +54,7 @@ impl UserMessageList {
         Self {
             messages,
             selected_index,
-            max_visible: 10,
+            max_visible: MAX_VISIBLE_MESSAGES,
             on_select: None,
             on_cancel: None,
         }
@@ -150,6 +161,7 @@ impl UserMessageSelectorComponent {
         on_select: Rc<dyn Fn(JsString)>,
         on_cancel: Rc<dyn Fn()>,
         initial_selected_id: Option<&JsString>,
+        terminal_rows: usize,
     ) -> Self {
         let prefix_children = vec![
             component(Spacer::new(1)),
@@ -174,6 +186,7 @@ impl UserMessageSelectorComponent {
         let mut message_list = UserMessageList::new(messages, initial_selected_id);
         message_list.on_select = Some(on_select);
         message_list.on_cancel = Some(Rc::clone(&on_cancel));
+        message_list.max_visible = visible_messages_for_rows(terminal_rows);
         let message_list = component(message_list);
 
         Self {

@@ -30,7 +30,14 @@ impl InteractiveMode {
                 mode.ui.request_render();
             });
         });
-        let selector = UserMessageSelectorComponent::new(messages, on_select, on_cancel, initial_selected_id.as_ref());
+        let terminal_rows = self.ui.terminal().borrow().rows();
+        let selector = UserMessageSelectorComponent::new(
+            messages,
+            on_select,
+            on_cancel,
+            initial_selected_id.as_ref(),
+            terminal_rows,
+        );
         let focus = selector.get_message_list();
         self.show_selector_with_focus(&component(selector), focus);
     }

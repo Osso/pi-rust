@@ -437,7 +437,7 @@ fn user_message_selector_blanks_control_characters() {
         id: JsString::from("m0"),
         text: JsString::from("ask\u{1b}]2;T\u{7}me\nnext"),
     }];
-    let selector = UserMessageSelectorComponent::new(messages, Rc::new(|_| {}), Rc::new(|| {}), None);
+    let selector = UserMessageSelectorComponent::new(messages, Rc::new(|_| {}), Rc::new(|| {}), None, 40);
     let raw = JsString::join(selector.get_message_list().borrow_mut().render(60), "\n");
     assert!(!raw.contains("\u{1b}]2;"), "{raw:?}");
     let rendered = pi_tui::utils::strip_terminal_sequences(raw);
@@ -453,7 +453,7 @@ fn user_message_metadata_fits_the_available_width() {
             text: JsString::from(format!("Message text {index}")),
         })
         .collect();
-    let selector = UserMessageSelectorComponent::new(messages, Rc::new(|_| {}), Rc::new(|| {}), None);
+    let selector = UserMessageSelectorComponent::new(messages, Rc::new(|_| {}), Rc::new(|| {}), None, 40);
     let list = selector.get_message_list();
     let rendered = list
         .borrow_mut()
@@ -464,6 +464,42 @@ fn user_message_metadata_fits_the_available_width() {
     let metadata = rendered.get(1).expect("message metadata line");
     assert!(metadata.starts_with("  Message"));
     assert!(metadata.len() <= 12, "metadata exceeds width: {metadata:?}");
+}
+
+/// QA r82: at 120x35 the 10-message list made `/fork` taller than the screen, so wrapping to the
+/// first message left the selected row scrolled off the top.
+#[test]
+fn user_message_selector_fits_the_terminal_with_the_selection_visible() {
+    install_dark_theme();
+    let messages: Vec<UserMessageItem> = (1..=64)
+        .map(|index| UserMessageItem {
+            id: JsString::from(format!("m{index}")),
+            text: JsString::from(format!("TRUNK-{index:02}")),
+        })
+        .collect();
+    for rows in [20, 24, 35, 45, 80] {
+        let mut selector =
+            UserMessageSelectorComponent::new(messages.clone(), Rc::new(|_| {}), Rc::new(|| {}), None, rows);
+        selector
+            .get_message_list()
+            .borrow_mut()
+            .handle_input(&JsString::from("\x1b[B"));
+        let rendered: Vec<String> = selector
+            .render(120)
+            .iter()
+            .map(|line| pi_tui::utils::strip_terminal_sequences(line.clone()).to_utf8_lossy())
+            .collect();
+        let footer_rows = 3;
+        assert!(
+            rendered.len() + footer_rows <= rows,
+            "{rows} rows: {} lines",
+            rendered.len()
+        );
+        assert!(
+            rendered.iter().any(|line| line == "› TRUNK-01"),
+            "{rows} rows: {rendered:?}"
+        );
+    }
 }
 
 #[test]
@@ -505,6 +541,7 @@ fn user_message_selector_auto_cancels_when_empty() {
         Rc::new(|_| {}),
         Rc::new(move || cancel_sink.set(cancel_sink.get() + 1)),
         None,
+        40,
     );
     let deadline = selector.auto_cancel_deadline().expect("scheduled");
     assert!(!selector.poll_auto_cancel(deadline - Duration::from_millis(1)));
