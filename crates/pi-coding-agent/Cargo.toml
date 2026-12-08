@@ -63,7 +63,7 @@ rustix = { version = "=1.1.5", features = ["fs", "net", "process"] }
 # `.gitignore`/`.ignore`/`.fdignore` matching for package resource discovery.
 # `createHash("sha256")` for temporary install directory names.
 sha2 = "=0.10.9"
-# Signed device frames and startup CIDR validation.
+# Signed device frames and the loopback HTTP device listener.
 aws-lc-rs = { version = "=1.18.2", default-features = false, features = ["non-fips", "alloc"] }
 base64 = "=0.22.1"
 http-body-util = "=0.1.5"
