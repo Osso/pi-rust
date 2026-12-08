@@ -498,31 +498,14 @@ impl RpcProcess {
     }
 }
 
+/// The parent run needs no tool approval (end_turn is exempt), so any select dialog is a failure.
 async fn wait_for_parent_agent_end(process: &mut RpcProcess) {
-    loop {
-        let event = process
-            .wait_for("parent agent end", |value| {
-                value["type"] == "agent_end" || value["type"] == "extension_ui_request" && value["method"] == "select"
-            })
-            .await;
-        if event["type"] == "agent_end" {
-            return;
-        }
-        let title = event["title"].as_str().expect("tool approval title");
-        assert!(
-            title.starts_with("Approve end_turn?"),
-            "unexpected tool approval: {title}"
-        );
-        assert!(
-            event["options"]
-                .as_array()
-                .is_some_and(|options| options.iter().any(|option| option == "Allow once")),
-            "end_turn approval offers a one-time choice"
-        );
-        process
-            .send(json!({"type":"extension_ui_response","id":event["id"],"value":"Allow once"}))
-            .await;
-    }
+    let event = process
+        .wait_for("parent agent end", |value| {
+            value["type"] == "agent_end" || value["type"] == "extension_ui_request" && value["method"] == "select"
+        })
+        .await;
+    assert_eq!(event["type"], "agent_end", "unexpected tool approval: {event}");
 }
 
 fn child_transcript(control_db: &str, parent: &Path) -> PathBuf {
