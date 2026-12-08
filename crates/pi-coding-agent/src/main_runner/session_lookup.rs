@@ -102,16 +102,27 @@ pub fn resolve_session_path(
     let all_sessions =
         SessionManager::list_all(session_dir, None, control_db_path).map_err(|error| error.message().clone())?;
     if let Some(global_match) = find_session_match(&all_sessions, session_arg) {
-        if session_belongs_to_project(&global_match.cwd, cwd) {
-            return Ok(ResolvedSession::Local(global_match.path.clone()));
-        }
-        return Ok(ResolvedSession::Global {
-            path: global_match.path.clone(),
-            cwd: global_match.cwd.clone(),
-        });
+        return Ok(resolve_listed_session(global_match, cwd));
+    }
+
+    // Opening an archived session restores its transcript, as the picker and path forms do.
+    let archived_sessions =
+        SessionManager::list_archived(session_dir, control_db_path).map_err(|error| error.message().clone())?;
+    if let Some(archived_match) = find_session_match(&archived_sessions, session_arg) {
+        return Ok(resolve_listed_session(archived_match, cwd));
     }
 
     Ok(ResolvedSession::NotFound(session_arg.clone()))
+}
+
+fn resolve_listed_session(session: &SessionInfo, cwd: &JsString) -> ResolvedSession {
+    if session_belongs_to_project(&session.cwd, cwd) {
+        return ResolvedSession::Local(session.path.clone());
+    }
+    ResolvedSession::Global {
+        path: session.path.clone(),
+        cwd: session.cwd.clone(),
+    }
 }
 
 // =============================================================================

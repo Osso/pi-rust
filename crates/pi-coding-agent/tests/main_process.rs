@@ -1656,3 +1656,35 @@ fn direct_rpc_pyrun_calls_follow_session_id_rules_without_a_session_file() {
     let mut rpc = spawn_counting_pyrun_rpc(&fixture, &["--no-session"]);
     assert_direct_rpc_pyrun_session_id_rules(&fixture, &mut rpc);
 }
+
+#[test]
+fn session_id_prefix_opens_and_restores_an_archived_session() {
+    use pi_coding_agent::core::session_control_db::get_control_db_path;
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use pi_js_compat::js_json::JsString;
+
+    let fixture = fixture();
+    let (session_dir, session_id) = seed_unrestorable_model_session(&fixture);
+    let session_dir_string = JsString::from(session_dir.to_str().unwrap());
+    let control_db = get_control_db_path(JsString::from(fixture.state_dir.to_str().expect("state dir")));
+    let listed = SessionManager::list(
+        &JsString::from(fixture.work.to_str().unwrap()),
+        Some(&session_dir_string),
+        None,
+        Some(&control_db),
+    )
+    .expect("index the seeded session");
+    let plain = listed[0].path.clone();
+    pi_coding_agent::core::session_archive_storage::archive_persisted_session(&control_db, &plain)
+        .expect("archive the session");
+    let plain_path = std::path::PathBuf::from(plain.to_utf8().unwrap());
+    assert!(!plain_path.exists(), "archiving removes the plain transcript");
+
+    let mut rpc = spawn_rpc_process(&fixture, &session_dir, &session_id[..8]);
+    rpc.send(serde_json::json!({"id": "state", "type": "get_state"}));
+    let state = rpc.response("state");
+
+    assert_eq!(state["data"]["sessionId"], session_id.as_str(), "{state}");
+    assert_eq!(state["data"]["sessionFile"], plain_path.to_str().unwrap(), "{state}");
+    assert!(plain_path.exists(), "opening restores the plain transcript");
+}
