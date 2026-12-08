@@ -376,6 +376,17 @@ pub fn validate_agent_display_name(display_name: &JsString) -> Result<(), MultiA
     Ok(())
 }
 
+/// An agent type is shown on one terminal line: it must contain no control or line separator
+/// characters.
+pub fn validate_agent_type(agent_type: &JsString) -> Result<(), MultiAgentStoreError> {
+    if agent_type.units().iter().copied().any(is_display_name_control_unit) {
+        return Err(MultiAgentStoreError::new(
+            "Agent type must contain no control or line separator characters",
+        ));
+    }
+    Ok(())
+}
+
 /// Map control and line separator characters to spaces, for names that predate validation
 /// (such as a saved session name used when attaching a session).
 pub fn blank_agent_display_name_controls(display_name: &JsString) -> JsString {

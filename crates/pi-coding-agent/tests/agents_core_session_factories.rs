@@ -1937,6 +1937,23 @@ async fn attach_blanks_control_characters_in_a_saved_session_name() {
     assert_eq!(refused["dispatched"], json!(false));
     assert_eq!(store.list_agents().len(), before);
 
+    let refused_type = handler
+        .handle(
+            &json!({"method":"agents.attachSession","params":{"path":path,"agentType":"kind\u{1b}]2;Y\u{7}"}}),
+            &ctx,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        refused_type["agent"]["id"],
+        json!("attach_session_agent"),
+        "{refused_type:?}"
+    );
+    assert_eq!(refused_type["dispatched"], json!(false));
+    assert_eq!(store.list_agents().len(), before);
+
     let details = handler
         .handle(
             &json!({"method":"agents.attachSession","params":{"path":path}}),

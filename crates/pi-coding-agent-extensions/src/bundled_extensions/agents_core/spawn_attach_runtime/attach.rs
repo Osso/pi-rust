@@ -43,6 +43,11 @@ pub async fn attach_session_agent(input: &AttachSessionAgentRuntimeInput) -> Res
     {
         return Ok(attach_error(error.message().clone(), None));
     }
+    if let Some(agent_type) = input.params.agent_type.as_ref()
+        && let Err(error) = crate::core::multi_agent_store::validate_agent_type(agent_type)
+    {
+        return Ok(attach_error(error.message().clone(), None));
+    }
     let resolution = load_attach_session_target(&input.params, &input.ctx).await?;
     let target = match resolution {
         Ok(target) => target,
