@@ -1814,6 +1814,33 @@ async fn provider_without_overrides_reports_the_current_required_fields() {
 }
 
 #[tokio::test]
+async fn disabled_models_from_case_variant_provider_keys_combine() {
+    let dir = temp_dir("disabled-models-case-variants");
+    let path = dir.join("models.json");
+    fs::write(
+        &path,
+        r#"{"providers":{
+            "cb-mask":{"api":"openai-completions","baseUrl":"http://127.0.0.1:1/v1","apiKey":"dummy",
+                "models":[{"id":"cb-hide-one"},{"id":"cb-hide-two"},{"id":"cb-keep"}],
+                "disabledModels":["cb-hide-one"]},
+            "CB-MASK":{"disabledModels":["CB-HIDE-TWO"]}
+        }}"#,
+    )
+    .unwrap();
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+
+    assert!(registry.get_error().is_none(), "{:?}", registry.get_error());
+    let ids: Vec<_> = registry
+        .get_all()
+        .into_iter()
+        .filter(|model| model.provider == "cb-mask")
+        .map(|model| model.id)
+        .collect();
+    assert_eq!(ids, ["cb-keep"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn api_key_only_builtin_provider_override_authenticates_builtin_models() {
     let dir = temp_dir("api-key-only-builtin-provider");
     let path = dir.join("models.json");

@@ -48,16 +48,17 @@ pub(super) fn disabled_models_from_config(providers: &JsObject) -> IndexMap<Stri
             .to_utf8()
             .expect("models.json provider ID was validated")
             .to_lowercase();
-        let patterns = patterns
-            .iter()
-            .filter_map(|pattern| {
-                let pattern = pattern
-                    .as_string()
-                    .expect("models.json disabled model pattern was validated");
-                compile_minimatch(pattern.replace("/", "\0"), &disabled_model_match_options())
-            })
-            .collect();
-        disabled_models.insert(provider, patterns);
+        let patterns = patterns.iter().filter_map(|pattern| {
+            let pattern = pattern
+                .as_string()
+                .expect("models.json disabled model pattern was validated");
+            compile_minimatch(pattern.replace("/", "\0"), &disabled_model_match_options())
+        });
+        // Provider keys that differ only in case name one provider, so their rules combine.
+        disabled_models
+            .entry(provider)
+            .or_insert_with(Vec::new)
+            .extend(patterns);
     }
     disabled_models
 }
