@@ -63,6 +63,7 @@ impl InteractiveMode {
         self.is_shutting_down.store(true, Ordering::SeqCst);
         self.unregister_signal_handlers();
         kill_tracked_detached_children();
+        crate::utils::shell::cancel_tracked_foreground_jobs();
         // The terminal is gone. Do not run normal shutdown because TUI and
         // extension cleanup can write restore sequences and re-trigger EIO.
         std::process::exit(129)
@@ -85,6 +86,7 @@ impl InteractiveMode {
         if action == CrashAction::EmergencyExit {
             Self::unregister_crash_handlers(handlers);
             kill_tracked_detached_children();
+            crate::utils::shell::cancel_tracked_foreground_jobs();
             std::process::exit(129);
         }
         swallow_panics(|| Self::unregister_crash_handlers(handlers));

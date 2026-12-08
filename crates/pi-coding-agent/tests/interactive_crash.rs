@@ -274,6 +274,131 @@ fn controlling_terminal_hangup_exits_129() {
     assert_eq!(code, 129, "a hung-up controlling terminal exits 129; output:\n{text}");
 }
 
+/// Serves one openai-completions turn that calls the bash tool with `command`; later requests
+/// are left unanswered.
+fn serve_one_bash_tool_call(command: String) -> std::net::SocketAddr {
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind provider fixture");
+    let address = listener.local_addr().expect("provider address");
+    std::thread::spawn(move || {
+        let Ok((stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut reader = io::BufReader::new(stream);
+        let mut content_length = 0;
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|read| read > 0) && line.trim_end() != "" {
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                content_length = value.trim().parse().expect("content length");
+            }
+            line.clear();
+        }
+        let mut body = vec![0; content_length];
+        reader.read_exact(&mut body).expect("request body");
+        let call = serde_json::json!({
+            "id": "chatcmpl-bash", "object": "chat.completion.chunk", "created": 1, "model": "fixture-model",
+            "choices": [{"index": 0, "delta": {"tool_calls": [{
+                "index": 0, "id": "call-bash", "type": "function",
+                "function": {"name": "bash", "arguments": serde_json::json!({"command": command}).to_string()}
+            }]}, "finish_reason": null}]
+        });
+        let done = serde_json::json!({
+            "id": "chatcmpl-bash", "object": "chat.completion.chunk", "created": 1, "model": "fixture-model",
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]
+        });
+        let body = format!("data: {call}\n\ndata: {done}\n\ndata: [DONE]\n\n");
+        let mut stream = reader.into_inner();
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        // Keep accepting so later requests wait instead of failing fast.
+        for stream in listener.incoming() {
+            std::mem::forget(stream);
+        }
+    });
+    address
+}
+
+fn write_bash_provider_config(fixture: &Fixture, provider: std::net::SocketAddr) {
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve","quietStartup":true}"#,
+    )
+    .expect("settings.json");
+    let models = serde_json::json!({"providers": {"bash-fixture": {
+        "api": "openai-completions", "apiKey": "fixture-only", "baseUrl": format!("http://{provider}/v1"),
+        "models": [{"id": "fixture-model", "name": "Bash fixture", "reasoning": false, "input": ["text"],
+            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            "contextWindow": 8192, "maxTokens": 1024}]
+    }}});
+    std::fs::write(fixture.agent_dir.join("models.json"), models.to_string()).expect("models.json");
+}
+
+fn process_is_running(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(')')
+            .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))
+    })
+}
+
+/// QA r84: closing the terminal while a foreground bash tool call runs must not leave the
+/// command running after pi exits 129.
+#[test]
+fn controlling_terminal_hangup_stops_a_running_foreground_bash_command() {
+    let fixture = fixture();
+    let pid_file = fixture.work.join("payload.pid");
+    let provider = serve_one_bash_tool_call(format!("sleep 600 & echo $! > '{}'; wait", pid_file.display()));
+    write_bash_provider_config(&fixture, provider);
+    let pi = env!("CARGO_BIN_EXE_pi");
+    let mut child = pty::spawn(
+        Path::new("setsid"),
+        &["-c", pi, "--provider", "bash-fixture", "--model", "fixture-model"],
+        &agent_environment(&fixture),
+        &fixture.work,
+    );
+    child.wait_for("fixture-model", Duration::from_secs(20));
+    child.write_input("run the command\r");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let payload = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse::<i32>().ok())
+        {
+            break pid;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "bash payload did not start; output:\n{}",
+            child.output()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    child.close_master();
+    let code = child.wait(Duration::from_secs(20));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while process_is_running(payload) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let survived = process_is_running(payload);
+    if survived && let Some(pid) = rustix::process::Pid::from_raw(payload) {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+    assert_eq!(
+        code,
+        129,
+        "a hung-up controlling terminal exits 129; output:\n{}",
+        child.output()
+    );
+    assert!(
+        !survived,
+        "the foreground bash command must stop when pi exits on hangup"
+    );
+}
+
 fn assert_worker_crash(kind: &str) {
     let fixture = fixture();
     let trigger = fixture._temp.path().join("panic-now");

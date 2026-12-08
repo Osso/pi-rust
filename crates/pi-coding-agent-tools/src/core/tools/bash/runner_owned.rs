@@ -231,12 +231,33 @@ impl ForegroundBashObservation {
     }
 }
 
+/// While the tool observes a foreground runner, an exit that skips runtime disposal (dead
+/// terminal) still cancels the payload through its marker; dropped once the observation ends.
+struct ForegroundExitCancellation(std::path::PathBuf);
+
+impl ForegroundExitCancellation {
+    fn track(runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob) -> Self {
+        let marker = std::path::PathBuf::from(encode_node_utf8(
+            &crate::core::detached_bash_runner::detached_bash_foreground_cancellation_path(&runner.artifacts.directory),
+        ));
+        crate::utils::shell::track_foreground_cancellation_marker(marker.clone());
+        Self(marker)
+    }
+}
+
+impl Drop for ForegroundExitCancellation {
+    fn drop(&mut self) {
+        crate::utils::shell::untrack_foreground_cancellation_marker(&self.0);
+    }
+}
+
 pub(super) async fn observe_foreground_bash_runner(
     runner: crate::core::detached_job_runner::LaunchedDetachedBashJob,
     cwd: &JsString,
     options: &RunnerOwnedOptions,
 ) -> Result<BashRunnerResult, ToolError> {
     let observation = Arc::new(ForegroundBashObservation::default());
+    let _exit_cancellation = ForegroundExitCancellation::track(&runner);
     let _abort_subscription = observation.subscribe_cancellation(options.signal.as_ref(), &runner);
     let _detach_subscription = observation.subscribe_detach(&runner, cwd, options);
     loop {

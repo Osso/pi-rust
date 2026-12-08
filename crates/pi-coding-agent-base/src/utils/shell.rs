@@ -245,6 +245,40 @@ fn tracked_pids() -> std::sync::MutexGuard<'static, Vec<u32>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn foreground_cancellation_markers() -> std::sync::MutexGuard<'static, Vec<std::path::PathBuf>> {
+    static MARKERS: OnceLock<Mutex<Vec<std::path::PathBuf>>> = OnceLock::new();
+    MARKERS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Registers the marker file that tells a runner process to kill its foreground payload.
+pub fn track_foreground_cancellation_marker(path: std::path::PathBuf) {
+    let mut markers = foreground_cancellation_markers();
+    if !markers.contains(&path) {
+        markers.push(path);
+    }
+}
+
+pub fn untrack_foreground_cancellation_marker(path: &std::path::Path) {
+    foreground_cancellation_markers().retain(|marker| marker != path);
+}
+
+/// Creates every registered marker so runner processes stop their foreground payloads. Used when
+/// the process exits without disposing its runtime (dead terminal), which would otherwise leave
+/// foreground tool commands running after the process is gone.
+pub fn cancel_tracked_foreground_jobs() {
+    for marker in std::mem::take(&mut *foreground_cancellation_markers()) {
+        // Best effort on the way out: a missing artifact directory means the job already ended.
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(marker);
+    }
+}
+
 /// Detached children are tracked so they can be killed on parent shutdown.
 pub fn track_detached_child_pid(pid: u32) {
     let mut tracked = tracked_pids();

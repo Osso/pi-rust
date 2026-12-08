@@ -49,7 +49,8 @@ use launch_files::{bash_activation_intent_path, has_string_field, parse_json_obj
 
 pub use artifact_io::{JsonLinesChunk, append_artifact_record, fsync_directory, hash_json, read_json_lines};
 pub use launch_files::{
-    read_detached_bash_activation, request_detached_bash_foreground_cancellation, with_detached_bash_activation_intent,
+    detached_bash_foreground_cancellation_path, read_detached_bash_activation,
+    request_detached_bash_foreground_cancellation, with_detached_bash_activation_intent,
     write_detached_bash_activation, write_detached_bash_launch_manifest,
 };
 
@@ -246,7 +247,7 @@ pub async fn run_detached_bash_runner(
 ) -> Result<DetachedBashRunnerResult, DetachedBashRunnerError> {
     let manifest = wait_for_detached_bash_launch_manifest(manifest_path).await?;
     let mut payload = spawn_detached_bash_payload(&manifest)?;
-    let cancellation_path = node_join(&manifest.data.artifacts.directory, FOREGROUND_BASH_CANCELLATION_MARKER);
+    let cancellation_path = detached_bash_foreground_cancellation_path(&manifest.data.artifacts.directory);
     if !exists_sync(&cancellation_path) {
         payload.release()?;
     }

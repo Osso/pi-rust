@@ -68,8 +68,13 @@ fn remove_activation_intent(path: &JsString) -> Result<(), DetachedBashRunnerErr
 }
 
 /// Create the marker that tells the detached runner to kill a foreground Bash payload.
+/// The marker file whose presence makes the runner kill its foreground payload.
+pub fn detached_bash_foreground_cancellation_path(directory: &JsString) -> JsString {
+    node_join(directory, FOREGROUND_BASH_CANCELLATION_MARKER)
+}
+
 pub fn request_detached_bash_foreground_cancellation(directory: &JsString) -> Result<(), DetachedBashRunnerError> {
-    let path = node_join(directory, FOREGROUND_BASH_CANCELLATION_MARKER);
+    let path = detached_bash_foreground_cancellation_path(directory);
     OpenOptions::new()
         .create(true)
         .write(true)
