@@ -11,7 +11,7 @@ Frozen `interactive-mode.ts` defines these visible input results:
 - In `/tree`, the configured backward-character deletion key (including Shift+Backspace by default) removes the last whole grapheme from the search query, preserving the preceding UTF-16 text. A successful deletion clears folds and reapplies the filter; an empty query is unchanged. While the label editor is active, it receives the key instead of the search query.
 - `/tree` rows render control characters in message previews, summaries, tool-call text, labels and titles as spaces, so transcript text cannot send terminal control sequences (`interactive_components_c::tree_selector_blanks_control_characters_in_previews_and_labels`).
 - `/fork` user-message rows render control characters, including line breaks, as spaces (`components::user_message_selector_blanks_control_characters`).
-- `/fork` shows at most ten messages and fewer on short terminals (three rows per message, 15 rows kept for the header, borders and footer), so the selected message stays on screen after wrapping (QA r82; `components::user_message_selector_fits_the_terminal_with_the_selection_visible`).
+- `/fork` shows at most ten messages and fewer on short terminals (three rows per message, 15 rows kept for the header, borders and footer), so the selected message stays on screen after wrapping (QA r82; `components::user_message_selector_fits_the_terminal_with_the_selection_visible`). Known limit: the list always keeps one message and sizes itself only when `/fork` opens, so below about 18 rows, or after the terminal shrinks while `/fork` is open, the selection can scroll off (verifier, 2026-12-08), like other dialogs at 8 rows.
 
 ## Escape and compaction delivery
 
