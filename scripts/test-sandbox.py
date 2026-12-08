@@ -239,10 +239,13 @@ def launch(command):
         "/proc",
     ]
     node_inputs = [node_directory] if node_directory else []
-    # A CARGO_TARGET_DIR outside the checkout (for example a verifier worktree
-    # sharing the main checkout's target/verify) holds the test binaries; /home
-    # is a tmpfs, so it must be bound like the checkout itself.
-    target_inputs = [os.environ["CARGO_TARGET_DIR"]] if os.environ.get("CARGO_TARGET_DIR") else []
+    # An absolute CARGO_TARGET_DIR may sit outside the checkout (for example a
+    # verifier worktree sharing the main checkout's target/verify) and holds the
+    # test binaries; /home is a tmpfs, so bind it like the checkout. Cargo resolves
+    # a relative one from the workspace, which ROOT already covers, while this
+    # runner's cwd is the crate directory.
+    target_dir = os.environ.get("CARGO_TARGET_DIR", "")
+    target_inputs = [target_dir] if os.path.isabs(target_dir) else []
     for source in dict.fromkeys([ROOT, *pyrun_inputs(), *test_tools, *node_inputs, *target_inputs]):
         bind(arguments, source)
     # Parent-created literal fixture files and sockets must survive nested guards.
