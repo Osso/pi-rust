@@ -2743,6 +2743,106 @@ async fn wait_tool_claims_coordination_but_bridge_wait_leaves_mail_for_session_d
     }
 }
 
+/// QA r73: a wait that claimed 150 messages produced 14 KB of text; the 10 KB tool-output cap kept
+/// only the tail, so claimed messages were visible only in the spill file. The wait now claims only
+/// what fits, names how many stay queued, and the next wait delivers them.
+#[tokio::test]
+async fn wait_claims_only_coordination_messages_that_fit_in_the_tool_output_cap() {
+    use pi_coding_agent::core::session_control_db::{
+        EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
+        RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, enqueue_runtime_mailbox_message,
+        read_runtime_mailbox_message, register_runtime_mailbox_listener,
+    };
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let recipient = RuntimeMailboxAddress {
+        session_id: ctx.session_manager().unwrap().get_session_id(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &recipient,
+        std::process::id(),
+        Some(&test.session_path),
+        Default::default(),
+    )
+    .unwrap();
+    let mut ids = Vec::new();
+    for index in 0..60 {
+        let message = store
+            .record_outbound_session_message(
+                &pi_coding_agent::core::multi_agent_store::RecordOutboundSessionMessageInput {
+                    from_agent_id: "sender".into(),
+                    to_agent_id: "main".into(),
+                    body: format!("marker-{index:02} {}", "x".repeat(400)).into(),
+                    thread_id: None,
+                    file_refs: None,
+                },
+            )
+            .unwrap();
+        ids.push(
+            enqueue_runtime_mailbox_message(
+                &test.control_db_path,
+                &EnqueueRuntimeMailboxMessageInput {
+                    recipient_host: None,
+                    recipient: recipient.clone(),
+                    sender: RuntimeMailboxAddress {
+                        session_id: "sender-session".into(),
+                        agent_id: None,
+                    },
+                    kind: RuntimeMailboxMessageKind::Message,
+                    store_ref: RuntimeMailboxStoreRef {
+                        session_path: test.session_path.clone(),
+                        message_id: message.id.clone(),
+                    },
+                },
+            )
+            .unwrap(),
+        );
+    }
+    let status = |id| {
+        read_runtime_mailbox_message(&test.control_db_path, id)
+            .unwrap()
+            .unwrap()
+            .status
+    };
+
+    let handles = create_multi_agent_runtime_handles();
+    let first = wait_agents(&store, &handles, None, Some(&ctx)).await.unwrap();
+    let first_text = text(&first).to_utf8_lossy();
+    let claimed = first.details.unwrap()["runtimeMailboxDelivery"]["messages"]
+        .as_array()
+        .unwrap()
+        .len();
+
+    assert!(first_text.len() <= 10 * 1024, "{} bytes", first_text.len());
+    assert!((1..60).contains(&claimed), "claimed {claimed}");
+    for (index, id) in ids.iter().enumerate() {
+        let expected = if index < claimed {
+            RuntimeMailboxMessageStatus::Claimed
+        } else {
+            RuntimeMailboxMessageStatus::Pending
+        };
+        assert_eq!(status(*id), expected, "message {index}");
+        assert_eq!(
+            first_text.contains(&format!("marker-{index:02} ")),
+            index < claimed,
+            "message {index}"
+        );
+    }
+    assert!(
+        first_text.ends_with(&format!(
+            "[{} more coordination messages are queued; call wait_agent again to read them.]",
+            60 - claimed
+        )),
+        "{first_text}"
+    );
+
+    let second = wait_agents(&store, &handles, None, Some(&ctx)).await.unwrap();
+    assert!(text(&second).to_utf8_lossy().contains(&format!("marker-{claimed:02} ")));
+}
+
 #[test]
 fn waiting_for_input_notice_remains_pending_without_waking_coordination() {
     use pi_coding_agent::core::session_control_db::{

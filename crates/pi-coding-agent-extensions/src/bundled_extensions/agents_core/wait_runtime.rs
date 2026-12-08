@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pi_agent_core::AgentToolResult;
-use pi_js_compat::{js_json as json, js_json::JsString};
+use pi_js_compat::{js_json as json, js_json::JsString, js_json::encode_node_utf8};
 
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::lifecycle_coordinator::LifecycleCoordinator;
@@ -16,13 +16,14 @@ use crate::core::multi_agent_store::{
 };
 use crate::core::runtime_coordination_format::{format_runtime_mailbox_prompt, format_shared_channel_prompt};
 use crate::core::session_control_db::{
-    RuntimeMailboxAddress, SharedChannelMessage, advance_shared_channel_cursor,
+    RuntimeMailboxAddress, RuntimeMailboxMessage, SharedChannelMessage, advance_shared_channel_cursor,
     has_pending_runtime_coordination_message, is_runtime_coordination_mailbox_message,
     list_shared_channel_messages_after, read_active_multi_agent_agents, read_multi_agent_agents,
     read_shared_channel_cursor, read_shared_channel_tail, release_runtime_mailbox_message_claim,
     resolve_own_main_runtime_coordination_recipient, take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::terminal_outbox_delivery::{DeliverTerminalOutboxOptions, deliver_terminal_outbox_projections};
+use crate::core::tools::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
 
 use super::mailbox_runtime::mirror_pending_lifecycle_runtime_mailbox_messages;
 use super::shared::{
@@ -415,45 +416,93 @@ fn runtime_coordination_recipient(
     }))
 }
 
+/// Room kept for the queued-messages note under the generic tool-output cap.
+const QUEUED_NOTE_RESERVE_BYTES: usize = 128;
+
+/// Wait results pass through the generic tool-output cap, which keeps only the tail. Claim only the
+/// mailbox prompts that fit (at least one) and release the rest for the next wait, so no claimed
+/// message ends up visible only in the spill file (QA r73: 43 of 1,000 messages).
 fn take_pending_wait_coordination(
     recipient: Option<RuntimeCoordinationRecipient>,
 ) -> Result<Option<(JsString, Option<pi_js_compat::js_json::JsValue>)>, HandlerError> {
     let Some(recipient) = recipient else {
         return Ok(None);
     };
-    let mailbox_messages = take_runtime_mailbox_messages_for_delivery(
+    let mut mailbox_messages = take_runtime_mailbox_messages_for_delivery(
         &recipient.control_db_path,
         &recipient.address,
         |message| Ok(is_runtime_coordination_mailbox_message(message)),
         usize::MAX,
     )
     .map_err(|error| HandlerError::new(error.message()))?;
-    let result = (|| {
+    let formatted = (|| {
         let channel_messages = take_pending_wait_shared_channel_messages(&recipient)?;
-        let mut sections: Vec<JsString> = mailbox_messages
+        let channel_section = (!channel_messages.is_empty())
+            .then(|| format_shared_channel_prompt(&channel_messages, &recipient.address.session_id));
+        let sections: Vec<JsString> = mailbox_messages
             .iter()
             .map(|message| format_runtime_mailbox_prompt(message, &recipient.address.session_id))
             .collect::<Result<Vec<_>, _>>()
             .map_err(HandlerError::new)?;
-        if !channel_messages.is_empty() {
-            sections.push(format_shared_channel_prompt(
-                &channel_messages,
-                &recipient.address.session_id,
-            ));
-        }
-        let delivery = (!mailbox_messages.is_empty()).then(|| json!({
-            "controlDbPath": recipient.control_db_path,
-            "messages": mailbox_messages.iter().map(|message| json!({"id":message.id, "storeRef":message.store_ref})).collect::<Vec<_>>(),
-        }));
-        Ok((!sections.is_empty()).then(|| (JsString::join(sections, "\n\n"), delivery)))
+        Ok::<_, HandlerError>((sections, channel_section))
     })();
-    if result.is_err() {
-        for message in &mailbox_messages {
-            release_runtime_mailbox_message_claim(&recipient.control_db_path, message.id)
-                .map_err(|error| HandlerError::new(error.message()))?;
+    let (mut sections, channel_section) = match formatted {
+        Ok(formatted) => formatted,
+        Err(error) => {
+            release_claims(&recipient.control_db_path, &mailbox_messages)?;
+            return Err(error);
+        }
+    };
+    let budget = DEFAULT_MAX_BYTES
+        .saturating_sub(QUEUED_NOTE_RESERVE_BYTES)
+        .saturating_sub(channel_section.as_ref().map_or(0, |section| text_size(section).0 + 2));
+    let kept = count_sections_within_budget(&sections, budget, DEFAULT_MAX_LINES);
+    release_claims(&recipient.control_db_path, &mailbox_messages[kept..])?;
+    let queued = mailbox_messages.len() - kept;
+    mailbox_messages.truncate(kept);
+    sections.truncate(kept);
+    sections.extend(channel_section);
+    if queued > 0 {
+        sections.push(js_format!(
+            "[{} more coordination message{} queued; call wait_agent again to read them.]",
+            queued,
+            if queued == 1 { " is" } else { "s are" }
+        ));
+    }
+    let delivery = (!mailbox_messages.is_empty()).then(|| json!({
+        "controlDbPath": recipient.control_db_path,
+        "messages": mailbox_messages.iter().map(|message| json!({"id":message.id, "storeRef":message.store_ref})).collect::<Vec<_>>(),
+    }));
+    Ok((!sections.is_empty()).then(|| (JsString::join(sections, "\n\n"), delivery)))
+}
+
+fn release_claims(control_db_path: &JsString, messages: &[RuntimeMailboxMessage]) -> Result<(), HandlerError> {
+    for message in messages {
+        release_runtime_mailbox_message_claim(control_db_path, message.id)
+            .map_err(|error| HandlerError::new(error.message()))?;
+    }
+    Ok(())
+}
+
+/// UTF-8 bytes and lines of one section, as the tool-output cap counts them.
+fn text_size(text: &JsString) -> (usize, usize) {
+    let bytes = encode_node_utf8(text);
+    (bytes.len(), bytes.matches('\n').count() + 1)
+}
+
+/// How many leading sections, joined by blank lines, fit in `max_bytes` and `max_lines`; at least one.
+fn count_sections_within_budget(sections: &[JsString], max_bytes: usize, max_lines: usize) -> usize {
+    let (mut bytes, mut lines) = (0, 0);
+    for (index, section) in sections.iter().enumerate() {
+        let (section_bytes, section_lines) = text_size(section);
+        let separator = if index == 0 { (0, 0) } else { (2, 1) };
+        bytes += section_bytes + separator.0;
+        lines += section_lines + separator.1;
+        if index > 0 && (bytes > max_bytes || lines > max_lines) {
+            return index;
         }
     }
-    result
+    sections.len()
 }
 
 fn take_pending_wait_shared_channel_messages(
