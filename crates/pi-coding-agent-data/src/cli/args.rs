@@ -685,8 +685,8 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
   --list-models [search]         List available models (with optional fuzzy search)
   --refresh-models               Refresh the cached OpenRouter model catalog and exit
   --verbose                      Force verbose startup (overrides quietStartup setting)
-  --approve, -a                  Trust project-local files for this run
-  --no-approve, -na              Ignore project-local files for this run
+  --approve, -a                  Trust project {config_dir_name} resources and skills for this run
+  --no-approve, -na              Skip project {config_dir_name} resources and skills (not AGENTS.md)
   --offline                      Disable startup network operations (same as PI_OFFLINE=1)
   --help, -h                     Show this help
   --version, -v                  Show version number

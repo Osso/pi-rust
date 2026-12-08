@@ -692,6 +692,7 @@ fn prints_help_with_and_without_extension_flags() {
         "  --no-tools, -nt                Disable all tools except end_turn by default (built-in and extension)\n"
     ));
     assert!(!help.contains("Extension CLI Flags:"));
+    assert!(help.contains("  --no-approve, -na              Skip project .pi resources and skills (not AGENTS.md)\n"));
     assert!(help.contains("\n  pi --exclude-tools ask_questions\n"));
     assert!(help.ends_with(concat!(
         "  grep   - Search file contents (read-only, on by default)\n",

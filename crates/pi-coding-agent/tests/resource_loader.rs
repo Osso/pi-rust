@@ -506,6 +506,44 @@ fn startup_warns_when_context_candidate_stat_is_denied() {
     );
 }
 
+/// Project trust gates `.pi` resources and project skill directories, not context files.
+#[tokio::test]
+async fn untrusted_project_loads_context_files_but_not_project_skills() {
+    let temp = TempDir::new().unwrap();
+    let agent_dir = temp.path().join("agent");
+    let cwd = temp.path().join("project");
+    std::fs::create_dir_all(cwd.join(".agents/skills/local")).unwrap();
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::write(cwd.join("AGENTS.md"), "Project instructions.").unwrap();
+    std::fs::write(cwd.join("AGENTS.local.md"), "Local notes.").unwrap();
+    std::fs::write(
+        cwd.join(".agents/skills/local/SKILL.md"),
+        "---\nname: local\ndescription: Project skill.\n---\nBody.\n",
+    )
+    .unwrap();
+
+    let untrusted = loader(&cwd, &agent_dir, false);
+    untrusted.reload().await.unwrap();
+    let contents: Vec<JsString> = untrusted
+        .get_agents_files()
+        .agents_files
+        .iter()
+        .map(|file| file.content.clone())
+        .collect();
+    assert_eq!(contents, vec!["Project instructions.", "Local notes."]);
+    assert!(untrusted.get_skills().skills.is_empty());
+
+    let trusted = loader(&cwd, &agent_dir, true);
+    trusted.reload().await.unwrap();
+    let names: Vec<JsString> = trusted
+        .get_skills()
+        .skills
+        .iter()
+        .map(|skill| skill.name.clone())
+        .collect();
+    assert_eq!(names, vec!["local"]);
+}
+
 #[tokio::test]
 async fn no_context_files_skips_all_discovery() {
     let temp = TempDir::new().unwrap();

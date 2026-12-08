@@ -4,6 +4,8 @@ Project trust controls whether project-local resources can run without user revi
 
 ## What it must do
 
+- [x] Trust gates only the project `<configDir>/` resources (`settings.json`, `extensions`, `skills`, `prompts`, `themes`, `rules`, `SYSTEM.md`, `APPEND_SYSTEM.md`) and project `.agents`/`.codex`/`.claude` skill directories. Context files (`AGENTS.md`, `AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`) always load; `--no-context-files` disables them. `--help` describes `--approve`/`--no-approve` with this narrower scope (QA round 79). Tests: `resource_loader::untrusted_project_loads_context_files_but_not_project_skills`, `args::prints_help_with_and_without_extension_flags`.
+
 - [x] Detect project skill directories in both the canonical and logical ancestor paths of a symlinked working directory.
 - [x] Exclude user skill directories when the working directory reaches them through a symlink.
 - [x] The startup trust prompt, the parent-folder option label and the `/trust` selector (cwd and saved decision) show control characters in paths as spaces, so a folder name cannot send terminal control sequences. Saved decisions keep the real path.
