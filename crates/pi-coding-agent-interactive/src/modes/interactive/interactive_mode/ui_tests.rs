@@ -8076,6 +8076,40 @@ async fn changing_thinking_visibility_updates_the_streaming_component() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn showing_thinking_reveals_a_delta_received_while_hidden() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, _faux, _temp) = build_mode().await;
+            let _events = start(&mode).await;
+            mode.set_thinking_block_hidden(true);
+            let empty = faux_assistant_message("", Default::default());
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                message: AgentMessage::Assistant(Box::new(empty.clone())),
+            }));
+            let mut partial = empty;
+            partial.content = vec![pi_ai::types::AssistantContent::Thinking(
+                pi_ai::types::ThinkingContent::new("late reasoning"),
+            )];
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageUpdate {
+                message: AgentMessage::Assistant(Box::new(partial.clone())),
+                assistant_message_event: Box::new(pi_ai::types::AssistantMessageEvent::ThinkingDelta {
+                    content_index: 0,
+                    delta: "late reasoning".into(),
+                    partial,
+                }),
+            }));
+            let tail = || JsString::join(mode.transcript_tail_container.borrow_mut().render(80), "\n");
+            assert!(!tail().contains("late reasoning"), "{:?}", tail());
+
+            mode.set_thinking_block_hidden(false);
+            let visible = tail();
+            assert!(visible.contains("late reasoning"), "{visible:?}");
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn message_end_moves_the_streaming_component_into_the_chat_container() {
     let local = tokio::task::LocalSet::new();
     local

@@ -241,12 +241,13 @@ impl InteractiveMode {
     }
 
     pub(super) fn handle_message_update_display(&self, message: &AgentMessage, visible_delta: bool) {
-        if !visible_delta {
-            return;
-        }
         let streaming = self.interaction.streaming_component.borrow().clone();
         if let (Some(streaming), AgentMessage::Assistant(assistant)) = (streaming, message) {
+            // Keep the snapshot current even for hidden deltas so a visibility toggle shows them.
             *self.interaction.streaming_message.borrow_mut() = Some((**assistant).clone());
+            if !visible_delta {
+                return;
+            }
             if let Some(component_value) = streaming
                 .borrow_mut()
                 .as_any_mut()
