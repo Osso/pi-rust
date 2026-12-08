@@ -333,11 +333,29 @@ const KITTY_PREFIX: &str = "\x1b_G";
 const ITERM2_PREFIX: &str = "\x1b]1337;File=";
 
 pub fn is_image_line(line: impl Into<pi_js_compat::js_json::JsString>) -> bool {
-    let line = line.into();
-    line.starts_with(KITTY_PREFIX)
-        || line.starts_with(ITERM2_PREFIX)
-        || line.contains(KITTY_PREFIX)
-        || line.contains(ITERM2_PREFIX)
+    has_image_sequence(line.into().units())
+}
+
+/// Whether the UTF-16 line contains a Kitty or iTerm2 image sequence. One pass over escape
+/// characters; renderers call it on every line of every frame.
+pub(crate) fn has_image_sequence(units: &[u16]) -> bool {
+    units_contain_escape_sequence(units, KITTY_PREFIX) || units_contain_escape_sequence(units, ITERM2_PREFIX)
+}
+
+/// Whether `units` contains `sequence`, an ASCII string that starts with ESC.
+pub(crate) fn units_contain_escape_sequence(units: &[u16], sequence: &str) -> bool {
+    let sequence = sequence.as_bytes();
+    units
+        .iter()
+        .enumerate()
+        .filter(|(_, unit)| **unit == 0x1b)
+        .any(|(index, _)| {
+            units.len() - index >= sequence.len()
+                && units[index..index + sequence.len()]
+                    .iter()
+                    .zip(sequence)
+                    .all(|(unit, byte)| *unit == u16::from(*byte))
+        })
 }
 
 /// Generate a Kitty image ID in the signed 32-bit range `[1, 0x7fffffff]`.

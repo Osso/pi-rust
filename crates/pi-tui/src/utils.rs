@@ -335,22 +335,27 @@ pub fn get_osc8_link_at_column(line: impl Into<JsString>, column: usize) -> Opti
 pub fn normalize_terminal_output(value: impl Into<JsString>) -> JsString {
     let value = value.into();
     let mut normalized = Vec::with_capacity(value.units().len());
+    normalize_terminal_units_into(value.units(), &mut normalized);
+    JsString::from_utf16(normalized)
+}
+
+/// [`normalize_terminal_output`] for UTF-16 units, appending to `out` without allocating per escape code.
+pub(crate) fn normalize_terminal_units_into(units: &[u16], out: &mut Vec<u16>) {
     let mut index = 0;
-    while index < value.len() {
-        if let Some(ansi) = ansi_code_at(&value, index) {
-            normalized.extend_from_slice(ansi.code.units());
-            index += ansi.length;
+    while index < units.len() {
+        if let Some(end) = ansi_end_at(units, index) {
+            out.extend_from_slice(&units[index..end]);
+            index = end;
             continue;
         }
-        match value.units()[index] {
-            0x0009 => normalized.extend([0x0020, 0x0020, 0x0020]),
-            0x0e33 => normalized.extend([0x0e4d, 0x0e32]),
-            0x0eb3 => normalized.extend([0x0ecd, 0x0eb2]),
-            unit => normalized.push(unit),
+        match units[index] {
+            0x0009 => out.extend([0x0020, 0x0020, 0x0020]),
+            0x0e33 => out.extend([0x0e4d, 0x0e32]),
+            0x0eb3 => out.extend([0x0ecd, 0x0eb2]),
+            unit => out.push(unit),
         }
         index += 1;
     }
-    JsString::from_utf16(normalized)
 }
 
 /// Check if a character is whitespace (ECMAScript `\s`).

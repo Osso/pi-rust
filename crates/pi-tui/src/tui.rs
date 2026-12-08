@@ -19,8 +19,13 @@ use crate::terminal_colors::{
     RgbColor, TerminalColorScheme, is_osc11_background_color_response, parse_osc11_background_color,
     parse_terminal_color_scheme_report,
 };
-use crate::terminal_image::{delete_kitty_image, get_capabilities, is_image_line, set_cell_dimensions};
-use crate::utils::{extract_segments, normalize_terminal_output, slice_by_column, slice_with_width, visible_width};
+use crate::terminal_image::{
+    delete_kitty_image, get_capabilities, has_image_sequence, set_cell_dimensions, units_contain_escape_sequence,
+};
+use crate::utils::{
+    extract_segments, normalize_terminal_output, normalize_terminal_units_into, slice_by_column, slice_with_width,
+    visible_width,
+};
 
 mod event_processing;
 mod frame_commit;
@@ -1246,7 +1251,7 @@ pub fn composite_tui_line(
     overlay_width: usize,
     total_width: usize,
 ) -> JsString {
-    if is_image_line(base_line) {
+    if has_image_sequence(base_line.units()) {
         return base_line.clone();
     }
     let after_start = start_col + overlay_width;
@@ -1714,7 +1719,12 @@ impl TuiRenderer {
         {
             let frame = self.frame.borrow();
             let start = rect.row.max(0) as usize;
-            if frame.previous_lines.iter().skip(start).any(is_image_line) {
+            if frame
+                .previous_lines
+                .iter()
+                .skip(start)
+                .any(|line| has_image_sequence(line.units()))
+            {
                 return None;
             }
         }
@@ -1961,10 +1971,11 @@ impl TuiRenderer {
     }
 
     fn prepare_flow_render_region_lines(lines: &[JsString], width: usize) -> Option<Vec<JsString>> {
-        if lines
-            .iter()
-            .any(|line| line.contains(CURSOR_MARKER) || is_image_line(line) || visible_width(line) > width)
-        {
+        if lines.iter().any(|line| {
+            units_contain_escape_sequence(line.units(), CURSOR_MARKER)
+                || has_image_sequence(line.units())
+                || visible_width(line) > width
+        }) {
             return None;
         }
         let mut lines = lines.to_vec();
@@ -1982,7 +1993,7 @@ impl TuiRenderer {
             let end = (rect.row as usize + rect.height).min(frame.previous_lines.len());
             frame.previous_lines[start.min(end)..end].to_vec()
         };
-        if previous_lines.iter().any(is_image_line) {
+        if previous_lines.iter().any(|line| has_image_sequence(line.units())) {
             return false;
         }
         let Some(component) = state.borrow().component.clone() else {
@@ -2049,10 +2060,11 @@ impl TuiRenderer {
     }
 
     fn prepare_render_region_lines(&self, lines: &[JsString], rect: RenderRegionRect) -> Option<Vec<JsString>> {
-        if lines
-            .iter()
-            .any(|line| line.contains(CURSOR_MARKER) || is_image_line(line) || visible_width(line) > rect.width)
-        {
+        if lines.iter().any(|line| {
+            units_contain_escape_sequence(line.units(), CURSOR_MARKER)
+                || has_image_sequence(line.units())
+                || visible_width(line) > rect.width
+        }) {
             return None;
         }
         let mut lines = self.apply_fixed_cells_to_region(lines, rect.row);
@@ -2130,7 +2142,7 @@ impl RendererApi for TuiRenderer {
         self.base.set_rendering(true);
         let mut new_lines = self.base.render_children(width);
         self.base.set_rendering(false);
-        new_lines = self.base.apply_fixed_cells(&new_lines);
+        new_lines = self.base.apply_fixed_cells(new_lines);
         if self.base.has_overlay_entries() {
             new_lines = self.base.composite_overlays(new_lines, width, height);
         }

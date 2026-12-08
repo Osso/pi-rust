@@ -18,7 +18,7 @@ use pi_js_compat::js_json::JsString;
 
 use super::padded_lines::render_padded_lines;
 use crate::terminal_controls::strip_terminal_controls;
-use crate::terminal_image::{get_capabilities, hyperlink, is_image_line};
+use crate::terminal_image::{get_capabilities, has_image_sequence, hyperlink};
 use crate::text_units::grapheme_ranges;
 use crate::tui::Component;
 use crate::utils::{apply_background_to_line, visible_width, wrap_text_with_ansi};
@@ -230,7 +230,7 @@ impl Markdown {
             .unwrap_or_else(|| self.render_token(token, width, next_type, None))
             .into_iter()
             .flat_map(|line| {
-                if is_image_line(&line) {
+                if has_image_sequence(line.units()) {
                     vec![line]
                 } else {
                     wrap_text_with_ansi(&line, width)
@@ -264,7 +264,7 @@ impl Markdown {
         let mut content_lines: Vec<JsString> = Vec::new();
 
         for line in padded.lines {
-            if is_image_line(&line) {
+            if has_image_sequence(line.units()) {
                 content_lines.push(line);
                 continue;
             }

@@ -130,12 +130,23 @@ impl TuiBase {
         }
     }
 
+    /// Normalize every non-image line and end it with [`SEGMENT_RESET`], dropping cursor markers.
+    /// Runs on every line of every frame, so the common line takes one pass and one allocation.
     pub(crate) fn apply_line_resets(lines: &mut [JsString]) {
         for line in lines.iter_mut() {
-            if !is_image_line(&*line) {
+            let units = line.units();
+            if has_image_sequence(units) {
+                continue;
+            }
+            if units_contain_escape_sequence(units, CURSOR_MARKER) {
                 let without_cursor_markers = line.replace(CURSOR_MARKER, "");
                 *line = normalize_terminal_output(&without_cursor_markers) + SEGMENT_RESET;
+                continue;
             }
+            let mut normalized = Vec::with_capacity(units.len() + SEGMENT_RESET.len());
+            normalize_terminal_units_into(units, &mut normalized);
+            normalized.extend(SEGMENT_RESET.encode_utf16());
+            *line = JsString::from_utf16(normalized);
         }
     }
 
@@ -154,13 +165,9 @@ impl TuiBase {
         None
     }
 
-    pub(super) fn apply_fixed_cells(&self, lines: &[JsString]) -> Vec<JsString> {
-        let cells = self.fixed_cells();
-        if cells.is_empty() {
-            return lines.to_vec();
-        }
-        let mut result = lines.to_vec();
-        for state in cells {
+    pub(super) fn apply_fixed_cells(&self, lines: Vec<JsString>) -> Vec<JsString> {
+        let mut result = lines;
+        for state in self.fixed_cells() {
             let state = state.borrow();
             if state.disposed || state.value.is_empty() {
                 continue;

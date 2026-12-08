@@ -200,7 +200,7 @@ fn render_rows_with_prefix(lines: &[JsString], row_prefix: &str, max_rows: usize
             output.push_str("\r\n");
         }
         let line = &lines[index];
-        let reserved_rows = if is_image_line(line) {
+        let reserved_rows = if has_image_sequence(line.units()) {
             get_kitty_image_reserved_rows(lines, index, lines.len() - 1)
         } else {
             1
@@ -390,7 +390,9 @@ fn commit_full_or_repaint(
         )
     {
         let visible_end = (upward as usize + height).min(new_lines.len());
-        let has_images = new_lines[upward as usize..visible_end].iter().any(is_image_line);
+        let has_images = new_lines[upward as usize..visible_end]
+            .iter()
+            .any(|line| has_image_sequence(line.units()));
         if has_images {
             log_redraw(
                 base,
@@ -583,7 +585,7 @@ fn commit_offscreen_change(
         .get(viewport_start..)
         .unwrap_or_default()
         .iter()
-        .any(is_image_line);
+        .any(|line| has_image_sequence(line.units()));
     if viewport_has_images {
         if !allow_full_render {
             return false;
@@ -735,7 +737,7 @@ fn append_changed_frame_rows(
             buffer.push_str("\r\n");
         }
         let line = &new_lines[index as usize];
-        let image = is_image_line(line);
+        let image = has_image_sequence(line.units());
         let image_reserved_rows = if image {
             get_kitty_image_reserved_rows(new_lines, index as usize, render_end as usize)
         } else {

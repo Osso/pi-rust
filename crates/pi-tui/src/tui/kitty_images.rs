@@ -72,7 +72,7 @@ pub(super) fn get_kitty_image_reserved_rows(lines: &[JsString], index: usize, ma
     let mut reserved_rows = 1;
     while reserved_rows < max_rows {
         let line = lines.get(index + reserved_rows).cloned().unwrap_or_default();
-        if is_image_line(&line) || visible_width(&line) > 0 {
+        if has_image_sequence(line.units()) || visible_width(&line) > 0 {
             break;
         }
         reserved_rows += 1;
@@ -129,7 +129,7 @@ pub(super) fn patch_fixed_cell_line(
     value: &JsString,
     has_line_reset: bool,
 ) -> Option<JsString> {
-    if is_image_line(line) {
+    if has_image_sequence(line.units()) {
         return None;
     }
     let raw_line = if has_line_reset && line.ends_with(SEGMENT_RESET) {
