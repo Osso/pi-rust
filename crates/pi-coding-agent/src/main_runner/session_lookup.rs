@@ -20,12 +20,9 @@ pub fn find_local_session_by_exact_id(
     session_dir: Option<&JsString>,
     control_db_path: Option<&JsString>,
 ) -> Result<Option<ResolvedSession>, JsString> {
-    let local_sessions =
-        SessionManager::list(cwd, session_dir, None, control_db_path).map_err(|error| error.message().clone())?;
-    Ok(local_sessions
-        .into_iter()
-        .find(|session| &session.id == session_id)
-        .map(|session| ResolvedSession::Local(session.path)))
+    SessionManager::find_project_session_path_by_id(session_id, cwd, session_dir, control_db_path)
+        .map(|path| path.map(ResolvedSession::Local))
+        .map_err(|error| error.message().clone())
 }
 
 /// `sessionBelongsToProject`.

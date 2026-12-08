@@ -1,4 +1,6 @@
 use super::*;
+use crate::core::resident_session::is_resident_session_identity;
+use crate::core::session_control_db::list_active_session_metadata_by_id;
 
 #[derive(Clone, Copy)]
 pub(super) struct MetadataScope<'a> {
@@ -22,10 +24,7 @@ pub(super) fn session_info_from_metadata(metadata: &SessionMetadata) -> SessionI
     }
 }
 
-pub(super) fn list_metadata_sessions(
-    control_db_path: &JsString,
-    scope: MetadataScope<'_>,
-) -> Result<Vec<SessionInfo>, SessionManagerError> {
+fn resolve_metadata_scope(scope: MetadataScope<'_>) -> Result<ResumeSessionMetadataOptions, SessionManagerError> {
     let cwd = scope.cwd.filter(|cwd| !cwd.is_empty()).map(resolve).transpose()?;
     let session_path_prefix = scope
         .dir
@@ -38,17 +37,76 @@ pub(super) fn list_metadata_sessions(
             Ok::<_, SessionManagerError>(prefix)
         })
         .transpose()?;
-    let options = ResumeSessionMetadataOptions {
+    Ok(ResumeSessionMetadataOptions {
         archived: scope.archived,
         cwd,
         session_path_prefix,
-    };
+    })
+}
+
+pub(super) fn list_metadata_sessions(
+    control_db_path: &JsString,
+    scope: MetadataScope<'_>,
+) -> Result<Vec<SessionInfo>, SessionManagerError> {
+    let options = resolve_metadata_scope(scope)?;
     Ok(list_resume_session_metadata(control_db_path, &options)
         .map_err(control_db_error)?
         .into_iter()
         .map(|metadata| session_info_from_metadata(&metadata))
         .filter(|session| !is_resident_session(session))
         .collect())
+}
+
+pub(super) fn find_metadata_session_path_by_id(
+    control_db_path: &JsString,
+    id: &JsString,
+    cwd: &JsString,
+    dir: &JsString,
+) -> Result<Option<JsString>, SessionManagerError> {
+    let options = resolve_metadata_scope(MetadataScope {
+        cwd: Some(cwd),
+        dir: Some(dir),
+        archived: false,
+    })?;
+    let sessions = list_active_session_metadata_by_id(control_db_path, id).map_err(control_db_error)?;
+    Ok(sessions
+        .into_iter()
+        .filter(|session| options.cwd.as_ref().is_none_or(|cwd| session.cwd == *cwd))
+        .filter(|session| {
+            options
+                .session_path_prefix
+                .as_ref()
+                .is_none_or(|prefix| session.session_path.starts_with(prefix))
+        })
+        .find(|session| !is_resident_session_identity(&session.id, &session.session_path))
+        .map(|session| session.session_path))
+}
+
+pub(super) fn resolve_project_session_dir(
+    cwd: &JsString,
+    custom_session_dir: Option<&JsString>,
+) -> Result<JsString, SessionManagerError> {
+    match custom_session_dir {
+        Some(dir) => resolve(dir),
+        None => get_default_session_dir_path(cwd, &get_agent_dir()?),
+    }
+}
+
+pub(super) fn backfill_project_session_index(
+    control_db_path: &JsString,
+    dir: &JsString,
+    has_custom_session_dir: bool,
+    progress: Option<&mut dyn FnMut(usize, usize)>,
+) -> Result<(), SessionManagerError> {
+    if has_custom_session_dir {
+        return backfill_session_index(control_db_path, dir, |indexed_paths| {
+            list_sessions_from_dir(dir, progress, Some(indexed_paths))
+        });
+    }
+    let root = get_sessions_dir()?;
+    backfill_session_index(control_db_path, &root, |indexed_paths| {
+        list_default_session_root(progress, Some(indexed_paths))
+    })
 }
 
 pub(super) fn backfill_session_index(

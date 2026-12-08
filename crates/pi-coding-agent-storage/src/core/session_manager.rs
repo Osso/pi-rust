@@ -526,21 +526,9 @@ impl SessionManager {
         control_db_path: Option<&JsString>,
     ) -> Result<Vec<SessionInfo>, SessionManagerError> {
         let custom_session_dir = session_dir.filter(|dir| !dir.is_empty());
-        let dir = match custom_session_dir {
-            Some(dir) => resolve(dir)?,
-            None => get_default_session_dir_path(cwd, &get_agent_dir()?)?,
-        };
+        let dir = resolve_project_session_dir(cwd, custom_session_dir)?;
         if let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) {
-            if custom_session_dir.is_some() {
-                backfill_session_index(control_db_path, &dir, |indexed_paths| {
-                    list_sessions_from_dir(&dir, progress, Some(indexed_paths))
-                })?;
-            } else {
-                let root = get_sessions_dir()?;
-                backfill_session_index(control_db_path, &root, |indexed_paths| {
-                    list_default_session_root(progress, Some(indexed_paths))
-                })?;
-            }
+            backfill_project_session_index(control_db_path, &dir, custom_session_dir.is_some(), progress)?;
             return list_metadata_sessions(
                 control_db_path,
                 MetadataScope {
@@ -559,6 +547,26 @@ impl SessionManager {
         sessions.retain(|session| !is_resident_session(session));
         sort_session_infos(&mut sessions);
         Ok(sessions)
+    }
+
+    /// Find a local active session by its exact ID, including sub-agent sessions.
+    pub fn find_project_session_path_by_id(
+        id: &JsString,
+        cwd: &JsString,
+        session_dir: Option<&JsString>,
+        control_db_path: Option<&JsString>,
+    ) -> Result<Option<JsString>, SessionManagerError> {
+        let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) else {
+            let sessions = Self::list(cwd, session_dir, None, None)?;
+            return Ok(sessions
+                .into_iter()
+                .find(|session| &session.id == id)
+                .map(|session| session.path));
+        };
+        let custom_session_dir = session_dir.filter(|dir| !dir.is_empty());
+        let dir = resolve_project_session_dir(cwd, custom_session_dir)?;
+        backfill_project_session_index(control_db_path, &dir, custom_session_dir.is_some(), None)?;
+        find_metadata_session_path_by_id(control_db_path, id, cwd, &dir)
     }
 
     /// List archived sessions across all project directories.

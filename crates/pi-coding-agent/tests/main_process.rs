@@ -1757,6 +1757,48 @@ fn direct_rpc_pyrun_calls_follow_session_id_rules_without_a_session_file() {
 }
 
 #[test]
+fn exact_session_id_reopens_persisted_cli_subagent_without_duplicate() {
+    use serde_json::json;
+
+    let fixture = fixture();
+    let port = spawn_sse_server(SSE_BODY.to_owned());
+    write_models(&fixture, port);
+    let session_dir = fixture.agent_dir.join("sessions");
+    let session_dir_arg = session_dir.to_str().expect("session directory path");
+    let parent_id = "cg-parent-4301";
+    let child_id = "cg-confirm-child";
+    let common = ["--offline", "--approve", "--session-dir", session_dir_arg];
+    let model = ["--model", "demo/demo-model", "--api-key", "test"];
+    for (id, args) in [(parent_id, &[][..]), (child_id, &["--subagent-of", parent_id][..])] {
+        let args = [&common[..], &model, &["--session-id", id], args, &["-p", id]].concat();
+        let output = run_rust(&fixture, &args);
+        assert_eq!(output.code, 0, "{id}: {}", output.stderr);
+    }
+
+    let transcript_suffix = format!("_{child_id}.jsonl");
+    let child_transcripts = || {
+        std::fs::read_dir(&session_dir)
+            .expect("session directory")
+            .map(|entry| entry.expect("session file").path())
+            .filter(|path| path.to_string_lossy().ends_with(&transcript_suffix))
+            .collect::<Vec<_>>()
+    };
+    let original_transcripts = child_transcripts();
+    assert_eq!(original_transcripts.len(), 1, "{original_transcripts:?}");
+    let original_path = original_transcripts[0].to_str().expect("child transcript path");
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command.args(common).args(["--mode", "rpc", "--session-id", child_id]);
+    let mut rpc = spawn_rpc_command(&fixture, command);
+    rpc.send(json!({"id": "state", "type": "get_state"}));
+    let state = rpc.response("state");
+    assert_eq!(state["success"], true, "{state}");
+    assert_eq!(state["data"]["sessionId"], child_id, "{state}");
+    assert_eq!(state["data"]["sessionFile"], original_path, "{state}");
+    assert_eq!(child_transcripts(), original_transcripts);
+}
+
+#[test]
 fn session_id_prefix_opens_and_restores_an_archived_session() {
     use pi_coding_agent::core::session_control_db::get_control_db_path;
     use pi_coding_agent::core::session_manager::SessionManager;
