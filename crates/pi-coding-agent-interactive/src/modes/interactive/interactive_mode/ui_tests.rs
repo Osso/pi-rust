@@ -36,6 +36,17 @@ use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOption
 
 /// A stored session name with ESC and BEL must not reach the terminal as a control sequence:
 /// the title, footer, `/name` and `/session` show each control character as a space.
+#[tokio::test(flavor = "current_thread")]
+async fn tool_waiting_message_blanks_control_characters_in_the_tool_name() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, _faux, _temp) = build_mode().await;
+            let message = mode.get_tool_waiting_message("x\u{1b}]2;Y\u{7}z", None, false);
+            assert_eq!(message, "Waiting for tool: x ]2;Y z...");
+        })
+        .await;
+}
+
 #[test]
 fn terminal_title_blanks_control_characters_in_the_directory_name() {
     let app = &crate::config::package_config().app_title;

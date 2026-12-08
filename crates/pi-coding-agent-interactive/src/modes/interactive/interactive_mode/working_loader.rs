@@ -136,7 +136,11 @@ impl InteractiveMode {
         let base_message = if tool_name == "bash" {
             "Waiting for command...".into()
         } else {
-            pi_js_compat::js_format!("Waiting for tool: {}...", tool_name)
+            // Tool names come from model tool calls; control characters show as spaces.
+            pi_js_compat::js_format!(
+                "Waiting for tool: {}...",
+                pi_tui::utils::blank_control_characters(&tool_name)
+            )
         };
         if !show_elapsed {
             return base_message;
