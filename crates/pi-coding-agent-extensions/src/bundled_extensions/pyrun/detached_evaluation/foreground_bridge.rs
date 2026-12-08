@@ -22,14 +22,18 @@ fn take_pending_restart_request(request_id: &JsString) -> bool {
 }
 
 /// Answers every pending `pi.restart` request with `{"started": true}` before the session is
-/// replaced, so the Pyrun evaluation that asked for the restart can finish.
+/// replaced, so the Pyrun evaluation that asked for the restart can finish. A failed write does
+/// not stop the remaining answers; the first failure is returned.
 pub(crate) fn answer_pending_restart_requests() -> Result<(), HandlerError> {
     let pending = std::mem::take(&mut *pending_restart_requests());
+    let mut first_error = None;
     for (response_path, request_id) in pending {
         let body = json!({"requestId": request_id, "result": {"started": true}});
-        append_artifact_record(&response_path, &body).map_err(|error| HandlerError::new(error.to_string()))?;
+        if let Err(error) = append_artifact_record(&response_path, &body) {
+            first_error.get_or_insert_with(|| HandlerError::new(error.to_string()));
+        }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 pub(super) struct ForegroundBridgeRequests {
@@ -90,6 +94,15 @@ async fn respond_to_foreground_bridge_request(
         .cloned()
         .unwrap_or_default();
     let params = request.get("params").cloned().unwrap_or(Value::Null);
+    let tool_call_id = input
+        .tool_call_id
+        .as_ref()
+        .map(|id| {
+            id.to_utf8().map_err(|_| {
+                HandlerError::new("Persisted Pyrun provider tool-call ID contains an unpaired UTF-16 unit")
+            })
+        })
+        .transpose()?;
     let is_restart = method == "restart";
     if is_restart {
         pending_restart_requests().push((runner.bridge_response_path.clone(), request_id.to_owned()));
@@ -98,15 +111,7 @@ async fn respond_to_foreground_bridge_request(
         super::super::runner::PiRequest { method, params },
         input.ctx.clone(),
         input.signal.clone(),
-        input
-            .tool_call_id
-            .as_ref()
-            .map(|id| {
-                id.to_utf8().map_err(|_| {
-                    HandlerError::new("Persisted Pyrun provider tool-call ID contains an unpaired UTF-16 unit")
-                })
-            })
-            .transpose()?,
+        tool_call_id,
     )
     .await;
     if is_restart && !take_pending_restart_request(request_id) {
