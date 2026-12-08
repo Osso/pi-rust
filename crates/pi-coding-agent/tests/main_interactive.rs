@@ -632,6 +632,32 @@ fn resume_picker_uses_stderr_when_stdout_is_redirected() {
     assert!(stderr.contains("\x1b[?2004l"), "missing terminal cleanup: {stderr:?}");
 }
 
+#[test]
+fn resume_refuses_a_picker_drawn_on_a_redirected_stream() {
+    let fixture = fixture();
+    write_resume_picker_fixture(&fixture);
+    let stdout_path = fixture.work.join("resume.stdout");
+    let stderr_path = fixture.work.join("resume.stderr");
+    // JSON mode owns stdout, so the picker would draw on stderr, which is a file here.
+    let mut child = crate::shared_pty::spawn_with_redirects(
+        Path::new(env!("CARGO_BIN_EXE_pi")),
+        &["--mode", "json", "--resume", "hello"],
+        &agent_environment(&fixture),
+        &fixture.work,
+        Some(std::fs::File::create(&stdout_path).expect("stdout file")),
+        Some(std::fs::File::create(&stderr_path).expect("stderr file")),
+    );
+    let code = child.wait(Duration::from_secs(20));
+
+    let stderr = std::fs::read_to_string(&stderr_path).expect("read stderr");
+    assert_eq!(code, 1, "stderr: {stderr:?}");
+    assert!(
+        stderr.contains("--resume needs an interactive terminal; pass --session <id> instead"),
+        "stderr: {stderr:?}"
+    );
+    assert!(!stderr.contains("resume-pick-test"), "stderr: {stderr:?}");
+}
+
 // Send Escape after the picker renders, even if a regression sends it to the file.
 fn wait_for_picker_on_either_stream(child: &crate::shared_pty::PtyChild, answer: &Path) {
     let deadline = Instant::now() + Duration::from_secs(20);

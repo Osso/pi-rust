@@ -38,6 +38,18 @@ pub fn spawn_with_stdout(
     cwd: &Path,
     stdout: Option<File>,
 ) -> PtyChild {
+    spawn_with_redirects(binary, args, environment, cwd, stdout, None)
+}
+
+/// Spawn with stdin on the pty and optional stdout and stderr redirects.
+pub fn spawn_with_redirects(
+    binary: &Path,
+    args: &[&str],
+    environment: &[(String, String)],
+    cwd: &Path,
+    stdout: Option<File>,
+    stderr: Option<File>,
+) -> PtyChild {
     let winsize = nix::pty::Winsize {
         ws_row: 40,
         ws_col: 120,
@@ -52,13 +64,14 @@ pub fn spawn_with_stdout(
     let master = File::from(openpty.master);
     let slave = File::from(openpty.slave);
     let stdout = stdout.unwrap_or_else(|| slave.try_clone().expect("clone slave for stdout"));
+    let stderr = stderr.unwrap_or_else(|| slave.try_clone().expect("clone slave for stderr"));
     let mut command = Command::new(binary);
     command
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::from(slave.try_clone().expect("clone slave for stdin")))
         .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(slave.try_clone().expect("clone slave for stderr")));
+        .stderr(Stdio::from(stderr));
     for (name, value) in environment {
         command.env(name, value);
     }

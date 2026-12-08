@@ -115,6 +115,15 @@ fn open_picker_selection(
 }
 
 /// `selectSession(...)` with the process terminal and environment.
+/// Whether the stream the session picker draws on (see `select_session_for_process`) is a terminal.
+fn picker_output_is_terminal() -> bool {
+    if is_stdout_taken_over() {
+        std::io::stderr().is_terminal()
+    } else {
+        std::io::stdout().is_terminal()
+    }
+}
+
 async fn select_session_for_process(
     cwd: &JsString,
     session_dir: Option<&JsString>,
@@ -134,6 +143,7 @@ async fn select_session_for_process(
     let validate_selection =
         Arc::new(move |path: &JsString| open_picker_selection(path, selection_dir.as_ref(), selection_db.as_ref()));
     let env: BTreeMap<String, String> = pi_js_compat::process_env::vars().into_iter().collect();
+    // Print and JSON modes own stdout, so the picker draws on stderr.
     let terminal = if is_stdout_taken_over() {
         pi_tui::terminal::ProcessTerminal::with_output(Box::new(std::io::stderr()))
     } else {
@@ -224,7 +234,7 @@ pub async fn create_session_manager(
     }
 
     if parsed.resume.is_some_and(|value| value) {
-        if !std::io::stdin().is_terminal() {
+        if !std::io::stdin().is_terminal() || !picker_output_is_terminal() {
             return Err(
                 CallbackError::from("--resume needs an interactive terminal; pass --session <id> instead").into(),
             );
