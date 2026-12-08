@@ -225,6 +225,24 @@ pub fn visible_width(value: impl Into<JsString>) -> usize {
     grapheme_widths(clean.units()).sum()
 }
 
+/// Replace C0, DEL and C1 control characters with spaces, so stored text such as a session name
+/// cannot start a terminal control sequence when it is displayed.
+pub fn blank_control_characters(value: &JsString) -> JsString {
+    JsString::from_utf16(
+        value
+            .units()
+            .iter()
+            .map(|&unit| {
+                if unit < 0x20 || (0x7f..=0x9f).contains(&unit) {
+                    0x20
+                } else {
+                    unit
+                }
+            })
+            .collect(),
+    )
+}
+
 /// Remove ANSI, OSC, and APC control sequences while preserving visible text.
 pub fn strip_terminal_sequences(value: impl Into<JsString>) -> JsString {
     let value = value.into();

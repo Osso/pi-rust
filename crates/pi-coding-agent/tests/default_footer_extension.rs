@@ -234,6 +234,30 @@ async fn footer_renders_raw_session_and_selected_agent_names() {
 }
 
 #[tokio::test]
+async fn footer_blanks_control_characters_in_the_session_name() {
+    let mut session = session_with_usage(0.0, 0.0, 0.0);
+    session
+        .set_session_name(Some(&JsString::from("evil\u{1b}]2;PWNED\u{7}tail")), None)
+        .unwrap();
+    let fixture = fixture(session, None, Some(test_model(false))).await;
+    let footer = create_default_footer_component(DefaultFooterComponentInput {
+        ctx: fixture.harness.context(),
+        footer_data: fixture.footer_data,
+        theme: current_theme_if_initialized().unwrap().into(),
+        get_agent_counts: None,
+        get_selected_agent: None,
+        get_pull_request: None,
+        get_reply_speed: None,
+    });
+    let lines = footer.render_checked(240).unwrap();
+    assert!(!lines[0].contains("\u{1b}]2;"), "{:?}", lines[0]);
+    assert_eq!(
+        strip_ansi(&lines[0]),
+        JsString::from("/tmp/project (main) • evil ]2;PWNED tail")
+    );
+}
+
+#[tokio::test]
 async fn footer_renders_cost_rounding_boundaries() {
     for (cost, expected) in [
         (0.0, None),

@@ -527,7 +527,11 @@ fn format_session_info(stats: &crate::core::agent_session::SessionStats, name: O
     with_theme(|theme| {
         let mut info = js_format!("{}\n\n", theme.bold("Session Info"));
         if let Some(name) = name.filter(|name| !name.is_empty()) {
-            info.push_str(&js_format!("{} {}\n", theme.fg(ThemeColor::Dim, "Name:"), name));
+            info.push_str(&js_format!(
+                "{} {}\n",
+                theme.fg(ThemeColor::Dim, "Name:"),
+                pi_tui::utils::blank_control_characters(name)
+            ));
         }
         info.push_str(&js_format!(
             "{} {}\n",

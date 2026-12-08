@@ -34,6 +34,31 @@ use crate::core::resource_loader::StaticResourceLoader;
 use crate::core::session_manager::SessionManager;
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 
+/// A stored session name with ESC and BEL must not reach the terminal as a control sequence:
+/// the title, footer, `/name` and `/session` show each control character as a space.
+#[tokio::test(flavor = "current_thread")]
+async fn session_name_control_characters_are_blanked_on_screen() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, terminal, _faux, _temp) = build_mode().await;
+            let name = JsString::from("evil\u{1b}]2;PWNED\u{7}tail");
+            mode.handle_name_command(&name).unwrap();
+            mode.update_terminal_title();
+            let title = terminal.borrow().titles.last().cloned().unwrap();
+            assert!(title.contains("evil ]2;PWNED tail"), "{title:?}");
+
+            mode.handle_name_command(&JsString::default()).unwrap();
+            let chat = JsString::join(mode.chat_container.borrow_mut().render(100), "\n");
+            let info = format_session_info(&mode.session().get_session_stats(), Some(&name));
+            let footer = JsString::join(mode.footer.borrow_mut().render(200), "\n");
+            for screen in [chat, info, footer] {
+                assert!(screen.contains("evil ]2;PWNED tail"), "{screen:?}");
+                assert!(!screen.contains("\u{1b}]2;"), "{screen:?}");
+            }
+        })
+        .await;
+}
+
 #[test]
 fn session_info_displays_grouped_fractional_tokens_with_js_rounding() {
     use crate::core::agent_session::{SessionStats, SessionTokenStats};

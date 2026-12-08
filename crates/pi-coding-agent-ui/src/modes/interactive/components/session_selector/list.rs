@@ -443,14 +443,7 @@ impl SessionList {
         let prefix = Self::build_tree_prefix(node);
         let has_name = session.name.as_ref().is_some_and(|name| !name.is_empty());
         let display_text = session.name.clone().unwrap_or_else(|| session.first_message.clone());
-        let normalized_message = JsString::from_utf16(
-            display_text
-                .units()
-                .iter()
-                .map(|unit| if *unit < 0x20 || *unit == 0x7f { 0x20 } else { *unit })
-                .collect(),
-        )
-        .trim();
+        let normalized_message = pi_tui::utils::blank_control_characters(&display_text).trim();
         let age = format_session_date(session.modified, now);
         let message_count = session.message_count.to_string();
         let mut right_part = js_format!("{} {}", message_count, age);

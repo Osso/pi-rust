@@ -344,7 +344,10 @@ fn format_pwd_line(input: &DefaultFooterComponentInput, width: usize, theme: &Th
     if let Some(session_manager) = session.session_manager.as_ref()
         && let Some(session_name) = session_manager.get_session_name()
     {
-        parts.push(theme.fg(ThemeColor::Dim, js_format!("• {}", session_name)));
+        parts.push(theme.fg(
+            ThemeColor::Dim,
+            js_format!("• {}", pi_tui::utils::blank_control_characters(&session_name)),
+        ));
     }
     let line = JsString::join(parts, " ");
     Ok(truncate(&line, width, &theme.fg(ThemeColor::Dim, "...")))

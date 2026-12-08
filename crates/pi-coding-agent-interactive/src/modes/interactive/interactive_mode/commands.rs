@@ -458,7 +458,10 @@ impl InteractiveMode {
             let current = session.session_manager().get_session_name();
             if let Some(current) = current.filter(|name| !name.is_empty()) {
                 self.append_command_output(with_theme(|theme| {
-                    theme.fg(ThemeColor::Dim, &js_format!("Session name: {}", current))
+                    theme.fg(
+                        ThemeColor::Dim,
+                        &js_format!("Session name: {}", pi_tui::utils::blank_control_characters(&current)),
+                    )
                 }));
             } else {
                 self.show_warning("Usage: /name <name>");
@@ -474,7 +477,10 @@ impl InteractiveMode {
         self.append_command_output(with_theme(|theme| {
             theme.fg(
                 ThemeColor::Dim,
-                &js_format!("Session name set: {}", stored.as_ref().unwrap_or(&name)),
+                &js_format!(
+                    "Session name set: {}",
+                    pi_tui::utils::blank_control_characters(stored.as_ref().unwrap_or(&name))
+                ),
             )
         }));
         self.ui.request_render();

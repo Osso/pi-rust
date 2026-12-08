@@ -267,7 +267,7 @@ impl FooterComponent {
             pwd = js_format!("{} ({})", pwd, branch);
         }
         if let Some(session_name) = session_data.session_name.as_ref().filter(|name| !name.is_empty()) {
-            pwd = js_format!("{} • {}", pwd, session_name);
+            pwd = js_format!("{} • {}", pwd, pi_tui::utils::blank_control_characters(session_name));
         }
 
         pwd

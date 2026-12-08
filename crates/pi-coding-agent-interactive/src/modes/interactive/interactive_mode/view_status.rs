@@ -164,7 +164,7 @@ impl InteractiveMode {
             js_format!(
                 "{} - {} - {}",
                 crate::config::package_config().app_title,
-                name,
+                pi_tui::utils::blank_control_characters(&name),
                 basename
             )
         } else {
