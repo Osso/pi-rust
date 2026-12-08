@@ -663,29 +663,7 @@ impl AgentSessionRuntime {
             return Ok(SessionTransitionResult { cancelled: true });
         }
         let previous_session_file = self.session().session_file();
-        let control_db_path = self.current_session_control_db_path()?;
-        let restored_path =
-            crate::core::session_archive_storage::restore_archived_session(&control_db_path, session_path)
-                .map_err(CallbackError::from)?;
-        let mut session_manager = SessionManager::open_with_control_db(
-            &restored_path,
-            None,
-            options.cwd_override.as_ref(),
-            Some(&control_db_path),
-        )
-        .map_err(CallbackError::from)?;
-        session_manager
-            .set_metadata_control_db_path(
-                Some(&control_db_path),
-                SetMetadataControlDbPathOptions {
-                    cwd_override: options.cwd_override.clone(),
-                    ..Default::default()
-                },
-            )
-            .map_err(CallbackError::from)?;
-        assert_session_cwd_exists(&session_manager, &self.cwd())?;
-        assert_main_session_runtime_available(&control_db_path, session_manager.get_session_id())
-            .map_err(CallbackError::from)?;
+        let session_manager = self.open_switch_target(session_path, options.cwd_override.as_ref())?;
         let cwd = session_manager.get_cwd().to_owned();
         self.teardown_current(
             SessionShutdownReason::Resume,
@@ -717,6 +695,35 @@ impl AgentSessionRuntime {
         self.apply(result);
         self.finish_session_replacement(options.with_session).await?;
         Ok(SessionTransitionResult { cancelled: false })
+    }
+
+    /// Restores the target from its archive if needed and opens it, refusing a missing cwd or a
+    /// session another live Pi process owns.
+    fn open_switch_target(
+        &self,
+        session_path: &JsString,
+        cwd_override: Option<&JsString>,
+    ) -> Result<SessionManager, CallbackError> {
+        let control_db_path = self.current_session_control_db_path()?;
+        let restored_path =
+            crate::core::session_archive_storage::restore_archived_session(&control_db_path, session_path)
+                .map_err(CallbackError::from)?;
+        let mut session_manager =
+            SessionManager::open_with_control_db(&restored_path, None, cwd_override, Some(&control_db_path))
+                .map_err(CallbackError::from)?;
+        session_manager
+            .set_metadata_control_db_path(
+                Some(&control_db_path),
+                SetMetadataControlDbPathOptions {
+                    cwd_override: cwd_override.cloned(),
+                    ..Default::default()
+                },
+            )
+            .map_err(CallbackError::from)?;
+        assert_session_cwd_exists(&session_manager, &self.cwd())?;
+        assert_main_session_runtime_available(&control_db_path, session_manager.get_session_id())
+            .map_err(CallbackError::from)?;
+        Ok(session_manager)
     }
 
     fn current_session_control_db_path(&self) -> Result<JsString, CallbackError> {
