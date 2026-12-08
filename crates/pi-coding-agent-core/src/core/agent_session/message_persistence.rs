@@ -95,7 +95,12 @@ impl AgentSession {
         }
     }
 
+    /// Records the reply that `pi control last` prints. A standalone worker (`--no-supervisor`)
+    /// keeps no shared control state, so it leaves the supervised sessions' reply in place.
     pub(super) fn write_last_assistant_control_message(&self, message: &AssistantMessage) {
+        if self.inner.no_supervisor {
+            return;
+        }
         let content = get_assistant_message_text(message).trim();
         if content.is_empty() {
             return;

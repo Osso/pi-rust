@@ -87,5 +87,9 @@ fn real_main_cli_forwards_standalone_flag_without_orchestration_or_persistence()
             .query_row("SELECT COUNT(*) FROM runtime_mailbox_listeners", [], |row| row.get(0))
             .unwrap();
         assert_eq!(listeners, 0, "standalone main must not advertise a runtime listener");
+        let last_messages: i64 = connection
+            .query_row("SELECT COUNT(*) FROM last_message", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(last_messages, 0, "standalone main must not replace `pi control last`");
     }
 }
