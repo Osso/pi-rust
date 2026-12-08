@@ -257,6 +257,7 @@ pub(crate) struct CommitFrame<'a> {
     pub(crate) height: usize,
     pub(crate) allow_full_render: bool,
     pub(crate) repaint_viewport: bool,
+    pub(crate) update_scrollback: bool,
 }
 
 pub(crate) fn commit_rendered_frame(
@@ -344,6 +345,7 @@ fn commit_full_or_repaint(
         height,
         allow_full_render,
         repaint_viewport,
+        update_scrollback,
     } = *frame;
     if state.previous_lines.is_empty() && !width_changed && !height_changed {
         log_redraw(base, "first render", 0, new_lines.len(), height);
@@ -353,28 +355,21 @@ fn commit_full_or_repaint(
         full_render(base, state, new_lines, cursor_pos, width, height, false);
         return Some(true);
     }
-    if width_changed {
-        log_redraw(
-            base,
-            &format!("terminal width changed ({} -> {width})", state.previous_width),
-            state.previous_lines.len(),
-            new_lines.len(),
-            height,
-        );
-        if !allow_full_render {
-            return Some(false);
-        }
-        full_render(base, state, new_lines, cursor_pos, width, height, true);
-        return Some(true);
-    }
-    if height_changed && !base.is_termux_session() {
-        log_redraw(
-            base,
-            &format!("terminal height changed ({} -> {height})", state.previous_height),
-            state.previous_lines.len(),
-            new_lines.len(),
-            height,
-        );
+    let rebuild_reason = if width_changed {
+        Some(format!("terminal width changed ({} -> {width})", state.previous_width))
+    } else if height_changed && !base.is_termux_session() {
+        Some(format!(
+            "terminal height changed ({} -> {height})",
+            state.previous_height
+        ))
+    } else if update_scrollback && scrollback_rows_changed(&state.previous_lines, new_lines, prev_viewport_top as usize)
+    {
+        Some("scrollback update requested".to_owned())
+    } else {
+        None
+    };
+    if let Some(reason) = rebuild_reason {
+        log_redraw(base, &reason, state.previous_lines.len(), new_lines.len(), height);
         if !allow_full_render {
             return Some(false);
         }
@@ -427,6 +422,11 @@ fn commit_full_or_repaint(
         return Some(true);
     }
     None
+}
+
+fn scrollback_rows_changed(previous: &[JsString], next: &[JsString], viewport_top: usize) -> bool {
+    let scrollback_end = viewport_top.min(previous.len());
+    next.get(..scrollback_end) != Some(&previous[..scrollback_end])
 }
 
 fn find_changed_frame_lines(previous_lines: &[JsString], new_lines: &[JsString]) -> (i64, i64, bool) {

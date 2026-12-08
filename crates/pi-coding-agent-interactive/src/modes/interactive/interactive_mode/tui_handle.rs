@@ -115,6 +115,12 @@ impl InteractiveTuiHandle {
         }
     }
 
+    pub(super) fn request_scrollback_update(&self) {
+        match self.renderer() {
+            Renderer::Main(tui) => tui.request_scrollback_update(),
+        }
+    }
+
     pub fn request_component_render(&self, component: &ComponentRef) -> Result<bool, CallbackError> {
         match self.renderer() {
             Renderer::Main(tui) => tui.request_component_render(component),

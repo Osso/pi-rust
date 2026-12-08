@@ -102,14 +102,18 @@ impl InteractiveMode {
 
     pub(super) fn set_tools_expanded(&self, expanded: bool) -> Result<(), CallbackError> {
         self.tool_output_expanded.set(expanded);
-        self.expand_active_header()?;
+        let header_has_expansion = self.expand_active_header()?;
         let resources = self.loaded_resources_container.borrow().children().to_vec();
         let chat = self.chat_container.borrow().children().to_vec();
         let pending = self.pending_messages_container.borrow().children().to_vec();
         for child in resources.iter().chain(&chat).chain(&pending) {
             expand_component(child, expanded);
         }
-        self.ui.request_render();
+        if header_has_expansion {
+            self.ui.request_scrollback_update();
+        } else {
+            self.ui.request_render();
+        }
         Ok(())
     }
 

@@ -1455,6 +1455,7 @@ pub struct TuiRenderer {
     frame: RefCell<RenderFrameState>,
     cached_cursor_position: Cell<Option<CursorPosition>>,
     viewport_render_requested: Cell<bool>,
+    scrollback_update_requested: Cell<bool>,
 }
 
 impl TuiRenderer {
@@ -1473,6 +1474,7 @@ impl TuiRenderer {
             frame: RefCell::new(RenderFrameState::default()),
             cached_cursor_position: Cell::new(None),
             viewport_render_requested: Cell::new(false),
+            scrollback_update_requested: Cell::new(false),
         });
         let trait_object: Rc<dyn RendererApi> = renderer.clone();
         renderer.base.install_renderer(Rc::downgrade(&trait_object));
@@ -1508,6 +1510,12 @@ impl TuiRenderer {
             state,
             writer: RegionWriter::Immediate(Rc::downgrade(self)),
         }
+    }
+
+    /// Request a render that rebuilds terminal scrollback if its rows changed.
+    pub fn request_scrollback_update(&self) {
+        self.scrollback_update_requested.set(true);
+        self.base.request_render(false);
     }
 
     pub fn request_component_render(&self, component: &ComponentRef) -> Result<bool, CallbackError> {
@@ -1688,6 +1696,7 @@ impl TuiRenderer {
                 height,
                 allow_full_render: false,
                 repaint_viewport: false,
+                update_scrollback: false,
             },
         )? {
             return Ok(false);
@@ -2141,6 +2150,7 @@ impl RendererApi for TuiRenderer {
                 height,
                 allow_full_render: true,
                 repaint_viewport,
+                update_scrollback: self.scrollback_update_requested.replace(false),
             },
         )? {
             self.cached_cursor_position.set(cursor_pos);

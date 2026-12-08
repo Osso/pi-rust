@@ -705,23 +705,24 @@ impl InteractiveMode {
         Ok(())
     }
 
-    pub(super) fn apply_header_expansion(&self, header: &MountedHeader) -> Result<(), CallbackError> {
-        if let Some(set_expanded) = &header.set_expanded {
-            set_expanded(self.tool_output_expanded.get())?;
-        }
-        Ok(())
+    pub(super) fn apply_header_expansion(&self, header: &MountedHeader) -> Result<bool, CallbackError> {
+        let Some(set_expanded) = &header.set_expanded else {
+            return Ok(false);
+        };
+        set_expanded(self.tool_output_expanded.get())?;
+        Ok(true)
     }
 
-    pub(super) fn expand_active_header(&self) -> Result<(), CallbackError> {
+    pub(super) fn expand_active_header(&self) -> Result<bool, CallbackError> {
         let header = self
             .custom_header
             .borrow()
             .clone()
             .or_else(|| self.built_in_header.borrow().clone());
-        if let Some(header) = header {
-            self.apply_header_expansion(&header)?;
+        match header {
+            Some(header) => self.apply_header_expansion(&header),
+            None => Ok(false),
         }
-        Ok(())
     }
 
     pub(super) fn show_extension_custom(

@@ -11742,6 +11742,58 @@ async fn startup_header_hints_respect_expansion_quiet_verbose_and_keybindings() 
         .await;
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn ctrl_o_updates_startup_header_in_scrollback() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use crate::core::{resource_loader::LoadedAgentsFiles, system_prompt::ContextFile};
+
+            const ROWS: usize = 28;
+            const COMPACT_HINT: &str = "escape interrupt";
+            const FIRST_EXPANDED_HINT: &str = "escape to interrupt";
+            const LAST_EXPANDED_HINT: &str = "drop files to attach";
+            let loader = Arc::new(StaticResourceLoader {
+                agents_files: LoadedAgentsFiles {
+                    agents_files: vec![ContextFile {
+                        path: "/fixture/CLAUDE.md".into(),
+                        content: "# Project context".into(),
+                    }],
+                },
+                ..StaticResourceLoader::default()
+            });
+            let (mode, terminal, _faux, _temp) = build_mode_with_loader(loader, Some(vec![])).await;
+            terminal.borrow_mut().columns = 25;
+            terminal.borrow_mut().rows = ROWS;
+            let _events = start_ui(&mode).await;
+            mode.show_warning("Fixture diagnostic\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8");
+            mode.ui.flush_pending_renders().unwrap();
+
+            let startup = encode_node_utf8(&terminal.borrow().output());
+            let rows: Vec<_> = startup.lines().collect();
+            let (scrollback, viewport) = rows.split_at(rows.len().saturating_sub(ROWS));
+            assert!(scrollback.iter().any(|row| row.contains(COMPACT_HINT)), "{startup}");
+            assert!(viewport.iter().any(|row| row.contains("CLAUDE.md")), "{startup}");
+
+            for (first_hint, absent_hint) in [(FIRST_EXPANDED_HINT, COMPACT_HINT), (COMPACT_HINT, FIRST_EXPANDED_HINT)]
+            {
+                terminal.borrow_mut().writes.clear();
+                terminal.borrow_mut().send_input("\x0f");
+                mode.ui.process_events();
+                mode.ui.flush_pending_renders().unwrap();
+                let output = encode_node_utf8(&terminal.borrow().output());
+                assert!(
+                    output.contains("CLAUDE.md"),
+                    "context resource was not redrawn: {output:?}"
+                );
+                assert!(output.contains(first_hint), "missing {first_hint:?}: {output:?}");
+                assert!(!output.contains(absent_hint), "{output:?}");
+                assert_eq!(output.contains(LAST_EXPANDED_HINT), first_hint == FIRST_EXPANDED_HINT);
+            }
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 fn assert_header_expansion_children(mode: &InteractiveMode, expanded: bool) {
     let suffix = if expanded { "expanded" } else { "collapsed" };
     assert_eq!(
