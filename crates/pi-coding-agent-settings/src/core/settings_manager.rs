@@ -389,27 +389,38 @@ impl SettingsManager {
         self.settings.get("supervisorModel").and_then(Value::as_string)
     }
 
+    /// The configured `approvalPolicy`; without one, the policy of a configured `approvalPreset`,
+    /// so a preset saved on its own (for example `never-ask-deny`) is enforced as shown.
     pub fn get_approval_policy(&self) -> ApprovalPolicy {
+        if !self.approval_policy_is_set()
+            && let Some(preset) = self.configured_approval_preset()
+        {
+            return find_approval_preset(preset).policy;
+        }
         normalize_approval_policy(enum_literal(self.settings.get("approvalPolicy")).as_deref())
     }
 
     pub fn get_approval_preset(&self) -> ApprovalPresetName {
         let policy = self.get_approval_policy();
-        let policy_is_set = self
-            .settings
+        match self.configured_approval_preset() {
+            Some(preset) if !self.approval_policy_is_set() || find_approval_preset(preset).policy == policy => preset,
+            _ => approval_preset_for_policy(policy),
+        }
+    }
+
+    fn approval_policy_is_set(&self) -> bool {
+        self.settings
             .get("approvalPolicy")
             .and_then(Value::as_string)
-            .is_some_and(|value| !value.is_empty());
-        let preset = self
-            .settings
+            .is_some_and(|value| !value.is_empty())
+    }
+
+    fn configured_approval_preset(&self) -> Option<ApprovalPresetName> {
+        self.settings
             .get("approvalPreset")
             .and_then(Value::as_string)
             .filter(|preset| is_approval_preset_name(preset))
-            .and_then(|preset| ApprovalPresetName::parse(&preset.to_utf8().ok()?));
-        match preset {
-            Some(preset) if !policy_is_set || find_approval_preset(preset).policy == policy => preset,
-            _ => approval_preset_for_policy(policy),
-        }
+            .and_then(|preset| ApprovalPresetName::parse(&preset.to_utf8().ok()?))
     }
 
     pub fn set_approval_policy(&mut self, policy: ApprovalPolicy) {

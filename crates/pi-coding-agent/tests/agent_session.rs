@@ -6324,6 +6324,48 @@ async fn no_approval_authority_preserves_never_and_auto_approve_policies() {
     }
 }
 
+/// A settings file that names only `approvalPreset` (no `approvalPolicy`) applies that preset's
+/// policy: `never-ask-deny` blocks the call instead of letting it run unreviewed.
+#[tokio::test]
+async fn approval_preset_without_a_policy_applies_the_preset_policy() {
+    for (preset, expected_text) in [("never-ask-deny", None), ("auto-approve", Some("original"))] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().to_str().unwrap().to_owned();
+        let runtime = extension_support::runtime();
+        let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+        settings.insert(JsString::from("approvalPreset"), JsValue::from(json!(preset)));
+        let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let fixture = fixture_with_tool_approval_extensions(
+            settings,
+            FixtureOverrides {
+                cwd: Some(cwd.into()),
+                extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                    extensions: Vec::new(),
+                    errors: Vec::new(),
+                    runtime,
+                }),
+                ..Default::default()
+            },
+            Arc::clone(&executed),
+        )
+        .await;
+        set_tool_approval_responses(&fixture, "original");
+
+        fixture
+            .session
+            .prompt("run", PromptOptions::default())
+            .await
+            .expect("prompt");
+
+        assert_eq!(
+            *executed.lock().unwrap(),
+            expected_text.into_iter().map(JsString::from).collect::<Vec<_>>(),
+            "preset={preset}"
+        );
+        fixture.session.dispose();
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Thinking-phase deadline
 // ---------------------------------------------------------------------------

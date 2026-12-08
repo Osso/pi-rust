@@ -426,6 +426,28 @@ fn approval_policy_defaults_and_persists_presets() {
 }
 
 #[test]
+fn approval_policy_follows_a_preset_saved_without_a_policy() {
+    use pi_coding_agent::core::permissions::policy::ApprovalPolicy;
+    for (preset, expected) in [
+        ("ask-me", ApprovalPolicy::OnRequest),
+        ("llm-approved-deny", ApprovalPolicy::OnRequest),
+        ("never-ask-deny", ApprovalPolicy::Never),
+        ("auto-approve", ApprovalPolicy::AutoApprove),
+    ] {
+        let manager = SettingsManager::in_memory(
+            settings(json!({"approvalPreset": preset})),
+            SettingsManagerCreateOptions::default(),
+        );
+        assert_eq!(manager.get_approval_policy(), expected, "preset={preset}");
+    }
+    let explicit = SettingsManager::in_memory(
+        settings(json!({"approvalPreset": "never-ask-deny", "approvalPolicy": "auto-approve"})),
+        SettingsManagerCreateOptions::default(),
+    );
+    assert_eq!(explicit.get_approval_policy(), ApprovalPolicy::AutoApprove);
+}
+
+#[test]
 fn legacy_llm_approved_preset_migrates_to_deny() {
     let manager = SettingsManager::in_memory(
         settings(json!({"approvalPreset": "llm-approved"})),
