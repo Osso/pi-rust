@@ -176,7 +176,10 @@ pub fn get_project_trust_options(
     }];
     if let Some(parent_path) = get_project_trust_parent_path(cwd)? {
         options.push(ProjectTrustOption {
-            label: js_format!("Trust parent folder ({})", parent_path),
+            label: js_format!(
+                "Trust parent folder ({})",
+                pi_tui::utils::blank_control_characters(&parent_path)
+            ),
             trusted: true,
             updates: vec![
                 ProjectTrustUpdate {

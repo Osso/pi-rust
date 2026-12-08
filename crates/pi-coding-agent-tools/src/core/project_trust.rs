@@ -53,11 +53,11 @@ pub struct ResolveProjectTrustedOptions<'a> {
     pub on_extension_error: Option<&'a (dyn Fn(JsString) + Send + Sync)>,
 }
 
-/// `formatProjectTrustPrompt`.
+/// `formatProjectTrustPrompt`. Control characters in the folder path show as spaces.
 pub fn format_project_trust_prompt(cwd: &JsString) -> JsString {
     js_format!(
         "Trust project folder?\n{}\n\nThis allows pi to load {} settings and resources, install missing project packages, and execute project extensions.",
-        cwd,
+        pi_tui::utils::blank_control_characters(cwd),
         package_config().config_dir_name
     )
 }

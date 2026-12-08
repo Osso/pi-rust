@@ -78,3 +78,13 @@ fn project_prompt_keeps_raw_cwd_units() {
     let raw = JsString::from_utf16(vec![0xd800]);
     assert!(pi_coding_agent::core::project_trust::format_project_trust_prompt(&raw).contains(&raw));
 }
+
+#[test]
+fn project_prompt_blanks_control_characters_in_the_cwd() {
+    let prompt =
+        pi_coding_agent::core::project_trust::format_project_trust_prompt(&JsString::from("/work/a\u{1b}]2;X\u{7}b"));
+    assert!(
+        prompt.starts_with("Trust project folder?\n/work/a ]2;X b\n\n"),
+        "{prompt:?}"
+    );
+}

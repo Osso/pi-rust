@@ -202,6 +202,20 @@ fn trust_options_describe_each_choice() {
 }
 
 #[test]
+fn trust_option_labels_blank_control_characters_in_the_parent_path() {
+    let temp = temp_dir("control-parent");
+    let parent = temp.join("p\u{1b}]2;X\u{7}q");
+    let cwd = parent.join("project");
+    fs::create_dir_all(&cwd).unwrap();
+    let canonical_parent = std::fs::canonicalize(&parent).unwrap().display().to_string();
+    let options = get_project_trust_options(&JsString::from(&s(&cwd)), false).unwrap();
+    let shown_parent = canonical_parent.replace(['\u{1b}', '\u{7}'], " ");
+    assert_eq!(options[1].label, format!("Trust parent folder ({shown_parent})"));
+    // The saved decision keeps the real path.
+    assert_eq!(options[1].updates[0].path, JsString::from(canonical_parent.as_str()));
+}
+
+#[test]
 fn trust_requiring_resources_are_detected_from_project_layouts() {
     let temp = temp_dir("resources");
     let project = temp.join("project");

@@ -6,6 +6,7 @@ Project trust controls whether project-local resources can run without user revi
 
 - [x] Detect project skill directories in both the canonical and logical ancestor paths of a symlinked working directory.
 - [x] Exclude user skill directories when the working directory reaches them through a symlink.
+- [x] The startup trust prompt, the parent-folder option label and the `/trust` selector (cwd and saved decision) show control characters in paths as spaces, so a folder name cannot send terminal control sequences. Saved decisions keep the real path.
 
 ## How it works
 
@@ -18,6 +19,9 @@ Project trust controls whether project-local resources can run without user revi
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/trust_manager.rs::trust_resources_check_logical_ancestors_of_symlinked_cwds`
+- `crates/pi-coding-agent/tests/trust_manager.rs::trust_option_labels_blank_control_characters_in_the_parent_path`
+- `crates/pi-coding-agent/tests/lossless_project_trust.rs::project_prompt_blanks_control_characters_in_the_cwd`
+- `crates/pi-coding-agent/tests/raw_error_consumer_components.rs::trust_selector_blanks_control_characters_in_paths`
 
 ## Known gaps (current cycle)
 

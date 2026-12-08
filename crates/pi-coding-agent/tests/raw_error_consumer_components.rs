@@ -430,3 +430,30 @@ async fn auth_storage_reads_and_writes_raw_credentials_without_scalar_projection
         Some(raw)
     );
 }
+
+/// Paths in the trust selector cannot drive the terminal: control characters show as spaces.
+#[test]
+fn trust_selector_blanks_control_characters_in_paths() {
+    use pi_coding_agent::{
+        core::trust_manager::{ProjectTrustDecision, ProjectTrustStoreEntry},
+        modes::interactive::components::trust_selector::*,
+    };
+    init_theme();
+    let path = JsString::from("/tmp/a\u{1b}]2;X\u{7}b");
+    let mut selector = TrustSelectorComponent::new(TrustSelectorOptions {
+        cwd: path.clone(),
+        saved_decision: Some(ProjectTrustStoreEntry {
+            path,
+            decision: ProjectTrustDecision::Trusted,
+        }),
+        project_trusted: true,
+        on_select: Rc::new(|_| {}),
+        on_cancel: Rc::new(|| {}),
+    })
+    .unwrap();
+    let rendered = JsString::join(selector.render(120), "\n");
+    assert!(!rendered.contains("\u{1b}]2;"), "{rendered:?}");
+    let plain = pi_tui::utils::strip_terminal_sequences(rendered);
+    assert!(plain.contains("/tmp/a ]2;X b"), "{plain:?}");
+    assert!(plain.contains("Saved decision: trusted (/tmp/a ]2;X b)"), "{plain:?}");
+}

@@ -62,10 +62,10 @@ impl TrustSelectorComponent {
         let saved_decision = options.saved_decision.clone();
         let saved_text = js_format!(
             "Saved decision: {}",
-            format_decision(
+            pi_tui::utils::blank_control_characters(&format_decision(
                 trust_options.first().and_then(|option| option.saved_path.as_ref()),
                 saved_decision.as_ref(),
-            )
+            ))
         );
         let session_text = js_format!(
             "Current session: {}",
@@ -86,7 +86,7 @@ impl TrustSelectorComponent {
                 0,
             )),
             component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Muted, &options.cwd)),
+                with_theme(|theme| theme.fg(ThemeColor::Muted, pi_tui::utils::blank_control_characters(&options.cwd))),
                 1,
                 0,
             )),
