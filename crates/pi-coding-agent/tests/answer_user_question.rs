@@ -122,11 +122,17 @@ fn user_questions_are_listed_by_date_then_descending_id() {
     let second = post("second");
     let third = post("third");
     let db = Connection::open(&db_path).unwrap();
-    for (id, date) in [
-        (first, "2026-12-05T10:00:00.000Z"),
-        (second, "2026-12-05T09:00:00.000Z"),
-        (third, "2026-12-05T10:00:00.000Z"),
-    ] {
+    // Dates stay inside the three-day question retention window.
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let hour_ago = pi_coding_agent::utils::iso_time::format_iso_millis(now - 3_600_000);
+    let two_hours_ago = pi_coding_agent::utils::iso_time::format_iso_millis(now - 7_200_000);
+    for (id, date) in [(first, &hour_ago), (second, &two_hours_ago), (third, &hour_ago)] {
         db.execute(
             "UPDATE user_questions SET created_at = ? WHERE id = ?",
             params![date, id],
