@@ -102,6 +102,7 @@ fn prints_debug_command_help_successfully() {
             &["debug", "--help"][..],
             &["debug", "attach", "--help"],
             &["debug", "attach", "-h"],
+            &["debug", "attach", "--help", "extra"],
         ] {
             harness.stdout.lock().unwrap().clear();
             let outcome = handle_debug_command(&args(argv), &harness).await.unwrap();

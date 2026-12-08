@@ -85,7 +85,7 @@ pub async fn handle_debug_command(
         });
     }
 
-    let attach_help = args.len() == 3 && args[1] == "attach" && super::is_help_flag(args.get(2));
+    let attach_help = args.get(1).is_some_and(|sub| sub == "attach") && super::is_help_flag(args.get(2));
     if (args.len() == 2 && super::is_help_flag(args.get(1))) || attach_help {
         dependencies.stdout(&USAGE.into());
         return Ok(DebugCommandOutcome::handled(Some(0)));
