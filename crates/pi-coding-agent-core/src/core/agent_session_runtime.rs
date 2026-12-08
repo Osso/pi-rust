@@ -651,16 +651,16 @@ impl AgentSessionRuntime {
         session_path: &JsString,
         options: SwitchSessionOptions,
     ) -> Result<SessionTransitionResult, CallbackError> {
+        // Opening a missing path would create an empty session and rebind the index entry to it.
+        let transcript = crate::core::session_transcript::read_session_transcript_path(session_path);
+        if !pi_js_compat::node_fs::exists_sync(&transcript) {
+            return Err((JsString::from("Session not found: ") + session_path).into());
+        }
         if self
             .emit_before_switch(SessionSwitchReason::Resume, Some(session_path.to_owned()))
             .await
         {
             return Ok(SessionTransitionResult { cancelled: true });
-        }
-        // Opening a missing path would create an empty session and rebind the index entry to it.
-        let transcript = crate::core::session_transcript::read_session_transcript_path(session_path);
-        if !pi_js_compat::node_fs::exists_sync(&transcript) {
-            return Err((JsString::from("Session not found: ") + session_path).into());
         }
         let previous_session_file = self.session().session_file();
         let control_db_path = self.current_session_control_db_path()?;
