@@ -11591,6 +11591,39 @@ async fn literal_command_sequence_accepts_eighteen_then_rejects_unknown_command(
         .await;
 }
 
+/// A pasted clipboard image path at the start of the editor is a prompt, not a slash command.
+#[tokio::test(flavor = "current_thread")]
+async fn submitted_absolute_path_is_sent_as_a_prompt() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, faux, _temp) = build_mode().await;
+            let _events = start_ui(&mode).await;
+            faux.set_responses(vec![
+                faux_assistant_message(faux_text("an image"), Default::default()).into(),
+            ]);
+            let text = JsString::from("/tmp/pi-clipboard-0f.png what is this?");
+            mode.submit(text.clone()).await.unwrap();
+            let input = take_test_user_input(&mode).await;
+            mode.submit_main_loop_input(&input).await;
+            mode.session().agent().wait_for_idle().await;
+            let prompts = mode
+                .session()
+                .messages()
+                .iter()
+                .filter(|message| matches!(message, AgentMessage::User(_)))
+                .map(InteractiveMode::get_user_message_text)
+                .collect::<Vec<_>>();
+            assert_eq!(prompts, [text]);
+            assert!(
+                !chat_text(&mode).contains("Unknown slash command"),
+                "{:?}",
+                chat_text(&mode)
+            );
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn unsupported_builtin_arguments_and_old_aliases_are_literal_prompts() {
     tokio::task::LocalSet::new()

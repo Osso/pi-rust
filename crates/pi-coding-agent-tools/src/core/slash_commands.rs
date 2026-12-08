@@ -104,6 +104,20 @@ pub fn builtin_slash_commands() -> Vec<BuiltinSlashCommand> {
     ]
 }
 
+/// Whether input invokes a slash command. A first word that contains another `/` is an absolute
+/// path, such as a pasted clipboard image, so the input is a normal prompt.
+pub fn is_slash_command_input(text: &JsString) -> bool {
+    let Some(rest) = text.strip_prefix("/") else {
+        return false;
+    };
+    let units = rest.units();
+    let name_end = units
+        .iter()
+        .position(|unit| is_js_whitespace_unit(*unit))
+        .unwrap_or(units.len());
+    !units[..name_end].contains(&u16::from(b'/'))
+}
+
 /// Normalize whitespace after a built-in command name for slash dispatch.
 pub fn normalize_builtin_slash_command_separator(text: &JsString) -> JsString {
     if !text.starts_with("/") {

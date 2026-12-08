@@ -276,12 +276,13 @@ impl InteractiveMode {
             return Ok(());
         }
         self.close_response_complete_notification();
-        if text.starts_with('/') {
+        let slash_command = crate::core::slash_commands::is_slash_command_input(&text);
+        if slash_command {
             self.add_submitted_text_to_history(&text)?;
         }
 
         let text = crate::core::slash_commands::normalize_builtin_slash_command_separator(&text);
-        if let Some(command) = text.strip_prefix('/') {
+        if let Some(command) = text.strip_prefix('/').filter(|_| slash_command) {
             let (name, args) = match command.find(' ') {
                 Some(index) => (command.slice(0, index), command.slice(index + 1, command.len()).trim()),
                 None => (command, JsString::default()),
@@ -316,7 +317,7 @@ impl InteractiveMode {
         }
 
         // Only plain text edits a summary or steers a child.
-        let is_plain_text = !text.starts_with('/') && !text.starts_with('!');
+        let is_plain_text = !slash_command && !text.starts_with('!');
         if is_plain_text && self.submit_pending_compaction_summary_edit(&text)? {
             return Ok(());
         }

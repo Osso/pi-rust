@@ -6,7 +6,8 @@ impl AgentSession {
         let text = text.into();
         let text = &text;
         let expand = options.expand_prompt_templates.unwrap_or(true);
-        if expand && text.starts_with("/") && self.try_execute_extension_command(text, &options).await? {
+        let slash_command = expand && crate::core::slash_commands::is_slash_command_input(text);
+        if slash_command && self.try_execute_extension_command(text, &options).await? {
             return Ok(());
         }
         let guard = self.inner.turn_start_lock.lock().await;
@@ -14,7 +15,7 @@ impl AgentSession {
             drop(guard);
             return Box::pin(replacement.prompt(text.clone(), options)).await;
         }
-        if expand && text.starts_with("/") && !self.is_known_slash_command(text) {
+        if slash_command && !self.is_known_slash_command(text) {
             return Err(error(
                 JsString::from("Unknown slash command: ") + slash_command_name(text),
             ));
@@ -339,7 +340,7 @@ impl AgentSession {
         behavior: StreamingBehavior,
         source: InputSource,
     ) -> Result<Option<(JsString, Vec<ImageContent>)>, AgentSessionError> {
-        if text.starts_with("/") {
+        if crate::core::slash_commands::is_slash_command_input(text) {
             self.throw_if_unqueueable_slash_command(text)?;
         }
         let streaming_behavior = self.is_streaming().then_some(behavior);

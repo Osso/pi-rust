@@ -1258,6 +1258,31 @@ async fn unknown_slash_commands_are_rejected_before_steering_or_follow_up_queuei
 }
 
 #[tokio::test]
+async fn input_starting_with_an_absolute_path_is_a_prompt_not_a_command() {
+    let fixture = fixture().await;
+    fixture
+        .faux
+        .set_responses(vec![faux_assistant_message("an image", Default::default()).into()]);
+    fixture
+        .session
+        .prompt("/tmp/pi-clipboard-0f.png what is this?", PromptOptions::default())
+        .await
+        .expect("a path-like first word is not a command name");
+    let prompt = serde_json::to_string(&fixture.session.messages()[0]).unwrap();
+    assert!(prompt.contains("/tmp/pi-clipboard-0f.png what is this?"), "{prompt}");
+    let reply = serde_json::to_string(&fixture.session.messages()[1]).unwrap();
+    assert!(reply.contains("an image"), "{reply}");
+    fixture.session.steer("/tmp/a.png steer", Some(&[])).await.unwrap();
+    fixture
+        .session
+        .follow_up("/home/u/b.log follow", Some(&[]))
+        .await
+        .unwrap();
+    assert_eq!(fixture.session.pending_message_count(), 2);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn agent_settled_marks_provider_aborted_message() {
     let settings = serde_json::from_value(json!({"retry": {"enabled": false}})).unwrap();
     let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;

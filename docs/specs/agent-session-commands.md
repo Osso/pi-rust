@@ -13,6 +13,7 @@ This spec covers the internal `/model` command, viewed-session command contexts,
 ### Queued slash input
 
 - [x] Reject unknown slash commands in `steer` and `followUp` before queueing or starting a provider turn; preserve existing extension-command rejection.
+- [x] Input whose first word after the leading `/` contains another `/` (an absolute path, such as a pasted clipboard image path) is a normal prompt in `prompt`, `steer`, `followUp` and the interactive editor; `/madeup` and other single-segment unknown names are still rejected (Supervisor-approved 2026-12-08).
 
 ### Viewed-session command context
 
@@ -37,6 +38,7 @@ This spec covers the internal `/model` command, viewed-session command contexts,
 
 - `crates/pi-coding-agent/tests/agent_session_mutation_target.rs` — asserts `/model` success, empty and missing-model behavior, scoped-model authentication errors, viewed-target routing and fallback, history persistence, and best-effort history-write failure.
 - `crates/pi-coding-agent/tests/agent_session.rs` — asserts unknown slash commands fail before `steer` or `follow_up` changes the queue or calls the provider.
+- `crates/pi-coding-agent/tests/agent_session.rs::input_starting_with_an_absolute_path_is_a_prompt_not_a_command` and `interactive_mode/ui_tests.rs::submitted_absolute_path_is_sent_as_a_prompt` — path-like input is a prompt.
 
 ## Known gaps (current cycle)
 
