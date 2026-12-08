@@ -2074,6 +2074,26 @@ async fn session_selector_archive_requires_control_db_and_archives_with_one() {
     assert!(plain(&with_db.render(120)).contains("Session archived"));
 }
 
+/// The cwd column cannot drive the terminal: control characters in a session cwd show as spaces.
+#[test]
+fn session_selector_blanks_control_characters_in_the_cwd_column() {
+    theme();
+    let mut session = session_info("/sessions/a.jsonl", Some("named"), "prompt", 0, false);
+    session.cwd = JsString::from("/work/a\u{1b}]2;X\u{7}b");
+    let mut list = SessionList::new(
+        vec![session],
+        true,
+        pi_coding_agent::modes::interactive::components::session_selector_search::SortMode::Recent,
+        pi_coding_agent::modes::interactive::components::session_selector_search::NameFilter::All,
+        KeybindingsManager::new(Vec::new(), None),
+        None,
+    );
+    let raw = JsString::join(list.render(160), "\n");
+    assert!(!raw.contains("\u{1b}]2;"), "{raw:?}");
+    let rendered = strip_terminal_sequences(raw);
+    assert!(rendered.contains("/work/a ]2;X b"), "{rendered:?}");
+}
+
 #[test]
 fn session_selector_refuses_to_archive_the_active_session() {
     use std::{cell::RefCell, rc::Rc};

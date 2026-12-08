@@ -453,6 +453,7 @@ impl SessionList {
         if self.show_path {
             right_part = js_format!("{} {}", shorten_path(&session.path)?, right_part);
         }
+        let right_part = pi_tui::utils::blank_control_characters(&right_part);
         let cursor = if is_selected {
             with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
         } else {
