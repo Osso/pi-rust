@@ -1217,9 +1217,8 @@ fn rpc_compaction_summary_materializes_and_aborts_without_persisting() {
     assert_eq!(code, 0, "{error}");
 }
 
-#[test]
-fn rpc_abort_cancels_a_running_manual_compaction() {
-    let mut s = Session::start_with_responses(&[], r#"[{"pending":true}]"#);
+/// A saved session with 24 question/answer turns, enough for manual compaction to have history to summarize.
+fn write_long_session_fixture(s: &Session) -> PathBuf {
     let path = s.root.path().join("sessions/long.jsonl");
     let mut entries = vec![
         json!({"type":"session","version":3,"id":"long","timestamp":"2026-11-27T00:00:00Z","cwd":s.root.path().join("cwd")}),
@@ -1241,6 +1240,13 @@ fn rpc_abort_cancels_a_running_manual_compaction() {
         entries.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n",
     )
     .unwrap();
+    path
+}
+
+#[test]
+fn rpc_abort_cancels_a_running_manual_compaction() {
+    let mut s = Session::start_with_responses(&[], r#"[{"pending":true}]"#);
+    let path = write_long_session_fixture(&s);
     let switched = s.command(json!({"id":"switch","type":"switch_session","sessionPath":path}));
     assert_eq!(switched["success"], true, "{switched}");
     let before = std::fs::read_to_string(&path).unwrap();

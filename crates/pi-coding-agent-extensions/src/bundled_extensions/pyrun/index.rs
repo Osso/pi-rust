@@ -324,6 +324,42 @@ async fn evaluate_remote_pyrun(
     run_remote_tool(ctx, host.as_ref(), cwd, "pyrun_eval", Value::Object(forwarded), signal).await
 }
 
+/// Who owns an evaluation: a persisted tool call can detach to a durable background job; anything
+/// else (such as a direct RPC `call_tool`) runs in the foreground.
+enum EvaluationOwner {
+    Durable {
+        store: Arc<crate::core::multi_agent_store::MultiAgentStore>,
+        detach_registry: Arc<crate::core::tool_detach_registry::ToolDetachRegistry>,
+        agent_id: JsString,
+    },
+    Foreground {
+        session_path: Option<JsString>,
+    },
+}
+
+fn evaluation_owner(options: &PyrunExtensionOptions, ctx: &ExtensionContext) -> Result<EvaluationOwner, HandlerError> {
+    let store = match options.background_jobs_store.clone() {
+        Some(store) => Some(store),
+        None => ctx.multi_agent_store()?,
+    };
+    let detach_registry = match options.detach_registry.clone() {
+        Some(registry) => Some(registry),
+        None => ctx.tool_detach_registry()?,
+    };
+    let persisted = store.and_then(|store| store.get_persistence_target().map(|target| (store, target)));
+    let agent_id = ctx.tool_execution_agent_id.clone().map(JsString::from);
+    Ok(match (persisted, detach_registry, agent_id) {
+        (Some((store, _)), Some(detach_registry), Some(agent_id)) => EvaluationOwner::Durable {
+            store,
+            detach_registry,
+            agent_id,
+        },
+        (persisted, _, _) => EvaluationOwner::Foreground {
+            session_path: persisted.map(|(_, target)| target.session_path),
+        },
+    })
+}
+
 /// `pyrunExtension`.
 pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions) -> Result<(), HandlerError> {
     let command = super::runner::resolve_pyrun_runner_command(None);
@@ -353,30 +389,22 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
                 return Ok(remote);
             }
             let config = runner_config(&ctx, &bwrap_command)?;
-            let store = match options.background_jobs_store {
-                Some(store) => Some(store),
-                None => ctx.multi_agent_store()?,
-            };
-            let detach_registry = match options.detach_registry {
-                Some(registry) => Some(registry),
-                None => ctx.tool_detach_registry()?,
-            };
-            let persisted_store = store.filter(|store| store.get_persistence_target().is_some());
-            let agent_id = ctx.tool_execution_agent_id.clone().map(JsString::from);
-            let (Some(store), Some(detach_registry), Some(agent_id)) =
-                (persisted_store.clone(), detach_registry, agent_id)
-            else {
-                let session_path = persisted_store
-                    .and_then(|store| store.get_persistence_target())
-                    .map(|target| target.session_path);
-                let call = ForegroundCall {
-                    params,
-                    ctx,
-                    on_update,
-                    signal,
-                    tool_call_id,
-                };
-                return evaluate_in_foreground(&slot, config, session_path, &dispatch, call).await;
+            let (store, detach_registry, agent_id) = match evaluation_owner(&options, &ctx)? {
+                EvaluationOwner::Foreground { session_path } => {
+                    let call = ForegroundCall {
+                        params,
+                        ctx,
+                        on_update,
+                        signal,
+                        tool_call_id,
+                    };
+                    return evaluate_in_foreground(&slot, config, session_path, &dispatch, call).await;
+                }
+                EvaluationOwner::Durable {
+                    store,
+                    detach_registry,
+                    agent_id,
+                } => (store, detach_registry, agent_id),
             };
             super::detached_evaluation::run_durable_detachable_pyrun_evaluation(
                 super::detached_evaluation::DurablePyrunEvaluationInput {

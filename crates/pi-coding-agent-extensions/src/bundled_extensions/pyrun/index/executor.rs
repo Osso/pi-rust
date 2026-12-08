@@ -75,6 +75,20 @@ pub(super) fn runner_config(ctx: &ExtensionContext, bwrap_command: &JsString) ->
             },
         });
     };
+    Ok(RunnerConfig {
+        key,
+        pi_bridge_enabled: false,
+        runner_options: bwrap_runner_options(resolved, cwd, profile, bwrap_command)?,
+    })
+}
+
+/// Runner options that start the runner inside bwrap with the sandbox profile's mounts.
+fn bwrap_runner_options(
+    resolved: super::super::runner::ResolvedPyrunRunnerOptions,
+    cwd: JsString,
+    profile: super::super::super::bwrap::backend::BwrapSandboxProfile,
+    bwrap_command: &JsString,
+) -> Result<PyrunRunnerOptions, HandlerError> {
     let host_env = process_env();
     let runner_env = create_bwrap_runner_environment(
         &host_env,
@@ -94,18 +108,14 @@ pub(super) fn runner_config(ctx: &ExtensionContext, bwrap_command: &JsString) ->
         runner_env: Some(runner_env),
     })
     .map_err(HandlerError::new)?;
-    Ok(RunnerConfig {
-        key,
-        pi_bridge_enabled: false,
-        runner_options: PyrunRunnerOptions {
-            args: Some(wrapped.args),
-            command: Some(wrapped.command),
-            cwd: Some(cwd),
-            detached: None,
-            env: Some(wrapped.env.into_iter().collect()),
-            inherit_env: Some(false),
-            inherited_process_group_id: None,
-        },
+    Ok(PyrunRunnerOptions {
+        args: Some(wrapped.args),
+        command: Some(wrapped.command),
+        cwd: Some(cwd),
+        detached: None,
+        env: Some(wrapped.env.into_iter().collect()),
+        inherit_env: Some(false),
+        inherited_process_group_id: None,
     })
 }
 
@@ -131,18 +141,7 @@ pub(super) async fn evaluate_in_foreground(
         return result;
     };
     if let Some(session_path) = session_path {
-        let socket_path = super::super::session_proxy::ensure_pyrun_session_proxy(
-            super::super::session_proxy::PyrunSessionProxyTarget {
-                runner_options: config.runner_options.clone(),
-                session_path,
-            },
-        )
-        .await
-        .map_err(HandlerError::new)?;
-        let owner = crate::core::runtime_process::read_process_identity(std::process::id())
-            .map_err(|error| HandlerError::new(error.message))?;
-        let cwd = call.ctx.cwd()?;
-        let client = super::super::session_proxy::PyrunSessionClient::new(socket_path, owner, cwd);
+        let client = connect_session_proxy(&config, session_path, call.ctx.cwd()?).await?;
         return run_foreground_call(Arc::new(client), &config, dispatch_pi_request, call).await;
     }
     let session = unpersisted_session(slot, &config, &session_id);
@@ -152,6 +151,28 @@ pub(super) async fn evaluate_in_foreground(
         ));
     };
     run_foreground_call(Arc::new(session.runner), &config, dispatch_pi_request, call).await
+}
+
+/// Starts or joins the persisted Pi session's proxy, which keeps named contexts across Pi restarts.
+async fn connect_session_proxy(
+    config: &RunnerConfig,
+    session_path: JsString,
+    cwd: JsString,
+) -> Result<super::super::session_proxy::PyrunSessionClient, HandlerError> {
+    let socket_path =
+        super::super::session_proxy::ensure_pyrun_session_proxy(super::super::session_proxy::PyrunSessionProxyTarget {
+            runner_options: config.runner_options.clone(),
+            session_path,
+        })
+        .await
+        .map_err(HandlerError::new)?;
+    let owner = crate::core::runtime_process::read_process_identity(std::process::id())
+        .map_err(|error| HandlerError::new(error.message))?;
+    Ok(super::super::session_proxy::PyrunSessionClient::new(
+        socket_path,
+        owner,
+        cwd,
+    ))
 }
 
 /// Marks an unpersisted named session busy until the evaluation finishes or is dropped.

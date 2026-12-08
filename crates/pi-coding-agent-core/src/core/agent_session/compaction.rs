@@ -543,28 +543,12 @@ impl AgentSession {
             return Ok(false);
         }
 
-        let direct_context_tokens = crate::core::compaction::calculate_context_tokens(&assistant_message.usage);
-        let context_tokens = if assistant_message.stop_reason == StopReason::Error || direct_context_tokens == 0.0 {
-            let messages = self.inner.agent.messages();
-            let estimate = crate::core::compaction::estimate_context_tokens(&messages);
-            // Without provider usage, estimate.tokens is the pure message-size estimate. Usage from kept
-            // pre-compaction messages reflects the old (larger) context, so estimate the rebuilt context instead.
-            let usage_is_stale = compaction_entry.as_ref().is_some_and(|compaction_entry| {
-                let usage_message = estimate.last_usage_index.and_then(|index| messages.get(index as usize));
-                matches!(
-                    (usage_message, compaction_entry.timestamp().and_then(parse_timestamp_millis)),
-                    (Some(AgentMessage::Assistant(usage_message)), Some(timestamp))
-                        if usage_message.timestamp <= timestamp as f64
-                )
-            });
-            if usage_is_stale {
-                messages.iter().map(crate::core::compaction::estimate_tokens).sum()
-            } else {
-                estimate.tokens
-            }
-        } else {
-            self.estimate_threshold_context_tokens(identity, direct_context_tokens, settings.threshold_tokens)
-        };
+        let context_tokens = self.threshold_context_tokens(
+            assistant_message,
+            compaction_entry.as_ref(),
+            identity,
+            settings.threshold_tokens,
+        );
         if crate::core::compaction::should_compact(
             context_tokens,
             context_window,
@@ -589,6 +573,38 @@ impl AgentSession {
         }
         self.start_background_compaction(context_tokens, context_window).await?;
         Ok(false)
+    }
+
+    /// Context size to compare with the threshold: the turn's provider usage, or a message-size
+    /// estimate when the turn errored or reported no usage.
+    fn threshold_context_tokens(
+        &self,
+        assistant_message: &AssistantMessage,
+        compaction_entry: Option<&SessionEntry>,
+        identity: Option<&pi_agent_core::agent::AgentMessageIdentity>,
+        threshold_tokens: Option<f64>,
+    ) -> f64 {
+        let direct_context_tokens = crate::core::compaction::calculate_context_tokens(&assistant_message.usage);
+        if assistant_message.stop_reason != StopReason::Error && direct_context_tokens != 0.0 {
+            return self.estimate_threshold_context_tokens(identity, direct_context_tokens, threshold_tokens);
+        }
+        let messages = self.inner.agent.messages();
+        let estimate = crate::core::compaction::estimate_context_tokens(&messages);
+        // Without provider usage, estimate.tokens is the pure message-size estimate. Usage from kept
+        // pre-compaction messages reflects the old (larger) context, so estimate the rebuilt context instead.
+        let usage_is_stale = compaction_entry.is_some_and(|compaction_entry| {
+            let usage_message = estimate.last_usage_index.and_then(|index| messages.get(index as usize));
+            matches!(
+                (usage_message, compaction_entry.timestamp().and_then(parse_timestamp_millis)),
+                (Some(AgentMessage::Assistant(usage_message)), Some(timestamp))
+                    if usage_message.timestamp <= timestamp as f64
+            )
+        });
+        if usage_is_stale {
+            messages.iter().map(crate::core::compaction::estimate_tokens).sum()
+        } else {
+            estimate.tokens
+        }
     }
 
     pub(super) async fn recover_context_overflow(
