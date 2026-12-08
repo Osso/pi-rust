@@ -9,7 +9,7 @@ The `default-footer` extension renders the session path, branch, pull request, s
 - [x] Show cost and context usage, but do not show input or output token totals.
 - [x] In RPC publish `pull-request` status as `<url> <state> ✓ <passed> ○ <running> ✗ <failed>`. Refresh on branch change; stop on session shutdown.
 - [x] Show the latest successful reply speed over the full provider request (including time to first token) in rounded `tok/s` when known. Hide it for an overridden session and retain the last good speed after failed or aborted replies.
-- [x] Measure from the first assistant update to the assistant end event. Do not report unstreamed, failed, aborted, zero-duration, or zero-output replies.
+- [x] Measure from the provider request start to the assistant end event. Do not report replies without a provider request start, or failed, aborted, zero-duration, or zero-output replies.
 - [x] If the line does not fit, remove the provider prefix before truncating the left-side stats.
 - [x] Sum assistant costs across the session. Keep totals current after appends and branch moves, including replies on other branches.
 
