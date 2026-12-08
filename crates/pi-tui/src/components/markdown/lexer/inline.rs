@@ -39,15 +39,11 @@ impl Lexer {
 
             if let Some(token) = self.reflink(&source) {
                 source = source.slice(token.raw().len(), source.len());
-                let merge = matches!(token, Token::Text { .. })
-                    && tokens.last().is_some_and(|last| matches!(last, Token::Text { .. }));
-                if merge {
-                    let last = tokens.last_mut().expect("checked above");
-                    let raw = token.raw().clone();
-                    let text = token.text();
-                    last.merge_inline_text(&raw, &text);
-                } else {
-                    tokens.push(token);
+                match tokens.last_mut() {
+                    Some(last @ Token::Text { .. }) if matches!(token, Token::Text { .. }) => {
+                        last.merge_inline_text(token.raw(), &token.text());
+                    }
+                    _ => tokens.push(token),
                 }
                 continue;
             }
@@ -78,13 +74,9 @@ impl Lexer {
                     prev_char = JsString::from_utf16(vec![last]);
                 }
                 keep_prev_char = true;
-                let merge = tokens.last().is_some_and(|last| matches!(last, Token::Text { .. }));
-                if merge {
-                    let last = tokens.last_mut().expect("checked above");
-                    let text = token.text();
-                    last.merge_inline_text(&raw, &text);
-                } else {
-                    tokens.push(token);
+                match tokens.last_mut() {
+                    Some(last @ Token::Text { .. }) => last.merge_inline_text(&raw, &token.text()),
+                    _ => tokens.push(token),
                 }
                 continue;
             }

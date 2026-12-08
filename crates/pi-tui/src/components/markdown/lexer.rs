@@ -300,16 +300,11 @@ impl Lexer {
 
             if let Some(token) = self.code(&source) {
                 source = source.slice(token.raw().len(), source.len());
-                let merge = tokens
-                    .last()
-                    .is_some_and(|last| matches!(last, Token::Paragraph { .. } | Token::Text { .. }));
-                if merge {
-                    let last = tokens.last_mut().expect("checked above");
-                    let raw = token.raw().clone();
-                    let text = token.text();
-                    last.merge_block(&raw, &text);
-                } else {
-                    tokens.push(token);
+                match tokens.last_mut() {
+                    Some(last @ (Token::Paragraph { .. } | Token::Text { .. })) => {
+                        last.merge_block(token.raw(), &token.text());
+                    }
+                    _ => tokens.push(token),
                 }
                 continue;
             }
@@ -342,34 +337,22 @@ impl Lexer {
             if self.top
                 && let Some(token) = self.paragraph(&source)
             {
-                let raw_length = token.raw().len();
-                let merge = last_paragraph_clipped
-                    && tokens
-                        .last()
-                        .is_some_and(|last| matches!(last, Token::Paragraph { .. }));
-                if merge {
-                    let last = tokens.last_mut().expect("checked above");
-                    let raw = token.raw().clone();
-                    let text = token.text();
-                    last.merge_paragraph(&raw, &text);
-                } else {
-                    tokens.push(token);
+                source = source.slice(token.raw().len(), source.len());
+                match tokens.last_mut() {
+                    Some(last @ Token::Paragraph { .. }) if last_paragraph_clipped => {
+                        last.merge_paragraph(token.raw(), &token.text());
+                    }
+                    _ => tokens.push(token),
                 }
                 last_paragraph_clipped = false;
-                source = source.slice(raw_length, source.len());
                 continue;
             }
 
             if let Some(token) = self.text(&source) {
                 source = source.slice(token.raw().len(), source.len());
-                let merge = tokens.last().is_some_and(|last| matches!(last, Token::Text { .. }));
-                if merge {
-                    let last = tokens.last_mut().expect("checked above");
-                    let raw = token.raw().clone();
-                    let text = token.text();
-                    last.merge_text(&raw, &text);
-                } else {
-                    tokens.push(token);
+                match tokens.last_mut() {
+                    Some(last @ Token::Text { .. }) => last.merge_text(token.raw(), &token.text()),
+                    _ => tokens.push(token),
                 }
                 continue;
             }
@@ -381,13 +364,8 @@ impl Lexer {
     }
 
     fn merge_definition_token(&mut self, tokens: &mut Vec<Token>, token: Token) {
-        let merge = tokens
-            .last()
-            .is_some_and(|last| matches!(last, Token::Paragraph { .. } | Token::Text { .. }));
-        if merge {
-            let last = tokens.last_mut().expect("checked above");
-            let raw = token.raw().clone();
-            last.merge_definition(&raw);
+        if let Some(last @ (Token::Paragraph { .. } | Token::Text { .. })) = tokens.last_mut() {
+            last.merge_definition(token.raw());
         } else {
             use std::collections::hash_map::Entry;
             let tag = match &token {
