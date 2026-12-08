@@ -432,16 +432,18 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
             let slot = Arc::clone(&slot_for_shutdown);
             let handlers = handlers_for_shutdown.clone();
             Box::pin(async move {
-                if event.reason == crate::core::extensions::types::SessionShutdownReason::Restart {
-                    super::detached_evaluation::answer_pending_restart_requests()?;
-                }
+                let answered = if event.reason == crate::core::extensions::types::SessionShutdownReason::Restart {
+                    super::detached_evaluation::answer_pending_restart_requests()
+                } else {
+                    Ok(())
+                };
                 dispose_executor(&slot);
                 for handler in handlers {
                     if let Some(dispose) = handler.dispose {
                         dispose()?;
                     }
                 }
-                Ok(None)
+                answered.map(|()| None)
             }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
         },
     )?;
