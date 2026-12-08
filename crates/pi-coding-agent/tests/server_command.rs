@@ -861,6 +861,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
                     session_id,
                     Attachment {
                         mode,
+                        runtime_instance_id: "runtime-1".into(),
                         buffering: false,
                         events: Vec::new(),
                     },

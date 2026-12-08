@@ -974,6 +974,7 @@ mod tests {
             JsString::from("fixture-session"),
             Attachment {
                 mode: AttachmentMode::Observe,
+                runtime_instance_id: JsString::from("fixture-runtime"),
                 buffering: false,
                 events: Vec::new(),
             },

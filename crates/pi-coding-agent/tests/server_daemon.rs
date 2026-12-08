@@ -2332,6 +2332,14 @@ async fn abrupt_controller_disconnect_releases_control_and_killed_worker_resumes
     let resumed = daemon_data(daemon_request(&mut third, resume("resume-again")).await)["session"].clone();
     assert_eq!(resumed["owner"], "server");
     assert_ne!(resumed["runtimeInstanceId"], session["runtimeInstanceId"]);
+    // The old controller's attachment belonged to the killed worker, so the replacement needs a new attach.
+    let replacement_rpc = json!({"id":"replacement-rpc","type":"session_rpc","sessionId":"edge-session",
+        "runtimeInstanceId":resumed["runtimeInstanceId"],"command":{"type":"get_state"}});
+    assert_eq!(
+        daemon_request(&mut second, replacement_rpc).await,
+        json!({"type":"response","id":"replacement-rpc","command":"session_rpc","success":false,
+            "error":{"code":"not_attached","message":"Attach to the session first"}})
+    );
     drop((second, third));
     fixture.stop(&mut server).await;
 }

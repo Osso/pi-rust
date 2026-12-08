@@ -1167,7 +1167,7 @@ fn register_client_attachment(
         context.fail("controller_busy", "Another client controls this session");
         return false;
     }
-    add_client_attachment(context.client, session_id, mode);
+    add_client_attachment(context.client, session_id, &worker_state.runtime_instance_id, mode);
     register_worker_client(&mut worker_state.clients, context.client);
     true
 }
@@ -1186,7 +1186,12 @@ fn another_client_controls(worker: &Worker, client: &Arc<std::sync::Mutex<Client
     })
 }
 
-fn add_client_attachment(client: &Arc<std::sync::Mutex<Client>>, session_id: &JsString, mode: AttachmentMode) {
+fn add_client_attachment(
+    client: &Arc<std::sync::Mutex<Client>>,
+    session_id: &JsString,
+    runtime_instance_id: &JsString,
+    mode: AttachmentMode,
+) {
     client
         .lock()
         .expect("client lock")
@@ -1197,6 +1202,7 @@ fn add_client_attachment(client: &Arc<std::sync::Mutex<Client>>, session_id: &Js
             session_id.clone(),
             Attachment {
                 mode,
+                runtime_instance_id: runtime_instance_id.clone(),
                 buffering: true,
                 events: Vec::new(),
             },
@@ -1405,11 +1411,11 @@ fn attached_rpc_worker(
         context.fail("not_attached", "Attach to the session first");
         return None;
     };
-    let Some(mode) = client_attachment_mode(context.client, session_id) else {
+    let (_, worker_runtime_id) = worker_details(&worker);
+    let Some(mode) = client_attachment_mode(context.client, session_id, &worker_runtime_id) else {
         context.fail("not_attached", "Attach to the session first");
         return None;
     };
-    let (_, worker_runtime_id) = worker_details(&worker);
     if runtime_id != &worker_runtime_id {
         context.fail("stale_runtime", "Runtime instance ID does not match");
         return None;
@@ -1417,7 +1423,13 @@ fn attached_rpc_worker(
     Some((worker, mode))
 }
 
-fn client_attachment_mode(client: &Arc<std::sync::Mutex<Client>>, session_id: &JsString) -> Option<AttachmentMode> {
+/// The client's attachment mode for the session's current worker; an attachment to a worker
+/// that has since exited does not carry over to its replacement.
+fn client_attachment_mode(
+    client: &Arc<std::sync::Mutex<Client>>,
+    session_id: &JsString,
+    worker_runtime_id: &JsString,
+) -> Option<AttachmentMode> {
     client
         .lock()
         .expect("client lock")
@@ -1425,6 +1437,7 @@ fn client_attachment_mode(client: &Arc<std::sync::Mutex<Client>>, session_id: &J
         .lock()
         .expect("client attachments lock")
         .get(session_id)
+        .filter(|attachment| attachment.runtime_instance_id == *worker_runtime_id)
         .map(|attachment| attachment.mode)
 }
 

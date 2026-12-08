@@ -18,6 +18,7 @@ fn worker_test_client(
         JsString::from("session-1"),
         Attachment {
             mode,
+            runtime_instance_id: JsString::from("runtime-1"),
             buffering,
             events: Vec::new(),
         },

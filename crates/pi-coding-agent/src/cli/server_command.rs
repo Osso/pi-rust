@@ -49,6 +49,8 @@ pub struct BufferedEvent {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attachment {
     pub mode: AttachmentMode,
+    /// The worker runtime this attachment was made to; a restarted worker needs a new attach.
+    pub runtime_instance_id: JsString,
     pub buffering: bool,
     pub events: Vec<BufferedEvent>,
 }
