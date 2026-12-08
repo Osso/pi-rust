@@ -193,6 +193,12 @@ impl From<TerminalRawModeError> for CallbackError {
     }
 }
 
+/// Whether stdin is a terminal that has hung up: the kernel fails terminal ioctls with `EIO`
+/// after the terminal closes, while a live terminal or a non-terminal stdin does not.
+pub fn is_stdin_terminal_hung_up() -> bool {
+    matches!(tcgetattr(std::io::stdin()), Err(rustix::io::Errno::IO))
+}
+
 /// Detect raw-mode failures by type or by the Bun-style message prefix.
 pub fn is_terminal_raw_mode_failure(error: &(dyn std::error::Error + 'static)) -> bool {
     if error.downcast_ref::<TerminalRawModeError>().is_some() {

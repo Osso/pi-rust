@@ -30,7 +30,8 @@ impl InteractiveMode {
     }
 
     /// `registerSignalHandlers`: SIGTERM performs the graceful shutdown,
-    /// SIGHUP restarts the process. Both kill tracked detached children first.
+    /// SIGHUP restarts the process unless the terminal has hung up, which exits 129. Both kill
+    /// tracked detached children first.
     /// The `uncaughtException` listener becomes the process crash handler; the
     /// stdin/stdout/stderr `error` listeners are `handle_terminal_errors`.
     pub(super) fn register_signal_handlers(self: &Rc<Self>) {

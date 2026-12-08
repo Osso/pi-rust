@@ -250,6 +250,30 @@ fn dead_terminal_exits_129_without_restoring() {
     );
 }
 
+/// QA r83: when the pty is pi's controlling terminal, closing it sends SIGHUP and later reads
+/// return EOF instead of `EIO`. Pi must still exit 129 and not restart onto the dead terminal.
+#[test]
+fn controlling_terminal_hangup_exits_129() {
+    let fixture = fixture();
+    let pi = env!("CARGO_BIN_EXE_pi");
+    // `setsid -c` makes the pty the controlling terminal of a new session, as a terminal emulator does.
+    let mut child = pty::spawn(
+        Path::new("setsid"),
+        &["-c", pi],
+        &agent_environment(&fixture),
+        &fixture.work,
+    );
+    child.wait_for(
+        "to show full startup help and loaded resources.",
+        Duration::from_secs(20),
+    );
+    child.close_master();
+
+    let code = child.wait(Duration::from_secs(20));
+    let text = child.output();
+    assert_eq!(code, 129, "a hung-up controlling terminal exits 129; output:\n{text}");
+}
+
 fn assert_worker_crash(kind: &str) {
     let fixture = fixture();
     let trigger = fixture._temp.path().join("panic-now");

@@ -1851,6 +1851,10 @@ fn spawn_signal_handlers(mode: &Rc<InteractiveMode>) -> Vec<tokio::task::JoinHan
                 return;
             };
             while signals.recv().await.is_some() {
+                // A closed terminal also sends SIGHUP; restarting would only fail on the dead terminal.
+                if pi_tui::is_stdin_terminal_hung_up() {
+                    mode.emergency_terminal_exit();
+                }
                 kill_tracked_detached_children();
                 let mode = Rc::clone(&mode);
                 tokio::task::spawn_local(async move {
