@@ -135,7 +135,10 @@ impl RpcProcess {
         let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            let line = self.responses.recv_timeout(remaining).expect("RPC response");
+            let line = self
+                .responses
+                .recv_timeout(remaining)
+                .unwrap_or_else(|error| panic!("RPC response {id}: {error}"));
             let response: Value = serde_json::from_str(&line).expect("RPC response JSON");
             if response.get("id").and_then(Value::as_str) == Some(id) {
                 return response;
@@ -184,7 +187,12 @@ fn spawn_rpc_process(fixture: &Fixture, session_dir: &Path, session_id: &str) ->
         .args(["--mode", "rpc", "--offline", "--session-dir"])
         .arg(session_dir)
         .arg("--session")
-        .arg(session_id)
+        .arg(session_id);
+    spawn_rpc_command(fixture, command)
+}
+
+fn spawn_rpc_command(fixture: &Fixture, mut command: Command) -> RpcProcess {
+    command
         .current_dir(&fixture.work)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1525,4 +1533,126 @@ fn startup_reports_runtime_diagnostics_once_for_list_and_print() {
     let warning = output.stderr.find(diagnostic).unwrap();
     let error = output.stderr.find("Error: --provider requires --model").unwrap();
     assert!(warning < error, "{}", output.stderr);
+}
+
+/// A runner that counts evaluations in its own `ctx`; `wait:<path>` blocks until `<path>` exists.
+const COUNTING_PYRUN_RUNNER: &str = r#"#!/usr/bin/python3
+import json, os, pathlib, sys, time
+calls = 0
+for line in sys.stdin:
+    request = json.loads(line)
+    code = request["code"]
+    if code.startswith("wait:"):
+        release = pathlib.Path(code[5:])
+        pathlib.Path(str(release) + ".started").touch()
+        while not release.exists():
+            time.sleep(0.02)
+    calls += 1
+    print(json.dumps({"type": "completed", "executed": code, "console": [f"calls={calls}"], "value": None}), flush=True)
+"#;
+
+fn rpc_pyrun(rpc: &mut RpcProcess, id: &str, params: Value) -> Value {
+    rpc.send(serde_json::json!({"id": id, "type": "call_tool", "toolName": "pyrun_eval", "params": params}));
+    rpc.response(id)
+}
+
+fn rpc_pyrun_text(response: &Value) -> &str {
+    assert_eq!(response["success"], true, "{response}");
+    response["data"]["result"]["content"][0]["text"]
+        .as_str()
+        .expect("pyrun text")
+}
+
+fn spawn_counting_pyrun_rpc(fixture: &Fixture, args: &[&str]) -> RpcProcess {
+    let runner = fixture.work.join("counting-pyrun");
+    if !runner.exists() {
+        crate::shared_executable_script::write_executable_script(&runner, COUNTING_PYRUN_RUNNER);
+        std::fs::write(
+            fixture.agent_dir.join("settings.json"),
+            r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
+        )
+        .expect("settings.json");
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args(["--mode", "rpc", "--offline"])
+        .args(args)
+        .env("PI_PYRUN_RUNNER_COMMAND", &runner);
+    spawn_rpc_command(fixture, command)
+}
+
+/// Unnamed calls get a fresh `ctx`, a name keeps its `ctx`, and a busy name rejects a second call.
+fn assert_direct_rpc_pyrun_session_id_rules(fixture: &Fixture, rpc: &mut RpcProcess) {
+    for id in ["unnamed-1", "unnamed-2"] {
+        let response = rpc_pyrun(rpc, id, serde_json::json!({"code": "count"}));
+        assert!(rpc_pyrun_text(&response).contains("calls=1"), "{response}");
+    }
+    let first = rpc_pyrun(
+        rpc,
+        "named-1",
+        serde_json::json!({"code": "count", "session_id": "work"}),
+    );
+    let second = rpc_pyrun(
+        rpc,
+        "named-2",
+        serde_json::json!({"code": "count", "session_id": "work"}),
+    );
+    assert!(rpc_pyrun_text(&first).contains("calls=1"), "{first}");
+    assert!(rpc_pyrun_text(&second).contains("calls=2"), "{second}");
+
+    let release = fixture.work.join("release");
+    let started = fixture.work.join("release.started");
+    let wait_code = format!("wait:{}", release.display());
+    rpc.send(
+        serde_json::json!({"id": "busy-1", "type": "call_tool", "toolName": "pyrun_eval",
+        "params": {"code": wait_code, "session_id": "busy"}}),
+    );
+    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+    while !started.exists() {
+        assert!(Instant::now() < deadline, "first evaluation did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let rejected = rpc_pyrun(
+        rpc,
+        "busy-2",
+        serde_json::json!({"code": "count", "session_id": "busy"}),
+    );
+    std::fs::write(&release, "").expect("release the first evaluation");
+    let finished = rpc.response("busy-1");
+    assert!(
+        rejected
+            .to_string()
+            .contains("Pyrun session busy is busy with another evaluation"),
+        "{rejected}"
+    );
+    assert!(rpc_pyrun_text(&finished).contains("calls=1"), "{finished}");
+}
+
+#[test]
+fn direct_rpc_pyrun_calls_follow_session_id_rules() {
+    let fixture = fixture();
+    let mut rpc = spawn_counting_pyrun_rpc(&fixture, &[]);
+    assert_direct_rpc_pyrun_session_id_rules(&fixture, &mut rpc);
+    rpc.send(serde_json::json!({"id": "state", "type": "get_state"}));
+    let session_file = rpc.response("state")["data"]["sessionFile"]
+        .as_str()
+        .expect("persisted session file")
+        .to_owned();
+    drop(rpc);
+
+    // A persisted session keeps named contexts in its proxy, so a reopened Pi continues them.
+    let mut reopened = spawn_counting_pyrun_rpc(&fixture, &["--session", &session_file]);
+    let third = rpc_pyrun(
+        &mut reopened,
+        "named-3",
+        serde_json::json!({"code": "count", "session_id": "work"}),
+    );
+    assert!(rpc_pyrun_text(&third).contains("calls=3"), "{third}");
+}
+
+#[test]
+fn direct_rpc_pyrun_calls_follow_session_id_rules_without_a_session_file() {
+    let fixture = fixture();
+    let mut rpc = spawn_counting_pyrun_rpc(&fixture, &["--no-session"]);
+    assert_direct_rpc_pyrun_session_id_rules(&fixture, &mut rpc);
 }

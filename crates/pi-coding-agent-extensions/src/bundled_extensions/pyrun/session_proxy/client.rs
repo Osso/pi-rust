@@ -164,3 +164,21 @@ fn start_pyrun_session_pi_reply(
         }
     });
 }
+
+impl crate::bundled_extensions::pyrun::runner::PyrunEvaluationTarget for PyrunSessionClient {
+    fn evaluate<'a>(
+        &'a self,
+        params: CanonicalPyrunEvalParams,
+        on_progress: Option<crate::bundled_extensions::pyrun::runner::PyrunProgressCallback>,
+        signal: Option<AbortSignal>,
+        on_pi_request: Option<PiRequestHandler>,
+    ) -> crate::core::extensions::types::BoxFuture<'a, Result<CanonicalPyrunEvalResult, JsString>> {
+        Box::pin(PyrunSessionClient::evaluate(
+            self,
+            params,
+            on_progress,
+            signal,
+            on_pi_request,
+        ))
+    }
+}

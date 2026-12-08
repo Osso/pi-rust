@@ -37,7 +37,7 @@ use super::runner::{PiRequest, PyrunRunnerClient, PyrunRunnerOptions, resolve_py
 mod executor;
 mod mailbox_bridge;
 mod pi_requests;
-use executor::{ExecutorSlot, dispose_executor, executor_for};
+use executor::{ExecutorSlot, ForegroundCall, dispose_executor, evaluate_in_foreground, runner_config};
 use mailbox_bridge::register_detached_pyrun_bridge;
 use pi_requests::{
     agent_message_result, agent_message_tool, dispatch_builtin_pyrun_request, normalize_command_run_params,
@@ -352,7 +352,7 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
             if let Some(remote) = evaluate_remote_pyrun(&params, &ctx, signal.as_ref()).await? {
                 return Ok(remote);
             }
-            let (evaluate, _pi_bridge, _runner_options) = executor_for(&slot, &ctx, &dispatch, &bwrap_command)?;
+            let config = runner_config(&ctx, &bwrap_command)?;
             let store = match options.background_jobs_store {
                 Some(store) => Some(store),
                 None => ctx.multi_agent_store()?,
@@ -363,9 +363,20 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
             };
             let persisted_store = store.filter(|store| store.get_persistence_target().is_some());
             let agent_id = ctx.tool_execution_agent_id.clone().map(JsString::from);
-            let (Some(store), Some(detach_registry), Some(agent_id)) = (persisted_store, detach_registry, agent_id)
+            let (Some(store), Some(detach_registry), Some(agent_id)) =
+                (persisted_store.clone(), detach_registry, agent_id)
             else {
-                return evaluate(params, ctx, on_update, signal, tool_call_id).await;
+                let session_path = persisted_store
+                    .and_then(|store| store.get_persistence_target())
+                    .map(|target| target.session_path);
+                let call = ForegroundCall {
+                    params,
+                    ctx,
+                    on_update,
+                    signal,
+                    tool_call_id,
+                };
+                return evaluate_in_foreground(&slot, config, session_path, &dispatch, call).await;
             };
             super::detached_evaluation::run_durable_detachable_pyrun_evaluation(
                 super::detached_evaluation::DurablePyrunEvaluationInput {
@@ -375,9 +386,9 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
                     dispatch_pi_request: dispatch,
                     on_update,
                     params,
-                    pi_bridge_enabled: _pi_bridge,
+                    pi_bridge_enabled: config.pi_bridge_enabled,
                     tool_call_id: tool_call_id.map(JsString::from),
-                    runner_options: _runner_options,
+                    runner_options: config.runner_options,
                     signal,
                     store,
                 },

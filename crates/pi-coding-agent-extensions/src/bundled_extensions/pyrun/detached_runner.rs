@@ -29,8 +29,8 @@ use crate::core::session_control_db::{
 
 use super::detached_bridge::{EnqueueDetachedPyrunBridgeRequestInput, enqueue_detached_pyrun_bridge_request};
 use super::runner::{
-    CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate, PyrunPiRequestHandler,
-    PyrunProgressCallback, PyrunRunnerClient, PyrunRunnerOptions,
+    CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate, PyrunEvaluationTarget,
+    PyrunRunnerClient, PyrunRunnerOptions,
 };
 
 pub const DETACHED_PYRUN_RUNNER_MODE: &str = "--internal-detached-pyrun-runner";
@@ -371,53 +371,9 @@ pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Optio
     outcome
 }
 
-trait PyrunDetachedEvaluator: Send + Sync {
-    fn evaluate<'a>(
-        &'a self,
-        params: CanonicalPyrunEvalParams,
-        on_progress: Option<PyrunProgressCallback>,
-        signal: Option<AbortSignal>,
-        on_pi_request: Option<PyrunPiRequestHandler>,
-    ) -> BoxFuture<'a, Result<CanonicalPyrunEvalResult, JsString>>;
-}
-
-impl PyrunDetachedEvaluator for PyrunRunnerClient {
-    fn evaluate<'a>(
-        &'a self,
-        params: CanonicalPyrunEvalParams,
-        on_progress: Option<PyrunProgressCallback>,
-        signal: Option<AbortSignal>,
-        on_pi_request: Option<PyrunPiRequestHandler>,
-    ) -> BoxFuture<'a, Result<CanonicalPyrunEvalResult, JsString>> {
-        Box::pin(async move {
-            PyrunRunnerClient::evaluate(self, params, on_progress, signal, on_pi_request)
-                .await
-                .map_err(|error| error.message().clone())
-        })
-    }
-}
-
-impl PyrunDetachedEvaluator for super::session_proxy::PyrunSessionClient {
-    fn evaluate<'a>(
-        &'a self,
-        params: CanonicalPyrunEvalParams,
-        on_progress: Option<PyrunProgressCallback>,
-        signal: Option<AbortSignal>,
-        on_pi_request: Option<PyrunPiRequestHandler>,
-    ) -> BoxFuture<'a, Result<CanonicalPyrunEvalResult, JsString>> {
-        Box::pin(super::session_proxy::PyrunSessionClient::evaluate(
-            self,
-            params,
-            on_progress,
-            signal,
-            on_pi_request,
-        ))
-    }
-}
-
 async fn run_detached_pyrun_settlement(
     manifest: &DetachedPyrunLaunchManifest,
-    runner: &dyn PyrunDetachedEvaluator,
+    runner: &dyn PyrunEvaluationTarget,
 ) -> Result<Option<i64>, JsString> {
     let output = Arc::new(Mutex::new(super::detached_output::PyrunArtifactWriter::new(
         manifest.data.artifacts.output_path.clone(),
@@ -452,7 +408,7 @@ async fn wait_for_detached_pyrun_launch_manifest(path: &JsString) -> Result<Deta
 
 async fn wait_for_detached_pyrun_settlement(
     manifest: &DetachedPyrunLaunchManifest,
-    runner: &dyn PyrunDetachedEvaluator,
+    runner: &dyn PyrunEvaluationTarget,
     output: Arc<Mutex<super::detached_output::PyrunArtifactWriter>>,
 ) -> Result<PyrunSettlement, JsString> {
     let abort = AbortController::new();

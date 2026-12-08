@@ -337,7 +337,7 @@ for line in sys.stdin:
 "#,
     );
     let runner = runner_for(&dir);
-    let evaluator = create_pyrun_eval_executor(runner, None, PyrunEvalExecutorOptions::default());
+    let evaluator = create_pyrun_eval_executor(std::sync::Arc::new(runner), None, PyrunEvalExecutorOptions::default());
     let harness = harness().await;
     let params = PyrunEvalParams {
         code: "a = []; a.append(a)".into(),

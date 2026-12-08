@@ -15,7 +15,7 @@ use crate::core::extensions::types::{BoxFuture, ExtensionContext, HandlerError};
 
 use super::runner::{
     CanonicalPyrunConsoleEntry, CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate,
-    PiRequest, PyrunPiRequestHandler, PyrunProgressCallback, PyrunRunnerClient, PyrunRunnerError,
+    PiRequest, PyrunEvaluationTarget, PyrunPiRequestHandler, PyrunProgressCallback, PyrunRunnerError,
 };
 
 pub const STREAMED_CONSOLE_LINE_LIMIT: usize = 300;
@@ -479,12 +479,12 @@ pub type PyrunEvaluator = Arc<
 
 /// `createPyrunEvalExecutor`.
 pub fn create_pyrun_eval_executor(
-    runner: PyrunRunnerClient,
+    runner: Arc<dyn PyrunEvaluationTarget>,
     dispatch_pi_request: Option<PyrunPiRequestDispatcher>,
     options: PyrunEvalExecutorOptions,
 ) -> PyrunEvaluator {
     Arc::new(move |params, ctx, on_update, signal, active_tool_call_id| {
-        let runner = runner.clone();
+        let runner = Arc::clone(&runner);
         let dispatch_pi_request = dispatch_pi_request.clone();
         let enable_pi_bridge = options.enable_pi_bridge.unwrap_or(true);
         Box::pin(async move {
@@ -522,10 +522,7 @@ pub fn create_pyrun_eval_executor(
             {
                 Ok(result) => result,
                 Err(error) => {
-                    return Err(with_streamed_console(
-                        HandlerError::new(error.message().clone()),
-                        &report_progress,
-                    ));
+                    return Err(with_streamed_console(HandlerError::new(error), &report_progress));
                 }
             };
             Ok(format_streamed_pyrun_eval_result(&params, result, &report_progress))

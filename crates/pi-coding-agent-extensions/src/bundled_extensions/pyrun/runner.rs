@@ -257,6 +257,33 @@ fn spawn_error(command: &JsString, error: &std::io::Error) -> PyrunRunnerError {
     PyrunRunnerError::new(node_spawn_error_message("spawn", command, error))
 }
 
+/// Where one Pyrun evaluation runs: a runner process owned by this Pi process or a named-session proxy.
+pub trait PyrunEvaluationTarget: Send + Sync {
+    fn evaluate<'a>(
+        &'a self,
+        params: CanonicalPyrunEvalParams,
+        on_progress: Option<PyrunProgressCallback>,
+        signal: Option<AbortSignal>,
+        on_pi_request: Option<PyrunPiRequestHandler>,
+    ) -> BoxFuture<'a, Result<CanonicalPyrunEvalResult, JsString>>;
+}
+
+impl PyrunEvaluationTarget for PyrunRunnerClient {
+    fn evaluate<'a>(
+        &'a self,
+        params: CanonicalPyrunEvalParams,
+        on_progress: Option<PyrunProgressCallback>,
+        signal: Option<AbortSignal>,
+        on_pi_request: Option<PyrunPiRequestHandler>,
+    ) -> BoxFuture<'a, Result<CanonicalPyrunEvalResult, JsString>> {
+        Box::pin(async move {
+            PyrunRunnerClient::evaluate(self, params, on_progress, signal, on_pi_request)
+                .await
+                .map_err(|error| error.message().clone())
+        })
+    }
+}
+
 impl PyrunRunnerClient {
     pub fn new(options: PyrunRunnerOptions) -> Self {
         Self {

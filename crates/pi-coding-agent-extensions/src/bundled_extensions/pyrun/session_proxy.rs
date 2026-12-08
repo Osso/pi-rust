@@ -519,7 +519,7 @@ async fn evaluate_in_session(
     result.map_err(|error| error.message().clone())
 }
 
-fn pyrun_session_busy_error(session_id: &JsString) -> JsString {
+pub(crate) fn pyrun_session_busy_error(session_id: &JsString) -> JsString {
     js_format!(
         "Pyrun session {} is busy with another evaluation. Wait for it to finish (wait_agent if it moved to the background), cancel its background job with close_agent, or use another session_id. Do not kill the runner process.",
         session_id
