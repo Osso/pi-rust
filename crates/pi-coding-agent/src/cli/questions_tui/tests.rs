@@ -189,6 +189,26 @@ fn agent_entry(state: AgentQuestionState) -> Box<AgentQuestionEntry> {
 }
 
 #[test]
+fn user_question_detail_blanks_control_characters() {
+    let detail = describe_user_question(&UserQuestionEntry {
+        ref_id: "u1".into(),
+        id: 1,
+        created_at: "2026-11-26T10:00:00.000Z".to_owned(),
+        session: SessionAddress {
+            session_id: "worker".into(),
+            host: None,
+        },
+        question: "Why\u{1b}]2;X\u{7}?\nsecond".into(),
+        parent_id: None,
+        state: UserQuestionStatus::Answered,
+        answer: Some("Lock\u{9b}31mfile".into()),
+        answered_at: None,
+    });
+    assert!(detail.contains("Question  Why ]2;X ?\nsecond"), "{detail:?}");
+    assert!(detail.contains("Answer    Lock 31mfile"), "{detail:?}");
+}
+
+#[test]
 fn unanswered_filter_includes_open_user_questions_and_waiting_agent_questions() {
     let user = UserQuestionEntry {
         ref_id: "u1".into(),

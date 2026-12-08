@@ -26,6 +26,7 @@ The question center reads and updates agent questions and user questions through
 - [x] Move the selection with the question-list keys, confirm a row, and retain the selected reference when rows are inserted.
 - [x] Keep the empty question list free of action rows. Navigation and confirm do nothing when there are no questions; Escape cancels the view.
 - [x] Parse a manual `host:session-id` target at the last separator and preserve Unicode session text.
+- [x] Show control characters in question text, answers and session names as spaces in the list and detail views (line feeds stay in detail values), so stored text cannot drive the terminal (`questions_list::tests::user_question_rows_keep_answer_source_session_name_and_compact_text`, `questions_tui::tests::user_question_detail_blanks_control_characters`).
 
 ## How it works
 

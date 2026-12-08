@@ -57,19 +57,7 @@ struct State {
 /// Question text comes from the model: show control characters other than line feed as spaces
 /// so it cannot drive the terminal. Answers keep the raw labels.
 fn displayed_question_text(text: &JsString) -> JsString {
-    JsString::from_utf16(
-        text.units()
-            .iter()
-            .map(|&unit| {
-                let is_control = unit < 0x20 || (0x7f..=0x9f).contains(&unit);
-                if is_control && unit != u16::from(b'\n') {
-                    0x20
-                } else {
-                    unit
-                }
-            })
-            .collect(),
-    )
+    pi_tui::utils::blank_control_characters_keeping_line_feeds(text)
 }
 
 fn format_single_line(text: &JsString) -> JsString {

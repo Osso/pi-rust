@@ -338,7 +338,7 @@ fn session_label(session: &SessionAddress, names: &IndexMap<JsString, JsString>)
         session_name_key(None, &session.session_id)
     };
     if let Some(name) = names.get(&name_key).filter(|name| !name.is_empty()) {
-        return name.clone();
+        return one_line(name);
     }
     let short_id = session.session_id.slice(0, SHORT_ID_LENGTH);
     if remote {
@@ -368,10 +368,12 @@ pub fn format_age(iso: &str, now_ms: i64) -> JsString {
     }
 }
 
+/// Collapse whitespace into single spaces; control characters count as whitespace, so question
+/// text, answers and session names cannot drive the terminal.
 fn one_line(text: &JsString) -> JsString {
     let mut result = JsString::default();
     let mut space = false;
-    for unit in text.units() {
+    for unit in pi_tui::utils::blank_control_characters(text).units() {
         if is_js_whitespace_unit(*unit) {
             if !space && !result.is_empty() {
                 result.push_unit(u16::from(b' '));
@@ -472,7 +474,10 @@ mod tests {
     fn user_question_rows_keep_answer_source_session_name_and_compact_text() {
         let session_id = JsString::from("worker-0123456789");
         let host = pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str()) + "-remote";
-        let names = IndexMap::from([(session_name_key(Some(&host), &session_id), "Build worker".into())]);
+        let names = IndexMap::from([(
+            session_name_key(Some(&host), &session_id),
+            "Build\u{1b}[2Jworker".into(),
+        )]);
         let entry = QuestionEntry::User(UserQuestionEntry {
             ref_id: "u7".into(),
             id: 7,
@@ -481,7 +486,7 @@ mod tests {
                 session_id,
                 host: Some(host),
             },
-            question: "Why\r\nCI\tfailed?".into(),
+            question: "Why\r\nCI\u{1b}]2;X\u{7}failed?".into(),
             parent_id: Some(3),
             state: UserQuestionStatus::Answered,
             answer: Some("A missing lockfile.".into()),
@@ -504,8 +509,8 @@ mod tests {
                 "you →",
                 "answered",
                 "5m",
-                "Build worker",
-                "Why CI failed?",
+                "Build [2Jworker",
+                "Why CI ]2;X failed?",
                 "Agent",
                 "A missing lockfile."
             ]

@@ -228,16 +228,23 @@ pub fn visible_width(value: impl Into<JsString>) -> usize {
 /// Replace C0, DEL and C1 control characters with spaces, so stored text such as a session name
 /// cannot start a terminal control sequence when it is displayed.
 pub fn blank_control_characters(value: &JsString) -> JsString {
+    blank_controls(value, false)
+}
+
+/// Like [`blank_control_characters`], but keep line feeds for multi-line text.
+pub fn blank_control_characters_keeping_line_feeds(value: &JsString) -> JsString {
+    blank_controls(value, true)
+}
+
+fn blank_controls(value: &JsString, keep_line_feeds: bool) -> JsString {
     JsString::from_utf16(
         value
             .units()
             .iter()
             .map(|&unit| {
-                if unit < 0x20 || (0x7f..=0x9f).contains(&unit) {
-                    0x20
-                } else {
-                    unit
-                }
+                let is_control = unit < 0x20 || (0x7f..=0x9f).contains(&unit);
+                let kept = keep_line_feeds && unit == u16::from(b'\n');
+                if is_control && !kept { 0x20 } else { unit }
             })
             .collect(),
     )

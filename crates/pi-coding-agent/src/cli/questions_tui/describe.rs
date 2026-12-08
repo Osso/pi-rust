@@ -39,8 +39,10 @@ pub(super) fn describe_address(address: &SessionAddress) -> JsString {
     }
 }
 
+/// Values come from models and other sessions: show their control characters (except line
+/// feeds) as spaces so the detail view cannot drive the terminal.
 fn field(label: &str, value: &JsString) -> JsString {
-    JsString::from(label).pad_end(10) + value
+    JsString::from(label).pad_end(10) + pi_tui::utils::blank_control_characters_keeping_line_feeds(value)
 }
 
 fn asked_field(entry: &QuestionEntry) -> JsString {
