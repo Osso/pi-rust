@@ -22,37 +22,16 @@ pub fn grep_glob_args(raw_glob: &JsString) -> Vec<JsString> {
 
     vec![
         "--type-add".into(),
-        JsString::from("pigrep:") + colons_as_wildcards(&name),
+        JsString::from("pigrep:") + ripgrep_type_glob(name),
         "--type".into(),
         "pigrep".into(),
     ]
 }
 
-/// ripgrep splits a type definition on `:`, so a filename glob cannot contain one. Each colon
-/// (escaped or not) becomes `?`; [`matches_grep_glob`] then applies the exact glob to the results.
-fn colons_as_wildcards(name: &JsString) -> JsString {
-    let colon = u16::from(b':');
-    let backslash = u16::from(b'\\');
-    let units = name.units();
-    let mut result = Vec::with_capacity(units.len());
-    let mut index = 0usize;
-    while index < units.len() {
-        let escaped_colon = units[index] == backslash && units.get(index + 1) == Some(&colon);
-        if units[index] == colon || escaped_colon {
-            result.push(u16::from(b'?'));
-            index += if escaped_colon { 2 } else { 1 };
-            continue;
-        }
-        result.push(units[index]);
-        if units[index] == backslash
-            && let Some(next) = units.get(index + 1)
-        {
-            result.push(*next);
-            index += 1;
-        }
-        index += 1;
-    }
-    JsString::from_utf16(result)
+/// ripgrep splits a type definition on `:`, so a name glob containing one cannot be passed as a
+/// type. Such a glob selects every file here and [`matches_grep_glob`] applies it exactly.
+fn ripgrep_type_glob(name: JsString) -> JsString {
+    if has_colon(&name) { "*".into() } else { name }
 }
 
 fn has_colon(glob: &JsString) -> bool {
@@ -62,7 +41,8 @@ fn has_colon(glob: &JsString) -> bool {
 /// Apply directory-qualified globs to paths relative to the search root.
 pub fn matches_grep_glob(relative_path: &JsString, raw_glob: &JsString) -> bool {
     if !has_directory_part(raw_glob) {
-        return raw_glob.starts_with('!') || !has_colon(raw_glob) || matches_file_name(relative_path, raw_glob);
+        let ripgrep_applied_it = raw_glob.starts_with('!') || !has_colon(raw_glob);
+        return ripgrep_applied_it || matches_file_name(relative_path, raw_glob);
     }
 
     let glob = without_dot_slash(raw_glob);

@@ -216,10 +216,11 @@ fn grep_glob_with_a_colon_matches_the_exact_file_name() {
     std::fs::write(temp.path().join("dir/has:colon.txt"), "needle\n").expect("colon file");
     std::fs::write(temp.path().join("dir/sub/has:colon.txt"), "needle\n").expect("nested colon file");
     std::fs::write(temp.path().join("dir/hasXcolon.txt"), "needle\n").expect("wildcard decoy");
+    std::fs::write(temp.path().join("dir/has?colon.txt"), "needle\n").expect("bracket decoy");
     std::fs::write(temp.path().join("dir/normal.txt"), "needle\n").expect("other file");
     let tool = GrepTool::new(temp.path().to_str().expect("utf-8 test path"));
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
-    for glob in ["has:colon.txt", "has\\:colon.txt", "*:colon.txt"] {
+    for glob in ["has:colon.txt", "has\\:colon.txt", "*:colon.txt", "has[:]colon.txt"] {
         let result = runtime
             .block_on(tool.execute(
                 "grep-glob-colon".to_owned(),
