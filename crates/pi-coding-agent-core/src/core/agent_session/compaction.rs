@@ -16,8 +16,18 @@ impl AgentSession {
         guard: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<crate::core::compaction::CompactionResult, AgentSessionError> {
         let was_running_agent_turn = self.is_streaming();
-        self.disconnect_from_agent();
-        self.stop_agent_run().await;
+        let uncompactable = if was_running_agent_turn {
+            self.uncompactable_branch_error()
+        } else {
+            None
+        };
+        let held_events = if uncompactable.is_none() {
+            let held = self.hold_agent_events();
+            self.stop_agent_run().await;
+            Some(held)
+        } else {
+            None
+        };
         self.cancel_background_compaction().await;
         let controller_abort = AbortController::new();
         let abort = controller_abort.signal();
@@ -29,16 +39,20 @@ impl AgentSession {
             source_hint,
         }));
         let started_at = now_millis();
-        let result = self
-            .compact_with_settings(
-                custom_instructions,
-                &abort,
-                &controller_abort,
-                was_running_agent_turn,
-                started_at,
-                "manual",
-            )
-            .await;
+        let result = match uncompactable {
+            Some(error) => Err(error),
+            None => {
+                self.compact_with_settings(
+                    custom_instructions,
+                    &abort,
+                    &controller_abort,
+                    was_running_agent_turn,
+                    started_at,
+                    "manual",
+                )
+                .await
+            }
+        };
         match result {
             Ok((compaction_result, should_continue)) => {
                 *lock(&self.inner.compaction_abort_controller) = None;
@@ -51,7 +65,9 @@ impl AgentSession {
                     error_message: None,
                 })));
                 self.clear_compaction_failure();
-                self.reconnect_to_agent();
+                if let Some(held) = held_events {
+                    self.release_agent_events(held, false).await?;
+                }
                 if should_continue {
                     self.continue_after_manual_compaction(was_running_agent_turn, guard)
                         .await?;
@@ -71,12 +87,15 @@ impl AgentSession {
                     will_retry: false,
                     error_message: (!aborted).then(|| JsString::from("Compaction failed: ") + error.message()),
                 })));
-                let mut controller = lock(&self.inner.compaction_abort_controller);
-                if controller.as_ref() == Some(&controller_abort) {
-                    *controller = None;
+                {
+                    let mut controller = lock(&self.inner.compaction_abort_controller);
+                    if controller.as_ref() == Some(&controller_abort) {
+                        *controller = None;
+                    }
                 }
-                drop(controller);
-                self.reconnect_to_agent();
+                if let Some(held) = held_events {
+                    self.release_agent_events(held, true).await?;
+                }
                 Err(error)
             }
         }
@@ -158,13 +177,7 @@ impl AgentSession {
         let preparation = crate::core::compaction::prepare_compaction(&path_entries, settings)
             .map_err(|failure| error(failure.message().clone()))?;
         let Some(preparation) = preparation else {
-            if path_entries
-                .last()
-                .is_some_and(|entry| entry.entry_type() == "compaction")
-            {
-                return Err(error("Already compacted"));
-            }
-            return Err(error("Nothing to compact (session too small)"));
+            return Err(no_compactable_history_error(&path_entries));
         };
         let extension_compaction = self
             .resolve_extension_compaction(
@@ -283,17 +296,66 @@ impl AgentSession {
         Ok(compact_result)
     }
 
-    pub(super) fn disconnect_from_agent(&self) {
-        if let Some(subscription) = lock(&self.inner.agent_subscription).take() {
-            self.inner.agent.unsubscribe(subscription);
+    /// Returns the error that manual compaction would report without interrupting the running turn.
+    fn uncompactable_branch_error(&self) -> Option<AgentSessionError> {
+        let settings = match compaction_settings(&self.inner.settings_manager) {
+            Ok(settings) => settings,
+            Err(error) => return Some(error),
+        };
+        let path_entries = lock(&self.inner.session_manager).get_branch(None);
+        match crate::core::compaction::prepare_compaction(&path_entries, settings) {
+            Ok(Some(_)) => None,
+            Ok(None) => Some(no_compactable_history_error(&path_entries)),
+            Err(failure) => Some(error(failure.message().clone())),
         }
     }
 
-    pub(super) fn reconnect_to_agent(&self) {
-        if lock(&self.inner.agent_subscription).is_some() {
-            return;
+    /// Replaces the session listener with one that holds agent events while compaction interrupts the turn.
+    fn hold_agent_events(&self) -> HeldAgentEvents {
+        if let Some(subscription) = lock(&self.inner.agent_subscription).take() {
+            self.inner.agent.unsubscribe(subscription);
         }
-        self.subscribe_agent();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let weak = Arc::downgrade(&self.inner);
+        let listener: AgentListener = Arc::new(move |event: AgentEvent, _signal: AbortSignal| {
+            let identity = match (&event, weak.upgrade()) {
+                (AgentEvent::MessageEnd { .. }, Some(inner)) => inner.agent.current_message_end_identity().map(Some),
+                _ => Ok(None),
+            };
+            match identity {
+                Ok(message_end) => lock(&sink).push(HeldAgentEvent { event, message_end }),
+                Err(error) => return Box::pin(async move { Err(error) }),
+            }
+            Box::pin(async { Ok(()) })
+        });
+        let subscription = self.inner.agent.subscribe(listener);
+        HeldAgentEvents { subscription, events }
+    }
+
+    /// Restores the session listener. Successful compaction replaces the interrupted turn, so its held
+    /// events are dropped; after a failure they are replayed so the aborted turn ends and persists normally.
+    async fn release_agent_events(&self, held: HeldAgentEvents, replay: bool) -> Result<(), AgentSessionError> {
+        self.inner.agent.unsubscribe(held.subscription);
+        if lock(&self.inner.agent_subscription).is_none() {
+            self.subscribe_agent();
+        }
+        if !replay {
+            return Ok(());
+        }
+        let events = std::mem::take(&mut *lock(&held.events));
+        for HeldAgentEvent { event, message_end } in events {
+            match message_end {
+                Some(identity) => {
+                    self.inner
+                        .agent
+                        .within_message_end_dispatch(identity, self.handle_agent_event(event))
+                        .await?
+                }
+                None => self.handle_agent_event(event).await?,
+            }
+        }
+        Ok(())
     }
 
     pub(super) async fn get_compaction_source_hint(
@@ -867,4 +929,27 @@ impl AgentSession {
     // =========================================================================
     // Bash execution
     // =========================================================================
+}
+
+/// Agent events emitted while manual compaction interrupts the running turn.
+struct HeldAgentEvents {
+    subscription: u64,
+    events: Arc<Mutex<Vec<HeldAgentEvent>>>,
+}
+
+/// A held event plus the message-end identity its deferred dispatch needs.
+struct HeldAgentEvent {
+    event: AgentEvent,
+    message_end: Option<pi_agent_core::agent::AgentMessageIdentity>,
+}
+
+fn no_compactable_history_error(path_entries: &[SessionEntry]) -> AgentSessionError {
+    if path_entries
+        .last()
+        .is_some_and(|entry| entry.entry_type() == "compaction")
+    {
+        error("Already compacted")
+    } else {
+        error("Nothing to compact (session too small)")
+    }
 }

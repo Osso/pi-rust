@@ -432,6 +432,21 @@ impl Agent {
         }
     }
 
+    /// Runs `future` as a deferred message-end listener dispatch for `identity`, so
+    /// [`Self::current_message_end_identity`] and [`Self::replace_current_message_end`] work inside it.
+    pub async fn within_message_end_dispatch<F: std::future::Future>(
+        &self,
+        identity: AgentMessageIdentity,
+        future: F,
+    ) -> F::Output {
+        let scope = AgentEventScope {
+            agent: Arc::downgrade(&self.inner),
+            message: Some(identity),
+            replacement: Cell::new(None),
+        };
+        AGENT_EVENT_SCOPE.scope(scope, future).await
+    }
+
     /// Replaces the current message during its awaited message-end dispatch, keeping its identity.
     /// If a listener already removed it from state, only the in-flight message changes.
     pub fn replace_current_message_end(&self, replacement: &AgentMessage) -> Result<(), AgentError> {

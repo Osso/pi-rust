@@ -129,42 +129,7 @@ fn manual_compaction_hold_tool_factory(
             },
         )
         .unwrap();
-        let (started, release, signal) = (
-            Arc::clone(&tool_started),
-            Arc::clone(&tool_release),
-            Arc::clone(&tool_signal),
-        );
-        api.register_tool(pi_coding_agent::core::extensions::types::ToolDefinition {
-            name: "hold".into(),
-            label: "Hold".into(),
-            description: "Hold until explicitly released".into(),
-            prompt_snippet: None,
-            prompt_guidelines: None,
-            approval_required: None,
-            approval_kind: None,
-            parameters: json!({"type":"object","properties":{}}),
-            render_shell: None,
-            prepare_arguments: None,
-            prepare_execution: None,
-            execution_mode: None,
-            execute: Arc::new(move |_, _, abort, _, _| {
-                let (started, release, signal) = (Arc::clone(&started), Arc::clone(&release), Arc::clone(&signal));
-                Box::pin(async move {
-                    *signal.lock().unwrap() = abort;
-                    started.notify_one();
-                    release.notified().await;
-                    Ok(pi_agent_core::AgentToolResult {
-                        content: Vec::new(),
-                        details: None,
-                        is_error: None,
-                        terminate: None,
-                    })
-                })
-            }),
-            render_call: None,
-            render_result: None,
-        })
-        .unwrap();
+        register_hold_tool(api, &tool_started, &tool_release, &tool_signal);
         api.on_compaction(|event:CompactionEvent,_ctx:ExtensionContext| Box::pin(async move {
             Ok(Some(CompactionEventResult {cancel:None,compaction:Some(serde_json::from_value(json!({
                 "summary":"saved summary","firstKeptEntryId":event.preparation.first_kept_entry_id,"tokensBefore":event.preparation.tokens_before,
@@ -172,6 +137,46 @@ fn manual_compaction_hold_tool_factory(
         }) as pi_ai::request::BoxFuture<'static,Result<Option<CompactionEventResult>,HandlerError>>).unwrap();
         Box::pin(async { Ok(()) })
     })
+}
+
+fn register_hold_tool(
+    api: &pi_coding_agent::core::extensions::ExtensionApi,
+    started: &Arc<tokio::sync::Notify>,
+    release: &Arc<tokio::sync::Notify>,
+    signal: &Arc<Mutex<Option<pi_js_compat::abort::AbortSignal>>>,
+) {
+    let (started, release, signal) = (Arc::clone(started), Arc::clone(release), Arc::clone(signal));
+    api.register_tool(pi_coding_agent::core::extensions::types::ToolDefinition {
+        name: "hold".into(),
+        label: "Hold".into(),
+        description: "Hold until explicitly released".into(),
+        prompt_snippet: None,
+        prompt_guidelines: None,
+        approval_required: None,
+        approval_kind: None,
+        parameters: json!({"type":"object","properties":{}}),
+        render_shell: None,
+        prepare_arguments: None,
+        prepare_execution: None,
+        execution_mode: None,
+        execute: Arc::new(move |_, _, abort, _, _| {
+            let (started, release, signal) = (Arc::clone(&started), Arc::clone(&release), Arc::clone(&signal));
+            Box::pin(async move {
+                *signal.lock().unwrap() = abort;
+                started.notify_one();
+                release.notified().await;
+                Ok(pi_agent_core::AgentToolResult {
+                    content: Vec::new(),
+                    details: None,
+                    is_error: None,
+                    terminate: None,
+                })
+            })
+        }),
+        render_call: None,
+        render_result: None,
+    })
+    .unwrap();
 }
 
 fn seed_manual_tool_compaction_history(fixture: &Fixture) {
@@ -229,4 +234,163 @@ fn install_manual_tool_compaction_responses(fixture: &Fixture, prompt_capture: &
             Box::pin(async { Ok(faux_assistant_message("resumed", Default::default())) })
         })),
     ]);
+}
+
+struct HoldToolProbe {
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+    signal: Arc<Mutex<Option<pi_js_compat::abort::AbortSignal>>>,
+}
+
+struct HoldToolCompaction {
+    fixture: Fixture,
+    probe: HoldToolProbe,
+    events: Arc<Mutex<Vec<&'static str>>>,
+    prompt: tokio::task::JoinHandle<Result<(), pi_coding_agent::core::agent_session::AgentSessionError>>,
+    compacted: Result<(), String>,
+}
+
+/// Starts a turn whose `hold` tool waits for release, then requests manual compaction.
+async fn compact_during_hold_tool(cancel_compaction: bool, seed_history: bool) -> HoldToolCompaction {
+    let probe = HoldToolProbe {
+        started: Arc::new(tokio::sync::Notify::new()),
+        release: Arc::new(tokio::sync::Notify::new()),
+        signal: Arc::new(Mutex::new(None)),
+    };
+    let (started, release, signal) = (
+        Arc::clone(&probe.started),
+        Arc::clone(&probe.release),
+        Arc::clone(&probe.signal),
+    );
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        register_hold_tool(api, &started, &release, &signal);
+        api.on_compaction(move |_event: CompactionEvent, _ctx: ExtensionContext| {
+            Box::pin(async move {
+                Ok(Some(CompactionEventResult {
+                    cancel: Some(cancel_compaction),
+                    compaction: None,
+                }))
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<CompactionEventResult>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    // Seeded history leaves older messages to summarize; the default keep window covers a fresh turn.
+    let compaction = if seed_history {
+        json!({"enabled":false,"keepRecentMessages":1})
+    } else {
+        json!({"enabled":false})
+    };
+    let fixture =
+        fixture_with_timeout_extension_settings(factory, json!({"retry":{"enabled":false},"compaction":compaction}))
+            .await;
+    fixture.session.set_active_tools_by_name(&["hold".into()]).unwrap();
+    if seed_history {
+        seed_manual_tool_compaction_history(&fixture);
+    }
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&events);
+    fixture.session.subscribe(Arc::new(move |event| {
+        let name = match event {
+            AgentSessionEvent::Agent(pi_agent_core::agent::types::AgentEvent::ToolExecutionEnd { .. }) => {
+                "tool_execution_end"
+            }
+            AgentSessionEvent::CompactionEnd(_) => "compaction_end",
+            AgentSessionEvent::AgentEnd(_) => "agent_end",
+            _ => return,
+        };
+        capture.lock().unwrap().push(name);
+    }));
+    install_manual_tool_compaction_responses(&fixture, &Arc::new(Mutex::new(Vec::new())));
+    let session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { session.prompt("start tool", Default::default()).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), probe.started.notified())
+        .await
+        .expect("tool started");
+    let compacted = tokio::time::timeout(std::time::Duration::from_secs(5), fixture.session.compact(None))
+        .await
+        .expect("compact settled")
+        .map(|_| ())
+        .map_err(|error| error.message().to_utf8_lossy());
+    HoldToolCompaction {
+        fixture,
+        probe,
+        events,
+        prompt,
+        compacted,
+    }
+}
+
+fn persisted_roles(fixture: &Fixture) -> Vec<String> {
+    let entries = fixture.session.session_manager().get_entries();
+    serde_json::to_value(&entries)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["message"]["role"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test]
+async fn manual_compaction_with_nothing_to_compact_leaves_the_running_turn_alone() {
+    let HoldToolCompaction {
+        fixture,
+        probe,
+        events,
+        prompt,
+        compacted,
+    } = compact_during_hold_tool(false, false).await;
+    assert_eq!(compacted, Err("Nothing to compact (session too small)".to_owned()));
+    let signal = probe.signal.lock().unwrap().clone().expect("tool signal");
+    assert!(
+        !signal.aborted(),
+        "an impossible compaction must not abort the running tool"
+    );
+    probe.release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), prompt)
+        .await
+        .expect("turn settled")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["compaction_end", "tool_execution_end", "agent_end"]
+    );
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
+    assert_eq!(
+        persisted_roles(&fixture),
+        vec!["user", "assistant", "toolResult", "assistant"]
+    );
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn failed_manual_compaction_ends_and_persists_the_aborted_turn() {
+    let HoldToolCompaction {
+        fixture,
+        probe,
+        events,
+        prompt,
+        compacted,
+    } = compact_during_hold_tool(true, true).await;
+    assert_eq!(compacted, Err("Compaction cancelled".to_owned()));
+    tokio::time::timeout(std::time::Duration::from_secs(5), prompt)
+        .await
+        .expect("aborted turn settled")
+        .unwrap()
+        .unwrap();
+    let signal = probe.signal.lock().unwrap().clone().expect("tool signal");
+    assert!(signal.aborted());
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["compaction_end", "tool_execution_end", "agent_end"]
+    );
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 1);
+    let roles = persisted_roles(&fixture);
+    assert_eq!(
+        roles[roles.len() - 4..],
+        ["user", "assistant", "toolResult", "assistant"]
+    );
+    fixture.session.dispose();
 }
