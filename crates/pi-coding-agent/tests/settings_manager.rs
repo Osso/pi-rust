@@ -425,6 +425,32 @@ fn approval_policy_defaults_and_persists_presets() {
     assert_eq!(manager.get_approval_preset(), ApprovalPresetName::LlmApprovedAsk);
 }
 
+/// `--approval-preset` is run-only (user decision 2026-12-08); a later saved choice replaces it.
+#[test]
+fn approval_preset_override_is_not_saved_and_yields_to_a_later_saved_choice() {
+    use pi_coding_agent::core::permissions::policy::ApprovalPolicy;
+    let workspace = Workspace::new();
+    let mut manager = workspace.manager();
+    manager.set_approval_policy(ApprovalPolicy::AutoApprove);
+    manager.flush();
+
+    manager.override_approval_preset(ApprovalPresetName::NeverAskDeny);
+    assert_eq!(manager.get_approval_preset(), ApprovalPresetName::NeverAskDeny);
+    assert_eq!(manager.get_approval_policy(), ApprovalPolicy::Never);
+    manager.flush();
+    assert_eq!(workspace.global()["approvalPreset"], "auto-approve");
+
+    manager.set_approval_policy(ApprovalPolicy::AutoApprove);
+    assert_eq!(manager.get_approval_policy(), ApprovalPolicy::AutoApprove);
+
+    manager.override_approval_preset(ApprovalPresetName::NeverAskDeny);
+    manager
+        .set_approval_preset(ApprovalPresetName::AskMe, SettingsScope::Project)
+        .unwrap();
+    assert_eq!(manager.get_approval_preset(), ApprovalPresetName::AskMe);
+    assert_eq!(manager.get_approval_policy(), ApprovalPolicy::OnRequest);
+}
+
 #[test]
 fn approval_policy_follows_a_preset_saved_without_a_policy() {
     use pi_coding_agent::core::permissions::policy::ApprovalPolicy;

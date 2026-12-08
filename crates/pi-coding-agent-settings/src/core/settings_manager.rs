@@ -423,7 +423,26 @@ impl SettingsManager {
             .and_then(|preset| ApprovalPresetName::parse(&preset.to_utf8().ok()?))
     }
 
+    /// Use `preset_name` for this process only (`--approval-preset`); nothing is saved. A later
+    /// saved approval change replaces it.
+    pub fn override_approval_preset(&mut self, preset_name: ApprovalPresetName) {
+        let mut overrides = Settings::new();
+        set_string(&mut overrides, "approvalPreset", preset_name.as_str());
+        set_string(
+            &mut overrides,
+            "approvalPolicy",
+            find_approval_preset(preset_name).policy.as_str(),
+        );
+        self.apply_overrides(&overrides);
+    }
+
+    fn clear_approval_override(&mut self) {
+        self.overrides.shift_remove("approvalPreset");
+        self.overrides.shift_remove("approvalPolicy");
+    }
+
     pub fn set_approval_policy(&mut self, policy: ApprovalPolicy) {
+        self.clear_approval_override();
         set_string(&mut self.global_settings, "approvalPolicy", policy.as_str());
         set_string(
             &mut self.global_settings,
@@ -441,6 +460,7 @@ impl SettingsManager {
         scope: SettingsScope,
     ) -> Result<(), SettingsFailure> {
         let preset = find_approval_preset(preset_name);
+        self.clear_approval_override();
         if scope == SettingsScope::Project {
             self.assert_project_trusted_for_write()?;
             let mut project_settings = self.project_settings.clone();

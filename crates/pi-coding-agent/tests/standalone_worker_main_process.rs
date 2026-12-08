@@ -93,3 +93,64 @@ fn real_main_cli_forwards_standalone_flag_without_orchestration_or_persistence()
         assert_eq!(last_messages, 0, "standalone main must not replace `pi control last`");
     }
 }
+
+/// `--approval-preset` applies to this run only (user decision 2026-12-08): it overrides a saved
+/// auto-approve setting, blocks the review-required call, and leaves settings.json unchanged.
+#[test]
+fn approval_preset_flag_overrides_saved_settings_for_one_run() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let project = temp.path().join("project");
+    let agent = temp.path().join("agent");
+    let home = temp.path().join("home");
+    let state = temp.path().join("state");
+    let sessions = temp.path().join("sessions");
+    for directory in [&project, &agent, &home, &state, &sessions] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    let settings = r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#;
+    std::fs::write(agent.join("settings.json"), settings).unwrap();
+    let marker = project.join("marker");
+    let child = Command::new(env!("CARGO_BIN_EXE_pi-mode-harness"))
+        .args([
+            "--no-supervisor",
+            "--no-session",
+            "--no-extensions",
+            "--provider",
+            "faux",
+            "--model",
+            "faux-1",
+            "--approval-preset",
+            "never-ask-deny",
+            "--mode",
+            "json",
+            "-p",
+            "run it",
+        ])
+        .current_dir(&project)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", temp.path().join("config"))
+        .env(pi_coding_agent::config::env_agent_dir(), &agent)
+        .env(pi_coding_agent::config::env_state_dir(), &state)
+        .env("PI_HARNESS_MODE", "main")
+        .env("PI_HARNESS_CWD", &project)
+        .env("PI_HARNESS_AGENT_DIR", &agent)
+        .env("PI_HARNESS_SESSION_DIR", &sessions)
+        .env(
+            "PI_HARNESS_RESPONSES",
+            r#"[{"tool":{"name":"bash","id":"call-1","arguments":{"command":"touch marker"}}},{"text":"stopped","endTurn":"done","toolId":"done"}]"#,
+        )
+        .env("PI_HARNESS_STANDALONE_STATE", temp.path().join("state.json"))
+        .spawn()
+        .unwrap();
+    let mut child = OwnedChild(Some(child));
+    let output = child.0.take().unwrap().wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let blocked = r#""toolCallId":"call-1","toolName":"bash","content":[{"type":"text","text":"Blocked by approval policy: never"}]"#;
+    assert!(stdout.contains(blocked), "{stdout}");
+    assert!(!marker.exists(), "the blocked bash call ran");
+    assert_eq!(std::fs::read_to_string(agent.join("settings.json")).unwrap(), settings);
+}

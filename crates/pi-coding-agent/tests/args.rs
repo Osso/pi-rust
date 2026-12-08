@@ -444,18 +444,15 @@ fn parses_approval_presets_and_policies() {
             .contains_key("approval-preset")
     );
 
-    assert_eq!(
-        parse(&["--approval-policy", "never"]).approval_preset,
-        Some(ApprovalPresetName::NeverAskDeny)
-    );
-    assert_eq!(
-        parse(&["--approval-policy", "auto-approve"]).approval_preset,
-        Some(ApprovalPresetName::AutoApprove)
-    );
-    assert_eq!(
-        parse(&["--dangerously-bypass-approvals"]).approval_preset,
-        Some(ApprovalPresetName::AutoApprove)
-    );
+    // The duplicate aliases were removed (user decision 2026-12-08); they are unknown flags now.
+    for removed in [
+        &["--approval-policy", "never"][..],
+        &["--dangerously-bypass-approvals"][..],
+    ] {
+        let parsed = parse(removed);
+        assert_eq!(parsed.approval_preset, None);
+        assert!(parsed.unknown_flags.contains_key(&removed[0][2..]), "{removed:?}");
+    }
 
     assert_eq!(
         parse(&["--approval-preset", "bogus"]).diagnostics,
@@ -476,20 +473,6 @@ fn parses_approval_presets_and_policies() {
         vec![pi_coding_agent::cli::args::Diagnostic {
             kind: DiagnosticType::Error,
             message: "--approval-preset requires a value".to_owned(),
-        }]
-    );
-    assert_eq!(
-        parse(&["--approval-policy", "bogus"]).diagnostics,
-        vec![pi_coding_agent::cli::args::Diagnostic {
-            kind: DiagnosticType::Error,
-            message: "Invalid --approval-policy value: bogus".to_owned(),
-        }]
-    );
-    assert_eq!(
-        parse(&["--approval-policy"]).diagnostics,
-        vec![pi_coding_agent::cli::args::Diagnostic {
-            kind: DiagnosticType::Error,
-            message: "--approval-policy requires a value".to_owned(),
         }]
     );
 }

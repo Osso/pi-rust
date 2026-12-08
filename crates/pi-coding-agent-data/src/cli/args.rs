@@ -6,9 +6,8 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
 use crate::config;
-use crate::core::permissions::policy::is_approval_policy;
 pub use crate::core::permissions::presets::ApprovalPresetName;
-use crate::core::permissions::presets::{approval_preset_for_policy, is_approval_preset_name};
+use crate::core::permissions::presets::is_approval_preset_name;
 use crate::utils::chalk::Chalk;
 
 const VALID_THINKING_LEVELS: [ThinkingLevel; 8] = ThinkingLevel::ALL;
@@ -364,10 +363,6 @@ fn parse_tool_and_approval_flags(
         "--approval-preset" => {
             parse_approval_preset(args, index, result);
         }
-        "--approval-policy" => {
-            parse_approval_policy(args, index, result);
-        }
-        "--dangerously-bypass-approvals" => result.approval_preset = Some(ApprovalPresetName::AutoApprove),
         _ => return false,
     }
     true
@@ -513,23 +508,6 @@ fn parse_approval_preset(args: &[String], index: &mut usize, result: &mut Args) 
         *index += 1;
     } else {
         result.diagnostics.push(error("--approval-preset requires a value"));
-    }
-}
-
-fn parse_approval_policy(args: &[String], index: &mut usize, result: &mut Args) {
-    let next = args.get(*index).map(String::as_str);
-    if let Some(value) = next.filter(|value| !value.starts_with('-')) {
-        if is_approval_policy(value) {
-            let policy = crate::core::permissions::policy::ApprovalPolicy::parse(value).expect("validated");
-            result.approval_preset = Some(approval_preset_for_policy(policy));
-        } else {
-            result
-                .diagnostics
-                .push(error(format!("Invalid --approval-policy value: {value}")));
-        }
-        *index += 1;
-    } else {
-        result.diagnostics.push(error("--approval-policy requires a value"));
     }
 }
 
@@ -689,6 +667,8 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
                                  Applies to built-in, extension, and custom tools
   --permission-prompt-tool <mcp__server__tool>
                                  Delegate tool approval decisions to an MCP tool
+  --approval-preset <name>       Approval preset for this run only: ask-me, llm-approved-deny,
+                                 llm-approved-ask, never-ask-deny, auto-approve
   --thinking <level>             Set thinking level: off, minimal, low, medium, high, xhigh, max, ultra
   --extension, -e <path>         Load an extension file (can be used multiple times)
   --no-extensions, -ne           Disable extension discovery (explicit -e paths still work)

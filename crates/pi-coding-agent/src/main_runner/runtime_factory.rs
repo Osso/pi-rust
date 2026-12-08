@@ -288,7 +288,7 @@ async fn load_runtime_services(
         has_trust_requiring_resources,
     )?;
 
-    let runtime_settings_manager = SettingsManager::create(
+    let mut runtime_settings_manager = SettingsManager::create(
         cwd,
         Some(&options.agent_dir),
         SettingsManagerCreateOptions {
@@ -296,6 +296,9 @@ async fn load_runtime_services(
         },
     )
     .map_err(CallbackError::from)?;
+    if let Some(preset) = parsed.approval_preset {
+        runtime_settings_manager.override_approval_preset(preset);
+    }
 
     let reload_options = make_runtime_trust_resolver(
         options,
