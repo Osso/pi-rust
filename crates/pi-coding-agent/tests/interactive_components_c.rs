@@ -2279,6 +2279,18 @@ fn footer_formats_cwd_relative_to_home() {
         "/opt/other"
     );
     assert_eq!(format_cwd_for_footer(&JsString::from("/opt/other"), None), "/opt/other");
+    // Directory names cannot drive the terminal: control characters render as spaces.
+    assert_eq!(
+        format_cwd_for_footer(&JsString::from("/opt/a\u{1b}]2;X\u{7}b"), None),
+        "/opt/a ]2;X b"
+    );
+    assert_eq!(
+        format_cwd_for_footer(
+            &pi_js_compat::js_format!("{}/a\u{1b}[2Jb", home),
+            Some(&JsString::from(&home))
+        ),
+        format!("~{}a [2Jb", std::path::MAIN_SEPARATOR)
+    );
 }
 
 fn assistant_with_usage(

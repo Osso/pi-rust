@@ -158,18 +158,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn update_terminal_title(&self) {
-        let cwd = self.cwd();
-        let basename = node_basename(&cwd);
-        let title = if let Some(name) = self.session().session_name() {
-            js_format!(
-                "{} - {} - {}",
-                crate::config::package_config().app_title,
-                pi_tui::utils::blank_control_characters(&name),
-                basename
-            )
-        } else {
-            js_format!("{} - {}", crate::config::package_config().app_title, basename)
-        };
+        let title = terminal_title(self.session().session_name().as_ref(), &self.cwd());
         self.ui.terminal().borrow_mut().set_title(&title);
     }
 
@@ -310,4 +299,16 @@ impl InteractiveMode {
     ) -> R {
         f(&mut self.session().settings_manager())
     }
+}
+
+/// `<app> - [<session name> - ]<cwd basename>`, with control characters shown as spaces so the
+/// title text cannot end the title sequence early.
+pub(super) fn terminal_title(session_name: Option<&JsString>, cwd: &JsString) -> JsString {
+    let app_title = &crate::config::package_config().app_title;
+    let basename = node_basename(cwd);
+    let title = match session_name {
+        Some(name) => js_format!("{} - {} - {}", app_title, name, basename),
+        None => js_format!("{} - {}", app_title, basename),
+    };
+    pi_tui::utils::blank_control_characters(&title)
 }

@@ -21,8 +21,13 @@ pub fn format_tokens(count: f64) -> String {
     format!("{}M", js_number_to_string((count / 1_000_000.0).round()))
 }
 
-/// Replace the home directory prefix with `~`, preserving opaque path units.
+/// Replace the home directory prefix with `~`, preserving opaque path units. Control characters
+/// in directory names render as spaces, so a path cannot drive the terminal.
 pub fn format_cwd_for_footer(cwd: &JsString, home: Option<&JsString>) -> JsString {
+    pi_tui::utils::blank_control_characters(&abbreviate_home(cwd, home))
+}
+
+fn abbreviate_home(cwd: &JsString, home: Option<&JsString>) -> JsString {
     let Some(home) = home.filter(|home| !home.is_empty()) else {
         return cwd.clone();
     };

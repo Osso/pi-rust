@@ -36,6 +36,21 @@ use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOption
 
 /// A stored session name with ESC and BEL must not reach the terminal as a control sequence:
 /// the title, footer, `/name` and `/session` show each control character as a space.
+#[test]
+fn terminal_title_blanks_control_characters_in_the_directory_name() {
+    let app = &crate::config::package_config().app_title;
+    let cwd = JsString::from("/work/repo\u{7}\u{1b}]2;X");
+    assert_eq!(
+        super::view_status::terminal_title(None, &cwd),
+        js_format!("{} - repo  ]2;X", app)
+    );
+    let name = JsString::from("n\u{1b}");
+    assert_eq!(
+        super::view_status::terminal_title(Some(&name), &cwd),
+        js_format!("{} - n  - repo  ]2;X", app)
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn session_name_control_characters_are_blanked_on_screen() {
     tokio::task::LocalSet::new()
