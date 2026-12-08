@@ -28,7 +28,7 @@ The direct Azure OpenAI adapter is not part of this contract. See the [direct-pr
 - [x] Replay completed function calls with `status: "completed"`.
 - [x] Backfill missing encrypted reasoning from terminal output while preserving an existing value.
 - [x] Omit trailing reasoning items that have no following Responses output item.
-- [x] Preserve supported `max` and `ultra` reasoning levels in `streamSimple`; omit `off`.
+- [x] Preserve supported `max` and `ultra` reasoning levels in `streamSimple`; `off` requests no effort. With no requested effort or summary, a reasoning model still gets `reasoning.effort` set to its `thinkingLevelMap.off` value, else `"none"`; an explicit null `off` mapping omits `reasoning` (`openai_responses::thinking_off_sends_the_off_effort_for_reasoning_models`).
 - [x] Store a retry delay on failed OpenAI Responses messages, using response headers before error text. Omit `retryAfterMs` when no delay is present.
 - [x] Serialize and deserialize `AssistantMessage.retryAfterMs` without changing its numeric value.
 

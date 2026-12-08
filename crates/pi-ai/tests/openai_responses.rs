@@ -202,3 +202,29 @@ async fn sdk_sse_error_with_empty_message_uses_serialized_error() {
         Some(&json!({"type": "error", "reason": "error", "error": result}))
     );
 }
+
+/// Thinking off (no requested effort) still tells a reasoning model to skip reasoning: the model's
+/// `off` mapping, else `"none"`; an explicit null mapping omits `reasoning` (QA r70).
+#[tokio::test]
+async fn thinking_off_sends_the_off_effort_for_reasoning_models() {
+    for (thinking_level_map, expected) in [
+        (None, Some(json!({"effort": "none"}))),
+        (Some(json!({"off": "minimal"})), Some(json!({"effort": "minimal"}))),
+        (Some(json!({"off": null})), None),
+    ] {
+        let fetch = RecordingFetch::new(vec![ScriptedResponse::json(500, r#"{"error":{"message":"stop"}}"#)]);
+        let options = stream_options(&json!({"maxRetries": 0}), &json!({}), fetch.clone(), None);
+        let mut model = base_model("openai", "gpt-5.5", true);
+        if let Some(map) = &thinking_level_map {
+            model["thinkingLevelMap"] = map.clone();
+        }
+        let model = serde_json::from_value(model).expect("model");
+        let context = serde_json::from_value(json!({"messages": [{"role": "user", "content": "hi", "timestamp": 1}]}))
+            .expect("context");
+        collect_stream(stream(model, context, options)).await;
+
+        let request = &fetch.requests()[0];
+        let body: Value = serde_json::from_slice(request.body.as_deref().expect("body")).expect("json body");
+        assert_eq!(body.get("reasoning").cloned(), expected, "{thinking_level_map:?}");
+    }
+}
