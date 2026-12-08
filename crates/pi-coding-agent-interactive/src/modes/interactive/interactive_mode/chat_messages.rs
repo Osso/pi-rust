@@ -17,6 +17,16 @@ impl InteractiveMode {
         }
     }
 
+    pub(super) fn user_message_has_images(message: &AgentMessage) -> bool {
+        matches!(
+            message,
+            AgentMessage::User(pi_ai::types::UserMessage {
+                content: pi_ai::types::UserContent::Blocks(blocks),
+                ..
+            }) if blocks.iter().any(|block| matches!(block, pi_ai::types::UserContentBlock::Image(_)))
+        )
+    }
+
     pub(super) fn mermaid_mode_source(&self) -> Rc<dyn Fn() -> crate::core::settings_manager::MermaidRenderingMode> {
         let session = self.session();
         Rc::new(move || session.settings_manager().get_mermaid_rendering_mode())

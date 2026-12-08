@@ -6226,6 +6226,53 @@ async fn completed_thinking_duration_survives_model_request_end_before_tool_call
         .await;
 }
 
+/// QA r83: an image attached for a text-only model reached the provider as a placeholder with no
+/// notice to the user (Supervisor-approved warning, 2026-12-08).
+#[tokio::test(flavor = "current_thread")]
+async fn image_prompt_for_a_text_only_model_shows_a_warning() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, _faux, _temp) = build_mode().await;
+            let _events = start(&mode).await;
+            let image_message = || {
+                AgentMessage::User(pi_ai::types::UserMessage {
+                    role: pi_ai::types::UserRole::Tag,
+                    content: pi_ai::types::UserContent::Blocks(vec![
+                        pi_ai::types::UserContentBlock::Text(pi_ai::types::TextContent::new("describe")),
+                        pi_ai::types::UserContentBlock::Image(pi_ai::types::ImageContent::new(
+                            "iVBORw0KGgo=",
+                            "image/png",
+                        )),
+                    ]),
+                    input_source: None,
+                    provider_native: None,
+                    timestamp: 0.0,
+                })
+            };
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                message: image_message(),
+            }));
+            assert!(!chat_text(&mode).contains("does not support images"));
+
+            let mut text_only = mode.session().model();
+            text_only.input = vec![pi_ai::types::Modality::Text];
+            let model_id = text_only.id.clone();
+            mode.session().agent().set_model(text_only);
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                message: image_message(),
+            }));
+            let chat = chat_text(&mode);
+            assert!(
+                chat.contains(format!(
+                    "Warning: {model_id} does not support images; it saw a placeholder instead"
+                )),
+                "{chat:?}"
+            );
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn wait_agent_only_turn_omits_thinking_duration() {
     tokio::task::LocalSet::new()

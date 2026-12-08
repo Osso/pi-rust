@@ -125,6 +125,16 @@ impl Fixture {
         {
             env.push(("PI_HARNESS_INITIAL_IMAGES", stringify_lossless(images)));
         }
+        let text_only_model = responses
+            .as_array()
+            .unwrap()
+            .first()
+            .and_then(|response| response.get("textOnlyModel"))
+            .and_then(JsValue::as_bool)
+            == Some(true);
+        if text_only_model {
+            env.push(("PI_HARNESS_TEXT_ONLY_MODEL", "1".to_owned()));
+        }
         env
     }
 
@@ -700,6 +710,28 @@ fn print_json_sends_initial_images_with_the_initial_message() {
         0,
         "",
     );
+}
+
+/// QA r83: an image for a text-only model reaches the provider as a placeholder; print mode tells the
+/// user on stderr and keeps stdout to the reply (Supervisor-approved 2026-12-08).
+#[test]
+fn print_text_warns_on_stderr_when_the_model_cannot_see_initial_images() {
+    let fixture = Fixture::new();
+    let outcome = fixture.run(
+        "print-text",
+        &["describe the image"],
+        json!([{
+            "text":"no image here", "endTurn":"described", "toolId":"image-call", "textOnlyModel": true,
+            "initialImages":[{"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=="}]
+        }]),
+    );
+    assert_eq!(outcome.1, 0, "{outcome:?}");
+    assert_eq!(
+        outcome.2.trim_end(),
+        "Warning: faux-text does not support images; it saw a placeholder instead",
+        "{outcome:?}"
+    );
+    assert_eq!(outcome.0, ["no image here"]);
 }
 
 #[test]

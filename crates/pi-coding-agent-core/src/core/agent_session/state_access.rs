@@ -59,6 +59,14 @@ impl AgentSession {
         self.inner.agent.model()
     }
 
+    /// Warning shown when a prompt carries images but the current model accepts only text; the
+    /// provider request then holds a placeholder instead of the image.
+    pub fn unsupported_image_warning(&self, has_images: bool) -> Option<JsString> {
+        let model = self.model();
+        (has_images && !model.input.contains(&pi_ai::types::Modality::Image))
+            .then(|| js_format!("{} does not support images; it saw a placeholder instead", model.id))
+    }
+
     /// Returns false for the agent's `unknown` placeholder, which is still the live `model()`.
     pub fn has_model(&self) -> bool {
         let model = self.model();

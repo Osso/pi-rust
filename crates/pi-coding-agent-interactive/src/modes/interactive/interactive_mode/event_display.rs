@@ -464,6 +464,12 @@ impl InteractiveMode {
                 if !self.consume_prepared_user_message(message) {
                     self.add_message_to_chat(message, false);
                 }
+                if let Some(warning) = self
+                    .session()
+                    .unsupported_image_warning(Self::user_message_has_images(message))
+                {
+                    self.show_warning(warning);
+                }
                 self.update_pending_messages_display();
                 self.ui.request_render();
             }

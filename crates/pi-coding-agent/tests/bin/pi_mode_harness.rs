@@ -115,6 +115,17 @@ fn faux_handle(responses: &[JsValue]) -> FauxProviderHandle {
             min: Some(1.0),
             max: Some(1.0),
         }),
+        models: (optional_env("PI_HARNESS_TEXT_ONLY_MODEL").as_deref() == Some("1")).then(|| {
+            vec![pi_ai::providers::faux::FauxModelDefinition {
+                id: "faux-text".to_owned(),
+                name: None,
+                reasoning: None,
+                input: Some(vec![pi_ai::types::Modality::Text]),
+                cost: None,
+                context_window: None,
+                max_tokens: None,
+            }]
+        }),
         ..RegisterFauxProviderOptions::default()
     });
     handle.set_responses(responses.iter().map(response_step).collect());

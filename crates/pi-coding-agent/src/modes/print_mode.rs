@@ -163,6 +163,10 @@ async fn run_prompts(state: &Arc<PrintState>, options: &PrintModeOptions) -> Res
     rebind_session(state).await?;
     let mut last_prompt_added_messages = true;
     if let Some(message) = options.initial_message.as_ref().filter(|message| !message.is_empty()) {
+        let has_images = options.initial_images.as_ref().is_some_and(|images| !images.is_empty());
+        if let Some(warning) = state.current_session().unsupported_image_warning(has_images) {
+            eprintln!("Warning: {}", encode_node_utf8(&warning));
+        }
         last_prompt_added_messages = prompt_and_track_last_message(
             state,
             message,
