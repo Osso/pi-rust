@@ -25,6 +25,7 @@ The Bash tool executes shell commands and can detach running jobs. [Module map](
 - [x] Stdin-transport writes remain asynchronous under backpressure; timeout/abort kills the process group before later output. Source-explicit stdin pipe-error suppression remains unchanged.
 - [x] Local foreground artifact cleanup follows frozen recursive-force removal for files/directories and ignores absent/non-directory-parent paths; invalid paths reject instead of silently succeeding. Cleanup rejection takes precedence over timeout/spawn errors. Async spawn errors enter cleanup; synchronous spawn/argument failures do not.
 - [x] A callback-triggered abort follows the executor's cancelled-result branch. Existing hooks remain optional.
+- [x] Polling a runner-owned output file reads only the bytes after the forwarded offset, so memory and I/O per poll follow the new output, not the file size (QA r69: a 600 MB output peaked at 1.6 GiB; `runner_owned::output_polling_tests::polling_reads_only_bytes_after_the_forwarded_offset`).
 - [x] Executor callbacks run outside collector locks, including synchronous onData reentry. Spill files retain complete sanitized bytes through rolling-buffer truncation, byte/line thresholds and ordinary-operation errors.
 
 - [x] Bash tool accumulator spill errors keep the truncated tail, omit `fullOutputPath`, and render `Could not save the full output: <error>` in the notice.

@@ -262,14 +262,30 @@ pub(super) async fn observe_foreground_bash_runner(
     }
 }
 
+fn bash_runner_read_error(error: &std::io::Error, path: &JsString) -> Box<NativeNodeError> {
+    Box::new(NativeNodeError::from(pi_js_compat::node_fs::node_read_error_record(
+        error,
+        path,
+        pi_js_compat::node_fs::NodeReadApi::ReadFileSync,
+    )))
+}
+
 fn read_bash_runner_file(path: &JsString) -> Result<Vec<u8>, Box<NativeNodeError>> {
-    std::fs::read(encode_node_utf8(path)).map_err(|error| {
-        Box::new(NativeNodeError::from(pi_js_compat::node_fs::node_read_error_record(
-            &error,
-            path,
-            pi_js_compat::node_fs::NodeReadApi::ReadFileSync,
-        )))
-    })
+    std::fs::read(encode_node_utf8(path)).map_err(|error| bash_runner_read_error(&error, path))
+}
+
+/// Bytes after `offset`; the forwarded prefix is not read again, so polling a growing output file
+/// costs only its new bytes.
+fn read_bash_runner_output_after(path: &JsString, offset: u64) -> Result<Vec<u8>, Box<NativeNodeError>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let read = || {
+        let mut file = std::fs::File::open(encode_node_utf8(path))?;
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().map_err(|error: std::io::Error| bash_runner_read_error(&error, path))
 }
 
 fn read_bash_runner_text(path: &JsString) -> Result<JsString, Box<NativeNodeError>> {
@@ -287,13 +303,13 @@ fn forward_bash_runner_output(
     if !exists_sync(path) {
         return Ok(());
     }
-    let output = read_bash_runner_file(path).map_err(|error| CallbackError::from(*error))?;
     let offset = output_offset.load(Ordering::SeqCst);
-    if output.len() as u64 <= offset {
+    let output = read_bash_runner_output_after(path, offset).map_err(|error| CallbackError::from(*error))?;
+    if output.is_empty() {
         return Ok(());
     }
-    output_offset.store(output.len() as u64, Ordering::SeqCst);
-    on_data(&output[offset as usize..])
+    output_offset.store(offset + output.len() as u64, Ordering::SeqCst);
+    on_data(&output)
 }
 
 fn result_from_foreground_bash_completion(
@@ -454,4 +470,44 @@ fn register_detached_bash_runner_job(
             file_refs: None,
         })
         .map_err(|error| DetachedBashRunnerError::new(error.to_string()))
+}
+
+#[cfg(test)]
+mod output_polling_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn peak_rss_kib() -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+
+    /// QA round 69: polling a runner output file re-read it from the start every 25 ms, so a
+    /// 600 MB output peaked at 1.6 GiB RSS. Only bytes after the forwarded offset are read.
+    #[test]
+    fn polling_reads_only_bytes_after_the_forwarded_offset() {
+        const PREFIX: u64 = 1 << 30;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output.log");
+        let file = std::fs::File::create(&path).unwrap();
+        // Sparse: a 1 GiB already-forwarded prefix that takes no disk space.
+        file.set_len(PREFIX).unwrap();
+        drop(file);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"tail")
+            .unwrap();
+        let path = JsString::from(path.to_str().unwrap());
+
+        let before = peak_rss_kib();
+        let bytes = read_bash_runner_output_after(&path, PREFIX).unwrap();
+        let growth_kib = peak_rss_kib() - before;
+
+        assert_eq!(bytes, b"tail");
+        assert!(growth_kib < 256 * 1024, "peak RSS grew by {growth_kib} KiB");
+        assert!(read_bash_runner_output_after(&path, PREFIX + 4).unwrap().is_empty());
+    }
 }
