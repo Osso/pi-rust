@@ -7,7 +7,7 @@ The bundled extension submits checklist items from `PLAN.md` or a selected Markd
 - [x] Use `PLAN.md` by default or the selected file, then submit its first unchecked nonblank item.
 - [x] Name the selected plan file in both instructions: do not read that file, and check the item off in that file when resolved.
 - [x] Submit the next item only after `agent_settled`, so retries and continuations do not advance the plan early.
-- [x] Persist the active plan and restore it from session history.
+- [x] Persist the active plan, including the selected file as given, and restore it from session history; restored prompts name that file (`bundled_extensions_run_plan::restored_run_plan_names_the_selected_nested_plan_file`).
 - [x] Stop and warn if the plan file is deleted; report and clear the active plan when no unchecked item remains.
 
 ## How it works

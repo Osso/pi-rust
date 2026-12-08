@@ -168,7 +168,7 @@ fn read_persisted_active_plan(ctx: &ExtensionContext) -> Result<Option<ActivePla
 
 fn persist_active_plan(pi: &ExtensionApi, plan: Option<&ActivePlan>) -> Result<(), HandlerError> {
     let data = match plan {
-        Some(plan) => pi_js_compat::js_json!({"file": basename(&plan.file), "path": plan.path}),
+        Some(plan) => pi_js_compat::js_json!({"file": plan.file, "path": plan.path}),
         None => Value::Null,
     };
     pi.append_entry(&ACTIVE_PLAN_ENTRY_TYPE.into(), Some(data))

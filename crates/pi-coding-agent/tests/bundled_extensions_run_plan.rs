@@ -220,6 +220,50 @@ async fn run_plan_restores_persisted_state_before_compacted_history_slice() {
     process_env::clear();
 }
 
+#[tokio::test]
+async fn restored_run_plan_names_the_selected_nested_plan_file() {
+    let _env_guard = PLAN_ENV_LOCK.lock().await;
+    process_env::clear();
+    let temp = TempDir::new().expect("temp dir");
+    let cwd = JsString::from(temp.path().to_str().expect("utf-8 test path"));
+    fs::create_dir_all(temp.path().join("plans")).unwrap();
+    let plan_path = temp.path().join("plans/ALT.md");
+    fs::write(&plan_path, "- [ ] restore first\n- [ ] restore second\n").unwrap();
+    fs::write(temp.path().join("ALT.md"), "- [ ] ROOT DECOY\n").unwrap();
+    let sessions_path_buf = temp.path().join("sessions");
+    fs::create_dir_all(&sessions_path_buf).unwrap();
+    let sessions_path = JsString::from(sessions_path_buf.to_str().expect("utf-8 session path"));
+
+    let first = SessionManager::in_memory(Some(&cwd), None).unwrap();
+    let harness = load_run_plan_harness(&cwd.to_utf8().expect("utf-8 cwd"), first).await;
+    emit_session_start(&harness).await;
+    harness.run_command("run-plan", "plans/ALT.md").await.unwrap();
+    let started = calls_json(&harness.take_calls());
+    let active = started["appendEntry"][0][1].clone();
+
+    // Reopen a persisted session that holds the entry the command wrote.
+    let mut session = SessionManager::create(&cwd, Some(&sessions_path), None).unwrap();
+    session
+        .append_custom_entry(&JsString::from("run-plan:active"), Some(active))
+        .unwrap();
+    session.persist_for_recovery().unwrap();
+    let session_file = session.get_session_file().cloned().expect("persisted session path");
+    let reopened = SessionManager::open(&session_file, Some(&sessions_path), None).unwrap();
+    let harness = load_run_plan_harness(&cwd.to_utf8().expect("utf-8 cwd"), reopened).await;
+    emit_session_start(&harness).await;
+    fs::write(&plan_path, "- [x] restore first\n- [ ] restore second\n").unwrap();
+    emit_agent_settled(&harness).await;
+    let resumed = calls_json(&harness.take_calls());
+
+    assert_eq!(
+        resumed["sendUserMessage"][0][0],
+        json!(
+            "restore second\n\n[run-plan: Do not read plans/ALT.md. Work on this selected item, then check off that exact item in plans/ALT.md when it is resolved.]"
+        )
+    );
+    process_env::clear();
+}
+
 #[test]
 fn find_next_plan_item_skips_checked_items() {
     let temp = TempDir::new().unwrap();
