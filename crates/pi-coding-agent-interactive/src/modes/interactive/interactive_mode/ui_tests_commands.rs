@@ -135,7 +135,7 @@ fn name_commands_persist_and_append_messages() {
         (1, "Session name set: First 日本"),
         (2, "Session name: First 日本"),
         (3, "Session name was normalized from \"one\\n two\" to \"one  two\""),
-        (4, "Session name set: two\0parts"),
+        (4, "Session name set: two parts"),
         (5, "Session name removed"),
     ] {
         assert_frame_contains(&snapshots[index]["frames"][1], expected);
