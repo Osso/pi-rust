@@ -2986,6 +2986,85 @@ async fn bridge_wait_leaves_shared_channel_post_for_session_delivery() {
     );
 }
 
+/// Verifier finding on 6b747fbdc: a shared-channel backlog was delivered whole after the mailbox
+/// prompts and could still exceed the 10 KB tool-output cap. Channel posts now share the budget and
+/// the cursor only moves past the posts that were delivered.
+#[tokio::test]
+async fn wait_delivers_a_shared_channel_backlog_in_batches_within_the_tool_output_cap() {
+    use pi_coding_agent::core::session_control_db::{
+        PostSharedChannelMessageInput, RuntimeMailboxAddress, initialize_shared_channel_cursor_at_tail,
+        post_shared_channel_message, read_shared_channel_cursor, register_runtime_mailbox_listener,
+    };
+
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let recipient = RuntimeMailboxAddress {
+        session_id: ctx.session_manager().expect("session").get_session_id(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &recipient,
+        std::process::id(),
+        Some(&test.session_path),
+        Default::default(),
+    )
+    .expect("register main listener");
+    initialize_shared_channel_cursor_at_tail(&test.control_db_path, &recipient).expect("initialize cursor");
+    let post_ids: Vec<i64> = (0..40)
+        .map(|index| {
+            post_shared_channel_message(
+                &test.control_db_path,
+                &PostSharedChannelMessageInput {
+                    sender: RuntimeMailboxAddress {
+                        session_id: "other-session".into(),
+                        agent_id: None,
+                    },
+                    body: format!("post-{index:02} {}", "y".repeat(400)).into(),
+                },
+            )
+            .expect("post shared channel message")
+        })
+        .collect();
+    let cursor = || read_shared_channel_cursor(&test.control_db_path, &recipient).expect("cursor");
+    let handles = create_multi_agent_runtime_handles();
+
+    let first = wait_agents(&store, &handles, None, Some(&ctx))
+        .await
+        .expect("first wait")
+        .content;
+    let first = match &first[0] {
+        pi_ai::types::TextOrImageContent::Text(text) => text.text.to_utf8_lossy(),
+        pi_ai::types::TextOrImageContent::Image(_) => panic!("expected text"),
+    };
+    let delivered = (0..40)
+        .take_while(|index| first.contains(&format!("post-{index:02} ")))
+        .count();
+    assert!(first.len() <= 10 * 1024, "{} bytes", first.len());
+    assert!((1..40).contains(&delivered), "delivered {delivered}");
+    assert!(!first.contains(&format!("post-{delivered:02} ")));
+    assert!(
+        first.ends_with(&format!(
+            "[{} more coordination messages are queued; call wait_agent again to read them.]",
+            40 - delivered
+        )),
+        "{first}"
+    );
+    assert_eq!(cursor(), Some(post_ids[delivered - 1]));
+
+    let mut rest = String::new();
+    while cursor() != Some(post_ids[39]) {
+        let next = wait_agents(&store, &handles, None, Some(&ctx))
+            .await
+            .expect("next wait");
+        rest.push_str(&text(&next).to_utf8_lossy());
+    }
+    for index in delivered..40 {
+        assert_eq!(rest.matches(&format!("post-{index:02} ")).count(), 1, "post {index}");
+    }
+}
+
 #[tokio::test]
 async fn wait_agent_returns_empty_when_no_agents_are_active() {
     let test = test_dir();

@@ -52,13 +52,14 @@ pub fn format_shared_channel_prompt(
     let formatted = JsString::join(
         messages
             .iter()
-            .map(|message| shared_channel_message(message, &recipient)),
+            .map(|message| format_shared_channel_message(message, &recipient)),
         "\n\n",
     );
     formatted + "\n\n" + SHARED_CHANNEL_RECEIVE_GUIDANCE
 }
 
-fn shared_channel_message(message: &SharedChannelMessage, recipient_session_id: &JsString) -> JsString {
+/// One channel post as it appears inside [`format_shared_channel_prompt`].
+pub fn format_shared_channel_message(message: &SharedChannelMessage, recipient_session_id: &JsString) -> JsString {
     let mut sections = vec!["From shared channel:".into()];
     let host = message.origin_host.as_ref().filter(|host| !host.is_empty());
     if let Some(host) = host {

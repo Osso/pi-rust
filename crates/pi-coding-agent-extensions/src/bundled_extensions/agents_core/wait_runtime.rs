@@ -14,7 +14,9 @@ use crate::core::multi_agent_store::{
     AgentMailboxMessage, AgentSnapshot, LifecycleNotificationLifecycle, MultiAgentStore, PendingLifecycleNotification,
     is_active_lifecycle,
 };
-use crate::core::runtime_coordination_format::{format_runtime_mailbox_prompt, format_shared_channel_prompt};
+use crate::core::runtime_coordination_format::{
+    format_runtime_mailbox_prompt, format_shared_channel_message, format_shared_channel_prompt,
+};
 use crate::core::session_control_db::{
     RuntimeMailboxAddress, RuntimeMailboxMessage, SharedChannelMessage, advance_shared_channel_cursor,
     has_pending_runtime_coordination_message, is_runtime_coordination_mailbox_message,
@@ -419,15 +421,22 @@ fn runtime_coordination_recipient(
 /// Room kept for the queued-messages note under the generic tool-output cap.
 const QUEUED_NOTE_RESERVE_BYTES: usize = 128;
 
-/// Wait results pass through the generic tool-output cap, which keeps only the tail. Claim only the
-/// mailbox prompts that fit (at least one) and release the rest for the next wait, so no claimed
-/// message ends up visible only in the spill file (QA r73: 43 of 1,000 messages).
+/// Shared-channel posts read for one wait, before any of them is delivered.
+struct PendingSharedChannel {
+    messages: Vec<SharedChannelMessage>,
+    tail_id: i64,
+}
+
+/// Wait results pass through the generic tool-output cap, which keeps only the tail. Mailbox prompts
+/// and then channel posts are delivered while they fit (at least one item); the rest stay pending for
+/// the next wait, so nothing delivered ends up visible only in the spill file (QA r73).
 fn take_pending_wait_coordination(
     recipient: Option<RuntimeCoordinationRecipient>,
 ) -> Result<Option<(JsString, Option<pi_js_compat::js_json::JsValue>)>, HandlerError> {
     let Some(recipient) = recipient else {
         return Ok(None);
     };
+    let session_id = &recipient.address.session_id;
     let mut mailbox_messages = take_runtime_mailbox_messages_for_delivery(
         &recipient.control_db_path,
         &recipient.address,
@@ -435,33 +444,44 @@ fn take_pending_wait_coordination(
         usize::MAX,
     )
     .map_err(|error| HandlerError::new(error.message()))?;
-    let formatted = (|| {
-        let channel_messages = take_pending_wait_shared_channel_messages(&recipient)?;
-        let channel_section = (!channel_messages.is_empty())
-            .then(|| format_shared_channel_prompt(&channel_messages, &recipient.address.session_id));
-        let sections: Vec<JsString> = mailbox_messages
+    let read = read_pending_wait_shared_channel(&recipient).and_then(|channel| {
+        let mailbox_sections = mailbox_messages
             .iter()
-            .map(|message| format_runtime_mailbox_prompt(message, &recipient.address.session_id))
+            .map(|message| format_runtime_mailbox_prompt(message, session_id))
             .collect::<Result<Vec<_>, _>>()
             .map_err(HandlerError::new)?;
-        Ok::<_, HandlerError>((sections, channel_section))
-    })();
-    let (mut sections, channel_section) = match formatted {
-        Ok(formatted) => formatted,
+        Ok((mailbox_sections, channel))
+    });
+    let (mut sections, channel) = match read {
+        Ok(read) => read,
         Err(error) => {
             release_claims(&recipient.control_db_path, &mailbox_messages)?;
             return Err(error);
         }
     };
-    let budget = DEFAULT_MAX_BYTES
-        .saturating_sub(QUEUED_NOTE_RESERVE_BYTES)
-        .saturating_sub(channel_section.as_ref().map_or(0, |section| text_size(section).0 + 2));
-    let kept = count_sections_within_budget(&sections, budget, DEFAULT_MAX_LINES);
-    release_claims(&recipient.control_db_path, &mailbox_messages[kept..])?;
-    let queued = mailbox_messages.len() - kept;
-    mailbox_messages.truncate(kept);
-    sections.truncate(kept);
-    sections.extend(channel_section);
+    let mailbox_count = sections.len();
+    let mut channel_messages = channel
+        .as_ref()
+        .map_or_else(Vec::new, |channel| channel.messages.clone());
+    sections.extend(
+        channel_messages
+            .iter()
+            .map(|message| format_shared_channel_message(message, session_id)),
+    );
+    let kept = count_sections_within_budget(&sections, output_budget(!channel_messages.is_empty(), session_id));
+    let kept_mailbox = kept.min(mailbox_count);
+    let kept_channel = kept - kept_mailbox;
+    release_claims(&recipient.control_db_path, &mailbox_messages[kept_mailbox..])?;
+    if let Some(channel) = &channel {
+        advance_wait_shared_channel_cursor(&recipient, channel, kept_channel)?;
+    }
+    let queued = sections.len() - kept;
+    mailbox_messages.truncate(kept_mailbox);
+    channel_messages.truncate(kept_channel);
+    sections.truncate(kept_mailbox);
+    if !channel_messages.is_empty() {
+        sections.push(format_shared_channel_prompt(&channel_messages, session_id));
+    }
     if queued > 0 {
         sections.push(js_format!(
             "[{} more coordination message{} queued; call wait_agent again to read them.]",
@@ -474,6 +494,20 @@ fn take_pending_wait_coordination(
         "messages": mailbox_messages.iter().map(|message| json!({"id":message.id, "storeRef":message.store_ref})).collect::<Vec<_>>(),
     }));
     Ok((!sections.is_empty()).then(|| (JsString::join(sections, "\n\n"), delivery)))
+}
+
+/// Bytes and lines left for coordination items after the queued note and, when channel posts are
+/// pending, the channel guidance that follows them.
+fn output_budget(has_channel_posts: bool, session_id: &JsString) -> (usize, usize) {
+    let (guidance_bytes, guidance_lines) = if has_channel_posts {
+        text_size(&format_shared_channel_prompt(&[], session_id))
+    } else {
+        (0, 0)
+    };
+    (
+        DEFAULT_MAX_BYTES.saturating_sub(QUEUED_NOTE_RESERVE_BYTES + guidance_bytes),
+        DEFAULT_MAX_LINES.saturating_sub(2 + guidance_lines),
+    )
 }
 
 fn release_claims(control_db_path: &JsString, messages: &[RuntimeMailboxMessage]) -> Result<(), HandlerError> {
@@ -490,8 +524,8 @@ fn text_size(text: &JsString) -> (usize, usize) {
     (bytes.len(), bytes.matches('\n').count() + 1)
 }
 
-/// How many leading sections, joined by blank lines, fit in `max_bytes` and `max_lines`; at least one.
-fn count_sections_within_budget(sections: &[JsString], max_bytes: usize, max_lines: usize) -> usize {
+/// How many leading sections, joined by blank lines, fit in `(max_bytes, max_lines)`; at least one.
+fn count_sections_within_budget(sections: &[JsString], (max_bytes, max_lines): (usize, usize)) -> usize {
     let (mut bytes, mut lines) = (0, 0);
     for (index, section) in sections.iter().enumerate() {
         let (section_bytes, section_lines) = text_size(section);
@@ -505,29 +539,47 @@ fn count_sections_within_budget(sections: &[JsString], max_bytes: usize, max_lin
     sections.len()
 }
 
-fn take_pending_wait_shared_channel_messages(
+/// Channel posts after the recipient's cursor, without self-echo or child posts. Child runtimes and
+/// sessions without a cursor read none.
+fn read_pending_wait_shared_channel(
     recipient: &RuntimeCoordinationRecipient,
-) -> Result<Vec<SharedChannelMessage>, HandlerError> {
+) -> Result<Option<PendingSharedChannel>, HandlerError> {
     if recipient.address.agent_id.is_some() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let Some(cursor) = read_shared_channel_cursor(&recipient.control_db_path, &recipient.address)
         .map_err(|error| HandlerError::new(error.message()))?
     else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    let last_message_id =
+    let tail_id =
         read_shared_channel_tail(&recipient.control_db_path).map_err(|error| HandlerError::new(error.message()))?;
-    let messages = read_shared_channel_messages_through(&recipient.control_db_path, cursor, last_message_id)?;
-    advance_shared_channel_cursor(&recipient.control_db_path, &recipient.address, last_message_id)
-        .map_err(|error| HandlerError::new(error.message()))?;
-    Ok(messages
+    let messages = read_shared_channel_messages_through(&recipient.control_db_path, cursor, tail_id)?
         .into_iter()
         .filter(|message| {
             message.sender.agent_id.is_none()
                 && (message.origin_host.is_some() || message.sender.session_id != recipient.address.session_id)
         })
-        .collect())
+        .collect();
+    Ok(Some(PendingSharedChannel { messages, tail_id }))
+}
+
+/// Move the cursor past the delivered posts: to the tail when all were delivered, else to the last
+/// delivered post, so undelivered posts are read again by the next wait.
+fn advance_wait_shared_channel_cursor(
+    recipient: &RuntimeCoordinationRecipient,
+    channel: &PendingSharedChannel,
+    delivered: usize,
+) -> Result<(), HandlerError> {
+    let through = if delivered == channel.messages.len() {
+        channel.tail_id
+    } else if delivered == 0 {
+        return Ok(());
+    } else {
+        channel.messages[delivered - 1].id
+    };
+    advance_shared_channel_cursor(&recipient.control_db_path, &recipient.address, through)
+        .map_err(|error| HandlerError::new(error.message()))
 }
 
 fn read_shared_channel_messages_through(
