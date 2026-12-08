@@ -50,6 +50,7 @@ mod foreground_bridge;
 mod json_lines;
 mod restore;
 mod results;
+pub(crate) use foreground_bridge::answer_pending_restart_requests;
 use foreground_bridge::{ForegroundBridgeRequests, service_pyrun_foreground_bridge};
 pub(crate) use json_lines::{JsonLineCursor, read_new_json_lines};
 use json_lines::{JsonLineReadResult, read_json_line_chunk};
@@ -337,15 +338,19 @@ fn ensure_pyrun_output_file(path: &JsString) -> Result<(), HandlerError> {
         .map_err(|error| HandlerError::new(error.to_string()))
 }
 
+/// Stops a foreground evaluation when its tool call is aborted. The caller checks activation only
+/// when it starts waiting, so an abort can arrive after a detach: a restart detaches every running
+/// tool and then aborts the turn. A detached evaluation belongs to its background job and keeps
+/// running. Holding the ownership slot keeps a concurrent detach out until the runner is stopped.
 fn cancel_pyrun_evaluation(state: &DetachState) -> Result<(), HandlerError> {
-    match state.ownership() {
-        Some(ownership) => state
-            .controller
-            .cancel(&ownership, Some(&"Pyrun tool call aborted".into()))
-            .map(|_| ())
-            .map_err(|error| HandlerError::new(error.message())),
-        None => terminate_foreground_runner(state.runner_pid, rustix::process::Signal::TERM).map_err(HandlerError::new),
+    let ownership_slot = state
+        .ownership
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if ownership_slot.is_some() {
+        return Ok(());
     }
+    terminate_foreground_runner(state.runner_pid, rustix::process::Signal::TERM).map_err(HandlerError::new)
 }
 
 struct ForegroundProgress<'a> {

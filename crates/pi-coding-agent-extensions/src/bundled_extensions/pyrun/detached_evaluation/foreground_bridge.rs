@@ -2,6 +2,36 @@
 
 use super::*;
 
+/// `pi.restart` bridge requests still waiting for a response, as (response path, request ID).
+/// A process restart replaces this process before the restart call returns, so the
+/// `session_shutdown` handler answers them through [`answer_pending_restart_requests`].
+static PENDING_RESTART_REQUESTS: Mutex<Vec<(JsString, JsString)>> = Mutex::new(Vec::new());
+
+fn pending_restart_requests() -> std::sync::MutexGuard<'static, Vec<(JsString, JsString)>> {
+    PENDING_RESTART_REQUESTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Removes a pending restart request; returns false when shutdown already answered it.
+fn take_pending_restart_request(request_id: &JsString) -> bool {
+    let mut pending = pending_restart_requests();
+    let before = pending.len();
+    pending.retain(|(_, id)| id != request_id);
+    pending.len() != before
+}
+
+/// Answers every pending `pi.restart` request with `{"started": true}` before the session is
+/// replaced, so the Pyrun evaluation that asked for the restart can finish.
+pub(crate) fn answer_pending_restart_requests() -> Result<(), HandlerError> {
+    let pending = std::mem::take(&mut *pending_restart_requests());
+    for (response_path, request_id) in pending {
+        let body = json!({"requestId": request_id, "result": {"started": true}});
+        append_artifact_record(&response_path, &body).map_err(|error| HandlerError::new(error.to_string()))?;
+    }
+    Ok(())
+}
+
 pub(super) struct ForegroundBridgeRequests {
     pub(super) cursor: JsonLineCursor,
     pub(super) failure: Arc<Mutex<Option<HandlerError>>>,
@@ -60,6 +90,10 @@ async fn respond_to_foreground_bridge_request(
         .cloned()
         .unwrap_or_default();
     let params = request.get("params").cloned().unwrap_or(Value::Null);
+    let is_restart = method == "restart";
+    if is_restart {
+        pending_restart_requests().push((runner.bridge_response_path.clone(), request_id.to_owned()));
+    }
     let response = (input.dispatch_pi_request)(
         super::super::runner::PiRequest { method, params },
         input.ctx.clone(),
@@ -75,6 +109,9 @@ async fn respond_to_foreground_bridge_request(
             .transpose()?,
     )
     .await;
+    if is_restart && !take_pending_restart_request(request_id) {
+        return Ok(());
+    }
     let body = match response {
         Ok(Some(result)) => json!({"requestId": request_id, "result": result}),
         Ok(None) => json!({"requestId": request_id}),

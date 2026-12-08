@@ -427,19 +427,24 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
     pi.register_tool(create_pyrun_tool_definition(evaluate, Default::default()))?;
     let slot_for_shutdown = Arc::clone(&slot);
     let handlers_for_shutdown = options.pi_request_handlers.clone();
-    pi.on_session_shutdown(move |_event, _ctx| {
-        let slot = Arc::clone(&slot_for_shutdown);
-        let handlers = handlers_for_shutdown.clone();
-        Box::pin(async move {
-            dispose_executor(&slot);
-            for handler in handlers {
-                if let Some(dispose) = handler.dispose {
-                    dispose()?;
+    pi.on_session_shutdown(
+        move |event: crate::core::extensions::types::SessionShutdownEvent, _ctx| {
+            let slot = Arc::clone(&slot_for_shutdown);
+            let handlers = handlers_for_shutdown.clone();
+            Box::pin(async move {
+                if event.reason == crate::core::extensions::types::SessionShutdownReason::Restart {
+                    super::detached_evaluation::answer_pending_restart_requests()?;
                 }
-            }
-            Ok(None)
-        }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
-    })?;
+                dispose_executor(&slot);
+                for handler in handlers {
+                    if let Some(dispose) = handler.dispose {
+                        dispose()?;
+                    }
+                }
+                Ok(None)
+            }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
+        },
+    )?;
     Ok(())
 }
 

@@ -1541,13 +1541,21 @@ fn startup_reports_runtime_diagnostics_once_for_list_and_print() {
     assert!(warning < error, "{}", output.stderr);
 }
 
-/// A runner that counts evaluations in its own `ctx`; `wait:<path>` blocks until `<path>` exists.
+/// A runner that counts evaluations in its own `ctx`; `wait:<path>` blocks until `<path>` exists,
+/// and `pi:<method>[:<text>]` sends that Pi bridge request (with `<text>` as its params) and returns
+/// its response as the value.
 const COUNTING_PYRUN_RUNNER: &str = r#"#!/usr/bin/python3
 import json, os, pathlib, sys, time
 calls = 0
 for line in sys.stdin:
     request = json.loads(line)
     code = request["code"]
+    if code.startswith("pi:"):
+        method, _, text = code[3:].partition(":")
+        print(json.dumps({"type": "pi_request", "method": method, "params": text or None}), flush=True)
+        response = json.loads(sys.stdin.readline())
+        print(json.dumps({"type": "completed", "executed": code, "value": response}), flush=True)
+        continue
     if code.startswith("wait:"):
         release = pathlib.Path(code[5:])
         pathlib.Path(str(release) + ".started").touch()
@@ -1706,6 +1714,55 @@ fn rpc_detaches_model_pyrun_and_background_job_completes() {
             && matches!(lifecycle, Some("completed" | "aborted" | "failed"))
     });
     assert_eq!(terminal["agent"]["lifecycle"], "completed", "{terminal}");
+}
+
+/// `pi.restart()` replaces the Pi process before the bridge call returns; the evaluation that
+/// asked for it still receives `{"started": true}` and its background job completes.
+#[test]
+fn rpc_pyrun_restart_request_is_answered_before_the_process_restarts() {
+    use serde_json::json;
+
+    const TOOL_CALL_ID: &str = "pyrun-restart";
+    let fixture = fixture();
+    let port = spawn_sse_server(pyrun_tool_call_sse(TOOL_CALL_ID, "pi:restart:Restarted from Python"));
+    write_models(&fixture, port);
+    // The restarted process drops `--model`, so the provider key must not come from `--api-key`.
+    let models_path = fixture.agent_dir.join("models.json");
+    let mut models: Value = serde_json::from_str(&std::fs::read_to_string(&models_path).unwrap()).unwrap();
+    models["providers"]["demo"]["apiKey"] = json!("test");
+    std::fs::write(&models_path, models.to_string()).unwrap();
+    let mut rpc = spawn_counting_pyrun_rpc(&fixture, &["--model", "demo/demo-model"]);
+    rpc.send(json!({"id": "prompt", "type": "prompt", "message": "Restart Pi from Python"}));
+    assert_eq!(rpc.response("prompt")["success"], true);
+    wait_for_rpc_restart(&mut rpc);
+    rpc.send(json!({"id": "jobs", "type": "get_agents"}));
+    let jobs = rpc.response("jobs");
+    let job = jobs["data"]["agents"]
+        .as_array()
+        .expect("RPC agent list")
+        .iter()
+        .find(|job| job["displayName"] == "Pyrun evaluation")
+        .unwrap_or_else(|| panic!("missing Pyrun background job: {jobs}"))
+        .clone();
+    let job_id = job["id"].as_str().expect("background job id");
+    if job["lifecycle"] == "running" {
+        rpc.wait_for_frame("terminal Pyrun restart job", |frame| {
+            frame["type"] == "agent_updated"
+                && frame["agent"]["id"] == job_id
+                && matches!(
+                    frame["agent"]["lifecycle"].as_str(),
+                    Some("completed" | "aborted" | "failed")
+                )
+        });
+    }
+    let output = job["result"]["fileRefs"]
+        .as_array()
+        .and_then(|refs| refs.iter().find(|file| file["label"] == "Pyrun output"))
+        .and_then(|file| file["path"].as_str())
+        .unwrap_or_else(|| panic!("missing Pyrun output reference: {job}"));
+    let text = std::fs::read_to_string(output).expect("job output");
+    assert!(text.contains(r#""kind":"result""#), "{text}");
+    assert!(text.contains(r#""started":true"#), "{text}");
 }
 
 /// Poll `get_messages` until the restarted process has appended its `self_restart` notice.
