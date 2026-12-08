@@ -1084,6 +1084,46 @@ async fn gap_ask_questions_single_line_fields_and_proto_answer() {
     );
 }
 
+/// Model-written question text cannot emit terminal sequences: the panel shows control
+/// characters (except line feed in the question body) as spaces, and the answer keeps the raw label.
+#[test]
+fn panel_blanks_control_characters_in_question_text() {
+    use pi_coding_agent::core::tools::ask_questions_panel::QuestionPanel;
+
+    let completions = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let output = completions.clone();
+    let panel = QuestionPanel::new(
+        js_json::from_value(
+            &json!([{"question":"Pick\u{1b}]2;Q\u{7}one?\nsecond line","header":"H\u{1b}[2J","multiSelect":true,
+            "options":[{"label":"L\u{1b}]0;X\u{7}","description":"D\u{9b}31m"}]}]),
+        )
+        .unwrap(),
+        ExtensionUiFactoryContext {
+            tui: ExtensionUiTui::new(Arc::new(Backend::default())),
+            theme: Ui::new(Vec::new()).theme().unwrap().into(),
+            keybindings: pi_coding_agent::core::keybindings::KeybindingsManager::new(Vec::new(), None),
+        },
+        ExtensionUiDone::new(Rc::new(move |value| output.borrow_mut().push(value.unwrap()))),
+    );
+    let frame = pi_coding_agent::utils::ansi::strip_ansi(&JsString::join(panel.render(80), "\n"));
+    for visible in ["H [2J", "Pick ]2;Q one?", "second line", "L ]0;X ", "D 31m"] {
+        assert!(frame.contains(visible), "{visible}: {frame:?}");
+    }
+    panel.handle_input(&"\r".into());
+    panel.handle_input(&"\x1b[C".into());
+    let summary = JsString::join(panel.render(80), "\n");
+    assert!(!summary.contains("\u{1b}]"), "{summary:?}");
+    assert!(
+        pi_coding_agent::utils::ansi::strip_ansi(&summary).contains("→ L ]0;X "),
+        "{summary:?}"
+    );
+    panel.handle_input(&"\r".into());
+    assert_eq!(
+        completions.borrow()[0]["answers"],
+        json!({"Pick\u{1b}]2;Q\u{7}one?\nsecond line":"L\u{1b}]0;X\u{7}"})
+    );
+}
+
 #[test]
 fn gap_panel_history_preserves_raw_units_colors_focus_and_completion() {
     use pi_coding_agent::core::tools::ask_questions_panel::QuestionPanel;

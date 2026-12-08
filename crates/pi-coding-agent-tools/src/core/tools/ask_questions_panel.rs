@@ -54,6 +54,24 @@ struct State {
     finished: bool,
 }
 
+/// Question text comes from the model: show control characters other than line feed as spaces
+/// so it cannot drive the terminal. Answers keep the raw labels.
+fn displayed_question_text(text: &JsString) -> JsString {
+    JsString::from_utf16(
+        text.units()
+            .iter()
+            .map(|&unit| {
+                let is_control = unit < 0x20 || (0x7f..=0x9f).contains(&unit);
+                if is_control && unit != u16::from(b'\n') {
+                    0x20
+                } else {
+                    unit
+                }
+            })
+            .collect(),
+    )
+}
+
 fn format_single_line(text: &JsString) -> JsString {
     let units = text.units();
     let mut formatted = Vec::with_capacity(units.len());
@@ -291,7 +309,7 @@ impl QuestionPanel {
                     "□"
                 };
                 let header = question.header.clone().unwrap_or_else(|| js_format!("Q{}", index + 1));
-                let header = format_single_line(&header);
+                let header = format_single_line(&displayed_question_text(&header));
                 let text = js_format!(" {} {} ", marker, header);
                 if index == state.tab {
                     theme.bg(ThemeBg::SelectedBg, theme.fg(ThemeColor::Text, &text))
@@ -348,9 +366,9 @@ impl QuestionPanel {
                     .description
                     .as_ref()
                     .filter(|text| !text.is_empty())
-                    .map(|text| theme.fg(ThemeColor::Muted, &js_format!(" — {}", text)))
+                    .map(|text| theme.fg(ThemeColor::Muted, &js_format!(" — {}", displayed_question_text(text))))
                     .unwrap_or_default();
-                (marker, option.label.clone(), description)
+                (marker, displayed_question_text(&option.label), description)
             })
             .enumerate()
             .map(|(index, (marker, label, description))| {
@@ -390,11 +408,11 @@ impl QuestionPanel {
                 .zip(&state.answers)
                 .map(|(question, answer)| {
                     let value = if answer.has_answer() {
-                        answer.format(question)
+                        displayed_question_text(&answer.format(question))
                     } else {
                         theme.fg(ThemeColor::Warning, "—")
                     };
-                    let question_text = format_single_line(&question.question);
+                    let question_text = format_single_line(&displayed_question_text(&question.question));
                     truncate_to_width(
                         &js_format!(
                             "   {}→ {}",
@@ -417,7 +435,10 @@ impl QuestionPanel {
             return lines;
         }
         let mut lines = wrap_text_with_ansi(
-            theme.fg(ThemeColor::Text, &self.questions[state.tab].question),
+            theme.fg(
+                ThemeColor::Text,
+                displayed_question_text(&self.questions[state.tab].question),
+            ),
             width.saturating_sub(2).max(1),
         )
         .into_iter()

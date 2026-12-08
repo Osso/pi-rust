@@ -27,6 +27,7 @@ The question tools support local user questions and child-parent question relay.
 - [x] Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
 - [x] Render answers on the call row as results arrive. A retained result component is returned unchanged, including its existing text; incompatible retained call components fail with a TypeError.
 - [x] Preserve malformed/unchecked answer payload cast behavior.
+- [x] The TUI panel shows control characters in question text, headers, option labels, descriptions and the answer summary as spaces (line feeds in the question body stay); returned answers keep the raw labels (`ask_questions_tool::panel_blanks_control_characters_in_question_text`).
 
 ## How it works
 
