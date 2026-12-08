@@ -23,12 +23,26 @@ use super::session_selector_search::{
     NameFilter, SortMode, filter_and_sort_sessions, has_session_messages, has_session_name, parse_search_query,
 };
 use crate::core::keybindings::KeybindingsManager;
-use crate::core::session_archive_storage::archive_persisted_session;
+use crate::core::session_archive_storage::{archive_persisted_session, read_live_session_paths};
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
 use crate::core::session_manager::SessionInfo;
 use crate::modes::interactive::theme::{ThemeBg, ThemeColor, with_theme};
-use crate::utils::paths::{canonicalize_path, shorten_home_path};
+use crate::utils::paths::{canonicalize_path, node_resolve, shorten_home_path};
 use crate::utils::uncaught::{ERROR, throw_uncaught};
+
+/// Refusal text when another live Pi process (or an unfinished agent) owns `path`; deleting or
+/// archiving it would pull the transcript out from under its writer (QA r71, Supervisor-approved
+/// 2026-12-08). A failed liveness read also refuses.
+fn live_session_error(db: Option<&JsString>, path: &JsString) -> Option<JsString> {
+    let db = db.filter(|db| !db.is_empty() && pi_js_compat::node_fs::exists_sync(db))?;
+    match read_live_session_paths(db) {
+        Ok(live) => node_resolve("", path)
+            .ok()
+            .filter(|resolved| live.contains(resolved))
+            .map(|_| JsString::from("Session is open in another pi process; close it first")),
+        Err(error) => Some(error.message),
+    }
+}
 
 mod header;
 mod list;
@@ -567,6 +581,11 @@ impl SessionSelectorComponent {
     }
 
     fn begin_delete(&mut self, path: JsString) {
+        if let Some(error) = live_session_error(self.control_db_path.as_ref(), &path) {
+            let result = SessionDeleteResult::Failure { ok: false, error };
+            self.queue_task(Box::pin(std::future::ready(SelectorCompletion::Delete(path, result))));
+            return;
+        }
         let db = self.control_db_path.clone();
         self.queue_task(Box::pin(async move {
             let result = delete_session_tree(&path, db.as_ref()).await;
@@ -637,9 +656,12 @@ impl SessionSelectorComponent {
             self.show_status(StatusKind::Info, "Session is already archived.".into(), 2000);
             return;
         }
-        let result = archive_persisted_session(&db, path)
-            .map(|_| ())
-            .map_err(|error| error.message().clone());
+        let result = match live_session_error(Some(&db), path) {
+            Some(error) => Err(error),
+            None => archive_persisted_session(&db, path)
+                .map(|_| ())
+                .map_err(|error| error.message().clone()),
+        };
         self.queue_task(Box::pin(std::future::ready(SelectorCompletion::Archive(result))));
     }
     pub async fn archive_selected_session(&mut self, path: &JsString) {

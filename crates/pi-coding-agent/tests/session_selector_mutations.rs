@@ -146,6 +146,38 @@ async fn archive_failure_is_reported_without_rejecting() {
     assert!(rendered_text(&actual).contains("Archive failed: Session file does not exist"));
 }
 
+/// QA r71 (Supervisor-approved 2026-12-08): the picker refuses to delete or archive a session that
+/// another live pi process has open, and keeps its transcript.
+#[tokio::test]
+async fn delete_and_archive_refuse_a_session_open_in_a_live_process() {
+    use pi_coding_agent::core::session_control_db::write_session_health;
+    use pi_coding_agent::core::session_health::{SessionCheckStatus, SessionHealthRecord, empty_session_health};
+    for operation in ["delete", "archive"] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut request = setup(&temp.path().join(operation), false, false);
+        request["operation"] = json!(operation);
+        request["withDb"] = json!(true);
+        write_session_health(
+            request["db"].as_str().unwrap(),
+            &SessionHealthRecord {
+                pid: Some(std::process::id()),
+                check_status: SessionCheckStatus::Ok,
+                ..empty_session_health("0", "2026-01-01T00:00:00.000Z")
+            },
+        )
+        .unwrap();
+
+        let actual = native(&request).await;
+        let rendered = rendered_text(&actual);
+
+        assert!(
+            rendered.contains("Session is open in another pi process; close it first"),
+            "{operation}: {rendered}"
+        );
+        assert_eq!(actual["files"][0], true, "{operation} removed the live transcript");
+    }
+}
+
 #[tokio::test]
 async fn archiving_invalidates_the_all_scope_cache() {
     let temp = tempfile::tempdir().unwrap();
