@@ -88,6 +88,28 @@ impl InteractiveMode {
         }
     }
 
+    /// Skips transcript events emitted before the transcript was last rebuilt from session state:
+    /// the rebuild already rendered them (QA r85: a cwd recovery notice sent just before a
+    /// session relocation showed twice). Other events keep their side effects.
+    pub(super) fn handle_session_event(&self, (generation, event): SessionDisplayEvent) {
+        let stale = generation != self.transcript_generation.load(Ordering::SeqCst);
+        if stale && Self::is_transcript_event(&event) {
+            return;
+        }
+        self.handle_event(event);
+    }
+
+    fn is_transcript_event(event: &AgentSessionEvent) -> bool {
+        match event {
+            AgentSessionEvent::Message(_) | AgentSessionEvent::EntryAppended(_) => true,
+            AgentSessionEvent::Agent(event) => matches!(
+                event,
+                AgentEvent::MessageStart { .. } | AgentEvent::MessageUpdate { .. } | AgentEvent::MessageEnd { .. }
+            ),
+            _ => false,
+        }
+    }
+
     pub(super) fn handle_event(&self, event: AgentSessionEvent) {
         let (event, runtime_message_marker) = match event {
             AgentSessionEvent::Message(message) => {

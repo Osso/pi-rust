@@ -73,6 +73,8 @@ impl InteractiveMode {
     }
 
     pub(super) fn render_current_session_state(&self) {
+        // Transcript events still queued from before this point are part of the rendered state.
+        self.transcript_generation.fetch_add(1, Ordering::SeqCst);
         self.pending_compaction_summary_edit_id.borrow_mut().take();
         self.live_compaction_display.borrow_mut().take();
         self.dispose_active_bash_components();

@@ -9,9 +9,10 @@ impl InteractiveMode {
             return;
         };
         let session = self.session();
+        let generation = Arc::clone(&self.transcript_generation);
         let id = session.subscribe_with_session(move |session, event| {
             let snapshot = snapshot_session_event_for_display(event, session.retry_attempt());
-            let _ = sender.send(snapshot);
+            let _ = sender.send((generation.load(Ordering::SeqCst), snapshot));
         });
         *self.unsubscribe.borrow_mut() = Some((session, id));
     }
@@ -69,7 +70,7 @@ impl InteractiveMode {
         loop {
             tokio::select! {
                 Some(event) = event_receiver.recv() => {
-                    self.handle_event(event);
+                    self.handle_session_event(event);
                 }
                 _ = self.drive_editor_autocomplete() => {}
                 () = poll_fn(|cx| self.poll_editor_submit_callbacks(cx)) => {}

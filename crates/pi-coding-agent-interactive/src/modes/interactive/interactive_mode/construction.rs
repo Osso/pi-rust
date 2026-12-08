@@ -108,6 +108,7 @@ impl InteractiveMode {
             pending_user_inputs: RefCell::default(),
             user_input_available: tokio::sync::Notify::new(),
             events: RefCell::new(None),
+            transcript_generation: Arc::new(AtomicU64::new(0)),
             ui_requests: RefCell::new(Some(ui_receiver)),
             ui_sender,
             ui_shared: shared,

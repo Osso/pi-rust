@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -704,6 +704,9 @@ pub type SteerMultiAgent =
 pub type CancelMultiAgent =
     Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<Result<AgentLifecycle, JsString>, JsString>> + Send + Sync>;
 
+/// A session event stamped with the transcript generation current when it was emitted.
+pub(super) type SessionDisplayEvent = (u64, AgentSessionEvent);
+
 #[derive(Default)]
 pub struct InteractiveModeOptions {
     pub migrated_providers: Vec<JsString>,
@@ -1383,7 +1386,9 @@ pub struct InteractiveMode {
     editor_submit_callbacks: RefCell<Vec<EditorSubmitCallback>>,
     pending_user_inputs: RefCell<VecDeque<JsString>>,
     user_input_available: tokio::sync::Notify,
-    events: RefCell<Option<tokio::sync::mpsc::UnboundedSender<AgentSessionEvent>>>,
+    events: RefCell<Option<tokio::sync::mpsc::UnboundedSender<SessionDisplayEvent>>>,
+    /// Bumped when the transcript is rebuilt from session state; see `handle_session_event`.
+    transcript_generation: Arc<AtomicU64>,
     ui_requests: RefCell<Option<std::sync::mpsc::Receiver<UiRequest>>>,
     ui_sender: std::sync::mpsc::Sender<UiRequest>,
     ui_shared: Arc<UiShared>,

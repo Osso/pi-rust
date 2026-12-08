@@ -1533,7 +1533,7 @@ fn init_dark_theme() {
 
 async fn pump(
     mode: &Rc<InteractiveMode>,
-    events: &mut tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent>,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<SessionDisplayEvent>,
     terminal: &Rc<RefCell<CaptureTerminal>>,
     predicate: impl Fn(&JsString) -> bool,
 ) -> JsString {
@@ -1546,7 +1546,7 @@ async fn pump(
         mode.poll_multi_agent_updates();
         while let Ok(event) = events.try_recv() {
             handled += 1;
-            mode.handle_event(event);
+            mode.handle_session_event(event);
         }
         mode.handle_ui_requests().await;
         mode.drain_actions().await;
@@ -1573,7 +1573,7 @@ async fn pump(
     );
 }
 
-pub(super) async fn start(mode: &Rc<InteractiveMode>) -> tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent> {
+pub(super) async fn start(mode: &Rc<InteractiveMode>) -> tokio::sync::mpsc::UnboundedReceiver<SessionDisplayEvent> {
     let events = start_ui(mode).await;
     let consumer = Rc::clone(mode);
     tokio::task::spawn_local(async move { consumer.consume_user_inputs().await });
@@ -1590,7 +1590,7 @@ fn take_test_user_inputs(mode: &InteractiveMode) -> Vec<JsString> {
     mode.pending_user_inputs.borrow_mut().drain(..).collect()
 }
 
-async fn start_ui(mode: &Rc<InteractiveMode>) -> tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent> {
+async fn start_ui(mode: &Rc<InteractiveMode>) -> tokio::sync::mpsc::UnboundedReceiver<SessionDisplayEvent> {
     mode.bind_callbacks();
     let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
     *mode.events.borrow_mut() = Some(sender);
@@ -4175,7 +4175,7 @@ async fn set_theme_object_installs_the_instance() {
 
 async fn open_settings(
     mode: &Rc<InteractiveMode>,
-    events: &mut tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent>,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<SessionDisplayEvent>,
     terminal: &Rc<RefCell<CaptureTerminal>>,
 ) {
     terminal.borrow_mut().send_input("/settings");
@@ -4878,7 +4878,7 @@ async fn resume_failure_case(case: &str) {
 
 async fn select_resume_test_session(
     mode: &Rc<InteractiveMode>,
-    events: &mut tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent>,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<SessionDisplayEvent>,
     terminal: &Rc<RefCell<CaptureTerminal>>,
     target: &JsString,
     all_sessions: bool,
@@ -4902,7 +4902,7 @@ async fn select_resume_test_session(
 
 async fn wait_for_resume_test_cwd_prompt(
     mode: &Rc<InteractiveMode>,
-    events: &mut tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent>,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<SessionDisplayEvent>,
     terminal: &Rc<RefCell<CaptureTerminal>>,
 ) {
     pump(mode, events, terminal, |output| {
@@ -7638,7 +7638,7 @@ async fn abort_during_auto_retry_shows_retry_count_in_chat() {
                 .await
                 .expect("retry provider request starts");
             while let Ok(event) = events.try_recv() {
-                mode.handle_event(event);
+                mode.handle_session_event(event);
             }
             assert_eq!(mode.session().retry_attempt(), 1);
             assert!(mode.session().is_streaming());
@@ -7653,7 +7653,7 @@ async fn abort_during_auto_retry_shows_retry_count_in_chat() {
                 .unwrap();
             assert_eq!(mode.session().retry_attempt(), 0);
             while let Ok(event) = events.try_recv() {
-                mode.handle_event(event);
+                mode.handle_session_event(event);
             }
 
             let chat = encode_node_utf8(&chat_text(&mode));
@@ -10155,6 +10155,35 @@ async fn custom_message_renderers_and_default_labels_use_custom_type() {
         .await;
 }
 
+/// QA r85: a message appended just before the transcript is rebuilt from session state (a cwd
+/// recovery notice sent before the session relocates) must not be drawn again when its queued
+/// event is handled after the rebuild.
+#[tokio::test(flavor = "current_thread")]
+async fn message_events_queued_before_a_transcript_rebuild_are_not_drawn_twice() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, terminal, _faux, _temp) = build_mode().await;
+            let mut events = start(&mode).await;
+            mode.session()
+                .send_custom_message(
+                    &"process_cwd_recovered".into(),
+                    pi_agent_core::harness::messages::CustomMessageContent::Text("Recovered once.".into()),
+                    true,
+                    None,
+                    Some(false),
+                    None,
+                )
+                .await
+                .unwrap();
+            mode.render_current_session_state();
+            pump(&mode, &mut events, &terminal, |_| true).await;
+            let chat = encode_node_utf8(&chat_text(&mode));
+            assert_eq!(chat.matches("Recovered once.").count(), 1, "{chat}");
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 fn custom_entry(message: &str) -> crate::core::session_manager::CustomEntry {
     crate::core::session_manager::CustomEntry {
         custom_type: JsString::from("test-entry"),
@@ -10985,7 +11014,7 @@ async fn command_restart_always_restarts_the_process_and_propagates_errors() {
                 mode.ui.flush_pending().unwrap();
                 mode.poll_timers();
                 while let Ok(event) = events.try_recv() {
-                    mode.handle_event(event);
+                    mode.handle_session_event(event);
                 }
                 mode.handle_ui_requests().await;
                 mode.drain_actions().await;

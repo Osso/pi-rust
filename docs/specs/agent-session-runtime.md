@@ -38,6 +38,7 @@ Manage session lifecycle and replacement. [Runtime traceability](../porting/trac
 - [x] When `ModelRegistry.getError()` returns a message during service creation, append one non-fatal `warning` diagnostic with the `models.json error: ` prefix; the CLI reports it once through runtime diagnostics.
 
 - [x] If an absolute cwd relocation starts after the physical process cwd is deleted, resolve the target without a cwd syscall, repair process cwd before invalidating the old session, and preserve the relocation result.
+- [x] The interactive transcript shows a message once when the session relocates right after appending it (the cwd recovery notice): message events emitted before the transcript is rebuilt from session state are not drawn again (QA r85). Test: `ui_tests::message_events_queued_before_a_transcript_rebuild_are_not_drawn_twice`.
 
 ## How it works
 
