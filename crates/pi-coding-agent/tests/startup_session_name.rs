@@ -274,6 +274,65 @@ fn concurrent_session_opens_leave_exactly_one_writer() {
     }
 }
 
+/// QA r84: a process that loses the session to another writer must not apply its `--name`; the
+/// name used to be written before ownership was acquired.
+#[test]
+fn only_the_winning_writer_applies_its_startup_name() {
+    let dirs = setup();
+    let session = dirs.session_file.display().to_string();
+    let control_db_path = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dirs.state_dir.as_os_str()))
+        .to_utf8()
+        .expect("fixture control path is scalar");
+    let spawn_named = |name: &str| {
+        Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args(["--mode", "rpc", "--session", &session, "--name", name])
+            .current_dir(&dirs.project_dir)
+            .env("PI_CODING_AGENT_DIR", &dirs.agent_dir)
+            .env("PI_CODING_AGENT_STATE_DIR", &dirs.state_dir)
+            .env("PI_OFFLINE", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("writer")
+    };
+    for round in 0..8 {
+        let names = [format!("first-{round}"), format!("second-{round}")];
+        let mut writers = [spawn_named(&names[0]), spawn_named(&names[1])];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let loser = loop {
+            if let Some(index) = (0..2).find(|index| writers[*index].try_wait().unwrap().is_some()) {
+                break index;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "round {round}: both writers kept running"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let (code, stderr) = exit_code_and_stderr(&mut writers[loser]);
+        assert_eq!(code, Some(1), "round {round}: {stderr}");
+        let winner_name = JsString::from(names[1 - loser].as_str());
+        let read_name = || {
+            read_session_metadata(&control_db_path, &session)
+                .expect("metadata")
+                .and_then(|metadata| metadata.name)
+        };
+        while read_name().as_ref() != Some(&winner_name) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "round {round}: name {:?}, winner {winner_name:?}",
+                read_name()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let winner = &mut writers[1 - loser];
+        drop(winner.stdin.take());
+        assert!(winner.wait().unwrap().success(), "round {round}");
+        assert_eq!(read_name().as_ref(), Some(&winner_name), "round {round}");
+    }
+}
+
 #[test]
 fn live_in_process_child_transcript_is_refused() {
     use pi_coding_agent::core::session_control_db::{

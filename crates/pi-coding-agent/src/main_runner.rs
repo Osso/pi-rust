@@ -996,6 +996,8 @@ struct MainStartupSession {
     settings_manager: SettingsManager,
     control_db_path: JsString,
     session_manager: SessionManager,
+    /// `--name`, written only after the runtime owns the session.
+    startup_name: Option<JsString>,
     control_message: Option<crate::core::session_control_db::IncomingControlMessage>,
 }
 
@@ -1015,7 +1017,7 @@ async fn prepare_main_session(
     if parsed.no_supervisor != Some(true) {
         crate::core::empty_session_cleanup::sweep_abandoned_empty_sessions(&control_db_path)?;
     }
-    let session_manager = load_main_session(
+    let (session_manager, startup_name) = load_main_session(
         parsed,
         cwd,
         session_dir.as_ref(),
@@ -1037,6 +1039,7 @@ async fn prepare_main_session(
         settings_manager: startup_settings_manager,
         control_db_path,
         session_manager,
+        startup_name,
         control_message,
     })
 }
@@ -1158,7 +1161,7 @@ async fn load_main_session(
     control_db_path: &JsString,
     app_mode: AppMode,
     handoff: Option<&SelfRestartHandoff>,
-) -> MainResult<SessionManager> {
+) -> MainResult<(SessionManager, Option<JsString>)> {
     let mut session_manager = create_session_manager(
         parsed,
         cwd,
@@ -1196,20 +1199,20 @@ async fn load_main_session(
         resolve_restart_interrupted_tool_calls(&mut session_manager)?;
     }
     append_self_restart_notice(&mut session_manager, handoff, std::process::id()).map_err(CallbackError::from)?;
-    if let Some(name) = parsed.name.as_deref() {
-        let name = pi_js_compat::string::js_trim(name);
-        if name.is_empty() {
-            console_error(Chalk::stdout().red("Error: --name requires a non-empty value"));
-            return Err(MainExit(1).into());
-        }
-        if handoff.is_none() {
-            session_manager
-                .set_session_name(Some(&JsString::from(name)), None)
-                .map_err(CallbackError::from)?;
-        }
-    }
+    let startup_name = validated_startup_name(parsed.name.as_deref())?.filter(|_| handoff.is_none());
     time(&"createSessionManager".into(), TimingLabel::Main);
-    Ok(session_manager)
+    Ok((session_manager, startup_name))
+}
+
+/// The trimmed `--name`; an empty value is a startup error.
+fn validated_startup_name(name: Option<&str>) -> MainResult<Option<JsString>> {
+    let Some(name) = name else { return Ok(None) };
+    let name = pi_js_compat::string::js_trim(name);
+    if name.is_empty() {
+        console_error(Chalk::stdout().red("Error: --name requires a non-empty value"));
+        return Err(MainExit(1).into());
+    }
+    Ok(Some(JsString::from(name)))
 }
 
 fn create_main_runtime_factory(
@@ -1281,6 +1284,7 @@ impl MainStartupSession {
             settings_manager: _,
             control_db_path,
             session_manager,
+            startup_name,
             control_message,
         } = self;
         let session_cwd = session_manager.get_cwd().clone();
@@ -1293,6 +1297,14 @@ impl MainStartupSession {
             self_restart_session_start_event(handoff),
         )
         .await?;
+        // A process that loses the session to another writer fails above and must not rename it.
+        if let Some(name) = startup_name {
+            runtime
+                .session()
+                .session_manager()
+                .set_session_name(Some(&name), None)
+                .map_err(CallbackError::from)?;
+        }
         if no_supervisor != Some(true) {
             reconcile_session_runtime_bindings(&control_db_path, &SessionDirectoryOptions::default())
                 .map_err(CallbackError::from)?;
