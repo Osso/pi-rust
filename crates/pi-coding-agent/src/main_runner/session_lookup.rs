@@ -89,7 +89,16 @@ pub fn resolve_session_path(
     if let Some(resolved) = resolved_session_arg_path {
         return Ok(ResolvedSession::Path(resolved));
     }
+    find_indexed_session(session_arg, cwd, session_dir, control_db_path)
+}
 
+/// Match an ID or ID prefix against this project's sessions, then all sessions, then archived ones.
+fn find_indexed_session(
+    session_arg: &JsString,
+    cwd: &JsString,
+    session_dir: Option<&JsString>,
+    control_db_path: Option<&JsString>,
+) -> Result<ResolvedSession, JsString> {
     let local_sessions =
         SessionManager::list(cwd, session_dir, None, control_db_path).map_err(|error| error.message().clone())?;
     if let Some(local_match) = find_session_match(&local_sessions, session_arg) {
@@ -102,7 +111,7 @@ pub fn resolve_session_path(
         return Ok(resolve_listed_session(global_match, cwd));
     }
 
-    // Opening an archived session restores its transcript, as the picker and path forms do.
+    // `--session` restores an archived match before opening it; `--fork` copies it in place.
     let archived_sessions =
         SessionManager::list_archived(session_dir, control_db_path).map_err(|error| error.message().clone())?;
     if let Some(archived_match) = find_session_match(&archived_sessions, session_arg) {

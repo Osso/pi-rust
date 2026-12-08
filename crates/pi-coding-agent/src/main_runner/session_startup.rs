@@ -114,16 +114,37 @@ fn open_picker_selection(
     Ok(session)
 }
 
-/// `selectSession(...)` with the process terminal and environment.
-/// Whether the stream the session picker draws on (see `select_session_for_process`) is a terminal.
-fn picker_output_is_terminal() -> bool {
-    if is_stdout_taken_over() {
-        std::io::stderr().is_terminal()
-    } else {
-        std::io::stdout().is_terminal()
+/// The stream the session picker draws on: stderr when print, JSON or RPC mode owns stdout.
+enum PickerOutput {
+    Stdout,
+    Stderr,
+}
+
+impl PickerOutput {
+    fn current() -> Self {
+        if is_stdout_taken_over() {
+            Self::Stderr
+        } else {
+            Self::Stdout
+        }
+    }
+
+    fn is_terminal(&self) -> bool {
+        match self {
+            Self::Stdout => std::io::stdout().is_terminal(),
+            Self::Stderr => std::io::stderr().is_terminal(),
+        }
+    }
+
+    fn terminal(&self) -> pi_tui::terminal::ProcessTerminal {
+        match self {
+            Self::Stdout => pi_tui::terminal::ProcessTerminal::new(),
+            Self::Stderr => pi_tui::terminal::ProcessTerminal::with_output(Box::new(std::io::stderr())),
+        }
     }
 }
 
+/// `selectSession(...)` with the process terminal and environment.
 async fn select_session_for_process(
     cwd: &JsString,
     session_dir: Option<&JsString>,
@@ -143,12 +164,7 @@ async fn select_session_for_process(
     let validate_selection =
         Arc::new(move |path: &JsString| open_picker_selection(path, selection_dir.as_ref(), selection_db.as_ref()));
     let env: BTreeMap<String, String> = pi_js_compat::process_env::vars().into_iter().collect();
-    // Print and JSON modes own stdout, so the picker draws on stderr.
-    let terminal = if is_stdout_taken_over() {
-        pi_tui::terminal::ProcessTerminal::with_output(Box::new(std::io::stderr()))
-    } else {
-        pi_tui::terminal::ProcessTerminal::new()
-    };
+    let terminal = PickerOutput::current().terminal();
     crate::cli::session_picker::select_session(
         loader(MainSessionsScope::Current),
         loader(MainSessionsScope::All),
@@ -234,7 +250,7 @@ pub async fn create_session_manager(
     }
 
     if parsed.resume.is_some_and(|value| value) {
-        if !std::io::stdin().is_terminal() || !picker_output_is_terminal() {
+        if !std::io::stdin().is_terminal() || !PickerOutput::current().is_terminal() {
             return Err(
                 CallbackError::from("--resume needs an interactive terminal; pass --session <id> instead").into(),
             );

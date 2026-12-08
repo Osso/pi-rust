@@ -14,7 +14,7 @@ Recover a session whose stored working directory no longer exists. [Branch matri
 ### Reopen and resume
 
 - [x] Main `--session` opens another project's original session without prompting or forking; archived selection restores through the control DB before open.
-- [x] `--session <id|prefix>` falls back to archived sessions after plain local and global matches, then restores the selected archive before open (Supervisor-approved 2026-12-07; `main_process::session_id_prefix_opens_and_restores_an_archived_session`).
+- [x] `--session <id|prefix>` falls back to archived sessions after plain local and global matches, then restores the selected archive before open (Supervisor-approved 2026-12-07). `--fork <id|prefix>` uses the same lookup and copies an archived match without restoring it (`main_process::session_id_prefix_opens_and_restores_an_archived_session`).
 - [x] Bare compressed transcript names count as paths even when absent. Native main regressions assert both boundaries.
 
 - [x] Reject absent/empty session-file names before reopen I/O; open with the explicit control DB, preserve the selected cwd even when indexed cwd differs, preserve the optional session directory and persist the selected cwd. [Approved delta](../porting/deltas/reopen-session-cwd.json).

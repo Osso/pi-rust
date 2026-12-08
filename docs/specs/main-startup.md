@@ -62,4 +62,4 @@ None. RPC mode receives the same steering callback as interactive mode; `main_ru
 
 The debug REPL and unsupported platform/runtime faults follow existing repository approvals.
 
-`--resume` requires an interactive terminal on stdin and on the stream the picker draws on (stderr in print/JSON modes, stdout otherwise) unless a higher-priority session selection path applies. Without one, exit 1 and suggest `--session <id>` (`main_interactive::resume_refuses_a_picker_drawn_on_a_redirected_stream`).
+`--resume` requires an interactive terminal on stdin and on the stream the picker draws on (stderr when print, JSON or RPC mode owns stdout; stdout otherwise) unless a higher-priority session selection path applies. Without one, exit 1 and suggest `--session <id>` (`main_interactive::resume_refuses_a_picker_drawn_on_a_redirected_stream`).

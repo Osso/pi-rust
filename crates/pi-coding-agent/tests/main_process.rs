@@ -1725,7 +1725,10 @@ fn wait_for_rpc_restart(rpc: &mut RpcProcess) {
         {
             let frame: Value = serde_json::from_str(&line).expect("RPC frame JSON");
             let is_probe = frame["id"].as_str().is_some_and(|id| id.starts_with("restart-probe-"));
-            if is_probe && line.contains("\"self_restart\"") {
+            let has_restart_notice = frame["data"]["messages"]
+                .as_array()
+                .is_some_and(|messages| messages.iter().any(|message| message["customType"] == "self_restart"));
+            if is_probe && has_restart_notice {
                 return;
             }
         }
@@ -1821,7 +1824,25 @@ fn session_id_prefix_opens_and_restores_an_archived_session() {
     let plain_path = std::path::PathBuf::from(plain.to_utf8().unwrap());
     assert!(!plain_path.exists(), "archiving removes the plain transcript");
 
-    let mut rpc = spawn_rpc_process(&fixture, &session_dir, &session_id[..8]);
+    let mut fork_command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    fork_command
+        .args(["--mode", "rpc", "--offline", "--session-dir"])
+        .arg(&session_dir)
+        .args(["--fork", &session_id[..8]]);
+    let mut fork = spawn_rpc_command(&fixture, fork_command);
+    fork.send(serde_json::json!({"id": "fork-state", "type": "get_state"}));
+    let fork_state = fork.response("fork-state");
+    assert_ne!(fork_state["data"]["sessionId"], session_id.as_str(), "{fork_state}");
+    assert_ne!(
+        fork_state["data"]["sessionFile"],
+        plain_path.to_str().unwrap(),
+        "{fork_state}"
+    );
+    drop(fork);
+    assert!(!plain_path.exists(), "forking reads the archive without restoring it");
+
+    // The fork's time-ordered ID can share the prefix, so open the archive by its full ID.
+    let mut rpc = spawn_rpc_process(&fixture, &session_dir, &session_id);
     rpc.send(serde_json::json!({"id": "state", "type": "get_state"}));
     let state = rpc.response("state");
 
