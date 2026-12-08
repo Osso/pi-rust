@@ -1271,6 +1271,26 @@ async fn before_switch_and_before_fork_cancellation_keep_the_current_session() {
     assert!(logs.contains(&"before_fork:missing".to_owned()), "logs: {logs:?}");
 }
 
+/// `/resume` of an indexed session whose transcript is gone must fail without switching: opening
+/// the path would create an empty session and rebind the index entry to it.
+#[tokio::test]
+async fn switch_session_rejects_a_missing_transcript_and_keeps_the_current_session() {
+    let harness = build_harness(false, false).await;
+    let session_id = harness.runtime.session().session_id();
+    let missing = std::env::temp_dir().join(format!("pi-missing-{}.jsonl", session_id.to_utf8_lossy()));
+    let missing = JsString::from(missing.to_str().unwrap());
+
+    let error = harness
+        .runtime
+        .switch_session(&missing, Default::default())
+        .await
+        .expect_err("a missing transcript is rejected");
+
+    assert_eq!(error.message, JsString::from("Session not found: ") + &missing);
+    assert_eq!(harness.runtime.session().session_id(), session_id);
+    assert!(!std::path::Path::new(&missing.to_utf8_lossy()).exists());
+}
+
 #[tokio::test]
 async fn fork_rejects_an_unknown_entry() {
     let harness = build_harness(false, false).await;

@@ -4,7 +4,6 @@ use super::*;
 use pi_js_compat::abort::AbortReason;
 use pi_js_compat::js_json::JsObject;
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
-use pi_js_compat::node_fs::exists_sync;
 use serde::de::DeserializeOwned;
 
 fn type_error(message: impl Into<JsString>) -> CallbackError {
@@ -473,10 +472,6 @@ async fn dispatch_switch_session(state: &Arc<RpcState>, command: &JsValue) -> Re
     else {
         return Err("sessionPath must be a non-empty string".into());
     };
-    let transcript = crate::core::session_transcript::read_session_transcript_path(path);
-    if !exists_sync(&transcript) {
-        return Err((JsString::from("Session not found: ") + path).into());
-    }
     let result = state.runtime.switch_session(path, Default::default()).await?;
     if !result.cancelled {
         resume_interrupted_session(&state.runtime);
