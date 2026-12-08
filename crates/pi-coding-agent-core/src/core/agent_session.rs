@@ -854,6 +854,8 @@ struct Inner {
     event_listeners: Mutex<Vec<(u64, AgentSessionEventListener)>>,
     next_listener_id: AtomicU64,
     agent_subscription: Mutex<Option<u64>>,
+    /// Agent events held while manual compaction interrupts a turn; `None` when not holding.
+    held_agent_events: Mutex<Option<Vec<compaction::HeldAgentEvent>>>,
     steering_messages: Mutex<Vec<QueuedMessagePreview>>,
     follow_up_messages: Mutex<Vec<QueuedMessagePreview>>,
     last_assistant_turn_fingerprint: Mutex<Option<String>>,
@@ -1284,6 +1286,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         event_listeners: Mutex::new(Vec::new()),
         next_listener_id: AtomicU64::new(1),
         agent_subscription: Mutex::new(None),
+        held_agent_events: Mutex::new(None),
         steering_messages: Mutex::new(Vec::new()),
         follow_up_messages: Mutex::new(Vec::new()),
         last_assistant_turn_fingerprint: Mutex::new(None),
@@ -1479,7 +1482,9 @@ impl AgentSession {
             Box::pin(async move {
                 if let Some(inner) = weak.upgrade() {
                     let session = AgentSession { inner };
-                    session.handle_agent_event(event).await?;
+                    if let Some(event) = session.hold_agent_event(event)? {
+                        session.handle_agent_event(event).await?;
+                    }
                 }
                 Ok(())
             })

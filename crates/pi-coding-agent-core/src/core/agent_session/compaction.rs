@@ -21,13 +21,11 @@ impl AgentSession {
         } else {
             None
         };
-        let held_events = if uncompactable.is_none() {
-            let held = self.hold_agent_events();
+        let interrupts_turn = uncompactable.is_none();
+        if interrupts_turn {
+            self.hold_agent_events();
             self.stop_agent_run().await;
-            Some(held)
-        } else {
-            None
-        };
+        }
         self.cancel_background_compaction().await;
         let controller_abort = AbortController::new();
         let abort = controller_abort.signal();
@@ -65,8 +63,8 @@ impl AgentSession {
                     error_message: None,
                 })));
                 self.clear_compaction_failure();
-                if let Some(held) = held_events {
-                    self.release_agent_events(held, false).await?;
+                if interrupts_turn {
+                    self.release_agent_events(false).await?;
                 }
                 if should_continue {
                     self.continue_after_manual_compaction(was_running_agent_turn, guard)
@@ -93,8 +91,8 @@ impl AgentSession {
                         *controller = None;
                     }
                 }
-                if let Some(held) = held_events {
-                    self.release_agent_events(held, true).await?;
+                if interrupts_turn {
+                    self.release_agent_events(true).await?;
                 }
                 Err(error)
             }
@@ -310,52 +308,49 @@ impl AgentSession {
         }
     }
 
-    /// Replaces the session listener with one that holds agent events while compaction interrupts the turn.
-    fn hold_agent_events(&self) -> HeldAgentEvents {
-        if let Some(subscription) = lock(&self.inner.agent_subscription).take() {
-            self.inner.agent.unsubscribe(subscription);
-        }
-        let events = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&events);
-        let weak = Arc::downgrade(&self.inner);
-        let listener: AgentListener = Arc::new(move |event: AgentEvent, _signal: AbortSignal| {
-            let identity = match (&event, weak.upgrade()) {
-                (AgentEvent::MessageEnd { .. }, Some(inner)) => inner.agent.current_message_end_identity().map(Some),
-                _ => Ok(None),
-            };
-            match identity {
-                Ok(message_end) => lock(&sink).push(HeldAgentEvent { event, message_end }),
-                Err(error) => return Box::pin(async move { Err(error) }),
-            }
-            Box::pin(async { Ok(()) })
-        });
-        let subscription = self.inner.agent.subscribe(listener);
-        HeldAgentEvents { subscription, events }
+    /// Makes the session listener hold agent events while compaction interrupts the turn.
+    fn hold_agent_events(&self) {
+        *lock(&self.inner.held_agent_events) = Some(Vec::new());
     }
 
-    /// Restores the session listener. Successful compaction replaces the interrupted turn, so its held
-    /// events are dropped; after a failure they are replayed so the aborted turn ends and persists normally.
-    async fn release_agent_events(&self, held: HeldAgentEvents, replay: bool) -> Result<(), AgentSessionError> {
-        self.inner.agent.unsubscribe(held.subscription);
-        if lock(&self.inner.agent_subscription).is_none() {
-            self.subscribe_agent();
-        }
+    /// Holds `event` when compaction holds agent events; otherwise returns it for normal handling.
+    pub(super) fn hold_agent_event(&self, event: AgentEvent) -> Result<Option<AgentEvent>, AgentError> {
+        let mut held = lock(&self.inner.held_agent_events);
+        let Some(events) = held.as_mut() else {
+            return Ok(Some(event));
+        };
+        let message_end = match event {
+            AgentEvent::MessageEnd { .. } => Some(self.inner.agent.current_message_end_identity()?),
+            _ => None,
+        };
+        events.push(HeldAgentEvent { event, message_end });
+        Ok(None)
+    }
+
+    /// Stops holding agent events. Successful compaction replaces the interrupted turn, so its held
+    /// events are dropped; after a failure every held event is replayed so the aborted turn ends and
+    /// persists normally. The first replay error is returned after the remaining events are replayed.
+    async fn release_agent_events(&self, replay: bool) -> Result<(), AgentSessionError> {
+        let events = lock(&self.inner.held_agent_events).take().unwrap_or_default();
         if !replay {
             return Ok(());
         }
-        let events = std::mem::take(&mut *lock(&held.events));
+        let mut first_error = None;
         for HeldAgentEvent { event, message_end } in events {
-            match message_end {
+            let result = match message_end {
                 Some(identity) => {
                     self.inner
                         .agent
                         .within_message_end_dispatch(identity, self.handle_agent_event(event))
-                        .await?
+                        .await
                 }
-                None => self.handle_agent_event(event).await?,
+                None => self.handle_agent_event(event).await,
+            };
+            if let Err(error) = result {
+                first_error.get_or_insert(error);
             }
         }
-        Ok(())
+        first_error.map_or(Ok(()), |error| Err(error.into()))
     }
 
     pub(super) async fn get_compaction_source_hint(
@@ -931,14 +926,9 @@ impl AgentSession {
     // =========================================================================
 }
 
-/// Agent events emitted while manual compaction interrupts the running turn.
-struct HeldAgentEvents {
-    subscription: u64,
-    events: Arc<Mutex<Vec<HeldAgentEvent>>>,
-}
-
-/// A held event plus the message-end identity its deferred dispatch needs.
-struct HeldAgentEvent {
+/// An agent event held while manual compaction interrupts the running turn, plus the
+/// message-end identity its deferred dispatch needs.
+pub(super) struct HeldAgentEvent {
     event: AgentEvent,
     message_end: Option<pi_agent_core::agent::AgentMessageIdentity>,
 }

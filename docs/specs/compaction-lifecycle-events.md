@@ -16,7 +16,7 @@ Agent-session compaction exposes the frozen saved-entry event and controller lif
 - [x] Manual compaction of an active tool turn reports retry and resumes after aborting/waiting for that tool, as frozen.
 - [x] Keep a follow-up queued before manual compaction stops the active request; deliver it exactly once after the resumed turn.
 - [x] Manual compaction during an active turn first checks the branch. If it cannot compact (`Nothing to compact (session too small)`, `Already compacted`, invalid settings), it reports that error and leaves the turn running (Supervisor-approved 2026-12-08).
-- [x] If manual compaction fails or is cancelled after it aborts the turn, the aborted turn ends normally: listeners receive its held `tool_execution_end`, `message_end` and `agent_end` events, and its tool result and aborted assistant are saved. The turn is not resumed (Supervisor-approved 2026-12-08).
+- [x] If manual compaction fails or is cancelled after it aborts the turn, the aborted turn ends normally: listeners receive its held `tool_execution_end`, `message_end` and `agent_end` events, and its tool result and aborted assistant are saved. Replay continues after a handler error and then reports the first error. The turn is not resumed (Supervisor-approved 2026-12-08).
 
 ## How it works
 
@@ -25,7 +25,7 @@ Agent-session compaction exposes the frozen saved-entry event and controller lif
 ## Implementation inventory
 
 - `crates/pi-coding-agent-core/src/core/agent_session.rs`: persistence, saved-entry emission and controller cleanup.
-- `crates/pi-coding-agent-core/src/core/agent_session/compaction.rs`: pre-abort check and held interrupted-turn events.
+- `crates/pi-coding-agent-core/src/core/agent_session/compaction.rs`: pre-abort check and held interrupted-turn events (the session listener holds events while `held_agent_events` is set).
 - `crates/pi-agent-core/src/agent/runtime.rs`: `within_message_end_dispatch` for deferred message-end dispatch.
 - `crates/pi-coding-agent-tools/src/core/extensions/types.rs` and `runner.rs`: existing saved-event carrier/dispatch.
 
@@ -36,6 +36,10 @@ Agent-session compaction exposes the frozen saved-entry event and controller lif
 - `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: manual preflight cancellation and first-matching-summary selection after reopening a session.
 - `crates/pi-coding-agent/tests/agent_session_manual_tool_compaction.rs`, including `manual_compaction_with_nothing_to_compact_leaves_the_running_turn_alone` and `failed_manual_compaction_ends_and_persists_the_aborted_turn`
 - `crates/pi-coding-agent/tests/agent_session_manual_compaction_queue.rs::manual_compaction_preserves_a_queued_follow_up_for_the_resumed_turn`
+
+## Known gaps
+
+- If an extension replaces a held `message_end` message during replay, the already-captured `turn_end`/`agent_end` payloads still carry the original message.
 
 ## Out of scope
 

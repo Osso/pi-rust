@@ -392,5 +392,8 @@ async fn failed_manual_compaction_ends_and_persists_the_aborted_turn() {
         roles[roles.len() - 4..],
         ["user", "assistant", "toolResult", "assistant"]
     );
+    let entries = serde_json::to_value(fixture.session.session_manager().get_entries()).unwrap();
+    let last = entries.as_array().unwrap().last().unwrap();
+    assert_eq!(last["message"]["stopReason"], "aborted");
     fixture.session.dispose();
 }
