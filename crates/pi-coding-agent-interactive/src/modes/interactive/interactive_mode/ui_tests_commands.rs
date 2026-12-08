@@ -464,6 +464,8 @@ fn help_case(case: &str) -> Value {
     std::fs::write(root.path().join("CHANGELOG.md"), changelog).unwrap();
     let bindings = if case == "hotkeys-custom" {
         json!({"app.clear":["alt+x","ctrl+shift+z"],"tui.editor.cursorUp":[],"app.model.cycleForward":"f6"})
+    } else if case == "hotkeys-pipe" {
+        json!({"tui.editor.cursorLineStart":"|"})
     } else {
         json!({})
     };
@@ -506,6 +508,18 @@ fn hotkeys_render_every_row_at_wide_and_narrow_widths() {
         assert_eq!(visible_rows(&actual["frames"][0][0]), narrow, "{case}");
         assert_eq!(visible_rows(&actual["frames"][0][1]), wide, "{case}");
     }
+}
+
+#[test]
+fn hotkeys_keep_a_pipe_key_and_description_inside_their_cells() {
+    let actual = help_case("hotkeys-pipe");
+    let rows = visible_rows(&actual["frames"][0][1]);
+    assert!(
+        rows.lines()
+            .any(|line| line.contains('|') && line.contains("Start of line")),
+        "{rows}"
+    );
+    assert!(rows.contains("Left | right"), "{rows}");
 }
 
 #[test]

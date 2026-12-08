@@ -665,11 +665,11 @@ impl InteractiveMode {
             .extension_runner()
             .get_shortcuts(&self.keybindings.get_effective_config());
         if !shortcuts.is_empty() {
-            hotkeys.push_str("\n**Extensions**\n| Key | Action |\n|-----|--------|\n");
+            hotkeys.push_str(js_format!("\n**Extensions**\n{}", HOTKEY_TABLE_HEADER));
             for (key, shortcut) in shortcuts {
                 let description = shortcut.description.as_ref().unwrap_or(&shortcut.extension_path);
                 let key = format_key_text(key, KeyTextFormatOptions { capitalize: true });
-                hotkeys.push_str(js_format!("| `{}` | {} |\n", key, description));
+                hotkeys.push_str(hotkey_table_row(&[key], description));
             }
         }
         hotkeys

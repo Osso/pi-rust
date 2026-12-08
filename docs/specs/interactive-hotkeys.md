@@ -7,6 +7,7 @@ Frozen `interactive-mode.ts:7540–7661` at the [common pin](../porting/source-l
 - Render the complete Navigation, Editing and Other Markdown tables using effective keybinding displays, followed by registered extension shortcuts in resolved order.
 - The Other table includes the effective `app.tool.background` key with the action `Detach running tool to background`.
 - Extension descriptions preserve arbitrary UTF-16. Missing descriptions use the extension path; empty descriptions remain empty.
+- A `|` in a key or description is escaped so it stays in its cell; a key bound to `|` still shows its action (`hotkeys_keep_a_pipe_key_and_description_inside_their_cells`).
 - Append a spacer, border, accented bold heading, spacer, Markdown with horizontal/vertical padding 1, and closing border; request rendering.
 - Preserve the frozen platform-specific newline hint; Windows execution remains outside the POSIX proof.
 

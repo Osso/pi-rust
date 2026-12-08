@@ -1670,17 +1670,23 @@ fn get_builtin_command_conflict_diagnostics(
 
 fn read_hotkey_section(title: &str, rows: &[(&[&str], &str)]) -> JsString {
     use crate::modes::interactive::components::keybinding_hints::key_display_text;
-    let mut text = js_format!("**{}**\n| Key | Action |\n|-----|--------|\n", title);
+    let mut text = js_format!("**{}**\n{}", title, HOTKEY_TABLE_HEADER);
     for (actions, description) in rows {
-        let keys = JsString::join(
-            actions
-                .iter()
-                .map(|action| js_format!("`{}`", key_display_text(*action))),
-            " / ",
-        );
-        text.push_str(js_format!("| {} | {} |\n", keys, description));
+        let keys: Vec<_> = actions.iter().map(|action| key_display_text(*action)).collect();
+        text.push_str(hotkey_table_row(&keys, &JsString::from(*description)));
     }
     text
+}
+
+const HOTKEY_TABLE_HEADER: &str = "| Key | Action |\n|-----|--------|\n";
+
+/// One `/hotkeys` table row; `|` in a key or description is escaped so it stays in its cell.
+fn hotkey_table_row(keys: &[JsString], description: &JsString) -> JsString {
+    let keys = JsString::join(
+        keys.iter().map(|key| js_format!("`{}`", key.replace("|", "\\|"))),
+        " / ",
+    );
+    js_format!("| {} | {} |\n", keys, description.replace("|", "\\|"))
 }
 
 fn read_navigation_hotkeys() -> JsString {
