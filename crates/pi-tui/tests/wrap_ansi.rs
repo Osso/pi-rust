@@ -35,6 +35,17 @@ fn keeps_a_semantic_marker_and_raw_utf16_on_the_first_word_fragment() {
     );
 }
 
+/// QA r74: an indented code line with one long word rendered its indentation as a blank row.
+#[test]
+fn keeps_indentation_in_front_of_a_long_word_instead_of_a_blank_row() {
+    assert_eq!(wrap_text_with_ansi("    0123456789", 8), ["    0123", "456789"]);
+    assert_eq!(
+        wrap_text_with_ansi("  \x1b[36m    abcdefghij\x1b[39m", 8),
+        ["  \x1b[36m    ab", "\x1b[36mcdefghij\x1b[39m"]
+    );
+    assert_eq!(wrap_text_with_ansi("ab 0123456789", 8), ["ab", "01234567", "89"]);
+}
+
 #[test]
 fn omits_a_grapheme_that_is_wider_than_the_line() {
     assert_eq!(wrap_text_with_ansi("界", 1), vec![""]);

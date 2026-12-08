@@ -154,7 +154,9 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
         let is_whitespace = is_whitespace_token(&token);
 
         if token_visible_length as i128 > width && !is_whitespace {
-            if current_visible_length > 0 {
+            // Leading indentation stays in front of the broken word instead of becoming a blank row.
+            let indentation_only = is_whitespace_token(&current_line) && (current_visible_length as i128) < width;
+            if current_visible_length > 0 && !indentation_only {
                 let line_to_wrap = current_line.trim_end() + tracker.get_line_end_reset();
                 wrapped.push(line_to_wrap);
                 current_line = tracker.get_active_codes();
@@ -210,7 +212,7 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
 fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker, prefix: &JsString) -> Vec<JsString> {
     let mut lines: Vec<JsString> = Vec::new();
     let mut current_line = prefix.units().to_vec();
-    let mut current_width = 0;
+    let mut current_width = visible_width(prefix);
 
     let mut index = 0;
     while index < word.len() {
