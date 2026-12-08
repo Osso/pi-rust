@@ -325,11 +325,12 @@ fn round_scaled(magnitude: f64, scale: u128) -> u128 {
         return scaled << exponent;
     }
 
+    // `scaled` stays below 2^127, so a shift of 128 or more rounds to zero.
     let shift = (-exponent) as u32;
-    if shift >= 64 {
+    if shift >= 128 {
         return 0;
     }
-    (2 * scaled + (1_u128 << shift)) >> (shift + 1)
+    (scaled >> shift) + ((scaled >> (shift - 1)) & 1)
 }
 
 /// JavaScript binary64 numeric meaning in serde storage; non-finite becomes null.
@@ -365,6 +366,14 @@ mod to_fixed_tests {
         assert_eq!(to_fixed(1.005, 2), "1.00");
         assert_eq!(to_fixed(1.045, 2), "1.04");
         assert_eq!(to_fixed(0.0001, 2), "0.00");
+        // Values below 2^-11 need a binary shift of 64 or more (QA r81: `/session` cost 0.00028).
+        assert_eq!(to_fixed(0.00014 + 0.00014, 4), "0.0003");
+        assert_eq!(to_fixed(0.00005, 4), "0.0001");
+        assert_eq!(to_fixed(0.0000499, 4), "0.0000");
+        assert_eq!(to_fixed(1.5e-7, 6), "0.000000");
+        assert_eq!(to_fixed(5e-7, 6), "0.000000");
+        assert_eq!(to_fixed(6e-7, 6), "0.000001");
+        assert_eq!(to_fixed(5e-324, 2), "0.00");
         assert_eq!(to_fixed(1e21, 1), "1e+21");
         assert_eq!(to_fixed(f64::NAN, 1), "NaN");
     }

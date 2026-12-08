@@ -10,6 +10,7 @@
 - [x] Keep exact representable i64/u64 numeric storage or original f64, never substitute the shortest decimal integer for the stored binary value; non-finite serde values become null.
 - [x] `parse_int(&[u16], radix)` is the sole parseInt API: scan JS whitespace, optional sign, radix0/16 `0x` handling and longest digit prefix directly over native units. Surrogates terminate the prefix; never replace them. Callers share it rather than local parsers.
 - [x] `parse_float_utf16(&[u16])` consumes JS leading whitespace and the ASCII parseFloat prefix without Unicode replacement; lone surrogates terminate the prefix. Delegate to the existing `parse_float(&str)` grammar; preserve negative zero and all binary64 results against pinned Node.
+- [x] `to_fixed` rounds the exact double for values of any magnitude, including below 2^-11 (`0.00028.toFixed(4)` is `0.0003`, not `0.0000`; QA r81, `/session` cost). Test: `number::to_fixed_tests::matches_ecmascript_rounding_of_exact_double_values`.
 - [x] Retain other public helper APIs and parseNumber/parseInt/parseFloat/toFixed behavior; toFixed's existing non-finite/large-number formatter delegation uses the corrected primitive.
 - [x] Plain `serde_json` text of attributed fields matches Node `JSON.stringify` for finite fractions.
 - [x] Interactive session token display uses the shared default en-US grouping and rounding semantics. Date locale formatting is a different API and stays unchanged.
