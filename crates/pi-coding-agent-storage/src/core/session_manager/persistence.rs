@@ -83,9 +83,10 @@ impl SessionManager {
             self.unterminated_session_file = None;
         }
         let line = serialize_session_entry_for_persistence(&FileEntry::Entry(entry.clone()))?;
+        // No `create`: a transcript removed under this process (archive, delete) must fail the
+        // append instead of being recreated without its header.
         let mut file = OpenOptions::new()
             .append(true)
-            .create(true)
             .open(encode_node_utf8(session_file))
             .map_err(|cause| filesystem_error(&cause, "open", session_file))?;
         writeln!(file, "{line}").map_err(|cause| filesystem_error(&cause, "write", session_file))?;

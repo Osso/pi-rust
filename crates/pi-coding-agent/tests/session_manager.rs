@@ -635,6 +635,30 @@ fn persists_after_the_first_user_message() {
     assert_eq!(*reopened.get_cwd(), dir.to_str().expect("utf-8 path"));
 }
 
+/// QA r71: archiving or deleting a transcript under a live process made the next append
+/// recreate a headerless, unreadable file. A missing transcript is an append error instead.
+#[test]
+fn append_after_the_transcript_was_removed_fails_without_recreating_it() {
+    let dir = temp_dir("session-removed");
+    let mut session = SessionManager::create(
+        &JsString::from(&dir.display().to_string()),
+        Some(&JsString::from(&dir.display().to_string())),
+        None,
+    )
+    .unwrap();
+    session.append_message(user_message("hello", 1)).unwrap();
+    session.append_message(assistant_message("world", 2)).unwrap();
+    let file = session.get_session_file().unwrap().to_owned();
+    fs::remove_file(encode_node_utf8(&file)).unwrap();
+
+    let error = session.append_message(user_message("after removal", 3)).unwrap_err();
+
+    let message = error.message().to_utf8_lossy();
+    assert!(message.contains("ENOENT"), "{message}");
+    assert!(!exists_sync(&file), "the append recreated the removed transcript");
+    assert_eq!(session.get_entries().len(), 2);
+}
+
 #[test]
 fn rewrites_empty_files_and_rejects_non_session_files() {
     let dir = temp_dir("session-corrupt");
