@@ -199,7 +199,7 @@ pub fn get_detached_bash_runner_invocation(
 pub fn launch_detached_bash_runner(
     manifest_path: &JsString,
     cgroup: Option<&str>,
-) -> Result<u32, DetachedBashRunnerError> {
+) -> Result<ProcessIdentity, DetachedBashRunnerError> {
     use crate::core::detached_runner_scope::{
         read_own_cgroup, runner_env_outside_service, runner_invocation_outside_service,
     };
@@ -231,10 +231,12 @@ pub fn launch_detached_bash_runner(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let mut child = command.spawn()?;
-    let pid = child.id();
+    // Read the identity before the reaper starts: a runner that exits at once stays a zombie,
+    // and its `/proc` entry stays readable, until it is reaped.
+    let identity = read_process_identity(child.id());
     // `unref()`: Node still reaps the exited runner, so wait off-thread instead of leaving a zombie.
     std::thread::spawn(move || child.wait());
-    Ok(pid)
+    identity.map_err(|error| DetachedBashRunnerError::new(error.message.to_utf8_lossy()))
 }
 
 /// `runDetachedBashRunner`.

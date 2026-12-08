@@ -20,7 +20,7 @@ use crate::core::multi_agent_store::{
     AgentFileReference, AgentPermission, AgentResult, AgentSnapshot, AgentWorkerAdapter, AgentWorkerAdapterKind,
     MultiAgentStore, SpawnAgent, is_active_lifecycle,
 };
-use crate::core::runtime_process::{ProcessIdentity, is_process_identity_alive, read_process_identity};
+use crate::core::runtime_process::{ProcessIdentity, is_process_identity_alive};
 use crate::core::session_control_db::{
     CreateMultiAgentChildWithRuntimeOwnershipResult, MultiAgentRuntimeOwnerIdentity, MultiAgentRuntimeOwnership,
     read_multi_agent_agent, read_multi_agent_runtime_ownership, read_multi_agent_state,
@@ -445,10 +445,9 @@ fn launch_detached_bash_job(
     let activation_path = node_join(&artifacts.directory, "activation.json");
     let foreground_completion_path = node_join(&artifacts.directory, "foreground-completed");
     let manifest_path = node_join(&artifacts.directory, "launch.json");
-    let runner_pid = crate::core::detached_bash_runner::launch_detached_bash_runner(&manifest_path, None)
+    let process_identity = crate::core::detached_bash_runner::launch_detached_bash_runner(&manifest_path, None)
         .map_err(|error| DetachedJobError::Launch(error.message().clone()))?;
-    let process_identity =
-        read_process_identity(runner_pid).map_err(|error| DetachedJobError::Launch(error.message))?;
+    let runner_pid = process_identity.pid;
     let manifest = DetachedBashLaunchManifestData {
         activation_path: activation_path.clone(),
         args: input.args.clone(),

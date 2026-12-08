@@ -281,7 +281,10 @@ pub fn get_detached_pyrun_runner_invocation(
 }
 
 /// `launchDetachedPyrunRunner`.
-pub fn launch_detached_pyrun_runner(manifest_path: &JsString, cgroup: Option<&str>) -> Result<u32, JsString> {
+pub fn launch_detached_pyrun_runner(
+    manifest_path: &JsString,
+    cgroup: Option<&str>,
+) -> Result<crate::core::runtime_process::ProcessIdentity, JsString> {
     use crate::core::detached_runner_scope::{read_own_cgroup, runner_invocation_outside_service};
     let cgroup = cgroup.map_or_else(read_own_cgroup, str::to_owned);
     let invocation = get_detached_pyrun_runner_invocation(
@@ -310,10 +313,13 @@ pub fn launch_detached_pyrun_runner(manifest_path: &JsString, cgroup: Option<&st
     let pid = child
         .id()
         .ok_or_else(|| "Could not launch detached Pyrun runner".to_owned())?;
+    // Read the identity before the reaper starts: a runner that exits at once stays a zombie,
+    // and its `/proc` entry stays readable, until it is reaped.
+    let identity = crate::core::runtime_process::read_process_identity(pid);
     tokio::spawn(async move {
         let _ = child.wait().await;
     });
-    Ok(pid)
+    identity.map_err(|error| error.message)
 }
 
 struct PendingBridgeRequest {
