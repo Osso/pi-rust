@@ -341,6 +341,11 @@ pub fn normalize_terminal_output(value: impl Into<JsString>) -> JsString {
 
 /// [`normalize_terminal_output`] for UTF-16 units, appending to `out` without allocating per escape code.
 pub(crate) fn normalize_terminal_units_into(units: &[u16], out: &mut Vec<u16>) {
+    // Only tabs and Thai/Lao SARA AM change; most lines contain none and copy as is.
+    if !units.iter().any(|unit| matches!(unit, 0x0009 | 0x0e33 | 0x0eb3)) {
+        out.extend_from_slice(units);
+        return;
+    }
     let mut index = 0;
     while index < units.len() {
         if let Some(end) = ansi_end_at(units, index) {
