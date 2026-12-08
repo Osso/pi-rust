@@ -1050,7 +1050,9 @@ async fn create_startup_settings(
     let mut startup_settings_manager = SettingsManager::create(
         cwd,
         Some(agent_dir),
-        SettingsManagerCreateOptions { project_trusted: None },
+        SettingsManagerCreateOptions {
+            project_trusted: decided_project_trust(parsed, cwd, agent_dir)?,
+        },
     )
     .map_err(CallbackError::from)?;
     report_diagnostics(&collect_settings_diagnostics(
@@ -1074,6 +1076,26 @@ async fn create_startup_settings(
     }
 
     Ok(startup_settings_manager)
+}
+
+/// The project trust already decided before startup: `--approve`/`--no-approve`, else the saved
+/// decision. `None` (unknown) keeps project settings until the later trust prompt resolves it.
+/// Startup settings choose the session directory, so an untrusted project must not redirect it.
+fn decided_project_trust(parsed: &Args, cwd: &JsString, agent_dir: &JsString) -> Result<Option<bool>, CallbackError> {
+    if let Some(trusted) = parsed.project_trust_override {
+        return Ok(Some(trusted));
+    }
+    let store = ProjectTrustStore::new(agent_dir).map_err(CallbackError::from)?;
+    Ok(
+        match store
+            .get(cwd)
+            .map_err(|error| CallbackError::from(error.message().clone()))?
+        {
+            ProjectTrustDecision::Trusted => Some(true),
+            ProjectTrustDecision::Untrusted => Some(false),
+            ProjectTrustDecision::Unknown => None,
+        },
+    )
 }
 
 fn resolve_startup_session_dir(

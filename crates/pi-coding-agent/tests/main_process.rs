@@ -1400,6 +1400,60 @@ fn export_refuses_to_overwrite_its_source_transcript() {
     }
 }
 
+/// `--no-approve` ignores project settings, including `sessionDir`: the session must be stored in
+/// the global session directory, not one chosen by the untrusted project.
+#[test]
+fn untrusted_project_session_dir_does_not_redirect_the_session() {
+    let fixture = fixture();
+    let global_dir = fixture.work.join("../global-sessions");
+    let project_dir = fixture.work.join("../project-sessions");
+    std::fs::create_dir_all(&global_dir).unwrap();
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        serde_json::json!({ "sessionDir": global_dir }).to_string(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(fixture.work.join(".pi")).unwrap();
+    std::fs::write(
+        fixture.work.join(".pi/settings.json"),
+        serde_json::json!({ "sessionDir": project_dir }).to_string(),
+    )
+    .unwrap();
+    for (flag, expected) in [("--no-approve", &global_dir), ("--approve", &project_dir)] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+        command
+            .args(["--mode", "rpc", "--offline", flag])
+            .current_dir(&fixture.work)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (name, value) in environment(&fixture, &fixture.package_dir) {
+            command.env(name, value);
+        }
+        let mut child = command.spawn().expect("RPC process must start");
+        writeln!(child.stdin.take().unwrap(), r#"{{"id":"s","type":"get_state"}}"#).unwrap();
+        let output = child.wait_with_output().expect("RPC output");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let state: Value = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|response| response["id"] == "s")
+            .unwrap_or_else(|| {
+                panic!(
+                    "{flag}: no get_state response: {stdout}{}",
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            });
+        let session_file = PathBuf::from(state["data"]["sessionFile"].as_str().expect("session file"));
+        assert_eq!(
+            std::fs::canonicalize(session_file.parent().unwrap()).unwrap(),
+            std::fs::canonicalize(expected).unwrap(),
+            "{flag}"
+        );
+    }
+}
+
 /// A startup error makes the listing commands fail like print mode: the error is reported, nothing
 /// is listed, and the exit code is 1. Warnings alone still list (see the test below).
 #[test]
