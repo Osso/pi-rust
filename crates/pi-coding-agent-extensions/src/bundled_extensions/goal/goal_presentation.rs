@@ -15,31 +15,45 @@ fn pause_reason(goal: &Goal) -> JsString {
         .unwrap_or_else(|| MISSING_PAUSE_REASON.into())
 }
 
+/// The objective and pause reason come from the user or the model; the footer, notices and
+/// `/goal` view show their control characters as spaces so they cannot drive the terminal.
+fn displayed_goal_text(goal: &Goal) -> JsString {
+    let text = if goal.paused_at.is_some() {
+        pause_reason(goal)
+    } else {
+        goal.objective.clone()
+    };
+    pi_tui::utils::blank_control_characters(&text)
+}
+
 /// `goalFooterStatus`.
 pub fn goal_footer_status(goal: &Goal) -> JsString {
-    if goal.paused_at.is_some() {
-        JsString::from("goal paused: ") + pause_reason(goal)
+    let label = if goal.paused_at.is_some() {
+        "goal paused: "
     } else {
-        JsString::from("goal: ") + &goal.objective
-    }
+        "goal: "
+    };
+    JsString::from(label) + displayed_goal_text(goal)
 }
 
 /// `goalStartupMessage`.
 pub fn goal_startup_message(goal: &Goal) -> JsString {
-    if goal.paused_at.is_some() {
-        JsString::from("Paused goal: ") + pause_reason(goal)
+    let label = if goal.paused_at.is_some() {
+        "Paused goal: "
     } else {
-        JsString::from("Active goal: ") + &goal.objective
-    }
+        "Active goal: "
+    };
+    JsString::from(label) + displayed_goal_text(goal)
 }
 
 /// `goalViewMessage`.
 pub fn goal_view_message(goal: &Goal) -> JsString {
-    if goal.paused_at.is_some() {
-        JsString::from("Goal paused: ") + pause_reason(goal)
+    let label = if goal.paused_at.is_some() {
+        "Goal paused: "
     } else {
-        JsString::from("Goal: ") + &goal.objective
-    }
+        "Goal: "
+    };
+    JsString::from(label) + displayed_goal_text(goal)
 }
 
 /// `goalSystemBlock`.
@@ -76,5 +90,39 @@ fn format_continuation_turns(goal: &Goal) -> JsString {
     match goal.continuation_turns {
         Some(turns) => pi_js_compat::number::js_number_to_string(turns).into(),
         None => "0".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn goal(objective: &str, pause_reason: Option<&str>) -> Goal {
+        Goal {
+            objective: objective.into(),
+            branch: "main".into(),
+            created_at: "2026-12-08T00:00:00.000Z".into(),
+            completed_at: None,
+            completion_reason: None,
+            continuation_turns: None,
+            paused_at: pause_reason.map(|_| "2026-12-08T00:00:01.000Z".into()),
+            pause_reason: pause_reason.map(JsString::from),
+            review_evidence: None,
+            mission: None,
+        }
+    }
+
+    #[test]
+    fn displayed_goal_text_blanks_control_characters() {
+        let active = goal("ship\u{1b}]2;X\u{7}it", None);
+        assert_eq!(goal_footer_status(&active), JsString::from("goal: ship ]2;X it"));
+        assert_eq!(
+            goal_startup_message(&active),
+            JsString::from("Active goal: ship ]2;X it")
+        );
+        assert_eq!(goal_view_message(&active), JsString::from("Goal: ship ]2;X it"));
+        let paused = goal("ship", Some("wait\u{1b}[2Jing"));
+        assert_eq!(goal_footer_status(&paused), JsString::from("goal paused: wait [2Jing"));
+        assert!(goal_system_block(&active).contains("ship\u{1b}]2;X\u{7}it"));
     }
 }

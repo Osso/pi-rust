@@ -122,11 +122,12 @@ fn amend_mission_goal(
 }
 
 fn mission_footer_status(mission: &Mission) -> JsString {
-    if mission_is_paused(mission) {
-        JsString::from("mission paused: ") + &mission.objective
+    let label = if mission_is_paused(mission) {
+        "mission paused: "
     } else {
-        JsString::from("mission: ") + &mission.objective
-    }
+        "mission: "
+    };
+    JsString::from(label) + pi_tui::utils::blank_control_characters(&mission.objective)
 }
 
 fn read_latest_mission(session: &ReadonlySessionManager) -> Result<Option<Mission>, HandlerError> {
@@ -457,5 +458,22 @@ impl MissionController {
             }),
         )
         .map_err(HandlerError::new)
+    }
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+
+    #[test]
+    fn mission_footer_status_blanks_control_characters() {
+        let mission = Mission {
+            objective: "keep\u{1b}]0;X\u{7}going".into(),
+            paused_at: None,
+        };
+        assert_eq!(
+            mission_footer_status(&mission),
+            JsString::from("mission: keep ]0;X going")
+        );
     }
 }
