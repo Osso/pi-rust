@@ -242,6 +242,18 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
         .as_ref()
         .is_some_and(|name| !name.trim().is_empty());
     let profile = require_configured_agent_profile(&agent_type, requested, &input.ctx)?.unwrap_or_default();
+    if let Some(display_name) = input
+        .params
+        .display_name
+        .as_ref()
+        .filter(|name| !name.trim().is_empty())
+        && let Err(error) = crate::core::multi_agent_store::validate_agent_display_name(display_name)
+    {
+        return Ok(PrepareResult::Error(Box::new(spawn_error(
+            &error.message().to_utf8_lossy(),
+            &input.params.prompt,
+        ))));
+    }
     let display_name = input
         .params
         .display_name

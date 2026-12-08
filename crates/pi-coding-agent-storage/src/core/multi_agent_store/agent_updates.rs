@@ -124,18 +124,8 @@ impl MultiAgentStore {
         agent_id: &JsString,
         display_name: &JsString,
     ) -> Result<AgentTranscriptCommandResult, MultiAgentStoreError> {
+        validate_agent_display_name(display_name)?;
         let trimmed_display_name = display_name.trim();
-        let has_control_character = display_name.units().iter().any(|unit| {
-            matches!(
-                *unit,
-                0x0000..=0x001f | 0x007f..=0x009f | 0x2028 | 0x2029
-            )
-        });
-        if trimmed_display_name.is_empty() || has_control_character {
-            return Err(MultiAgentStoreError::new(
-                "Agent display name must be non-blank and contain no control or line separator characters",
-            ));
-        }
 
         let current = self.lock().agents.get(agent_id).cloned();
         let Some(current) = current else {
@@ -369,4 +359,31 @@ impl MultiAgentStore {
         self.put_mailbox_message(&message, OUTBOUND_MESSAGE_FIELDS)?;
         copy_message(&message)
     }
+}
+
+fn is_display_name_control_unit(unit: u16) -> bool {
+    matches!(unit, 0x0000..=0x001f | 0x007f..=0x009f | 0x2028 | 0x2029)
+}
+
+/// An agent display name is shown on one terminal line: it must be non-blank and contain no
+/// control or line separator characters.
+pub fn validate_agent_display_name(display_name: &JsString) -> Result<(), MultiAgentStoreError> {
+    if display_name.trim().is_empty() || display_name.units().iter().copied().any(is_display_name_control_unit) {
+        return Err(MultiAgentStoreError::new(
+            "Agent display name must be non-blank and contain no control or line separator characters",
+        ));
+    }
+    Ok(())
+}
+
+/// Map control and line separator characters to spaces, for names that predate validation
+/// (such as a saved session name used when attaching a session).
+pub fn blank_agent_display_name_controls(display_name: &JsString) -> JsString {
+    JsString::from_utf16(
+        display_name
+            .units()
+            .iter()
+            .map(|&unit| if is_display_name_control_unit(unit) { 0x20 } else { unit })
+            .collect(),
+    )
 }

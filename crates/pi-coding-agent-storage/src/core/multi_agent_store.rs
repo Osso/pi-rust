@@ -844,6 +844,7 @@ use records::{
     encode_mailbox_constructor,
 };
 
+pub use agent_updates::{blank_agent_display_name_controls, validate_agent_display_name};
 pub use command_results::{
     ActiveAgentTargetSelectionResult, AgentMetadataCommandResult, AgentRowProjection, AgentSlotProjection,
     AgentTranscriptCommandResult, AgentViewSelectionResult, MailboxMessageCommandResult, MultiAgentProjectionSnapshot,

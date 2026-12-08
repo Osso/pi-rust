@@ -34,6 +34,15 @@ pub async fn attach_session_agent(input: &AttachSessionAgentRuntimeInput) -> Res
     if input.ctx.is_child_agent_runtime()? {
         return Ok(attach_error(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, None));
     }
+    if let Some(display_name) = input
+        .params
+        .display_name
+        .as_ref()
+        .filter(|name| !name.trim().is_empty())
+        && let Err(error) = crate::core::multi_agent_store::validate_agent_display_name(display_name)
+    {
+        return Ok(attach_error(error.message().clone(), None));
+    }
     let resolution = load_attach_session_target(&input.params, &input.ctx).await?;
     let target = match resolution {
         Ok(target) => target,
@@ -130,7 +139,13 @@ fn create_attached_agent(
         .as_ref()
         .map(JsString::trim)
         .filter(|value| !value.is_empty())
-        .or_else(|| target.name.clone())
+        .or_else(|| {
+            target
+                .name
+                .as_ref()
+                .map(|name| crate::core::multi_agent_store::blank_agent_display_name_controls(name).trim())
+                .filter(|name| !name.is_empty())
+        })
         .unwrap_or_else(|| JsString::from("Session ") + &target.session_id);
     let profile_model = resolve_configured_agent_profile(&agent_type, ctx)?.and_then(|profile| profile.model_metadata);
     let control_db_path = ctx.control_db_path()?;

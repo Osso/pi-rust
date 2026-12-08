@@ -671,6 +671,36 @@ async fn spawn_agent_fails_if_parent_turn_aborts_during_child_construction() {
     assert_eq!(prompt_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
+/// A display name is drawn on one terminal line, so spawn refuses control characters like
+/// rename_agent does and creates no agent (agents-core-runtime.md).
+#[tokio::test]
+async fn spawn_rejects_a_display_name_with_control_characters() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handler = create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
+        store: Some(Arc::clone(&store)),
+        create_child_session: Some(ChildAgentSessionFactory::new(|_| {
+            Box::pin(async { Ok(Arc::new(FakeSession::new("unused", None)) as Arc<dyn ChildAgentSession>) })
+        })),
+        desktop_notifier: Some(Arc::new(RecordingNotifier::default())),
+        ..Default::default()
+    });
+    let before = store.list_agents().len();
+    let result = handler
+        .handle(
+            &json!({"method":"agents.spawn","params":{"prompt":"Write the report","displayName":"evil\u{1b}]2;X\u{7}"}}),
+            &ctx,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["agent"]["id"], json!("spawn_agent"), "{result:?}");
+    assert_eq!(result["dispatched"], json!(false));
+    assert_eq!(store.list_agents().len(), before);
+}
+
 #[tokio::test]
 async fn pyrun_bridge_spawn_dispatches_after_eval_abort_during_child_construction() {
     use std::time::Duration;
