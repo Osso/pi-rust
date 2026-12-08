@@ -197,14 +197,19 @@ impl TreeList {
                     _ => None,
                 };
                 if let Some(tool_call) = tool_call {
-                    let label = format_tool_call(&tool_call.name, &tool_call.arguments)?;
+                    let label = normalize(&format_tool_call(&tool_call.name, &tool_call.arguments)?);
                     with_theme(|theme| theme.fg(ThemeColor::Muted, label))
                 } else {
                     let tool_name = match message {
                         AgentMessage::ToolResult(result) => result.tool_name.clone(),
                         _ => "tool".to_owned(),
                     };
-                    with_theme(|theme| theme.fg(ThemeColor::Muted, &js_format!("[{}]", tool_name)))
+                    with_theme(|theme| {
+                        theme.fg(
+                            ThemeColor::Muted,
+                            &js_format!("[{}]", normalize(&JsString::from(tool_name.as_str()))),
+                        )
+                    })
                 }
             }
             role if role == "bashExecution" => {
@@ -259,13 +264,16 @@ impl TreeList {
             Some(KnownSessionEntry::Label(entry)) => with_theme(|theme| {
                 theme.fg(
                     ThemeColor::Dim,
-                    &js_format!("[label: {}]", entry.label.clone().unwrap_or_else(|| "(cleared)".into())),
+                    &js_format!(
+                        "[label: {}]",
+                        entry.label.as_ref().map_or_else(|| "(cleared)".into(), normalize)
+                    ),
                 )
             }),
             Some(KnownSessionEntry::SessionInfo(entry)) => match entry.name.as_ref().filter(|name| !name.is_empty()) {
                 Some(name) => with_theme(|theme| {
                     theme.fg(ThemeColor::Dim, "[title: ")
-                        + &theme.fg(ThemeColor::Dim, name)
+                        + &theme.fg(ThemeColor::Dim, normalize(name))
                         + &theme.fg(ThemeColor::Dim, "]")
                 }),
                 None => with_theme(|theme| {
@@ -568,7 +576,7 @@ impl TreeList {
             .label
             .as_ref()
             .filter(|label| !label.is_empty())
-            .map(|label| with_theme(|theme| theme.fg(ThemeColor::Warning, &js_format!("[{}] ", label))))
+            .map(|label| with_theme(|theme| theme.fg(ThemeColor::Warning, &js_format!("[{}] ", normalize(label)))))
             .unwrap_or_default();
         let label_timestamp = if self.show_label_timestamps {
             flat_node

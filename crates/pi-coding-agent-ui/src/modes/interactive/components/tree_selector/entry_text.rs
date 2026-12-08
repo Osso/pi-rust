@@ -16,8 +16,10 @@ pub(super) fn slice_utf16(text: &JsString, limit: usize) -> JsString {
     text.slice(0, limit.min(text.len()))
 }
 
+/// One-line preview text: control characters (including line breaks and tabs) become spaces, so
+/// transcript text cannot drive the terminal.
 pub(super) fn normalize(text: &JsString) -> JsString {
-    text.replace("\n", " ").replace("\t", " ").trim()
+    pi_tui::utils::blank_control_characters(text).trim()
 }
 
 fn extract_blocks_content(blocks: &[TextOrImageContent]) -> JsString {

@@ -1778,6 +1778,27 @@ fn tree_selector_user_only_compaction_view_orders_summary_before_retained_prompt
     assert!(rendered.contains("compacted-away prompt"), "{rendered:?}");
 }
 
+/// Transcript text and labels shown in `/tree` cannot drive the terminal: their control
+/// characters render as spaces.
+#[test]
+fn tree_selector_blanks_control_characters_in_previews_and_labels() {
+    theme();
+    let mut tree = build_tree(vec![
+        user_entry("user-1", None, "ask\u{1b}]2;U\u{7}me"),
+        assistant_entry("asst-1", Some("user-1"), "reply\u{1b}]0;A\u{7}here"),
+    ]);
+    tree[0].label = Some("tag\u{1b}[2Jged".into());
+    let selector = tree_selector_from_tree(tree, "asst-1");
+    let raw = JsString::join(selector.tree_list().borrow_mut().render(160), "\n");
+    for sequence in ["\u{1b}]2;", "\u{1b}]0;", "\u{1b}[2J"] {
+        assert!(!raw.contains(sequence), "{sequence:?}: {raw:?}");
+    }
+    let rendered = strip_terminal_sequences(raw);
+    for visible in ["ask ]2;U me", "reply ]0;A here", "[tag [2Jged]"] {
+        assert!(rendered.contains(visible), "{visible}: {rendered:?}");
+    }
+}
+
 #[test]
 fn tree_selector_hides_tool_only_assistants_and_maps_tool_results() {
     theme();
