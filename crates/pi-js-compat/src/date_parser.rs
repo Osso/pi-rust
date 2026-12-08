@@ -341,79 +341,15 @@ pub(super) fn parse(input: &[u16]) -> Option<Parsed> {
     while !token.is(Kind::End) {
         if token.is(Kind::Number) {
             has_number = true;
-            let n = token.value;
-            if scanner.skip(b':') {
-                if scanner.skip(b':') {
-                    if !time.values.is_empty() {
-                        return None;
-                    }
-                    time.add(n)?;
-                    time.add(0)?;
-                } else {
-                    time.add(n)?;
-                    if scanner.peek.symbol(b'.') {
-                        scanner.next();
-                    }
-                }
-            } else if scanner.skip(b'.') && time.expecting(n) {
-                time.add(n)?;
-                if !scanner.peek.is(Kind::Number) {
-                    return None;
-                }
-                time.final_value(scanner.next().milliseconds());
-            } else if zone.expecting(n) {
-                zone.minute = Some(n);
-            } else if time.expecting(n) {
-                time.final_value(n);
-                let peek = scanner.peek;
-                if !peek.is(Kind::End) && !peek.is(Kind::Space) && !peek.z() && peek.sign().is_none() {
-                    return None;
-                }
-            } else {
-                day.add(n)?;
-                scanner.skip(b'-');
-            }
+            apply_legacy_number(&mut scanner, &mut day, &mut time, &mut zone, token.value)?;
         } else if matches!(
             token.kind,
             Kind::Invalid | Kind::Month | Kind::Zone | Kind::AmPm | Kind::Separator
         ) {
-            match token.kind {
-                Kind::AmPm if !time.values.is_empty() => time.hour_offset = Some(token.value),
-                Kind::Month => {
-                    day.month = Some(token.value);
-                    scanner.skip(b'-');
-                }
-                Kind::Zone if has_number => zone.set(token.value),
-                _ => {
-                    if has_number || scanner.peek.is(Kind::Number) {
-                        return None;
-                    }
-                }
-            }
+            apply_legacy_word(&mut scanner, &mut day, &mut time, &mut zone, token, has_number)?;
         } else if let Some(sign) = token.sign().filter(|_| zone.utc() || !time.values.is_empty()) {
-            zone.sign = Some(sign);
-            let next = if scanner.peek.is(Kind::Number) {
-                scanner.next()
-            } else {
-                Token {
-                    kind: Kind::Number,
-                    value: 0,
-                    length: 0,
-                }
-            };
             has_number = true;
-            if scanner.peek.symbol(b':') {
-                zone.hour = Some(next.value);
-                zone.minute = None;
-            } else if matches!(next.length, 1 | 2) {
-                zone.hour = Some(next.value);
-                zone.minute = Some(0);
-            } else if matches!(next.length, 3 | 4) {
-                zone.hour = Some(next.value / 100);
-                zone.minute = Some(next.value % 100);
-            } else {
-                return None;
-            }
+            apply_legacy_offset(&mut scanner, &mut zone, sign)?;
         } else if (token.sign().is_some() || token.symbol(b')')) && has_number {
             return None;
         }
@@ -427,6 +363,102 @@ pub(super) fn parse(input: &[u16]) -> Option<Parsed> {
         time: time.write()?,
         offset: zone.write()?,
     })
+}
+
+/// A legacy-format number: a time field (`h:`, `h:m.`), milliseconds, a zone minute, the last
+/// time field, or a day field. `None` rejects the whole date.
+fn apply_legacy_number(
+    scanner: &mut Scanner<'_>,
+    day: &mut Day,
+    time: &mut Time,
+    zone: &mut Zone,
+    n: i64,
+) -> Option<()> {
+    if scanner.skip(b':') {
+        if scanner.skip(b':') {
+            if !time.values.is_empty() {
+                return None;
+            }
+            time.add(n)?;
+            time.add(0)?;
+        } else {
+            time.add(n)?;
+            if scanner.peek.symbol(b'.') {
+                scanner.next();
+            }
+        }
+    } else if scanner.skip(b'.') && time.expecting(n) {
+        time.add(n)?;
+        if !scanner.peek.is(Kind::Number) {
+            return None;
+        }
+        time.final_value(scanner.next().milliseconds());
+    } else if zone.expecting(n) {
+        zone.minute = Some(n);
+    } else if time.expecting(n) {
+        time.final_value(n);
+        let peek = scanner.peek;
+        if !peek.is(Kind::End) && !peek.is(Kind::Space) && !peek.z() && peek.sign().is_none() {
+            return None;
+        }
+    } else {
+        day.add(n)?;
+        scanner.skip(b'-');
+    }
+    Some(())
+}
+
+/// A legacy-format word: AM/PM, a month name, a zone name, or text that is only allowed before
+/// the first number.
+fn apply_legacy_word(
+    scanner: &mut Scanner<'_>,
+    day: &mut Day,
+    time: &mut Time,
+    zone: &mut Zone,
+    token: Token,
+    has_number: bool,
+) -> Option<()> {
+    match token.kind {
+        Kind::AmPm if !time.values.is_empty() => time.hour_offset = Some(token.value),
+        Kind::Month => {
+            day.month = Some(token.value);
+            scanner.skip(b'-');
+        }
+        Kind::Zone if has_number => zone.set(token.value),
+        _ => {
+            if has_number || scanner.peek.is(Kind::Number) {
+                return None;
+            }
+        }
+    }
+    Some(())
+}
+
+/// A signed zone offset after a time or `UTC`: `+h`, `+hh`, `+hhmm`, or `+h:` followed by minutes.
+fn apply_legacy_offset(scanner: &mut Scanner<'_>, zone: &mut Zone, sign: i64) -> Option<()> {
+    zone.sign = Some(sign);
+    let next = if scanner.peek.is(Kind::Number) {
+        scanner.next()
+    } else {
+        Token {
+            kind: Kind::Number,
+            value: 0,
+            length: 0,
+        }
+    };
+    if scanner.peek.symbol(b':') {
+        zone.hour = Some(next.value);
+        zone.minute = None;
+    } else if matches!(next.length, 1 | 2) {
+        zone.hour = Some(next.value);
+        zone.minute = Some(0);
+    } else if matches!(next.length, 3 | 4) {
+        zone.hour = Some(next.value / 100);
+        zone.minute = Some(next.value % 100);
+    } else {
+        return None;
+    }
+    Some(())
 }
 
 // A returned token resumes legacy parsing; None is a terminal ISO time error.
@@ -464,50 +496,8 @@ fn parse_iso(s: &mut Scanner<'_>, day: &mut Day, time: &mut Time, zone: &mut Zon
         }
     } else {
         s.next();
-        let hour = take_fixed(s, 2, 24)?;
-        time.add(hour)?;
-        if !s.skip(b':') {
-            return None;
-        }
-        let minute = take_fixed(s, 2, 59)?;
-        if hour == 24 && minute != 0 {
-            return None;
-        }
-        time.add(minute)?;
-        if s.skip(b':') {
-            let second = take_fixed(s, 2, 59)?;
-            if hour == 24 && second != 0 {
-                return None;
-            }
-            time.add(second)?;
-            if s.skip(b'.') {
-                if !s.peek.is(Kind::Number) || (hour == 24 && s.peek.value > 0) {
-                    return None;
-                }
-                time.add(s.next().milliseconds())?;
-            }
-        }
-        if s.peek.z() {
-            s.next();
-            zone.set(0);
-        } else if let Some(sign) = s.peek.sign() {
-            s.next();
-            zone.sign = Some(sign);
-            if s.peek.fixed(4) {
-                let n = s.next().value;
-                if n / 100 > 23 || n % 100 > 59 {
-                    return None;
-                }
-                zone.hour = Some(n / 100);
-                zone.minute = Some(n % 100);
-            } else {
-                zone.hour = Some(take_fixed(s, 2, 23)?);
-                if !s.skip(b':') {
-                    return None;
-                }
-                zone.minute = Some(take_fixed(s, 2, 59)?);
-            }
-        }
+        parse_iso_time(s, time)?;
+        parse_iso_zone(s, zone)?;
         if !s.peek.is(Kind::End) {
             return None;
         }
@@ -522,6 +512,61 @@ fn parse_iso(s: &mut Scanner<'_>, day: &mut Day, time: &mut Time, zone: &mut Zon
         length: 0,
     })
 }
+
+/// ISO `HH:mm[:ss[.sss]]` after the `T`; hour 24 only as `24:00:00.000`.
+fn parse_iso_time(s: &mut Scanner<'_>, time: &mut Time) -> Option<()> {
+    let hour = take_fixed(s, 2, 24)?;
+    time.add(hour)?;
+    if !s.skip(b':') {
+        return None;
+    }
+    let minute = take_fixed(s, 2, 59)?;
+    if hour == 24 && minute != 0 {
+        return None;
+    }
+    time.add(minute)?;
+    if s.skip(b':') {
+        let second = take_fixed(s, 2, 59)?;
+        if hour == 24 && second != 0 {
+            return None;
+        }
+        time.add(second)?;
+        if s.skip(b'.') {
+            if !s.peek.is(Kind::Number) || (hour == 24 && s.peek.value > 0) {
+                return None;
+            }
+            time.add(s.next().milliseconds())?;
+        }
+    }
+    Some(())
+}
+
+/// Optional ISO zone after the time: `Z`, `±hhmm` or `±hh:mm`.
+fn parse_iso_zone(s: &mut Scanner<'_>, zone: &mut Zone) -> Option<()> {
+    if s.peek.z() {
+        s.next();
+        zone.set(0);
+    } else if let Some(sign) = s.peek.sign() {
+        s.next();
+        zone.sign = Some(sign);
+        if s.peek.fixed(4) {
+            let n = s.next().value;
+            if n / 100 > 23 || n % 100 > 59 {
+                return None;
+            }
+            zone.hour = Some(n / 100);
+            zone.minute = Some(n % 100);
+        } else {
+            zone.hour = Some(take_fixed(s, 2, 23)?);
+            if !s.skip(b':') {
+                return None;
+            }
+            zone.minute = Some(take_fixed(s, 2, 59)?);
+        }
+    }
+    Some(())
+}
+
 fn take_fixed(s: &mut Scanner<'_>, length: usize, max: i64) -> Option<i64> {
     if !s.peek.fixed(length) || s.peek.value > max {
         return None;
