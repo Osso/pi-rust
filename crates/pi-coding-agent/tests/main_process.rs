@@ -1787,3 +1787,33 @@ fn session_id_prefix_opens_and_restores_an_archived_session() {
     assert_eq!(state["data"]["sessionFile"], plain_path.to_str().unwrap(), "{state}");
     assert!(plain_path.exists(), "opening restores the plain transcript");
 }
+
+#[test]
+fn rpc_reload_clears_the_status_of_an_unloaded_extension() {
+    use serde_json::json;
+
+    let fixture = fixture();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command.args(["--mode", "rpc", "--offline", "--no-session"]);
+    let mut rpc = spawn_rpc_command(&fixture, command);
+    rpc.send(json!({"id": "safe", "type": "prompt", "message": "/safe on"}));
+    rpc.wait_for_frame("safe status", |frame| {
+        frame["method"] == "setStatus" && frame["statusKey"] == "safe" && frame["statusText"] == "safe:on"
+    });
+
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"disabledExtensions":["safe"]}"#,
+    )
+    .expect("disable the safe extension");
+    rpc.send(json!({"id": "reload", "type": "reload"}));
+    rpc.wait_for_frame("cleared safe status", |frame| {
+        frame["method"] == "setStatus" && frame["statusKey"] == "safe" && frame.get("statusText").is_none()
+    });
+    let reload = rpc.response("reload");
+    assert_eq!(reload["success"], true, "{reload}");
+    rpc.send(json!({"id": "state", "type": "get_state"}));
+    let state = rpc.response("state");
+
+    assert!(state["data"]["extensionStatuses"].get("safe").is_none(), "{state}");
+}

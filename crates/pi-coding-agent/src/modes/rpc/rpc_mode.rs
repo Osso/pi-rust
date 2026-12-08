@@ -174,6 +174,19 @@ impl RpcState {
         }
     }
 
+    /// Drop every extension status and tell the client, before extensions are reloaded or
+    /// rebound; the extensions that remain loaded set their statuses again.
+    fn clear_extension_statuses(&self) -> Result<(), CallbackError> {
+        let cleared = std::mem::take(&mut *lock(&self.extension_statuses));
+        for status_key in cleared.keys() {
+            output_ui_request(RpcExtensionUiRequestPayload::SetStatus {
+                status_key: status_key.clone(),
+                status_text: None,
+            })?;
+        }
+        Ok(())
+    }
+
     fn output_response(response: &RpcResponse) {
         write_json_line(&js_json::to_value(response).expect("rpc responses must serialize"));
     }
@@ -551,6 +564,7 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
         agent_id,
     });
 
+    state.clear_extension_statuses()?;
     let ui_state = Arc::downgrade(state);
     let shutdown_state = Arc::downgrade(state);
     let error_state = Arc::downgrade(state);

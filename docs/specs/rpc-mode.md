@@ -48,7 +48,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Evaluate callable statuses immediately with no session override; emit an omitted statusText for undefined, and propagate the original throw. See [status contract](extension-status.md).
 - [x] Preserve dialog response/abort/timeout notification order, cancellation precedence and empty-reply defaults; ignore unsupported factories and reject both theme-setter overloads consistently.
 - [x] If stdin is already closed, resolve a new extension UI dialog to its default without emitting a request.
-- [x] Include current extension footer statuses in `get_state`, including status clearing.
+- [x] Include current extension footer statuses in `get_state`, including status clearing. Before `reload` or a session rebind, clear every status and emit a clearing `setStatus` for each; extensions that stay loaded set theirs again (`main_process::rpc_reload_clears_the_status_of_an_unloaded_extension`).
 - [x] Accept optional shared multi-agent controls and emit `agent_updated` snapshots when the store changes.
 - [x] Use session-level `waitForIdle` for command contexts, including retry backoff and queued continuation work.
 - [x] Emit exact fire-and-forget UI requests without retaining editor state; check asynchronous shutdown after command/prompt completion or agent settlement, defer while commands are in flight or the session is streaming, and let an active disposal finish on repeated requests.
