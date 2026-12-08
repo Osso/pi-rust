@@ -12,7 +12,7 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 - [x] Run Python in the evaluation context's cwd, including bwrap-wrapped runners.
 - [x] Under a restricted sandbox profile, mount the runner's virtual environment and its Python runtime, including the `home` path named in `pyvenv.cfg` when it is a symlinked alias of the runtime (uv tool installs), so the runner starts.
 - [x] Optional `host` and `cwd` route evaluations through the Pi server hub. A named remote context is reused across tool calls from the same caller session/agent, host and cwd, independently of per-call tool-execution IDs. A direct RPC evaluation without a durable tool owner runs in the foreground under the same `session_id` rules: unnamed calls get a fresh runner, named calls use the session proxy (or a per-name runner when the Pi session has no file) and reject while busy (`main_process::direct_rpc_pyrun_calls_follow_session_id_rules`, `main_process::direct_rpc_pyrun_calls_follow_session_id_rules_without_a_session_file`).
-- [x] Transfer proxy ownership to a live Pi process that resumes the session.
+- [x] Transfer proxy ownership to a live Pi process that resumes the session. An in-place `restart_self` keeps the owner identity, so named contexts continue (`main_process::direct_rpc_pyrun_calls_follow_session_id_rules`).
 - [x] Expire each idle Python after the configured idle interval; after owner exit, expire idle Python processes and remove the proxy socket and log when no connection or Python remains.
 - [x] Start the proxy outside the owner's process tree so Pi restarts do not leave an unreaped child.
 - [x] When the owner runs in a systemd user service, start the proxy in its own user scope so a service restart keeps named contexts and running evaluations (Rust-only fix, approved 2026-12-05).
@@ -29,6 +29,7 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 
 ### Detached evaluation
 
+- [x] In a persisted RPC session, `detach_running_tool` returns `detached: true` for a running model-issued `pyrun_eval` call, and the same background job completes (`main_process::rpc_detaches_model_pyrun_and_background_job_completes`).
 - [x] Start or reuse a named proxy before launching a detached named evaluation; launch unnamed evaluations without a socket.
 - [x] Reject an already-aborted durable evaluation before starting its runner.
 - [x] Write version-4 launch manifests with an optional `sessionSocketPath` and validate their checksum, version and required field shapes.

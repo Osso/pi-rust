@@ -132,16 +132,20 @@ impl RpcProcess {
     }
 
     fn response(&self, id: &str) -> Value {
+        self.wait_for_frame(&format!("response {id}"), |frame| frame["id"] == id)
+    }
+
+    fn wait_for_frame(&self, label: &str, matches: impl Fn(&Value) -> bool) -> Value {
         let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let line = self
                 .responses
                 .recv_timeout(remaining)
-                .unwrap_or_else(|error| panic!("RPC response {id}: {error}"));
-            let response: Value = serde_json::from_str(&line).expect("RPC response JSON");
-            if response.get("id").and_then(Value::as_str) == Some(id) {
-                return response;
+                .unwrap_or_else(|error| panic!("RPC {label}: {error}"));
+            let frame: Value = serde_json::from_str(&line).expect("RPC frame JSON");
+            if matches(&frame) {
+                return frame;
             }
         }
     }
@@ -588,13 +592,15 @@ const SSE_BODY: &str = concat!(
     "data: [DONE]\n\n",
 );
 
-fn spawn_sse_server() -> u16 {
+fn spawn_sse_server(first_response: String) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("mock provider listener");
     let port = listener.local_addr().expect("mock provider address").port();
     std::thread::spawn(move || {
+        let mut first_response = Some(first_response);
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
-            std::thread::spawn(move || serve_sse(stream, None));
+            let body = first_response.take();
+            std::thread::spawn(move || serve_sse(stream, None, body.as_deref().unwrap_or(SSE_BODY)));
         }
     });
     port
@@ -607,13 +613,13 @@ fn spawn_sse_capture_server() -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
     std::thread::spawn(move || {
         // One request per connection; serve every process that the test starts.
         for stream in listener.incoming() {
-            serve_sse(stream.expect("mock provider request"), Some(sender.clone()));
+            serve_sse(stream.expect("mock provider request"), Some(sender.clone()), SSE_BODY);
         }
     });
     (port, receiver)
 }
 
-fn serve_sse(mut stream: TcpStream, capture: Option<std::sync::mpsc::Sender<Vec<u8>>>) {
+fn serve_sse(mut stream: TcpStream, capture: Option<std::sync::mpsc::Sender<Vec<u8>>>, body: &str) {
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
     let mut request = Vec::new();
     let mut buffer = [0_u8; 4096];
@@ -649,8 +655,8 @@ fn serve_sse(mut stream: TcpStream, capture: Option<std::sync::mpsc::Sender<Vec<
     }
     let response = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
-        SSE_BODY.len(),
-        SSE_BODY
+        body.len(),
+        body
     );
     let _ = stream.write_all(response.as_bytes());
 }
@@ -1025,7 +1031,7 @@ fn cli_model_thinking_suffix_is_saved_to_the_session() {
     use pi_js_compat::js_json::JsString;
 
     let fixture = fixture();
-    let port = spawn_sse_server();
+    let port = spawn_sse_server(SSE_BODY.to_owned());
     let models = serde_json::json!({"providers": {"demo": {
         "baseUrl": format!("http://127.0.0.1:{port}/v1"),
         "api": "openai-completions",
@@ -1545,7 +1551,10 @@ for line in sys.stdin:
     if code.startswith("wait:"):
         release = pathlib.Path(code[5:])
         pathlib.Path(str(release) + ".started").touch()
+        print(json.dumps({"type": "status", "status": "waiting for release"}), flush=True)
         while not release.exists():
+            if not release.parent.is_dir():
+                sys.exit("Pyrun test fixture was removed before release")
             time.sleep(0.02)
     calls += 1
     print(json.dumps({"type": "completed", "executed": code, "console": [f"calls={calls}"], "value": None}), flush=True)
@@ -1577,6 +1586,7 @@ fn spawn_counting_pyrun_rpc(fixture: &Fixture, args: &[&str]) -> RpcProcess {
     command
         .args(["--mode", "rpc", "--offline"])
         .args(args)
+        .env_remove("PI_HEADLESS_TOOL_AUTO_DETACH_MS")
         .env("PI_PYRUN_RUNNER_COMMAND", &runner);
     spawn_rpc_command(fixture, command)
 }
@@ -1628,22 +1638,111 @@ fn assert_direct_rpc_pyrun_session_id_rules(fixture: &Fixture, rpc: &mut RpcProc
     assert!(rpc_pyrun_text(&finished).contains("calls=1"), "{finished}");
 }
 
+fn pyrun_tool_call_sse(tool_call_id: &str, code: &str) -> String {
+    let arguments = serde_json::json!({"code": code}).to_string();
+    let tool_call = serde_json::json!({
+        "index": 0, "id": tool_call_id, "type": "function",
+        "function": {"name": "pyrun_eval", "arguments": arguments}
+    });
+    let chunk = serde_json::json!({
+        "id": "pyrun-completion", "object": "chat.completion.chunk", "created": 0, "model": "demo-model",
+        "choices": [{"index": 0, "delta": {"tool_calls": [tool_call]}, "finish_reason": "tool_calls"}]
+    });
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
+
+#[test]
+fn rpc_detaches_model_pyrun_and_background_job_completes() {
+    use serde_json::json;
+
+    const TOOL_CALL_ID: &str = "pyrun-wait";
+    let fixture = fixture();
+    let release = fixture.work.join("release");
+    let code = format!("wait:{}", release.display());
+    let port = spawn_sse_server(pyrun_tool_call_sse(TOOL_CALL_ID, &code));
+    write_models(&fixture, port);
+    let mut rpc = spawn_counting_pyrun_rpc(&fixture, &["--model", "demo/demo-model", "--api-key", "test"]);
+
+    rpc.send(json!({"id": "state", "type": "get_state"}));
+    let state = rpc.response("state");
+    assert!(
+        state["data"]["sessionFile"].is_string(),
+        "expected a persisted RPC session: {state}"
+    );
+    rpc.send(json!({"id": "prompt", "type": "prompt", "message": "Run the Python evaluation"}));
+    let prompt = rpc.response("prompt");
+    assert_eq!(prompt["success"], true, "{prompt}");
+    // A progress event proves that Pi is observing the blocked runner before we send detach.
+    rpc.wait_for_frame("Pyrun waiting for release", |frame| {
+        frame["type"] == "tool_execution_update"
+            && frame["toolCallId"] == TOOL_CALL_ID
+            && frame["partialResult"]["details"]["status"] == "waiting for release"
+    });
+
+    rpc.send(json!({"id": "detach", "type": "detach_running_tool"}));
+    let detached = rpc.response("detach");
+    assert_eq!(detached["success"], true, "{detached}");
+    assert_eq!(detached["data"]["detached"], true, "{detached}");
+
+    rpc.send(json!({"id": "jobs", "type": "get_agents"}));
+    let jobs = rpc.response("jobs");
+    let job = jobs["data"]["agents"]
+        .as_array()
+        .expect("RPC agent list")
+        .iter()
+        .find(|job| job["worker"]["toolCallId"] == TOOL_CALL_ID)
+        .unwrap_or_else(|| panic!("missing background job for {TOOL_CALL_ID}: {jobs}"));
+    assert_eq!(job["agentType"], "background", "{job}");
+    assert_eq!(job["detached"], true, "{job}");
+    assert_eq!(job["lifecycle"], "running", "{job}");
+    let job_id = job["id"].as_str().expect("background job id");
+
+    std::fs::write(&release, "").expect("release the detached evaluation");
+    let terminal = rpc.wait_for_frame("terminal Pyrun job", |frame| {
+        let agent = &frame["agent"];
+        let lifecycle = agent["lifecycle"].as_str();
+        frame["type"] == "agent_updated"
+            && agent["id"] == job_id
+            && matches!(lifecycle, Some("completed" | "aborted" | "failed"))
+    });
+    assert_eq!(terminal["agent"]["lifecycle"], "completed", "{terminal}");
+}
+
+/// Poll `get_messages` until the restarted process has appended its `self_restart` notice.
+/// The exec'd process drops input the old one had buffered, so each probe has its own id.
+fn wait_for_rpc_restart(rpc: &mut RpcProcess) {
+    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+    for attempt in 0.. {
+        assert!(
+            Instant::now() < deadline,
+            "restarted Pi did not record its restart notice"
+        );
+        rpc.send(serde_json::json!({"id": format!("restart-probe-{attempt}"), "type": "get_messages"}));
+        let probe_deadline = Instant::now() + Duration::from_secs(1);
+        while let Ok(line) = rpc
+            .responses
+            .recv_timeout(probe_deadline.saturating_duration_since(Instant::now()))
+        {
+            let frame: Value = serde_json::from_str(&line).expect("RPC frame JSON");
+            let is_probe = frame["id"].as_str().is_some_and(|id| id.starts_with("restart-probe-"));
+            if is_probe && line.contains("\"self_restart\"") {
+                return;
+            }
+        }
+    }
+}
+
 #[test]
 fn direct_rpc_pyrun_calls_follow_session_id_rules() {
     let fixture = fixture();
     let mut rpc = spawn_counting_pyrun_rpc(&fixture, &[]);
     assert_direct_rpc_pyrun_session_id_rules(&fixture, &mut rpc);
-    rpc.send(serde_json::json!({"id": "state", "type": "get_state"}));
-    let session_file = rpc.response("state")["data"]["sessionFile"]
-        .as_str()
-        .expect("persisted session file")
-        .to_owned();
-    drop(rpc);
 
-    // A persisted session keeps named contexts in its proxy, so a reopened Pi continues them.
-    let mut reopened = spawn_counting_pyrun_rpc(&fixture, &["--session", &session_file]);
+    // A persisted session keeps named contexts in its proxy, so Pi restarted in place continues them.
+    rpc.send(serde_json::json!({"id": "restart", "type": "call_tool", "toolName": "restart_self", "params": {}}));
+    wait_for_rpc_restart(&mut rpc);
     let third = rpc_pyrun(
-        &mut reopened,
+        &mut rpc,
         "named-3",
         serde_json::json!({"code": "count", "session_id": "work"}),
     );
