@@ -17,7 +17,9 @@ The question center reads and updates agent questions and user questions through
 
 - [x] `pi control questions list` prints stored entries; `--json` emits the lossless entry shape.
 - [x] `answer`, `ask`, and `follow-up` report the created or updated reference and route errors to stderr.
-- [x] Help goes to stdout for `--help` and stderr when no action is supplied.
+- [x] Help goes to stdout for `--help` and stderr when no action is supplied. `--help` or `-h` right after an action (`list -h`, `answer --help`) also prints usage to stdout with exit 0 and runs nothing.
+- [x] `list` rejects any argument other than `--json` (`Unknown argument for list: <arg>`), and `ask` rejects `--host` without a nonempty value (`Missing value for --host.`) before storing a question (bug fix 2026-12-08, QA r75).
+- [x] `pi control send|restart|last|path --help` prints the control usage to stdout with exit 0 and runs nothing; `last` and `path` reject extra arguments with the usage on stderr and exit 1. `pi debug attach --help` prints the debug usage with exit 0 (QA r75; `control_command::subcommand_help_prints_usage_and_extra_arguments_are_rejected`, `debug_command::prints_debug_command_help_successfully`).
 
 ### Interactive view
 

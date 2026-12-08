@@ -97,17 +97,23 @@ fn prints_debug_command_help_successfully() {
     runtime().block_on(async {
         let dir = temp_dir("help");
         let harness = make_harness(&dir);
-        let outcome = handle_debug_command(&args(&["debug", "--help"]), &harness)
-            .await
-            .unwrap();
+        // QA r75: `pi debug attach --help` looked up a session named `--help`.
+        for argv in [
+            &["debug", "--help"][..],
+            &["debug", "attach", "--help"],
+            &["debug", "attach", "-h"],
+        ] {
+            harness.stdout.lock().unwrap().clear();
+            let outcome = handle_debug_command(&args(argv), &harness).await.unwrap();
 
-        assert!(outcome.handled);
-        assert_eq!(outcome.exit_code, Some(0));
-        assert_eq!(
-            *harness.stdout.lock().unwrap(),
-            vec![JsString::from("Usage: pi debug attach <session-id>\n")]
-        );
-        assert!(harness.stderr.lock().unwrap().is_empty());
+            assert!(outcome.handled);
+            assert_eq!(outcome.exit_code, Some(0), "{argv:?}");
+            assert_eq!(
+                *harness.stdout.lock().unwrap(),
+                vec![JsString::from("Usage: pi debug attach <session-id>\n")]
+            );
+            assert!(harness.stderr.lock().unwrap().is_empty(), "{argv:?}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     });
 }

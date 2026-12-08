@@ -271,6 +271,35 @@ fn rejects_invalid_archive_arguments() {
     });
 }
 
+/// QA r75: `pi sessions <sub> --help` printed usage to stderr with exit 1.
+#[test]
+fn subcommand_help_prints_usage_without_running_the_subcommand() {
+    runtime().block_on(async {
+        for sub in ["archive", "compress-archived", "truncate-tool-output"] {
+            for flag in ["--help", "-h"] {
+                let harness = Harness {
+                    now_millis: 1_783_641_600_000,
+                    ..Default::default()
+                };
+                let outcome = handle_sessions_command(&args(&["sessions", sub, flag]), &harness)
+                    .await
+                    .unwrap();
+                assert_eq!(outcome.exit_code, Some(0), "{sub} {flag}");
+                assert!(
+                    lines(&harness.stdout)
+                        .concat()
+                        .starts_with("Usage:\n  pi sessions archive"),
+                    "{sub} {flag}"
+                );
+                assert!(harness.stderr.lock().unwrap().is_empty(), "{sub} {flag}");
+                assert!(harness.cutoff.lock().unwrap().is_none(), "{sub} {flag}");
+                assert!(!*harness.refreshed.lock().unwrap(), "{sub} {flag}");
+                assert!(harness.compressed.lock().unwrap().is_empty(), "{sub} {flag}");
+            }
+        }
+    });
+}
+
 #[test]
 fn reports_tool_result_truncation_through_the_migration_command() {
     runtime().block_on(async {

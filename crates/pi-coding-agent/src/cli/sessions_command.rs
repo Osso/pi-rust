@@ -168,6 +168,13 @@ pub async fn handle_sessions_command(
     }
 
     match args.get(1).map(String::as_str) {
+        Some("truncate-tool-output" | "archive" | "compress-archived") if super::is_help_flag(args.get(2)) => {
+            print_sessions_help(dependencies, true);
+            Ok(SessionsCommandOutcome {
+                handled: true,
+                exit_code: Some(0),
+            })
+        }
         Some("truncate-tool-output") => handle_truncate(args, dependencies),
         Some("archive") => handle_archive(args, dependencies).await,
         Some("compress-archived") => handle_compress(&args[2..], dependencies),

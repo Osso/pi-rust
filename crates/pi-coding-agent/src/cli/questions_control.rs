@@ -21,7 +21,8 @@ pub fn handle_questions_control(
     let Some(action_args) = args.get(2..) else {
         return Ok(failed());
     };
-    if action_args.is_empty() || matches!(action_args.first().map(String::as_str), Some("--help" | "-h")) {
+    let help = super::is_help_flag(action_args.first()) || super::is_help_flag(action_args.get(1));
+    if action_args.is_empty() || help {
         let to_stdout = !action_args.is_empty();
         write_text(dependencies, to_stdout, USAGE);
         return Ok(ControlCommandOutcome {
@@ -84,8 +85,14 @@ fn list_questions(
     args: &[String],
     dependencies: &dyn ControlCommandDependencies,
 ) -> Result<(), CallbackError> {
+    if let Some(unknown) = args.iter().find(|arg| *arg != "--json") {
+        return Err(CallbackError::new(js_format!(
+            "Unknown argument for list: {}",
+            unknown.as_str()
+        )));
+    }
     let entries = list_question_entries(center).map_err(CallbackError::from)?;
-    if args.iter().any(|arg| arg == "--json") {
+    if !args.is_empty() {
         let value = JsValue::Array(entries.iter().map(QuestionEntry::to_js_value).collect());
         dependencies.stdout(&encode_node_utf8(&js_format!(
             "{}\n",
@@ -136,11 +143,18 @@ fn ask_question(
         return Err(CallbackError::new("Missing session ID."));
     };
     let mut words = args[1..].to_vec();
-    let host = words.iter().position(|word| word == "--host").and_then(|index| {
-        let host = words.get(index + 1).cloned();
-        words.drain(index..(index + 2).min(words.len()));
-        host
-    });
+    let host = match words.iter().position(|word| word == "--host") {
+        Some(index) => {
+            let host = words
+                .get(index + 1)
+                .filter(|host| !host.is_empty())
+                .cloned()
+                .ok_or_else(|| CallbackError::new("Missing value for --host."))?;
+            words.drain(index..index + 2);
+            Some(host)
+        }
+        None => None,
+    };
     let question = JsString::join(words.iter().map(|word| JsString::from(word.as_str())), " ");
     let entry = ask_agent(
         center,
@@ -518,5 +532,49 @@ mod tests {
             handle_questions_control(&["control".into(), "questions".into(), "--help".into()], &output).unwrap();
         assert_eq!(outcome.exit_code, Some(0));
         assert!(output.stdout.lock().unwrap().contains("pi control questions list"));
+
+        // QA r75: `answer --help` was read as a question reference and `ask --help` as question text.
+        for action in ["list", "answer", "ask", "follow-up"] {
+            let output = Output::default();
+            let outcome = handle_questions_control(
+                &["control".into(), "questions".into(), action.into(), "-h".into()],
+                &output,
+            )
+            .unwrap();
+            assert_eq!(outcome.exit_code, Some(0), "{action}");
+            assert!(output.stdout.lock().unwrap().starts_with("Usage:"), "{action}");
+            assert!(output.stderr.lock().unwrap().is_empty(), "{action}");
+        }
+    }
+
+    /// QA r75: `list --unknown` listed questions and `ask <id> --host` reported an empty question.
+    #[test]
+    fn list_rejects_unknown_arguments_and_ask_requires_a_host_value() {
+        let directory = tempfile::tempdir().unwrap();
+        let center = QuestionCenter {
+            control_db_path: directory
+                .path()
+                .join("control.sqlite")
+                .to_string_lossy()
+                .into_owned()
+                .into(),
+            supervisor_session_id: None,
+        };
+        let output = Output::default();
+        let list = run_question_action(&center, &["list".into(), "--unknown-qa".into()], &output);
+        assert_eq!(list.unwrap_err().message, "Unknown argument for list: --unknown-qa");
+        for host_args in [
+            vec!["--host".to_owned()],
+            vec!["--host".to_owned(), String::new(), "Why?".to_owned()],
+        ] {
+            let mut ask = vec!["ask".to_owned(), "worker".to_owned()];
+            ask.extend(host_args);
+            assert_eq!(
+                run_question_action(&center, &ask, &output).unwrap_err().message,
+                "Missing value for --host."
+            );
+        }
+        assert!(list_question_entries(&center).unwrap().is_empty());
+        assert!(output.stdout.lock().unwrap().is_empty());
     }
 }

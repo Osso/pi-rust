@@ -88,6 +88,17 @@ pub fn handle_control_command(
     }
 
     match args.get(1).map(String::as_str) {
+        Some("send" | "restart" | "last" | "path") if super::is_help_flag(args.get(2)) => {
+            print_control_help(dependencies, true);
+            Ok(ControlCommandOutcome {
+                handled: true,
+                exit_code: Some(0),
+            })
+        }
+        Some("last" | "path") if args.len() > 2 => {
+            print_control_help(dependencies, false);
+            Ok(ControlCommandOutcome::failed())
+        }
         Some("send") => send(args, dependencies),
         Some("restart") => restart(args, dependencies),
         Some("last") => last(dependencies),

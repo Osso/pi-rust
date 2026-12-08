@@ -61,3 +61,8 @@ pub use questions_control::handle_questions_control;
 pub use questions_tui::handle_questions_command;
 pub use server_daemon::handle_server_command;
 pub use sessions_command::{SessionsCommandDependencies, SessionsCommandOutcome, handle_sessions_command};
+
+/// `--help` or `-h`, as accepted after a CLI command or subcommand name.
+pub(crate) fn is_help_flag(arg: Option<&String>) -> bool {
+    matches!(arg.map(String::as_str), Some("--help" | "-h"))
+}

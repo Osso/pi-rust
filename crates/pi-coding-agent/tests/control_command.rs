@@ -339,6 +339,38 @@ fn prints_the_state_root_control_database_path() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// QA r75: `pi control path --help` printed the path, `last --help` printed the reply, `restart --help`
+/// failed, and `last`/`path` ignored unknown arguments.
+#[test]
+fn subcommand_help_prints_usage_and_extra_arguments_are_rejected() {
+    let dir = temp_dir("subcommand-help");
+    write_last_message(&Harness::new(&dir).control_db_path, "assistant", "last reply").unwrap();
+    for sub in ["send", "restart", "last", "path"] {
+        let harness = Harness::new(&dir);
+        let outcome = handle_control_command(&args(&["control", sub, "--help"]), &harness).unwrap();
+        assert_eq!(outcome.exit_code, Some(0), "{sub}");
+        assert!(
+            harness
+                .stdout
+                .lock()
+                .unwrap()
+                .concat()
+                .starts_with("Usage:\n  pi control send"),
+            "{sub}"
+        );
+        assert!(harness.stderr.lock().unwrap().is_empty(), "{sub}");
+        assert!(harness.signals.lock().unwrap().is_empty(), "{sub}");
+    }
+    for sub in ["last", "path"] {
+        let harness = Harness::new(&dir);
+        let outcome = handle_control_command(&args(&["control", sub, "--unknown-qa"]), &harness).unwrap();
+        assert_eq!(outcome.exit_code, Some(1), "{sub}");
+        assert!(harness.stdout.lock().unwrap().is_empty(), "{sub}");
+        assert!(harness.stderr.lock().unwrap().concat().starts_with("Usage:"), "{sub}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn rejects_invalid_send_arguments() {
     let dir = temp_dir("send-invalid");
