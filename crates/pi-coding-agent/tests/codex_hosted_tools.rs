@@ -726,6 +726,51 @@ async fn image_generation_saves_png_and_returns_content() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn image_generation_rejects_image_data_that_decodes_to_no_bytes() {
+    let output = tempfile::tempdir().expect("temp dir");
+    let run_generation: RunImageGeneration =
+        Arc::new(|_request, _ctx| Box::pin(async { Ok(ImageContent::new("!!!!", "image/png")) }));
+    let runtime = create_extension_runtime();
+    let extension = load_image_gen(
+        &runtime,
+        ImageGenerationToolOptions {
+            run_generation: Some(run_generation),
+            timeout_ms: None,
+        },
+    )
+    .await;
+    let mut options = HarnessOptions::new(output.path().to_str().unwrap());
+    options.model = Some(model_with("openai-codex-responses", "openai-codex"));
+    options.auth = oauth_auth("openai-codex", "test-key");
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let tool = extension
+        .read()
+        .tools
+        .get("image_gen")
+        .expect("tool")
+        .definition
+        .clone();
+
+    let error = (tool.execute)(
+        "call-1".to_owned(),
+        json!({"prompt": "circle"}),
+        None,
+        None,
+        Some(harness.context()),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(error.message, "OpenAI hosted image generation returned no image");
+    let saved: Vec<_> = std::fs::read_dir(output.path())
+        .expect("read output dir")
+        .map(|entry| entry.expect("dir entry").file_name())
+        .filter(|name| name.to_string_lossy().starts_with("image-gen-"))
+        .collect();
+    assert!(saved.is_empty(), "unexpected saved images {saved:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn image_generation_prefers_the_configured_default_codex_model() {
     assert_eq!(
         selected_image_model(json!({

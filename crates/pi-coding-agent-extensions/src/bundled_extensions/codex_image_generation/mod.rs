@@ -208,12 +208,17 @@ async fn execute_image_generation(
     }
 }
 
+const NO_IMAGE_MESSAGE: &str = "OpenAI hosted image generation returned no image";
+
 fn save_generated_image(image: &ImageContent, cwd: &JsString) -> Result<JsString, HandlerError> {
+    let bytes = pi_js_compat::base64::buffer_from_base64(&image.data);
+    if bytes.is_empty() {
+        return Err(HandlerError::new(NO_IMAGE_MESSAGE));
+    }
     let mut random = [0u8; 8];
     getrandom::fill(&mut random).expect("OS random source must be available");
     let name = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let output_path = node_join(cwd.clone(), js_format!("image-gen-{}.png", name));
-    let bytes = pi_js_compat::base64::buffer_from_base64(&image.data);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -270,9 +275,7 @@ async fn run_hosted_image_generation(request: ImageGenerationRequest) -> Result<
             .error_message
             .unwrap_or_else(|| "OpenAI hosted image generation failed".into()));
     }
-    message
-        .image_generation_result
-        .ok_or_else(|| "OpenAI hosted image generation returned no image".into())
+    message.image_generation_result.ok_or_else(|| NO_IMAGE_MESSAGE.into())
 }
 
 pub fn create_image_generation_tool_definition(options: &ImageGenerationToolOptions) -> ToolDefinition {
