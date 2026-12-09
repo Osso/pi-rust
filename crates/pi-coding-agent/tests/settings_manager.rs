@@ -403,14 +403,20 @@ fn agent_profiles_use_builtin_defaults_and_overrides() {
 }
 
 #[test]
-fn approval_policy_defaults_and_persists_presets() {
+fn unset_approval_settings_default_to_auto_approve() {
+    use pi_coding_agent::core::permissions::policy::ApprovalPolicy;
+    let workspace = Workspace::new();
+    let manager = workspace.manager();
+    assert_eq!(manager.get_approval_policy(), ApprovalPolicy::AutoApprove);
+    assert_eq!(manager.get_approval_preset(), ApprovalPresetName::AutoApprove);
+    assert!(!workspace.agent_dir.join("settings.json").exists());
+    assert!(!workspace.project_dir.join(".pi/settings.json").exists());
+}
+
+#[test]
+fn approval_policy_persists_presets() {
     let workspace = Workspace::new();
     let mut manager = workspace.manager();
-    assert_eq!(
-        manager.get_approval_policy(),
-        pi_coding_agent::core::permissions::policy::ApprovalPolicy::OnRequest
-    );
-
     manager.set_approval_policy(pi_coding_agent::core::permissions::policy::ApprovalPolicy::Never);
     manager.flush();
     assert_eq!(workspace.global()["approvalPolicy"], "never");

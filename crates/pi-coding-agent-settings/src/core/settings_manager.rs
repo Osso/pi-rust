@@ -389,13 +389,16 @@ impl SettingsManager {
         self.settings.get("supervisorModel").and_then(Value::as_string)
     }
 
-    /// The configured `approvalPolicy`; without one, the policy of a configured `approvalPreset`,
-    /// so a preset saved on its own (for example `never-ask-deny`) is enforced as shown.
+    /// The configured `approvalPolicy`, or the policy of a configured `approvalPreset`.
+    /// When neither setting is present, use auto-approve.
     pub fn get_approval_policy(&self) -> ApprovalPolicy {
         if !self.approval_policy_is_set()
             && let Some(preset) = self.configured_approval_preset()
         {
             return find_approval_preset(preset).policy;
+        }
+        if !self.settings.contains_key("approvalPolicy") && !self.settings.contains_key("approvalPreset") {
+            return ApprovalPolicy::AutoApprove;
         }
         normalize_approval_policy(enum_literal(self.settings.get("approvalPolicy")).as_deref())
     }

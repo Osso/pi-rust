@@ -4463,9 +4463,10 @@ fn permission_tool_call(text: &str) -> pi_ai::providers::faux::FauxContent {
 }
 
 async fn permission_fixture(
-    settings: pi_coding_agent::core::settings_manager::Settings,
+    mut settings: pi_coding_agent::core::settings_manager::Settings,
     tools: Vec<Arc<dyn pi_agent_core::agent::types::AgentTool>>,
 ) -> Fixture {
+    settings.insert("approvalPreset".into(), JsValue::from(json!("ask-me")));
     let fixture = fixture_with(
         settings,
         tools,
@@ -4610,7 +4611,9 @@ async fn discovers_single_permission_prompt_protocol_tool() {
         response: json!({"behavior":"allow","updatedInput":{"text":"hook-approved"}}),
     });
     let fixture = fixture_with(
-        Default::default(),
+        [("approvalPreset".into(), JsValue::from(json!("ask-me")))]
+            .into_iter()
+            .collect(),
         vec![
             Arc::new(PermissionEchoTool {
                 executed: Arc::clone(&executed),
@@ -4652,7 +4655,9 @@ async fn ambiguous_permission_prompt_tools_fall_back_to_native_approval() {
     let first_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let second_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let fixture = fixture_with(
-        Default::default(),
+        [("approvalPreset".into(), JsValue::from(json!("ask-me")))]
+            .into_iter()
+            .collect(),
         vec![
             Arc::new(PermissionEchoTool {
                 executed: Arc::clone(&executed),
@@ -4694,9 +4699,13 @@ async fn ambiguous_permission_prompt_tools_fall_back_to_native_approval() {
         .await
         .expect("prompt");
 
-    assert_eq!(executed.lock().unwrap().as_slice(), ["original".to_owned()]);
+    assert!(executed.lock().unwrap().is_empty());
     assert!(first_calls.lock().unwrap().is_empty());
     assert!(second_calls.lock().unwrap().is_empty());
+    assert!(
+        latest_tool_approval_error(&fixture.session)
+            .contains("Tool call needs approval, but no one can approve it in this mode")
+    );
 }
 
 #[tokio::test]

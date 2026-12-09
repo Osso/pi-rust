@@ -326,7 +326,11 @@ impl AgentSession {
             .and_then(JsValue::as_string)
             .is_some_and(|supervisor_session_id| supervisor_session_id == &session_id);
         if is_supervisor_session {
-            return None;
+            // Do not request self-review. The ask preset still falls through to human review.
+            if approval_preset == ApprovalPresetName::LlmApprovedAsk {
+                return None;
+            }
+            return Some(Arc::new(|| Box::pin(async { Ok(None) })));
         }
         let session = self.clone();
         let event = event.clone();

@@ -4838,7 +4838,7 @@ async fn approval_selector_saves_preset_and_reports_status() {
                 output.contains("Approval presets")
             })
             .await;
-            terminal.borrow_mut().send_input("\u{1b}[B");
+            terminal.borrow_mut().send_input("\u{1b}[A");
             mode.ui.process_events();
             terminal.borrow_mut().send_input("\r");
             mode.ui.process_events();
@@ -4849,10 +4849,7 @@ async fn approval_selector_saves_preset_and_reports_status() {
             assert!(output.contains("Saved approval preset to global settings. Restart pi for this to take effect."));
 
             let value = settings_file(&mode, agent_dir.path());
-            assert_eq!(
-                value.get("approvalPreset"),
-                Some(&serde_json::json!("llm-approved-deny"))
-            );
+            assert_eq!(value.get("approvalPreset"), Some(&serde_json::json!("never-ask-deny")));
         })
         .await;
 }

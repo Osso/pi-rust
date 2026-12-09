@@ -689,6 +689,95 @@ fn completion_sse(delta: Value, finish_reason: &str) -> String {
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
+const APPROVAL_TEST_CONTENT: &str = "approval test file\n";
+const APPROVAL_DENIAL_REASON: &str = "Tool call needs approval, but no one can approve it in this mode";
+
+fn spawn_write_approval_sse_server() -> (u16, Receiver<Vec<u8>>) {
+    use serde_json::json;
+
+    let arguments = json!({"path": "approval-test.txt", "content": APPROVAL_TEST_CONTENT});
+    let write = completion_sse(
+        json!({"tool_calls": [{
+            "index": 0, "id": "approval-write", "type": "function",
+            "function": {"name": "write", "arguments": arguments.to_string()}
+        }]}),
+        "tool_calls",
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").expect("mock provider listener");
+    let port = listener.local_addr().expect("mock provider address").port();
+    let (sender, requests) = channel();
+    std::thread::spawn(move || {
+        for response in [write.as_str(), SSE_BODY] {
+            let (stream, _) = listener.accept().expect("mock provider request");
+            serve_sse(stream, Some(sender.clone()), response);
+        }
+    });
+    (port, requests)
+}
+
+fn print_write_approval_request(fixture: &Fixture) -> Value {
+    let (port, requests) = spawn_write_approval_sse_server();
+    write_models(fixture, port);
+    let output = run_rust(
+        fixture,
+        &[
+            "-p",
+            "--offline",
+            "--no-session",
+            "--no-supervisor",
+            "--model",
+            "demo/demo-model",
+            "--api-key",
+            "test",
+            "Write the test file",
+        ],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(output.stdout, "hello\n");
+    requests
+        .recv_timeout(Duration::from_secs(5))
+        .expect("initial provider request");
+    let request = requests
+        .recv_timeout(Duration::from_secs(5))
+        .expect("tool result provider request");
+    let request: Value = serde_json::from_slice(&request).expect("provider request JSON");
+    request["messages"]
+        .as_array()
+        .expect("request messages")
+        .iter()
+        .find(|message| message["role"] == "tool" && message["tool_call_id"] == "approval-write")
+        .expect("write tool result in model request")
+        .clone()
+}
+
+#[test]
+fn print_ask_me_denies_write_without_a_human_reviewer() {
+    let fixture = fixture();
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"approvalPreset":"ask-me"}"#,
+    )
+    .expect("settings.json");
+    let result = print_write_approval_request(&fixture);
+    assert!(
+        !fixture.work.join("approval-test.txt").exists(),
+        "unapproved write executed: {result}"
+    );
+    assert!(result.to_string().contains(APPROVAL_DENIAL_REASON), "{result}");
+}
+
+#[test]
+fn print_unset_approval_settings_allow_write() {
+    let fixture = fixture();
+    let result = print_write_approval_request(&fixture);
+    assert_eq!(
+        std::fs::read_to_string(fixture.work.join("approval-test.txt")).expect("approved write"),
+        APPROVAL_TEST_CONTENT,
+        "{result}"
+    );
+    assert!(!result.to_string().contains(APPROVAL_DENIAL_REASON), "{result}");
+}
+
 fn spawn_resume_sse_server(target: &Path) -> (u16, Receiver<Vec<u8>>) {
     use serde_json::json;
 

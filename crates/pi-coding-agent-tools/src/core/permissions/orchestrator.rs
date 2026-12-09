@@ -52,7 +52,11 @@ pub async fn orchestrate_tool_approval(
             }
             match &options.reviewer {
                 Some(reviewer) => reviewer().await,
-                None => Ok(None),
+                None => Ok(Some(ToolCallEventResult {
+                    block: Some(true),
+                    reason: Some("Tool call needs approval, but no one can approve it in this mode".into()),
+                    ..Default::default()
+                })),
             }
         }
     }

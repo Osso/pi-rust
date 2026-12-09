@@ -34,9 +34,16 @@ impl Session {
     }
 
     fn start_with_responses(extra: &[(&str, &str)], responses: &str) -> Self {
+        Self::start_with_settings(extra, responses, None)
+    }
+
+    fn start_with_settings(extra: &[(&str, &str)], responses: &str, settings: Option<&str>) -> Self {
         let root = mode_harness::golden_temp_root();
         for directory in ["cwd", "agent", "sessions", "state"] {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
+        }
+        if let Some(settings) = settings {
+            std::fs::write(root.path().join("agent/settings.json"), settings).unwrap();
         }
         let cwd = root.path().join("cwd");
         let package = create_package_dir(100);
@@ -623,9 +630,10 @@ fn assert_rpc_static_commands(session: &mut Session) {
 
 #[test]
 fn rpc_get_messages_uses_assistant_entry_append_time_for_tool_starts() {
-    let mut s = Session::start_with_responses(
+    let mut s = Session::start_with_settings(
         &[("PI_HARNESS_BASH_TOOL", "1")],
         r#"[{"tool":{"name":"bash","arguments":{"command":"sleep 1"},"id":"bash-start"}},{"text":"Ran it.","endTurn":"done","toolId":"finish-start"}]"#,
+        Some(r#"{"approvalPreset":"ask-me"}"#),
     );
     let before = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -644,9 +652,10 @@ fn rpc_get_messages_uses_assistant_entry_append_time_for_tool_starts() {
 
 #[test]
 fn rpc_abort_cancels_a_pending_tool_approval() {
-    let mut s = Session::start_with_responses(
+    let mut s = Session::start_with_settings(
         &[("PI_HARNESS_BASH_TOOL", "1")],
         r#"[{"tool":{"name":"bash","arguments":{"command":"touch aborted-marker"},"id":"bash-abort"}},{"text":"Ran it.","endTurn":"done","toolId":"finish-abort"}]"#,
+        Some(r#"{"approvalPreset":"ask-me"}"#),
     );
     assert_eq!(s.prompt("prompt", "Run one command")["success"], true);
     let approval = decode(&s.rpc.wait_for(|line| line.contains("\"method\":\"select\"")));
@@ -867,7 +876,11 @@ fn rpc_mode_reports_manual_compaction_failures() {
 
 #[test]
 fn rpc_mode_routes_extension_ui_dialogs() {
-    let mut s = Session::start_with(&[("PI_HARNESS_APPROVAL", "1")]);
+    let mut s = Session::start_with_settings(
+        &[("PI_HARNESS_APPROVAL", "1")],
+        RESPONSES,
+        Some(r#"{"approvalPreset":"ask-me"}"#),
+    );
     assert_eq!(s.prompt("p1", "hello")["success"], true);
     let request = decode(&s.rpc.wait_for(|line| line.contains("\"method\":\"select\"")));
     s.send(&json!({"type":"extension_ui_response","id":request["id"],"value":"Allow once"}).to_string());

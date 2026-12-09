@@ -1032,10 +1032,16 @@ fn rpc_approval_selector_saves_preset_from_client_dialogs() {
     let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"selectorProbe":"approval"}"#)]);
     session.send(r#"{"id":"selectors","type":"prompt","message":"/rpc-selectors-fixture"}"#);
     respond_to_rpc_select(&mut session, "Save approval preset to", "global");
-    respond_to_rpc_select(&mut session, "Approval preset", "Auto Approve");
+    let request = respond_to_rpc_select(&mut session, "Approval preset", "Never Ask/Deny");
+    assert!(
+        request["options"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Auto Approve (current)"))
+    );
     respond_to_rpc_notification(
         &mut session,
-        "Saved approval preset Auto Approve to global settings. Restart pi for this to take effect.",
+        "Saved approval preset Never Ask/Deny to global settings. Restart pi for this to take effect.",
         "info",
     );
     assert!(
@@ -1048,9 +1054,9 @@ fn rpc_approval_selector_saves_preset_from_client_dialogs() {
     let native_settings = wait_for_json_field(
         &root.path().join("rust/agent/settings.json"),
         "approvalPreset",
-        "auto-approve",
+        "never-ask-deny",
     );
-    assert_eq!(native_settings["approvalPreset"], "auto-approve");
+    assert_eq!(native_settings["approvalPreset"], "never-ask-deny");
     session.finish("rpc_approval_selector_saves_preset_from_client_dialogs");
 }
 
