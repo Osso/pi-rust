@@ -165,33 +165,16 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             .map(|(text, details)| (Some(text), details))
             .unwrap_or_default();
         if summary.as_ref().is_none_or(JsString::is_empty) && options.summarize && !collected.entries.is_empty() {
-            let model = self.get_model();
-            let abort = AbortSignal::default();
             let instructions = hook.custom_instructions.or(options.custom_instructions);
-            match compaction::generate_branch_summary(
-                &collected.entries,
-                &GenerateBranchSummaryOptions {
-                    models: self.inner.models.as_ref(),
-                    model: &model,
-                    signal: Some(&abort),
-                    custom_instructions: instructions.as_ref(),
-                    replace_instructions: hook.replace_instructions.unwrap_or(options.replace_instructions),
-                    reserve_tokens: None,
-                },
-            )
-            .await
-            {
-                Ok(result) => {
-                    summary = Some(result.summary);
-                    details = Some(
-                        pi_js_compat::js_json!({"readFiles":result.read_files,"modifiedFiles":result.modified_files}),
-                    );
-                }
-                Err(error) if error.code == super::super::BranchSummaryErrorCode::Aborted => {
-                    return Ok(navigation_result(true));
-                }
-                Err(error) => return Err(error.into()),
-            }
+            let replace_instructions = hook.replace_instructions.unwrap_or(options.replace_instructions);
+            let Some((generated, generated_details)) = self
+                .summarize_abandoned_branch(&collected.entries, instructions.as_ref(), replace_instructions)
+                .await?
+            else {
+                return Ok(navigation_result(true));
+            };
+            summary = Some(generated);
+            details = Some(generated_details);
         }
         let (new_leaf, editor_text) = navigation_target(&target, &target_id);
         let summary = summary
@@ -216,6 +199,37 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             editor_text,
             summary_entry,
         })
+    }
+
+    /// Summarizes the branch being left; `Ok(None)` when the summary was aborted.
+    async fn summarize_abandoned_branch(
+        &self,
+        entries: &[super::super::session::SessionTreeEntry],
+        custom_instructions: Option<&JsString>,
+        replace_instructions: bool,
+    ) -> Result<Option<(JsString, pi_js_compat::js_json::JsValue)>, AgentHarnessError> {
+        let model = self.get_model();
+        let abort = AbortSignal::default();
+        let result = compaction::generate_branch_summary(
+            entries,
+            &GenerateBranchSummaryOptions {
+                models: self.inner.models.as_ref(),
+                model: &model,
+                signal: Some(&abort),
+                custom_instructions,
+                replace_instructions,
+                reserve_tokens: None,
+            },
+        )
+        .await;
+        match result {
+            Ok(result) => Ok(Some((
+                result.summary,
+                pi_js_compat::js_json!({"readFiles":result.read_files,"modifiedFiles":result.modified_files}),
+            ))),
+            Err(error) if error.code == super::super::BranchSummaryErrorCode::Aborted => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     async fn move_and_emit_navigation(
