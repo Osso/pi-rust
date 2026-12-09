@@ -126,6 +126,7 @@ fn load_legacy_previous_goal(previous_session_file: &JsString, cwd: &JsString) -
     }
 }
 
+#[derive(Clone)]
 struct GoalExtensionRuntime {
     empty_response_scheduler: EmptyResponseScheduler<Goal>,
     error_status_scheduler: ErrorStatusScheduler,
@@ -475,89 +476,27 @@ fn register_goal_agent_end(
     runtime: &GoalExtensionRuntime,
 ) -> Result<(), String> {
     let review_goal = Arc::clone(review_goal);
-    let scheduler = runtime.scheduler.clone();
-    let empty_response_scheduler = runtime.empty_response_scheduler.clone();
-    let apply_decision = Arc::clone(&runtime.apply_decision);
-    let status = Arc::clone(&runtime.status);
-    let error_scheduler = runtime.error_status_scheduler.clone();
-    let completion_scheduler = runtime.completion_scheduler.clone();
-    let completion_paused_goals = Arc::clone(&runtime.completion_paused_goals);
-    let goal_work = runtime.goal_work.clone();
+    let runtime = runtime.clone();
     pi.on_agent_end(move |event: AgentEndEvent, ctx: ExtensionContext| {
         let review_goal = Arc::clone(&review_goal);
-        let scheduler = scheduler.clone();
-        let empty_response_scheduler = empty_response_scheduler.clone();
-        let apply_decision = Arc::clone(&apply_decision);
-        let status = Arc::clone(&status);
-        let error_scheduler = error_scheduler.clone();
-        let completion_scheduler = completion_scheduler.clone();
-        let completion_paused_goals = Arc::clone(&completion_paused_goals);
-        let goal_work = goal_work.clone();
+        let runtime = runtime.clone();
         Box::pin(async move {
-            if event.session_continuation.is_some() {
+            if event.session_continuation.is_some() || completion_wait_holds_agent_end(&ctx, &runtime)? {
                 return Ok(None);
             }
-            let session_id = ctx.session_manager()?.get_session_id().clone();
-            let paused_goal = completion_paused_goals
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&session_id);
-            if let Some(paused_goal) = paused_goal {
-                let cwd = ctx.cwd()?;
-                let session = ctx.session_manager()?;
-                let current_goal = load_or_migrate_active_goal(&cwd, &session)?;
-                if goal_matches_review(current_goal.as_ref(), &paused_goal) {
-                    return Ok(None);
-                }
-            }
-            if completion_scheduler.is_waiting(&session_id) {
-                return Ok(None);
-            }
-            let select_goal = {
-                let ctx = ctx.clone();
-                let empty_response_scheduler = empty_response_scheduler.clone();
-                let error_scheduler = error_scheduler.clone();
-                let status = Arc::clone(&status);
-                let event = event.clone();
-                move || {
-                    let empty_for_retry = empty_response_scheduler.clone();
-                    let error_for_status = error_scheduler.clone();
-                    let status_for_report = Arc::clone(&status);
-                    let ctx_for_report = ctx.clone();
-                    let has_pending_messages = || ctx.has_pending_messages().unwrap_or(false);
-                    select_goal_for_idle_review(GoalIdleSelection {
-                        event: &event,
-                        has_pending_messages: &has_pending_messages,
-                        select_goal: || {
-                            let cwd = ctx.cwd()?;
-                            let session = ctx.session_manager()?;
-                            load_or_migrate_running_goal(&cwd, &session)
-                        },
-                        clear_retry: || {
-                            if let Ok(session) = ctx.session_manager() {
-                                empty_for_retry.clear_session(&session.get_session_id());
-                            }
-                        },
-                        schedule_retry: |goal| empty_for_retry.schedule(ctx.clone(), goal),
-                        schedule_error_status: |message: &str| error_for_status.schedule(ctx.clone(), &message.into()),
-                        report_skipped: |message: &str| {
-                            let _ = status_for_report.append(&ctx_for_report, message, None, None);
-                        },
-                    })
-                }
-            };
-            let select_goal: Arc<dyn Fn() -> Result<Option<Goal>, HandlerError> + Send + Sync> = Arc::new(select_goal);
+            let select_goal = idle_goal_selector(&ctx, &event, &runtime);
             let agent_end_ctx = ctx.clone();
-            goal_work
+            runtime
+                .goal_work
                 .run_ending(
                     &ctx,
                     run_scheduled_goal_agent_end(ScheduledGoalAgentEndOptions {
                         event,
                         ctx: agent_end_ctx,
                         review_goal,
-                        scheduler,
-                        empty_response_scheduler,
-                        apply_decision,
+                        scheduler: runtime.scheduler.clone(),
+                        empty_response_scheduler: runtime.empty_response_scheduler.clone(),
+                        apply_decision: Arc::clone(&runtime.apply_decision),
                         select_goal,
                         is_same_goal: Arc::new(|ctx, goal| same_running_goal(&ctx, goal)),
                     }),
@@ -568,6 +507,68 @@ fn register_goal_agent_end(
     })?;
 
     Ok(())
+}
+
+/// Whether a goal completion wait owns this agent end: the goal paused for completion is still
+/// the active one, or the completion scheduler is waiting for the session. Consumes the paused
+/// entry either way.
+fn completion_wait_holds_agent_end(
+    ctx: &ExtensionContext,
+    runtime: &GoalExtensionRuntime,
+) -> Result<bool, HandlerError> {
+    let session_id = ctx.session_manager()?.get_session_id().clone();
+    let paused_goal = runtime
+        .completion_paused_goals
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&session_id);
+    if let Some(paused_goal) = paused_goal {
+        let cwd = ctx.cwd()?;
+        let session = ctx.session_manager()?;
+        let current_goal = load_or_migrate_active_goal(&cwd, &session)?;
+        if goal_matches_review(current_goal.as_ref(), &paused_goal) {
+            return Ok(true);
+        }
+    }
+    Ok(runtime.completion_scheduler.is_waiting(&session_id))
+}
+
+fn idle_goal_selector(
+    ctx: &ExtensionContext,
+    event: &AgentEndEvent,
+    runtime: &GoalExtensionRuntime,
+) -> Arc<dyn Fn() -> Result<Option<Goal>, HandlerError> + Send + Sync> {
+    let ctx = ctx.clone();
+    let event = event.clone();
+    let empty_response_scheduler = runtime.empty_response_scheduler.clone();
+    let error_scheduler = runtime.error_status_scheduler.clone();
+    let status = Arc::clone(&runtime.status);
+    Arc::new(move || {
+        let empty_for_retry = empty_response_scheduler.clone();
+        let error_for_status = error_scheduler.clone();
+        let status_for_report = Arc::clone(&status);
+        let ctx_for_report = ctx.clone();
+        let has_pending_messages = || ctx.has_pending_messages().unwrap_or(false);
+        select_goal_for_idle_review(GoalIdleSelection {
+            event: &event,
+            has_pending_messages: &has_pending_messages,
+            select_goal: || {
+                let cwd = ctx.cwd()?;
+                let session = ctx.session_manager()?;
+                load_or_migrate_running_goal(&cwd, &session)
+            },
+            clear_retry: || {
+                if let Ok(session) = ctx.session_manager() {
+                    empty_for_retry.clear_session(&session.get_session_id());
+                }
+            },
+            schedule_retry: |goal| empty_for_retry.schedule(ctx.clone(), goal),
+            schedule_error_status: |message: &str| error_for_status.schedule(ctx.clone(), &message.into()),
+            report_skipped: |message: &str| {
+                let _ = status_for_report.append(&ctx_for_report, message, None, None);
+            },
+        })
+    })
 }
 
 fn register_goal_before_agent_start(pi: &ExtensionApi, runtime: &GoalExtensionRuntime) -> Result<(), String> {
