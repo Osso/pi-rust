@@ -313,6 +313,12 @@ fn transport_name(transport: Transport) -> &'static str {
     }
 }
 
+struct PreparedWebSocketRequest {
+    lease: WsLease,
+    entry: Option<Arc<Mutex<CacheEntry>>>,
+    body: JsValue,
+}
+
 async fn process_websocket_stream(
     execution: &WebSocketExecution<'_>,
     output: &mut AssistantMessage,
@@ -322,7 +328,7 @@ async fn process_websocket_stream(
     start_emitted: Arc<AtomicBool>,
     diagnostic: Option<&mut CodexDiagnosticObserver>,
 ) -> Result<(), CodexStreamError> {
-    let mut lease = acquire_websocket(
+    let lease = acquire_websocket(
         &resolve_codex_websocket_url(&execution.model.base_url),
         &execution.headers,
         execution.cache_session_id,
@@ -332,6 +338,26 @@ async fn process_websocket_stream(
         execution.websocket_connect_timeout_ms,
     )
     .await?;
+    let request = prepare_websocket_request(execution, lease, use_cached_context, diagnostic)?;
+    let (request, mut source) =
+        open_websocket_event_source(execution, request, output, sender, websocket_started, start_emitted).await?;
+    let result = process_responses_stream(
+        &mut source,
+        output,
+        sender,
+        execution.model,
+        Some(&codex_stream_options(execution.model, &execution.body)),
+    )
+    .await;
+    finish_websocket_stream(execution, request, source, output, result, use_cached_context).await
+}
+
+fn prepare_websocket_request(
+    execution: &WebSocketExecution<'_>,
+    lease: WsLease,
+    use_cached_context: bool,
+    diagnostic: Option<&mut CodexDiagnosticObserver>,
+) -> Result<PreparedWebSocketRequest, CodexStreamError> {
     let entry = lease.entry.clone();
     if let Some(diagnostic) = diagnostic {
         diagnostic.set_transport(if use_cached_context && entry.is_some() {
@@ -345,35 +371,47 @@ async fn process_websocket_stream(
         Ok(body) => body,
         Err(error) => return Err(retain_busy_websocket_setup_error(lease, error)),
     };
-    let body = &execution.body;
-
-    if let Some(session_id) = execution.cache_session_id {
-        let null_body = record_websocket_request_stats(session_id, &request_body, lease.reused, use_cached_context);
-        if null_body {
-            return Err(retain_busy_websocket_setup_error(
-                lease,
-                codex_type_error("Cannot read properties of null (reading 'store')"),
-            ));
-        }
+    if let Some(session_id) = execution.cache_session_id
+        && record_websocket_request_stats(session_id, &request_body, lease.reused, use_cached_context)
+    {
+        return Err(retain_busy_websocket_setup_error(
+            lease,
+            codex_type_error("Cannot read properties of null (reading 'store')"),
+        ));
     }
+    Ok(PreparedWebSocketRequest {
+        lease,
+        entry,
+        body: request_body,
+    })
+}
 
-    let mut connection = lease.take_connection().ok_or_else(websocket_unavailable)?;
+async fn open_websocket_event_source(
+    execution: &WebSocketExecution<'_>,
+    mut request: PreparedWebSocketRequest,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    websocket_started: Arc<AtomicBool>,
+    start_emitted: Arc<AtomicBool>,
+) -> Result<(PreparedWebSocketRequest, WsEventSource), CodexStreamError> {
+    let mut connection = request.lease.take_connection().ok_or_else(websocket_unavailable)?;
     let stream = connection.take_stream().ok_or_else(websocket_unavailable)?;
     let (mut sink, split_stream) = stream.split();
     let liveness = WebSocketLiveness::new();
-    if let Err(error) = send_websocket_create_frame(&mut sink, &request_body).await {
+    if let Err(error) = send_websocket_create_frame(&mut sink, &request.body).await {
         append_websocket_liveness_diagnostic(output, &error, &liveness);
         connection.closed = true;
-        release_websocket(lease, None, false).await;
+        release_websocket(request.lease, None, false).await;
         return Err(error);
     }
 
-    let mut source = WsEventSource::new(
+    let source = WsEventSource::new(
         sink,
         split_stream,
         WsEventSourceConfig {
             signal: execution.options.stream.request.signal.clone(),
-            session_closed: entry
+            session_closed: request
+                .entry
                 .as_ref()
                 .map(|entry| cache_entry_mutex(entry).session_closed.signal()),
             idle_timeout_ms: execution.http_timeout_ms,
@@ -384,32 +422,34 @@ async fn process_websocket_stream(
             liveness,
         },
     );
-    let result = process_responses_stream(
-        &mut source,
-        output,
-        sender,
-        execution.model,
-        Some(&codex_stream_options(execution.model, &execution.body)),
-    )
-    .await;
-    let (mut connection, liveness) = source.into_connection();
+    Ok((request, source))
+}
 
+async fn finish_websocket_stream(
+    execution: &WebSocketExecution<'_>,
+    request: PreparedWebSocketRequest,
+    source: WsEventSource,
+    output: &mut AssistantMessage,
+    result: Result<(), ResponsesStreamFailure<CodexStreamError>>,
+    use_cached_context: bool,
+) -> Result<(), CodexStreamError> {
+    let (mut connection, liveness) = source.into_connection();
     let aborted = is_aborted(execution.options.stream.request.signal.as_ref());
     let result = result.map_err(CodexStreamError::from_responses_failure).and_then(|()| {
         if !aborted && use_cached_context {
-            save_websocket_continuation(execution.model, body, entry.as_ref(), output)?;
+            save_websocket_continuation(execution.model, &execution.body, request.entry.as_ref(), output)?;
         }
         Ok(())
     });
     if let Err(error) = &result {
         append_websocket_liveness_diagnostic(output, error, &liveness);
-        if let Some(entry) = &entry {
+        if let Some(entry) = &request.entry {
             cache_entry_mutex(entry).continuation = None;
         }
         connection.closed = true;
     }
     let keep_connection = !aborted && result.is_ok();
-    release_websocket(lease, Some(connection), keep_connection).await;
+    release_websocket(request.lease, Some(connection), keep_connection).await;
     result
 }
 
