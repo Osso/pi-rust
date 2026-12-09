@@ -486,12 +486,19 @@ fn subscribe_agent_updates(
     store: &MultiAgentStore,
     output: impl Fn(JsValue) + Send + Sync + 'static,
 ) -> AgentSubscription {
-    store.subscribe_agent_updates(move |_previous, agent| {
+    store.subscribe_agent_updates(move |previous, agent| {
         let event = RpcAgentUpdatedEvent {
             kind: "agent_updated",
             agent: agent.clone(),
         };
         let value = js_json::to_value(&event).map_err(|error| CallbackError::new(error.to_string()))?;
+        // The store republishes a terminal snapshot when its outbox is delivered; clients only
+        // need snapshots that changed.
+        if let Some(previous) = previous
+            && js_json::to_value(previous).map_err(|error| CallbackError::new(error.to_string()))? == value["agent"]
+        {
+            return Ok(());
+        }
         output(value);
         Ok(())
     })
@@ -1269,6 +1276,10 @@ mod tests {
         store
             .publish_lifecycle_coordinator_snapshot(&agent)
             .expect("publish agent");
+        // An unchanged republish (terminal outbox delivery does this) emits nothing.
+        store
+            .publish_lifecycle_coordinator_snapshot(&agent)
+            .expect("republish agent");
         store
             .update_agent_transcript(
                 &agent.id,
