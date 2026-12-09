@@ -101,17 +101,8 @@ impl From<CallbackError> for SseAttemptFailure {
     }
 }
 
-async fn fetch_sse_attempt(
-    model: &Model,
-    options: &OpenAICodexResponsesOptions,
-    headers: &CodexHeaders,
-    body: &[u8],
-    http_timeout_ms: Option<f64>,
-    attempt: f64,
-    mut diagnostic: Option<&mut CodexDiagnosticObserver>,
-) -> Result<Option<HttpResponse>, SseAttemptFailure> {
-    let max_retries = options.stream.request.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
-    let request = HttpRequest {
+fn build_sse_request(model: &Model, headers: &CodexHeaders, body: &[u8]) -> Result<HttpRequest, CallbackError> {
+    Ok(HttpRequest {
         method: "POST".into(),
         url: crate::request::request_url(&resolve_codex_url(&model.base_url))?,
         headers: headers
@@ -123,7 +114,102 @@ async fn fetch_sse_attempt(
             })
             .collect::<Result<_, _>>()?,
         body: Some(body.to_vec()),
-    };
+    })
+}
+
+struct SseResponseMetadata {
+    headers: IndexMap<String, String>,
+    retry_after_ms: Option<f64>,
+}
+
+async fn report_sse_response(
+    model: &Model,
+    options: &OpenAICodexResponsesOptions,
+    status: u16,
+    headers: &[(String, String)],
+    diagnostic: Option<&mut CodexDiagnosticObserver>,
+) -> Result<SseResponseMetadata, CallbackError> {
+    let header_map = crate::utils::headers::headers_to_record(headers.iter().cloned());
+    let retry_after_ms = get_retry_after_delay_ms(&header_map);
+    if let Some(diagnostic) = diagnostic {
+        diagnostic.receive_response(
+            status,
+            header_map.get("x-request-id").map(String::as_str),
+            retry_after_ms,
+        );
+    }
+    if let Some(on_response) = &options.stream.request.on_response {
+        on_response(
+            crate::types::ProviderResponse {
+                status: f64::from(status),
+                headers: header_map.clone(),
+            },
+            model.clone(),
+        )
+        .await?;
+    }
+    Ok(SseResponseMetadata {
+        headers: header_map,
+        retry_after_ms,
+    })
+}
+
+fn sse_http_retry_delay_ms(
+    status: u16,
+    error_text: &str,
+    headers: &IndexMap<String, String>,
+    options: &OpenAICodexResponsesOptions,
+    attempt: f64,
+    max_retries: f64,
+) -> Option<f64> {
+    let error_text_value = JsString::from(error_text.to_owned());
+    if attempt < max_retries && is_retryable_http_error(f64::from(status), &error_text_value) {
+        // Reparse date-based delays after the response callback and body read.
+        return Some(match get_retry_after_delay_ms(headers) {
+            Some(delay) if status == 429 => cap_retry_delay_ms(delay, options),
+            Some(delay) => delay,
+            None => BASE_DELAY_MS * 2f64.powf(attempt),
+        });
+    }
+    None
+}
+
+fn map_sse_http_failure(
+    status: u16,
+    status_text: &str,
+    error_text: &str,
+    metadata: &SseResponseMetadata,
+) -> Result<SseAttemptFailure, CallbackError> {
+    let info = parse_error_response(status, status_text, error_text);
+    let header_id = metadata
+        .headers
+        .get("x-request-id")
+        .filter(|id| !id.is_empty())
+        .map(|id| JsString::from(id.as_str()));
+    let request_id = header_id.as_ref().or(info.request_id.as_ref());
+    let message = info.friendly_message.map(JsValue::String).unwrap_or(info.message);
+    let message = pi_js_compat::js_json::to_js_string(&message).map_err(codex_conversion_error)?;
+    Ok(SseAttemptFailure::HttpResponse {
+        error: Box::new(CodexStreamError::Api {
+            code: None,
+            message: format_codex_request_id(message, request_id),
+            payload: None,
+        }),
+        retry_after_ms: metadata.retry_after_ms,
+    })
+}
+
+async fn fetch_sse_attempt(
+    model: &Model,
+    options: &OpenAICodexResponsesOptions,
+    headers: &CodexHeaders,
+    body: &[u8],
+    http_timeout_ms: Option<f64>,
+    attempt: f64,
+    mut diagnostic: Option<&mut CodexDiagnosticObserver>,
+) -> Result<Option<HttpResponse>, SseAttemptFailure> {
+    let max_retries = options.stream.request.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
+    let request = build_sse_request(model, headers, body)?;
     let fetch = options.stream.request.fetch.clone().unwrap_or_else(default_fetch);
     let response = fetch_with_header_timeout(
         fetch.as_ref(),
@@ -132,25 +218,26 @@ async fn fetch_sse_attempt(
         http_timeout_ms,
     )
     .await?;
-    let header_map = crate::utils::headers::headers_to_record(response.headers.iter().cloned());
-    let retry_after_ms = get_retry_after_delay_ms(&header_map);
-    if let Some(diagnostic) = diagnostic.as_deref_mut() {
-        diagnostic.receive_response(
-            response.status,
-            header_map.get("x-request-id").map(String::as_str),
-            retry_after_ms,
-        );
-    }
-    if let Some(on_response) = &options.stream.request.on_response {
-        on_response(
-            crate::types::ProviderResponse {
-                status: f64::from(response.status),
-                headers: header_map.clone(),
-            },
-            model.clone(),
-        )
-        .await?;
-    }
+    let metadata = report_sse_response(
+        model,
+        options,
+        response.status,
+        &response.headers,
+        diagnostic.as_deref_mut(),
+    )
+    .await?;
+    classify_sse_response(model, options, response, metadata, attempt, max_retries, diagnostic).await
+}
+
+async fn classify_sse_response(
+    model: &Model,
+    options: &OpenAICodexResponsesOptions,
+    response: HttpResponse,
+    metadata: SseResponseMetadata,
+    attempt: f64,
+    max_retries: f64,
+    diagnostic: Option<&mut CodexDiagnosticObserver>,
+) -> Result<Option<HttpResponse>, SseAttemptFailure> {
     if (200..300).contains(&response.status) {
         return Ok(Some(response));
     }
@@ -158,13 +245,14 @@ async fn fetch_sse_attempt(
     if let Some(diagnostic) = diagnostic {
         diagnostic.fail_http(&error_text);
     }
-    let error_text_value = JsString::from(error_text.clone());
-    if attempt < max_retries && is_retryable_http_error(f64::from(response.status), &error_text_value) {
-        let delay_ms = match get_retry_after_delay_ms(&header_map) {
-            Some(delay) if response.status == 429 => cap_retry_delay_ms(delay, options),
-            Some(delay) => delay,
-            None => BASE_DELAY_MS * 2f64.powf(attempt),
-        };
+    if let Some(delay_ms) = sse_http_retry_delay_ms(
+        response.status,
+        &error_text,
+        &metadata.headers,
+        options,
+        attempt,
+        max_retries,
+    ) {
         notify_retry(
             options,
             attempt + 2.0,
@@ -176,22 +264,64 @@ async fn fetch_sse_attempt(
         sleep_abortable(delay_ms, options.stream.request.signal.as_ref()).await?;
         return Ok(None);
     }
-    let info = parse_error_response(response.status, &response.status_text, &error_text);
-    let header_id = header_map
-        .get("x-request-id")
-        .filter(|id| !id.is_empty())
-        .map(|id| JsString::from(id.as_str()));
-    let request_id = header_id.as_ref().or(info.request_id.as_ref());
-    let message = info.friendly_message.map(JsValue::String).unwrap_or(info.message);
-    let message = pi_js_compat::js_json::to_js_string(&message).map_err(codex_conversion_error)?;
-    Err(SseAttemptFailure::HttpResponse {
-        error: Box::new(CodexStreamError::Api {
-            code: None,
-            message: format_codex_request_id(message, request_id),
-            payload: None,
-        }),
-        retry_after_ms,
-    })
+    Err(map_sse_http_failure(
+        response.status,
+        &response.status_text,
+        &error_text,
+        &metadata,
+    )?)
+}
+
+fn is_sse_abort_error(error: &CallbackError) -> bool {
+    error.name == "AbortError" || error.message == "Request was aborted"
+}
+
+fn report_sse_transport_failure(
+    diagnostic: &mut CodexDiagnosticObserver,
+    options: &OpenAICodexResponsesOptions,
+    error: &CallbackError,
+) {
+    let failure_kind = if is_aborted(options.stream.request.signal.as_ref()) || is_sse_abort_error(error) {
+        ProviderDiagnosticFailureKind::Aborted
+    } else {
+        ProviderDiagnosticFailureKind::Transport
+    };
+    diagnostic.fail(failure_kind, None);
+}
+
+async fn retry_sse_transport_error(
+    model: &Model,
+    options: &OpenAICodexResponsesOptions,
+    error: CallbackError,
+    attempt: f64,
+    max_retries: f64,
+    diagnostic: Option<&mut CodexDiagnosticObserver>,
+) -> Result<CallbackError, CodexStreamError> {
+    if let Some(diagnostic) = diagnostic {
+        report_sse_transport_failure(diagnostic, options, &error);
+    }
+    if is_sse_abort_error(&error) {
+        return Err(CodexStreamError::Transport("Request was aborted".into()));
+    }
+    let error = retry_error_as_native_error(error)?;
+    if attempt < max_retries {
+        let delay_ms = BASE_DELAY_MS * 2f64.powf(attempt);
+        notify_retry(
+            options,
+            attempt + 2.0,
+            max_retries + 1.0,
+            delay_ms,
+            error.message.clone(),
+            model,
+        )
+        .map_err(format_codex_callback_error)?;
+        sleep_abortable(delay_ms, options.stream.request.signal.as_ref())
+            .await
+            .map_err(format_codex_callback_error)?;
+        Ok(error)
+    } else {
+        Err(format_codex_callback_error(error))
+    }
 }
 
 pub(super) async fn fetch_sse_with_retries(
@@ -234,40 +364,10 @@ pub(super) async fn fetch_sse_with_retries(
                 return Err(*error);
             }
             Err(SseAttemptFailure::Transport(error)) => {
-                let error = *error;
-                if let Some(diagnostic) = diagnostic.as_deref_mut() {
-                    let failure_kind = if is_aborted(options.stream.request.signal.as_ref())
-                        || error.name == "AbortError"
-                        || error.message == "Request was aborted"
-                    {
-                        ProviderDiagnosticFailureKind::Aborted
-                    } else {
-                        ProviderDiagnosticFailureKind::Transport
-                    };
-                    diagnostic.fail(failure_kind, None);
-                }
-                if error.name == "AbortError" || error.message == "Request was aborted" {
-                    return Err(CodexStreamError::Transport("Request was aborted".into()));
-                }
-                let error = retry_error_as_native_error(error)?;
-                if attempt < max_retries {
-                    let delay_ms = BASE_DELAY_MS * 2f64.powf(attempt);
-                    notify_retry(
-                        options,
-                        attempt + 2.0,
-                        max_retries + 1.0,
-                        delay_ms,
-                        error.message.clone(),
-                        model,
-                    )
-                    .map_err(format_codex_callback_error)?;
-                    sleep_abortable(delay_ms, options.stream.request.signal.as_ref())
-                        .await
-                        .map_err(format_codex_callback_error)?;
-                    last_error = Some(error);
-                } else {
-                    return Err(format_codex_callback_error(error));
-                }
+                last_error = Some(
+                    retry_sse_transport_error(model, options, *error, attempt, max_retries, diagnostic.as_deref_mut())
+                        .await?,
+                );
             }
         }
         attempt += 1.0;
