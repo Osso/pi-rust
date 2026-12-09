@@ -2428,8 +2428,10 @@ async fn gap_interactive_model_selector_resolves_current_target_on_enter() {
         .await;
 }
 
+/// Returns as soon as `text` appears; the limit only bounds a failing wait, and stays generous
+/// because `cargo test` runs every UI test of this lib in parallel threads.
 async fn wait_for_terminal_text(terminal: &RefCell<CaptureTerminal>, text: &str) -> bool {
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while !terminal.borrow().output().contains(text) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
