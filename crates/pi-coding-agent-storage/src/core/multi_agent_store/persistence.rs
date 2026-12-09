@@ -226,7 +226,6 @@ impl MultiAgentStore {
         let Some(target) = self.get_persistence_target() else {
             return Ok(None);
         };
-        let encode = |value| js_json::to_value(value).map_err(|error| MultiAgentStoreError::new(error.to_string()));
         let model = updates
             .model
             .as_ref()
@@ -265,33 +264,8 @@ impl MultiAgentStore {
                 updated_at,
                 ownership,
             )?
-        } else if let Some(transcript) = &updates.transcript {
-            let value = js_json::to_value(transcript).map_err(|error| MultiAgentStoreError::new(error.to_string()))?;
-            update_multi_agent_agent_transcript(
-                &target.control_db_path,
-                &target.session_path,
-                &current.id,
-                Some(&value),
-                updated_at,
-            )?
-        } else if let Some(slot) = &updates.slot {
-            let value = js_json::to_value(slot).map_err(|error| MultiAgentStoreError::new(error.to_string()))?;
-            update_multi_agent_agent_slot(
-                &target.control_db_path,
-                &target.session_path,
-                &current.id,
-                Some(&value),
-                updated_at,
-            )?
         } else {
-            let value = encode(&updates.last_activity)?;
-            update_multi_agent_agent_activity(
-                &target.control_db_path,
-                &target.session_path,
-                &current.id,
-                Some(&value),
-                updated_at,
-            )?
+            persist_metadata_without_ownership(&target, &current.id, updates, updated_at)?
         };
         persisted
             .map(|value| js_json::from_value(&value))
@@ -499,4 +473,41 @@ impl MultiAgentStore {
         state.update_counter(counter_name, current + 1);
         Ok(current)
     }
+}
+
+fn persist_metadata_without_ownership(
+    target: &PersistenceTarget,
+    agent_id: &JsString,
+    updates: &MetadataUpdate,
+    updated_at: &JsString,
+) -> Result<Option<JsValue>, MultiAgentStoreError> {
+    if let Some(transcript) = &updates.transcript {
+        let value = js_json::to_value(transcript).map_err(|error| MultiAgentStoreError::new(error.to_string()))?;
+        return Ok(update_multi_agent_agent_transcript(
+            &target.control_db_path,
+            &target.session_path,
+            agent_id,
+            Some(&value),
+            updated_at,
+        )?);
+    }
+    if let Some(slot) = &updates.slot {
+        let value = js_json::to_value(slot).map_err(|error| MultiAgentStoreError::new(error.to_string()))?;
+        return Ok(update_multi_agent_agent_slot(
+            &target.control_db_path,
+            &target.session_path,
+            agent_id,
+            Some(&value),
+            updated_at,
+        )?);
+    }
+    let value =
+        js_json::to_value(&updates.last_activity).map_err(|error| MultiAgentStoreError::new(error.to_string()))?;
+    Ok(update_multi_agent_agent_activity(
+        &target.control_db_path,
+        &target.session_path,
+        agent_id,
+        Some(&value),
+        updated_at,
+    )?)
 }

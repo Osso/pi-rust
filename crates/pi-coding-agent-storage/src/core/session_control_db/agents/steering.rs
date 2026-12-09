@@ -553,58 +553,11 @@ pub(in super::super) fn persist_steering_delivery(
         {
             return Ok(false);
         }
-        let agent_updated = db.execute(
-            "UPDATE multi_agent_agents SET data = ?, updated_at = ?
-		 WHERE session_path = ? AND agent_id = ? AND data = ?
-		 AND EXISTS (
-			SELECT 1 FROM multi_agent_runtime_owners
-			WHERE session_path = ? AND agent_id = ? AND process_identity = ?
-			AND owner_session_id = ? AND owner_agent_id IS ?
-		 )
-		 AND EXISTS (
-			SELECT 1 FROM multi_agent_mailbox_messages
-			WHERE session_path = ? AND message_id = ? AND data = ?
-		 )",
-            params![
-                plan.updated_agent_data,
-                input.updated_at,
-                input.session_path,
-                input.agent_id,
-                plan.agent_data,
-                input.session_path,
-                input.agent_id,
-                plan.process_identity_data,
-                input.owner.session_id,
-                input.owner.agent_id,
-                input.session_path,
-                input.message_id,
-                plan.message_data
-            ],
-        )?;
-        if agent_updated != 1 {
+        if !update_steering_delivery_agent_if_current(db, input, plan)? {
             return Ok(false);
         }
         let message_updated = if let Some((_, candidate)) = mailbox {
-            let process_identity = super::super::get_runtime_process_instance_id()?;
-            let serialized = super::super::serialize_canonical_mailbox_mutation(&candidate.row, |claimed| {
-                claimed.insert(JsString::from("status"), JsValue::String(JsString::from("claimed")));
-                for key in ["claimedAt", "updatedAt"] {
-                    claimed.insert(
-                        JsString::from(key),
-                        JsValue::String(JsString::from(input.updated_at.as_str())),
-                    );
-                }
-                claimed.insert(
-                    JsString::from("claimantProcessIdentity"),
-                    JsValue::String(JsString::from(process_identity)),
-                );
-            })?;
-            usize::from(super::super::compare_and_write_serialized_canonical_mailbox_payload(
-                db,
-                &candidate.row,
-                &serialized,
-                &input.updated_at,
-            )?)
+            claim_steering_delivery_message(db, input, candidate)?
         } else {
             db.execute(
                 "DELETE FROM multi_agent_mailbox_messages WHERE session_path = ? AND message_id = ? AND data = ?",
@@ -620,6 +573,71 @@ pub(in super::super) fn persist_steering_delivery(
         }
         Ok(true)
     })
+}
+
+fn update_steering_delivery_agent_if_current(
+    db: &Connection,
+    input: &CommitMultiAgentSteeringDeliveryInput,
+    plan: &SteeringDeliveryPlan,
+) -> Result<bool, ControlDbError> {
+    let agent_updated = db.execute(
+        "UPDATE multi_agent_agents SET data = ?, updated_at = ?
+		 WHERE session_path = ? AND agent_id = ? AND data = ?
+		 AND EXISTS (
+			SELECT 1 FROM multi_agent_runtime_owners
+			WHERE session_path = ? AND agent_id = ? AND process_identity = ?
+			AND owner_session_id = ? AND owner_agent_id IS ?
+		 )
+		 AND EXISTS (
+			SELECT 1 FROM multi_agent_mailbox_messages
+			WHERE session_path = ? AND message_id = ? AND data = ?
+		 )",
+        params![
+            plan.updated_agent_data,
+            input.updated_at,
+            input.session_path,
+            input.agent_id,
+            plan.agent_data,
+            input.session_path,
+            input.agent_id,
+            plan.process_identity_data,
+            input.owner.session_id,
+            input.owner.agent_id,
+            input.session_path,
+            input.message_id,
+            plan.message_data
+        ],
+    )?;
+    Ok(agent_updated == 1)
+}
+
+fn claim_steering_delivery_message(
+    db: &Connection,
+    input: &CommitMultiAgentSteeringDeliveryInput,
+    candidate: &super::super::mailbox::RuntimeMailboxCandidate,
+) -> Result<usize, ControlDbError> {
+    let process_identity = super::super::get_runtime_process_instance_id()?;
+    let serialized = super::super::serialize_canonical_mailbox_mutation(&candidate.row, |claimed| {
+        claimed.insert(JsString::from("status"), JsValue::String(JsString::from("claimed")));
+        for key in ["claimedAt", "updatedAt"] {
+            claimed.insert(
+                JsString::from(key),
+                JsValue::String(JsString::from(input.updated_at.as_str())),
+            );
+        }
+        claimed.insert(
+            JsString::from("claimantProcessIdentity"),
+            JsValue::String(JsString::from(process_identity)),
+        );
+    })?;
+    Ok(usize::from(
+        super::super::compare_and_write_serialized_canonical_mailbox_payload(
+            db,
+            &candidate.row,
+            &serialized,
+            &input.updated_at,
+        )?,
+    ))
 }
 
 // ---------------------------------------------------------------------------

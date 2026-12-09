@@ -290,16 +290,13 @@ fn prepare_detached_job_finalization(
     let terminal_lifecycle = resolve_detached_job_terminal_lifecycle(&agent, terminal);
     let event_kind = format!("detached_job_{terminal_lifecycle}");
     let ownership = read_multi_agent_runtime_ownership_row(db, &session_path, &terminal.job_id)?;
-    let Some(ownership) = ownership else {
+    let Some(ownership) = ownership
+        .filter(|ownership| detached_job_ownership_matches(ownership, &JsString::from(&session_path), terminal))
+    else {
         return Ok(Some(detached_job_preflight_error(
             FinalizeDetachedJobError::MutationMismatch,
         )));
     };
-    if !detached_job_ownership_matches(&ownership, &JsString::from(&session_path), terminal) {
-        return Ok(Some(detached_job_preflight_error(
-            FinalizeDetachedJobError::MutationMismatch,
-        )));
-    }
     let current_lifecycle = agent
         .get("lifecycle")
         .and_then(Value::as_string)
@@ -321,25 +318,16 @@ fn prepare_detached_job_finalization(
             FinalizeDetachedJobError::InvalidTransition,
         )));
     }
-    let terminal_agent = build_terminal_agent(&agent, terminal, terminal_lifecycle, terminal_revision)?;
-    let terminal_agent_data = js_json::stringify_lossless(&JsValue::Object(terminal_agent));
-    let terminal_agent_snapshot = parse_agent_snapshot(&terminal_agent_data, &context)?;
-    let terminal_transport = if super::agents::should_notify_detached_job_owner(&agent) {
-        let owner = MultiAgentRuntimeOwnerIdentity {
-            agent_id: ownership.owner_agent_id.clone(),
-            session_id: ownership.owner_session_id.clone().unwrap_or_default(),
-        };
-        Some(prepare_detached_agent_terminal_transport(
-            &session_path,
-            &terminal.job_id,
-            &owner,
-            terminal_revision,
-            &event_kind,
-            &terminal.terminal_at,
-        )?)
-    } else {
-        None
-    };
+    let (terminal_agent_data, terminal_agent_snapshot) =
+        serialize_detached_job_terminal_agent(&agent, terminal, terminal_lifecycle, terminal_revision, &context)?;
+    let terminal_transport = prepare_detached_job_owner_transport(
+        &session_path,
+        &agent,
+        &ownership,
+        terminal,
+        terminal_revision,
+        &event_kind,
+    )?;
     Ok(Some(FinalizePreflight::Plan(Box::new(FinalizeDetachedJobPlan {
         agent_data,
         event_kind,
@@ -350,6 +338,44 @@ fn prepare_detached_job_finalization(
         terminal_revision,
         terminal_transport,
     }))))
+}
+
+fn serialize_detached_job_terminal_agent(
+    agent: &JsObject,
+    terminal: &DetachedJobTerminalInput,
+    terminal_lifecycle: &'static str,
+    terminal_revision: i64,
+    context: &JsString,
+) -> Result<(String, AgentSnapshot), ControlDbError> {
+    let terminal_agent = build_terminal_agent(agent, terminal, terminal_lifecycle, terminal_revision)?;
+    let terminal_agent_data = js_json::stringify_lossless(&JsValue::Object(terminal_agent));
+    let terminal_agent_snapshot = parse_agent_snapshot(&terminal_agent_data, context)?;
+    Ok((terminal_agent_data, terminal_agent_snapshot))
+}
+
+fn prepare_detached_job_owner_transport(
+    session_path: &str,
+    agent: &JsObject,
+    ownership: &MultiAgentRuntimeOwnershipRow,
+    terminal: &DetachedJobTerminalInput,
+    terminal_revision: i64,
+    event_kind: &str,
+) -> Result<Option<PreparedTerminalTransport>, ControlDbError> {
+    if !super::agents::should_notify_detached_job_owner(agent) {
+        return Ok(None);
+    }
+    let owner = MultiAgentRuntimeOwnerIdentity {
+        agent_id: ownership.owner_agent_id.clone(),
+        session_id: ownership.owner_session_id.clone().unwrap_or_default(),
+    };
+    Ok(Some(prepare_detached_agent_terminal_transport(
+        session_path,
+        &terminal.job_id,
+        &owner,
+        terminal_revision,
+        event_kind,
+        &terminal.terminal_at,
+    )?))
 }
 
 fn stored_agent_revision(agent: &JsObject) -> i64 {
