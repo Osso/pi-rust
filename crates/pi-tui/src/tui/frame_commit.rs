@@ -610,8 +610,8 @@ fn commit_changed_lines(
     mut state: std::cell::RefMut<'_, RenderFrameState>,
     frame: &CommitFrame<'_>,
     changes: (i64, i64, bool),
-    mut prev_viewport_top: i64,
-    mut hardware_cursor_row: i64,
+    prev_viewport_top: i64,
+    hardware_cursor_row: i64,
 ) -> Result<bool, CallbackError> {
     let CommitFrame {
         new_lines,
@@ -622,33 +622,25 @@ fn commit_changed_lines(
         ..
     } = *frame;
     let (first_changed, last_changed, append_start) = changes;
-    let mut viewport_top = prev_viewport_top;
     let mut buffer = JsString::from("\x1b[?2026h");
     buffer.push_str(delete_changed_kitty_images(
         first_changed as usize,
         last_changed as usize,
         &state.previous_lines,
     ));
-    let prev_viewport_bottom = prev_viewport_top + height as i64 - 1;
     let move_target_row = if append_start { first_changed - 1 } else { first_changed };
-    if move_target_row > prev_viewport_bottom {
-        let current_screen_row = (hardware_cursor_row - prev_viewport_top).max(0).min(height as i64 - 1);
-        let move_to_bottom = height as i64 - 1 - current_screen_row;
-        if move_to_bottom > 0 {
-            buffer.push_str(format!("\x1b[{move_to_bottom}B"));
-        }
-        let scroll = move_target_row - prev_viewport_bottom;
-        buffer.push_str("\r\n".repeat(scroll as usize));
-        prev_viewport_top += scroll;
-        viewport_top += scroll;
-        hardware_cursor_row = move_target_row;
-    }
-    let line_diff = compute_line_diff(hardware_cursor_row, prev_viewport_top, viewport_top, move_target_row);
-    if line_diff > 0 {
-        buffer.push_str(format!("\x1b[{line_diff}B"));
-    } else if line_diff < 0 {
-        buffer.push_str(format!("\x1b[{}A", -line_diff));
-    }
+    let CursorMove {
+        prev_viewport_top,
+        viewport_top,
+        hardware_cursor_row,
+        line_diff,
+    } = move_cursor_to_row(
+        &mut buffer,
+        move_target_row,
+        prev_viewport_top,
+        hardware_cursor_row,
+        height,
+    );
     buffer.push_str(if append_start { "\r\n" } else { "\r" });
 
     let render_end = last_changed.min(new_lines.len() as i64 - 1);
@@ -706,6 +698,50 @@ fn commit_changed_lines(
     position_hardware_cursor(base, &mut state, cursor_pos, new_lines.len());
     remember_frame(&mut state, frame);
     Ok(true)
+}
+
+struct CursorMove {
+    prev_viewport_top: i64,
+    viewport_top: i64,
+    hardware_cursor_row: i64,
+    line_diff: i64,
+}
+
+/// Writes the moves that bring the hardware cursor to `target_row`, first scrolling the viewport
+/// down when the row lies below it.
+fn move_cursor_to_row(
+    buffer: &mut JsString,
+    target_row: i64,
+    mut prev_viewport_top: i64,
+    mut hardware_cursor_row: i64,
+    height: usize,
+) -> CursorMove {
+    let mut viewport_top = prev_viewport_top;
+    let prev_viewport_bottom = prev_viewport_top + height as i64 - 1;
+    if target_row > prev_viewport_bottom {
+        let current_screen_row = (hardware_cursor_row - prev_viewport_top).max(0).min(height as i64 - 1);
+        let move_to_bottom = height as i64 - 1 - current_screen_row;
+        if move_to_bottom > 0 {
+            buffer.push_str(format!("\x1b[{move_to_bottom}B"));
+        }
+        let scroll = target_row - prev_viewport_bottom;
+        buffer.push_str("\r\n".repeat(scroll as usize));
+        prev_viewport_top += scroll;
+        viewport_top += scroll;
+        hardware_cursor_row = target_row;
+    }
+    let line_diff = compute_line_diff(hardware_cursor_row, prev_viewport_top, viewport_top, target_row);
+    if line_diff > 0 {
+        buffer.push_str(format!("\x1b[{line_diff}B"));
+    } else if line_diff < 0 {
+        buffer.push_str(format!("\x1b[{}A", -line_diff));
+    }
+    CursorMove {
+        prev_viewport_top,
+        viewport_top,
+        hardware_cursor_row,
+        line_diff,
+    }
 }
 
 fn compute_line_diff(hardware: i64, prev_top: i64, viewport: i64, target: i64) -> i64 {
