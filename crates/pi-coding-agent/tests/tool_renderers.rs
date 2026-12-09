@@ -274,3 +274,57 @@ fn find_renderer_preserves_image_fallback_and_lossless_text_and_warning_order() 
         ]
     );
 }
+
+/// read-tool.md: the unsupported-model image warning shows on the collapsed
+/// card; the hide-tool-output setting still hides it with the rest of the result.
+#[test]
+fn collapsed_read_card_shows_the_unsupported_image_model_warning() {
+    use pi_ai::types::{ImageContent, TextContent, TextOrImageContent};
+    use pi_coding_agent::modes::interactive::components::tool_execution::{
+        ToolExecutionComponent, ToolExecutionOptions, ToolExecutionResult,
+    };
+    use pi_tui::Component;
+    dark_theme();
+    let render_card = |hide_output: bool| {
+        let component = ToolExecutionComponent::new(
+            "read",
+            "read-image",
+            JsValue::from(json!({"path": "red.png"})),
+            ToolExecutionOptions {
+                hide_output: Some(hide_output),
+                ..Default::default()
+            },
+            Some(create_read_tool_definition("/repo", ReadToolOptions::default())),
+            Arc::new(|| {}),
+            JsString::from("/repo"),
+        );
+        let mut component = component.borrow_mut();
+        component.update_result(
+            ToolExecutionResult {
+                content: vec![
+                    TextOrImageContent::Text(TextContent::new("Read image file [image/png]")),
+                    TextOrImageContent::Image(ImageContent::new("iVBORw0KGgo=", "image/png")),
+                ],
+                details: Some(JsValue::from(json!({"imageUnsupportedByModel": "text-only"}))),
+                is_error: false,
+            },
+            false,
+            None,
+        );
+        JsString::join(
+            component
+                .render(80)
+                .iter()
+                .map(pi_coding_agent::utils::ansi::strip_ansi),
+            "\n",
+        )
+        .to_utf8_lossy()
+    };
+    let warning = "[text-only does not support images; it saw a placeholder instead]";
+    let visible = render_card(false);
+    assert!(visible.contains("read red.png"), "{visible}");
+    assert!(visible.contains(warning), "{visible}");
+    let hidden = render_card(true);
+    assert!(hidden.contains("read red.png"), "{hidden}");
+    assert!(!hidden.contains(warning), "{hidden}");
+}
