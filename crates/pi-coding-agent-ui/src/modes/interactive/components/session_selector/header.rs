@@ -159,6 +159,48 @@ impl SessionSelectorHeader {
     }
 }
 
+impl SessionSelectorHeader {
+    fn loading_text(&self) -> JsString {
+        let progress_text = self.load_progress.map_or_else(
+            || JsString::from("..."),
+            |(loaded, total)| {
+                js_format!(
+                    "{}/{}",
+                    pi_js_compat::number::js_number_to_string(loaded),
+                    pi_js_compat::number::js_number_to_string(total)
+                )
+            },
+        );
+        with_theme(|theme| theme.fg(ThemeColor::Accent, &js_format!("Loading {}", progress_text)))
+    }
+
+    /// Every scope, with the active one marked: `◉ Current Folder | ○ All | ○ Archived`.
+    fn scope_choices_text(&self) -> JsString {
+        let muted = |text: &str| with_theme(|theme| theme.fg(ThemeColor::Muted, text));
+        if self.loading {
+            return muted("○ Current Folder | ") + &self.loading_text();
+        }
+        match self.scope {
+            SessionScope::Current => self.active_scope_text() + &muted(" | ○ All | ○ Archived"),
+            SessionScope::All => muted("○ Current Folder | ") + &self.active_scope_text() + &muted(" | ○ Archived"),
+            SessionScope::Archived => muted("○ Current Folder | ○ All | ") + &self.active_scope_text(),
+        }
+    }
+
+    /// Only the active scope (or the loading progress), for narrow terminals.
+    fn active_scope_text(&self) -> JsString {
+        if self.loading {
+            return self.loading_text();
+        }
+        let label = match self.scope {
+            SessionScope::Current => "◉ Current Folder",
+            SessionScope::All => "◉ All",
+            SessionScope::Archived => "◉ Archived",
+        };
+        with_theme(|theme| theme.fg(ThemeColor::Accent, label))
+    }
+}
+
 impl Component for SessionSelectorHeader {
     fn render(&mut self, width: usize) -> Vec<JsString> {
         let title = match self.scope {
@@ -184,38 +226,13 @@ impl Component for SessionSelectorHeader {
         let name_text = with_theme(|theme| theme.fg(ThemeColor::Muted, "Name: "))
             + &with_theme(|theme| theme.fg(ThemeColor::Accent, name_label));
 
-        let scope_text = if self.loading {
-            let progress_text = self.load_progress.map_or_else(
-                || JsString::from("..."),
-                |(loaded, total)| {
-                    js_format!(
-                        "{}/{}",
-                        pi_js_compat::number::js_number_to_string(loaded),
-                        pi_js_compat::number::js_number_to_string(total)
-                    )
-                },
-            );
-            with_theme(|theme| theme.fg(ThemeColor::Muted, "○ Current Folder | "))
-                + &with_theme(|theme| theme.fg(ThemeColor::Accent, &js_format!("Loading {}", progress_text)))
-        } else {
-            match self.scope {
-                SessionScope::Current => {
-                    with_theme(|theme| theme.fg(ThemeColor::Accent, "◉ Current Folder"))
-                        + &with_theme(|theme| theme.fg(ThemeColor::Muted, " | ○ All | ○ Archived"))
-                }
-                SessionScope::All => {
-                    with_theme(|theme| theme.fg(ThemeColor::Muted, "○ Current Folder | "))
-                        + &with_theme(|theme| theme.fg(ThemeColor::Accent, "◉ All"))
-                        + &with_theme(|theme| theme.fg(ThemeColor::Muted, " | ○ Archived"))
-                }
-                SessionScope::Archived => {
-                    with_theme(|theme| theme.fg(ThemeColor::Muted, "○ Current Folder | ○ All | "))
-                        + &with_theme(|theme| theme.fg(ThemeColor::Accent, "◉ Archived"))
-                }
-            }
-        };
-
-        let right_text = truncate(&js_format!("{}  {}  {}", scope_text, name_text, sort_text), width, "");
+        let status_text = |scope_text: JsString| js_format!("{}  {}  {}", scope_text, name_text, sort_text);
+        let mut right_text = status_text(self.scope_choices_text());
+        if visible_width(&right_text) > width {
+            // Keep the name filter and sort mode visible: show only the active scope.
+            right_text = status_text(self.active_scope_text());
+        }
+        let right_text = truncate(&right_text, width, "");
         let available_left = width.saturating_sub(visible_width(&right_text)).saturating_sub(1);
         let left = truncate(&left_text, available_left, "");
         let spacing = width

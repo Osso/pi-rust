@@ -2160,6 +2160,41 @@ fn session_selector_restores_selection_after_empty_search_navigation() {
     }
 }
 
+/// QA round 90: at 50 columns the scope list pushed `Sort:` off the header, so cycling the sort
+/// mode showed no change. A narrow header keeps only the active scope.
+#[tokio::test]
+async fn session_selector_header_keeps_sort_and_name_visible_at_50_columns() {
+    theme();
+    let current = vec![session_info("/sessions/a.jsonl", None, "first", 60_000, false)];
+    let mut selector = build_session_selector(current, Vec::new(), None);
+    selector.load_current_sessions().await;
+
+    let header = |selector: &mut SessionSelectorComponent, width: usize| {
+        let rendered = plain(&selector.render(width)).to_utf8_lossy();
+        let line = rendered
+            .lines()
+            .find(|line| line.contains("Resume Session") || line.contains("◉"))
+            .unwrap_or_default()
+            .trim_end()
+            .to_owned();
+        assert!(line.chars().count() <= width, "{line:?}");
+        line
+    };
+    let narrow = header(&mut selector, 50);
+    assert!(
+        narrow.ends_with("◉ Current Folder  Name: All  Sort: Recent"),
+        "{narrow:?}"
+    );
+    selector.handle_input(&JsString::from("\u{13}"));
+    assert!(header(&mut selector, 50).ends_with("Sort: Fuzzy"));
+
+    let wide = header(&mut selector, 120);
+    assert!(
+        wide.ends_with("◉ Current Folder | ○ All | ○ Archived  Name: All  Sort: Fuzzy"),
+        "{wide:?}"
+    );
+}
+
 /// QA round 29: an empty list caused by the search says so, and an unusable regex shows its error,
 /// instead of claiming the folder has no sessions.
 #[test]
