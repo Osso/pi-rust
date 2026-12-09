@@ -154,6 +154,7 @@ fn question_answers_value(
 
 fn question_answer_map_from_object(
     answers: &JsObject,
+    images: &[QuestionAnswerImage],
 ) -> Result<IndexMap<JsString, SupervisorQuestionAnswer>, ControlDbError> {
     answers
         .iter()
@@ -167,6 +168,11 @@ fn question_answer_map_from_object(
                 SupervisorQuestionAnswer {
                     answer,
                     reason: JsString::default(),
+                    images: images
+                        .iter()
+                        .filter(|image| &image.question == question)
+                        .cloned()
+                        .collect(),
                 },
             ))
         })
@@ -175,11 +181,12 @@ fn question_answer_map_from_object(
 
 pub(super) fn question_answer_response_json(
     answers: &JsObject,
+    images: &[QuestionAnswerImage],
     answered_by: QuestionAnswerSource,
     revised_at: Option<JsString>,
 ) -> Result<JsString, ControlDbError> {
     let response = SupervisorResponse::Answer {
-        answers: question_answer_map_from_object(answers)?,
+        answers: question_answer_map_from_object(answers, images)?,
         answered_by: Some(answered_by),
         revised_at,
     };

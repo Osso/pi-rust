@@ -191,6 +191,7 @@ pub fn answer_agent_question(
     center: &QuestionCenter,
     entry: &AgentQuestionEntry,
     answers: &JsObject,
+    images: &[crate::core::session_control_db::QuestionAnswerImage],
 ) -> Result<AnswerOutcome, ControlDbError> {
     let supervisor_session_id = center
         .supervisor_session_id
@@ -199,13 +200,13 @@ pub fn answer_agent_question(
         .ok_or_else(|| ControlDbError::new("No Supervisor session is configured."))?;
     require_complete_answers(entry, answers)?;
     match entry.state {
-        AgentQuestionState::Open => answer_open_question(center, entry, supervisor_session_id, answers),
+        AgentQuestionState::Open => answer_open_question(center, entry, supervisor_session_id, answers, images),
         AgentQuestionState::Supervisor => Err(ControlDbError::new(js_format!(
             "{} is still with the Supervisor.",
             entry.ref_id
         ))),
         AgentQuestionState::Cancelled | AgentQuestionState::Answered => {
-            revise_stored_answer(center, entry, supervisor_session_id, answers)
+            revise_stored_answer(center, entry, supervisor_session_id, answers, images)
         }
     }
 }
@@ -215,9 +216,15 @@ fn answer_open_question(
     entry: &AgentQuestionEntry,
     supervisor_session_id: &JsString,
     answers: &JsObject,
+    images: &[crate::core::session_control_db::QuestionAnswerImage],
 ) -> Result<AnswerOutcome, ControlDbError> {
-    let request =
-        question_answers::answer_question_as_user(&center.control_db_path, supervisor_session_id, entry.id, answers)?;
+    let request = question_answers::answer_question_as_user(
+        &center.control_db_path,
+        supervisor_session_id,
+        entry.id,
+        answers,
+        images,
+    )?;
     if request.is_some() {
         Ok(AnswerOutcome::Answered)
     } else {
@@ -233,6 +240,7 @@ fn revise_stored_answer(
     entry: &AgentQuestionEntry,
     supervisor_session_id: &JsString,
     answers: &JsObject,
+    images: &[crate::core::session_control_db::QuestionAnswerImage],
 ) -> Result<AnswerOutcome, ControlDbError> {
     let late = entry.state == AgentQuestionState::Cancelled;
     let request = question_answers::revise_question_as_user(
@@ -240,6 +248,7 @@ fn revise_stored_answer(
         supervisor_session_id,
         entry.id,
         answers,
+        images,
         late,
     )?;
     if request.is_some() {
@@ -850,6 +859,53 @@ mod gap_question_center_tests {
     }
 
     #[test]
+    fn escalated_question_screenshot_round_trips_with_answer() {
+        use crate::core::session_control_db::{QuestionAnswerImage, SupervisorResponse, list_runtime_mailbox_messages};
+        let (_root, center) = fixture();
+        let id = post(&center, &json!({}), true, SupervisorRequestKind::Question);
+        let token = "image-claim".into();
+        claim_next_supervisor_request(&center.control_db_path, &token)
+            .unwrap()
+            .unwrap();
+        complete_supervisor_request(
+            &center.control_db_path,
+            id,
+            &token,
+            &json!({"kind":"escalate","reason":"Ask user"}),
+        )
+        .unwrap();
+        let images = vec![QuestionAnswerImage {
+            question: "Which branch?".into(),
+            mime_type: "image/png".into(),
+            data: "aW1hZ2U=".into(),
+        }];
+        let answers = json!({"Which branch?":"[image 1]"});
+        answer_agent_question(&center, &read_agent(&center, id), answers.as_object().unwrap(), &images).unwrap();
+        let stored = read_supervisor_request(&center.control_db_path, id)
+            .unwrap()
+            .unwrap()
+            .response
+            .unwrap();
+        let response: SupervisorResponse = js_json::from_value(&stored).unwrap();
+        let SupervisorResponse::Answer { answers, .. } = response else {
+            panic!("expected answer")
+        };
+        assert_eq!(answers[&JsString::from("Which branch?")].images, images);
+        let old: SupervisorResponse =
+            js_json::from_value(&json!({"kind":"answer","answers":{"Which branch?":{"answer":"main","reason":""}}}))
+                .unwrap();
+        let SupervisorResponse::Answer { answers, .. } = old else {
+            panic!("expected old answer")
+        };
+        assert!(answers[&JsString::from("Which branch?")].images.is_empty());
+        let mail = list_runtime_mailbox_messages(&center.control_db_path).unwrap();
+        assert!(
+            mail.iter()
+                .any(|message| js_json::parse_lossless(&message.body).unwrap()["response"] == stored)
+        );
+    }
+
+    #[test]
     fn gap_question_center_open_revision_and_late_answer() {
         let (_root, center) = fixture();
         let id = post(&center, &json!({}), true, SupervisorRequestKind::Question);
@@ -882,7 +938,7 @@ mod gap_question_center_tests {
             ),
         ] {
             assert_eq!(
-                answer_agent_question(&center, &entry, answers.as_object().unwrap())
+                answer_agent_question(&center, &entry, answers.as_object().unwrap(), &[])
                     .unwrap_err()
                     .message()
                     .to_utf8_lossy(),
@@ -891,7 +947,7 @@ mod gap_question_center_tests {
         }
         let answers = json!({"Which branch?":"main"});
         assert_eq!(
-            answer_agent_question(&center, &entry, answers.as_object().unwrap()).unwrap(),
+            answer_agent_question(&center, &entry, answers.as_object().unwrap(), &[]).unwrap(),
             AnswerOutcome::Answered
         );
         let entry = read_agent(&center, id);
@@ -899,7 +955,7 @@ mod gap_question_center_tests {
         assert_eq!(entry.answers.unwrap(), *answers.as_object().unwrap());
         let revised = json!({"Which branch?":"release"});
         assert_eq!(
-            answer_agent_question(&center, &read_agent(&center, id), revised.as_object().unwrap()).unwrap(),
+            answer_agent_question(&center, &read_agent(&center, id), revised.as_object().unwrap(), &[]).unwrap(),
             AnswerOutcome::Revised
         );
         assert_eq!(read_agent(&center, id).answers.unwrap(), *revised.as_object().unwrap());
@@ -910,7 +966,7 @@ mod gap_question_center_tests {
         let entry = read_agent(&center, late);
         assert_eq!(entry.state, AgentQuestionState::Cancelled);
         assert_eq!(
-            answer_agent_question(&center, &entry, answers.as_object().unwrap()).unwrap(),
+            answer_agent_question(&center, &entry, answers.as_object().unwrap(), &[]).unwrap(),
             AnswerOutcome::Answered
         );
         assert_eq!(

@@ -48,9 +48,14 @@ impl Focusable for QuestionPanelComponent {
 
 pub(super) struct QuestionPanelBackend {
     pub(super) sender: Sender<QuestionsEvent>,
+    pub(super) clipboard_reader: fn() -> Result<pi_ai::types::ImageContent, JsString>,
 }
 
 impl ExtensionUiTuiBackend for QuestionPanelBackend {
+    fn read_clipboard_image(&self) -> Result<pi_ai::types::ImageContent, JsString> {
+        (self.clipboard_reader)()
+    }
+
     fn create_fixed_cell(&self) -> Rc<dyn pi_tui::components::editor::EditorFixedCell> {
         panic!("question panel does not create editor fixed cells")
     }

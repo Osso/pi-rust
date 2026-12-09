@@ -1,5 +1,12 @@
 use super::*;
 
+fn mailbox_images(messages: &[RuntimeMailboxMessage]) -> Vec<pi_ai::types::ImageContent> {
+    messages
+        .iter()
+        .flat_map(|message| message.images.iter().map(|image| image.content()))
+        .collect()
+}
+
 impl AgentSession {
     /// Delivers terminal-outbox projections to the multi-agent store.
     pub fn drain_terminal_outbox_projections(&self) -> Result<(), pi_js_compat::callback_error::CallbackError> {
@@ -225,7 +232,8 @@ impl AgentSession {
             InputSource::Extension
         };
         if mode == MailboxDeliveryMode::Steer {
-            let message = create_user_message(&prompt, &[], Some(source));
+            let images = mailbox_images(&prompt_messages);
+            let message = create_user_message(&prompt, &images, Some(source));
             self.steer_agent(message.clone());
             self.accept_runtime_mailbox_messages(&prompt_messages, Some(&message))?;
             return Ok(true);
@@ -266,6 +274,10 @@ impl AgentSession {
             PromptOptions {
                 expand_prompt_templates: Some(false),
                 source: Some(source),
+                images: {
+                    let images = mailbox_images(messages);
+                    (!images.is_empty()).then_some(images)
+                },
                 ..Default::default()
             },
             guard,

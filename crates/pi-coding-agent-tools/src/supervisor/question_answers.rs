@@ -2,8 +2,9 @@
 
 use pi_coding_agent_storage::core::session_control_db::enqueue_stored_runtime_mailbox_message;
 use pi_coding_agent_storage::core::session_control_db::{
-    ControlDbError, EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
-    RuntimeMailboxStoreRef, SupervisorReplyRoute, SupervisorRequest, answer_escalated_question, revise_question_answer,
+    ControlDbError, EnqueueStoredRuntimeMailboxMessageInput, QuestionAnswerImage, RuntimeMailboxAddress,
+    RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, SupervisorReplyRoute, SupervisorRequest,
+    answer_escalated_question, revise_question_answer,
 };
 use pi_coding_agent_storage::core::supervisor_mail::supervisor_route_key;
 use pi_js_compat::js_format;
@@ -17,8 +18,9 @@ pub fn answer_question_as_user(
     supervisor_session_id: &JsString,
     request_id: i64,
     answers: &JsObject,
+    images: &[QuestionAnswerImage],
 ) -> Result<Option<SupervisorRequest>, ControlDbError> {
-    let Some(request) = answer_escalated_question(control_db_path, request_id, answers)? else {
+    let Some(request) = answer_escalated_question(control_db_path, request_id, answers, images)? else {
         return Ok(None);
     };
     let (Some(response), Some(reply_to)) = (request.response.as_ref(), request.reply_to.as_ref()) else {
@@ -44,9 +46,10 @@ pub fn revise_question_as_user(
     supervisor_session_id: &JsString,
     request_id: i64,
     answers: &JsObject,
+    images: &[QuestionAnswerImage],
     late: bool,
 ) -> Result<Option<SupervisorRequest>, ControlDbError> {
-    let Some(request) = revise_question_answer(control_db_path, request_id, answers)? else {
+    let Some(request) = revise_question_answer(control_db_path, request_id, answers, images)? else {
         return Ok(None);
     };
     let Some((route, revised_at)) = question_correction_route(&request)? else {
@@ -57,6 +60,7 @@ pub fn revise_question_as_user(
         supervisor_session_id,
         &route,
         answers,
+        images,
         &revised_at,
         late,
     )?;
@@ -91,11 +95,15 @@ fn send_question_correction(
     supervisor_session_id: &JsString,
     route: &SupervisorReplyRoute,
     answers: &JsObject,
+    images: &[QuestionAnswerImage],
     revised_at: &JsString,
     late: bool,
 ) -> Result<i64, ControlDbError> {
     let body = question_correction_body(route, answers, late)?;
-    let (message_id, message) = question_correction_message(route, revised_at, body);
+    let (message_id, mut message) = question_correction_message(route, revised_at, body);
+    if !images.is_empty() {
+        message["images"] = js_json::to_value(images).map_err(|error| ControlDbError::new(error.to_string()))?;
+    }
     enqueue_stored_runtime_mailbox_message(
         control_db_path,
         &EnqueueStoredRuntimeMailboxMessageInput {

@@ -326,6 +326,19 @@ pub(super) struct InteractiveUiTuiBackend {
 }
 
 impl ExtensionUiTuiBackend for InteractiveUiTuiBackend {
+    fn read_clipboard_image(&self) -> Result<pi_ai::types::ImageContent, JsString> {
+        #[cfg(test)]
+        return self
+            .shared
+            .question_clipboard_image
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "No image in clipboard".into());
+        #[cfg(not(test))]
+        crate::utils::clipboard_image::read_processed_clipboard_image()
+    }
+
     fn full_redraws(&self) -> Option<usize> {
         with_mode(self.mode_id, |mode| match mode.ui.renderer() {
             Renderer::Main(tui) => tui.full_redraws(),

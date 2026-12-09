@@ -6,7 +6,7 @@ use pi_js_compat::js_json::JsValue as Value;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{ControlDbError, with_control_db, with_immediate_transaction};
+use super::{ControlDbError, QuestionAnswerImage, with_control_db, with_immediate_transaction};
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 
 mod architect;
@@ -111,6 +111,8 @@ pub enum QuestionAnswerSource {
 pub struct SupervisorQuestionAnswer {
     pub answer: JsString,
     pub reason: JsString,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<QuestionAnswerImage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,10 +254,11 @@ pub fn cancel_supervisor_request_by_route(
     route: &SupervisorReplyRoute,
     reason: &JsString,
     local_answers: Option<&JsObject>,
+    images: &[QuestionAnswerImage],
 ) -> Result<bool, ControlDbError> {
     let control_db_path = control_db_path.into();
     let response = match local_answers {
-        Some(answers) => question_answer_response_json(answers, QuestionAnswerSource::Local, None)?,
+        Some(answers) => question_answer_response_json(answers, images, QuestionAnswerSource::Local, None)?,
         None => js_json::stringify_lossless(&pi_js_compat::js_json!({
             "kind": "error",
             "reason": reason.clone()
@@ -377,9 +380,10 @@ pub fn answer_escalated_question(
     control_db_path: impl Into<JsString>,
     request_id: i64,
     answers: &JsObject,
+    images: &[QuestionAnswerImage],
 ) -> Result<Option<SupervisorRequest>, ControlDbError> {
     let control_db_path = control_db_path.into();
-    let response_json = question_answer_response_json(answers, QuestionAnswerSource::User, None)?;
+    let response_json = question_answer_response_json(answers, images, QuestionAnswerSource::User, None)?;
     let completed_at = crate::utils::iso_time::now_iso_string();
     with_control_db(&control_db_path, |db| {
         let row = db
@@ -402,10 +406,12 @@ pub fn revise_question_answer(
     control_db_path: impl Into<JsString>,
     request_id: i64,
     answers: &JsObject,
+    images: &[QuestionAnswerImage],
 ) -> Result<Option<SupervisorRequest>, ControlDbError> {
     let control_db_path = control_db_path.into();
     let revised_at = JsString::from(crate::utils::iso_time::now_iso_string());
-    let response_json = question_answer_response_json(answers, QuestionAnswerSource::User, Some(revised_at.clone()))?;
+    let response_json =
+        question_answer_response_json(answers, images, QuestionAnswerSource::User, Some(revised_at.clone()))?;
     with_control_db(&control_db_path, |db| {
         let row = db
             .query_row(

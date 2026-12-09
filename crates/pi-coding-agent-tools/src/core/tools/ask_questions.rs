@@ -13,8 +13,8 @@ use crate::core::extensions::types::{
 };
 use crate::core::readonly_session_manager::ReadonlySessionManager;
 use crate::core::session_control_db::{
-    EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
-    RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
+    EnqueueStoredRuntimeMailboxMessageInput, QuestionAnswerImage, RuntimeMailboxAddress, RuntimeMailboxMessage,
+    RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
 };
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use pi_agent_core::{
@@ -226,12 +226,24 @@ pub fn format_answers(answers: &Value) -> JsString {
     )
 }
 
+fn image_labels(images: &[QuestionAnswerImage]) -> JsString {
+    JsString::join(
+        images
+            .iter()
+            .enumerate()
+            .map(|(index, image)| js_format!("\nAttachment {}: {}", index + 1, image.question)),
+        "",
+    )
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PanelResult {
     pub(super) answers: Value,
     pub(super) cancelled: bool,
     pub(super) answered_by: Option<JsString>,
+    #[serde(default)]
+    pub(super) images: Vec<QuestionAnswerImage>,
 }
 
 #[derive(Default)]
@@ -275,6 +287,9 @@ pub(super) fn panel_result_to_value(result: &PanelResult) -> Value {
     if let Some(answered_by) = result.answered_by.as_ref() {
         value["answeredBy"] = Value::String(answered_by.clone());
     }
+    if !result.images.is_empty() {
+        value["images"] = json::to_value(&result.images).expect("question images serialize");
+    }
     value
 }
 
@@ -291,6 +306,7 @@ mod raw_queue_tests {
             answers: pi_js_compat::js_json::parse_lossless(r#"{"question-\ud800":"answer-\udfff"}"#).unwrap(),
             cancelled: false,
             answered_by: None,
+            images: Vec::new(),
         };
         assert_eq!(
             format_queued_result(&request, &result),
@@ -323,6 +339,7 @@ mod queued_answer_reader_tests {
             sender_host: None,
             kind: RuntimeMailboxMessageKind::Reply,
             body: body.into(),
+            images: Vec::new(),
             file_refs: None,
             target_checkpoint: None,
             from_user: None,
@@ -378,6 +395,7 @@ mod queued_answer_reader_tests {
 pub struct AskQuestionsPanelResult {
     pub answers: JsValue,
     pub cancelled: bool,
+    pub images: Vec<QuestionAnswerImage>,
 }
 
 /// Opens the local question panel in this UI's queue, without posting a Supervisor request.
@@ -405,6 +423,7 @@ pub async fn ask_questions_in_ui(
     Ok(AskQuestionsPanelResult {
         answers: result.answers,
         cancelled: result.cancelled,
+        images: result.images,
     })
 }
 

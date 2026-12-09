@@ -3887,6 +3887,52 @@ async fn timed_extension_dialogs_count_down_and_expire_without_input() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn question_other_pastes_screenshot_into_tool_content() {
+    use pi_ai::providers::faux::{FauxContent, FauxResponseStep, faux_tool_call};
+    use pi_ai::types::{ImageContent, Message, TextOrImageContent};
+    use pi_js_compat::js_json as json;
+
+    tokio::task::LocalSet::new().run_until(async {
+        let (mode, terminal, faux, _temp) = build_mode_with_loader(StaticResourceLoader::new(), Some(vec!["ask_questions".into()])).await;
+        let mut events = start(&mode).await;
+        let image = ImageContent::new("aW1hZ2U=", "image/png");
+        *mode.ui_shared.question_clipboard_image.lock().unwrap() = Some(image.clone());
+        let call = faux_tool_call("ask_questions", json!({"blocking":true,"questions":[{"question":"What do you see?","options":[{"label":"Blue"},{"label":"Red"}]}]}).into_object().unwrap(), Some("screenshot".into()));
+        let mut assistant = faux_assistant_message(FauxContent::Blocks(vec![call]), Default::default());
+        assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
+        let captured = Arc::new(Mutex::new(None));
+        let output = captured.clone();
+        faux.set_responses(vec![assistant.into(), FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            let output = output.clone();
+            Box::pin(async move {
+                *output.lock().unwrap() = context.messages.iter().find_map(|message| match message {
+                    Message::ToolResult(result) if result.tool_call_id == "screenshot" => Some(result.content.clone()),
+                    _ => None,
+                });
+                Ok(faux_assistant_message("Received screenshot", Default::default()))
+            })
+        }))]);
+        let session = mode.session();
+        let running = tokio::task::spawn_local(async move { session.prompt("Ask for a screenshot", PromptOptions::default()).await });
+        pump(&mode, &mut events, &terminal, |output| output.contains("What do you see?")).await;
+        for key in ["\x1b[B", "\x1b[B", "\r", "\x16"] {
+            terminal.borrow_mut().send_input(key);
+            mode.ui.process_events();
+        }
+        mode.ui.render_now().unwrap();
+        assert!(terminal.borrow().output().contains("[image 1]"));
+        terminal.borrow_mut().send_input("\r");
+        mode.ui.process_events();
+        pump(&mode, &mut events, &terminal, |output| output.contains("Received screenshot")).await;
+        running.await.unwrap().unwrap();
+        let content = captured.lock().unwrap().take().expect("tool result sent to model");
+        assert!(content.contains(&TextOrImageContent::Image(image)));
+        assert!(content.iter().any(|block| matches!(block, TextOrImageContent::Text(text) if text.text.contains("What do you see? → [image 1]"))));
+        mode.stop().unwrap();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn supervisor_answer_closes_visible_and_covered_questions_before_render() {
     use crate::core::extensions::types::ContextTool;
     use crate::core::session_control_db::{

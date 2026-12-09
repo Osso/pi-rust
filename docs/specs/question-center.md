@@ -30,6 +30,9 @@ The question center reads and updates agent questions and user questions through
 - [x] Parse a manual `host:session-id` target at the last separator and preserve Unicode session text.
 - [x] Show control characters in question text, answers and session names as spaces in the list and detail views (line feeds stay in detail values), so stored text cannot drive the terminal (`questions_list::tests::user_question_rows_keep_answer_source_session_name_and_compact_text`, `questions_tui::tests::user_question_detail_blanks_control_characters`).
 
+- [x] Persist screenshots with escalated answers and include them in the routed reply; old answer records with no `images` field remain readable (`escalated_question_screenshot_round_trips_with_answer`; user request 2026-12-09).
+- [x] `pi questions` uses the configured clipboard key in question text answers; the TUI owner reads its own clipboard (`question_panel_adapter_pastes_screenshot_in_free_text`; user request 2026-12-09).
+
 ## How it works
 
 - [User-question storage and delivery](user-questions.md)
@@ -61,6 +64,8 @@ The question center reads and updates agent questions and user questions through
 None.
 
 ## Out of scope
+
+- `pi control questions` and RPC question answers remain text-only.
 
 - The `answer_user_question` tool, remote user-answer ingestion, and child-agent tool restrictions remain in the separate user-question tool slice.
 - Remote session discovery is not performed; remote names come only from stored question entries and the host relay.

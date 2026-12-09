@@ -360,6 +360,47 @@ async fn mailbox_provider_failure_after_acceptance_keeps_message_delivered() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn queued_question_screenshot_reaches_user_message() {
+    use pi_ai::types::{TextOrImageContent, UserContent};
+    use pi_coding_agent::core::session_control_db::{
+        EnqueueStoredRuntimeMailboxMessageInput, enqueue_stored_runtime_mailbox_message,
+    };
+    let env = test_env(false).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    env.faux
+        .set_responses(vec![faux_assistant_message("done", Default::default()).into()]);
+    let address = RuntimeMailboxAddress {
+        session_id: session_id(&env),
+        agent_id: None,
+    };
+    let id = enqueue_stored_runtime_mailbox_message(&env.control_db, &EnqueueStoredRuntimeMailboxMessageInput {
+        recipient_host: None, recipient: address.clone(), sender: address,
+        kind: RuntimeMailboxMessageKind::Reply,
+        store_ref: mailbox_store_ref(&env, "ask_questions:screenshot"), updated_at: None,
+        message: json!({"body":"User answered questions (request screenshot):\n- Screenshot? → [image 1]", "id":"ask_questions:screenshot", "kind":"reply", "status":"pending", "fromAgentId":"main", "toAgentId":"main", "images":[{"question":"Screenshot?","data":"aW1hZ2U=","mimeType":"image/png"}]}),
+    }).unwrap();
+    assert_eq!(
+        read_runtime_mailbox_message(&env.control_db, id)
+            .unwrap()
+            .unwrap()
+            .images
+            .len(),
+        1
+    );
+    env.session.drain_runtime_coordination().await.unwrap();
+    assert!(env.session.messages().iter().any(|message| matches!(message,
+        AgentMessage::User(user) if matches!(&user.content, UserContent::Blocks(blocks) if blocks.iter().any(|block| matches!(block, TextOrImageContent::Image(image) if image.data == "aW1hZ2U=" && image.mime_type == "image/png")))
+    )));
+    assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn accepted_mailbox_delivery_does_not_reread_the_transcript() {
     let env = test_env(false).await;
     env.session

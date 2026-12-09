@@ -372,6 +372,7 @@ impl QuestionsApp {
         let context = ExtensionUiFactoryContext {
             tui: ExtensionUiTui::new(Arc::new(QuestionPanelBackend {
                 sender: self.event_sender.clone(),
+                clipboard_reader: crate::utils::clipboard_image::read_processed_clipboard_image,
             })),
             theme: ExtensionUiTheme::Active,
             keybindings: self.keybindings.clone(),
@@ -485,7 +486,15 @@ impl QuestionsApp {
             .and_then(JsValue::as_object)
             .cloned()
             .unwrap_or_default();
-        let result = answer_agent_question(&self.center, &entry, &answers)
+        let images = result.get("images").map(pi_js_compat::js_json::from_value).transpose();
+        let images: Vec<crate::core::session_control_db::QuestionAnswerImage> = match images {
+            Ok(images) => images.unwrap_or_default(),
+            Err(error) => {
+                self.set_action_result(Err(js_format!("Error: {}", error.to_string())));
+                return;
+            }
+        };
+        let result = answer_agent_question(&self.center, &entry, &answers, &images)
             .map(|outcome| js_format!("{} {}", answer_outcome(outcome), entry.ref_id))
             .map_err(|error| js_format!("Error: {}", error.message()));
         self.set_action_result(result);

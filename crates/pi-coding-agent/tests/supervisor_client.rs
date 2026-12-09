@@ -168,6 +168,7 @@ fn not_running_notice(route: &SupervisorReplyRoute) -> RuntimeMailboxMessage {
         sender_host: Some("remote-supervisor.test".into()),
         kind: RuntimeMailboxMessageKind::Reply,
         body: "Not delivered yet".into(),
+        images: Vec::new(),
         thread_id: None,
         file_refs: None,
         target_checkpoint: None,

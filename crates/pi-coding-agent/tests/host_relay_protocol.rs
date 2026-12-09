@@ -424,9 +424,17 @@ async fn two_spokes_forward_mail_replies_and_channels_without_echo() {
     let received = pending(&c);
     assert_eq!(received[0].body, text);
     assert_eq!(received[0].sender_host, Some("a".into()));
-    queue(&c, "a", "reply", "reply from c");
+    let image = QuestionAnswerImage {
+        question: "Screenshot?".into(),
+        data: "aW1hZ2U=".into(),
+        mime_type: "image/png".into(),
+    };
+    let input: EnqueueStoredRuntimeMailboxMessageInput = serde_json::from_value(json!({"kind":"reply","recipientHost":"a","recipient":{"sessionId":"s","agentId":null},"sender":{"sessionId":"r","agentId":null},"storeRef":{"sessionPath":"/s","messageId":"reply"},"message":{"id":"reply","kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"main","body":"Screenshot? → [image 1]","images":[image],"createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}})).unwrap();
+    enqueue_stored_runtime_mailbox_message(&c, &input).unwrap();
     wait_until(|| pending(&a).len() == 1 && pending(&b).is_empty()).await;
-    assert_eq!(pending(&a)[0].sender_host, Some("c".into()));
+    let replies = pending(&a);
+    assert_eq!(replies[0].sender_host, Some("c".into()));
+    assert_eq!(replies[0].images, vec![image]);
     post_shared_channel_message(&a, &post("restart after build")).unwrap();
     wait_until(|| list_shared_channel_messages_after(&c, 0, 10, i64::MAX).unwrap().len() == 1).await;
     let posts = list_shared_channel_messages_after(&c, 0, 10, i64::MAX).unwrap();

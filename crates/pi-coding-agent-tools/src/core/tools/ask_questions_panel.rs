@@ -1,7 +1,9 @@
 //! Tabbed question panel with UI-local state and no session or global IO.
 use super::ask_questions::{PanelResult, Question, QuestionRace, panel_result_to_value};
 use crate::core::extensions::types::{ExtensionUiComponent, ExtensionUiDone, ExtensionUiFactoryContext};
+use crate::core::session_control_db::QuestionAnswerImage;
 use crate::modes::interactive::theme::{Theme, ThemeBg, ThemeColor};
+use pi_ai::types::ImageContent;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
 use pi_js_compat::string::is_js_whitespace_unit;
@@ -16,6 +18,7 @@ use std::sync::Arc;
 struct Answer {
     selected: Vec<JsString>,
     custom: Option<JsString>,
+    images: Vec<ImageContent>,
 }
 impl Answer {
     fn has_answer(&self) -> bool {
@@ -52,6 +55,8 @@ struct State {
     tab: usize,
     editing: bool,
     finished: bool,
+    draft_images: Vec<ImageContent>,
+    paste_status: Option<JsString>,
 }
 
 /// Question text comes from the model: show control characters other than line feed as spaces
@@ -128,6 +133,8 @@ impl QuestionPanel {
             tab: 0,
             editing: questions.first().is_some_and(|question| question.options.is_none()),
             finished: false,
+            draft_images: Vec::new(),
+            paste_status: None,
         };
         let has_submit = questions.len() > 1
             || questions
@@ -175,12 +182,32 @@ impl QuestionPanel {
             answers: Value::Object(answers),
             cancelled,
             answered_by: None,
+            images: self.answer_images(state),
         };
         if self.race.settle(&result) {
             self.done.call(Some(panel_result_to_value(&result)));
         }
     }
+    fn answer_images(&self, state: &State) -> Vec<QuestionAnswerImage> {
+        self.questions
+            .iter()
+            .zip(&state.answers)
+            .filter(|(question, _)| question.question != "__proto__")
+            .flat_map(|(question, answer)| {
+                answer.images.iter().enumerate().filter_map(move |(index, image)| {
+                    let marker = format!("[image {}]", index + 1);
+                    let text = answer.custom.as_ref()?;
+                    text.contains(marker.as_str()).then(|| QuestionAnswerImage {
+                        question: question.question.clone(),
+                        mime_type: image.mime_type.clone(),
+                        data: image.data.clone(),
+                    })
+                })
+            })
+            .collect()
+    }
     fn move_to_tab(&self, state: &mut State, next: usize) {
+        state.paste_status = None;
         state.tab = next.min(self.tab_count() - 1);
         state.editing = self.is_free_text(state);
     }
@@ -199,6 +226,7 @@ impl QuestionPanel {
             .and_then(|options| options.get(state.cursors[tab]));
         let Some(option) = option else {
             state.editing = true;
+            state.draft_images = state.answers[tab].images.clone();
             state.inputs[tab].set_value(state.answers[tab].custom.clone().unwrap_or_default());
             return;
         };
@@ -213,6 +241,7 @@ impl QuestionPanel {
             state.answers[tab] = Answer {
                 selected: vec![option.label.clone()],
                 custom: None,
+                images: Vec::new(),
             };
             self.advance(state);
         }
@@ -220,6 +249,11 @@ impl QuestionPanel {
     fn edit_answer(&self, state: &mut State, data: &JsString) {
         let free = self.is_free_text(state);
         let kb = &self.context.keybindings;
+        state.paste_status = None;
+        if kb.matches(data, "app.clipboard.pasteImage") {
+            self.paste_image(state, free);
+            return;
+        }
         if free && kb.matches(data, "app.questions.next") && !kb.matches(data, "tui.editor.cursorRight") {
             self.move_to_tab(state, state.tab + 1);
             return;
@@ -232,23 +266,12 @@ impl QuestionPanel {
         state.inputs[tab].handle_input(data);
         let action = self.action.borrow_mut().take();
         match action {
-            Some(InputAction::Submit(value)) => {
-                let text = value.trim();
-                state.answers[tab].custom = (!text.is_empty()).then_some(text.clone());
-                if free && text.is_empty() {
-                    return;
-                }
-                state.editing = false;
-                if self.questions[tab].multi_select != Some(true) && !text.is_empty() {
-                    state.answers[tab].selected.clear();
-                    self.advance(state);
-                }
-                self.context.tui.request_render();
-            }
+            Some(InputAction::Submit(value)) => self.save_text_answer(state, value, free),
             Some(InputAction::Escape) => {
                 if free {
                     self.finish(state, true);
                 } else {
+                    state.draft_images.clear();
                     state.editing = false;
                 }
                 self.context.tui.request_render();
@@ -258,6 +281,51 @@ impl QuestionPanel {
         if free {
             let text = state.inputs[tab].get_value().trim();
             state.answers[tab].custom = (!text.is_empty()).then(|| text.to_owned());
+        }
+    }
+    fn save_text_answer(&self, state: &mut State, value: JsString, free: bool) {
+        let tab = state.tab;
+        let text = value.trim();
+        state.answers[tab].custom = (!text.is_empty()).then_some(text.clone());
+        if !free {
+            state.answers[tab].images = std::mem::take(&mut state.draft_images);
+        }
+        if free && text.is_empty() {
+            return;
+        }
+        state.editing = false;
+        if self.questions[tab].multi_select != Some(true) && !text.is_empty() {
+            state.answers[tab].selected.clear();
+            self.advance(state);
+        }
+        self.context.tui.request_render();
+    }
+    fn paste_image(&self, state: &mut State, free: bool) {
+        let tab = state.tab;
+        let images = if free {
+            &mut state.answers[tab].images
+        } else {
+            &mut state.draft_images
+        };
+        const MAX_IMAGES: usize = 4;
+        if images.len() >= MAX_IMAGES {
+            state.paste_status = Some("Maximum 4 images per answer".into());
+            return;
+        }
+        let image = match self.context.tui.read_clipboard_image() {
+            Ok(image) => image,
+            Err(message) => {
+                state.paste_status = Some(message);
+                return;
+            }
+        };
+        images.push(image);
+        let input = &mut state.inputs[tab];
+        let current = input.get_value().clone();
+        let separator = if current.is_empty() { "" } else { " " };
+        input.set_value(js_format!("{}{}[image {}]", current, separator, images.len()));
+        if free {
+            state.answers[tab].custom = Some(input.get_value().clone());
         }
     }
     fn handle_key(&self, state: &mut State, data: &JsString) {
@@ -442,6 +510,9 @@ impl QuestionPanel {
                 truncate_to_width(&js_format!(" {}", theme.fg(ThemeColor::Muted, "Your answer:")), width),
             ]);
             lines.extend(input.render(width.saturating_sub(2).max(1)));
+            if let Some(status) = &state.paste_status {
+                lines.push(truncate_to_width(theme.fg(ThemeColor::Warning, status), width));
+            }
         }
         lines
     }
@@ -527,6 +598,7 @@ mod raw_answer_tests {
         let answer = Answer {
             selected: vec![label.clone()],
             custom: Some(custom.clone()),
+            images: Vec::new(),
         };
         assert_eq!(answer.format(&question), label + ", " + custom);
     }
@@ -544,11 +616,13 @@ mod supervisor_race_tests {
             answers: json!({"Question?":"local"}),
             cancelled: false,
             answered_by: None,
+            images: Vec::new(),
         }));
         assert!(!race.settle(&PanelResult {
             answers: json!({"Question?":"remote"}),
             cancelled: false,
             answered_by: Some("supervisor".into()),
+            images: Vec::new(),
         }));
         assert_eq!(race.current().unwrap().answers["Question?"], json!("local"));
     }

@@ -19,6 +19,8 @@ User questions let a person send durable questions to a running main Pi session 
 - [x] CLI question consumers read and update the same durable store. Their detailed interface contract is tracked by the [question-center spec](question-center.md).
 - [x] List questions newest first, with descending ID order when creation times match, and read one question by ID.
 
+- [x] User answers to escalated agent questions can include screenshots, stored with the answer and carried in the reply; old answer records remain readable (`escalated_question_screenshot_round_trips_with_answer`; user request 2026-12-09). See [question center](question-center.md).
+
 ## How it works
 
 - [User-question traceability](../porting/traceability/user-questions.md) maps Rust storage and tool behavior to the pinned source.

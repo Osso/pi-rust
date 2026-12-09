@@ -75,6 +75,7 @@ impl QuestionJob {
             answers: Value::Object(result.answers),
             cancelled: result.cancelled,
             answered_by: None,
+            images: Vec::new(),
         })
     }
 
@@ -196,6 +197,7 @@ pub(super) fn subscribe_question_abort(
         answers: json!({}),
         cancelled: true,
         answered_by: None,
+        images: Vec::new(),
     };
     let callback_cancelled = cancelled.clone();
     let callback_race = Arc::clone(race);

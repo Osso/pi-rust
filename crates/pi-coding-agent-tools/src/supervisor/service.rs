@@ -286,7 +286,14 @@ fn parse_question_answers(response: &JsObject, payload: &JsObject) -> Option<Sup
         if answer.trim().is_empty() || reason.trim().is_empty() {
             return None;
         }
-        answers.insert(question, SupervisorQuestionAnswer { answer, reason });
+        answers.insert(
+            question,
+            SupervisorQuestionAnswer {
+                answer,
+                reason,
+                images: Vec::new(),
+            },
+        );
     }
     Some(SupervisorResponse::Answer {
         answers,

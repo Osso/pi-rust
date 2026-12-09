@@ -410,6 +410,7 @@ fn incoming_supervisor_request_mail(recipient_session_id: JsString) -> RuntimeMa
         sender_host: None,
         kind: RuntimeMailboxMessageKind::Message,
         body: pi_js_compat::js_json::stringify_lossless(&body).into(),
+        images: Vec::new(),
         thread_id: None,
         file_refs: None,
         target_checkpoint: None,

@@ -71,7 +71,7 @@ fn gap_supervisor_mail_cancellation_is_route_and_status_scoped() {
         completed_id
     );
     complete_supervisor_request(&db, completed_id, &"done-claim".into(), &answer).unwrap();
-    assert!(!cancel_supervisor_request_by_route(&db, &route, &"late".into(), None).unwrap());
+    assert!(!cancel_supervisor_request_by_route(&db, &route, &"late".into(), None, &[]).unwrap());
     let completed = read_supervisor_request(&db, completed_id).unwrap().unwrap();
     assert_eq!(completed.status, Status::Completed);
     assert_eq!(completed.response, Some(answer));
@@ -95,12 +95,12 @@ fn gap_supervisor_mail_cancellation_is_route_and_status_scoped() {
         }
         let mut wrong = route.clone();
         wrong.session_id = "other".into();
-        assert!(!cancel_supervisor_request_by_route(&db, &wrong, &"wrong sender".into(), None).unwrap());
+        assert!(!cancel_supervisor_request_by_route(&db, &wrong, &"wrong sender".into(), None, &[]).unwrap());
         wrong.session_id = route.session_id.clone();
         wrong.request_id = "other".into();
-        assert!(!cancel_supervisor_request_by_route(&db, &wrong, &"wrong route".into(), None).unwrap());
+        assert!(!cancel_supervisor_request_by_route(&db, &wrong, &"wrong route".into(), None, &[]).unwrap());
         assert_eq!(read_supervisor_request(&db, id).unwrap().unwrap().status, status);
-        assert!(cancel_supervisor_request_by_route(&db, &route, &"withdrawn".into(), None).unwrap());
+        assert!(cancel_supervisor_request_by_route(&db, &route, &"withdrawn".into(), None, &[]).unwrap());
         let cancelled = read_supervisor_request(&db, id).unwrap().unwrap();
         assert_eq!(cancelled.status, Status::Cancelled);
         assert_eq!(cancelled.claim_token, None);
@@ -138,6 +138,7 @@ fn gap_supervisor_mail_remote_cancel_preserves_local_answers() {
         &route,
         &"already answered".into(),
         Some(&answers),
+        &[],
     )
     .unwrap();
     let rows = list_runtime_mailbox_messages(&sender_db).unwrap();
@@ -229,6 +230,7 @@ async fn remote_session_name_lookup_filters_and_cleans_temporary_route() {
         sender_host: Some(target_host.clone()),
         kind: RuntimeMailboxMessageKind::System,
         body: js_json::stringify_lossless(&JsValue::Object(reply)).into(),
+        images: Vec::new(),
         thread_id: None,
         file_refs: None,
         target_checkpoint: None,

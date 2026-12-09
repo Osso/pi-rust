@@ -9,6 +9,8 @@ The clipboard image reader selects a platform source and returns image bytes and
 - PowerShell stages `pi-wsl-clip-<UUIDv4>.png` in the current Node tmpdir. Double apostrophes in the Windows path; require trimmed output exactly `ok`, nonempty bytes, and unconditional best-effort unlink. Random values are compared by v4 format, not equality.
 - Native no-image/empty-image returns null; native failure rejects. Do not access a real clipboard during tests.
 
+- [x] In a question answer's text editor use the configured image-paste key to append a screenshot marker and image; leave text unchanged with a warning if no image is available (`blocking_question_screenshot_reaches_tool_content`, `question_paste_without_image_keeps_text_and_reports_warning`; user request 2026-12-09). Normalize to the inline image limits and cap encoded bytes at 3 MiB per question image so a 16-image request fits the hub frame. See [structured questions](ask-questions.md).
+
 ## Proof
 
 These tests use private fake commands or a fake native clipboard:

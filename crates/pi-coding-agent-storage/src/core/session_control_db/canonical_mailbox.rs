@@ -126,6 +126,25 @@ pub(crate) fn compare_and_delete_canonical_mailbox_payload(
     Ok(db.execute(&format!("DELETE FROM multi_agent_mailbox_messages WHERE rowid = ? AND session_path = ? AND message_id = ? AND data = ? AND updated_at = ? AND {MAILBOX_CREATED_AT_MS_SQL} > ?"),params![row.id,row.session_path,row.message_id,row.data,row.updated_at,mailbox_cutoff_ms()])?==1)
 }
 
+fn parse_mailbox_thread_id(message: &JsObject, context: &JsString) -> Result<Option<JsString>, ControlDbError> {
+    let Some(value) = message.get("threadId") else {
+        return Ok(None);
+    };
+    value
+        .as_string()
+        .cloned()
+        .map(Some)
+        .ok_or_else(|| ControlDbError::new(js_format!("Invalid threadId at {}", context)))
+}
+
+fn parse_mailbox_images(message: &JsObject, context: &JsString) -> Result<Vec<QuestionAnswerImage>, ControlDbError> {
+    let Some(value) = message.get("images") else {
+        return Ok(Vec::new());
+    };
+    js_json::from_value(value)
+        .map_err(|error| ControlDbError::new(js_format!("Invalid images at {}: {}", context, error.to_string())))
+}
+
 pub(crate) fn runtime_mailbox_message_from_canonical_row(
     row: &RuntimeMailboxRow,
     message: &JsObject,
@@ -133,15 +152,7 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
     let context = js_format!("multi_agent_mailbox_messages:{}#{}", row.session_path, row.message_id);
     let text = |key: &str| require_native_string_field(message, key, &context);
     let optional_text = |key: &str| message.get(key).and_then(JsValue::as_string).cloned();
-    let thread_id = match message.get("threadId") {
-        Some(value) => {
-            let Some(thread_id) = value.as_string() else {
-                return Err(ControlDbError::new(js_format!("Invalid threadId at {}", context)));
-            };
-            Some(thread_id.clone())
-        }
-        None => None,
-    };
+    let thread_id = parse_mailbox_thread_id(message, &context)?;
     Ok(RuntimeMailboxMessage {
         id: row.id,
         recipient: RuntimeMailboxAddress {
@@ -155,6 +166,7 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
         sender_host: optional_text("senderHost"),
         kind: to_runtime_mailbox_message_kind(text("kind")?),
         body: text("body")?.clone(),
+        images: parse_mailbox_images(message, &context)?,
         thread_id,
         file_refs: parse_file_refs(message.get("fileRefs"), &context)?
             .map(|refs| js_json::to_value(&refs))

@@ -125,6 +125,7 @@ pub fn send_remote_supervisor_cancel(
     route: &SupervisorReplyRoute,
     reason: &JsString,
     local_answers: Option<&JsObject>,
+    images: &[crate::core::session_control_db::QuestionAnswerImage],
 ) -> Result<i64, ControlDbError> {
     let host = supervisor
         .host
@@ -137,6 +138,7 @@ pub fn send_remote_supervisor_cancel(
         route,
         reason,
         local_answers,
+        images,
     )
 }
 
@@ -173,12 +175,13 @@ pub fn cancel_submitted_supervisor_request(
     route: &SupervisorReplyRoute,
     reason: &JsString,
     local_answers: Option<&JsObject>,
+    images: &[crate::core::session_control_db::QuestionAnswerImage],
 ) -> Result<(), ControlDbError> {
     if is_remote_host(supervisor.host.as_ref()) {
-        send_remote_supervisor_cancel(control_db_path, supervisor, route, reason, local_answers)?;
+        send_remote_supervisor_cancel(control_db_path, supervisor, route, reason, local_answers, images)?;
         return Ok(());
     }
-    if cancel_supervisor_request_by_route(control_db_path, route, reason, local_answers)? {
+    if cancel_supervisor_request_by_route(control_db_path, route, reason, local_answers, images)? {
         notify_supervisor_request(control_db_path);
     }
     Ok(())
@@ -233,7 +236,13 @@ fn ingest_supervisor_cancel_mail(
     let route = read_route(body.get("replyTo"), message_id)?;
     let reason = required_string(&body, "reason").map_err(|_| malformed_mail(message_id))?;
     let local_answers = read_local_answers(&body, message_id)?;
-    if cancel_supervisor_request_by_route(control_db_path, &route, &reason, local_answers.as_ref())? {
+    let images: Vec<crate::core::session_control_db::QuestionAnswerImage> = body
+        .get("images")
+        .map(js_json::from_value)
+        .transpose()
+        .map_err(|error| ControlDbError::new(error.to_string()))?
+        .unwrap_or_default();
+    if cancel_supervisor_request_by_route(control_db_path, &route, &reason, local_answers.as_ref(), &images)? {
         notify_supervisor_request(control_db_path);
     }
     Ok(true)

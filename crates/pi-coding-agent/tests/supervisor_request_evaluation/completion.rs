@@ -151,8 +151,14 @@ async fn cancelled_and_preempted_requests_do_not_reply() {
     let fixture = Fixture::new();
     fixture.post(SupervisorRequestKind::GoalIdleReview, true);
     let request = fixture.claim();
-    cancel_supervisor_request_by_route(&fixture.database, &fixture.route, &"fixture cancellation".into(), None)
-        .unwrap();
+    cancel_supervisor_request_by_route(
+        &fixture.database,
+        &fixture.route,
+        &"fixture cancellation".into(),
+        None,
+        &[],
+    )
+    .unwrap();
     let stored = fixture.evaluate(request, evaluator(Ok(raw.clone()))).await;
     assert_eq!(stored.status, SupervisorRequestStatus::Cancelled);
     fixture.assert_no_reply();

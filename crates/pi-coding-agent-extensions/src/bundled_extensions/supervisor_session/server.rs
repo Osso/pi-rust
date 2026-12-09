@@ -8,17 +8,15 @@ use pi_agent_core::agent::AgentMessage;
 use pi_ai::types::{AssistantContent, StopReason};
 use pi_coding_agent_core::config::get_agent_dir;
 use pi_coding_agent_core::core::session_control_db::{
-    ControlDbError, SupervisorReplyRoute, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus,
-    answer_escalated_question, claim_next_supervisor_request, has_pending_supervisor_approval_request,
-    list_question_requests, read_supervisor_request, recover_supervisor_requests,
+    ControlDbError, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus, claim_next_supervisor_request,
+    has_pending_supervisor_approval_request, list_question_requests, read_supervisor_request,
+    recover_supervisor_requests,
 };
 use pi_coding_agent_core::core::session_manager::{KnownSessionEntry, SessionEntry};
 use pi_coding_agent_core::core::tools::ask_questions::{
     Question, ask_questions_in_ui, desktop_notification_session, validate_questions,
 };
-use pi_coding_agent_core::supervisor::mail::{
-    deliver_supervisor_mail, ingest_supervisor_request_mail, send_supervisor_reply,
-};
+use pi_coding_agent_core::supervisor::mail::{deliver_supervisor_mail, ingest_supervisor_request_mail};
 use pi_coding_agent_core::supervisor::request_evaluation::{
     SupervisorFeedbackSender, SupervisorInstructionReviewer, apply_supervisor_instruction_veto,
     create_supervisor_instruction_evaluator, create_supervisor_instruction_reviewer,
@@ -296,7 +294,7 @@ impl SupervisorSessionServer {
                     &control_db_path,
                     &supervisor_session_id,
                     request_id,
-                    &panel.answers,
+                    &panel,
                     ui.as_ref(),
                 ),
                 Ok(_) => {}
@@ -633,58 +631,26 @@ fn send_escalated_question_answer(
     control_db_path: &JsString,
     supervisor_session_id: &JsString,
     request_id: i64,
-    answers: &JsValue,
+    panel: &crate::core::tools::ask_questions::AskQuestionsPanelResult,
     ui: &dyn crate::core::extensions::types::ExtensionUiContext,
 ) {
-    let result = (|| -> Result<(), JsString> {
-        let answers_object = answers
-            .as_object()
-            .ok_or_else(|| JsString::from("answers are not an object"))?;
-        let Some(answered) = answer_escalated_question(control_db_path.clone(), request_id, answers_object)
-            .map_err(|error| error.message().clone())?
-        else {
-            return Ok(());
-        };
-        let Some(reply_to) = answered.reply_to else {
-            return Ok(());
-        };
-        let route = js_json::from_value::<SupervisorReplyRoute>(&reply_to)
-            .map_err(|error| JsString::from(error.to_string()))?;
-        let reply = question_answer_reply(answers);
-        send_supervisor_reply(control_db_path, supervisor_session_id, &route, &reply)
-            .map(|_| ())
+    let result = panel
+        .answers
+        .as_object()
+        .ok_or_else(|| JsString::from("answers are not an object"))
+        .and_then(|answers| {
+            pi_coding_agent_core::core::question_answers::answer_question_as_user(
+                control_db_path,
+                supervisor_session_id,
+                request_id,
+                answers,
+                &panel.images,
+            )
             .map_err(|error| error.message().clone())
-    })();
+        });
     if let Err(error) = result {
         notify_ui_error(ui, &js_format!("Escalated question {} failed: {}", request_id, error));
     }
-}
-
-fn question_answer_reply(answers: &JsValue) -> JsObject {
-    let mut mapped_answers = JsObject::new();
-    if let Some(answers) = answers.as_object() {
-        for (question, answer) in js_json::object_entries_lossless(answers) {
-            mapped_answers.insert(
-                question.clone(),
-                JsValue::object([
-                    ("answer", answer.clone()),
-                    ("reason", JsValue::String(JsString::default())),
-                ]),
-            );
-        }
-    }
-    JsObject::from([
-        ("requestKind".into(), JsValue::String("question".into())),
-        (
-            "response".into(),
-            JsValue::object([
-                ("kind", JsValue::String("answer".into())),
-                ("answers", JsValue::Object(mapped_answers)),
-                ("answeredBy", JsValue::String("user".into())),
-            ]),
-        ),
-        ("answeredBy".into(), JsValue::String("user".into())),
-    ])
 }
 
 fn notify_ui_error(ui: &dyn crate::core::extensions::types::ExtensionUiContext, message: &JsString) {
@@ -699,53 +665,4 @@ fn control_db_error(error: ControlDbError) -> HandlerError {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn question_answer_reply_wraps_each_user_answer() {
-        let answers = JsValue::object([("Which runner?", JsValue::String("vitest".into()))]);
-
-        let reply = question_answer_reply(&answers);
-        let response = reply
-            .get("response")
-            .and_then(JsValue::as_object)
-            .expect("question response object");
-        let answers = response
-            .get("answers")
-            .and_then(JsValue::as_object)
-            .expect("wrapped answers object");
-        let answer = answers
-            .get("Which runner?")
-            .and_then(JsValue::as_object)
-            .expect("question answer object");
-
-        assert_eq!(
-            reply.get("requestKind").and_then(JsValue::as_string),
-            Some(&JsString::from("question"))
-        );
-        assert_eq!(
-            response.get("kind").and_then(JsValue::as_string),
-            Some(&JsString::from("answer"))
-        );
-        assert_eq!(
-            response.get("answeredBy").and_then(JsValue::as_string),
-            Some(&JsString::from("user"))
-        );
-        assert_eq!(
-            answer.get("answer").and_then(JsValue::as_string),
-            Some(&JsString::from("vitest"))
-        );
-        assert_eq!(
-            answer.get("reason").and_then(JsValue::as_string),
-            Some(&JsString::default())
-        );
-        assert_eq!(
-            reply.get("answeredBy").and_then(JsValue::as_string),
-            Some(&JsString::from("user"))
-        );
-    }
 }

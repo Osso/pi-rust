@@ -29,6 +29,11 @@ The question tools support local user questions and child-parent question relay.
 - [x] Preserve malformed/unchecked answer payload cast behavior.
 - [x] The TUI panel shows control characters in question text, headers, option labels, descriptions and the answer summary as spaces (line feeds in the question body stay); returned answers keep the raw labels (`ask_questions_tool::panel_blanks_control_characters_in_question_text`).
 
+- [x] In a free-text answer or Other, the configured `app.clipboard.pasteImage` key appends `[image N]` and attaches the normalized screenshot; an empty clipboard leaves text unchanged and shows a warning. Keep up to four attachments per answer and discard an unsubmitted Other draft (`blocking_question_screenshot_reaches_tool_content`, `question_paste_without_image_keeps_text_and_reports_warning`, `question_other_limits_screenshots_and_discards_cancelled_draft`; user request 2026-12-09).
+- [x] Blocking answers return image content blocks after the answer text, with question labels; Supervisor replies preserve the images (`blocking_question_screenshot_reaches_tool_content`, `supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata`, `escalated_user_screenshot_reaches_asking_tool`; user request 2026-12-09).
+- [x] Queued answers carry images through the mailbox into the recipient's user message (`nonblocking_answers_and_cancellation_arrive_via_correlated_inbox`, `queued_question_screenshot_reaches_user_message`, `two_spokes_forward_mail_replies_and_channels_without_echo`; user request 2026-12-09).
+- [x] The inline TUI routes pasted Other screenshots to the asking model (`question_other_pastes_screenshot_into_tool_content`; user request 2026-12-09).
+
 ## How it works
 
 - [Core traceability](../porting/traceability/ask-questions.md)
@@ -64,11 +69,15 @@ Paths above are relative to `crates/pi-coding-agent/`.
 
 ## Known gaps (current cycle)
 
+- [x] Three independent screenshot mutations (wrong question association at persistence, omitted mailbox sidecar, omitted mailbox user-message images) fail their corresponding regression tests. Sources restored (user request 2026-12-09).
+
 - [x] Five production mutants are killed by behavioral failures; all source restored.
 - [x] Lone-surrogate text/details: result text is `JsString` and details are lossless `JsValue` (`lossless_session::question_parser_and_answer_results_keep_raw_units_and_metadata`, `raw_queue_tests::queued_answer_body_keeps_raw_request_question_and_answer_units`); the panel-rendering mismatch is closed. See [panel traceability](../porting/traceability/ask-questions-panel.md#e731bb033-line-formatting-and-editor-label-re-pin). This is not a typed-core exclusion.
 - [x] Late-reply 500ms poll and inactive/unavailable/parent-transport failure fixtures pass.
 
 ## Out of scope
+
+- RPC dialog clients (including `pi server` attached RPC clients) and `pi control questions` remain text-only. Clipboard image reads occur only on the machine running a native TUI.
 
 - Generic session labeling for non-question desktop notifications is owned by core-modes; this contract covers the explicit ask-questions session context. Live desktop/control state; every test runs through the mandatory Cargo isolation runner.
 - Whole agents runtime parity is not implied by exact registration metadata.

@@ -204,6 +204,20 @@ pub struct RuntimeMailboxAddress {
     pub session_id: JsString,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionAnswerImage {
+    pub question: JsString,
+    pub mime_type: String,
+    pub data: String,
+}
+
+impl QuestionAnswerImage {
+    pub fn content(&self) -> pi_ai::types::ImageContent {
+        pi_ai::types::ImageContent::new(self.data.clone(), self.mime_type.clone())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeMailboxMessage {
@@ -214,6 +228,8 @@ pub struct RuntimeMailboxMessage {
     pub sender_host: Option<JsString>,
     pub kind: RuntimeMailboxMessageKind,
     pub body: JsString,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<QuestionAnswerImage>,
     /// Stored thread identity; lifecycle notices use `agent-completed:`, `agent-failed:` and `agent-waiting-for-input:`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<JsString>,

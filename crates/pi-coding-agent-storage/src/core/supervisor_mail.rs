@@ -119,6 +119,7 @@ pub fn queue_remote_supervisor_cancel(
     route: &SupervisorReplyRoute,
     reason: &JsString,
     local_answers: Option<&JsObject>,
+    images: &[crate::core::session_control_db::QuestionAnswerImage],
 ) -> Result<i64, ControlDbError> {
     let mut body = JsObject::new();
     body.insert("type".into(), JsValue::String("supervisor_cancel".into()));
@@ -129,6 +130,12 @@ pub fn queue_remote_supervisor_cancel(
     body.insert("reason".into(), JsValue::String(reason.clone()));
     if let Some(local_answers) = local_answers {
         body.insert("localAnswers".into(), JsValue::Object(local_answers.clone()));
+        if !images.is_empty() {
+            body.insert(
+                "images".into(),
+                js_json::to_value(images).map_err(|error| ControlDbError::new(error.to_string()))?,
+            );
+        }
     }
     enqueue_mail(
         control_db_path,

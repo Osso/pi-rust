@@ -26,8 +26,12 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 #[derive(Default)]
-struct Backend(std::sync::atomic::AtomicUsize);
+struct Backend(std::sync::atomic::AtomicUsize, Option<pi_ai::types::ImageContent>);
 impl ExtensionUiTuiBackend for Backend {
+    fn read_clipboard_image(&self) -> Result<pi_ai::types::ImageContent, JsString> {
+        self.1.clone().ok_or_else(|| "No image in clipboard".into())
+    }
+
     fn request_component_render(&self, _identity: usize) {}
     fn create_fixed_cell(&self) -> Rc<dyn pi_tui::components::editor::EditorFixedCell> {
         panic!("no editor")
@@ -61,6 +65,7 @@ struct Ui {
     scripts: Mutex<VecDeque<Result<Vec<JsString>, JsString>>>,
     seen: Mutex<Vec<JsString>>,
     width: usize,
+    clipboard: Option<pi_ai::types::ImageContent>,
 }
 impl Ui {
     fn new(scripts: Vec<Result<Vec<JsString>, JsString>>) -> Arc<Self> {
@@ -68,6 +73,7 @@ impl Ui {
             scripts: Mutex::new(scripts.into()),
             seen: Mutex::new(Vec::new()),
             width: 80,
+            clipboard: None,
         })
     }
 }
@@ -97,7 +103,7 @@ impl ExtensionUiContext for Ui {
             let output = result.clone();
             let component = factory(
                 ExtensionUiFactoryContext {
-                    tui: ExtensionUiTui::new(Arc::new(Backend::default())),
+                    tui: ExtensionUiTui::new(Arc::new(Backend(Default::default(), self.clipboard.clone()))),
                     theme: self.theme().unwrap().into(),
                     keybindings: pi_coding_agent::core::keybindings::KeybindingsManager::new(Vec::new(), None),
                 },
@@ -132,6 +138,73 @@ async fn ctx(ui: Arc<Ui>) -> ExtensionContext {
         .build()
         .await
         .1
+}
+
+#[tokio::test]
+async fn blocking_question_screenshot_reaches_tool_content() {
+    let mut ui = Ui::new(vec![keys(&["\x16", "\r"])]);
+    Arc::get_mut(&mut ui).unwrap().clipboard = Some(pi_ai::types::ImageContent::new("aW1hZ2U=", "image/png"));
+    let result = AskQuestionsTool::new()
+        .execute(
+            "image-answer".into(),
+            json!({"blocking":true,"questions":[{"question":"Screenshot?"}]}),
+            None,
+            None,
+            Some(ctx(ui).await),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.details.unwrap()["answers"]["Screenshot?"], json!("[image 1]"));
+    assert!(result.content.iter().any(|block| matches!(block,
+        pi_ai::types::TextOrImageContent::Image(image) if image.data == "aW1hZ2U=" && image.mime_type == "image/png"
+    )));
+}
+
+#[tokio::test]
+async fn question_paste_without_image_keeps_text_and_reports_warning() {
+    let ui = Ui::new(vec![keys(&["typed answer", "\x16", "\r"])]);
+    let result = AskQuestionsTool::new()
+        .execute(
+            "no-image".into(),
+            json!({"blocking":true,"questions":[{"question":"Screenshot?"}]}),
+            None,
+            None,
+            Some(ctx(ui.clone()).await),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.details.unwrap()["answers"]["Screenshot?"], json!("typed answer"));
+    assert_eq!(result.content.len(), 1);
+    assert!(
+        ui.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|frame| frame.contains("No image in clipboard"))
+    );
+}
+
+#[tokio::test]
+async fn question_other_limits_screenshots_and_discards_cancelled_draft() {
+    let mut ui = Ui::new(vec![keys(&[
+        "\x1b[B", "\x1b[B", "\r", "\x16", "\x16", "\x16", "\x16", "\x16", "\x1b", "\r", "\x16", "\r",
+    ])]);
+    Arc::get_mut(&mut ui).unwrap().clipboard = Some(pi_ai::types::ImageContent::new("aW1hZ2U=", "image/png"));
+    let result = AskQuestionsTool::new().execute(
+        "other".into(), json!({"blocking":true,"questions":[{"question":"Screenshot?","options":[{"label":"One"},{"label":"Two"}]}]}),
+        None, None, Some(ctx(ui.clone()).await), None,
+    ).await.unwrap();
+    assert_eq!(result.details.unwrap()["answers"]["Screenshot?"], json!("[image 1]"));
+    assert_eq!(result.content.len(), 2);
+    assert!(
+        ui.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|frame| frame.contains("Maximum 4 images per answer"))
+    );
 }
 
 #[test]
@@ -324,7 +397,8 @@ async fn nonblocking_answers_and_cancellation_arrive_via_correlated_inbox() {
     let db = get_control_db_path(pi_js_compat::node_fs::decode_node_path((dir.path()).as_os_str()))
         .to_utf8()
         .expect("fixture control path is scalar");
-    let ui = Ui::new(vec![keys(&["answer", "\r"]), keys(&["\u{1b}"])]);
+    let mut ui = Ui::new(vec![keys(&["answer", "\x16", "\r"]), keys(&["\u{1b}"])]);
+    Arc::get_mut(&mut ui).unwrap().clipboard = Some(pi_ai::types::ImageContent::new("aW1hZ2U=", "image/png"));
     let controller = AbortController::new();
     controller.abort(None);
     let signal = controller.signal();
@@ -361,8 +435,11 @@ async fn nonblocking_answers_and_cancellation_arrive_via_correlated_inbox() {
     assert_eq!(messages[0].store_ref.message_id, "ask_questions:one");
     assert_eq!(
         messages[0].body,
-        "User answered questions (request one):\n- Free? → answer"
+        "User answered questions (request one):\n- Free? → answer [image 1]\nAttachment 1: Free?"
     );
+    assert_eq!(messages[0].images[0].data, "aW1hZ2U=");
+    assert_eq!(messages[0].images[0].question, "Free?");
+    assert!(messages[1].images.is_empty());
     assert_eq!(messages[1].body, "Questions cancelled (request two)\n");
     let session = JsString::from("session");
     assert_eq!(
@@ -453,7 +530,7 @@ async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
             Some(NotifyType::Info),
         )]
     );
-    let response = json!({"kind":"answer","answers":{"Question?":{"answer":"blue","reason":"evidence"}}});
+    let response = json!({"kind":"answer","answers":{"Question?":{"answer":"blue","reason":"evidence","images":[{"question":"Question?","data":"aW1hZ2U=","mimeType":"image/png"}]}}});
     answer_supervisor_question(&db, &request, &response);
     tokio::time::timeout(std::time::Duration::from_secs(5), ui.dismissed.notified())
         .await
@@ -468,9 +545,81 @@ async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
     assert_eq!(details["answers"]["Question?"], json!("blue (Supervisor: evidence)"));
     assert_eq!(details["answeredBy"], json!("supervisor"));
     assert_eq!(details["metadata"]["origin"], json!("question-test"));
+    assert!(
+        result
+            .content
+            .iter()
+            .any(|block| matches!(block, pi_ai::types::TextOrImageContent::Image(image) if image.data == "aW1hZ2U="))
+    );
     assert_eq!(
         read_supervisor_request(&db, request.id).unwrap().unwrap().status,
         SupervisorRequestStatus::Completed
+    );
+}
+
+#[tokio::test]
+async fn escalated_user_screenshot_reaches_asking_tool() {
+    use pi_coding_agent::core::question_answers::answer_question_as_user;
+    use pi_coding_agent::core::session_control_db::QuestionAnswerImage;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().to_str().unwrap();
+    let kb = directory.path().join("private-kb");
+    std::fs::create_dir_all(&kb).unwrap();
+    let _private_kb = PrivateKbEnv::set(&kb.to_str().unwrap().into()).await;
+    let db = get_control_db_path(root);
+    let session = JsString::from("main-session");
+    register_supervisor_mailbox(&db, &session);
+    let ui = Arc::new(PendingUi::default());
+    let context = tool_context::TestContextBuilder::new(root, tool_context::in_memory_session(root, &session))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .control_db_path(db.clone())
+        .settings_manager(supervisor_settings())
+        .build()
+        .await
+        .1;
+    let task = tokio::spawn(AskQuestionsTool::new().execute(
+        "escalated-image".into(),
+        json!({"blocking":true,"questions":[{"question":"Screenshot?"}]}),
+        None,
+        None,
+        Some(context),
+        None,
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.entered.notified())
+        .await
+        .unwrap();
+    let request = wait_for_question_request(&db).await;
+    answer_supervisor_question(&db, &request, &json!({"kind":"escalate","reason":"Ask user"}));
+    let image = QuestionAnswerImage {
+        question: "Screenshot?".into(),
+        mime_type: "image/png".into(),
+        data: "aW1hZ2U=".into(),
+    };
+    let answers = json!({"Screenshot?":"[image 1]"});
+    let stored = answer_question_as_user(
+        &db,
+        &"supervisor-session".into(),
+        request.id,
+        answers.as_object().unwrap(),
+        std::slice::from_ref(&image),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        stored.response.unwrap()["answers"]["Screenshot?"]["images"],
+        json!([image])
+    );
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.details.unwrap()["answeredBy"], json!("user"));
+    assert!(
+        result
+            .content
+            .contains(&pi_ai::types::TextOrImageContent::Image(image.content()))
     );
 }
 

@@ -299,7 +299,10 @@ fn question_panel_adapter_renders_and_returns_the_answer() {
             multi_select: None,
         }],
         ExtensionUiFactoryContext {
-            tui: ExtensionUiTui::new(Arc::new(QuestionPanelBackend { sender })),
+            tui: ExtensionUiTui::new(Arc::new(QuestionPanelBackend {
+                sender,
+                clipboard_reader: || Err("No image in clipboard".into()),
+            })),
             theme: ExtensionUiTheme::Active,
             keybindings: KeybindingsManager::new(Default::default(), None),
         },
@@ -323,6 +326,47 @@ fn question_panel_adapter_renders_and_returns_the_answer() {
             .and_then(|answers| answers.get(&JsString::from("Use which test runner?")))
             .and_then(JsValue::as_string),
         Some(&JsString::from("yes"))
+    );
+}
+
+#[test]
+fn question_panel_adapter_pastes_screenshot_in_free_text() {
+    use crate::core::tools::ask_questions::Question;
+    use pi_ai::types::ImageContent;
+    use pi_js_compat::js_json as json;
+    crate::modes::interactive::theme::init_theme(None, false).unwrap();
+    let (sender, _receiver) = channel();
+    let result = Rc::new(RefCell::new(None));
+    let result_callback = result.clone();
+    let panel = QuestionPanel::new(
+        vec![Question {
+            question: "What do you see?".into(),
+            header: None,
+            options: None,
+            multi_select: None,
+        }],
+        ExtensionUiFactoryContext {
+            tui: ExtensionUiTui::new(Arc::new(QuestionPanelBackend {
+                sender,
+                clipboard_reader: || Ok(ImageContent::new("aW1hZ2U=", "image/png")),
+            })),
+            theme: ExtensionUiTheme::Active,
+            keybindings: KeybindingsManager::new(Default::default(), None),
+        },
+        ExtensionUiDone::new(Rc::new(move |value| *result_callback.borrow_mut() = value)),
+    );
+    let mut component = QuestionPanelComponent { panel };
+    component.handle_input(&"\x16".into());
+    assert!(JsString::join(component.render(80), "\n").contains("[image 1]"));
+    component.handle_input(&"\r".into());
+    let result = result.borrow();
+    assert_eq!(
+        result.as_ref().unwrap()["answers"],
+        json!({"What do you see?":"[image 1]"})
+    );
+    assert_eq!(
+        result.as_ref().unwrap()["images"],
+        json!([{"question":"What do you see?","data":"aW1hZ2U=","mimeType":"image/png"}])
     );
 }
 

@@ -125,7 +125,7 @@ fn answer_question(
         }
     };
     let answers = parse_answers(&entry, &args[1..])?;
-    let outcome = answer_agent_question(center, &entry, &answers).map_err(CallbackError::from)?;
+    let outcome = answer_agent_question(center, &entry, &answers, &[]).map_err(CallbackError::from)?;
     dependencies.stdout(&encode_node_utf8(&js_format!(
         "{} {}\n",
         answer_outcome(outcome),

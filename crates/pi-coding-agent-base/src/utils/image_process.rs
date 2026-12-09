@@ -49,7 +49,7 @@ pub async fn process_image(bytes: &[u8], mime_type: &str, options: Option<Proces
     }
 }
 
-fn process_image_blocking(bytes: &[u8], mime_type: &str, options: ProcessImageOptions) -> ProcessImageResult {
+pub fn process_image_blocking(bytes: &[u8], mime_type: &str, options: ProcessImageOptions) -> ProcessImageResult {
     let Some(normalized) = normalize_image(bytes, mime_type) else {
         return ProcessImageResult::Omitted {
             message: "[Image omitted: could not be converted to a supported inline image format.]".to_owned(),

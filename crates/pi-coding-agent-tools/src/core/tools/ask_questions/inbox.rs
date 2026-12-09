@@ -44,7 +44,7 @@ pub(super) fn format_queued_result(request: &JsString, result: &PanelResult) -> 
         };
         JsString::from(prefix) + request + "):"
     };
-    title + "\n" + format_answers(&result.answers)
+    title + "\n" + format_answers(&result.answers) + image_labels(&result.images)
 }
 
 /// Returns the request ID for a reply written by this session's own queued question tool.
@@ -82,8 +82,8 @@ pub(super) async fn deliver_queued(
     request: &JsString,
     pending: impl Future<Output = Result<PanelResult, CallbackError>>,
 ) -> Result<(), CallbackError> {
-    let body = match pending.await {
-        Ok(result) => format_queued_result(request, &result),
+    let (body, images) = match pending.await {
+        Ok(result) => (format_queued_result(request, &result), result.images),
         Err(error) => {
             let body = js_format!(
                 "Questions failed (request {}): {}",
@@ -91,10 +91,14 @@ pub(super) async fn deliver_queued(
                 error.error_or_string_message()?
             );
             ui.notify(&body, Some(NotifyType::Error))?;
-            body
+            (body, Vec::new())
         }
     };
     let message_id = js_format!("ask_questions:{}", request);
+    let mut message = json!({"body":body,"id":message_id,"kind":"reply","status":"pending","fromAgentId":"main","toAgentId":target.recipient.agent_id.as_ref().cloned().unwrap_or_else(|| "main".into())});
+    if !images.is_empty() {
+        message["images"] = json::to_value(&images).map_err(|error| CallbackError::new(error.to_string()))?;
+    }
     let input = EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: None,
         recipient: target.recipient.clone(),
@@ -108,7 +112,7 @@ pub(super) async fn deliver_queued(
             session_path: target.path,
         },
         updated_at: None,
-        message: json!({"body":body,"id":message_id,"kind":"reply","status":"pending","fromAgentId":"main","toAgentId":target.recipient.agent_id.as_ref().cloned().unwrap_or_else(|| "main".into())}),
+        message,
     };
     if let Err(error) = enqueue_stored_runtime_mailbox_message(&target.db, &input) {
         let message = js_format!(

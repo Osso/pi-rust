@@ -102,6 +102,9 @@ pub trait ExtensionUiComponent {
 
 /// Backend behind the [`ExtensionUiTui`] handle passed to factories.
 pub trait ExtensionUiTuiBackend: Send + Sync {
+    fn read_clipboard_image(&self) -> Result<pi_ai::types::ImageContent, JsString> {
+        Err("No image in clipboard".into())
+    }
     /// `TUI.fullRedraws`, available only on the owning renderer's UI thread.
     fn full_redraws(&self) -> Option<usize> {
         None
@@ -132,6 +135,10 @@ pub struct ExtensionUiTui {
 impl ExtensionUiTui {
     pub fn new(backend: Arc<dyn ExtensionUiTuiBackend>) -> Self {
         Self { backend }
+    }
+
+    pub fn read_clipboard_image(&self) -> Result<pi_ai::types::ImageContent, JsString> {
+        self.backend.read_clipboard_image()
     }
 
     pub fn full_redraws(&self) -> Option<usize> {

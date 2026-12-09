@@ -197,6 +197,7 @@ async fn wait_for_request_reply(
                     route,
                     &SUPERVISOR_REQUEST_CANCELLED_REASON.into(),
                     None,
+                    &[],
                 ).map_err(database_error)?;
                 return Ok(cancelled());
             }

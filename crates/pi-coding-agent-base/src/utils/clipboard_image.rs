@@ -109,6 +109,30 @@ pub fn read_clipboard_image(
     }))
 }
 
+/// Read and normalize a screenshot on the UI owner thread.
+pub fn read_processed_clipboard_image() -> Result<pi_ai::types::ImageContent, JsString> {
+    use crate::utils::image_process::{ProcessImageOptions, ProcessImageResult, process_image_blocking};
+    use crate::utils::image_resize_core::ImageResizeOptions;
+    // A question request may contain 16 images. Keep the encoded total under the 64 MiB hub frame limit.
+    const MAX_QUESTION_IMAGE_BYTES: u64 = 3 * 1024 * 1024;
+    let environment = ClipboardEnvironment::from_process();
+    let native = crate::utils::clipboard_native::clipboard();
+    let image = read_clipboard_image(&environment, native.as_deref())
+        .map_err(|error| JsString::from(error.to_string()))?
+        .ok_or_else(|| JsString::from("No image in clipboard"))?;
+    let options = ProcessImageOptions {
+        resize_options: Some(ImageResizeOptions {
+            max_bytes: Some(MAX_QUESTION_IMAGE_BYTES),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    match process_image_blocking(&image.bytes, &encode_node_utf8(&image.mime_type), options) {
+        ProcessImageResult::Processed { data, mime_type, .. } => Ok(pi_ai::types::ImageContent::new(data, mime_type)),
+        ProcessImageResult::Omitted { message } => Err(message.into()),
+    }
+}
+
 /// Clipboard conversion does not apply EXIF rotation.
 fn convert_to_png(bytes: &[u8]) -> Option<Vec<u8>> {
     let image = decode_image(bytes).ok()?;

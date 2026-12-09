@@ -78,6 +78,7 @@ mod delivery_lossless_tests {
                 sender_host: None,
                 kind: RuntimeMailboxMessageKind::Reply,
                 body: js_json::stringify_lossless(&payload).into(),
+                images: Vec::new(),
                 thread_id: None,
                 file_refs: None,
                 target_checkpoint: None,

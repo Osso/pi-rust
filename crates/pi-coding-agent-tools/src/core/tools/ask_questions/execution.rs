@@ -142,5 +142,14 @@ fn format_blocking_question_result(params: &JsValue, result: PanelResult) -> Age
         JsString::from(answerer) + " answered questions:\n" + answers_text
     };
     let answered_by = result.answered_by.clone();
-    question_result_with_answerer(params, text, &result.answers, result.cancelled, answered_by.as_ref())
+    let text = text + image_labels(&result.images);
+    let mut tool_result =
+        question_result_with_answerer(params, text, &result.answers, result.cancelled, answered_by.as_ref());
+    tool_result.content.extend(
+        result
+            .images
+            .iter()
+            .map(|image| pi_ai::types::TextOrImageContent::Image(image.content())),
+    );
+    tool_result
 }

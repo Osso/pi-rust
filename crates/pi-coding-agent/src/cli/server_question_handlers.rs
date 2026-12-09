@@ -297,7 +297,7 @@ fn answer_open_question(
     question_id: &JsString,
     answers: &JsObject,
 ) -> Result<JsObject, JsString> {
-    answer_agent_question(center, entry, answers).map_err(|error| error.message().clone())?;
+    answer_agent_question(center, entry, answers, &[]).map_err(|error| error.message().clone())?;
     let updated = list_question_entries(center).map_err(|error| error.message().clone())?;
     Ok(find_agent_question(&updated, question_id)
         .map_or_else(|| answered_question_fallback(entry, answers), make_question_summary))

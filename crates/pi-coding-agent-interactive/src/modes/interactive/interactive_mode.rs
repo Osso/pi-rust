@@ -781,6 +781,8 @@ fn spawn_mode_action(action: impl Future<Output = ()> + 'static) -> tokio::sync:
 /// Shared, thread-safe counters used by the extension UI bridge.
 pub struct UiShared {
     owner_thread: std::thread::ThreadId,
+    #[cfg(test)]
+    question_clipboard_image: std::sync::Mutex<Option<pi_ai::types::ImageContent>>,
     rows: std::sync::atomic::AtomicUsize,
     columns: std::sync::atomic::AtomicUsize,
 }
@@ -789,6 +791,8 @@ impl UiShared {
     fn new() -> Self {
         Self {
             owner_thread: std::thread::current().id(),
+            #[cfg(test)]
+            question_clipboard_image: std::sync::Mutex::new(None),
             rows: std::sync::atomic::AtomicUsize::new(24),
             columns: std::sync::atomic::AtomicUsize::new(80),
         }

@@ -53,13 +53,21 @@ impl SupervisorQuestionState {
             self.stop_watcher().await
         } else {
             let local_answers = local_question_answers(result)?;
-            self.withdraw(local_answers.as_ref()).await
+            let images = result
+                .filter(|result| !result.cancelled)
+                .map(|result| result.images.as_slice())
+                .unwrap_or_default();
+            self.withdraw(local_answers.as_ref(), images).await
         };
         self.completion = Some(outcome.clone());
         outcome
     }
 
-    async fn withdraw(&mut self, local_answers: Option<&JsObject>) -> Result<(), CallbackError> {
+    async fn withdraw(
+        &mut self,
+        local_answers: Option<&JsObject>,
+        images: &[crate::core::session_control_db::QuestionAnswerImage],
+    ) -> Result<(), CallbackError> {
         let watcher_result = self.stop_watcher().await;
         if local_answers.is_some() {
             mark_supervisor_question_answered_locally(&self.route);
@@ -70,6 +78,7 @@ impl SupervisorQuestionState {
             &self.route,
             &WITHDRAWN_REASON.into(),
             local_answers,
+            images,
         )
         .map_err(|error| CallbackError::new(error.message().clone()));
         match (watcher_result, cancellation_result) {
@@ -322,10 +331,19 @@ fn read_question_reply(reply: &SupervisorReply) -> Result<Option<PanelResult>, C
         .cloned()
         .unwrap_or_else(|| "supervisor".into());
     let formatted_answers = format_question_answer_map(answer_values, &answered_by)?;
+    let mut images = Vec::new();
+    for answer in answer_values.values() {
+        if let Some(value) = answer.get("images") {
+            let attachments: Vec<crate::core::session_control_db::QuestionAnswerImage> =
+                js_json::from_value(value).map_err(|error| CallbackError::new(error.to_string()))?;
+            images.extend(attachments);
+        }
+    }
     Ok(Some(PanelResult {
         answers: JsValue::Object(formatted_answers),
         cancelled: false,
         answered_by: Some(answered_by),
+        images,
     }))
 }
 
