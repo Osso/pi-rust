@@ -428,42 +428,7 @@ async fn wait_for_detached_pyrun_settlement(
     }));
     let pending: PendingRequests = Arc::new(Mutex::new(std::collections::HashMap::new()));
     let evaluation_settled = AbortController::new();
-    let dispatch_pi_request = {
-        let manifest = manifest.clone();
-        let control = Arc::clone(&control);
-        let pending = Arc::clone(&pending);
-        let evaluation_settled = evaluation_settled.clone();
-        Arc::new(move |request: super::runner::PiRequest| {
-            let manifest = manifest.clone();
-            let control = Arc::clone(&control);
-            let pending = Arc::clone(&pending);
-            let evaluation_settled = evaluation_settled.clone();
-            let identity = control
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .identity
-                .clone();
-            let future: BoxFuture<'static, Result<Option<Value>, crate::core::extensions::types::HandlerError>> =
-                Box::pin(async move {
-                    match identity {
-                        Some(identity) => {
-                            dispatch_detached_pyrun_bridge_request(&manifest, &identity, pending, request)
-                                .await
-                                .map_err(crate::core::extensions::types::HandlerError::from)
-                        }
-                        None => dispatch_foreground_pyrun_bridge_request(
-                            &manifest,
-                            pending,
-                            request,
-                            &evaluation_settled.signal(),
-                        )
-                        .await
-                        .map_err(crate::core::extensions::types::HandlerError::from),
-                    }
-                });
-            future
-        })
-    };
+    let dispatch_pi_request = pi_bridge_dispatcher(manifest, &control, &pending, &evaluation_settled);
     let settled = async move {
         let result = runner
             .evaluate(
@@ -497,25 +462,64 @@ async fn wait_for_detached_pyrun_settlement(
         };
         if let Some(result) = result {
             let control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            return Ok(match result {
-                Ok(result) => PyrunSettlement {
-                    cancel: control.cancel.clone(),
-                    identity: control.identity.clone(),
-                    result: Some(result),
-                    error: None,
-                },
-                Err(error) => PyrunSettlement {
-                    cancel: control.cancel.clone(),
-                    identity: control.identity.clone(),
-                    result: None,
-                    error: Some(error),
-                },
+            let (result, error) = match result {
+                Ok(result) => (Some(result), None),
+                Err(error) => (None, Some(error)),
+            };
+            return Ok(PyrunSettlement {
+                cancel: control.cancel.clone(),
+                identity: control.identity.clone(),
+                result,
+                error,
             });
         }
         if let Some(identity) = identity {
             apply_detached_pyrun_runtime_commands(manifest, &control, &pending, &abort, &identity)?;
         }
     }
+}
+
+/// Routes `pi.*` bridge requests: through the detached bridge once the job is activated,
+/// otherwise to the foreground session. The route is chosen when each request arrives.
+fn pi_bridge_dispatcher(
+    manifest: &DetachedPyrunLaunchManifest,
+    control: &Arc<Mutex<ControlState>>,
+    pending: &PendingRequests,
+    evaluation_settled: &AbortController,
+) -> super::runner::PyrunPiRequestHandler {
+    let manifest = manifest.clone();
+    let control = Arc::clone(control);
+    let pending = Arc::clone(pending);
+    let evaluation_settled = evaluation_settled.clone();
+    Arc::new(move |request: super::runner::PiRequest| {
+        let manifest = manifest.clone();
+        let pending = Arc::clone(&pending);
+        let evaluation_settled = evaluation_settled.clone();
+        let identity = control
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .identity
+            .clone();
+        let future: BoxFuture<'static, Result<Option<Value>, crate::core::extensions::types::HandlerError>> =
+            Box::pin(async move {
+                let result = match identity {
+                    Some(identity) => {
+                        dispatch_detached_pyrun_bridge_request(&manifest, &identity, pending, request).await
+                    }
+                    None => {
+                        dispatch_foreground_pyrun_bridge_request(
+                            &manifest,
+                            pending,
+                            request,
+                            &evaluation_settled.signal(),
+                        )
+                        .await
+                    }
+                };
+                result.map_err(crate::core::extensions::types::HandlerError::from)
+            });
+        future
+    })
 }
 
 fn apply_detached_pyrun_runtime_commands(
