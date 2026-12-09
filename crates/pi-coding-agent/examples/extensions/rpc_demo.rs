@@ -14,9 +14,9 @@ static SUDO: LazyLock<JsRegex> = LazyLock::new(|| JsRegex::with_flags(r"\bsudo\b
 
 pub fn rpc_demo_extension(pi: &ExtensionApi, turns: Arc<AtomicU64>) -> Result<(), HandlerError> {
     register_lifecycle(pi, turns)?;
-    pi.on_tool_call(|event, ctx| {
+    pi.register_tool_gate(Arc::new(|event, ctx| {
         Box::pin(confirm_dangerous(event, ctx)) as BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>>
-    })?;
+    }) as ToolGateHandle)?;
     pi.on_session_before_switch(|event, ctx| {
         Box::pin(confirm_clear(event, ctx))
             as BoxFuture<'static, Result<Option<SessionBeforeSwitchResult>, HandlerError>>

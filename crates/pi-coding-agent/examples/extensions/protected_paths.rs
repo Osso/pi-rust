@@ -2,8 +2,9 @@
 use pi_coding_agent::core::extensions::*;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsValue;
+use std::sync::Arc;
 pub fn protected_paths_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    pi.on_tool_call(
+    pi.register_tool_gate(Arc::new(
         |event: ToolCallEvent,
          ctx: ExtensionContext|
          -> BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>> {
@@ -35,6 +36,6 @@ pub fn protected_paths_extension(pi: &ExtensionApi) -> Result<(), HandlerError> 
                 }))
             })
         },
-    )
-    .map_err(HandlerError::new)
+    ) as ToolGateHandle)
+        .map_err(HandlerError::new)
 }

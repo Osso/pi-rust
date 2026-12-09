@@ -1,3 +1,5 @@
+#[path = "../examples/extensions/permission_gate.rs"]
+mod permission_gate;
 #[path = "../examples/extensions/protected_paths.rs"]
 mod protected_paths;
 
@@ -69,7 +71,7 @@ async fn live_tool_hooks_classify_builtin_write() {
     let result_sink = Arc::clone(&results);
     let fixture = bound_session(
         cwd.path(),
-        json!({"approvalPolicy": "on-request", "approvalPreset": "ask-me"}),
+        json!({"approvalPreset": "auto-approve"}),
         &["write".to_owned()],
         ExtensionBindings::default(),
         move |api| {
@@ -128,6 +130,58 @@ async fn live_tool_hooks_classify_builtin_write() {
         ))],
     );
     assert_eq!(std::fs::read_to_string(cwd.path().join("safe.txt")).unwrap(), "fixture");
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn permission_gate_blocks_dangerous_bash_without_ui_under_auto_approve() {
+    let cwd = tempfile::tempdir().expect("test cwd");
+    let fixture = bound_session(
+        cwd.path(),
+        json!({"approvalPreset": "auto-approve"}),
+        &["bash".to_owned()],
+        ExtensionBindings::default(),
+        |api| permission_gate::permission_gate_extension(api).expect("register permission gate"),
+    )
+    .await;
+    // Short-circuit the command if the guard regresses, so sudo never runs.
+    let call = faux_tool_call(
+        "bash",
+        pi_js_compat::js_json!({"command": "true || sudo rm"})
+            .into_object()
+            .expect("bash arguments"),
+        Some("dangerous".to_owned()),
+    );
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            vec![call],
+            FauxAssistantMessageOptions {
+                stop_reason: Some(StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+    fixture
+        .session
+        .prompt("Run the command", Default::default())
+        .await
+        .unwrap();
+
+    let messages = fixture.session.messages();
+    let result = messages
+        .iter()
+        .filter_map(AgentMessage::as_tool_result)
+        .find(|result| result.tool_call_id == "dangerous")
+        .expect("dangerous bash result");
+    assert!(result.is_error);
+    assert_eq!(
+        result.content,
+        [TextOrImageContent::Text(TextContent::new(
+            "Dangerous command blocked (no UI for confirmation)"
+        ))],
+    );
     fixture.session.dispose();
 }
 

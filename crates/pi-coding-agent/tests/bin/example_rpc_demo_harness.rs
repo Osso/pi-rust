@@ -51,7 +51,7 @@ async fn run_fixture_event(
         .is_some_and(|kind| *kind == "tool_call")
     {
         let mut event = js_json::from_value(&input).unwrap();
-        js_json::to_value(&runner.emit_tool_call(&mut event).await?).unwrap()
+        js_json::to_value(&runner.emit_tool_gates(&mut event).await?).unwrap()
     } else {
         let mut event = js_json::from_value(&input).unwrap();
         match runner.emit(&mut event).await {

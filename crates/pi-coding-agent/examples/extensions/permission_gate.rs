@@ -8,7 +8,7 @@ use std::sync::Arc;
 pub fn permission_gate_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let patterns = [r"\brm\s+(-rf?|--recursive)", r"\bsudo\b", r"\b(chmod|chown)\b.*777"];
     let patterns = Arc::new(patterns.map(|pattern| Regex::with_flags(pattern, "i").expect("constant JS pattern")));
-    pi.on_tool_call(
+    pi.register_tool_gate(Arc::new(
         move |event: ToolCallEvent,
               ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>> {
@@ -48,6 +48,6 @@ pub fn permission_gate_extension(pi: &ExtensionApi) -> Result<(), HandlerError> 
                 }))
             })
         },
-    )
-    .map_err(HandlerError::new)
+    ) as ToolGateHandle)
+        .map_err(HandlerError::new)
 }

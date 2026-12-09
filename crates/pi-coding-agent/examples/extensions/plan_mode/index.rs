@@ -136,14 +136,24 @@ fn register_plan_controls(pi: &ExtensionApi, state: &Shared) -> Result<(), Handl
 
 fn register_plan_constraints(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     let shared = state.clone();
-    pi.on_tool_call(move|event:ToolCallEvent,_:ExtensionContext|->BoxFuture<'static,Result<Option<ToolCallEventResult>,HandlerError>>{
-        let enabled=shared.lock().unwrap().enabled;
-        Box::pin(async move {
-            if !enabled || event.tool_name != ToolName::Bash { return Ok(None); }
-            let command=event.input["command"].as_string().cloned().unwrap_or_default();
-            Ok((enabled&&event.tool_name==ToolName::Bash&&!is_safe_command(&command)).then(||ToolCallEventResult{block:Some(true),reason:Some(js_format!("Plan mode: command blocked (not allowlisted). Use /plan to disable plan mode first.\nCommand: {}", command)),..Default::default()}))
-        })
-    })?;
+    pi.register_tool_gate(Arc::new(
+        move |event: ToolCallEvent,
+              _: ExtensionContext|
+              -> BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>> {
+            let enabled = shared.lock().unwrap().enabled;
+            Box::pin(async move {
+                if !enabled || event.tool_name != ToolName::Bash {
+                    return Ok(None);
+                }
+                let command = event.input["command"].as_string().cloned().unwrap_or_default();
+                Ok((!is_safe_command(&command)).then(|| ToolCallEventResult {
+                    block: Some(true),
+                    reason: Some(js_format!("Plan mode: command blocked (not allowlisted). Use /plan to disable plan mode first.\nCommand: {}", command)),
+                    ..Default::default()
+                }))
+            })
+        },
+    ) as ToolGateHandle)?;
     let shared = state.clone();
     pi.on_context(
         move |event: ContextEvent,

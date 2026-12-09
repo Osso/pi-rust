@@ -6,7 +6,7 @@ Frozen: `packages/coding-agent/examples/extensions/plan-mode/index.ts`, `4f9e6f8
 | --- | --- | --- |
 | default factory, plan flag, /plan, /todos, Ctrl+Alt+P | plan_mode_extension, toggle | exact registration, empty/progress notifications and repeated toggles |
 | tool-name uniqueness, saved tool set, planning disable/restore | unique, enable, normal | custom tools retained; plan tools added once; original tools restored |
-| tool_call, context, before_agent_start | registered handlers, assistant_text, remaining | safe/blocked/other tools; stale string/block/custom contexts; exact plan/execution prompts |
+| tool_call, context, before_agent_start | registered tool gate for command blocking; context and before_agent_start handlers, assistant_text, remaining | safe/blocked/other tools; stale string/block/custom contexts; exact plan/execution prompts |
 | turn_end, agent_end, updateStatus | finish_turn, update | partial/full completion, stay/execute/refine/cancel, trimmed follow-up, widget/status bytes |
 | persistState, session_start restoration | persist, restore | flag override, latest state, execution-marker cutoff, owned entry snapshots; persisted `data` writes `enabled`, `todos`, `executing`, then optional `toolsBeforePlanMode` (pin `0da55c1d3`, `persistState`) |
 | generated split-surrogate todo text | existing JsString/JsValue through all above paths | exact source/native UI traces, execution/completion messages, restore and JSONL escape assertions |

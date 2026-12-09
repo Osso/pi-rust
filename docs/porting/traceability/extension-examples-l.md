@@ -45,8 +45,8 @@ No dependencies added. Historical batch F's alias blocker is superseded here.
 
 ## plan-mode/index.ts — done
 
-`plan_mode_extension` registers the flag, /plan, /todos, Ctrl+Alt+P, tool_call,
-context, before_agent_start, turn_end, agent_end and session_start handlers.
+`plan_mode_extension` registers the flag, /plan, /todos, Ctrl+Alt+P, a tool gate,
+and context, before_agent_start, turn_end, agent_end and session_start handlers.
 `planning_toggle_filter_safety_execution_and_completion_match` covers metadata,
 normal/planning tool selection and restoration, allowlist blocking, stale-context
 filtering (string and blocks), all three choices plus cancellation, refinement
