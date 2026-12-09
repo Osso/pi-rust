@@ -203,49 +203,71 @@ impl DefaultPackageManager {
         global_base_dir: &JsString,
         project_base_dir: &JsString,
     ) -> Result<(), PackageManagerError> {
+        let home = home_dir()?;
+        let user_agents_skills_dir = node_join(&home, ".agents/skills");
+        if self.settings.is_project_trusted() {
+            self.add_project_auto_discovered_resources(
+                accumulator,
+                project_settings,
+                project_base_dir,
+                &home,
+                &user_agents_skills_dir,
+            )?;
+        }
+
         let user_metadata = PathMetadata {
             source: JsString::from("auto"),
             scope: SourceScope::User,
             origin: MetadataOrigin::TopLevel,
             base_dir: Some(global_base_dir.to_owned()),
         };
+        Self::add_user_auto_discovered_resources(
+            accumulator,
+            global_settings,
+            global_base_dir,
+            &user_metadata,
+            &resource_dirs(global_base_dir),
+            &user_agents_skills_dir,
+        )?;
+        Ok(())
+    }
+
+    /// Project resources of a trusted project, in order: extensions, project skills, ancestor
+    /// `.agents` and tool skill directories, prompts, then themes when discovered.
+    fn add_project_auto_discovered_resources(
+        &self,
+        accumulator: &mut ResourceAccumulator,
+        project_settings: &PackageSettingsSnapshot,
+        project_base_dir: &JsString,
+        home: &JsString,
+        user_agents_skills_dir: &JsString,
+    ) -> Result<(), PackageManagerError> {
         let project_metadata = PathMetadata {
             source: JsString::from("auto"),
             scope: SourceScope::Project,
             origin: MetadataOrigin::TopLevel,
             base_dir: Some(project_base_dir.to_owned()),
         };
-
-        let user_dirs = resource_dirs(global_base_dir);
         let project_dirs = resource_dirs(project_base_dir);
-        let home = home_dir()?;
-        let user_agents_skills_dir = node_join(&home, ".agents/skills");
-        let project_trusted = self.settings.is_project_trusted();
-        let (project_agents_skill_dirs, project_tool_skill_dirs) = if project_trusted {
-            self.collect_project_skill_dirs(&home, &user_agents_skills_dir)?
-        } else {
-            (Vec::new(), Vec::new())
-        };
+        let (project_agents_skill_dirs, project_tool_skill_dirs) =
+            self.collect_project_skill_dirs(home, user_agents_skills_dir)?;
 
-        if project_trusted {
-            Self::add_resources(
-                accumulator,
-                ResourceType::Extensions,
-                collect_auto_extension_entries(&project_dirs.extensions),
-                &project_metadata,
-                &project_settings.extensions,
-                project_base_dir,
-            )?;
-            Self::add_resources(
-                accumulator,
-                ResourceType::Skills,
-                collect_auto_skill_entries(&project_dirs.skills, SkillDiscoveryMode::Pi),
-                &project_metadata,
-                &project_settings.skills,
-                project_base_dir,
-            )?;
-        }
-
+        Self::add_resources(
+            accumulator,
+            ResourceType::Extensions,
+            collect_auto_extension_entries(&project_dirs.extensions),
+            &project_metadata,
+            &project_settings.extensions,
+            project_base_dir,
+        )?;
+        Self::add_resources(
+            accumulator,
+            ResourceType::Skills,
+            collect_auto_skill_entries(&project_dirs.skills, SkillDiscoveryMode::Pi),
+            &project_metadata,
+            &project_settings.skills,
+            project_base_dir,
+        )?;
         Self::add_ancestor_skill_resources(
             accumulator,
             &project_agents_skill_dirs,
@@ -260,18 +282,15 @@ impl DefaultPackageManager {
             &project_metadata,
             project_settings,
         )?;
-
-        if project_trusted {
-            Self::add_resources(
-                accumulator,
-                ResourceType::Prompts,
-                collect_auto_prompt_entries(&project_dirs.prompts),
-                &project_metadata,
-                &project_settings.prompts,
-                project_base_dir,
-            )?;
-        }
-        if project_trusted && accumulator.discovers(ResourceType::Themes) {
+        Self::add_resources(
+            accumulator,
+            ResourceType::Prompts,
+            collect_auto_prompt_entries(&project_dirs.prompts),
+            &project_metadata,
+            &project_settings.prompts,
+            project_base_dir,
+        )?;
+        if accumulator.discovers(ResourceType::Themes) {
             Self::add_resources(
                 accumulator,
                 ResourceType::Themes,
@@ -281,15 +300,6 @@ impl DefaultPackageManager {
                 project_base_dir,
             )?;
         }
-
-        Self::add_user_auto_discovered_resources(
-            accumulator,
-            global_settings,
-            global_base_dir,
-            &user_metadata,
-            &user_dirs,
-            &user_agents_skills_dir,
-        )?;
         Ok(())
     }
 
