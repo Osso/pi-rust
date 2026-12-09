@@ -386,15 +386,3 @@ pub fn validate_agent_type(agent_type: &JsString) -> Result<(), MultiAgentStoreE
     }
     Ok(())
 }
-
-/// Map control and line separator characters to spaces, for names that predate validation
-/// (such as a saved session name used when attaching a session).
-pub fn blank_agent_display_name_controls(display_name: &JsString) -> JsString {
-    JsString::from_utf16(
-        display_name
-            .units()
-            .iter()
-            .map(|&unit| if is_display_name_control_unit(unit) { 0x20 } else { unit })
-            .collect(),
-    )
-}

@@ -1,6 +1,7 @@
 //! `attach_session_agent`: resolve a saved session and dispatch it as an agent.
 
 use super::*;
+use pi_tui::utils::blank_control_characters_and_line_separators;
 
 fn attach_error(message: impl Into<JsString>, prompt: Option<&JsString>) -> AgentToolResult {
     let mut details = json!({"agent": empty_agent("attach_session_agent"), "dispatched": false});
@@ -134,7 +135,7 @@ fn create_attached_agent(
             target
                 .name
                 .as_ref()
-                .map(|name| crate::core::multi_agent_store::blank_agent_display_name_controls(name).trim())
+                .map(|name| blank_control_characters_and_line_separators(name).trim())
                 .filter(|name| !name.is_empty())
         })
         .unwrap_or_else(|| JsString::from("Session ") + &target.session_id);

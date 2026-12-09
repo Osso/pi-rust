@@ -4,6 +4,7 @@
 //! Unicode 17.0 tables of `unicode-segmentation`; character-property and emoji
 //! tables are generated in `unicode_tables.rs` from the same Unicode version.
 
+use crate::paste_control_keys::is_terminal_control_unit;
 use crate::text_units::{grapheme_ranges, scalar_values};
 use pi_js_compat::js_json::JsString;
 
@@ -228,23 +229,35 @@ pub fn visible_width(value: impl Into<JsString>) -> usize {
 /// Replace C0, DEL and C1 control characters with spaces, so stored text such as a session name
 /// cannot start a terminal control sequence when it is displayed.
 pub fn blank_control_characters(value: &JsString) -> JsString {
-    blank_controls(value, false)
+    blank_controls(value, ControlBlanking::ControlsOnly)
 }
 
 /// Like [`blank_control_characters`], but keep line feeds for multi-line text.
 pub fn blank_control_characters_keeping_line_feeds(value: &JsString) -> JsString {
-    blank_controls(value, true)
+    blank_controls(value, ControlBlanking::KeepLineFeeds)
 }
 
-fn blank_controls(value: &JsString, keep_line_feeds: bool) -> JsString {
+/// Like [`blank_control_characters`], but also blank U+2028 and U+2029.
+pub fn blank_control_characters_and_line_separators(value: &JsString) -> JsString {
+    blank_controls(value, ControlBlanking::IncludeLineSeparators)
+}
+
+enum ControlBlanking {
+    ControlsOnly,
+    KeepLineFeeds,
+    IncludeLineSeparators,
+}
+
+fn blank_controls(value: &JsString, mode: ControlBlanking) -> JsString {
     JsString::from_utf16(
         value
             .units()
             .iter()
-            .map(|&unit| {
-                let is_control = unit < 0x20 || (0x7f..=0x9f).contains(&unit);
-                let kept = keep_line_feeds && unit == u16::from(b'\n');
-                if is_control && !kept { 0x20 } else { unit }
+            .map(|&unit| match unit {
+                0x0a if matches!(mode, ControlBlanking::KeepLineFeeds) => unit,
+                0x2028 | 0x2029 if matches!(mode, ControlBlanking::IncludeLineSeparators) => 0x20,
+                _ if is_terminal_control_unit(unit) => 0x20,
+                _ => unit,
             })
             .collect(),
     )
