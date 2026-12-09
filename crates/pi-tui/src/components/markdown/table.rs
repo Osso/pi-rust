@@ -70,6 +70,36 @@ impl Markdown {
         }
     }
 
+    /// Per-column natural width, longest unbreakable word (capped) and wide-character presence.
+    fn measure_table_columns(
+        &self,
+        header: &[TableCell],
+        rows: &[Vec<TableCell>],
+        style_context: Option<&InlineStyleContext>,
+    ) -> TableColumnMeasures {
+        const MAX_UNBROKEN_WORD_WIDTH: usize = 30;
+        let num_cols = header.len();
+        let mut measured = TableColumnMeasures {
+            natural_widths: vec![0; num_cols],
+            min_word_widths: vec![MIN_TABLE_COLUMN_WIDTH; num_cols],
+            has_wide_characters: vec![false; num_cols],
+        };
+        for row in std::iter::once(header).chain(rows.iter().map(Vec::as_slice)) {
+            for (index, cell) in row.iter().enumerate() {
+                let text = self.render_inline_tokens(&cell.tokens, style_context);
+                measured.natural_widths[index] = measured.natural_widths[index].max(visible_width(&text));
+                if measured.min_word_widths[index] < MAX_UNBROKEN_WORD_WIDTH {
+                    measured.min_word_widths[index] = measured.min_word_widths[index]
+                        .max(Self::longest_table_word_width(&text, MAX_UNBROKEN_WORD_WIDTH));
+                }
+                if !measured.has_wide_characters[index] {
+                    measured.has_wide_characters[index] = contains_wide_grapheme(&text);
+                }
+            }
+        }
+        measured
+    }
+
     pub(super) fn render_table(
         &self,
         token: &Token,
@@ -108,46 +138,21 @@ impl Markdown {
         }
         let available_for_cells = available_for_cells as usize;
 
-        const MAX_UNBROKEN_WORD_WIDTH: usize = 30;
-        let mut natural_widths: Vec<usize> = vec![0; num_cols];
-        let mut min_word_widths = vec![MIN_TABLE_COLUMN_WIDTH; num_cols];
-        let mut has_wide_characters = vec![false; num_cols];
-        for row in std::iter::once(header).chain(rows) {
-            for (index, cell) in row.iter().enumerate() {
-                let text = self.render_inline_tokens(&cell.tokens, style_context);
-                natural_widths[index] = natural_widths[index].max(visible_width(&text));
-                if min_word_widths[index] < MAX_UNBROKEN_WORD_WIDTH {
-                    min_word_widths[index] =
-                        min_word_widths[index].max(Self::longest_table_word_width(&text, MAX_UNBROKEN_WORD_WIDTH));
-                }
-                if !has_wide_characters[index] {
-                    has_wide_characters[index] = contains_wide_grapheme(&text);
-                }
-            }
-        }
-
+        let measured = self.measure_table_columns(header, rows, style_context);
         let column_widths = calculate_table_column_widths(
-            &natural_widths,
-            &min_word_widths,
-            &has_wide_characters,
+            &measured.natural_widths,
+            &measured.min_word_widths,
+            &measured.has_wide_characters,
             available_for_cells,
             available_width,
             border_overhead,
         );
 
-        let top_cells: Vec<JsString> = column_widths
-            .iter()
-            .map(|width| JsString::from("─".repeat(*width)))
-            .collect();
-        lines.push(JsString::from("┌─") + JsString::join(top_cells, "─┬─") + JsString::from("─┐"));
+        lines.push(table_border(&column_widths, "┌─", "─┬─", "─┐"));
 
         self.render_table_row(header, &column_widths, align, style_context, true, &mut lines);
 
-        let separator_cells: Vec<JsString> = column_widths
-            .iter()
-            .map(|width| JsString::from("─".repeat(*width)))
-            .collect();
-        let separator_line = JsString::from("├─") + JsString::join(separator_cells, "─┼─") + JsString::from("─┤");
+        let separator_line = table_border(&column_widths, "├─", "─┼─", "─┤");
         lines.push(separator_line.clone());
 
         for (row_index, row) in rows.iter().enumerate() {
@@ -157,11 +162,7 @@ impl Markdown {
             }
         }
 
-        let bottom_cells: Vec<JsString> = column_widths
-            .iter()
-            .map(|width| JsString::from("─".repeat(*width)))
-            .collect();
-        lines.push(JsString::from("└─") + JsString::join(bottom_cells, "─┴─") + JsString::from("─┘"));
+        lines.push(table_border(&column_widths, "└─", "─┴─", "─┘"));
 
         if next_token_type.is_some_and(|next| next != "space") {
             lines.push(JsString::default());
@@ -303,4 +304,19 @@ fn distribute_remaining_column_growth(column_widths: &mut [usize], natural_width
             break;
         }
     }
+}
+
+struct TableColumnMeasures {
+    natural_widths: Vec<usize>,
+    min_word_widths: Vec<usize>,
+    has_wide_characters: Vec<bool>,
+}
+
+/// A horizontal table rule: `left`, one `─` run per column joined by `junction`, then `right`.
+fn table_border(column_widths: &[usize], left: &str, junction: &str, right: &str) -> JsString {
+    let cells: Vec<JsString> = column_widths
+        .iter()
+        .map(|width| JsString::from("─".repeat(*width)))
+        .collect();
+    JsString::from(left) + JsString::join(cells, junction) + JsString::from(right)
 }
