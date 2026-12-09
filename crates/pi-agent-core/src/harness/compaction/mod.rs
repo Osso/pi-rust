@@ -551,42 +551,11 @@ pub fn prepare_compaction(
         return Ok(None);
     }
     let previous = path_entries.iter().rposition(|entry| entry.kind() == "compaction");
-    let (previous_summary, boundary_start) = if let Some(index) = previous {
-        let Some(KnownSessionEntry::Compaction {
-            summary,
-            first_kept_entry_id,
-            ..
-        }) = path_entries[index].known()
-        else {
-            return Err(CompactionError::new(
-                CompactionErrorCode::InvalidSession,
-                "Invalid compaction entry payload",
-                None,
-            ));
-        };
-        (
-            Some(summary.clone()),
-            path_entries
-                .iter()
-                .position(|entry| entry.id() == first_kept_entry_id)
-                .unwrap_or(index + 1),
-        )
-    } else {
-        (None, 0)
+    let (previous_summary, boundary_start) = match previous {
+        Some(index) => previous_compaction_boundary(path_entries, index)?,
+        None => (None, 0),
     };
-    let context = build_session_context(path_entries).map_err(|error| {
-        CompactionError::new(
-            CompactionErrorCode::InvalidSession,
-            error.message.clone(),
-            Some(Box::new(error)),
-        )
-    })?;
-    let has_fresh_usage = previous.is_none_or(|index| get_last_assistant_usage(&path_entries[index + 1..]).is_some());
-    let tokens_before = if has_fresh_usage {
-        estimate_context_tokens(&context.messages).tokens
-    } else {
-        context.messages.iter().map(estimate_tokens).sum()
-    };
+    let tokens_before = context_tokens_before_compaction(path_entries, previous)?;
     let cut = find_cut_point(
         path_entries,
         boundary_start as f64,
@@ -641,6 +610,50 @@ pub fn prepare_compaction(
         settings: *settings,
     }))
 }
+/// The summary of the compaction entry at `index` and the index where history after it starts:
+/// its first kept entry, or the entry right after it when that id is not on the path.
+fn previous_compaction_boundary(
+    path_entries: &[Entry],
+    index: usize,
+) -> Result<(Option<JsString>, usize), CompactionError> {
+    let Some(KnownSessionEntry::Compaction {
+        summary,
+        first_kept_entry_id,
+        ..
+    }) = path_entries[index].known()
+    else {
+        return Err(CompactionError::new(
+            CompactionErrorCode::InvalidSession,
+            "Invalid compaction entry payload",
+            None,
+        ));
+    };
+    let boundary_start = path_entries
+        .iter()
+        .position(|entry| entry.id() == first_kept_entry_id)
+        .unwrap_or(index + 1);
+    Ok((Some(summary.clone()), boundary_start))
+}
+
+/// Context size before compaction. Uses the last assistant usage when one exists after the
+/// previous compaction; otherwise every message is estimated, because older usage counted the
+/// pre-compaction context.
+fn context_tokens_before_compaction(path_entries: &[Entry], previous: Option<usize>) -> Result<f64, CompactionError> {
+    let context = build_session_context(path_entries).map_err(|error| {
+        CompactionError::new(
+            CompactionErrorCode::InvalidSession,
+            error.message.clone(),
+            Some(Box::new(error)),
+        )
+    })?;
+    let has_fresh_usage = previous.is_none_or(|index| get_last_assistant_usage(&path_entries[index + 1..]).is_some());
+    Ok(if has_fresh_usage {
+        estimate_context_tokens(&context.messages).tokens
+    } else {
+        context.messages.iter().map(estimate_tokens).sum()
+    })
+}
+
 fn missing_kept_entry() -> CompactionError {
     CompactionError::new(
         CompactionErrorCode::InvalidSession,
