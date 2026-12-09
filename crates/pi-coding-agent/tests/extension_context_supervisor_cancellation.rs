@@ -75,6 +75,26 @@ async fn extension_context_dropped_session_registration_returns_error() {
 }
 
 #[tokio::test]
+async fn abort_idle_session_cancels_extension_wait() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = agent_session_fixture::fixture(directory.path(), pi_agent_core::harness::ThinkingLevel::Off).await;
+    fixture.session.bind_extensions(Default::default()).await.unwrap();
+    let context = fixture.session.extension_runner().create_context();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counted = hits.clone();
+    let unregister = context
+        .register_supervisor_review_cancellation(Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }))
+        .unwrap();
+    fixture.session.abort().await.unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert!(!fixture.session.cancel_supervisor_review());
+    unregister();
+    fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn extension_context_cancellation_reaches_agent_session_owner() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = agent_session_fixture::fixture(directory.path(), pi_agent_core::harness::ThinkingLevel::Off).await;

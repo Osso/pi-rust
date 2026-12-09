@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::core::extensions::loader::ExtensionFactory;
 use crate::core::extensions::types::{
     AgentEndEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, ExtensionApi,
-    ExtensionCommandContext, ExtensionContext, HandlerError, InputEvent, NotifyType, SessionStartEvent,
+    ExtensionCommandContext, ExtensionContext, HandlerError, InputEvent, InputSource, NotifyType, SessionStartEvent,
     SessionStartReason, ToolResultEvent,
 };
 use crate::core::session_manager::read_session_header;
@@ -15,7 +15,7 @@ use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
 
 use super::completion_scheduling::{CompletionWaitScheduler, create_goal_completion_scheduler};
-use super::empty_response_scheduling::{EmptyResponseScheduler, create_empty_response_scheduler};
+use super::empty_response_scheduling::{EmptyResponseScheduler, GoalRetry, create_empty_response_scheduler};
 use super::error_status_scheduling::{ErrorStatusScheduler, create_error_status_scheduler};
 use super::goal_agent_end_scheduling::{ApplyIdleDecision, ScheduledGoalAgentEndOptions, run_scheduled_goal_agent_end};
 use super::goal_args::{ParseGoalArgsResult, ParsedGoalArgs, parse_goal_args};
@@ -39,7 +39,7 @@ use super::goal_types::{
     Goal, GoalEvidenceReview, GoalExtensionOptions, GoalReviewInput, GoalReviewKind, GoalSupervisorResponse,
     ReviewedGoalResponse,
 };
-use super::goal_work::GoalWorkStarter;
+use super::goal_work::{GENERIC_GOAL_CONTINUATION, GoalWorkStarter};
 use super::mission::{MISSION_GOAL_COMPLETION_REJECTED, MissionController};
 use super::rendering::{
     AppendSupervisorStatus, SupervisorStatusController, create_supervisor_status_controller,
@@ -138,7 +138,8 @@ struct GoalExtensionRuntime {
     goal_work: GoalWorkStarter,
     mission: MissionController,
     apply_decision: ApplyIdleDecision,
-    clear_goal_schedules: Arc<dyn Fn(&JsString) + Send + Sync>,
+    clear_goal_schedules: ClearSessionSchedules,
+    clear_goal_turn_schedules: ClearSessionSchedules,
     clear_all_goal_schedules: Arc<dyn Fn() + Send + Sync>,
     completion_paused_goals: Arc<Mutex<HashMap<JsString, Goal>>>,
 }
@@ -237,8 +238,8 @@ fn create_goal_extension_runtime(
     let scheduler_for_clear = scheduler.downgrade();
     let completion_for_clear = completion_scheduler.clone();
     let status_for_clear = Arc::clone(&status);
-    let clear_goal_schedules: ClearSessionSchedules = Arc::new(move |session_id| {
-        empty_for_clear.clear_session(session_id);
+    let clear_goal_turn_schedules: ClearSessionSchedules = Arc::new(move |session_id| {
+        empty_for_clear.cancel_timer(session_id);
         error_for_clear.clear_session(session_id);
         if let Some(scheduler) = scheduler_for_clear.upgrade() {
             scheduler.clear_session(session_id);
@@ -246,6 +247,14 @@ fn create_goal_extension_runtime(
         completion_for_clear.clear_session(session_id);
         status_for_clear.clear_session(session_id);
     });
+    let clear_goal_schedules: ClearSessionSchedules = {
+        let clear_turn = Arc::clone(&clear_goal_turn_schedules);
+        let empty = empty_response_scheduler.clone();
+        Arc::new(move |session_id| {
+            clear_turn(session_id);
+            empty.clear_session(session_id);
+        })
+    };
     *clear_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&clear_goal_schedules));
 
     let empty_for_all = empty_response_scheduler.clone();
@@ -273,6 +282,7 @@ fn create_goal_extension_runtime(
         mission,
         apply_decision,
         clear_goal_schedules,
+        clear_goal_turn_schedules,
         clear_all_goal_schedules,
         completion_paused_goals: Arc::new(Mutex::new(HashMap::new())),
     }
@@ -405,9 +415,15 @@ fn register_session_goal_handlers(
     })?;
     let evidence_for_input = evidence.clone();
     let clear_for_input = Arc::clone(&runtime.clear_goal_schedules);
+    let clear_for_goal_input = Arc::clone(&runtime.clear_goal_turn_schedules);
     pi.on_input(move |event: InputEvent, ctx: ExtensionContext| {
         let evidence = evidence_for_input.clone();
-        let clear = Arc::clone(&clear_for_input);
+        let is_goal_retry = event.source == InputSource::Extension && event.text == GENERIC_GOAL_CONTINUATION;
+        let clear = if is_goal_retry {
+            Arc::clone(&clear_for_goal_input)
+        } else {
+            Arc::clone(&clear_for_input)
+        };
         Box::pin(async move {
             if let Ok(session) = ctx.session_manager() {
                 clear(&session.get_session_id());
@@ -564,7 +580,23 @@ fn idle_goal_selector(
                     empty_for_retry.clear_session(&session.get_session_id());
                 }
             },
-            schedule_retry: |goal| empty_for_retry.schedule(ctx.clone(), goal),
+            schedule_retry: |goal, retry| {
+                let delay_ms = empty_for_retry.schedule(ctx.clone(), goal, retry)?;
+                if matches!(retry, GoalRetry::Provider(_)) {
+                    let seconds = delay_ms.div_ceil(1000);
+                    status.append(
+                        &ctx,
+                        format!(
+                            "Goal continuation paused: provider rate limited; retrying in {}m {}s",
+                            seconds / 60,
+                            seconds % 60
+                        ),
+                        None,
+                        None,
+                    )?;
+                }
+                Ok(())
+            },
             schedule_error_status: |message: &str| error_for_status.schedule(ctx.clone(), &message.into()),
             report_skipped: |message: &str| {
                 let _ = status_for_report.append(&ctx_for_report, message, None, None);
@@ -575,9 +607,14 @@ fn idle_goal_selector(
 
 fn register_goal_before_agent_start(pi: &ExtensionApi, runtime: &GoalExtensionRuntime) -> Result<(), String> {
     let clear_for_before = Arc::clone(&runtime.clear_goal_schedules);
+    let clear_for_goal_turn = Arc::clone(&runtime.clear_goal_turn_schedules);
     let paused_for_before = Arc::clone(&runtime.completion_paused_goals);
     pi.on_before_agent_start(move |event: BeforeAgentStartEvent, ctx: ExtensionContext| {
-        let clear = Arc::clone(&clear_for_before);
+        let clear = if event.prompt == GENERIC_GOAL_CONTINUATION {
+            Arc::clone(&clear_for_goal_turn)
+        } else {
+            Arc::clone(&clear_for_before)
+        };
         let paused_goals = Arc::clone(&paused_for_before);
         Box::pin(async move {
             if let Ok(session) = ctx.session_manager() {

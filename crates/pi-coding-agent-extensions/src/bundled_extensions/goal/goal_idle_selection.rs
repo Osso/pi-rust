@@ -1,6 +1,10 @@
 //! Port of `packages/coding-agent/extensions/goal/src/goal-idle-selection.ts`.
 
-use pi_ai::types::StopReason;
+use pi_ai::types::{AssistantMessage, StopReason};
+use pi_ai::utils::retry::{ProviderErrorKind, classify_provider_error};
+use pi_ai::utils::retry_after::get_retry_after_ms_from_text;
+
+use super::empty_response_scheduling::GoalRetry;
 
 use crate::core::extensions::types::{AgentEndEvent, HandlerError};
 
@@ -24,7 +28,7 @@ pub fn select_goal_for_idle_review<FSelect, FClear, FScheduleRetry, FScheduleErr
 where
     FSelect: FnOnce() -> Result<Option<Goal>, HandlerError>,
     FClear: FnOnce(),
-    FScheduleRetry: FnOnce(Goal),
+    FScheduleRetry: FnOnce(Goal, GoalRetry) -> Result<(), HandlerError>,
     FScheduleError: FnOnce(&str) -> Result<(), HandlerError>,
     FReport: FnOnce(&str),
 {
@@ -41,15 +45,58 @@ where
         (options.report_skipped)("Goal continuation skipped: the model turn was aborted.");
         return Ok(None);
     }
-    if find_last_assistant_message(options.event).is_some_and(|message| message.stop_reason == StopReason::Error) {
-        (options.clear_retry)();
-        (options.schedule_error_status)("Goal continuation skipped: the model turn ended with an error.")?;
+    if let Some(message) = find_last_assistant_message(options.event)
+        && message.stop_reason == StopReason::Error
+    {
+        if is_provider_capacity_error(message) {
+            let delay = message
+                .retry_after_ms
+                .filter(|ms| ms.is_finite() && *ms > 0.0)
+                .or_else(|| get_retry_after_ms_from_text(message.error_message.as_ref()));
+            (options.schedule_retry)(goal, GoalRetry::Provider(delay))?;
+        } else {
+            (options.clear_retry)();
+            (options.schedule_error_status)("Goal continuation skipped: the model turn ended with an error.")?;
+        }
         return Ok(None);
     }
     if did_last_assistant_return_empty(options.event) {
-        (options.schedule_retry)(goal);
+        (options.clear_retry)();
+        (options.schedule_retry)(goal, GoalRetry::Empty)?;
         return Ok(None);
     }
     (options.clear_retry)();
     Ok(Some(goal))
+}
+
+fn is_provider_capacity_error(message: &AssistantMessage) -> bool {
+    let classification = classify_provider_error(message);
+    if classification.rate_limited {
+        return true;
+    }
+    if classification.kind == ProviderErrorKind::NonRetryable {
+        return false;
+    }
+    let Some(text) = &message.error_message else {
+        return false;
+    };
+    let text = text.to_utf8_lossy().to_ascii_lowercase();
+    let status = text.split(|character: char| !character.is_ascii_alphanumeric() && character != '_');
+    status
+        .clone()
+        .any(|word| matches!(word, "429" | "503" | "auth_unavailable" | "overloaded_error"))
+        || [
+            "overloaded",
+            "model is at capacity",
+            "server_busy",
+            "servers are currently busy",
+            "currently experiencing high demand",
+            "admission ceiling",
+            "no account available",
+            "no accounts available",
+            "no credentials available",
+            "cooling down",
+        ]
+        .iter()
+        .any(|phrase| text.contains(phrase))
 }

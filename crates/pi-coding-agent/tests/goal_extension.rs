@@ -83,6 +83,7 @@ struct Harness {
     review_decision: Arc<Mutex<GoalSupervisorResponse>>,
     idle: Arc<AtomicBool>,
     pending: Arc<AtomicBool>,
+    retry_cancellation: RetryCancellationSlot,
     active_agents: Arc<Mutex<f64>>,
     listed_agents: Arc<Mutex<Vec<Value>>>,
     list_agents_error: Arc<Mutex<Option<String>>>,
@@ -265,6 +266,7 @@ async fn harness_with_session(
     context_actions.is_idle = Arc::new(move || idle_for_context.load(Ordering::SeqCst));
     let pending_for_context = Arc::clone(&pending);
     context_actions.has_pending_messages = Arc::new(move || pending_for_context.load(Ordering::SeqCst));
+    let retry_cancellation = bind_retry_cancellation(&mut context_actions);
     runner.bind_core(actions, context_actions, None).unwrap();
 
     Harness {
@@ -275,11 +277,31 @@ async fn harness_with_session(
         review_decision,
         idle,
         pending,
+        retry_cancellation,
         active_agents,
         listed_agents,
         list_agents_error,
         cwd,
     }
+}
+
+type RetryCancellationSlot =
+    Arc<Mutex<Option<pi_coding_agent::core::extensions::types::SupervisorReviewCancellationHandler>>>;
+
+fn bind_retry_cancellation(actions: &mut ExtensionContextActions) -> RetryCancellationSlot {
+    let slot: RetryCancellationSlot = Arc::new(Mutex::new(None));
+    let register_slot = Arc::clone(&slot);
+    actions.register_supervisor_review_cancellation = Some(Arc::new(move |callback| {
+        *register_slot.lock().unwrap() = Some(Arc::clone(&callback));
+        let slot = Arc::clone(&register_slot);
+        Ok(Arc::new(move || {
+            let mut active = slot.lock().unwrap();
+            if active.as_ref().is_some_and(|handler| Arc::ptr_eq(handler, &callback)) {
+                *active = None;
+            }
+        }))
+    }));
+    slot
 }
 
 fn recording_goal_actions(
@@ -1981,6 +2003,182 @@ async fn emits_abort_and_error_skips_without_reviewing() {
             && data.as_ref().unwrap()["message"]
                 == pi_js_compat::js_json!("Goal continuation skipped: the model turn was aborted.")
     }));
+}
+
+fn provider_error(message: &str, retry_after_ms: Option<f64>) -> pi_agent_core::agent::AgentMessage {
+    let mut assistant = pi_ai::types::AssistantMessage::empty("anthropic-messages", "test", "test-model", 1.0);
+    assistant.stop_reason = pi_ai::types::StopReason::Error;
+    assistant.error_message = Some(message.into());
+    assistant.retry_after_ms = retry_after_ms;
+    pi_js_compat::js_json::from_value(&pi_js_compat::js_json::to_value(&assistant).unwrap()).unwrap()
+}
+
+async fn retry_harness(name: &str) -> Harness {
+    let harness = harness(
+        name,
+        GoalSupervisorResponse::Pause {
+            display_id: None,
+            reason: "done".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship it").await;
+    harness.run_agent_start().await;
+    harness.idle.store(true, Ordering::SeqCst);
+    harness.records.lock().unwrap().user_messages.clear();
+    harness
+}
+
+async fn advance_retry_seconds(seconds: u64) {
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(seconds)).await;
+    tokio::task::yield_now().await;
+}
+
+fn assert_retry_count(harness: &Harness, count: usize) {
+    assert_eq!(harness.records.lock().unwrap().user_messages.len(), count);
+}
+
+fn assert_retry_status(harness: &Harness, expected: &str) {
+    assert!(
+        harness.records.lock().unwrap().entries.iter().any(|(kind, data)| {
+            kind == "supervisor-status" && data.as_ref().unwrap()["message"] == json!(expected)
+        }),
+        "missing status: {expected}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_waits_for_reported_delay_then_continues() {
+    let harness = retry_harness("provider-retry-delay").await;
+    harness
+        .run_agent_end(vec![provider_error("429 rate_limit_error", Some(240_000.0))])
+        .await;
+    assert_retry_status(
+        &harness,
+        "Goal continuation paused: provider rate limited; retrying in 4m 0s",
+    );
+    advance_retry_seconds(239).await;
+    assert_retry_count(&harness, 0);
+    advance_retry_seconds(1).await;
+    assert_retry_count(&harness, 1);
+    assert_eq!(
+        harness.records.lock().unwrap().user_messages[0],
+        UserMessageContent::Text(GENERIC_GOAL_CONTINUATION.into())
+    );
+    assert!(harness.review_payloads.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_doubles_to_cap_across_continuation_turns() {
+    let harness = retry_harness("provider-retry-backoff").await;
+    for (index, delay) in [30, 60, 120, 240, 480, 960, 1800, 1800].into_iter().enumerate() {
+        harness
+            .run_agent_end(vec![provider_error("503 overloaded_error", None)])
+            .await;
+        advance_retry_seconds(delay - 1).await;
+        assert_retry_count(&harness, index);
+        advance_retry_seconds(1).await;
+        assert_retry_count(&harness, index + 1);
+        harness
+            .runner
+            .emit_input(&GENERIC_GOAL_CONTINUATION.into(), None, InputSource::Extension, None)
+            .await;
+        harness
+            .runner
+            .emit_before_agent_start(
+                &GENERIC_GOAL_CONTINUATION.into(),
+                None,
+                &"system".into(),
+                pi_coding_agent::core::system_prompt::BuildSystemPromptOptions::default(),
+            )
+            .await;
+        harness.run_agent_start().await;
+        harness.idle.store(true, Ordering::SeqCst);
+    }
+    harness.run_agent_end(vec![assistant_message("worked", "stop")]).await;
+    // A successful turn clears the backoff without replacing the active goal.
+    harness.run_agent_start().await;
+    harness.idle.store(true, Ordering::SeqCst);
+    harness.records.lock().unwrap().user_messages.clear();
+    harness
+        .run_agent_end(vec![provider_error("503 overloaded_error", None)])
+        .await;
+    advance_retry_seconds(29).await;
+    assert_retry_count(&harness, 0);
+    advance_retry_seconds(1).await;
+    assert_retry_count(&harness, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_non_capacity_error_still_skips() {
+    let harness = retry_harness("provider-retry-permanent").await;
+    harness
+        .run_agent_end(vec![provider_error("401 invalid_api_key", None)])
+        .await;
+    advance_retry_seconds(1).await;
+    assert_retry_status(
+        &harness,
+        "Goal continuation skipped: the model turn ended with an error.",
+    );
+    advance_retry_seconds(1800).await;
+    assert_retry_count(&harness, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_user_input_cancels_wait() {
+    let harness = retry_harness("provider-retry-input").await;
+    harness
+        .run_agent_end(vec![provider_error("429 rate_limit_error", None)])
+        .await;
+    advance_retry_seconds(1).await;
+    assert_retry_status(
+        &harness,
+        "Goal continuation paused: provider rate limited; retrying in 0m 30s",
+    );
+    harness.run_input("Change of plan").await;
+    advance_retry_seconds(60).await;
+    assert_retry_count(&harness, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_cooldown_text_and_escape() {
+    let harness = retry_harness("provider-retry-cooldown").await;
+    harness
+        .run_agent_end(vec![provider_error(
+            "auth_unavailable: no account available (reset after 5m)",
+            None,
+        )])
+        .await;
+    assert_retry_status(
+        &harness,
+        "Goal continuation paused: provider rate limited; retrying in 5m 0s",
+    );
+    advance_retry_seconds(299).await;
+    assert_retry_count(&harness, 0);
+    let cancel = harness
+        .retry_cancellation
+        .lock()
+        .unwrap()
+        .take()
+        .expect("Escape cancellation registered");
+    cancel();
+    advance_retry_seconds(1).await;
+    assert_retry_count(&harness, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_pending_messages_cancel_wait() {
+    let harness = retry_harness("provider-retry-pending").await;
+    harness
+        .run_agent_end(vec![provider_error("429 rate_limit_error", None)])
+        .await;
+    advance_retry_seconds(1).await;
+    harness.pending.store(true, Ordering::SeqCst);
+    advance_retry_seconds(29).await;
+    harness.pending.store(false, Ordering::SeqCst);
+    advance_retry_seconds(1800).await;
+    assert_retry_count(&harness, 0);
 }
 
 #[tokio::test]

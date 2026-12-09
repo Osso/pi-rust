@@ -1861,6 +1861,7 @@ impl AgentSession {
 
     /// Aborts the current operation and waits for the agent to become idle.
     pub async fn abort(&self) -> Result<(), AgentSessionError> {
+        self.cancel_supervisor_review();
         lock(&self.inner.steering_messages).clear();
         lock(&self.inner.follow_up_messages).clear();
         self.inner.agent.clear_all_queues();
