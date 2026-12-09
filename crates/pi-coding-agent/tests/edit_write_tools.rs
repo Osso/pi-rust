@@ -910,3 +910,27 @@ fn file_tools_refuse_a_named_pipe_instead_of_blocking() {
             .is_fifo()
     );
 }
+
+#[test]
+fn grep_reports_a_symlink_loop_search_path_with_its_cause() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let cwd = temp.path().to_str().expect("utf-8 test path").to_owned();
+    let looped = temp.path().join("loop");
+    std::os::unix::fs::symlink("loop", &looped).expect("symlink");
+    let path = looped.to_str().expect("utf-8 test path").to_owned();
+
+    let error = execute(&GrepTool::new(&cwd), json!({"path": path, "pattern": "x"}))
+        .expect_err("symlink loop")
+        .to_utf8_lossy();
+
+    assert!(error.starts_with("ELOOP: "), "{error}");
+    assert!(error.ends_with(&format!("stat '{path}'")), "{error}");
+    let missing = temp
+        .path()
+        .join("missing")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let error = execute(&GrepTool::new(&cwd), json!({"path": missing, "pattern": "x"})).expect_err("missing");
+    assert_eq!(error.to_utf8_lossy(), format!("Path not found: {missing}"));
+}

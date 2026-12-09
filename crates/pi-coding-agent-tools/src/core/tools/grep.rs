@@ -23,7 +23,7 @@ use serde_json::Value as SchemaValue;
 use tokio::io::AsyncReadExt;
 
 use super::grep_glob::{grep_glob_args, matches_grep_glob};
-use super::path_utils::{is_inside_git_repo, resolve_to_cwd};
+use super::path_utils::{is_inside_git_repo, is_missing_path_error, resolve_to_cwd};
 use super::render_utils::{
     invalid_arg_text, render_listing_preview, render_search_location, set_text_component, str_value,
 };
@@ -210,6 +210,15 @@ fn parse_grep_input(params: &JsValue) -> Result<GrepInput, ToolError> {
     })
 }
 
+/// OS lookup failures other than a missing path (ELOOP, EACCES) keep their cause; a missing path
+/// and operation-level errors (an invalid path argument, a backend failure) are "Path not found".
+fn search_path_error(error: &io::Error, search_path: &JsString) -> ToolError {
+    if is_missing_path_error(error) || error.raw_os_error().is_none() {
+        return ToolError::new(js_format!("Path not found: {}", search_path));
+    }
+    ToolError::new(super::node_fs::node_fs_error(error, "stat", search_path))
+}
+
 async fn prepare_grep_search(
     input: GrepInput,
     cwd: &JsString,
@@ -220,7 +229,7 @@ async fn prepare_grep_search(
     let is_directory = operations
         .is_directory(&search_path)
         .await
-        .map_err(|_| ToolError::new(js_format!("Path not found: {}", search_path)))?;
+        .map_err(|error| search_path_error(&error, &search_path))?;
     let file_excluded = if !is_directory && let Some(glob) = input.glob.as_ref().filter(|glob| glob.starts_with('!')) {
         // An explicit file exclusion is cwd-relative; its display label is still the basename.
         let relative = relative_path(cwd, &search_path).map_err(|error| ToolError::new(error.message().clone()))?;

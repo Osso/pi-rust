@@ -5,6 +5,7 @@ The grep tool searches files with ripgrep and returns formatted matches. This sp
 ## What it must do
 
 - [x] Search a path, return matching lines with file paths and line numbers, and respect `.gitignore`, including outside Git repositories.
+- [x] A missing search path (or one through a regular file) is `Path not found: <path>`; other OS lookup failures (`ELOOP`, `EACCES`) report the Node `stat` error (QA round 97 follow-up, 2026-12-08). `edit_write_tools::grep_reports_a_symlink_loop_search_path_with_its_cause`.
 - [x] Ignore ambient ripgrep configuration with `--no-config`. Add `--no-require-git` only when no ancestor of the search path has a `.git` marker.
 - [x] Keep glob filtering compatible with `.gitignore`. For directory searches, apply directory-qualified inclusions and exclusions relative to the search root. A leading `./` anchors to that root. Pass simple filename patterns to ripgrep as type filters and simple exclusions as `--glob`. Preserve ripgrep event order.
 - [x] A filename pattern may contain `:` (escaped, unescaped or in a bracket expression). ripgrep type definitions cannot hold one, so such a pattern selects every non-ignored file in ripgrep and results are filtered by the exact pattern on the file name (`grep_rg::grep_glob_with_a_colon_matches_the_exact_file_name`).

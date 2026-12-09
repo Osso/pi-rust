@@ -527,3 +527,19 @@ fn reports_missing_and_non_directory_paths() {
         format!("Not a directory: {}", file.to_str().expect("utf-8 test path"))
     );
 }
+
+#[test]
+fn reports_a_symlink_loop_with_its_cause_instead_of_path_not_found() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let tool = LsTool::new(temp.path().to_str().expect("utf-8 test path"));
+    let looped = temp.path().join("loop");
+    std::os::unix::fs::symlink("loop", &looped).expect("symlink");
+    let path = looped.to_str().expect("utf-8 test path");
+
+    let error = execute(&tool, json!({"path": path}))
+        .expect_err("symlink loop")
+        .to_utf8_lossy();
+
+    assert!(error.starts_with("ELOOP: "), "{error}");
+    assert!(error.ends_with(&format!("stat '{path}'")), "{error}");
+}

@@ -35,6 +35,31 @@ pub async fn path_exists(file_path: &JsString) -> bool {
     tokio::fs::metadata(encode_node_utf8(file_path)).await.is_ok()
 }
 
+/// Whether a tool's target path exists. Only a missing path (or one through a non-directory) is
+/// `Ok(false)`; other lookup failures (ELOOP, EACCES) are the Node `stat` error, so the tool
+/// reports the cause instead of "Path not found".
+pub async fn tool_path_exists(file_path: &JsString) -> std::io::Result<bool> {
+    // Like Node's `existsSync`, an invalid path argument (an embedded NUL) does not exist.
+    if super::node_fs::validate_node_path(file_path).is_err() {
+        return Ok(false);
+    }
+    match tokio::fs::metadata(encode_node_utf8(file_path)).await {
+        Ok(_) => Ok(true),
+        Err(error) if is_missing_path_error(&error) => Ok(false),
+        Err(error) => Err(super::node_fs::operation_error(super::node_fs::node_fs_error(
+            &error, "stat", file_path,
+        ))),
+    }
+}
+
+/// ENOENT, or ENOTDIR from a path that runs through a regular file.
+pub fn is_missing_path_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
 /// Check whether a `.git` marker exists at the search path or in one of its ancestors.
 pub async fn is_inside_git_repo(search_path: &JsString) -> bool {
     let mut current = search_path.clone();

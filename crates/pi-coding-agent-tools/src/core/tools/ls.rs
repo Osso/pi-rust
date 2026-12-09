@@ -20,7 +20,7 @@ use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value, encode_
 use pi_tui::tui::ComponentRef;
 use serde_json::Value as SchemaValue;
 
-use super::path_utils::{path_exists, resolve_to_cwd};
+use super::path_utils::{resolve_to_cwd, tool_path_exists};
 use super::render_utils::{render_listing_preview, render_tool_path, set_text_component, str_value};
 use super::tool_definition_wrapper::create_tool_definition_from_agent_tool;
 use super::tool_definition_wrapper::wrap_agent_tool;
@@ -56,7 +56,7 @@ pub struct LocalLsOperations;
 
 impl LsOperations for LocalLsOperations {
     fn exists<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<bool>> {
-        Box::pin(async move { Ok(path_exists(absolute_path).await) })
+        Box::pin(tool_path_exists(absolute_path))
     }
 
     fn is_directory<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<bool>> {

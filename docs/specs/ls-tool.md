@@ -2,6 +2,9 @@
 
 [Traceability](../porting/traceability/ls.md).
 
+## Path errors
+- [x] Only a missing path (or one through a regular file) is `Path not found: <path>`; other lookup failures (`ELOOP`, `EACCES`) report the Node `stat` error (QA round 97 follow-up, 2026-12-08). `ls_tool::reports_a_symlink_loop_with_its_cause_instead_of_path_not_found`.
+
 ## Numeric limits
 - [x] Declare `minimum: 1` in the limit schema. Floor a fractional filesystem limit.
 - [x] Apply `Math.max(1, Math.floor(limit ?? 500))` to both filesystem and RTK limits.
