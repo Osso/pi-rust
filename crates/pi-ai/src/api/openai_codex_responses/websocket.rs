@@ -357,12 +357,8 @@ async fn process_websocket_stream(
         }
     }
 
-    let mut connection = lease.take_connection().ok_or_else(|| {
-        CodexStreamError::Transport("WebSocket transport is not available in this runtime".to_owned().into())
-    })?;
-    let stream = connection.take_stream().ok_or_else(|| {
-        CodexStreamError::Transport("WebSocket transport is not available in this runtime".to_owned().into())
-    })?;
+    let mut connection = lease.take_connection().ok_or_else(websocket_unavailable)?;
+    let stream = connection.take_stream().ok_or_else(websocket_unavailable)?;
     let (mut sink, split_stream) = stream.split();
     let liveness = WebSocketLiveness::new();
     if let Err(error) = send_websocket_create_frame(&mut sink, &request_body).await {
@@ -407,8 +403,6 @@ async fn process_websocket_stream(
     });
     if let Err(error) = &result {
         append_websocket_liveness_diagnostic(output, error, &liveness);
-    }
-    if result.is_err() {
         if let Some(entry) = &entry {
             cache_entry_mutex(entry).continuation = None;
         }
@@ -417,6 +411,10 @@ async fn process_websocket_stream(
     let keep_connection = !aborted && result.is_ok();
     release_websocket(lease, Some(connection), keep_connection).await;
     result
+}
+
+fn websocket_unavailable() -> CodexStreamError {
+    CodexStreamError::Transport("WebSocket transport is not available in this runtime".to_owned().into())
 }
 
 fn websocket_request_body(
