@@ -671,6 +671,50 @@ impl Editor {
     }
 }
 
+impl Editor {
+    /// Top or bottom border; it names the number of hidden lines when some are scrolled off.
+    fn scroll_border(&self, arrow: &str, hidden_lines: usize, width: usize) -> JsString {
+        if hidden_lines > 0 {
+            (self.border_color)(&create_scroll_border(arrow, hidden_lines, width))
+        } else {
+            repeat(&(self.border_color)(&JsString::from("─")), width)
+        }
+    }
+
+    /// The open autocomplete list, aligned under the text column.
+    fn render_autocomplete_rows(
+        &mut self,
+        editor_content_width: usize,
+        prompt_prefix_width: usize,
+        padding_x: usize,
+    ) -> Vec<JsString> {
+        let (Some(_), Some(list)) = (self.autocomplete_state, self.autocomplete_list.as_mut()) else {
+            return Vec::new();
+        };
+        let padding = " ".repeat(padding_x);
+        let prompt_prefix_padding = " ".repeat(prompt_prefix_width);
+        list.render(editor_content_width)
+            .into_iter()
+            .map(|line| {
+                let line_padding = " ".repeat(editor_content_width.saturating_sub(visible_width(&line)));
+                JsString::from(&padding) + &prompt_prefix_padding + line + &line_padding + &padding
+            })
+            .collect()
+    }
+}
+
+/// Scrolls just enough to keep `cursor_line` visible, never past the last full page.
+fn scroll_to_show_line(offset: usize, cursor_line: usize, visible_lines: usize, total_lines: usize) -> usize {
+    let offset = if cursor_line < offset {
+        cursor_line
+    } else if cursor_line >= offset + visible_lines {
+        cursor_line + 1 - visible_lines
+    } else {
+        offset
+    };
+    offset.min(total_lines.saturating_sub(visible_lines))
+}
+
 impl Component for Editor {
     fn render(&mut self, width: usize) -> Vec<JsString> {
         let max_padding = width.saturating_sub(1) / 2;
@@ -683,7 +727,6 @@ impl Component for Editor {
         let layout_width = 1.max(editor_content_width - usize::from(padding_x == 0));
         self.last_width = layout_width;
 
-        let horizontal = (self.border_color)(&JsString::from("─"));
         let layout_lines = self.layout_text(layout_width);
 
         let terminal_rows = self.tui.terminal_rows();
@@ -692,13 +735,12 @@ impl Component for Editor {
             .iter()
             .position(|line| line.cursor_pos.is_some())
             .unwrap_or(0);
-        if cursor_line_index < self.scroll_offset {
-            self.scroll_offset = cursor_line_index;
-        } else if cursor_line_index >= self.scroll_offset + max_visible_lines {
-            self.scroll_offset = cursor_line_index - max_visible_lines + 1;
-        }
-        let max_scroll_offset = layout_lines.len().saturating_sub(max_visible_lines);
-        self.scroll_offset = self.scroll_offset.min(max_scroll_offset);
+        self.scroll_offset = scroll_to_show_line(
+            self.scroll_offset,
+            cursor_line_index,
+            max_visible_lines,
+            layout_lines.len(),
+        );
 
         let visible_end = (self.scroll_offset + max_visible_lines).min(layout_lines.len());
         let visible_lines = &layout_lines[self.scroll_offset..visible_end];
@@ -714,15 +756,7 @@ impl Component for Editor {
             }
         }
 
-        if self.scroll_offset > 0 {
-            result.push((self.border_color)(&create_scroll_border(
-                "↑",
-                self.scroll_offset,
-                width,
-            )));
-        } else {
-            result.push(repeat(&horizontal, width));
-        }
+        result.push(self.scroll_border("↑", self.scroll_offset, width));
 
         let emit_cursor_marker = self.focused;
         for (index, layout_line) in visible_lines.iter().enumerate() {
@@ -742,23 +776,8 @@ impl Component for Editor {
             result.push(JsString::from(&left_padding) + prompt_text + display_text + &padding + line_right_padding);
         }
 
-        let lines_below = layout_lines.len() - visible_end;
-        if lines_below > 0 {
-            result.push((self.border_color)(&create_scroll_border("↓", lines_below, width)));
-        } else {
-            result.push(repeat(&horizontal, width));
-        }
-
-        if let (Some(_), Some(list)) = (self.autocomplete_state, self.autocomplete_list.as_mut()) {
-            for line in list.render(editor_content_width) {
-                let line_width = visible_width(&line);
-                let prompt_prefix_padding = " ".repeat(prompt_prefix_width);
-                let line_padding = " ".repeat(editor_content_width.saturating_sub(line_width));
-                result.push(
-                    JsString::from(&left_padding) + &prompt_prefix_padding + line + &line_padding + &right_padding,
-                );
-            }
-        }
+        result.push(self.scroll_border("↓", layout_lines.len() - visible_end, width));
+        result.extend(self.render_autocomplete_rows(editor_content_width, prompt_prefix_width, padding_x));
 
         self.prompt_position = prompt_position;
         self.update_prompt_cell_placement();
