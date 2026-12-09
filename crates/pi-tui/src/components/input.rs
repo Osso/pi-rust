@@ -245,6 +245,30 @@ impl Input {
         self.last_action = None;
     }
 
+    fn move_grapheme_left(&mut self) {
+        self.last_action = None;
+        if let Some(start) = self.previous_grapheme_start() {
+            self.cursor = start;
+        }
+    }
+
+    fn move_grapheme_right(&mut self) {
+        self.last_action = None;
+        if let Some(end) = self.next_grapheme_end() {
+            self.cursor = end;
+        }
+    }
+
+    fn move_to_line_start(&mut self) {
+        self.last_action = None;
+        self.cursor = 0;
+    }
+
+    fn move_to_line_end(&mut self) {
+        self.last_action = None;
+        self.cursor = self.value.len();
+    }
+
     fn move_word_backwards(&mut self) {
         self.last_action = None;
         if self.cursor == 0 {
@@ -331,68 +355,8 @@ impl Input {
             }
             return;
         }
-        if matches("tui.editor.deleteCharBackward") {
-            self.handle_backspace();
-            return;
-        }
-        if matches("tui.editor.deleteCharForward") {
-            self.handle_forward_delete();
-            return;
-        }
-        if matches("tui.editor.deleteWordBackward") {
-            self.delete_word_backwards();
-            return;
-        }
-        if matches("tui.editor.deleteWordForward") {
-            self.delete_word_forward();
-            return;
-        }
-        if matches("tui.editor.deleteToLineStart") {
-            self.delete_to_line_start();
-            return;
-        }
-        if matches("tui.editor.deleteToLineEnd") {
-            self.delete_to_line_end();
-            return;
-        }
-        if matches("tui.editor.yank") {
-            self.yank();
-            return;
-        }
-        if matches("tui.editor.yankPop") {
-            self.yank_pop();
-            return;
-        }
-        if matches("tui.editor.cursorLeft") {
-            self.last_action = None;
-            if let Some(start) = self.previous_grapheme_start() {
-                self.cursor = start;
-            }
-            return;
-        }
-        if matches("tui.editor.cursorRight") {
-            self.last_action = None;
-            if let Some(end) = self.next_grapheme_end() {
-                self.cursor = end;
-            }
-            return;
-        }
-        if matches("tui.editor.cursorLineStart") {
-            self.last_action = None;
-            self.cursor = 0;
-            return;
-        }
-        if matches("tui.editor.cursorLineEnd") {
-            self.last_action = None;
-            self.cursor = self.value.len();
-            return;
-        }
-        if matches("tui.editor.cursorWordLeft") {
-            self.move_word_backwards();
-            return;
-        }
-        if matches("tui.editor.cursorWordRight") {
-            self.move_word_forwards();
+        if let Some((_, edit)) = EDITING_COMMANDS.iter().find(|(command, _)| matches(command)) {
+            edit(self);
             return;
         }
 
@@ -401,6 +365,26 @@ impl Input {
         }
     }
 }
+
+type EditAction = fn(&mut Input);
+
+/// Editing keybindings, checked in order after cancel, undo and submit.
+const EDITING_COMMANDS: &[(&str, EditAction)] = &[
+    ("tui.editor.deleteCharBackward", Input::handle_backspace),
+    ("tui.editor.deleteCharForward", Input::handle_forward_delete),
+    ("tui.editor.deleteWordBackward", Input::delete_word_backwards),
+    ("tui.editor.deleteWordForward", Input::delete_word_forward),
+    ("tui.editor.deleteToLineStart", Input::delete_to_line_start),
+    ("tui.editor.deleteToLineEnd", Input::delete_to_line_end),
+    ("tui.editor.yank", Input::yank),
+    ("tui.editor.yankPop", Input::yank_pop),
+    ("tui.editor.cursorLeft", Input::move_grapheme_left),
+    ("tui.editor.cursorRight", Input::move_grapheme_right),
+    ("tui.editor.cursorLineStart", Input::move_to_line_start),
+    ("tui.editor.cursorLineEnd", Input::move_to_line_end),
+    ("tui.editor.cursorWordLeft", Input::move_word_backwards),
+    ("tui.editor.cursorWordRight", Input::move_word_forwards),
+];
 
 fn clean_pasted_text(pasted_text: &JsString) -> JsString {
     let decoded = decode_pasted_control_keys(pasted_text).replace("\t", "    ");
