@@ -1841,10 +1841,17 @@ fn spawn_signal_handlers(mode: &Rc<InteractiveMode>) -> Vec<tokio::task::JoinHan
     let terminate = {
         let mode = Rc::clone(mode);
         tokio::task::spawn_local(async move {
-            let Ok(mut signals) = signal(SignalKind::terminate()) else {
+            // An external SIGINT (`kill -INT`) shuts down like SIGTERM; Ctrl+C in raw mode is a key.
+            let (Ok(mut terminate), Ok(mut interrupt)) =
+                (signal(SignalKind::terminate()), signal(SignalKind::interrupt()))
+            else {
                 return;
             };
-            if signals.recv().await.is_some() {
+            let received = tokio::select! {
+                received = terminate.recv() => received,
+                received = interrupt.recv() => received,
+            };
+            if received.is_some() {
                 kill_tracked_detached_children();
                 tokio::task::spawn_local(async move {
                     mode.shutdown_from_signal().await;

@@ -474,3 +474,19 @@ fn sighup_reloads_an_in_memory_session_twice() {
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("stop interactive process");
     assert_eq!(child.wait(EVENT_TIMEOUT), 0, "{}", child.output());
 }
+
+#[test]
+fn sigint_shuts_down_like_sigterm() {
+    let root = tempfile::tempdir().expect("test root");
+    let fixture = Fixture::create(root.path(), "127.0.0.1:9".parse().unwrap());
+    let session = seed_restart_session(&fixture);
+    let mut child = pty::spawn(
+        Path::new(env!("CARGO_BIN_EXE_pi")),
+        &["--session", &session],
+        &fixture.environment(),
+        &fixture.work,
+    );
+    child.wait_for("before the executable update", EVENT_TIMEOUT);
+    rustix::process::kill_process(signal_target(&child), rustix::process::Signal::INT).expect("send SIGINT");
+    assert_eq!(child.wait(EVENT_TIMEOUT), 0, "{}", child.output());
+}

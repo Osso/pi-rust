@@ -21,6 +21,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - [x] Built-in runtime restart defaults to actual exec-in-place, preserving kernel PID, without injected process hooks.
 - [x] On Linux, SIGHUP during a held turn restarts with the notice `Pi restarted on SIGHUP. Continue the session.`, records `interruptedRun: true`, and continues the same prompt after startup.
 - [x] A SIGHUP that arrives because the controlling terminal closed (terminal ioctls on stdin fail with `EIO`) does not restart: interactive mode exits 129 like other dead-terminal errors. Restarting crashed on the dead terminal (QA r83: SIGABRT or exit 1 after tmux closed). Test: `interactive_crash::controlling_terminal_hangup_exits_129`.
+- [x] Interactive mode handles an external SIGINT (`kill -INT`) like SIGTERM: it stops foreground commands, shuts down and exits 0 (user-approved 2026-12-09, QA r84). Ctrl+C in raw mode stays a key. Test: `self_restart_sighup_process::sigint_shuts_down_like_sigterm`.
 - [x] In interactive `--no-session` mode, continue to handle SIGHUP after each in-memory restart. Each restart shows a notice without changing the process ID.
 - [x] A startup self-restart opens the existing session and preserves its stored name, even when the restart argv contains `--name`.
 - [x] Replace the supplied old PID with the current PID before restart callbacks.
