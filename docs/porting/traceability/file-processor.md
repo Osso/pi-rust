@@ -8,6 +8,7 @@ Status: done. The parser retains `@` in `Args.file_args`; the shared read-path r
 | Source behavior | Rust representation | Proof |
 |---|---|---|
 | Resolve each argument against `cwd`, expand path variants, strip one leading `@`; report missing paths with the resolved absolute path | `resolve_read_path` | Relative, retained-`@`, and missing-path tests |
+| Only a missing path (`ENOENT`) reports `File not found: <path>`; other lookup failures (`ELOOP`, `EACCES`) report `Could not read file <path>: <node stat error>` (QA round 97 EBB, 2026-12-08) | `metadata_error` | `reports_a_symlink_loop_with_its_cause_instead_of_not_found` |
 | Reject directories with `<path> is a directory; @ arguments must be files` before reading | `metadata.is_dir()` and `FileProcessorError` | `reports_directory_arguments_with_the_source_message` |
 | Read each non-directory file once; skip only after the resulting byte buffer is empty | `tokio::fs::read`, then `content.is_empty()` | Current-pin source/native named-pipe differential; `skips_empty_files_and_keeps_argument_order` |
 | Detect image MIME from the bytes that were read | `detect_supported_image_mime_type(&content)` | Current-pin pipe differential; PNG/BMP tests |

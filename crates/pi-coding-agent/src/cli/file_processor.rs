@@ -6,7 +6,7 @@ use std::fmt::{self, Display, Formatter};
 use pi_ai::types::{ImageContent, ModelProperties};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
-use pi_js_compat::node_fs::node_promises_read_error;
+use pi_js_compat::node_fs::{node_fs_error, node_promises_read_error};
 
 use crate::core::tools::path_utils::resolve_read_path;
 use crate::utils::image_process::{ProcessImageOptions, ProcessImageResult, process_image};
@@ -69,7 +69,7 @@ async fn read_file_argument(
     let fs_path = encode_node_utf8(path);
     let metadata = tokio::fs::metadata(&fs_path)
         .await
-        .map_err(|_| FileProcessorError::new(js_format!("File not found: {}", path)))?;
+        .map_err(|error| metadata_error(&error, path))?;
     if metadata.is_dir() {
         return Err(FileProcessorError::new(js_format!(
             "{} is a directory; @ arguments must be files",
@@ -95,6 +95,15 @@ async fn read_file_argument(
         ),
         images: Vec::new(),
     })
+}
+
+/// Only a missing path is "not found"; other lookup failures (ELOOP, EACCES) keep their cause.
+fn metadata_error(error: &std::io::Error, path: &JsString) -> FileProcessorError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return FileProcessorError::new(js_format!("File not found: {}", path));
+    }
+    let message = node_fs_error(error, "stat", path);
+    FileProcessorError::new(js_format!("Could not read file {}: {}", path, message))
 }
 
 async fn process_image_argument(

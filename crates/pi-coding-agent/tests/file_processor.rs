@@ -245,6 +245,37 @@ fn reports_read_failures_with_the_source_node_message() {
 }
 
 #[test]
+fn reports_a_symlink_loop_with_its_cause_instead_of_not_found() {
+    runtime().block_on(async {
+        let dir = temp_dir("symlink-loop");
+        let looped = dir.join("loop.txt");
+        std::os::unix::fs::symlink("loop.txt", &looped).unwrap();
+        let lookup_error = std::fs::metadata(&looped).unwrap_err();
+
+        let error = process_file_arguments(
+            &[looped.display().to_string()],
+            None,
+            &JsString::from(&dir.display().to_string()),
+        )
+        .await
+        .unwrap_err();
+
+        let path = JsString::from(looped.display().to_string());
+        let cause = pi_js_compat::node_fs::node_fs_error(&lookup_error, "stat", &path);
+        assert!(
+            cause.to_utf8_lossy().starts_with("ELOOP: "),
+            "{}",
+            cause.to_utf8_lossy()
+        );
+        assert_eq!(
+            error.message(),
+            &pi_js_compat::js_format!("Could not read file {}: {}", path, cause)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+#[test]
 fn reports_missing_files_with_the_source_message() {
     runtime().block_on(async {
         let dir = temp_dir("missing");
