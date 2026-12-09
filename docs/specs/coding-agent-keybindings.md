@@ -16,7 +16,7 @@ Manage the TUI/app keybinding catalog, configuration migration and file loading.
 - [x] Preserve an explicitly configured namespaced value, retain unknown extra values and order keys like JavaScript objects.
 - [x] Preserve conflict ordering, key matching and raw UTF-16 file/config values.
 - [x] Resolved keys (`get_keys`, `/hotkeys`, key hints, conflicts) omit configured names that no input can match, such as `definitely-not-a-key` or a lone surrogate; unknown modifier parts are ignored as in matching. The user-binding config keeps the raw values. An action whose configured names are all unusable has no keys, as with `[]`.
-- [x] The editor's extra newline encodings (ESC CR, `CSI 13;2~` and other ESC…CR chunks for Shift+Enter; a bare or leading LF for Ctrl+J) insert a newline only while the effective `tui.input.newLine` binding holds that key. An override such as `"f4"` or `[]` removes them like any other default.
+- [x] The editor's extra newline encodings (ESC CR, `CSI 13;2~` and other ESC…CR chunks for Shift+Enter; a bare or leading LF for Ctrl+J) insert a newline only while the effective `tui.input.newLine` binding holds that key, in any letter case. An override such as `"f4"` or `[]` removes them like any other default.
 
 ## How it works
 

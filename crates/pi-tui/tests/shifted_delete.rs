@@ -86,6 +86,14 @@ fn legacy_newline_encodings_follow_the_newline_binding() {
         assert_eq!(text_after(key), "ab\n", "default binding, {key:?}");
     }
 
+    set_keybindings(KeybindingsManager::new(
+        tui_keybindings(),
+        vec![("tui.input.newLine".into(), vec!["Shift+Enter".into(), "CTRL+J".into()])],
+    ));
+    for &key in LEGACY_NEWLINES {
+        assert_eq!(text_after(key), "ab\n", "mixed-case binding, {key:?}");
+    }
+
     for user in [Vec::new(), vec!["f4".into()]] {
         set_keybindings(KeybindingsManager::new(
             tui_keybindings(),

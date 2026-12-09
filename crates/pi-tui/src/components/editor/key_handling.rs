@@ -175,7 +175,11 @@ impl Editor {
 /// Each counts only while the effective `tui.input.newLine` binding still holds that key, so an
 /// override (or `[]`) replaces them like any other default.
 fn is_legacy_newline_encoding(data: &JsString, newline_keys: &[crate::keybindings::KeyId]) -> bool {
-    let bound = |names: &[&str]| newline_keys.iter().any(|key| names.iter().any(|name| key == name));
+    let bound = |names: &[&str]| {
+        newline_keys
+            .iter()
+            .any(|key| names.iter().any(|name| key.to_lowercase() == *name))
+    };
     let shift_enter =
         data == "\x1b\r" || data == "\x1b[13;2~" || (data.len() > 1 && data.contains('\x1b') && data.contains('\r'));
     let ctrl_j = data == "\n" || (data.starts_with('\n') && data.len() > 1);
