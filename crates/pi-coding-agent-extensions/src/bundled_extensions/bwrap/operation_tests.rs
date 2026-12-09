@@ -76,6 +76,49 @@ fn read_range_reads_only_the_requested_head_bytes() {
     assert_eq!(after - before - sample_bytes, 4);
 }
 
+/// QA round 91: sandboxed read, write and grep opened a named pipe and waited for a peer.
+#[test]
+fn worker_file_operations_refuse_a_named_pipe() {
+    let directory = tempfile::tempdir().unwrap();
+    let fifo = directory.path().join("pipe");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let workspace = directory.path().to_str().unwrap();
+    for (operation, payload) in [
+        ("readFile", json!({"workspace": workspace, "path": "pipe"})),
+        ("readText", json!({"workspace": workspace, "path": "pipe"})),
+        (
+            "readRange",
+            json!({"workspace": workspace, "path": "pipe", "start": 0, "end": 4}),
+        ),
+        (
+            "writeFile",
+            json!({"workspace": workspace, "path": "pipe", "content": "x"}),
+        ),
+        ("grep", json!({"workspace": workspace, "path": "pipe", "pattern": "x"})),
+    ] {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::bundled_extensions::bwrap::worker::run_operation_json(
+                operation, &payload,
+            ));
+        });
+        let outcome = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("{operation} blocked on the named pipe"));
+        let message = outcome.expect_err(operation).message.to_utf8_lossy();
+        assert!(
+            message.contains("pipe is a named pipe (FIFO)"),
+            "{operation}: {message}"
+        );
+    }
+}
+
 fn unavailable_sandbox(directory: &Path) -> (SandboxParams, String) {
     let command = directory.join("missing-bwrap").display().to_string();
     let expected = format!("bubblewrap is required for sandbox profile but is unavailable: spawnSync {command} ENOENT");

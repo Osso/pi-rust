@@ -50,6 +50,13 @@ fn is_designated_skill_file(path: &Path, read_only_skill: Option<&JsString>) -> 
     Path::new(&skill_path) == path
 }
 
+fn reject_named_pipe(path: &Path) -> Result<(), String> {
+    match crate::core::tools::node_fs::named_pipe_error(path) {
+        Some(message) => Err(message.to_utf8_lossy()),
+        None => Ok(()),
+    }
+}
+
 /// Node `fs.promises` error message for `syscall` on `path`, as reported by the worker.
 fn fs_error<'a>(syscall: &'static str, path: &'a Path) -> impl FnOnce(std::io::Error) -> String + 'a {
     move |error| {
@@ -484,11 +491,13 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
         }
         "readFile" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
+            reject_named_pipe(&path)?;
             let content = std::fs::read(&path).map_err(promises_read_error(&path))?;
             Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(&content)}))
         }
         "readRange" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
+            reject_named_pipe(&path)?;
             let start = payload_usize(payload, "start").unwrap_or(0);
             let end = payload_usize(payload, "end").unwrap_or(0);
             let content = read_file_range(&path, start, end.saturating_sub(start))?;
@@ -496,6 +505,7 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
         }
         "writeFile" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, true, read_only_skill.as_ref())?;
+            reject_named_pipe(&path)?;
             let content = payload_string(payload, "content").unwrap_or_default();
             std::fs::write(&path, encode_node_utf8(&content)).map_err(fs_error("open", &path))?;
             Ok(json!({"ok": true}))
@@ -529,6 +539,7 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
         "grep" => run_worker_grep(payload, workspace, path_value.as_ref(), read_only_skill.as_ref()),
         "readText" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
+            reject_named_pipe(&path)?;
             // readFile(filePath, "utf8")
             let bytes = std::fs::read(&path).map_err(promises_read_error(&path))?;
             let text = String::from_utf8_lossy(&bytes);
@@ -576,6 +587,7 @@ fn run_worker_grep(
     let files = if root_is_directory {
         read_files_recursively(&root_path, workspace)?
     } else {
+        reject_named_pipe(&root_path)?;
         vec![root_path.clone()]
     };
     let context = payload.get("context").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as usize;

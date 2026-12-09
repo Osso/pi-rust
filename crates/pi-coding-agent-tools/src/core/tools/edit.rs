@@ -82,6 +82,7 @@ impl EditOperations for LocalEditOperations {
     fn access<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<()>> {
         Box::pin(async move {
             super::node_fs::validate_node_path(absolute_path)?;
+            super::node_fs::reject_named_pipe(absolute_path)?;
             let path = std::ffi::CString::new(encode_node_utf8(absolute_path))
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))?;
             rustix::fs::access(

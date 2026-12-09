@@ -175,6 +175,12 @@ pub(super) async fn collect_matches(
     search: &GrepSearch,
     signal: Option<&AbortSignal>,
 ) -> Result<MatchCollection, ToolError> {
+    // ripgrep blocks reading an explicitly named pipe; it already skips pipes inside directories.
+    if let Some(message) =
+        super::super::node_fs::named_pipe_error(std::path::Path::new(&encode_node_utf8(&search.search_path)))
+    {
+        return Err(ToolError::new(message));
+    }
     let args = rg_arguments(search);
     let mut child = spawn_rg(rg_path, &args)?;
     let aborted = Arc::new(std::sync::atomic::AtomicBool::new(false));

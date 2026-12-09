@@ -40,3 +40,4 @@ Match frozen `coding-agent/src/core/tools/write.ts` at `4f9e6f8a4`: queued whole
 ## Out of scope
 - Invalid execution input types excluded by typed WriteToolInput; renderer-invalid arguments remain in scope.
 - Existing approved Mathematica/R highlighter grammar gaps; no new highlighter deviation.
+- [x] Writing a named pipe (FIFO), including through a symlink, fails at once with `<path> is a named pipe (FIFO); file tools only read and write regular files` instead of waiting for a peer, locally and in the sandbox worker (QA r91; `edit_write_tools::file_tools_refuse_a_named_pipe_instead_of_blocking`, `bwrap::operation_tests::worker_file_operations_refuse_a_named_pipe`).

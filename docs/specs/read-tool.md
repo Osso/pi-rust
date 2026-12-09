@@ -26,3 +26,4 @@ Frozen authority: `packages/coding-agent/src/core/tools/read.ts` at `e731bb033`,
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/read_tool.rs` (included by `suite_tools`)
+- [x] Reading a named pipe (FIFO), including through a symlink, fails at once with `<path> is a named pipe (FIFO); file tools only read and write regular files` instead of waiting for a peer, locally and in the sandbox worker (QA r91; `edit_write_tools::file_tools_refuse_a_named_pipe_instead_of_blocking`, `bwrap::operation_tests::worker_file_operations_refuse_a_named_pipe`).

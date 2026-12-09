@@ -1,5 +1,6 @@
 use std::future::{Future, poll_fn};
 use std::io;
+use std::os::unix::fs::FileTypeExt;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
@@ -9,6 +10,8 @@ use pi_ai::request::BoxFuture;
 use pi_ai::types::TextOrImageContent;
 use pi_coding_agent::core::tools::edit::{EditOperations, EditTool, EditToolOptions, create_edit_tool_definition};
 use pi_coding_agent::core::tools::file_mutation_queue::with_file_mutation_queue;
+use pi_coding_agent::core::tools::grep::GrepTool;
+use pi_coding_agent::core::tools::read::ReadTool;
 use pi_coding_agent::core::tools::write::WriteTool;
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json as json;
@@ -851,4 +854,59 @@ fn edits_one_line_of_a_large_file_without_quadratic_line_joining() {
 
     assert_eq!(std::fs::read_to_string(file).expect("edited file"), expected);
     assert!(elapsed < std::time::Duration::from_secs(10), "edit took {elapsed:?}");
+}
+
+/// QA round 91: read, edit, write and grep on a named pipe with no peer blocked in `open` and
+/// stalled the turn. Each now fails at once and names the pipe; the pipe is left in place.
+#[test]
+fn file_tools_refuse_a_named_pipe_instead_of_blocking() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let cwd = temp.path().to_str().expect("utf-8 test path").to_owned();
+    let fifo = temp.path().join("pipe");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR).expect("mkfifo");
+    let path = fifo.to_str().expect("utf-8 test path").to_owned();
+
+    let cases: Vec<(&str, Box<dyn AgentTool>, JsValue)> = vec![
+        ("read", Box::new(ReadTool::new(&cwd)), json!({"path": path})),
+        (
+            "read page",
+            Box::new(ReadTool::new(&cwd)),
+            json!({"path": path, "offset": 2, "limit": 1}),
+        ),
+        (
+            "edit",
+            Box::new(EditTool::new(&cwd)),
+            json!({"path": path, "edits": [{"oldText": "a", "newText": "b"}]}),
+        ),
+        (
+            "write",
+            Box::new(WriteTool::new(&cwd)),
+            json!({"path": path, "content": "x"}),
+        ),
+        (
+            "grep",
+            Box::new(GrepTool::new(&cwd)),
+            json!({"path": path, "pattern": "x"}),
+        ),
+    ];
+    for (name, tool, params) in cases {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(execute(tool.as_ref(), params));
+        });
+        let outcome = receiver
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("{name} blocked on the named pipe"));
+        let message = outcome.expect_err(name).to_utf8_lossy();
+        assert!(
+            message.contains(&format!("{path} is a named pipe (FIFO)")),
+            "{name}: {message}"
+        );
+    }
+    assert!(
+        std::fs::symlink_metadata(&fifo)
+            .expect("pipe kept")
+            .file_type()
+            .is_fifo()
+    );
 }

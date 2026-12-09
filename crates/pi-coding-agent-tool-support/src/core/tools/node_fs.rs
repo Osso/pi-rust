@@ -18,6 +18,29 @@ pub fn validate_node_path(path: &JsString) -> io::Result<()> {
     }
 }
 
+/// Opening a named pipe blocks until another process opens its other end, so the file tools
+/// refuse one instead of stalling the turn. Other paths, including missing ones, pass; the
+/// following operation reports their errors.
+pub fn named_pipe_error(path: &std::path::Path) -> Option<JsString> {
+    use std::os::unix::fs::FileTypeExt;
+    let metadata = std::fs::metadata(path).ok()?;
+    metadata.file_type().is_fifo().then(|| {
+        pi_js_compat::js_format!(
+            "{} is a named pipe (FIFO); file tools only read and write regular files",
+            pi_js_compat::node_fs::decode_node_path(path.as_os_str())
+        )
+    })
+}
+
+/// [`named_pipe_error`] for an Operations path.
+pub fn reject_named_pipe(path: &JsString) -> io::Result<()> {
+    let encoded = pi_js_compat::js_json::encode_node_utf8(path);
+    match named_pipe_error(std::path::Path::new(&encoded)) {
+        Some(message) => Err(operation_error(message)),
+        None => Ok(()),
+    }
+}
+
 /// Recover native rejection data through IO handler/callback carrier sources.
 pub fn operation_native_error(error: &io::Error) -> Option<&pi_js_compat::node_error::NativeNodeError> {
     let mut source: &(dyn std::error::Error + 'static) = error.get_ref()?;

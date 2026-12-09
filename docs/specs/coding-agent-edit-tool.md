@@ -98,3 +98,4 @@ branding, JSON codes, coercion failure, empty values and phase-specific abort pr
   checks the exit status and exact stderr after an ownerless preview rejection.
 
 No new dependencies or write/edit semantic deviation. Native owner executor is the approved explicit binding for the existing UI-loop boundary.
+- [x] Editing a named pipe (FIFO), including through a symlink, fails at once with `<path> is a named pipe (FIFO); file tools only read and write regular files` instead of waiting for a peer, locally and in the sandbox worker (QA r91; `edit_write_tools::file_tools_refuse_a_named_pipe_instead_of_blocking`, `bwrap::operation_tests::worker_file_operations_refuse_a_named_pipe`).
