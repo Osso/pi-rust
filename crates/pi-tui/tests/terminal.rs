@@ -242,3 +242,19 @@ fn successful_writes_queue_no_errors() {
 
     assert!(terminal.take_errors().is_empty());
 }
+
+#[test]
+fn adjacent_color_scheme_reports_in_one_chunk_arrive_as_one_input_where_the_last_wins() {
+    let (mut terminal, _writer) = negotiation_terminal();
+    let reports = "\x1b[?997;1n\x1b[?997;2n";
+    terminal.feed_stdin(format!("{reports}a"));
+
+    assert_eq!(
+        terminal.poll_at(Instant::now()),
+        vec![TerminalEvent::Input(reports.into()), TerminalEvent::Input("a".into())]
+    );
+    assert_eq!(
+        pi_tui::terminal_colors::parse_terminal_color_scheme_report(reports),
+        Some(pi_tui::terminal_colors::TerminalColorScheme::Light)
+    );
+}

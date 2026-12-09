@@ -475,6 +475,26 @@ fn is_sgr_mouse_payload(payload: &JsString) -> bool {
             .all(|part| !part.is_empty() && part.units().iter().all(|unit| (48..=57).contains(unit)))
 }
 
+const COLOR_SCHEME_REPORTS: [&str; 2] = ["\x1b[?997;1n", "\x1b[?997;2n"];
+
+/// When `remaining[..end]` is a color-scheme report, the end of the run of adjacent reports that
+/// follow it in the same chunk. The run is one event, so the last report decides the scheme.
+fn extend_over_adjacent_color_scheme_reports(remaining: &JsString, mut end: usize) -> usize {
+    if !COLOR_SCHEME_REPORTS
+        .iter()
+        .any(|report| remaining.slice(0, end) == *report)
+    {
+        return end;
+    }
+    while let Some(report) = COLOR_SCHEME_REPORTS
+        .iter()
+        .find(|report| remaining.slice(end, remaining.len()).starts_with(**report))
+    {
+        end += report.len();
+    }
+    end
+}
+
 fn extract_complete_sequences(buffer: &JsString) -> (Vec<JsString>, JsString) {
     let mut sequences = Vec::new();
     let mut pos = 0;
@@ -504,8 +524,9 @@ fn extract_complete_sequences(buffer: &JsString) -> (Vec<JsString>, JsString) {
                                 break;
                             }
                         }
-                        sequences.push(candidate.clone());
-                        pos += seq_end;
+                        let end = extend_over_adjacent_color_scheme_reports(&remaining, seq_end);
+                        sequences.push(remaining.slice(0, end));
+                        pos += end;
                         emitted = true;
                         break;
                     }

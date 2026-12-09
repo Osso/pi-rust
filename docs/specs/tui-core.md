@@ -5,7 +5,7 @@ Reference: [source lock](../porting/source-lock.json), `4f9e6f8a4`.
 - Built-in keybinding defaults match the 32-action frozen registry; later alternate-screen/history actions and modified viewport aliases are not defaults.
 - StdinBuffer uses one timeout, default 10ms, for every incomplete sequence; paste accumulation, duplicate printable suppression and explicit flush preserve frozen event order.
 - Terminal Shift+Enter normalization applies only to Apple Terminal. Protocol negotiation preserves complete input ordering. Progress clear writes OSC `9;4;0;` terminated by BEL.
-- Color scheme reports accept one strictly framed report, never concatenated reports.
+- Color scheme reports accept one or more adjacent strictly framed reports; the last one decides the scheme (`258073c32` re-pin). StdinBuffer keeps adjacent reports from one input chunk together as one input event, so a startup query and live sync both see the last report (`crates/pi-tui/tests/terminal.rs::adjacent_color_scheme_reports_in_one_chunk_arrive_as_one_input_where_the_last_wins`).
 - Width uses frozen base-grapheme semantics, not later terminal-spacing-mark/conjunct corrections. Normalization decomposes Thai/Lao AM only, preserves tabs. Wrapping preserves explicit blank rows across LF, CRLF, and CR. Truncation does not add an OSC8 close absent from frozen.
 
 Internal later-only component/interactive helpers remain pending Q2/Q13; they are not frozen package-root exports.
