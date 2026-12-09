@@ -24,7 +24,7 @@ pub(super) async fn select_approval_preset(session: AgentSession) -> Result<(), 
         .set_approval_preset(preset.name, scope)
         .map_err(|error| error.message().clone());
     let message = format!(
-        "Saved approval preset {} to {} settings. Restart pi for this to take effect.",
+        "Saved approval preset {} to {} settings.",
         preset.label,
         approval_scope_name(scope)
     );

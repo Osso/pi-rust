@@ -1035,7 +1035,7 @@ fn rpc_approval_selector_saves_preset_from_client_dialogs() {
     );
     respond_to_rpc_notification(
         &mut session,
-        "Saved approval preset Never Ask/Deny to global settings. Restart pi for this to take effect.",
+        "Saved approval preset Never Ask/Deny to global settings.",
         "info",
     );
     assert!(

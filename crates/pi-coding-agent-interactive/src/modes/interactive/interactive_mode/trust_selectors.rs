@@ -64,7 +64,7 @@ impl InteractiveMode {
                         return;
                     }
                     mode.show_status(&js_format!(
-                        "Saved approval preset to {} settings. Restart pi for this to take effect.",
+                        "Saved approval preset to {} settings.",
                         selection.scope.as_str()
                     ));
                 });

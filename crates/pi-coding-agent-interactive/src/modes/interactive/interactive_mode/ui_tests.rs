@@ -4846,7 +4846,13 @@ async fn approval_selector_saves_preset_and_reports_status() {
                 output.contains("Saved approval preset to global settings.")
             })
             .await;
-            assert!(output.contains("Saved approval preset to global settings. Restart pi for this to take effect."));
+            assert!(output.contains("Saved approval preset to global settings."));
+            assert!(!output.contains("Restart pi"), "{output:?}");
+            // The running session applies the saved preset at once.
+            assert_eq!(
+                mode.settings(SettingsManager::get_approval_policy),
+                crate::core::permissions::policy::ApprovalPolicy::Never
+            );
 
             let value = settings_file(&mode, agent_dir.path());
             assert_eq!(value.get("approvalPreset"), Some(&serde_json::json!("never-ask-deny")));
