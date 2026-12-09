@@ -24,19 +24,25 @@ impl InteractiveMode {
                 pi_js_compat::js_json::from_value::<BashResult>(value)
                     .unwrap_or_else(|error| throw_uncaught(ERROR, format!("Invalid user_bash result: {error}")))
             });
-        let bash = self.mount_bash_view(&command, exclude_from_context, complete.is_some());
+        let bash = self.mount_bash_view(&session, &command, exclude_from_context, complete.is_some());
         match complete {
-            Some(result) => self.finish_extension_bash_result(&command, &bash, &result, exclude_from_context),
+            Some(result) => self.finish_extension_bash_result(&session, &command, &bash, &result, exclude_from_context),
             None => {
                 let operations = interception.and_then(|event| event.operations);
-                self.run_user_bash(&command, &bash, exclude_from_context, operations)
+                self.run_user_bash(&session, &command, &bash, exclude_from_context, operations)
                     .await;
             }
         }
     }
 
     /// Adds the command's output view below the transcript, or to the pending area while a turn streams.
-    fn mount_bash_view(&self, command: &JsString, exclude_from_context: bool, already_complete: bool) -> ComponentRef {
+    fn mount_bash_view(
+        &self,
+        session: &AgentSession,
+        command: &JsString,
+        exclude_from_context: bool,
+        already_complete: bool,
+    ) -> ComponentRef {
         let render: Rc<dyn Fn()> = Rc::new({
             let ui = Rc::clone(&self.ui);
             move || ui.request_render()
@@ -51,7 +57,7 @@ impl InteractiveMode {
         );
         bash_component.set_expanded(self.tool_output_expanded.get());
         let bash = component(bash_component);
-        if self.session().is_streaming() {
+        if session.is_streaming() {
             self.pending_messages_container.borrow_mut().add_child(Rc::clone(&bash));
             self.pending_bash_components.borrow_mut().push(Rc::clone(&bash));
         } else {
@@ -64,6 +70,7 @@ impl InteractiveMode {
     /// An extension's `user_bash` handler already produced the result: show and record it.
     fn finish_extension_bash_result(
         &self,
+        session: &AgentSession,
         command: &JsString,
         bash: &ComponentRef,
         result: &BashResult,
@@ -71,8 +78,7 @@ impl InteractiveMode {
     ) {
         self.append_bash_output(&result.output);
         Self::complete_bash_view(bash, result);
-        self.session()
-            .record_bash_result(command, result, Some(exclude_from_context));
+        session.record_bash_result(command, result, Some(exclude_from_context));
         self.invalidate_footer_after_bash_result(exclude_from_context);
         self.release_bash_view(bash);
         self.ui.request_render();
@@ -81,6 +87,7 @@ impl InteractiveMode {
     /// Runs the command, streaming chunks into the view through the UI request queue.
     async fn run_user_bash(
         &self,
+        session: &AgentSession,
         command: &JsString,
         bash: &ComponentRef,
         exclude_from_context: bool,
@@ -94,8 +101,7 @@ impl InteractiveMode {
                 .send(UiRequest::BashOutput(chunk.clone()))
                 .map_err(|_| CallbackError::new("Interactive UI is not available"))
         });
-        let result = self
-            .session()
+        let result = session
             .execute_bash(
                 command,
                 Some(on_chunk),

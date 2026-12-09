@@ -673,11 +673,11 @@ impl Editor {
 
 impl Editor {
     /// Top or bottom border; it names the number of hidden lines when some are scrolled off.
-    fn scroll_border(&self, arrow: &str, hidden_lines: usize, width: usize) -> JsString {
+    fn scroll_border(&self, horizontal: &JsString, arrow: &str, hidden_lines: usize, width: usize) -> JsString {
         if hidden_lines > 0 {
             (self.border_color)(&create_scroll_border(arrow, hidden_lines, width))
         } else {
-            repeat(&(self.border_color)(&JsString::from("─")), width)
+            repeat(horizontal, width)
         }
     }
 
@@ -727,6 +727,7 @@ impl Component for Editor {
         let layout_width = 1.max(editor_content_width - usize::from(padding_x == 0));
         self.last_width = layout_width;
 
+        let horizontal = (self.border_color)(&JsString::from("─"));
         let layout_lines = self.layout_text(layout_width);
 
         let terminal_rows = self.tui.terminal_rows();
@@ -756,7 +757,7 @@ impl Component for Editor {
             }
         }
 
-        result.push(self.scroll_border("↑", self.scroll_offset, width));
+        result.push(self.scroll_border(&horizontal, "↑", self.scroll_offset, width));
 
         let emit_cursor_marker = self.focused;
         for (index, layout_line) in visible_lines.iter().enumerate() {
@@ -776,7 +777,7 @@ impl Component for Editor {
             result.push(JsString::from(&left_padding) + prompt_text + display_text + &padding + line_right_padding);
         }
 
-        result.push(self.scroll_border("↓", layout_lines.len() - visible_end, width));
+        result.push(self.scroll_border(&horizontal, "↓", layout_lines.len() - visible_end, width));
         result.extend(self.render_autocomplete_rows(editor_content_width, prompt_prefix_width, padding_x));
 
         self.prompt_position = prompt_position;
