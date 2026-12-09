@@ -32,6 +32,10 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 - [x] Normalize paths before exact and glob package-filter matching. Force-exclude rules take precedence over force-include rules, which take precedence over ordinary excludes.
 - [x] Apply package filters after manifest rules. A package filter cannot restore a manifest-excluded path or a resource type omitted by the manifest. An empty extension filter disables a single-file local extension.
 
+### Startup diagnostics
+
+- [x] In print, JSON and RPC modes, report each loaded skill and prompt-template diagnostic once as `Warning: <message>` on stderr, appending `: <path>` when present. Preserve the loader's message wording and leave the interactive resource display unchanged. Tests: `print_mode_wire::print_text_warns_once_for_missing_skill_without_changing_stdout`, `print_mode_wire::print_json_warns_once_for_invalid_prompt_template_without_changing_stdout`, `print_mode_wire::rpc_warns_once_for_missing_prompt_template_without_changing_protocol` (user-approved 2026-12-09, QA r88).
+
 ### Resource metadata
 
 - [x] Preserve resolved package metadata when extension-discovered resources are added after reload, so skills, prompts, and themes retain their package or extension source information.

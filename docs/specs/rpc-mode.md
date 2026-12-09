@@ -35,6 +35,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 
 ### Lifecycle
 - [x] Take over stdout before extension binding, using the shared output authority.
+- [x] After resources load at startup, report each skill and prompt-template diagnostic once on stderr as `Warning: <message>` with its path when present; never emit them on the RPC protocol. Emit nothing when there are no diagnostics (`print_mode_wire::rpc_warns_once_for_missing_prompt_template_without_changing_protocol`; user-approved 2026-12-09, QA r88).
 - [x] Start RPC even when the session's model cannot be restored. While no model is selected, `get_state` omits `model` and includes a `modelError` string; `prompt` fails with that same error before starting a turn. Selecting a valid model removes `modelError` and permits prompts again.
 - [x] Auto-resuming a restored pending turn without a model writes `Failed to continue restored session: <modelError>` to stderr and does not start the turn; it does not report a missing API key (`main_process::rpc_auto_resume_reports_the_unavailable_model`).
 - [x] On every rebind, write unreported runtime diagnostics to stderr and subscribe to session and agent events before extension binding. Remove subscriptions from their original owner; preserve unrelated replacement-session observers.

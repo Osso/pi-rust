@@ -178,6 +178,108 @@ impl Fixture {
     }
 }
 
+fn resource_diagnostic_process(fixture: &Fixture, args: &[&str]) -> ModeHarness {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args([
+            "--offline",
+            "--no-supervisor",
+            "--no-session",
+            "--no-extensions",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--provider",
+            "openai",
+            "--model",
+            "gpt-4o",
+        ])
+        .args(args)
+        .current_dir(&fixture.cwd)
+        .env("HOME", fixture._root.path())
+        .env("PI_CODING_AGENT_DIR", &fixture.rust_agent)
+        .env("PI_CODING_AGENT_STATE_DIR", &fixture.rust_state)
+        .env("PI_PACKAGE_DIR", &fixture.package_dir)
+        .env("OPENAI_API_KEY", "fixture-only")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    ModeHarness::spawn(command)
+}
+
+#[test]
+fn print_text_warns_once_for_missing_skill_without_changing_stdout() {
+    let fixture = Fixture::new();
+    let baseline = resource_diagnostic_process(&fixture, &["-p"]).finish();
+    let output = resource_diagnostic_process(&fixture, &["-p", "--skill", "./missing-skill"]).finish();
+    assert_eq!(baseline, (vec![], 0, String::new()));
+    assert_eq!(output.1, 0, "{}", output.2);
+    assert_eq!(output.0, baseline.0);
+    assert_eq!(
+        output.2,
+        format!("Warning: skill path does not exist: {}/missing-skill\n", fixture.cwd)
+    );
+}
+
+#[test]
+fn print_json_warns_once_for_invalid_prompt_template_without_changing_stdout() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        Path::new(&fixture.cwd).join("broken.md"),
+        "---\ndescription: [broken\n---\nbody",
+    )
+    .unwrap();
+    let baseline = resource_diagnostic_process(&fixture, &["--mode", "json"]).finish();
+    let output =
+        resource_diagnostic_process(&fixture, &["--mode", "json", "--prompt-template", "./broken.md"]).finish();
+    assert_eq!(baseline.1, 0, "{}", baseline.2);
+    assert!(baseline.2.is_empty(), "{}", baseline.2);
+    assert_eq!(output.1, 0, "{}", output.2);
+    let normalize = |lines: &[String]| {
+        lines
+            .iter()
+            .map(|line| {
+                serde_json::from_str::<Value>(line).expect("JSON stdout line");
+                fixture.normalizer.normalize(line)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(!baseline.0.is_empty());
+    assert_eq!(normalize(&output.0), normalize(&baseline.0));
+    assert_eq!(
+        output.2,
+        format!(
+            "Warning: did not find expected ',' or ']' at line 2 column 1, while parsing a flow sequence at line 1 column 14: {}/broken.md\n",
+            fixture.cwd
+        )
+    );
+}
+
+#[test]
+fn rpc_warns_once_for_missing_prompt_template_without_changing_protocol() {
+    let fixture = Fixture::new();
+    let run = |args: &[&str]| {
+        let mut process = resource_diagnostic_process(&fixture, args);
+        let reply = rpc(&mut process, json!({"id":"messages","type":"get_messages"}));
+        assert_eq!(reply["success"], true, "{reply}");
+        process.finish()
+    };
+    let baseline = run(&["--mode", "rpc"]);
+    let output = run(&["--mode", "rpc", "--prompt-template", "./missing-prompt"]);
+    assert_eq!(baseline.1, 0, "{}", baseline.2);
+    assert!(baseline.2.is_empty(), "{}", baseline.2);
+    assert_eq!(output.1, 0, "{}", output.2);
+    assert_eq!(output.0, baseline.0);
+    assert_eq!(
+        output.2,
+        format!(
+            "Warning: Prompt template path does not exist: {}/missing-prompt\n",
+            fixture.cwd
+        )
+    );
+}
+
 fn release_reload_when_pending(root: &Path) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while !root.join("print-reload-ready.json").exists() {

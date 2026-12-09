@@ -1382,6 +1382,9 @@ async fn run_started_main(
     )
     .await?;
     write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
+    if app_mode != AppMode::Interactive {
+        crate::modes::runtime_diagnostics::write_resource_diagnostics_to_stderr(services.resource_loader.as_ref());
+    }
     if startup_failed {
         if diagnostics
             .iter()
