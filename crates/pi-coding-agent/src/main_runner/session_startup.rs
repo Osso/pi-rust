@@ -207,64 +207,16 @@ pub async fn create_session_manager(
     }
 
     if let Some(fork) = non_empty(parsed.fork.as_ref()).map(JsString::from) {
-        if let Some(session_id) = &session_id
-            && let Ok(Some(ResolvedSession::Local(_))) =
-                find_local_session_by_exact_id(session_id, cwd, session_dir, control_db_path)
-        {
-            console_error(Chalk::stdout().red(js_format!("Session already exists with id '{}'", session_id)));
-            return Err(MainExit(1).into());
-        }
-
-        let resolved = resolve_session_path(&fork, cwd, session_dir, control_db_path).map_err(|error| {
-            console_error(Chalk::stdout().red(js_format!("Error: {}", error)));
-            MainExit(1)
-        })?;
-
-        return match resolved {
-            ResolvedSession::Path(path) | ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => {
-                fork_session_or_exit(&path, cwd, session_dir, session_id.as_ref())
-            }
-            ResolvedSession::NotFound(arg) => {
-                console_error(Chalk::stdout().red(js_format!("No session found matching '{}'", arg)));
-                Err(MainExit(1).into())
-            }
-        };
+        return fork_session_from_arg(&fork, session_id.as_ref(), cwd, session_dir, control_db_path);
     }
 
     if let Some(session) = parsed.session.clone().filter(|session| !session.is_empty()) {
-        let resolved = resolve_session_path(&session, cwd, session_dir, control_db_path).map_err(|error| {
-            console_error(Chalk::stdout().red(js_format!("Error: {}", error)));
-            MainExit(1)
-        })?;
-
-        return match resolved {
-            ResolvedSession::Path(path) => open_session_or_exit(&path, cwd, session_dir, control_db_path, false),
-            ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => {
-                open_session_or_exit(&path, cwd, session_dir, control_db_path, true)
-            }
-            ResolvedSession::NotFound(arg) => {
-                console_error(Chalk::stdout().red(js_format!("No session found matching '{}'", arg)));
-                Err(MainExit(1).into())
-            }
-        };
+        let (path, found_by_id) = resolve_session_or_exit(&session, cwd, session_dir, control_db_path)?;
+        return open_session_or_exit(&path, cwd, session_dir, control_db_path, found_by_id);
     }
 
     if parsed.resume.is_some_and(|value| value) {
-        if !std::io::stdin().is_terminal() || !PickerOutput::current().is_terminal() {
-            return Err(
-                CallbackError::from("--resume needs an interactive terminal; pass --session <id> instead").into(),
-            );
-        }
-        let outcome = select_session_for_process(cwd, session_dir, settings_manager, control_db_path).await;
-        stop_theme_watcher();
-        return match outcome? {
-            crate::cli::session_picker::SelectSessionOutcome::Selected(session) => Ok(session),
-            crate::cli::session_picker::SelectSessionOutcome::Cancelled => {
-                console_log(Chalk::stdout().dim("No session selected"));
-                Err(MainExit(0).into())
-            }
-            crate::cli::session_picker::SelectSessionOutcome::Exited => Err(MainExit(0).into()),
-        };
+        return resume_selected_session(cwd, session_dir, settings_manager, control_db_path).await;
     }
 
     if parsed.continue_session.is_some_and(|value| value) {
@@ -288,6 +240,70 @@ pub async fn create_session_manager(
         options.subagent_name = parsed.name.as_deref().map(JsString::from);
     }
     SessionManager::create(cwd, session_dir, Some(options)).map_err(|error| report_session_error(&error))
+}
+
+/// Resolves a `--session`/`--fork` argument to `(path, found_by_id)`; `found_by_id` is false
+/// when the argument was a file path. An unresolvable or unknown argument prints the error and
+/// exits 1.
+fn resolve_session_or_exit(
+    arg: &JsString,
+    cwd: &JsString,
+    session_dir: Option<&JsString>,
+    control_db_path: Option<&JsString>,
+) -> MainResult<(JsString, bool)> {
+    let resolved = resolve_session_path(arg, cwd, session_dir, control_db_path).map_err(|error| {
+        console_error(Chalk::stdout().red(js_format!("Error: {}", error)));
+        MainExit(1)
+    })?;
+    match resolved {
+        ResolvedSession::Path(path) => Ok((path, false)),
+        ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => Ok((path, true)),
+        ResolvedSession::NotFound(arg) => {
+            console_error(Chalk::stdout().red(js_format!("No session found matching '{}'", arg)));
+            Err(MainExit(1).into())
+        }
+    }
+}
+
+/// `--fork <arg>`, refusing a `--session-id` that already names a local session.
+fn fork_session_from_arg(
+    fork: &JsString,
+    session_id: Option<&JsString>,
+    cwd: &JsString,
+    session_dir: Option<&JsString>,
+    control_db_path: Option<&JsString>,
+) -> MainResult<SessionManager> {
+    if let Some(session_id) = session_id
+        && let Ok(Some(ResolvedSession::Local(_))) =
+            find_local_session_by_exact_id(session_id, cwd, session_dir, control_db_path)
+    {
+        console_error(Chalk::stdout().red(js_format!("Session already exists with id '{}'", session_id)));
+        return Err(MainExit(1).into());
+    }
+    let (path, _) = resolve_session_or_exit(fork, cwd, session_dir, control_db_path)?;
+    fork_session_or_exit(&path, cwd, session_dir, session_id)
+}
+
+/// `--resume`: pick a session in the terminal picker; cancelling exits 0.
+async fn resume_selected_session(
+    cwd: &JsString,
+    session_dir: Option<&JsString>,
+    settings_manager: &SettingsManager,
+    control_db_path: Option<&JsString>,
+) -> MainResult<SessionManager> {
+    if !std::io::stdin().is_terminal() || !PickerOutput::current().is_terminal() {
+        return Err(CallbackError::from("--resume needs an interactive terminal; pass --session <id> instead").into());
+    }
+    let outcome = select_session_for_process(cwd, session_dir, settings_manager, control_db_path).await;
+    stop_theme_watcher();
+    match outcome? {
+        crate::cli::session_picker::SelectSessionOutcome::Selected(session) => Ok(session),
+        crate::cli::session_picker::SelectSessionOutcome::Cancelled => {
+            console_log(Chalk::stdout().dim("No session selected"));
+            Err(MainExit(0).into())
+        }
+        crate::cli::session_picker::SelectSessionOutcome::Exited => Err(MainExit(0).into()),
+    }
 }
 
 // =============================================================================
