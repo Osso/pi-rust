@@ -1012,6 +1012,11 @@ struct MainStartupSession {
     forked_from: Option<JsString>,
 }
 
+fn control_db_startup_error(path: &JsString, error: impl Into<CallbackError>) -> CallbackError {
+    let error = error.into();
+    CallbackError::new(js_format!("control DB {}: {}", path, error.message)).with_original(Arc::new(error))
+}
+
 async fn prepare_main_session(
     parsed: &Args,
     cwd: &JsString,
@@ -1026,7 +1031,8 @@ async fn prepare_main_session(
     let session_dir = resolve_startup_session_dir(parsed, &startup_settings_manager)?;
     let control_db_path = get_control_db_path(&get_user_state_root().map_err(CallbackError::from)?);
     if parsed.no_supervisor != Some(true) {
-        crate::core::empty_session_cleanup::sweep_abandoned_empty_sessions(&control_db_path)?;
+        crate::core::empty_session_cleanup::sweep_abandoned_empty_sessions(&control_db_path)
+            .map_err(|error| control_db_startup_error(&control_db_path, error))?;
     }
     let (session_manager, startup_name) = load_main_session(
         parsed,
@@ -1040,7 +1046,7 @@ async fn prepare_main_session(
     .await?;
     let control_message = if parsed.no_supervisor != Some(true) && app_mode == AppMode::Interactive {
         claim_latest_incoming_message(&control_db_path, session_manager.get_session_id())
-            .map_err(CallbackError::from)?
+            .map_err(|error| control_db_startup_error(&control_db_path, error))?
     } else {
         None
     };
@@ -1160,7 +1166,7 @@ fn refuse_second_session_writer(session_manager: &SessionManager, control_db_pat
         session_id,
         &SessionDirectoryOptions::default(),
     )
-    .map_err(CallbackError::from)?;
+    .map_err(|error| control_db_startup_error(control_db_path, error))?;
     let Some(pid) = writer else { return Ok(()) };
     console_error(Chalk::stdout().red(js_format!(
         "Error: Session {} is already open in pi process {}. Attach to it through pi server instead.",
@@ -1196,7 +1202,7 @@ async fn load_main_session(
                 cwd_override: None,
             },
         )
-        .map_err(CallbackError::from)?;
+        .map_err(|error| control_db_startup_error(control_db_path, error))?;
     if let Some(issue) = get_missing_session_cwd_issue(&session_manager, cwd)? {
         if handoff.is_some() {
             session_manager = reopen_session_with_cwd(&issue, session_dir, &issue.fallback_cwd, control_db_path)

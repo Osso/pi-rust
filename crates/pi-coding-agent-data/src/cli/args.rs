@@ -662,9 +662,9 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
   --no-tools, -nt                Disable all tools except end_turn by default (built-in and extension)
   --no-builtin-tools, -nbt       Disable built-in tools by default but keep extension/custom tools enabled
   --tools, -t <tools>            Comma-separated allowlist of tool names to enable
-                                 Applies to built-in, extension, and custom tools
+                                 Applies to built-in, extension, and custom tools; unknown names are an error
   --exclude-tools, -xt <tools>   Comma-separated denylist of tool names to disable
-                                 Applies to built-in, extension, and custom tools
+                                 Applies to built-in, extension, and custom tools; unknown names are an error
   --permission-prompt-tool <mcp__server__tool>
                                  Delegate tool approval decisions to an MCP tool
   --approval-preset <name>       Approval preset for this run only: ask-me, llm-approved-deny,

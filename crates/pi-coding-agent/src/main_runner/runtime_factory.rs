@@ -141,20 +141,21 @@ fn attach_session_to_control_db(
     session_manager: &mut SessionManager,
     orchestration: Option<&FirstPartyOrchestration>,
 ) -> Result<(), CallbackError> {
+    let control_db_path = get_control_db_path(&get_user_state_root()?);
     session_manager
         .set_metadata_control_db_path(
-            Some(&get_control_db_path(&get_user_state_root()?)),
+            Some(&control_db_path),
             crate::core::session_manager::SetMetadataControlDbPathOptions {
                 index_message_text: None,
                 cwd_override: None,
             },
         )
-        .map_err(CallbackError::from)?;
+        .map_err(|error| control_db_startup_error(&control_db_path, error))?;
     if let Some(orchestration) = orchestration {
         orchestration
             .store
             .restore_from_session_manager(session_manager)
-            .map_err(CallbackError::from)?;
+            .map_err(|error| control_db_startup_error(&control_db_path, error))?;
     }
     Ok(())
 }
@@ -244,6 +245,9 @@ async fn create_runtime(
     })
     .await?;
 
+    if is_initial_runtime {
+        validate_cli_tool_names(parsed, &result.session)?;
+    }
     bind_main_runtime_mutation_target(&result.session, options.orchestration.clone());
 
     if parsed.thinking.is_some() || cli_thinking_from_model {
@@ -260,6 +264,27 @@ async fn create_runtime(
         diagnostics,
         model_fallback_message,
     })
+}
+
+fn validate_cli_tool_names(
+    parsed: &Args,
+    session: &crate::core::agent_session::AgentSession,
+) -> Result<(), CallbackError> {
+    let errors: Vec<_> = [("--tools", &parsed.tools), ("--exclude-tools", &parsed.exclude_tools)]
+        .into_iter()
+        .flat_map(|(flag, names)| {
+            names
+                .iter()
+                .flatten()
+                .filter(|name| !session.has_unfiltered_tool_name(name))
+                .map(move |name| format!("{flag}: unknown tool {name:?}"))
+        })
+        .collect();
+    if errors.is_empty() {
+        return Ok(());
+    }
+    // The CLI entry point adds `Error: ` before the first line.
+    Err(CallbackError::new(errors.join("\nError: ")))
 }
 
 fn bind_main_runtime_mutation_target(

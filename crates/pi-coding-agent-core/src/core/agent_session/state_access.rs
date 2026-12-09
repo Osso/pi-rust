@@ -107,6 +107,21 @@ impl AgentSession {
             .collect()
     }
 
+    /// Check the available definitions before applying a CLI allowlist or denylist.
+    pub fn has_unfiltered_tool_name(&self, name: &str) -> bool {
+        let matches_base = |definitions: &[(String, crate::core::extensions::types::ToolDefinition)]| {
+            definitions.iter().any(|(tool_name, _)| tool_name == name)
+        };
+        let is_base_tool = match &self.inner.base_tools_override {
+            Some(overrides) => matches_base(overrides),
+            None => matches_base(&lock(&self.inner.base_tool_definitions)),
+        };
+        is_base_tool
+            || self.extension_runner().get_tool_definition(name).is_some()
+            || self.inner.custom_tools.iter().any(|tool| tool.name == name)
+            || self.inner.custom_tool_definitions.iter().any(|tool| tool.name == name)
+    }
+
     pub fn get_all_tools(&self) -> Vec<ToolInfo> {
         lock(&self.inner.tool_definitions)
             .iter()

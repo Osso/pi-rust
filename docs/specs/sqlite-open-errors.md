@@ -5,6 +5,7 @@ SQLite open errors preserve the error message and native error properties. [Trac
 ## What it must do
 
 - [x] Writable and read-only opens report SQLite's error message without rusqlite's added path suffix.
+- [x] The [main startup boundary](main-startup.md) adds `control DB <path>: ` before the native message for startup control DB failures; the SQLite layer is unchanged (user-approved 2026-12-09, QA r85). Test: `main_process::corrupt_control_db_startup_names_the_file`.
 - [x] Preserve native Error branding and the exposed `code`, `errcode`, and `errstr` properties through `ControlDbError` and `CallbackError`.
 - [x] Keep contention classification and non-open error mapping unchanged. Do not repair error text at tool callers.
 

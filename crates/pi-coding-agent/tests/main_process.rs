@@ -526,6 +526,18 @@ fn rpc_returns_cache_backed_models_with_their_unknown_properties() {
 }
 
 #[test]
+fn corrupt_control_db_startup_names_the_file() {
+    let fixture = fixture();
+    let path = fixture.state_dir.join("control.sqlite");
+    std::fs::write(&path, b"not a database").expect("corrupt control database");
+
+    let output = run_rust(&fixture, &["-p"]);
+    let expected = format!("Error: control DB {}: file is not a database", path.display());
+    assert_ne!(output.code, 0);
+    assert!(output.stderr.lines().any(|line| line == expected), "{}", output.stderr);
+}
+
+#[test]
 fn indexed_session_without_transcript_fails_instead_of_recreating_it() {
     let fixture = fixture();
     let session_dir = fixture.work.join("sessions");
@@ -1243,6 +1255,73 @@ fn no_builtin_tools_also_disables_extension_replacements_of_built_ins() {
         output.stdout
     );
     assert!(active.contains(&"end_turn"), "{}", output.stdout);
+}
+
+#[test]
+fn cli_tool_selection_validates_names_before_model_requests() {
+    let fixture = fixture();
+    let (port, requests) = spawn_sse_capture_server();
+    write_models(&fixture, port);
+    let base = [
+        "--offline",
+        "--no-session",
+        "--model",
+        "demo/demo-model",
+        "--api-key",
+        "test",
+    ];
+    for mode in ["text", "json", "rpc"] {
+        let mut args = base.to_vec();
+        args.extend(["--mode", mode, "--exclude-tools", "bsah,reda", "--tools", "lost"]);
+        if mode != "rpc" {
+            args.extend(["-p", "hello"]);
+        }
+        let output = run_rust(&fixture, &args);
+        assert!(requests.try_recv().is_err(), "unexpected model request in {mode}");
+        assert_eq!(output.code, 1, "{mode}: {}", output.stderr);
+        for expected in [
+            "Error: --exclude-tools: unknown tool \"bsah\"",
+            "Error: --exclude-tools: unknown tool \"reda\"",
+            "Error: --tools: unknown tool \"lost\"",
+        ] {
+            assert!(
+                output.stderr.lines().any(|line| line == expected),
+                "{mode}: {}",
+                output.stderr
+            );
+        }
+        assert!(output.stdout.is_empty(), "{mode}: {}", output.stdout);
+    }
+
+    // Test both built-in and bundled extension names, including excluded tools.
+    let output = run_rust(
+        &fixture,
+        &[
+            "--tools",
+            "read,spawn_agent",
+            "--exclude-tools",
+            "bash,spawn_agent",
+            "tools",
+        ],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let active = active_tool_names(&output.stdout);
+    assert!(active.contains(&"read"), "{}", output.stdout);
+    assert!(!active.contains(&"bash"), "{}", output.stdout);
+    assert!(!active.contains(&"spawn_agent"), "{}", output.stdout);
+
+    let mut args = base.to_vec();
+    args.extend(["--tools", "read", "--exclude-tools", "bash,spawn_agent", "-p", "hello"]);
+    let output = run_rust(&fixture, &args);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(output.stdout, "hello\n");
+    let request = requests
+        .recv_timeout(Duration::from_secs(5))
+        .expect("valid selection reaches provider");
+    let request: Value = serde_json::from_slice(&request).expect("provider request JSON");
+    let tools = request["tools"].as_array().expect("provider tools");
+    assert!(tools.iter().any(|tool| tool["function"]["name"] == "read"));
+    assert!(!tools.iter().any(|tool| tool["function"]["name"] == "bash"));
 }
 
 #[test]
