@@ -2,6 +2,9 @@ use super::*;
 
 impl InteractiveMode {
     pub(super) async fn handle_open_external_editor(&self) -> Result<(), CallbackError> {
+        // A second request (for example a doubled Ctrl+G) waits for the open editor, then edits
+        // the current draft; two editors on one terminal would overwrite each other's result.
+        let _editor_turn = self.external_editor_turn.lock().await;
         let command =
             self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_external_editor_command);
         if command.is_empty() {

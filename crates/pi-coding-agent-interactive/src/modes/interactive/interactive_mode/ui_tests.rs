@@ -3152,6 +3152,59 @@ async fn external_editor_spawn_failure_is_reported_in_chat() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn repeated_external_editor_requests_run_one_after_another() {
+    use std::os::unix::fs::PermissionsExt as _;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let editor_root = tempfile::tempdir().expect("editor root");
+            let log = editor_root.path().join("editor.log");
+            let script = editor_root.path().join("editor");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nf=\"$1\"\nprintf 'start %s\\n' \"$(cat \"$f\")\" >> '{log}'\nsleep 0.3\nprintf '%s!' \"$(cat \"$f\")\" > \"$f\"\necho end >> '{log}'\n",
+                    log = log.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let settings = SettingsManager::in_memory(
+                serde_json::from_value(serde_json::json!({"externalEditor": script.display().to_string()})).unwrap(),
+                SettingsManagerCreateOptions::default(),
+            );
+            let (mode, _, _, _temp) = build_mode_with_settings(StaticResourceLoader::new(), None, settings).await;
+            let _events = start(&mode).await;
+            mode.editor().borrow_mut().set_text(&"draft".into()).unwrap();
+            mode.actions.borrow_mut().push_back(ModeAction::ExternalEditor);
+            mode.actions.borrow_mut().push_back(ModeAction::ExternalEditor);
+            mode.drain_actions().await;
+
+            let lines = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let lines = std::fs::read_to_string(&log).unwrap_or_default();
+                    if lines.matches("end").count() == 2 {
+                        return lines;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("both editors finish");
+            // The second editor starts after the first exits and edits its result.
+            assert_eq!(lines, "start draft\nend\nstart draft!\nend\n");
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while mode.editor().borrow().get_text().unwrap() != "draft!!" {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the draft holds both edits");
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn loaded_section_toggle_uses_current_heading_color_and_original_bodies() {
     tokio::task::LocalSet::new()
         .run_until(async {
