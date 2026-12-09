@@ -1,0 +1,152 @@
+//! Session-tree identity stored with session metadata.
+
+use std::collections::HashSet;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::{ControlDbError, with_control_db, with_immediate_transaction};
+use pi_coding_agent_base::server_wire::server_host_id;
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
+
+pub fn direct_remote_root(parent: &str) -> Option<String> {
+    let mut parts = parent.strip_prefix("pi-host://")?.split('/');
+    let (host, session, agent) = (parts.next()?, parts.next()?, parts.next()?);
+    if host.is_empty() || session.is_empty() || agent.is_empty() || parts.next().is_some() {
+        return None;
+    }
+    Some(format!("{host}/{session}"))
+}
+
+pub(super) fn resolve_metadata_root(db: &Connection, id: &str, parent: Option<&str>) -> Result<String, ControlDbError> {
+    let host = encode_node_utf8(&server_host_id());
+    let mut root = format!("{host}/{id}");
+    let mut parent = parent.map(str::to_owned);
+    let mut visited = HashSet::new();
+    while let Some(path) = parent.filter(|path| visited.insert(path.clone())) {
+        if let Some(remote) = direct_remote_root(&path) {
+            return Ok(remote);
+        }
+        let row: Option<(String, Option<String>, Option<String>, bool)> = db
+            .query_row(
+                "SELECT id, root_ref, parent_session_path, is_subagent FROM session_metadata WHERE session_path = ?",
+                [&path],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        let Some((id, stored, next, is_subagent)) = row else {
+            break;
+        };
+        if let Some(stored) = stored {
+            return Ok(stored);
+        }
+        root = format!("{host}/{id}");
+        parent = next.filter(|_| is_subagent);
+    }
+    Ok(root)
+}
+
+pub(super) fn migrate_session_roots(db: &Connection) -> Result<(), ControlDbError> {
+    db.execute_batch("CREATE INDEX IF NOT EXISTS session_metadata_unset_root_idx ON session_metadata(session_path) WHERE root_ref IS NULL")?;
+    let mut statement = db.prepare(
+        "SELECT session_path, id, parent_session_path, is_subagent FROM session_metadata WHERE root_ref IS NULL",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    with_immediate_transaction(db, |db| {
+        for (path, id, parent, is_subagent) in rows {
+            let root = resolve_metadata_root(db, &id, parent.as_deref().filter(|_| is_subagent))?;
+            db.execute(
+                "UPDATE session_metadata SET root_ref = ? WHERE session_path = ? AND root_ref IS NULL",
+                params![root, path],
+            )?;
+        }
+        Ok(())
+    })
+}
+
+pub fn read_session_root_ref(db_path: &JsString, id: &JsString) -> Result<Option<String>, ControlDbError> {
+    with_control_db(db_path, |db| {
+        Ok(db
+            .query_row(
+                "SELECT root_ref FROM session_metadata WHERE id = ? ORDER BY modified_at DESC LIMIT 1",
+                [encode_node_utf8(id)],
+                |row| row.get(0),
+            )
+            .optional()?)
+    })
+}
+
+pub fn register_server_session(db_path: &JsString, path: &JsString, root: Option<&str>) -> Result<(), ControlDbError> {
+    with_control_db(db_path, |db| {
+        let changed = db.execute(
+            "UPDATE session_metadata SET root_ref = COALESCE(?, root_ref), server_managed = 1 WHERE session_path = ?",
+            params![root, encode_node_utf8(path)],
+        )?;
+        if changed != 1 && root.is_some() {
+            return Err(ControlDbError::new("Session metadata is missing for root reference"));
+        }
+        Ok(())
+    })
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionIdentity {
+    pub session_id: String,
+    pub root_ref: String,
+    pub label: String,
+    pub state: &'static str,
+}
+
+pub fn read_session_identity(db_path: &JsString, id: &JsString) -> Result<Option<SessionIdentity>, ControlDbError> {
+    with_control_db(db_path, |db| {
+        Ok(db.query_row(
+            "SELECT id, root_ref, COALESCE(NULLIF(name, ''), subagent_name, id), archived_at IS NOT NULL FROM session_metadata WHERE id = ? ORDER BY modified_at DESC LIMIT 1",
+            [encode_node_utf8(id)],
+            |row| Ok(SessionIdentity {session_id: row.get(0)?, root_ref: row.get(1)?, label: row.get(2)?, state: if row.get::<_, bool>(3)? {"archived"} else {"active"}}),
+        ).optional()?)
+    })
+}
+
+/// State of a root session that lives on another host, as seen from its local descendants:
+/// `active` while any local session of the tree is not archived, `archived` when all are,
+/// and `deleted` when this host has no session of the tree.
+pub fn read_foreign_root_state(db_path: &JsString, root_ref: &str) -> Result<&'static str, ControlDbError> {
+    with_control_db(db_path, |db| {
+        let (sessions, active): (u64, u64) = db.query_row(
+            "SELECT COUNT(*), COUNT(*) FILTER (WHERE archived_at IS NULL) FROM session_metadata WHERE root_ref = ?",
+            [root_ref],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(match (sessions, active) {
+            (0, _) => "deleted",
+            (_, 0) => "archived",
+            _ => "active",
+        })
+    })
+}
+
+pub fn read_server_runner_identities(
+    db_path: &JsString,
+) -> Result<Vec<(crate::core::runtime_process::ProcessIdentity, JsString)>, ControlDbError> {
+    with_control_db(db_path, |db| {
+        let mut statement = db.prepare("SELECT o.process_identity, s.id FROM multi_agent_runtime_owners o JOIN session_metadata s ON s.session_path = o.session_path JOIN multi_agent_agents a ON a.session_path = o.session_path AND a.agent_id = o.agent_id WHERE s.server_managed = 1 AND o.process_identity IS NOT NULL AND json_valid(a.data) AND json_extract(a.data, '$.agentType') = 'background'")?;
+        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        rows.map(|row| {
+            let (identity, id) = row?;
+            Ok((super::parse_process_identity(identity)?, id.into()))
+        })
+        .collect()
+    })
+}

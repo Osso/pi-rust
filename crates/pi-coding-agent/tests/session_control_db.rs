@@ -87,6 +87,71 @@ fn metadata(session_path: &str, id: &str, name: Option<&str>) -> WritableSession
     }
 }
 
+#[test]
+fn session_root_reference_survives_metadata_refresh_and_archive() {
+    let (_directory, db) = temp_db();
+    let main = metadata("/main.jsonl", "main", None);
+    let mut child = metadata("/child.jsonl", "child", None);
+    child.is_subagent = Some(true);
+    child.parent_session_path = Some("pi-host://remote/root/agent".into());
+    write_session_metadata(db.as_str(), &main).unwrap();
+    write_session_metadata(db.as_str(), &child).unwrap();
+    let connection = rusqlite::Connection::open(&db).unwrap();
+    let root = |path: &str| -> String {
+        connection
+            .query_row(
+                "SELECT root_ref FROM session_metadata WHERE session_path = ?",
+                [path],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let host = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+    assert_eq!(root("/main.jsonl"), format!("{host}/main"));
+    assert_eq!(root("/child.jsonl"), "remote/root");
+    connection
+        .execute(
+            "UPDATE session_metadata SET root_ref = 'ancestor/original' WHERE id = 'child'",
+            [],
+        )
+        .unwrap();
+    write_session_metadata(db.as_str(), &child).unwrap();
+    archive_session(db.as_str(), "/child.jsonl").unwrap();
+    assert_eq!(root("/child.jsonl"), "ancestor/original");
+    let mut local_child = metadata("/nested.jsonl", "nested", None);
+    local_child.parent_session_path = Some("/child.jsonl".into());
+    local_child.is_subagent = Some(true);
+    write_session_metadata(db.as_str(), &local_child).unwrap();
+    assert_eq!(root("/nested.jsonl"), "ancestor/original");
+    // Reopen a v15 database without the additive identity columns.
+    connection.execute_batch("DROP INDEX session_metadata_unset_root_idx; ALTER TABLE session_metadata DROP COLUMN root_ref; ALTER TABLE session_metadata DROP COLUMN server_managed;").unwrap();
+    assert_eq!(
+        dbops::read_session_root_ref(&db.as_str().into(), &"nested".into())
+            .unwrap()
+            .as_deref(),
+        Some("remote/root")
+    );
+    assert_eq!(root("/main.jsonl"), format!("{host}/main"));
+}
+
+#[test]
+fn foreign_root_state_follows_the_local_sessions_of_the_tree() {
+    let (_directory, db) = temp_db();
+    let state = || dbops::read_foreign_root_state(&db.as_str().into(), "remote/root").unwrap();
+    assert_eq!(state(), "deleted");
+    for (path, id) in [("/a.jsonl", "a"), ("/b.jsonl", "b")] {
+        let mut child = metadata(path, id, None);
+        child.is_subagent = Some(true);
+        child.parent_session_path = Some("pi-host://remote/root/agent".into());
+        write_session_metadata(db.as_str(), &child).unwrap();
+    }
+    assert_eq!(state(), "active");
+    archive_session(db.as_str(), "/a.jsonl").unwrap();
+    assert_eq!(state(), "active");
+    archive_session(db.as_str(), "/b.jsonl").unwrap();
+    assert_eq!(state(), "archived");
+}
+
 fn agent_node(id: &str, parent: Option<&str>, lifecycle: AgentLifecycle) -> AgentNode {
     AgentNode {
         key_order: Vec::new(),

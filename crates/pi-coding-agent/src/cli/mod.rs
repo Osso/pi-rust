@@ -15,6 +15,8 @@ pub mod questions_control;
 pub mod questions_list;
 pub mod questions_tui;
 pub mod resident_console_command;
+#[cfg(target_os = "linux")]
+mod server_attest;
 pub mod server_command;
 pub mod server_command_handlers;
 pub mod server_daemon;

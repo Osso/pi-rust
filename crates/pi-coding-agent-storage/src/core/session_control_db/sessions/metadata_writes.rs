@@ -21,6 +21,7 @@ const UPSERT_SESSION_METADATA_SQL: &str = "
 		name,
 		name_revision,
 		parent_session_path,
+		root_ref,
 		archived_at,
 		goal_json,
 		is_subagent,
@@ -34,13 +35,14 @@ const UPSERT_SESSION_METADATA_SQL: &str = "
 		first_message,
 		updated_at
 	)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(session_path) DO UPDATE SET
 		id = excluded.id,
 		cwd = excluded.cwd,
 		name = CASE WHEN excluded.name_revision > 0 THEN excluded.name ELSE session_metadata.name END,
 		name_revision = session_metadata.name_revision + excluded.name_revision,
 		parent_session_path = excluded.parent_session_path,
+		root_ref = COALESCE(session_metadata.root_ref, excluded.root_ref),
 		archived_at = excluded.archived_at,
 		is_subagent = excluded.is_subagent,
 		subagent_name = excluded.subagent_name,
@@ -156,6 +158,13 @@ fn write_session_metadata_row(
     metadata: &WritableSessionMetadata,
     values: &SessionMetadataWriteValues,
 ) -> Result<(), ControlDbError> {
+    let parent = metadata
+        .parent_session_path
+        .as_ref()
+        .filter(|_| values.is_subagent)
+        .map(encode_node_utf8);
+    let root_ref =
+        super::super::session_roots::resolve_metadata_root(db, &encode_node_utf8(&metadata.id), parent.as_deref())?;
     db.execute(
         UPSERT_SESSION_METADATA_SQL,
         params![
@@ -165,6 +174,7 @@ fn write_session_metadata_row(
             values.name.as_ref().map(encode_node_utf8),
             values.name_revision,
             metadata.parent_session_path.as_ref().map(encode_node_utf8),
+            root_ref,
             values.archived_at,
             Option::<String>::None,
             if values.is_subagent { 1 } else { 0 },

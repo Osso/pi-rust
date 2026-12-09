@@ -97,6 +97,8 @@ const CREATE_SCHEMA_SQL: &str = "
 			name TEXT,
 			name_revision INTEGER NOT NULL DEFAULT 0,
 			parent_session_path TEXT,
+			root_ref TEXT,
+			server_managed INTEGER NOT NULL DEFAULT 0,
 			archived_at TEXT,
 			goal_json TEXT,
 			is_subagent INTEGER NOT NULL DEFAULT 0,
@@ -275,6 +277,7 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     }
     migrate_legacy_multi_agent_payloads(db, self_restart_process_id)?;
     add_missing_session_metadata_columns(db)?;
+    super::session_roots::migrate_session_roots(db)?;
     db.execute_batch(
         "CREATE INDEX IF NOT EXISTS session_metadata_parent_session_path_idx
 		ON session_metadata(parent_session_path);
@@ -466,6 +469,8 @@ fn add_missing_session_metadata_columns(db: &Connection) -> Result<(), ControlDb
             ("name", "TEXT"),
             ("name_revision", "INTEGER NOT NULL DEFAULT 0"),
             ("parent_session_path", "TEXT"),
+            ("root_ref", "TEXT"),
+            ("server_managed", "INTEGER NOT NULL DEFAULT 0"),
             ("archived_at", "TEXT"),
             ("goal_json", "TEXT"),
             ("is_subagent", "INTEGER NOT NULL DEFAULT 0"),

@@ -342,16 +342,16 @@ async fn start_remote_child(
     host: &JsString,
     input: &ChildAgentDispatchInput,
 ) -> Result<JsString, JsString> {
-    let parent_session_id = input
-        .ctx
-        .session_manager()
-        .map_err(|error| error.message)?
-        .get_session_id();
+    let session = input.ctx.session_manager().map_err(|error| error.message)?;
+    let parent_session_id = session.get_session_id();
+    let root_ref = session
+        .get_session_root_ref()
+        .map_err(|error| error.message().clone())?;
     let parent = pi_js_compat::js_json!({
         "hostId": server_host_id(), "sessionId": parent_session_id, "agentId": input.agent.id,
     });
     let mut request = pi_js_compat::js_json!({
-        "hostId": host, "cwd": input.agent.cwd, "name": input.agent.display_name, "parent": parent,
+        "hostId": host, "cwd": input.agent.cwd, "name": input.agent.display_name, "parent": parent, "rootRef": root_ref,
     });
     let grant = grant_store_in_agent_dir()?
         .read_held_remote_grant(&encode_node_utf8(&parent_session_id), host)

@@ -31,6 +31,18 @@ impl ReadonlySessionManager {
     pub fn get_session_id(&self) -> JsString {
         self.lock_session().get_session_id().clone()
     }
+    pub fn get_session_root_ref(&self) -> Result<String, SessionManagerError> {
+        let session = self.lock_session();
+        let id = session.get_session_id();
+        if let Some(db) = session.get_metadata_control_db_path()
+            && let Some(root) = super::session_control_db::read_session_root_ref(db, id)
+                .map_err(super::session_manager::control_db_error)?
+        {
+            return Ok(root);
+        }
+        let host = pi_coding_agent_base::server_wire::server_host_id();
+        Ok(format!("{}/{}", host.to_utf8_lossy(), id.to_utf8_lossy()))
+    }
     pub fn get_session_file(&self) -> Option<JsString> {
         self.lock_session().get_session_file().cloned()
     }

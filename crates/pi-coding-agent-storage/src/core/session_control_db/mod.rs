@@ -21,7 +21,12 @@ use pi_js_compat::js_json::JsValueParts;
 use retention::{MAILBOX_CREATED_AT_MS_SQL, mailbox_cutoff_ms};
 pub use retention::{MAILBOX_MESSAGE_RETENTION_MS, QUESTION_RETENTION_MS, is_mailbox_message_expired};
 mod schema;
+mod session_roots;
 mod sessions;
+pub use session_roots::{
+    SessionIdentity, read_foreign_root_state, read_server_runner_identities, read_session_identity,
+    read_session_root_ref, register_server_session,
+};
 mod user_questions;
 
 pub(crate) use canonical_mailbox::{

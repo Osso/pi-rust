@@ -113,6 +113,7 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         remote_tool_grant_hash: None,
         spawn_error: false,
         pid: None,
+        process_identity: None,
     }
 }
 

@@ -1,0 +1,372 @@
+//! Linux session process attestation over a dedicated abstract socket.
+
+use std::collections::HashMap;
+use std::io;
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixListener as StdUnixListener};
+use std::sync::Arc;
+use std::time::Duration;
+
+use pi_js_compat::js_json::JsString;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::task::{JoinHandle, JoinSet};
+
+use crate::cli::server_command::ServerState;
+use crate::core::runtime_process::{ProcessIdentity, read_live_process_parent};
+use crate::core::session_control_db::{read_foreign_root_state, read_server_runner_identities, read_session_identity};
+
+const LIMIT: usize = 4096;
+const DEADLINE: Duration = Duration::from_secs(2);
+type WorkerSnapshot = Arc<dyn Fn() -> Vec<(ProcessIdentity, JsString)> + Send + Sync>;
+
+pub(super) fn launch(state: Arc<ServerState>, host: &JsString) -> Option<JoinHandle<()>> {
+    let name = format!("pi-attest-{}", rustix::process::getuid().as_raw());
+    let listener = match bind_listener(&name) {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("pi server: attestation unavailable at @{name}: {error}");
+            return None;
+        }
+    };
+    let db = match super::server_worker::control_db_path() {
+        Ok(db) => db,
+        Err(error) => {
+            eprintln!(
+                "pi server: attestation unavailable: {}",
+                error.message().to_utf8_lossy()
+            );
+            return None;
+        }
+    };
+    let workers: WorkerSnapshot = Arc::new(move || {
+        state
+            .workers
+            .lock()
+            .expect("server worker map lock")
+            .values()
+            .filter_map(|worker| {
+                let worker = worker.lock().expect("worker state lock");
+                if worker.session_id.is_empty() || worker.session_path.is_none() {
+                    return None;
+                }
+                Some((worker.process_identity.clone()?, worker.session_id.clone()))
+            })
+            .collect()
+    });
+    Some(tokio::spawn(serve(listener, db, host.to_utf8_lossy(), workers)))
+}
+
+fn bind_listener(name: &str) -> io::Result<UnixListener> {
+    let addr = SocketAddr::from_abstract_name(name)?;
+    let listener = StdUnixListener::bind_addr(&addr)?;
+    listener.set_nonblocking(true)?;
+    UnixListener::from_std(listener)
+}
+
+async fn serve(listener: UnixListener, db: JsString, host: String, workers: WorkerSnapshot) {
+    let mut clients = JoinSet::new();
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    clients.spawn(serve_client(stream, db.clone(), host.clone(), Arc::clone(&workers)));
+                }
+                Err(error) => {
+                    eprintln!("pi server: attestation accept failed: {error}");
+                    return;
+                }
+            },
+            _ = clients.join_next(), if !clients.is_empty() => {}
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Request {
+    Process(ProcessRequest),
+    Root(RootRequest),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProcessRequest {
+    pid: u32,
+    start_time: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RootRequest {
+    root_ref: String,
+}
+
+async fn serve_client(mut stream: UnixStream, db: JsString, host: String, workers: WorkerSnapshot) {
+    let result = tokio::time::timeout(DEADLINE, async {
+        let mut bytes = Vec::with_capacity(LIMIT);
+        let mut reader = BufReader::new(&mut stream).take((LIMIT + 1) as u64);
+        reader.read_until(b'\n', &mut bytes).await?;
+        let reply = if bytes.len() <= LIMIT && bytes.last() == Some(&b'\n') {
+            match serde_json::from_slice::<Request>(&bytes) {
+                Ok(request) => tokio::task::spawn_blocking(move || resolve(request, &db, &host, &workers))
+                    .await
+                    .unwrap_or_else(|_| json!({"status":"error"})),
+                Err(_) => json!({"status":"error"}),
+            }
+        } else {
+            json!({"status":"error"})
+        };
+        stream.write_all(format!("{reply}\n").as_bytes()).await
+    })
+    .await;
+    if let Ok(Err(error)) = result
+        && error.kind() != io::ErrorKind::BrokenPipe
+        && error.kind() != io::ErrorKind::ConnectionReset
+    {
+        eprintln!("pi server: attestation client: {error}");
+    }
+}
+
+fn resolve(request: Request, db: &JsString, host: &str, workers: &WorkerSnapshot) -> Value {
+    match request {
+        Request::Root(request) => {
+            let Some((root_host, id)) = request.root_ref.split_once('/') else {
+                return json!({"status":"error"});
+            };
+            if root_host.is_empty() || id.is_empty() || id.contains('/') {
+                return json!({"status":"error"});
+            }
+            if root_host != host {
+                return match read_foreign_root_state(db, &request.root_ref) {
+                    Ok(state) => json!({"state":state}),
+                    Err(error) => database_error(error),
+                };
+            }
+            match read_session_identity(db, &id.into()) {
+                Ok(identity) => json!({"state":identity.map_or("deleted", |identity| identity.state)}),
+                Err(error) => database_error(error),
+            }
+        }
+        Request::Process(request) => resolve_process(request, db, workers),
+    }
+}
+
+fn database_error(error: crate::core::session_control_db::ControlDbError) -> Value {
+    eprintln!("pi server: attestation control DB: {}", error.message().to_utf8_lossy());
+    json!({"status":"error"})
+}
+
+fn resolve_process(request: ProcessRequest, db: &JsString, workers: &WorkerSnapshot) -> Value {
+    let mut registered = workers()
+        .into_iter()
+        .map(|(identity, session)| ((identity.pid, identity.start_time_ticks), session))
+        .collect::<HashMap<_, _>>();
+    match read_server_runner_identities(db) {
+        Ok(runners) => {
+            for (identity, session) in runners {
+                registered
+                    .entry((identity.pid, identity.start_time_ticks))
+                    .or_insert(session);
+            }
+        }
+        Err(error) => return database_error(error),
+    }
+    let Some((session, chain)) = match_ancestor(request, &registered) else {
+        return json!({"status":"unknown"});
+    };
+    match read_session_identity(db, session) {
+        Ok(Some(identity))
+            if chain.iter().all(|(identity, parent)| {
+                read_live_process_parent(identity.pid).as_ref() == Some(&(identity.clone(), *parent))
+            }) =>
+        {
+            let mut reply = serde_json::to_value(identity).expect("session identity is serializable");
+            reply["status"] = json!("known");
+            reply
+        }
+        Ok(_) => json!({"status":"unknown"}),
+        Err(error) => database_error(error),
+    }
+}
+
+type ProcessChain = Vec<(ProcessIdentity, u32)>;
+
+fn match_ancestor(
+    request: ProcessRequest,
+    registered: &HashMap<(u32, u64), JsString>,
+) -> Option<(&JsString, ProcessChain)> {
+    let mut pid = request.pid;
+    let mut newest_start = request.start_time;
+    let mut chain = Vec::new();
+    while pid != 0 && chain.len() < 256 {
+        let (identity, parent) = read_live_process_parent(pid)?;
+        if identity.start_time_ticks > newest_start
+            || (chain.is_empty() && identity.start_time_ticks != request.start_time)
+        {
+            return None;
+        }
+        newest_start = identity.start_time_ticks;
+        chain.push((identity, parent));
+        if let Some(session) = registered.get(&(pid, newest_start)) {
+            return Some((session, chain));
+        }
+        if parent == pid {
+            return None;
+        }
+        pid = parent;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::runtime_process::read_process_identity;
+    use crate::core::session_control_db::{
+        archive_session, register_server_session, remove_session_metadata, serialize_process_identity, with_control_db,
+    };
+    use tokio::process::Command;
+
+    fn seed_session(db: &JsString, id: &str) {
+        with_control_db(db, |conn| {
+            conn.execute("INSERT INTO session_metadata (session_path,id,cwd,name,root_ref,created_at,modified_at,message_count,first_message,updated_at) VALUES (?,?,'/tmp','Test label','test-host/root','now','now',0,'','now')", [format!("/{id}.jsonl"), id.to_owned()])?;
+            Ok(())
+        }).unwrap();
+        register_server_session(db, &format!("/{id}.jsonl").into(), None).unwrap();
+    }
+
+    fn connect(name: &str) -> UnixStream {
+        let addr = SocketAddr::from_abstract_name(name).unwrap();
+        let stream = std::os::unix::net::UnixStream::connect_addr(&addr).unwrap();
+        stream.set_nonblocking(true).unwrap();
+        UnixStream::from_std(stream).unwrap()
+    }
+
+    async fn call(name: &str, bytes: &[u8]) -> Value {
+        let mut stream = connect(name);
+        stream.write_all(bytes).await.unwrap();
+        let mut reply = String::new();
+        tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut reply))
+            .await
+            .unwrap()
+            .unwrap();
+        serde_json::from_str(&reply).unwrap()
+    }
+
+    async fn attest(name: &str, pid: u32, start: u64) -> Value {
+        call(name, format!("{}\n", json!({"pid":pid,"startTime":start})).as_bytes()).await
+    }
+
+    fn fixture_listener(db: &JsString, workers: WorkerSnapshot) -> (String, JoinHandle<()>) {
+        let name = format!("pi-attest-test-{}", pi_ai::utils::random_uuid::random_uuid().unwrap());
+        let listener = bind_listener(&name).unwrap();
+        let task = tokio::spawn(serve(listener, db.clone(), "test-host".into(), workers));
+        (name, task)
+    }
+
+    fn temporary_db() -> (tempfile::TempDir, JsString) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("control.sqlite").to_string_lossy().as_ref().into();
+        (dir, db)
+    }
+
+    #[tokio::test]
+    async fn attestation_listener_checks_live_processes_and_untrusted_frames() {
+        let (_dir, db) = temporary_db();
+        seed_session(&db, "root");
+        let pid = std::process::id();
+        let identity = read_process_identity(pid).unwrap();
+        let start = identity.start_time_ticks;
+        let workers = Arc::new(move || vec![(identity.clone(), JsString::from("root"))]);
+        let (name, task) = fixture_listener(&db, workers);
+        let mut child = Command::new("sleep").arg("30").kill_on_drop(true).spawn().unwrap();
+        let child_pid = child.id().unwrap();
+        let child_start = read_process_identity(child_pid).unwrap().start_time_ticks;
+        let known = json!({"status":"known","sessionId":"root","rootRef":"test-host/root","label":"Test label","state":"active"});
+        assert_eq!(attest(&name, pid, start).await, known);
+        assert_eq!(attest(&name, child_pid, child_start).await, known);
+        assert_eq!(
+            attest(&name, child_pid, child_start + 1).await,
+            json!({"status":"unknown"})
+        );
+        let unrelated = read_process_identity(1).unwrap();
+        assert_eq!(
+            attest(&name, unrelated.pid, unrelated.start_time_ticks).await,
+            json!({"status":"unknown"})
+        );
+        let mut silent_client = connect(&name);
+        assert_eq!(call(&name, b"bad\n").await["status"], "error");
+        assert_eq!(call(&name, &vec![b'x'; LIMIT + 1]).await["status"], "error");
+        assert_eq!(attest(&name, pid, start).await, known);
+        assert_eq!(
+            call(&name, b"{\"rootRef\":\"other-host/root\"}\n").await,
+            json!({"state":"deleted"})
+        );
+        let mut byte = [0];
+        assert_eq!(
+            tokio::time::timeout(DEADLINE + Duration::from_secs(1), silent_client.read(&mut byte))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
+        archive_session(db.clone(), "/root.jsonl").unwrap();
+        assert_eq!(attest(&name, child_pid, child_start).await["state"], "archived");
+        assert_eq!(
+            call(&name, b"{\"rootRef\":\"test-host/root\"}\n").await,
+            json!({"state":"archived"})
+        );
+        remove_session_metadata(db.clone(), "/root.jsonl").unwrap();
+        assert_eq!(
+            call(&name, b"{\"rootRef\":\"test-host/root\"}\n").await,
+            json!({"state":"deleted"})
+        );
+        child.kill().await.unwrap();
+        child.wait().await.unwrap();
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn detached_runner_and_its_descendant_are_attested_without_a_live_worker() {
+        let (_dir, db) = temporary_db();
+        seed_session(&db, "root");
+        let runner = read_process_identity(std::process::id()).unwrap();
+        with_control_db(&db, |conn| {
+            conn.execute("INSERT INTO multi_agent_agents(session_path,agent_id,data,updated_at) VALUES ('/root.jsonl','pyrun-1',?, 'now')", [json!({"agentType":"background","detached":true,"createdAt":"now"}).to_string()])?;
+            conn.execute("INSERT INTO multi_agent_runtime_owners(session_path,agent_id,process_identity,owner_session_id) VALUES ('/root.jsonl','pyrun-1',?,'root')", [serialize_process_identity(&runner)])?;
+            Ok(())
+        }).unwrap();
+        let (name, task) = fixture_listener(&db, Arc::new(Vec::new));
+        let mut child = Command::new("sleep").arg("30").kill_on_drop(true).spawn().unwrap();
+        let child_id = read_process_identity(child.id().unwrap()).unwrap();
+        assert_eq!(
+            attest(&name, runner.pid, runner.start_time_ticks).await["sessionId"],
+            "root"
+        );
+        assert_eq!(
+            attest(&name, child_id.pid, child_id.start_time_ticks).await["sessionId"],
+            "root"
+        );
+        with_control_db(&db, |conn| {
+            conn.execute(
+                "UPDATE multi_agent_runtime_owners SET process_identity=?",
+                [serialize_process_identity(&ProcessIdentity {
+                    start_time_ticks: runner.start_time_ticks + 1,
+                    ..runner.clone()
+                })],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            attest(&name, child_id.pid, child_id.start_time_ticks).await,
+            json!({"status":"unknown"})
+        );
+        child.kill().await.unwrap();
+        child.wait().await.unwrap();
+        task.abort();
+    }
+}

@@ -296,6 +296,8 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let shutdown = register_shutdown_signal()?;
     let device_socket = bind_device_listener(settings.device_listener.as_ref()).await?;
     let (listener, bind_worker) = bind_server_listener(&path, find_bind_worker).await?;
+    #[cfg(target_os = "linux")]
+    let attestation = super::server_attest::launch(Arc::clone(&state), &host_id);
     let (shutdown_sender, shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
     let owner_task = tokio::spawn(tool_owner_timer(
@@ -315,6 +317,11 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
 
     let result = serve_until_shutdown(listener, shutdown, Arc::clone(&state), clients, shutdown_sender.clone()).await;
     let _ = shutdown_sender.send(true);
+    #[cfg(target_os = "linux")]
+    if let Some(task) = attestation {
+        task.abort();
+        let _ = task.await;
+    }
     if let Some(task) = devices {
         let _ = task.await;
     }

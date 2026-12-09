@@ -45,6 +45,7 @@ struct ProcessStat {
     identity: ProcessIdentity,
     state: String,
     process_group_id: u64,
+    parent_pid: u32,
 }
 
 fn stat_fields(pid: u32) -> Result<Vec<String>, ProcessIdentityError> {
@@ -65,7 +66,10 @@ fn read_process_stat(pid: u32) -> Result<ProcessStat, ProcessIdentityError> {
     let state = fields.first().cloned().unwrap_or_default();
     let start_time_ticks = fields.get(19).and_then(|value| value.parse::<u64>().ok());
     let process_group_id = fields.get(2).and_then(|value| value.parse::<u64>().ok());
-    let (Some(start_time_ticks), Some(process_group_id)) = (start_time_ticks, process_group_id) else {
+    let parent_pid = fields.get(1).and_then(|value| value.parse::<u32>().ok());
+    let (Some(start_time_ticks), Some(process_group_id), Some(parent_pid)) =
+        (start_time_ticks, process_group_id, parent_pid)
+    else {
         return Err(error(format!("Invalid process stat for process {pid}")));
     };
     if state.is_empty() || start_time_ticks == 0 {
@@ -79,7 +83,14 @@ fn read_process_stat(pid: u32) -> Result<ProcessStat, ProcessIdentityError> {
         },
         state,
         process_group_id,
+        parent_pid,
     })
+}
+
+/// Read a live process and its parent from the same kernel stat snapshot.
+pub fn read_live_process_parent(pid: u32) -> Option<(ProcessIdentity, u32)> {
+    let stat = read_process_stat(pid).ok()?;
+    (!matches!(stat.state.as_str(), "Z" | "X")).then_some((stat.identity, stat.parent_pid))
 }
 
 pub fn read_process_identity(pid: u32) -> Result<ProcessIdentity, ProcessIdentityError> {

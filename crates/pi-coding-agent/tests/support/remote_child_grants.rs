@@ -355,6 +355,31 @@ async fn exercise_lifecycle_case(listener: &UnixListener, case: Scenario, agent_
     }
 }
 
+async fn exercise_root_dispatch(listener: &UnixListener, agent_dir: &Path) {
+    use pi_coding_agent::core::session_control_db::register_server_session;
+    let test = test_dir();
+    let mut manager = SessionManager::create(&test.cwd.as_str().into(), None, None).unwrap();
+    let db: JsString = test.control_db_path.clone().into();
+    manager
+        .set_metadata_control_db_path(Some(&db), Default::default())
+        .unwrap();
+    let persisted_root = "original-host/original-root";
+    register_server_session(&db, manager.get_session_file().unwrap(), Some(persisted_root)).unwrap();
+    let parent_id = manager.get_session_id().to_utf8_lossy();
+    let (_runner, ctx) = fixture_context(&test, manager);
+    let case = Scenario {
+        name: "nested-root",
+        opt_in: None,
+        held: false,
+        fail_at: Some("start_session"),
+        reattach: false,
+    };
+    let (_, frames) = tokio::join!(native_spawn(&test, ctx, case), inert_wire(listener, case, agent_dir));
+    let start = frames.iter().find(|frame| frame["type"] == "start_session").unwrap();
+    assert_eq!(start["parent"]["sessionId"], parent_id);
+    assert_eq!(start["rootRef"], persisted_root);
+}
+
 #[tokio::test]
 async fn remote_child_grants_follow_exact_delivery_and_revocation_lifecycle() {
     let agent_dir = private_agent_dir();
@@ -380,6 +405,7 @@ async fn remote_child_grants_follow_exact_delivery_and_revocation_lifecycle() {
         reattach: true,
         ..default
     };
+    exercise_root_dispatch(&listener, &agent_dir).await;
     for case in [
         opted,
         default,

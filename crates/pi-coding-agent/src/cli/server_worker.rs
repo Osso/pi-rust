@@ -674,7 +674,13 @@ fn spawn_worker_command(
         stdin,
         JsString::default(),
     );
-    worker.lock().expect("worker state lock").pid = child.id();
+    {
+        let mut worker = worker.lock().expect("worker state lock");
+        worker.pid = child.id();
+        worker.process_identity = worker
+            .pid
+            .and_then(|pid| crate::core::runtime_process::read_process_identity(pid).ok());
+    }
 
     supervise_worker_process(child, stdout, stderr, termination, exited, &worker);
     Ok(worker)
@@ -770,6 +776,7 @@ fn build_worker_state(
         remote_tool_grant_hash: None,
         spawn_error: false,
         pid: None,
+        process_identity: None,
     }))
 }
 
