@@ -127,6 +127,7 @@ impl InteractiveMode {
             compaction_queued_messages: RefCell::new(Vec::new()),
             custom_footer: RefCell::new(None),
             default_extension_footer: RefCell::new(None),
+            defer_core_footer: Cell::new(false),
             built_in_header: RefCell::new(None),
             custom_header: RefCell::new(None),
             changelog_markdown: RefCell::new(None),
@@ -255,8 +256,12 @@ impl InteractiveMode {
                 Ok(())
             })));
         self.runtime.set_before_session_invalidate(Some(Arc::new(move || {
-            with_mode(id, |mode| mode.reset_extension_ui())
-                .ok_or_else(|| CallbackError::new("Agent session runtime is not available"))?
+            with_mode(id, |mode| {
+                mode.defer_core_footer
+                    .set(mode.custom_footer.borrow().is_some() || mode.default_extension_footer.borrow().is_some());
+                mode.reset_extension_ui()
+            })
+            .ok_or_else(|| CallbackError::new("Agent session runtime is not available"))?
         })));
         self.runtime.set_before_process_restart(Some(Arc::new(move || {
             let result = with_mode(id, |mode| {
@@ -273,6 +278,7 @@ impl InteractiveMode {
             with_mode(id, |mode| {
                 tokio::task::spawn_local(async move {
                     let result = mode.rebind_current_session(true).await;
+                    mode.finish_footer_rebind().await;
                     if result.is_ok() {
                         for diagnostic in mode.runtime.take_unreported_diagnostics() {
                             match diagnostic.diagnostic_type.as_str() {

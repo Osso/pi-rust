@@ -1407,6 +1407,7 @@ pub struct InteractiveMode {
     compaction_queued_messages: RefCell<Vec<CompactionQueuedMessage>>,
     custom_footer: RefCell<Option<ComponentRef>>,
     default_extension_footer: RefCell<Option<ComponentRef>>,
+    defer_core_footer: Cell<bool>,
     built_in_header: RefCell<Option<MountedHeader>>,
     custom_header: RefCell<Option<MountedHeader>>,
     changelog_markdown: RefCell<Option<JsString>>,

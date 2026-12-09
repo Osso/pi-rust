@@ -7,6 +7,7 @@ The `default-footer` extension renders the session path, branch, pull request, s
 ### Stats line
 
 - [x] Show cost and context usage, but do not show input or output token totals.
+- [x] When the extension is enabled, a session switch never shows the core footer in between (QA r115). Test: `resume_never_renders_core_stats_between_default_footers`.
 - [x] In RPC publish `pull-request` status as `<url> <state> ✓ <passed> ○ <running> ✗ <failed>`. Refresh on branch change; stop on session shutdown.
 - [x] Show the latest successful reply speed over the full provider request (including time to first token) in rounded `tok/s` when known. Hide it for an overridden session and retain the last good speed after failed or aborted replies.
 - [x] Measure from the provider request start to the assistant end event. Do not report replies without a provider request start, or failed, aborted, zero-duration, or zero-output replies.

@@ -5406,6 +5406,138 @@ async fn resume_selector_switches_to_the_selected_session() {
         .await;
 }
 
+async fn default_footer_loader_with_held_resume_start(
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+) -> Arc<StaticResourceLoader> {
+    use crate::core::extensions::{
+        ExtensionContext, ExtensionFactory, LoadExtensionsResult, SessionStartEvent, SessionStartReason,
+        create_extension_runtime, load_extension_from_factory,
+    };
+    use pi_coding_agent_extensions::bundled_extensions::default_footer::default_footer_extension;
+
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let entered = entered.clone();
+        let release = release.clone();
+        let result = api.on_session_start(move |event: SessionStartEvent, _ctx: ExtensionContext| {
+            let entered = entered.clone();
+            let release = release.clone();
+            Box::pin(async move {
+                if event.reason == SessionStartReason::Resume {
+                    entered.notify_one();
+                    release.notified().await;
+                }
+                Ok(None)
+            }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
+        });
+        Box::pin(std::future::ready(
+            result
+                .map_err(HandlerError::new)
+                .and_then(|()| default_footer_extension(api, &Default::default())),
+        ))
+    });
+    let runtime = create_extension_runtime();
+    let extension = load_extension_from_factory(
+        factory,
+        &"/tmp".into(),
+        Arc::new(crate::core::event_bus::EventBusController::new()),
+        runtime.clone(),
+        &"<first-party:default-footer>".into(),
+    )
+    .await
+    .unwrap();
+    Arc::new(StaticResourceLoader {
+        extensions: Some(LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime,
+        }),
+        ..Default::default()
+    })
+}
+
+fn write_resume_footer_target(cwd: &JsString, session_dir: &JsString) -> JsString {
+    let mut target = SessionManager::create(cwd, Some(session_dir), None).unwrap();
+    target
+        .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+            role: pi_ai::types::UserRole::Tag,
+            content: pi_ai::types::UserContent::Text("footer target request".into()),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }))
+        .unwrap();
+    let mut reply = faux_assistant_message("footer target reply", Default::default());
+    reply.usage.input = 700.0;
+    reply.usage.output = 100.0;
+    reply.usage.total_tokens = 800.0;
+    reply.usage.cost.total = 0.012;
+    target.append_message(AgentMessage::Assistant(Box::new(reply))).unwrap();
+    target.persist_for_recovery().unwrap();
+    target.get_session_file().unwrap().clone()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn resume_never_renders_core_stats_between_default_footers() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            let loader = default_footer_loader_with_held_resume_start(entered.clone(), release.clone()).await;
+            let (mode, terminal, _faux, temp) = build_mode_with_loader(loader, None).await;
+            let _events = start_ui(&mode).await;
+            mode.handle_ui_requests().await;
+            mode.ui.flush_pending_renders().unwrap();
+            let before_resume = terminal.borrow().output().to_utf8_lossy();
+            assert!(
+                before_resume.contains("ctx "),
+                "initial default footer missing: {before_resume:?}"
+            );
+
+            let target = write_resume_footer_target(&mode.cwd(), &js_path(&temp.path().join("targets")));
+            terminal.borrow_mut().writes.clear();
+            let resume = tokio::task::spawn_local({
+                let mode = mode.clone();
+                async move { mode.handle_resume_session(&target, None).await.unwrap() }
+            });
+            tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                .await
+                .expect("resumed session started binding extensions");
+            mode.ui.flush_pending_renders().unwrap();
+            assert!(terminal.borrow().output().contains("footer target reply"));
+
+            release.notify_one();
+            let result = tokio::time::timeout(Duration::from_secs(5), resume)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!result.cancelled);
+            mode.handle_ui_requests().await;
+            mode.ui.flush_pending_renders().unwrap();
+            let frames = terminal.borrow().output().to_utf8_lossy();
+            assert!(
+                frames.contains("cost $0.01 ctx"),
+                "destination footer missing: {frames:?}"
+            );
+            assert!(
+                !frames.contains("(auto)") && !frames.contains("↑700") && !frames.contains("↓100"),
+                "terminal drew core footer stats during resume: {frames:?}"
+            );
+
+            terminal.borrow_mut().writes.clear();
+            mode.ui_context().set_default_footer(None);
+            mode.handle_ui_requests().await;
+            mode.ui.flush_pending_renders().unwrap();
+            let after_removal = terminal.borrow().output().to_utf8_lossy();
+            assert!(
+                after_removal.contains("↑700 ↓100") && after_removal.contains("(auto)"),
+                "{after_removal:?}"
+            );
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn login_options_exclude_removed_providers_without_removing_saved_credentials() {
     tokio::task::LocalSet::new()

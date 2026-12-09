@@ -621,13 +621,25 @@ impl InteractiveMode {
     }
 
     pub(super) fn restore_footer(&self) {
-        self.footer_container.borrow_mut().clear();
+        let mut container = self.footer_container.borrow_mut();
+        container.clear();
         if let Some(default) = self.default_extension_footer.borrow().clone() {
-            self.footer_container.borrow_mut().add_child(default);
-        } else {
-            self.footer_container
-                .borrow_mut()
-                .add_child(component(FooterHandle(Rc::clone(&self.footer))));
+            container.add_child(default);
+        } else if !self.defer_core_footer.get() {
+            container.add_child(component(FooterHandle(Rc::clone(&self.footer))));
+        }
+    }
+
+    pub(super) async fn finish_footer_rebind(&self) {
+        if !self.defer_core_footer.get() {
+            return;
+        }
+        // session_start queues footer updates. Apply them before allowing the core footer again.
+        self.handle_ui_requests().await;
+        self.defer_core_footer.set(false);
+        if self.footer_container.borrow().children().is_empty() {
+            self.restore_footer();
+            self.ui.request_render();
         }
     }
 
