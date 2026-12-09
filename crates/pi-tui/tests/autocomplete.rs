@@ -416,6 +416,35 @@ async fn dot_slash_completion_preserves_prefix() {
     assert!(result.items.iter().any(|item| item.value == "./src/"));
 }
 
+/// A filename with a double quote is completed inside quotes with the quote escaped, so the
+/// inserted text stays one balanced argument (QA round 101).
+#[tokio::test]
+async fn completion_escapes_a_double_quote_inside_the_quoted_path() {
+    let fd = required_fd::require_fd(find_fd());
+    let base = TempDir::new().expect("temp dir");
+    setup_folder(
+        base.path(),
+        &[],
+        &[("nested/double\"quote.txt", "x"), ("nested/mix\" quote.txt", "x")],
+    );
+    let provider = provider(Vec::new(), base.path().to_str().unwrap(), Some(fd));
+
+    let result = suggestions(&provider, &["nested/dou"], 0, 10, true)
+        .await
+        .expect("plain path completion");
+    let values: Vec<JsString> = result.items.iter().map(|item| item.value.clone()).collect();
+    assert_eq!(values, vec![JsString::from("\"nested/double\\\"quote.txt\"")]);
+
+    let result = suggestions(&provider, &["@nested/mi"], 0, 10, false)
+        .await
+        .expect("@ completion");
+    let values: Vec<JsString> = result.items.iter().map(|item| item.value.clone()).collect();
+    assert!(
+        values.contains(&JsString::from("@\"nested/mix\\\" quote.txt\"")),
+        "{values:?}"
+    );
+}
+
 #[tokio::test]
 async fn quoted_completion_quotes_paths_with_spaces() {
     let base = TempDir::new().expect("temp dir");
