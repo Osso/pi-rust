@@ -21,6 +21,23 @@ fn is_history_search_tool(name: Option<&JsString>) -> bool {
     name == Some(&JsString::from(NAME)) || name == Some(&JsString::from(PARENT_NAME))
 }
 
+fn hosted_tool_summary(block: &Value) -> Option<JsString> {
+    (block["type"].as_string()? == "anthropicHostedTool")
+        .then(|| pi_ai::types::HostedToolContent::new(block["raw"].clone()).summary())
+}
+
+pub(super) fn summarize_hosted_tool_blocks(mut content: Value) -> Value {
+    let Value::Array(blocks) = &mut content else {
+        return content;
+    };
+    for block in blocks {
+        if let Some(summary) = hosted_tool_summary(block) {
+            *block = pi_js_compat::js_json!({"type": "text", "text": summary});
+        }
+    }
+    content
+}
+
 fn collect_search_texts(content: &Value) -> Vec<JsString> {
     if let Some(text) = content.as_string() {
         return vec![text.clone()];
@@ -30,9 +47,8 @@ fn collect_search_texts(content: &Value) -> Vec<JsString> {
         let kind = block["type"].as_string();
         if kind == Some(&JsString::from("text")) {
             texts.push(block["text"].as_string().cloned().unwrap_or_default());
-        } else if kind == Some(&JsString::from("anthropicHostedTool")) {
-            let hosted = pi_ai::types::HostedToolContent::new(block["raw"].clone());
-            texts.push(hosted.summary());
+        } else if let Some(summary) = hosted_tool_summary(block) {
+            texts.push(summary);
         } else if kind == Some(&JsString::from("toolCall")) && !is_history_search_tool(block["name"].as_string()) {
             texts.push(block["name"].as_string().cloned().unwrap_or_default());
             collect_argument_texts(&block["arguments"], &mut texts);

@@ -133,7 +133,7 @@ fn build_search_entry(
         timestamp: searchable.entry.timestamp().cloned().unwrap_or_default(),
         entry_type: searchable.entry.entry_type(),
         role: searchable.role,
-        content: searchable.content,
+        content: entry_text::summarize_hosted_tool_blocks(searchable.content),
         matched,
         compacted,
     }

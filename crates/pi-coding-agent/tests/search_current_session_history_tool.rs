@@ -193,6 +193,30 @@ async fn matches_user_and_assistant_messages() {
     assert_eq!(details(&assistant_match)["entries"][0]["role"], json!("assistant"));
 }
 
+const HOSTED_RESULT_TOKEN: &str = "SECRET-TOKEN-XYZ";
+
+fn assert_hosted_history_summary(result: &AgentToolResult, matched: bool) {
+    let entries = details(result)["entries"].as_array().expect("entries");
+    let hosted = entries.last().expect("hosted entry");
+    assert_eq!(hosted["role"], json!("assistant"));
+    assert_eq!(hosted["matched"], json!(matched));
+    let structured = js_json::stringify_lossless(details(result));
+    let rendered = js_json::to_value(&result.content).expect("content");
+    let rendered = rendered[0]["text"].as_string().expect("text");
+    assert!(!structured.contains(HOSTED_RESULT_TOKEN), "opaque token in details");
+    assert!(!rendered.contains(HOSTED_RESULT_TOKEN), "opaque token in visible text");
+    assert_eq!(
+        hosted["content"],
+        json!([
+            {"type":"text", "text":"[web_search \"garden hours\"]"},
+            {"type":"text", "text":"[web_search: 1 result\nCity Garden Hours https://example.org/garden]"},
+            {"type":"text", "text":"A garden answer"}
+        ])
+    );
+    assert!(rendered.contains("City Garden Hours"));
+    assert!(rendered.contains("https://example.org/garden"));
+}
+
 #[tokio::test]
 async fn hosted_search_results_are_searchable_after_reopening_transcript() {
     let (_temp_dir, mut manager) = manager_fixture();
@@ -203,16 +227,21 @@ async fn hosted_search_results_are_searchable_after_reopening_transcript() {
     for raw in [
         json!({"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"garden hours"}}),
         json!({"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[
-            {"type":"web_search_result","title":"City Garden Hours","url":"https://example.org/garden","encrypted_content":"not-searchable-token"}]}),
+            {"type":"web_search_result","title":"City Garden Hours","url":"https://example.org/garden","encrypted_content":HOSTED_RESULT_TOKEN}]}),
     ] {
         hosted.content.push(AssistantContent::HostedTool(Box::new(
             pi_ai::types::HostedToolContent::new(raw),
         )));
     }
+    hosted
+        .content
+        .push(AssistantContent::Text(TextContent::new("A garden answer")));
     let hosted = AgentMessage::Assistant(Box::new(hosted));
     manager.append_message(hosted.clone()).unwrap();
     let path = manager.get_session_file().cloned().unwrap();
     drop(manager);
+    let transcript_path = path.to_utf8().unwrap();
+    let original_bytes = std::fs::read(&transcript_path).unwrap();
     let manager = SessionManager::open(&path, None, None).unwrap();
     let context = manager.build_session_context();
     assert_eq!(context.messages[1], legacy);
@@ -221,10 +250,19 @@ async fn hosted_search_results_are_searchable_after_reopening_transcript() {
     for query in ["garden hours", "CITY GARDEN HOURS", "https://example.org/garden"] {
         let result = search(&manager, json!({"query":query})).await;
         assert_eq!(details(&result)["totalMatches"], json!(1), "{query}");
-        assert_eq!(details(&result)["entries"][0]["role"], json!("assistant"));
+        assert_hosted_history_summary(&result, true);
     }
-    let result = search(&manager, json!({"query":"not-searchable-token"})).await;
+    let result = search(&manager, json!({"query":"City Garden Hours", "context_entries":1})).await;
+    assert_eq!(details(&result)["entries"].as_array().unwrap().len(), 2);
+    assert_hosted_history_summary(&result, true);
+    let result = search(&manager, json!({"query":"Previous answer", "context_entries":1})).await;
+    assert_eq!(details(&result)["entries"].as_array().unwrap().len(), 3);
+    assert_hosted_history_summary(&result, false);
+    let result = search(&manager, json!({"query":HOSTED_RESULT_TOKEN})).await;
     assert_eq!(details(&result)["totalMatches"], json!(0));
+    let transcript = manager.lock().unwrap().build_session_context();
+    assert_eq!(transcript.messages[2], hosted);
+    assert_eq!(std::fs::read(&transcript_path).unwrap(), original_bytes);
 }
 
 #[tokio::test]
