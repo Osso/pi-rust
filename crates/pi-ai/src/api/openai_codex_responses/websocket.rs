@@ -175,10 +175,10 @@ pub(super) async fn execute_websocket(
     execution: &WebSocketExecution<'_>,
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
-    start_emitted: &mut bool,
     mut diagnostic: Option<&mut CodexDiagnosticObserver>,
 ) -> Result<(), CodexStreamError> {
     register_websocket_cleanup();
+    let mut start_emitted = false;
     let transport = execution.options.stream.transport.unwrap_or(Transport::Auto);
     let use_cached_context = matches!(transport, Transport::WebsocketCached | Transport::Auto);
     let mut retried_connection_limit = false;
@@ -193,7 +193,7 @@ pub(super) async fn execute_websocket(
             );
         }
         let websocket_started = Arc::new(AtomicBool::new(false));
-        let start_emitted_flag = Arc::new(AtomicBool::new(*start_emitted));
+        let start_emitted_flag = Arc::new(AtomicBool::new(start_emitted));
         let result = process_websocket_stream(
             execution,
             output,
@@ -204,7 +204,7 @@ pub(super) async fn execute_websocket(
             diagnostic.as_deref_mut(),
         )
         .await;
-        *start_emitted = start_emitted_flag.load(Ordering::SeqCst);
+        start_emitted = start_emitted_flag.load(Ordering::SeqCst);
 
         match result {
             Ok(()) => {

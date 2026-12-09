@@ -444,13 +444,7 @@ async fn execute_stream(
     sender: &AssistantMessageEventSender,
     mut diagnostic: Option<&mut CodexDiagnosticObserver>,
 ) -> Result<(), CodexStreamError> {
-    let api_key = options
-        .stream
-        .request
-        .api_key
-        .as_ref()
-        .filter(|key| !key.is_empty())
-        .ok_or_else(|| CodexStreamError::Transport(format!("No API key for provider: {}", model.provider).into()))?;
+    let api_key = codex_api_key(model, options)?;
     let account_id = extract_account_id(api_key)?;
     let session_id = options
         .stream
@@ -461,20 +455,8 @@ async fn execute_stream(
     let codex_session_id = clamp_openai_prompt_cache_key(session_id);
     let request_session_id = codex_session_id.as_ref().filter(|id| !id.is_empty());
     let body = build_request_body(model, context, options, codex_session_id.as_ref())?;
-    let mut body = body;
-    if let Some(on_payload) = &options.stream.request.on_payload
-        && let Some(next_body) = on_payload(body.clone(), model.clone())
-            .await
-            .map_err(format_codex_callback_error)?
-    {
-        body = next_body;
-    }
-    let websocket_request_id = match request_session_id {
-        Some(id) => id.clone(),
-        None => random_uuid()
-            .map_err(|error| format_codex_callback_error(error.into()))?
-            .into(),
-    };
+    let body = apply_payload_hook(body, model, options).await?;
+    let websocket_request_id = websocket_request_id(request_session_id)?;
     let sse_headers = build_sse_headers(
         model.headers.as_ref(),
         options.stream.request.headers.as_ref(),
@@ -496,7 +478,6 @@ async fn execute_stream(
     let http_timeout_ms = normalize_timeout_ms(options.stream.request.timeout_ms)?;
     let websocket_connect_timeout_ms = normalize_timeout_ms(options.stream.websocket_connect_timeout_ms)?;
     let transport = options.stream.transport.unwrap_or(Transport::Auto);
-    let mut start_emitted = false;
 
     if transport != Transport::Sse {
         let execution = WebSocketExecution {
@@ -510,14 +491,7 @@ async fn execute_stream(
             cache_session_id,
             account_id: &account_id,
         };
-        return execute_websocket(
-            &execution,
-            output,
-            sender,
-            &mut start_emitted,
-            diagnostic.as_deref_mut(),
-        )
-        .await;
+        return execute_websocket(&execution, output, sender, diagnostic.as_deref_mut()).await;
     }
 
     let response = request_codex_sse(
@@ -531,13 +505,48 @@ async fn execute_stream(
     )
     .await?;
 
-    if !start_emitted {
-        sender.push(AssistantMessageEvent::Start {
-            partial: output.clone(),
-        });
-    }
-
+    sender.push(AssistantMessageEvent::Start {
+        partial: output.clone(),
+    });
     process_codex_sse_response(model, options, output, sender, &body, response, http_timeout_ms).await
+}
+
+fn codex_api_key<'a>(
+    model: &Model,
+    options: &'a OpenAICodexResponsesOptions,
+) -> Result<&'a JsString, CodexStreamError> {
+    options
+        .stream
+        .request
+        .api_key
+        .as_ref()
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| CodexStreamError::Transport(format!("No API key for provider: {}", model.provider).into()))
+}
+
+/// The request body after the `on_payload` hook, which may replace it.
+async fn apply_payload_hook(
+    body: JsValue,
+    model: &Model,
+    options: &OpenAICodexResponsesOptions,
+) -> Result<JsValue, CodexStreamError> {
+    let Some(on_payload) = &options.stream.request.on_payload else {
+        return Ok(body);
+    };
+    let replacement = on_payload(body.clone(), model.clone())
+        .await
+        .map_err(format_codex_callback_error)?;
+    Ok(replacement.unwrap_or(body))
+}
+
+/// The prompt-cache session id, or a fresh UUID when the request has none.
+fn websocket_request_id(request_session_id: Option<&JsString>) -> Result<JsString, CodexStreamError> {
+    match request_session_id {
+        Some(id) => Ok(id.clone()),
+        None => Ok(random_uuid()
+            .map_err(|error| format_codex_callback_error(error.into()))?
+            .into()),
+    }
 }
 
 async fn request_codex_sse(
