@@ -758,38 +758,13 @@ impl AgentSession {
             return Ok(false);
         }
         let started_at = now_millis();
-        let mut extension_compaction = cached.as_ref().and_then(|cache| cache.compaction.clone());
-        let mut from_extension = cached.as_ref().is_some_and(|cache| cache.from_extension);
-        let cancelled = self
-            .emit_session_before_compact_event(&preparation, &path_entries, None, reason, will_retry, &abort)
-            .await;
-        if cancelled {
+        let Some((extension_compaction, from_extension)) = self
+            .run_auto_compaction_hooks(cached.as_ref(), &preparation, &path_entries, reason, will_retry, &abort)
+            .await
+        else {
             self.cancel_auto_compaction(reason, &controller_abort);
             return Ok(false);
-        }
-        if cached.is_none() {
-            match emit_compaction_event(
-                &self.extension_runner(),
-                &preparation,
-                &path_entries,
-                None,
-                reason,
-                will_retry,
-                &abort,
-            )
-            .await
-            {
-                CompactionExtensionDecision::Cancel => {
-                    self.cancel_auto_compaction(reason, &controller_abort);
-                    return Ok(false);
-                }
-                CompactionExtensionDecision::None => {}
-                CompactionExtensionDecision::Compaction(compaction) => {
-                    extension_compaction = Some(*compaction);
-                    from_extension = true;
-                }
-            }
-        }
+        };
         let result = match extension_compaction {
             Some(_) if abort.aborted() => Err(error("Compaction cancelled")),
             Some(compaction) => {
@@ -817,6 +792,44 @@ impl AgentSession {
             .await;
         self.clear_auto_compaction_controller(&controller_abort);
         Ok(should_continue)
+    }
+
+    /// Runs the `session_before_compact` hooks of an automatic compaction and returns the
+    /// extension-provided compaction with its `from_extension` flag: the background cache's, or,
+    /// for a fresh preparation, one returned by a handler. `None` means a handler cancelled.
+    async fn run_auto_compaction_hooks(
+        &self,
+        cached: Option<&BackgroundCompactionCache>,
+        preparation: &crate::core::compaction::CompactionPreparation,
+        path_entries: &[SessionEntry],
+        reason: &str,
+        will_retry: bool,
+        abort: &AbortSignal,
+    ) -> Option<(Option<crate::core::compaction::CompactionResult>, bool)> {
+        let cancelled = self
+            .emit_session_before_compact_event(preparation, path_entries, None, reason, will_retry, abort)
+            .await;
+        if cancelled {
+            return None;
+        }
+        if let Some(cache) = cached {
+            return Some((cache.compaction.clone(), cache.from_extension));
+        }
+        let decision = emit_compaction_event(
+            &self.extension_runner(),
+            preparation,
+            path_entries,
+            None,
+            reason,
+            will_retry,
+            abort,
+        )
+        .await;
+        match decision {
+            CompactionExtensionDecision::Cancel => None,
+            CompactionExtensionDecision::None => Some((None, false)),
+            CompactionExtensionDecision::Compaction(compaction) => Some((Some(*compaction), true)),
+        }
     }
 
     pub(super) async fn generate_builtin_auto_compaction(
