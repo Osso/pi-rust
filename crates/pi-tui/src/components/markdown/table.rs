@@ -124,8 +124,14 @@ impl Markdown {
         }
 
         let border_overhead = 3 * num_cols + 1;
-        let available_for_cells = available_width as isize - border_overhead as isize;
-        if available_for_cells < num_cols as isize {
+        let available_for_cells = available_width.saturating_sub(border_overhead);
+        let measured = self.measure_table_columns(header, rows, style_context);
+        let Some(column_widths) = calculate_table_column_widths(
+            &measured.natural_widths,
+            &measured.min_word_widths,
+            &measured.has_wide_characters,
+            available_for_cells,
+        ) else {
             let mut fallback_lines = if raw.is_empty() {
                 Vec::new()
             } else {
@@ -135,18 +141,7 @@ impl Markdown {
                 fallback_lines.push(JsString::default());
             }
             return fallback_lines;
-        }
-        let available_for_cells = available_for_cells as usize;
-
-        let measured = self.measure_table_columns(header, rows, style_context);
-        let column_widths = calculate_table_column_widths(
-            &measured.natural_widths,
-            &measured.min_word_widths,
-            &measured.has_wide_characters,
-            available_for_cells,
-            available_width,
-            border_overhead,
-        );
+        };
 
         lines.push(table_border(&column_widths, "┌─", "─┬─", "─┐"));
 
@@ -176,18 +171,16 @@ fn calculate_table_column_widths(
     min_word_widths: &[usize],
     has_wide_characters: &[bool],
     available_for_cells: usize,
-    available_width: usize,
-    border_overhead: usize,
-) -> Vec<usize> {
-    let min_column_widths = allocate_minimum_column_widths(min_word_widths, has_wide_characters, available_for_cells);
+) -> Option<Vec<usize>> {
+    let min_column_widths = allocate_minimum_column_widths(min_word_widths, has_wide_characters, available_for_cells)?;
     let min_cells_width: usize = min_column_widths.iter().sum();
     let fitted_widths: Vec<usize> = natural_widths
         .iter()
         .zip(&min_column_widths)
         .map(|(natural, minimum)| (*natural).max(*minimum))
         .collect();
-    if fitted_widths.iter().sum::<usize>() + border_overhead <= available_width {
-        return fitted_widths;
+    if fitted_widths.iter().sum::<usize>() <= available_for_cells {
+        return Some(fitted_widths);
     }
 
     let extra_width = available_for_cells.saturating_sub(min_cells_width);
@@ -199,7 +192,7 @@ fn calculate_table_column_widths(
         natural_widths,
         available_for_cells.saturating_sub(allocated),
     );
-    column_widths
+    Some(column_widths)
 }
 
 fn proportionally_grow_table_columns(
@@ -231,12 +224,12 @@ fn allocate_minimum_column_widths(
     min_word_widths: &[usize],
     has_wide_characters: &[bool],
     available_for_cells: usize,
-) -> Vec<usize> {
+) -> Option<Vec<usize>> {
     if min_word_widths.iter().sum::<usize>() <= available_for_cells {
-        return min_word_widths.to_vec();
+        return Some(min_word_widths.to_vec());
     }
 
-    let wide_floors: Vec<usize> = min_word_widths
+    let mut column_widths: Vec<usize> = min_word_widths
         .iter()
         .zip(has_wide_characters)
         .map(|(width, has_wide)| {
@@ -247,15 +240,10 @@ fn allocate_minimum_column_widths(
             }
         })
         .collect();
-    let mut column_widths = if wide_floors.iter().sum::<usize>() <= available_for_cells {
-        wide_floors
-    } else {
-        vec![MIN_TABLE_COLUMN_WIDTH; min_word_widths.len()]
-    };
     let minimum_width: usize = column_widths.iter().sum();
-    let remaining = available_for_cells - minimum_width;
+    let remaining = available_for_cells.checked_sub(minimum_width)?;
     distribute_minimum_column_growth(&mut column_widths, min_word_widths, remaining);
-    column_widths
+    Some(column_widths)
 }
 
 fn distribute_minimum_column_growth(column_widths: &mut [usize], min_word_widths: &[usize], remaining: usize) {

@@ -23,6 +23,7 @@ The paragraph above records the earlier Q2 baseline. The current re-pin must als
 - [x] `Input.setValue` clears kill-action continuity as well as undo history. See [input traceability](../porting/traceability/input.md).
 - [x] Settings search preserves spaces after a query starts. Space activates the selected setting only before a query or when the confirm binding matches. See [settings-list traceability](../porting/traceability/settings-list.md).
 - [x] Markdown removes closed and unclosed HTML comments while retaining visible HTML text. Narrow table allocation keeps a two-cell floor only for columns containing a wide grapheme when that allocation fits.
+- [x] If the bordered table cannot fit its minimum column widths including wide graphemes, render wrapped source text instead of blanking cells (`markdown::preserves_all_cells_when_wide_table_columns_cannot_fit`) (QA r118).
 - [x] Wrapping keeps a line's leading indentation in front of a word longer than the width (`    0123456789` at 8 columns gives `    0123` and `456789`) instead of emitting the indentation as a blank row (`wrap_ansi::keeps_indentation_in_front_of_a_long_word_instead_of_a_blank_row`; QA r74).
 - [x] Kitty image placement selects the less-distorted cell count; iTerm2 keeps ceiling-based reservations. OSC 8 links are not emitted for URLs longer than 8192 UTF-16 code units.
 

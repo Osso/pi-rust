@@ -602,6 +602,30 @@ fn keeps_wide_character_columns_visible_when_a_long_cell_wraps() {
 }
 
 #[test]
+fn preserves_all_cells_when_wide_table_columns_cannot_fit() {
+    let _guard = lock();
+    let mut markdown = markdown(
+        "| A | B | C | D | E | F | G | H | I |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 東 | 京 | 大 | 阪 | 名 | 古 | 屋 | 山 | 口 |",
+    );
+    for width in [40, 46, 80, 120] {
+        let lines = plain(&mut markdown, width);
+        for line in &lines {
+            assert!(visible_width(line) <= width, "line exceeds {width} cells: {line:?}");
+        }
+        let output = JsString::join(&lines, "\n");
+        for value in "東京大阪名古屋山口".chars() {
+            assert!(output.contains(value), "missing {value} at width {width}: {output:?}");
+        }
+        if width >= 46 {
+            assert!(
+                lines.contains(&"│ 東 │ 京 │ 大 │ 阪 │ 名 │ 古 │ 屋 │ 山 │ 口 │".into()),
+                "{lines:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn wrapped_table_code_does_not_color_the_next_cell() {
     let _guard = lock();
     let mut markdown = markdown("| Code | Note |\n| --- | --- |\n| `abcdefghijklmnopqrstuv` | ok |");
