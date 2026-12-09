@@ -568,43 +568,55 @@ mod persistence_read_tests {
         Some(dir)
     }
 
-    async fn sync_and_check_warning(unreadable: bool) {
-        let root = PathBuf::from(std::env::var_os("BRIDGE_IO_TEST_ROOT").unwrap());
-        let mut store = SessionStore::at(root.join("cc"), root.join("agent"));
-        store.verification_logs = Some(super::super::logging::Logs::new().unwrap());
-        let key = JsString::from("pi-😀");
-        let association_write = std::env::var("BRIDGE_IO_TEST_WRITE").as_deref() == Ok("1");
+    /// Prepares the association/session files for one warning mode and returns the expected
+    /// warning line ("" when none is expected).
+    fn seed_warning_fixture(
+        store: &mut SessionStore,
+        key: &JsString,
+        root: &std::path::Path,
+        old_id: &str,
+        association_write: bool,
+        unreadable: bool,
+    ) -> String {
         if association_write {
-            let parent = store.association_path(&key).unwrap().parent().unwrap().to_path_buf();
+            let parent = store.association_path(key).unwrap().parent().unwrap().to_path_buf();
             std::fs::create_dir_all(&parent).unwrap();
             std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o500)).unwrap();
+            return String::new();
         }
-        let old_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-        let expected = if association_write {
-            String::new()
-        } else if unreadable {
-            store.record(&key, old_id.into(), 0, &root).unwrap();
+        if unreadable {
+            store.record(key, old_id.into(), 0, root).unwrap();
             // The in-memory mirror takes precedence; this file must not be read.
-            std::fs::write(store.association_path(&key).unwrap(), "{").unwrap();
-            let path = session_records::session_path(&store.claude_dir, &root, old_id).unwrap();
+            std::fs::write(store.association_path(key).unwrap(), "{").unwrap();
+            let path = session_records::session_path(&store.claude_dir, root, old_id).unwrap();
             session_records::write_records(&path, &[]).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o0)).unwrap();
             assert_eq!(
                 std::fs::read(&path).unwrap_err().kind(),
                 std::io::ErrorKind::PermissionDenied
             );
-            store.mark_rebuild(&key, true);
+            store.mark_rebuild(key, true);
             format!(
                 "WARNING: could not read session aaaaaaaa: Error: EACCES: permission denied, open '{}'",
                 path.to_str().unwrap()
             )
         } else {
-            let path = store.association_path(&key).unwrap();
+            let path = store.association_path(key).unwrap();
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "{").unwrap();
             // native-prefix.ts:301-306 ignores malformed JSON without a warning.
             String::new()
-        };
+        }
+    }
+
+    async fn sync_and_check_warning(unreadable: bool) {
+        let root = PathBuf::from(std::env::var_os("BRIDGE_IO_TEST_ROOT").unwrap());
+        let mut store = SessionStore::at(root.join("cc"), root.join("agent"));
+        store.verification_logs = Some(super::super::logging::Logs::new().unwrap());
+        let key = JsString::from("pi-😀");
+        let association_write = std::env::var("BRIDGE_IO_TEST_WRITE").as_deref() == Ok("1");
+        let old_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let expected = seed_warning_fixture(&mut store, &key, &root, old_id, association_write, unreadable);
         let messages = js_json::parse_lossless(
             r#"[{"role":"user","content":"prior","timestamp":1},{"role":"assistant","api":"anthropic-messages","provider":"anthropic","model":"m","content":[{"type":"text","text":"reply"}],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2},{"role":"user","content":"next","timestamp":3}]"#,
         ).unwrap();
