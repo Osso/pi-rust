@@ -113,6 +113,28 @@ fn emit_deferred_tool_failure(sender: Sender, model: &Model, error_message: JsSt
     sender.end(None);
 }
 
+/// The required, UTF-8 working directory of a Claude query.
+fn stream_cwd(options: &SimpleStreamOptions) -> Result<PathBuf, CallbackError> {
+    let cwd = options
+        .stream
+        .cwd
+        .as_ref()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| CallbackError::new("claude-bridge: stream options.cwd is required"))?;
+    cwd.to_utf8()
+        .map(PathBuf::from)
+        .map_err(|_| CallbackError::new("Invalid Claude working directory"))
+}
+
+fn request_aborted(options: &SimpleStreamOptions) -> bool {
+    options
+        .stream
+        .request
+        .signal
+        .as_ref()
+        .is_some_and(pi_js_compat::abort::AbortSignal::aborted)
+}
+
 #[cfg(test)]
 #[derive(Clone)]
 pub(super) enum SteerWriteFault {
@@ -422,16 +444,7 @@ impl BridgeProvider {
         sender: Sender,
         is_reentrant: bool,
     ) -> Result<(), CallbackError> {
-        let cwd = options
-            .stream
-            .cwd
-            .as_ref()
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| CallbackError::new("claude-bridge: stream options.cwd is required"))?;
-        let cwd = PathBuf::from(
-            cwd.to_utf8()
-                .map_err(|_| CallbackError::new("Invalid Claude working directory"))?,
-        );
+        let cwd = stream_cwd(&options)?;
         let session_key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
         state.next_id += 1;
         let id = state.next_id;
@@ -483,12 +496,7 @@ impl BridgeProvider {
             if let Err(error) = actor.log_completion(
                 &result,
                 owned,
-                options
-                    .stream
-                    .request
-                    .signal
-                    .as_ref()
-                    .is_some_and(pi_js_compat::abort::AbortSignal::aborted),
+                request_aborted(&options),
                 &super::models::cli_model_id(&model.id, &bridge.settings),
             ) {
                 result = Err(error);
@@ -502,16 +510,7 @@ impl BridgeProvider {
             let result = result.and(persist);
             let stream_was_detached = actor.current.is_none();
             match result {
-                Err(error) => actor.fail(
-                    error,
-                    options
-                        .stream
-                        .request
-                        .signal
-                        .as_ref()
-                        .is_some_and(pi_js_compat::abort::AbortSignal::aborted),
-                ),
-
+                Err(error) => actor.fail(error, request_aborted(&options)),
                 Ok(()) => actor.finish(),
             };
             record_query_completion(&mut state, &actor, &key, stream_was_detached);
