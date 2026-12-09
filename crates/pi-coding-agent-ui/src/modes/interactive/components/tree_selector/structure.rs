@@ -134,47 +134,29 @@ impl TreeList {
         self.tool_call_map.clear();
 
         let contains_active = Self::collect_active_descendants(roots, self.current_leaf_id.as_ref());
+        let is_active = |node: &SessionTreeNode| contains_active[&std::ptr::from_ref(node)];
 
         let multiple_roots = roots.len() > 1;
         let mut ordered_roots: Vec<&SessionTreeNode> = roots.iter().collect();
         pi_js_compat::array_sort::js_array_sort(&mut ordered_roots, |left, right| {
-            let left_active = contains_active[&std::ptr::from_ref(*left)];
-            let right_active = contains_active[&std::ptr::from_ref(*right)];
-            f64::from(u8::from(right_active)) - f64::from(u8::from(left_active))
+            f64::from(u8::from(is_active(right))) - f64::from(u8::from(is_active(left)))
         });
 
-        type StackItem<'a> = (&'a SessionTreeNode, usize, bool, bool, bool, Vec<GutterInfo>, bool);
-        let mut stack: Vec<StackItem> = Vec::new();
+        let mut stack: Vec<PendingRow> = Vec::new();
         for (index, root) in ordered_roots.iter().enumerate().rev() {
-            let is_last = index == ordered_roots.len() - 1;
-            stack.push((
-                root,
-                usize::from(multiple_roots),
-                multiple_roots,
-                multiple_roots,
-                is_last,
-                Vec::new(),
-                multiple_roots,
-            ));
+            stack.push(PendingRow {
+                node: root,
+                indent: usize::from(multiple_roots),
+                branched: multiple_roots,
+                is_last: index == ordered_roots.len() - 1,
+                gutters: Vec::new(),
+                is_virtual_root_child: multiple_roots,
+            });
         }
 
-        while let Some((node, indent, just_branched, show_connector, is_last, gutters, is_virtual_root_child)) =
-            stack.pop()
-        {
-            let entry = &node.entry;
-            if let Some(message) = assistant_message(entry) {
-                for content in &message.content {
-                    if let AssistantContent::ToolCall(tool_call) = content {
-                        self.tool_call_map.insert(
-                            tool_call.id.clone(),
-                            ToolCallInfo {
-                                name: tool_call.name.clone(),
-                                arguments: JsValue::Object(tool_call.arguments.clone()),
-                            },
-                        );
-                    }
-                }
-            }
+        while let Some(row) = stack.pop() {
+            let node = row.node;
+            self.record_tool_calls(&node.entry);
 
             // Rows never read `children`; a full clone would copy each subtree once per row.
             result.push(FlatNode {
@@ -184,49 +166,66 @@ impl TreeList {
                     label: node.label.clone(),
                     label_timestamp: node.label_timestamp.clone(),
                 },
-                indent,
-                show_connector,
-                is_last,
-                gutters: gutters.clone(),
-                is_virtual_root_child,
+                indent: row.indent,
+                show_connector: row.branched,
+                is_last: row.is_last,
+                gutters: row.gutters.clone(),
+                is_virtual_root_child: row.is_virtual_root_child,
             });
 
-            let children = &node.children;
-            let multiple_children = children.len() > 1;
-            let mut prioritized: Vec<&SessionTreeNode> = Vec::new();
-            let mut rest: Vec<&SessionTreeNode> = Vec::new();
-            for child in children {
-                if contains_active[&std::ptr::from_ref(child)] {
-                    prioritized.push(child);
-                } else {
-                    rest.push(child);
-                }
-            }
-            let ordered_children: Vec<&SessionTreeNode> = prioritized.into_iter().chain(rest).collect();
+            let multiple_children = node.children.len() > 1;
+            // Active branch first, otherwise in transcript order.
+            let ordered_children: Vec<&SessionTreeNode> = node
+                .children
+                .iter()
+                .filter(|child| is_active(child))
+                .chain(node.children.iter().filter(|child| !is_active(child)))
+                .collect();
 
-            let child_indent = if multiple_children || (just_branched && indent > 0) {
-                indent + 1
+            let child_indent = if multiple_children || (row.branched && row.indent > 0) {
+                row.indent + 1
             } else {
-                indent
+                row.indent
             };
-
-            let child_gutters = self.child_gutters(indent, show_connector, is_virtual_root_child, is_last, gutters);
+            let child_gutters = self.child_gutters(
+                row.indent,
+                row.branched,
+                row.is_virtual_root_child,
+                row.is_last,
+                row.gutters,
+            );
 
             for (index, child) in ordered_children.iter().enumerate().rev() {
-                let child_is_last = index == ordered_children.len() - 1;
-                stack.push((
-                    child,
-                    child_indent,
-                    multiple_children,
-                    multiple_children,
-                    child_is_last,
-                    child_gutters.clone(),
-                    false,
-                ));
+                stack.push(PendingRow {
+                    node: child,
+                    indent: child_indent,
+                    branched: multiple_children,
+                    is_last: index == ordered_children.len() - 1,
+                    gutters: child_gutters.clone(),
+                    is_virtual_root_child: false,
+                });
             }
         }
 
         result
+    }
+
+    /// Indexes the entry's tool calls so tool result rows can show the call's name and arguments.
+    fn record_tool_calls(&mut self, entry: &SessionEntry) {
+        let Some(message) = assistant_message(entry) else {
+            return;
+        };
+        for content in &message.content {
+            if let AssistantContent::ToolCall(tool_call) = content {
+                self.tool_call_map.insert(
+                    tool_call.id.clone(),
+                    ToolCallInfo {
+                        name: tool_call.name.clone(),
+                        arguments: JsValue::Object(tool_call.arguments.clone()),
+                    },
+                );
+            }
+        }
     }
 
     fn build_filter_candidates(&self) -> (Vec<usize>, bool) {
@@ -525,4 +524,16 @@ impl TreeList {
 
         JsString::join(parts, " ")
     }
+}
+
+/// A node waiting on the depth-first stack in `flatten_tree`.
+struct PendingRow<'a> {
+    node: &'a SessionTreeNode,
+    indent: usize,
+    /// The parent has several children (or there are several roots): the row draws a branch
+    /// connector and its children indent one more level.
+    branched: bool,
+    is_last: bool,
+    gutters: Vec<GutterInfo>,
+    is_virtual_root_child: bool,
 }
