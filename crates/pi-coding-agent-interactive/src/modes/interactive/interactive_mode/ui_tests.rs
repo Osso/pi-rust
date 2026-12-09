@@ -2569,6 +2569,79 @@ async fn batched_keys_after_provider_selection_reach_the_api_key_prompt() {
         .await;
 }
 
+/// During a turn, the first Escape closes an open autocomplete menu and keeps the turn running;
+/// the next Escape interrupts it (custom-editor.md; QA round 101).
+#[tokio::test(flavor = "current_thread")]
+async fn escape_closes_autocomplete_before_interrupting_a_streaming_turn() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, terminal, faux, _temp) = build_mode().await;
+            mode.settings_mut(|settings| settings.set_quiet_startup(true));
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let started = Arc::clone(&entered);
+            faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                move |_, options, _, _| {
+                    let started = Arc::clone(&started);
+                    Box::pin(async move {
+                        let signal = options.unwrap().stream.request.signal.unwrap();
+                        started.notify_one();
+                        signal.wait().await;
+                        Ok(faux_assistant_message(
+                            "aborted response",
+                            pi_ai::providers::faux::FauxAssistantMessageOptions {
+                                stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                                ..Default::default()
+                            },
+                        ))
+                    })
+                },
+            ))]);
+            let run = tokio::task::spawn_local(Rc::clone(&mode).run());
+            assert!(wait_for_terminal_text(&terminal, "faux-1").await, "startup");
+
+            terminal.borrow_mut().send_input("hold the turn");
+            assert!(wait_for_terminal_text(&terminal, "hold the turn").await, "typed prompt");
+            terminal.borrow_mut().send_input("\r");
+            tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                .await
+                .expect("the turn starts");
+            terminal.borrow_mut().send_input("/");
+            assert!(
+                wait_for_terminal_text(&terminal, "Open settings menu").await,
+                "slash menu"
+            );
+            assert!(mode.editor().borrow().is_showing_autocomplete());
+
+            terminal.borrow_mut().send_input("\x1b");
+            for _ in 0..20 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(
+                !mode.editor().borrow().is_showing_autocomplete(),
+                "Escape closes the menu"
+            );
+            assert!(mode.session().is_streaming(), "the turn keeps running");
+            assert_eq!(mode.editor().borrow().get_text().unwrap(), "/");
+
+            terminal.borrow_mut().send_input("\x1b");
+            for _ in 0..100 {
+                if !mode.session().is_streaming() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(!mode.session().is_streaming(), "the next Escape interrupts the turn");
+
+            mode.shutdown_requested.set(true);
+            tokio::time::timeout(Duration::from_secs(5), run)
+                .await
+                .expect("interactive shutdown")
+                .unwrap()
+                .unwrap();
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn interactive_loop_renders_slash_suggestions_and_completes_single_file() {
     tokio::task::LocalSet::new()

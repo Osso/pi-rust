@@ -94,6 +94,11 @@ pub trait EditorComponent: Component {
 
     fn set_autocomplete_max_visible(&mut self, _max_visible: usize) {}
 
+    /// Whether an autocomplete menu is open, so the cancel key belongs to the editor.
+    fn is_showing_autocomplete(&self) -> bool {
+        false
+    }
+
     /// Whether the editor implements the working-prompt animation surface
     /// (the source's `setWorking`/`setWorkingIndicator`/`setScreenOrigin`/
     /// `clearScreenOrigin` presence check).
@@ -155,6 +160,10 @@ impl EditorComponent for crate::components::editor::Editor {
 
     fn set_autocomplete_max_visible(&mut self, max_visible: usize) {
         crate::components::editor::Editor::set_autocomplete_max_visible(self, max_visible);
+    }
+
+    fn is_showing_autocomplete(&self) -> bool {
+        crate::components::editor::Editor::is_showing_autocomplete(self)
     }
 
     fn supports_working_prompt(&self) -> bool {

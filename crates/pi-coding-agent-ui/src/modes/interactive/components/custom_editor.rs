@@ -341,6 +341,10 @@ impl pi_tui::EditorComponent for CustomEditor {
         self.editor.insert_text_at_cursor(text);
     }
 
+    fn is_showing_autocomplete(&self) -> bool {
+        self.editor.is_showing_autocomplete()
+    }
+
     fn get_expanded_text(&self) -> Result<JsString, pi_js_compat::callback_error::CallbackError> {
         Ok(self.editor.get_expanded_text())
     }

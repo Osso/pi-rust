@@ -126,7 +126,10 @@ impl InteractiveMode {
                     .ui
                     .get_focused_component()
                     .is_some_and(|focused| Rc::ptr_eq(&focused, &mode.editor_handle.borrow()));
-                if mode.keybindings.matches(data, "tui.select.cancel") && !editor_focused {
+                if mode.keybindings.matches(data, "tui.select.cancel")
+                    && (!editor_focused || mode.editor().borrow().is_showing_autocomplete())
+                {
+                    // The focused dialog, or the editor's open autocomplete menu, takes the key.
                     return false;
                 }
                 if mode.session().cancel_supervisor_review() {
