@@ -48,7 +48,7 @@ Check that the result reports one passed test, not zero matches. Use the workspa
 The workspace suite runs under `cargo-nextest`, which runs the ~400 test binaries
 in parallel (serial `cargo test` spends ~48 min of wall time in test execution alone).
 The `harness = false` targets answer nextest's `--list` through
-`tests/support/custom_harness.rs`.
+`crates/pi-coding-agent/tests/support/custom_harness.rs`.
 
 ## Test-process isolation
 
@@ -124,5 +124,3 @@ regression. Fixture services must be started inside the protected process, not o
 host loopback. Build preparation stays outside this runtime guard.
 
 Old-only protocol/client/server, SQLite session backend, evals, and coding-agent client modules were removed for the frozen re-pin; [removal inventory](docs/porting/removed-rust-sources.json).
-
-Status: pre-alpha. No complete Pi-compatible executable exists yet.
