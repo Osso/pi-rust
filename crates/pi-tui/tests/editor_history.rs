@@ -148,6 +148,23 @@ fn sets_prompt_history_from_persisted_newest_first_entries() {
     assert_eq!(editor.get_text(), "older");
 }
 
+/// Entries imported from legacy history can hold CRLF; recall shows every line, as `set_text`
+/// would (QA round 102).
+#[test]
+fn recalled_crlf_entries_show_every_line() {
+    let (mut editor, _) = editor();
+    editor.set_history(vec![JsString::from("intro\r\nbody match\r\nlast")]);
+    send(&mut editor, "\x1b[A");
+    assert_eq!(editor.get_lines(), vec!["intro", "body match", "last"]);
+
+    editor.set_text("");
+    send(&mut editor, "\x12");
+    for key in ["m", "a", "t", "c", "h", "\r"] {
+        send(&mut editor, key);
+    }
+    assert_eq!(editor.get_lines(), vec!["intro", "body match", "last"]);
+}
+
 #[test]
 fn uses_cursor_movement_instead_of_history_when_editor_has_content() {
     let (mut editor, _) = editor();

@@ -80,7 +80,7 @@ impl Editor {
             } else {
                 CursorPlacement::End
             };
-            self.set_text_internal(&entry, placement);
+            self.set_text_internal(&normalize_text(&entry), placement);
         }
     }
 
@@ -156,7 +156,7 @@ impl Editor {
         };
         let draft = self.exit_history_search();
         if let Some(selected) = selected {
-            self.set_text_internal(&selected, CursorPlacement::End);
+            self.set_text_internal(&normalize_text(&selected), CursorPlacement::End);
         }
         if let Some(draft) = draft
             && draft != self.state
