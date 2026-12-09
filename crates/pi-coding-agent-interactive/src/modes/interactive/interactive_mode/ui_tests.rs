@@ -2626,6 +2626,19 @@ async fn batched_keys_after_provider_selection_reach_the_api_key_prompt() {
 /// the next Escape interrupts it (custom-editor.md; QA round 101).
 #[tokio::test(flavor = "current_thread")]
 async fn escape_closes_autocomplete_before_interrupting_a_streaming_turn() {
+    escape_closes_editor_overlay_before_interrupting("/", "/").await;
+}
+
+/// The same for reverse history search: the first Escape closes it and restores the empty draft
+/// (custom-editor.md; QA round 102).
+#[tokio::test(flavor = "current_thread")]
+async fn escape_closes_history_search_before_interrupting_a_streaming_turn() {
+    escape_closes_editor_overlay_before_interrupting("\x12", "").await;
+}
+
+/// Opens an editor overlay with `open_input` during a held turn, then checks that the first
+/// Escape closes it (leaving `draft_after_close`) and the second interrupts the turn.
+async fn escape_closes_editor_overlay_before_interrupting(open_input: &str, draft_after_close: &str) {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (mode, terminal, faux, _temp) = build_mode().await;
@@ -2658,23 +2671,22 @@ async fn escape_closes_autocomplete_before_interrupting_a_streaming_turn() {
             tokio::time::timeout(Duration::from_secs(5), entered.notified())
                 .await
                 .expect("the turn starts");
-            terminal.borrow_mut().send_input("/");
-            assert!(
-                wait_for_terminal_text(&terminal, "Open settings menu").await,
-                "slash menu"
-            );
-            assert!(mode.editor().borrow().is_showing_autocomplete());
+            terminal.borrow_mut().send_input(open_input);
+            for _ in 0..200 {
+                if mode.editor().borrow().takes_cancel_key() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(mode.editor().borrow().takes_cancel_key(), "the overlay opens");
 
             terminal.borrow_mut().send_input("\x1b");
             for _ in 0..20 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            assert!(
-                !mode.editor().borrow().is_showing_autocomplete(),
-                "Escape closes the menu"
-            );
+            assert!(!mode.editor().borrow().takes_cancel_key(), "Escape closes the overlay");
             assert!(mode.session().is_streaming(), "the turn keeps running");
-            assert_eq!(mode.editor().borrow().get_text().unwrap(), "/");
+            assert_eq!(mode.editor().borrow().get_text().unwrap(), draft_after_close);
 
             terminal.borrow_mut().send_input("\x1b");
             for _ in 0..100 {

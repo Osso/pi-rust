@@ -94,8 +94,9 @@ pub trait EditorComponent: Component {
 
     fn set_autocomplete_max_visible(&mut self, _max_visible: usize) {}
 
-    /// Whether an autocomplete menu is open, so the cancel key belongs to the editor.
-    fn is_showing_autocomplete(&self) -> bool {
+    /// Whether the cancel key belongs to the editor: an autocomplete menu is open or reverse
+    /// history search is active.
+    fn takes_cancel_key(&self) -> bool {
         false
     }
 
@@ -162,8 +163,8 @@ impl EditorComponent for crate::components::editor::Editor {
         crate::components::editor::Editor::set_autocomplete_max_visible(self, max_visible);
     }
 
-    fn is_showing_autocomplete(&self) -> bool {
-        crate::components::editor::Editor::is_showing_autocomplete(self)
+    fn takes_cancel_key(&self) -> bool {
+        self.is_showing_autocomplete() || self.is_history_search_active()
     }
 
     fn supports_working_prompt(&self) -> bool {
