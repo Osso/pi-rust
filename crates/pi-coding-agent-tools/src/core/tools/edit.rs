@@ -258,9 +258,11 @@ async fn execute_edit(
         check_aborted(signal.as_ref())?;
         if let Err(error) = operations.access(&absolute_path).await {
             check_aborted(signal.as_ref())?;
-            return Err(ToolError::new(
-                JsString::from("Could not edit file: ") + &path + ". " + edit_access_error_message(&error)? + ".",
-            ));
+            let message =
+                JsString::from("Could not edit file: ") + &path + ". " + edit_access_error_message(&error)? + ".";
+            return Err(ToolError::new(super::node_fs::append_config_guard_hint(
+                message, &error,
+            )));
         }
         check_aborted(signal.as_ref())?;
 

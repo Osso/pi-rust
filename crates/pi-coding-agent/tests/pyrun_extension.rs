@@ -814,6 +814,36 @@ async fn harness() -> Harness {
 }
 
 #[tokio::test]
+async fn pyrun_exports_current_session_context() {
+    let harness = harness().await;
+    let context = harness.runner.create_context();
+    let session_id = context.session_manager().unwrap().get_session_id();
+    let tool = harness
+        .runner
+        .get_tool_definition("pyrun_eval")
+        .expect("installed Pyrun runner");
+    let result = (tool.execute)(
+        "pyrun-context".into(),
+        json!({"code": "import os\nprint(os.getenv('PI_SESSION_ID'), os.getenv('PI_TOOL'))"}),
+        None,
+        None,
+        Some(context),
+    )
+    .await
+    .unwrap();
+    assert!(result.is_error != Some(true), "{:?}", result.content);
+    let expected = session_id + " pyrun";
+    assert!(
+        result
+            .content
+            .iter()
+            .any(|part| matches!(part, TextOrImageContent::Text(text) if text.text.contains(&expected))),
+        "{:?}",
+        result.content,
+    );
+}
+
+#[tokio::test]
 async fn registers_pyrun_eval_with_the_canonical_schema() {
     let harness = harness().await;
     let tool = harness.runner.get_tool_definition("pyrun_eval").expect("tool");

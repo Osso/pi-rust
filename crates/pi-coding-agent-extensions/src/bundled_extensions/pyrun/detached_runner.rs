@@ -283,6 +283,7 @@ pub fn get_detached_pyrun_runner_invocation(
 /// `launchDetachedPyrunRunner`.
 pub fn launch_detached_pyrun_runner(
     manifest_path: &JsString,
+    session_id: &JsString,
     cgroup: Option<&str>,
 ) -> Result<crate::core::runtime_process::ProcessIdentity, JsString> {
     use crate::core::detached_runner_scope::{read_own_cgroup, runner_invocation_outside_service};
@@ -295,12 +296,14 @@ pub fn launch_detached_pyrun_runner(
         },
     )?;
     let invocation = runner_invocation_outside_service(invocation, &cgroup);
+    let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "pyrun");
     let mut command = Command::new(encode_node_utf8(&invocation.executable));
     command
         .args(invocation.args.iter().map(encode_node_utf8))
         .current_dir(encode_node_utf8(&node_dirname(manifest_path)))
         .env_clear()
         .envs(pi_js_compat::process_env::vars())
+        .envs(tool_env.map(|(key, value)| (encode_node_utf8(&key), encode_node_utf8(&value))))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

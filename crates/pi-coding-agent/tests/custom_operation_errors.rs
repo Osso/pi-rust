@@ -254,7 +254,7 @@ async fn filesystem_local_operations_format_their_own_node_errors() {
         root.path().display()
     );
     assert_eq!(
-        LocalWriteOperations
+        LocalWriteOperations::default()
             .write_file(&dir, &"text".into())
             .await
             .unwrap_err()

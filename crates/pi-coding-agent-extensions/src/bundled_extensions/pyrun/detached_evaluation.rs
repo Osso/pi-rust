@@ -190,6 +190,7 @@ fn launch_foreground_pyrun_runner(
         .agent_id
         .clone()
         .ok_or_else(|| "Detached Pyrun requires a persisted tool execution agent ID".to_owned())?;
+    let session_id = input.ctx.session_manager()?.get_session_id();
     let artifacts = controller.create_artifacts(&job_id).map_err(|error| error.message())?;
     let directory = artifacts.directory.clone();
     let activation_path = node_join(&directory, "activation.json");
@@ -199,9 +200,8 @@ fn launch_foreground_pyrun_runner(
     let manifest_path = node_join(&directory, "launch.json");
     let script_path = node_join(&directory, "script.py");
     write_durable_pyrun_script(&script_path, &input.params.code)?;
-    let process_identity = launch_detached_pyrun_runner(&manifest_path, None)?;
+    let process_identity = launch_detached_pyrun_runner(&manifest_path, &session_id, None)?;
     let runner_pid = process_identity.pid;
-    let session = input.ctx.session_manager().map_err(|error| error.message)?;
     let eval_context = eval_context(&input.ctx).map_err(|error| error.message)?;
     let supervisor_identity = read_process_identity(std::process::id()).map_err(|error| error.message)?;
     let mut runner_options = input.runner_options.clone();
@@ -218,7 +218,7 @@ fn launch_foreground_pyrun_runner(
             params: create_canonical_pyrun_eval_params(&input.params, &eval_context, input.pi_bridge_enabled)?,
             runner_address: crate::core::session_control_db::RuntimeMailboxAddress {
                 agent_id: Some(job_id.clone()),
-                session_id: session.get_session_id(),
+                session_id,
             },
             runner_options,
             runner_process_identity: process_identity.clone(),

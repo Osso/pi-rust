@@ -186,6 +186,13 @@ pub fn create_sandboxed_bash_operations(
 }
 
 impl BashOperations for SandboxedBashOperations {
+    fn load_user_environment(&self) -> Result<IndexMap<JsString, Option<JsString>>, ToolError> {
+        if self.profile.is_some() {
+            return Ok(IndexMap::new());
+        }
+        self.local.load_user_environment()
+    }
+
     fn exec<'a>(
         &'a self,
         command: &'a JsString,
@@ -691,6 +698,14 @@ fn build_sandbox_env(env: Option<&IndexMap<JsString, JsString>>) -> IndexMap<JsS
         .or_else(|| pi_js_compat::process_env::get("USER").map(JsString::from))
     {
         sandbox_env.insert("USER".into(), user);
+    }
+    if let Some(env) = env {
+        use crate::utils::shell::{TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
+        for name in [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV] {
+            if let Some(value) = env.get(name) {
+                sandbox_env.insert(name.into(), value.clone());
+            }
+        }
     }
     sandbox_env
 }

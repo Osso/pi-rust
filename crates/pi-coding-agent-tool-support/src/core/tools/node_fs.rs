@@ -1,9 +1,49 @@
-//! Node filesystem messages shared with other native packages.
+//! Node filesystem messages for file tools.
 
-pub use pi_js_compat::node_fs::{node_fs_error, node_promises_read_error, node_read_error};
+pub use pi_js_compat::node_fs::node_read_error;
 
-use pi_js_compat::js_json::JsString;
-use std::io;
+use nix::errno::Errno;
+use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::node_error::NativeNodeError;
+use std::{io, path::Path};
+
+pub const CONFIG_GUARD_MARKER: &str = "/run/config-guard/enforcing";
+const CONFIG_GUARD_HINT: &str = " Access was denied by config-guard policy (the approval prompt was declined or timed out). Do not retry or work around it; ask the user to allow access.";
+
+fn append_config_guard_hint_at_marker(message: JsString, is_eperm: bool, marker: &Path) -> JsString {
+    if is_eperm && marker.is_file() {
+        return message + CONFIG_GUARD_HINT;
+    }
+    message
+}
+
+pub fn append_config_guard_hint(message: JsString, error: &io::Error) -> JsString {
+    append_config_guard_hint_at_marker(message, is_eperm(error), Path::new(CONFIG_GUARD_MARKER))
+}
+
+pub fn native_fs_error_message(error: NativeNodeError) -> JsString {
+    let errno = error.value().get("errno").and_then(JsValue::as_f64);
+    let is_eperm = errno == Some(-f64::from(Errno::EPERM as i32));
+    append_config_guard_hint_at_marker(error.message, is_eperm, Path::new(CONFIG_GUARD_MARKER))
+}
+
+fn is_eperm(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(Errno::EPERM as i32)
+}
+
+pub fn node_fs_error_at_marker(error: &io::Error, syscall: &str, path: &JsString, marker: &Path) -> JsString {
+    let message = pi_js_compat::node_fs::node_fs_error(error, syscall, path);
+    append_config_guard_hint_at_marker(message, is_eperm(error), marker)
+}
+
+pub fn node_fs_error(error: &io::Error, syscall: &str, path: &JsString) -> JsString {
+    node_fs_error_at_marker(error, syscall, path, Path::new(CONFIG_GUARD_MARKER))
+}
+
+pub fn node_promises_read_error(error: &io::Error, path: &JsString) -> JsString {
+    let message = pi_js_compat::node_fs::node_promises_read_error(error, path);
+    append_config_guard_hint(message, error)
+}
 
 /// Preserve native messages through Operations traits, whose error carrier is IO.
 pub fn operation_error(message: impl Into<JsString>) -> io::Error {

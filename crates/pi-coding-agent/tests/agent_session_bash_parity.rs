@@ -31,6 +31,58 @@ impl BashOperations for CapturingBash {
     }
 }
 
+const PRINT_TOOL_CONTEXT: &str = r#"printf '%s %s' "$PI_SESSION_ID" "$PI_TOOL""#;
+
+#[tokio::test]
+async fn bash_tool_exports_current_session_context() {
+    use pi_coding_agent::core::tools::bash::{BashToolOptions, create_bash_tool_definition};
+
+    let fixture = fixture().await;
+    let session_id = fixture.session.session_manager().get_session_id().clone();
+    let cwd = fixture.session.session_manager().get_cwd().clone();
+    let context = fixture.session.extension_runner().create_context();
+    let tool = create_bash_tool_definition(
+        cwd,
+        BashToolOptions {
+            spawn_hook: Some(Arc::new(|mut spawn| {
+                spawn.env.insert("PI_SESSION_ID".into(), Some("outer-session".into()));
+                spawn.env.insert("PI_TOOL".into(), Some("outer-tool".into()));
+                Ok(spawn)
+            })),
+            ..Default::default()
+        },
+    );
+    let result = (tool.execute)(
+        "bash-context".into(),
+        pi_js_compat::js_json!({"command": PRINT_TOOL_CONTEXT}),
+        None,
+        None,
+        Some(context),
+    )
+    .await
+    .unwrap();
+    fixture.session.dispose();
+    assert_eq!(
+        result.content,
+        vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
+            session_id + " bash"
+        ))],
+    );
+}
+
+#[tokio::test]
+async fn user_bash_exports_current_session_context() {
+    let fixture = fixture().await;
+    let session_id = fixture.session.session_manager().get_session_id().clone();
+    let result = fixture
+        .session
+        .execute_bash(&PRINT_TOOL_CONTEXT.into(), None, ExecuteBashOptions::default())
+        .await
+        .unwrap();
+    fixture.session.dispose();
+    assert_eq!(result.output, session_id + " user_bash");
+}
+
 #[tokio::test]
 async fn empty_shell_prefix_does_not_add_a_newline_to_the_executed_command() {
     let fixture = fixture_with(

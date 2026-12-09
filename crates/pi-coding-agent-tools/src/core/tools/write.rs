@@ -19,7 +19,7 @@ use pi_tui::{Component, Text};
 use serde_json::{Value, json};
 
 use super::file_mutation_queue::with_file_mutation_queue;
-use super::node_fs::node_fs_error;
+use super::node_fs::{CONFIG_GUARD_MARKER, node_fs_error_at_marker};
 use super::path_utils::resolve_to_cwd;
 use super::render_utils::{normalize_display_text, render_args_path, render_tool_path, replace_tabs, str_argument};
 use super::tool_definition_wrapper::{create_tool_definition_from_agent_tool, wrap_agent_tool};
@@ -43,8 +43,18 @@ pub trait WriteOperations: Send + Sync {
     fn mkdir<'a>(&'a self, directory: &'a JsString) -> BoxFuture<'a, io::Result<()>>;
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct LocalWriteOperations;
+#[derive(Debug, Clone)]
+pub struct LocalWriteOperations {
+    guard_marker: std::path::PathBuf,
+}
+
+impl Default for LocalWriteOperations {
+    fn default() -> Self {
+        Self {
+            guard_marker: CONFIG_GUARD_MARKER.into(),
+        }
+    }
+}
 
 impl WriteOperations for LocalWriteOperations {
     fn write_file<'a>(&'a self, absolute_path: &'a JsString, content: &'a JsString) -> BoxFuture<'a, io::Result<()>> {
@@ -53,7 +63,14 @@ impl WriteOperations for LocalWriteOperations {
             super::node_fs::reject_named_pipe(absolute_path)?;
             tokio::fs::write(encode_node_utf8(absolute_path), encode_node_utf8(content))
                 .await
-                .map_err(|error| super::node_fs::operation_error(node_fs_error(&error, "open", absolute_path)))
+                .map_err(|error| {
+                    super::node_fs::operation_error(node_fs_error_at_marker(
+                        &error,
+                        "open",
+                        absolute_path,
+                        &self.guard_marker,
+                    ))
+                })
         })
     }
 
@@ -62,7 +79,14 @@ impl WriteOperations for LocalWriteOperations {
             super::node_fs::validate_node_path(directory)?;
             tokio::fs::create_dir_all(encode_node_utf8(directory))
                 .await
-                .map_err(|error| super::node_fs::operation_error(node_fs_error(&error, "mkdir", directory)))
+                .map_err(|error| {
+                    super::node_fs::operation_error(node_fs_error_at_marker(
+                        &error,
+                        "mkdir",
+                        directory,
+                        &self.guard_marker,
+                    ))
+                })
         })
     }
 }
@@ -87,7 +111,9 @@ impl WriteTool {
         Self {
             cwd: cwd.into(),
             parameters: write_schema(),
-            operations: options.operations.unwrap_or_else(|| Arc::new(LocalWriteOperations)),
+            operations: options
+                .operations
+                .unwrap_or_else(|| Arc::new(LocalWriteOperations::default())),
         }
     }
 }
@@ -171,6 +197,59 @@ async fn execute_write(
     })
     .await
     .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod guard_tests {
+    use super::*;
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+
+    async fn write_failure(tool: &WriteTool, path: &str) -> JsString {
+        tool.execute(
+            "guard-test".into(),
+            pi_js_compat::js_json!({"path": path, "content": "new"}),
+            None,
+            Arc::new(|_| Ok(())),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .message
+    }
+
+    #[tokio::test]
+    async fn write_reports_config_guard_only_for_eperm_with_marker() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = temp.path().to_str().unwrap();
+        let marker = temp.path().join("enforcing");
+        let fd = memfd_create("pi-guard-test", MemfdFlags::ALLOW_SEALING).unwrap();
+        let mut file = std::fs::File::from(fd);
+        file.write_all(b"original").unwrap();
+        fcntl_add_seals(&file, SealFlags::SHRINK).unwrap();
+        let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+        let base = format!("EPERM: operation not permitted, open '{path}'");
+        let tool = WriteTool::with_options(
+            cwd,
+            WriteToolOptions {
+                operations: Some(Arc::new(LocalWriteOperations {
+                    guard_marker: marker.clone(),
+                })),
+            },
+        );
+
+        assert_eq!(write_failure(&tool, &path).await, base.as_str());
+        std::fs::write(&marker, "").unwrap();
+        assert_eq!(
+            write_failure(&tool, &path).await,
+            format!("{base} Access was denied by config-guard policy (the approval prompt was declined or timed out). Do not retry or work around it; ask the user to allow access.").as_str(),
+        );
+        assert_eq!(
+            write_failure(&tool, cwd).await,
+            format!("EISDIR: illegal operation on a directory, open '{cwd}'").as_str()
+        );
+    }
 }
 
 const WRITE_PARTIAL_FULL_HIGHLIGHT_LINES: usize = 50;

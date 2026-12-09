@@ -8,7 +8,7 @@ impl AgentSession {
         on_chunk: Option<crate::core::bash_executor::BashChunkCallback>,
         options: ExecuteBashOptions,
     ) -> Result<crate::core::bash_executor::BashResult, AgentSessionError> {
-        use crate::core::bash_executor::{BashExecutorOptions, execute_bash_with_operations};
+        use crate::core::bash_executor::{BashExecutorOptions, execute_user_bash_with_operations};
 
         let controller_abort = AbortController::new();
         let abort = controller_abort.signal();
@@ -32,8 +32,11 @@ impl AgentSession {
                 shell_path.as_ref(),
             ))
         });
-        let cwd = lock(&self.inner.session_manager).get_cwd().to_owned();
-        let result = execute_bash_with_operations(
+        let (cwd, session_id) = {
+            let manager = lock(&self.inner.session_manager);
+            (manager.get_cwd().to_owned(), manager.get_session_id().to_owned())
+        };
+        let result = execute_user_bash_with_operations(
             &resolved_command,
             &cwd,
             operations,
@@ -41,6 +44,7 @@ impl AgentSession {
                 on_chunk,
                 signal: Some(abort.clone()),
             },
+            session_id,
         )
         .await;
         match result {

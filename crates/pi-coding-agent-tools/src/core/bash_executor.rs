@@ -57,6 +57,30 @@ pub async fn execute_bash_with_operations(
     operations: Arc<dyn BashOperations>,
     options: &BashExecutorOptions,
 ) -> Result<BashResult, BashOperationError> {
+    execute_bash_with_environment(command, cwd, operations, options, None).await
+}
+
+/// Execute a user shell command with the current Pi session's display labels.
+pub async fn execute_user_bash_with_operations(
+    command: &JsString,
+    cwd: &JsString,
+    operations: Arc<dyn BashOperations>,
+    options: &BashExecutorOptions,
+    session_id: JsString,
+) -> Result<BashResult, BashOperationError> {
+    let mut env = operations.load_user_environment()?;
+    let context_env = crate::utils::shell::tool_context_env(session_id, "user_bash");
+    env.extend(context_env.map(|(name, value)| (name, Some(value))));
+    execute_bash_with_environment(command, cwd, operations, options, Some(env)).await
+}
+
+async fn execute_bash_with_environment(
+    command: &JsString,
+    cwd: &JsString,
+    operations: Arc<dyn BashOperations>,
+    options: &BashExecutorOptions,
+    env: Option<indexmap::IndexMap<JsString, Option<JsString>>>,
+) -> Result<BashResult, BashOperationError> {
     let collector = OutputCollector::new(options.on_chunk.clone());
     let on_data: crate::core::tools::bash::BashDataCallback = {
         let collector = collector.clone();
@@ -70,7 +94,7 @@ pub async fn execute_bash_with_operations(
                 on_data,
                 signal: options.signal.clone(),
                 timeout: None,
-                env: None,
+                env,
                 detach: None,
             },
         )

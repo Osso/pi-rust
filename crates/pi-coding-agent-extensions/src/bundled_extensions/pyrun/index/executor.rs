@@ -52,6 +52,8 @@ fn process_env() -> indexmap::IndexMap<JsString, JsString> {
 
 pub(super) fn runner_config(ctx: &ExtensionContext, bwrap_command: &JsString) -> Result<RunnerConfig, HandlerError> {
     let cwd = ctx.cwd()?;
+    let session_id = ctx.session_manager()?.get_session_id();
+    let tool_env = crate::utils::shell::tool_context_env(session_id, "pyrun");
     let profile = resolve_bwrap_sandbox_profile(settings_profile(ctx)?);
     let key = js_format!(
         "{}\0{}",
@@ -70,7 +72,7 @@ pub(super) fn runner_config(ctx: &ExtensionContext, bwrap_command: &JsString) ->
                 command: Some(resolved.command),
                 args: Some(resolved.args),
                 cwd: Some(cwd),
-                env: Some(resolved.env.into_iter().collect()),
+                env: Some(resolved.env.into_iter().chain(tool_env).collect()),
                 ..Default::default()
             },
         });
@@ -78,7 +80,7 @@ pub(super) fn runner_config(ctx: &ExtensionContext, bwrap_command: &JsString) ->
     Ok(RunnerConfig {
         key,
         pi_bridge_enabled: false,
-        runner_options: bwrap_runner_options(resolved, cwd, profile, bwrap_command)?,
+        runner_options: bwrap_runner_options(resolved, cwd, profile, bwrap_command, tool_env)?,
     })
 }
 
@@ -88,9 +90,10 @@ fn bwrap_runner_options(
     cwd: JsString,
     profile: super::super::super::bwrap::backend::BwrapSandboxProfile,
     bwrap_command: &JsString,
+    tool_env: [(JsString, JsString); 2],
 ) -> Result<PyrunRunnerOptions, HandlerError> {
     let host_env = process_env();
-    let runner_env = create_bwrap_runner_environment(
+    let mut runner_env = create_bwrap_runner_environment(
         &host_env,
         resolved
             .env
@@ -98,6 +101,7 @@ fn bwrap_runner_options(
             .find(|(key, _)| key == "PYTHONPATH")
             .map(|(_, value)| value),
     );
+    runner_env.extend(tool_env);
     let wrapped = create_bwrap_runner_command(BwrapRunnerCommandOptions {
         bwrap_command: bwrap_command.to_owned(),
         cwd: cwd.clone(),

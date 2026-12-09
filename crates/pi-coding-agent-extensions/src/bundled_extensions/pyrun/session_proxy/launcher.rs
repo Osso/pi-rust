@@ -116,6 +116,11 @@ fn spawn_pyrun_session_proxy(
     log: std::fs::File,
 ) -> Result<Child, JsString> {
     use crate::core::detached_runner_scope::{RunnerInvocation, read_own_cgroup, runner_invocation_outside_service};
+    use crate::utils::shell::{TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
+    let tool_env = [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV].into_iter().filter_map(|key| {
+        let value = target.runner_options.env.as_ref()?.get(key)?;
+        Some((key, js_json::encode_node_utf8(value)))
+    });
     let session_directory = node_dirname(&target.session_path);
     // Like the detached runners, a proxy started by a systemd user service runs in its own
     // scope so a service restart preserves named Python contexts and streaming evaluations.
@@ -141,6 +146,7 @@ fn spawn_pyrun_session_proxy(
             .current_dir(js_json::encode_node_utf8(&session_directory))
             .env_clear()
             .envs(pi_js_compat::process_env::vars())
+            .envs(tool_env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::from(log)),

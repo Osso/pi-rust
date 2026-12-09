@@ -199,6 +199,7 @@ pub fn get_detached_bash_runner_invocation(
 /// `launchDetachedBashRunner`.
 pub fn launch_detached_bash_runner(
     manifest_path: &JsString,
+    session_id: &JsString,
     cgroup: Option<&str>,
 ) -> Result<ProcessIdentity, DetachedBashRunnerError> {
     use crate::core::detached_runner_scope::{
@@ -220,6 +221,7 @@ pub fn launch_detached_bash_runner(
         .filter_map(|key| source_env.get(key).map(|value| (key.to_owned(), value.clone())))
         .collect();
     let env = runner_env_outside_service(minimal_env, &cgroup, &source_env);
+    let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "bash");
     let directory = node_dirname(manifest_path);
     let mut command = Command::new(encode_node_utf8(&invocation.executable));
     pi_js_compat::node_child_process::set_node_detached(&mut command);
@@ -228,6 +230,7 @@ pub fn launch_detached_bash_runner(
         .current_dir(encode_node_utf8(&directory))
         .env_clear()
         .envs(env)
+        .envs(tool_env.map(|(key, value)| (encode_node_utf8(&key), encode_node_utf8(&value))))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

@@ -161,6 +161,17 @@ fn unix_shell_config() -> ShellConfig {
     }
 }
 
+pub const TOOL_SESSION_ID_ENV: &str = "PI_SESSION_ID";
+pub const TOOL_NAME_ENV: &str = "PI_TOOL";
+
+/// Display labels for a tool's child process, not trusted session identity.
+pub fn tool_context_env(session_id: JsString, tool: &str) -> [(JsString, JsString); 2] {
+    [
+        (TOOL_SESSION_ID_ENV.into(), session_id),
+        (TOOL_NAME_ENV.into(), tool.into()),
+    ]
+}
+
 /// `getShellEnv`: the process environment with the managed binary directory on `PATH`.
 pub fn get_shell_env() -> Result<BTreeMap<JsString, JsString>, crate::config::ConfigError> {
     let bin_dir = get_bin_dir()?;

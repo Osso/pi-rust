@@ -244,6 +244,11 @@ pub struct BashExecOptions {
 
 /// Pluggable shell execution. Override to delegate commands to a remote system.
 pub trait BashOperations: Send + Sync {
+    /// Base environment for a session's user shell command, before applying its display labels.
+    fn load_user_environment(&self) -> Result<IndexMap<JsString, Option<JsString>>, ToolError> {
+        load_bash_environment()
+    }
+
     fn exec<'a>(
         &'a self,
         command: &'a JsString,
@@ -356,6 +361,19 @@ impl AgentTool for BashTool {
         on_update: AgentToolUpdateCallback,
         _execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
+        self.execute_with_session(tool_call_id, params, signal, on_update, JsString::default())
+    }
+}
+
+impl BashTool {
+    fn execute_with_session(
+        &self,
+        tool_call_id: String,
+        params: JsValue,
+        signal: Option<AbortSignal>,
+        on_update: AgentToolUpdateCallback,
+        session_id: JsString,
+    ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         let cwd = self.cwd.clone();
         let operations = Arc::clone(&self.operations);
         let custom_operations = self.custom_operations;
@@ -377,6 +395,7 @@ impl AgentTool for BashTool {
                     configured_detach,
                     detach_registry,
                     background_jobs,
+                    session_id,
                 },
                 tool_call_id,
                 params,
@@ -397,6 +416,7 @@ struct BashExecutionOptions {
     configured_detach: Option<BashDetachOptions>,
     detach_registry: Option<Arc<ToolDetachRegistry>>,
     background_jobs: Option<Arc<BashBackgroundJobs>>,
+    session_id: JsString,
 }
 
 fn resolve_spawn_context(
@@ -446,7 +466,11 @@ async fn execute_bash(
     on_update: AgentToolUpdateCallback,
 ) -> Result<AgentToolResult, ToolError> {
     let (resolved_command, timeout) = parse_local_bash_params(&params, options.command_prefix.as_ref())?;
-    let spawn_context = resolve_spawn_context(resolved_command, cwd, options.spawn_hook.as_ref())?;
+    let mut spawn_context = resolve_spawn_context(resolved_command, cwd, options.spawn_hook.as_ref())?;
+    spawn_context.env.extend(
+        crate::utils::shell::tool_context_env(options.session_id.clone(), "bash")
+            .map(|(name, value)| (name, Some(value))),
+    );
     let lifecycle = resolve_bash_background_lifecycle(options.background_jobs.as_deref())?;
     let (detach_controller, detach) = resolve_bash_detach(&options, lifecycle.is_some());
     let operations = Arc::clone(&options.operations);
@@ -590,11 +614,10 @@ impl ToolDetachHandle for BashDetachHandle {
 /// `createBashToolDefinition`: the bash tool plus its renderers.
 pub fn create_bash_tool_definition(cwd: impl Into<JsString>, options: BashToolOptions) -> ToolDefinition {
     let cwd = cwd.into();
-    let tool: Arc<dyn AgentTool> = Arc::new(BashTool::with_options(cwd.clone(), options));
-    let mut definition = create_tool_definition_from_agent_tool(tool);
-    let local_execute = definition.execute.clone();
+    let tool = Arc::new(BashTool::with_options(cwd.clone(), options));
+    let mut definition = create_tool_definition_from_agent_tool(tool.clone());
     definition.execute = Arc::new(move |tool_call_id, mut params, signal, on_update, ctx| {
-        let local_execute = Arc::clone(&local_execute);
+        let tool = Arc::clone(&tool);
         let cwd = cwd.clone();
         Box::pin(async move {
             if params.get("host").is_some() {
@@ -606,7 +629,14 @@ pub fn create_bash_tool_definition(cwd: impl Into<JsString>, options: BashToolOp
                     arguments.shift_remove("host");
                 }
             }
-            local_execute(tool_call_id, params, signal, on_update, ctx).await
+            let session_id = match ctx {
+                Some(ctx) => ctx.session_manager()?.get_session_id(),
+                None => JsString::default(),
+            };
+            let on_update = on_update.unwrap_or_else(|| Arc::new(|_| Ok(())));
+            tool.execute_with_session(tool_call_id, params, signal, on_update, session_id)
+                .await
+                .map_err(HandlerError::from)
         })
     });
     definition.prompt_snippet = Some(BASH_TOOL_SYSTEM_PROMPT_CONTRIBUTION.snippet.into());

@@ -6,6 +6,10 @@
 - Preserve source lookup ordering and source catches. No alternate getter, panic-based compatibility path, or catch_unwind around path resolution.
 - [Traceability](../porting/traceability/config.md) distinguishes the carrier prerequisite from the getter/consumer Result cascade.
 
+## File tool errors
+
+- [x] For `EPERM` with `/run/config-guard/enforcing` present, append: `Access was denied by config-guard policy (the approval prompt was declined or timed out). Do not retry or work around it; ask the user to allow access.` With no marker or a different errno, preserve the existing message (`write_reports_config_guard_only_for_eperm_with_marker`).
+
 ## Metadata and derived paths
 
 - Package name, version, app name/title and config-directory name preserve exact UTF-16 from native JSON parsing, including unmatched units. Package file bytes use Node UTF-8 decoding; syntax errors retain their lossless messages.

@@ -25,7 +25,7 @@ impl ReadOperations for LocalReadOperations {
             Box::pin(async move {
                 super::node_fs::validate_node_path(&path)?;
                 match tokio::task::spawn_blocking(move || read_local_range(&path, start, end)).await {
-                    Ok(result) => result.map_err(|error| super::node_fs::operation_error(error.message)),
+                    Ok(result) => result.map_err(super::node_fs::operation_error),
                     Err(error) => std::panic::resume_unwind(error.into_panic()),
                 }
             })
@@ -86,7 +86,7 @@ impl ReadOperations for LocalReadOperations {
         Box::pin(async move {
             detect_supported_image_mime_type_from_file(std::path::Path::new(&encode_node_utf8(absolute_path)))
                 .await
-                .map_err(|error| super::node_fs::operation_error(error.message))
+                .map_err(|error| super::node_fs::operation_error(super::node_fs::native_fs_error_message(*error)))
         })
     }
 }
@@ -127,31 +127,20 @@ impl ReadStreamReader for NodeReadStream {
 }
 
 /// One positioned read, followed by explicit close even on failure.
-fn read_local_range(
-    path: &JsString,
-    start: f64,
-    end: f64,
-) -> Result<Vec<u8>, Box<pi_js_compat::node_error::NativeNodeError>> {
-    use pi_js_compat::node_error::NativeNodeError;
-    use pi_js_compat::node_fs::{node_file_read_error_record, node_fs_error_record};
+fn read_local_range(path: &JsString, start: f64, end: f64) -> Result<Vec<u8>, JsString> {
+    use pi_js_compat::node_fs::node_file_read_error_record;
     use std::os::fd::IntoRawFd;
     use std::os::unix::fs::FileExt;
     let length = pi_js_compat::number::js_math_max(0.0, end - start) as usize;
     let mut buffer = vec![0_u8; length];
-    let file = std::fs::File::open(encode_node_utf8(path))
-        .map_err(|error| Box::new(NativeNodeError::from(node_fs_error_record(&error, "open", path))))?;
-    let read = file
-        .read_at(&mut buffer, start as u64)
-        .map_err(|error| Box::new(NativeNodeError::from(node_file_read_error_record(&error))));
+    let file = std::fs::File::open(encode_node_utf8(path)).map_err(|error| node_fs_error(&error, "open", path))?;
+    let read = file.read_at(&mut buffer, start as u64).map_err(|error| {
+        let message = node_file_read_error_record(&error).message;
+        super::node_fs::append_config_guard_hint(message, &error)
+    });
     nix::unistd::close(file.into_raw_fd())
         .map_err(io::Error::from)
-        .map_err(|error| {
-            Box::new(NativeNodeError::from(node_fs_error_record(
-                &error,
-                "close",
-                &JsString::default(),
-            )))
-        })?;
+        .map_err(|error| node_fs_error(&error, "close", &JsString::default()))?;
     buffer.truncate(read?);
     Ok(buffer)
 }
