@@ -4672,6 +4672,137 @@ async fn trust_selector_saves_decision_and_reports_status() {
         .await;
 }
 
+type GrantCalls = Arc<Mutex<Vec<(JsString, Value)>>>;
+
+async fn build_grants_mode(
+    network_available: bool,
+) -> (
+    Rc<InteractiveMode>,
+    Rc<RefCell<CaptureTerminal>>,
+    tempfile::TempDir,
+    GrantCalls,
+) {
+    use serde_json::json;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&calls);
+    let provider: crate::bundled_extensions::session_grants::GrantProvider = Arc::new(move |session, fields| {
+        observed.lock().unwrap().push((session, fields.clone()));
+        Box::pin(async move {
+            Ok(match (fields["source"].as_str(), fields["action"].as_str()) {
+                (Some("broker"), Some("list")) => {
+                    json!({"status":"ok","grants":[{"scope":"mysql:prod","label":"Production","grantedAt":22}]})
+                }
+                (Some("network"), Some("list")) if network_available => {
+                    json!({"status":"ok","rules":[{"id":3,"destination":{"kind":"host","host":"example.org"},"port":443,"protocol":"tcp"}]})
+                }
+                (Some("network"), Some("list")) => json!({"status":"unavailable"}),
+                (Some("broker"), Some("revoke")) => json!({"status":"ok","scopes":["mysql:prod"]}),
+                (Some("network"), Some("revoke")) => json!({"status":"ok","removed":1}),
+                _ => panic!("unexpected grant request {fields}"),
+            })
+        })
+    });
+    let runtime = crate::core::extensions::create_extension_runtime();
+    let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+        let result = crate::bundled_extensions::session_grants::register_with_provider(api, Arc::clone(&provider));
+        Box::pin(async move { result })
+    });
+    let extension = crate::core::extensions::load_extension_from_factory(
+        factory,
+        &"/tmp".into(),
+        Arc::new(crate::core::event_bus::EventBusController::new()),
+        runtime.clone(),
+        &"/tmp/grants-extension".into(),
+    )
+    .await
+    .unwrap();
+    let loader = Arc::new(StaticResourceLoader {
+        extensions: Some(crate::core::extensions::LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime,
+        }),
+        ..Default::default()
+    });
+    let (mode, terminal, _faux, temp) = build_mode_with_loader(loader, None).await;
+    (mode, terminal, temp, calls)
+}
+
+async fn exercise_grants_command(network_available: bool, navigation: &[&str], expected: Vec<Value>) {
+    let (mode, terminal, _temp, calls) = build_grants_mode(network_available).await;
+    let mut events = start(&mode).await;
+    terminal.borrow_mut().send_input("/grants");
+    mode.ui.process_events();
+    terminal.borrow_mut().send_input("\r");
+    mode.ui.process_events();
+    let network_text = if network_available {
+        "Revoke all grants"
+    } else {
+        "Network: not available"
+    };
+    let output = pump(&mode, &mut events, &terminal, |output| output.contains(network_text)).await;
+    assert!(output.contains("Broker: mysql:prod (Production)"), "{output:?}");
+    assert!(output.contains(network_text), "{output:?}");
+    if network_available {
+        assert!(output.contains("Network #3:"), "{output:?}");
+    }
+    for key in navigation {
+        terminal.borrow_mut().send_input(key);
+        mode.ui.process_events();
+    }
+    terminal.borrow_mut().send_input("\r");
+    mode.ui.process_events();
+    let output = pump(&mode, &mut events, &terminal, |output| {
+        output.contains("Session grants revoked") && calls.lock().unwrap().len() == expected.len()
+    })
+    .await;
+    assert!(output.contains("Session grants revoked"), "{output:?}");
+    let calls = calls.lock().unwrap();
+    assert_eq!(
+        calls.iter().map(|(_, fields)| fields.clone()).collect::<Vec<_>>(),
+        expected
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|(session, _)| session == mode.session().session_manager().get_session_id())
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn grants_command_lists_sources_and_revokes_selected_scope() {
+    use serde_json::json;
+    tokio::task::LocalSet::new()
+        .run_until(exercise_grants_command(
+            false,
+            &[],
+            vec![
+                json!({"action":"list","source":"broker"}),
+                json!({"action":"list","source":"network"}),
+                json!({"action":"revoke","source":"broker","scope":"mysql:prod"}),
+            ],
+        ))
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn grants_command_revokes_all_sources() {
+    use serde_json::json;
+    let down = "\u{1b}[B";
+    tokio::task::LocalSet::new()
+        .run_until(exercise_grants_command(
+            true,
+            &[down, down, down, down],
+            vec![
+                json!({"action":"list","source":"broker"}),
+                json!({"action":"list","source":"network"}),
+                json!({"action":"revoke","source":"broker"}),
+                json!({"action":"revoke","source":"network"}),
+            ],
+        ))
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn sandbox_selector_closes_when_project_save_is_rejected() {
     tokio::task::LocalSet::new()

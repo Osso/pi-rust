@@ -14,6 +14,7 @@ struct SandboxCommandSelection {
 }
 
 pub fn approval_controls_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
+    super::session_grants::register(pi)?;
     pi.register_command(
         "approvals",
         Some("Select approval preset".into()),

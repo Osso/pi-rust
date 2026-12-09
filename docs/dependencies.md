@@ -9,6 +9,8 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 
 ## Runtime
 
+- `secrets-broker-client` (git revision `5e94c2c731ee2bf19a5e6c54f217a514d380b5e8`) — typed MessagePack session grant list and revoke operations from pi server. Transitive dependencies: `rmp-serde`, `rustix`, `serde`, `thiserror`. Tests pin `rmp-serde = 1.3.1` to encode independent fake broker responses and decode requests.
+
 - `unicode-width = 0.2.0` (exact; `pi-tui`) — display-column measurements for the vendored Mermaid terminal renderer.
 
 - `parking_lot = 0.12.5` (exact; `pi-coding-agent-storage` only) — reentrant retained control-DB connection access matches frozen nested `withControlDb` callbacks. Only `RetainedControlDb` uses `ReentrantMutex`; `RefCell` permits shared recursive connection reads and exclusive close after active callbacks return.

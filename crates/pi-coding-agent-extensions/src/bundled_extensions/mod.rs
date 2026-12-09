@@ -38,6 +38,7 @@ pub mod safe;
 pub mod self_restart;
 pub mod session_archive;
 pub mod session_autoname;
+pub mod session_grants;
 pub mod session_id;
 pub mod spec_validation;
 pub mod supervisor_session;

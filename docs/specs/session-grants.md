@@ -32,8 +32,10 @@ Session grants let one approval of a Secrets Broker scope (for example `mysql-gc
 - [ ] appfw gets a control socket for pi server: list and revoke session rules.
 
 ### pi-rust user surface
-- [ ] `/grants` lists the session tree's broker and network grants and revokes the selected one.
-- [ ] Archive and delete revoke the session's grants (broker and appfw) before the records are removed.
+- [x] `/grants` lists the session tree's broker and network grants and revokes one, all of a source, or all grants on the current host. It uses the shared extension selector in TUI and RPC; standalone sessions report that pi server is required. An absent daemon is shown as not available. Tests: `server_session_grants_resolves_child_root_and_routes_list_revoke_unavailable`, `network_lists_and_revokes_exact_root_and_rule`, `grants_command_lists_sources_and_revokes_selected_scope`, `grants_command_revokes_all_sources`.
+- [x] Archive and delete revoke the session's grants (broker and appfw) before the records are removed, only for the local root of the tree. Revocation is best effort; an absent daemon is logged. Test: `archive_idle_archive_and_delete_revoke_only_roots_before_removal`.
+
+Server JSONL request: `{"type":"session_grants","id":"request-id","sessionId":"session-id","action":"list|revoke","source":"broker|network"}`. Revoke one broker scope with `scope`, or one network rule with `ruleId` (`id` is reserved for request correlation). Omit the selector to revoke all of that source. Successful data has `status: "ok"` and `grants`, `rules`, `scopes`, or `removed` depending on the operation; absent daemon data has `status: "unavailable"`. The server resolves the root reference from metadata and owns the daemon connection.
 
 ## Open points
 - A same-user process could bind the attestation socket name first; clients reject it by the peer check, so attestation fails closed (falls back to per-process grants).

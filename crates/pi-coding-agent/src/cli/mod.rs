@@ -43,6 +43,7 @@ pub mod server_remote_grants;
 pub mod server_restore;
 pub mod server_session_admin;
 pub mod server_session_agents;
+mod server_session_grants;
 #[cfg(unix)]
 pub mod server_spoke_link;
 pub mod server_worker;

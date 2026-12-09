@@ -474,6 +474,8 @@ fn recover_published_archive(
             return Ok(false);
         }
         assert_claim()?;
+        crate::core::session_grants::revoke_session_root_before_removal(db, path);
+        assert_claim()?;
         relocate_and_archive_session(db, path, &archive).map_err(CallbackError::from)?;
     }
     unlink(path)?;
@@ -594,6 +596,7 @@ fn publish_archive(db: &JsString, source: &JsString, temp: &JsString) -> Result<
         CallbackError::from(native.with_property("dest", pi_js_compat::js_json::JsValue::String(target.clone())))
     })?;
     let outcome = (|| {
+        crate::core::session_grants::revoke_session_root_before_removal(db, source);
         relocate_and_archive_session(db, source, &target).map_err(CallbackError::from)?;
         if let Err(error) = unlink(source) {
             relocate_and_unarchive_session(db, &target, source).map_err(CallbackError::from)?;

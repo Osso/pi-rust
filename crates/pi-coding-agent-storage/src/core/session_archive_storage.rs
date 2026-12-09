@@ -49,6 +49,7 @@ fn without_archive_suffix(path: &JsString) -> JsString {
 }
 
 pub fn archive_persisted_session(db: &JsString, path: &JsString) -> Result<JsString, SessionManagerError> {
+    super::session_grants::revoke_session_root_before_removal(db, path);
     let archived = archive_session_file(path)?;
     if let Err(cause) = relocate_and_archive_session(db, path, &archived) {
         restore_archived_session_file(&archived)?;

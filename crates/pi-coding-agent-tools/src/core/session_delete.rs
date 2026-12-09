@@ -63,6 +63,9 @@ async fn delete_tree_files(path: &JsString, db: Option<&JsString>, deleted: &mut
         }
     };
     paths.push(path.clone());
+    if let Some(db) = db {
+        crate::core::session_grants::revoke_session_root_before_removal(db, path);
+    }
     let mut method = "trash";
     for batch in chunk_session_paths(&paths) {
         match delete_session_batch(batch, deleted).await {

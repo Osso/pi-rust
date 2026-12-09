@@ -140,6 +140,7 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "delete_session" => handle_delete_session(context).await,
         "rename_session" => handle_rename_session(context).await,
         "archive_session" => handle_archive_session(context).await,
+        "session_grants" => super::server_session_grants::session_grants(context).await,
         "list_archived_sessions" => handle_list_archived_sessions(context).await,
         "unarchive_session" => handle_unarchive_session(context).await,
         "move_session" => handle_move_session(context).await,
