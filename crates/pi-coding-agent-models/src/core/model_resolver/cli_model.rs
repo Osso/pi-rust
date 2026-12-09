@@ -162,21 +162,15 @@ pub fn resolve_cli_model(
     }
     let available_models = registry.get_all();
     if available_models.is_empty() {
-        return Ok(ResolveCliModelResult {
-            error: Some("No models available. Check your installation or add models to models.json.".into()),
-            ..Default::default()
-        });
+        return Ok(cli_model_error(
+            "No models available. Check your installation or add models to models.json.".into(),
+        ));
     }
 
     let (mut provider, mut pattern, inferred_provider) =
         match resolve_cli_provider_pattern(cli_model, cli_provider, &available_models) {
             Ok(resolved) => resolved,
-            Err(error) => {
-                return Ok(ResolveCliModelResult {
-                    error: Some(error),
-                    ..Default::default()
-                });
-            }
+            Err(error) => return Ok(cli_model_error(error)),
         };
 
     if provider.is_none()
@@ -193,11 +187,9 @@ pub fn resolve_cli_model(
 
     if cli_provider.is_some()
         && let Some(provider) = &provider
+        && let Some(stripped) = strip_provider_prefix(cli_model, provider)
     {
-        let prefix = js_format!("{}/", provider);
-        if starts_with_case_insensitive(cli_model, &prefix) {
-            pattern = cli_model.slice(prefix.len(), cli_model.len());
-        }
+        pattern = stripped;
     }
 
     let parsed = parse_cli_model_candidates(
@@ -209,8 +201,8 @@ pub fn resolve_cli_model(
     )?;
     let warning = parsed.warning.clone();
     if let Some(model) = parsed.model {
-        if inferred_provider
-            && let Some(raw_match) = select_authenticated_raw_cli_model(
+        let raw_match = if inferred_provider {
+            select_authenticated_raw_cli_model(
                 cli_model,
                 parsed.thinking_level,
                 &model,
@@ -218,14 +210,14 @@ pub fn resolve_cli_model(
                 registry,
                 options.inline_api_key,
             )?
-        {
-            return Ok(ResolveCliModelResult {
-                model: Some(raw_match),
-                thinking_level: parsed.thinking_level,
-                warning: None,
-                error: None,
-            });
-        }
+        } else {
+            None
+        };
+        // An authenticated exact raw-id match replaces the parsed model and drops its warning.
+        let (model, warning) = match raw_match {
+            Some(raw_match) => (raw_match, None),
+            None => (model, warning),
+        };
         return Ok(ResolveCliModelResult {
             model: Some(model),
             thinking_level: parsed.thinking_level,
@@ -252,6 +244,19 @@ pub fn resolve_cli_model(
         None => cli_model.clone(),
     };
     Ok(not_found_cli_model(&display, warning))
+}
+
+fn cli_model_error(error: JsString) -> ResolveCliModelResult {
+    ResolveCliModelResult {
+        error: Some(error),
+        ..Default::default()
+    }
+}
+
+/// The model pattern after a case-insensitive `<provider>/` prefix, when `cli_model` has one.
+fn strip_provider_prefix(cli_model: &JsString, provider: &str) -> Option<JsString> {
+    let prefix = js_format!("{}/", provider);
+    starts_with_case_insensitive(cli_model, &prefix).then(|| cli_model.slice(prefix.len(), cli_model.len()))
 }
 
 fn resolve_cli_provider_pattern(
