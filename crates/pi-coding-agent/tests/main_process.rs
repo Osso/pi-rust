@@ -1010,6 +1010,45 @@ fn run_extensions_with_optional_executables(fixture: &Fixture, missing: Option<&
     run(&mut command, &environment(fixture, &fixture.package_dir))
 }
 
+fn active_tool_names(output: &str) -> Vec<&str> {
+    output
+        .lines()
+        .filter_map(|line| line.strip_prefix("yes "))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect()
+}
+
+/// QA r88: first-party extensions replace built-ins under the same names (sandboxed `bash`,
+/// `read`, `ask_questions`, ...); `--no-builtin-tools` must leave those replacements off too,
+/// while extension-only tools stay active and a default session is unchanged.
+#[test]
+fn no_builtin_tools_also_disables_extension_replacements_of_built_ins() {
+    let fixture = fixture();
+    let default = run_rust(&fixture, &["tools"]);
+    assert_eq!(default.code, 0, "stderr: {}", default.stderr);
+    let default_active = active_tool_names(&default.stdout);
+    for name in ["bash", "read", "ask_questions", "spawn_agent"] {
+        assert!(
+            default_active.contains(&name),
+            "{name} inactive by default:\n{}",
+            default.stdout
+        );
+    }
+
+    let output = run_rust(&fixture, &["--no-builtin-tools", "tools"]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let active = active_tool_names(&output.stdout);
+    for name in ["bash", "read", "edit", "write", "grep", "find", "ls", "ask_questions"] {
+        assert!(!active.contains(&name), "{name} stayed active:\n{}", output.stdout);
+    }
+    assert!(
+        active.contains(&"spawn_agent"),
+        "extension-only tools stay active:\n{}",
+        output.stdout
+    );
+    assert!(active.contains(&"end_turn"), "{}", output.stdout);
+}
+
 #[test]
 fn reminders_tool_is_absent_from_a_default_session() {
     let fixture = fixture();

@@ -68,9 +68,17 @@ impl AgentSession {
 
         let runner = self.extension_runner();
         let mut definition_registry = self.collect_base_tool_entries(&runner, &is_allowed);
+        let base_tool_names: HashSet<String> = definition_registry.iter().map(|(name, _)| name.clone()).collect();
 
         let extension_tools = collect_extension_tool_entries(&runner, &is_allowed);
-        let extension_tool_names = extension_tools.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+        // An extension tool that replaces a built-in (the sandboxed `bash`, `read`, ...) keeps the
+        // built-in's default: active only when the built-in would be, so `--no-builtin-tools` also
+        // leaves the replacements off (QA r88).
+        let extension_tool_names = extension_tools
+            .iter()
+            .map(|(name, _)| name.clone())
+            .filter(|name| !base_tool_names.contains(name))
+            .collect::<Vec<_>>();
         for (name, entry) in extension_tools {
             merge_tool_definition_entry(&mut definition_registry, name, entry);
         }
