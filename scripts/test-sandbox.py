@@ -5,13 +5,16 @@ Usage: python3 scripts/test-sandbox.py -- COMMAND [ARG ...]
 PI_TEST_SANDBOX_DIR selects an explicit private writable proof directory.
 PI_TEST_NODE_DIR selects a Node distribution root (containing bin/node) that
 tests use instead of the host node.
-Otherwise logs/state are retained in a fresh pi-test-* directory under TMPDIR.
+Otherwise state/logs live in a fresh pi-test-* directory under TMPDIR, which is
+removed when the test exits 0 and kept for inspection when it fails.
 """
 
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -264,9 +267,73 @@ def launch(command):
         ["/usr/bin/python3", str(Path(__file__).resolve()), "--enter", *command]
     )
     print(f"test isolation: state/logs {state}", file=sys.stderr, flush=True)
-    # Replacing the runner retains normal PTY descriptors and process groups;
-    # no PID namespace or wrapper wait changes the oracle watchdog contract.
-    os.execve(arguments[0], arguments, environment)
+    if selected:
+        # An explicit proof directory is the caller's to keep; nothing to clean up.
+        os.execve(arguments[0], arguments, environment)
+    status = run_in_same_process_group(arguments, environment)
+    if status == 0:
+        remove_state(state)
+    exit_like(status)
+
+
+def run_in_same_process_group(arguments, environment):
+    """Wait for the sandboxed test without changing how it is signalled.
+
+    The test stays in this process group, so group signals from the test runner
+    (timeouts, Ctrl+C) reach it directly; this parent ignores them and reports the
+    child's status. bwrap --die-with-parent stops the test if this parent is killed.
+    """
+    forwarded = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT]
+    previous = {number: signal.signal(number, signal.SIG_IGN) for number in forwarded}
+    # exec keeps ignored signals ignored and resets handled ones: give the child exactly
+    # what an exec from this process would have given it.
+    inherited = {
+        number: signal.SIG_IGN if handler == signal.SIG_IGN else signal.SIG_DFL
+        for number, handler in previous.items()
+    }
+
+    def restore_inherited_dispositions():
+        for number, disposition in inherited.items():
+            signal.signal(number, disposition)
+
+    try:
+        child = subprocess.Popen(
+            arguments,
+            env=environment,
+            close_fds=False,
+            preexec_fn=restore_inherited_dispositions,
+        )
+        return child.wait()
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+def make_directories_writable(directory):
+    os.chmod(directory, stat.S_IRWXU)
+    for entry in os.scandir(directory):
+        if entry.is_dir(follow_symlinks=False):
+            make_directories_writable(entry.path)
+
+
+def remove_state(state):
+    try:
+        try:
+            shutil.rmtree(state)
+        except PermissionError:
+            # Tests chmod fixture directories to 000 to provoke permission errors.
+            make_directories_writable(state)
+            shutil.rmtree(state)
+    except OSError as error:
+        # The test passed; a leftover directory must not turn it into a failure.
+        print(f"test isolation: could not remove {state}: {error}", file=sys.stderr)
+
+
+def exit_like(status):
+    if status < 0:
+        signal.signal(-status, signal.SIG_DFL)
+        os.kill(os.getpid(), -status)
+    raise SystemExit(status)
 
 
 if __name__ == "__main__":
