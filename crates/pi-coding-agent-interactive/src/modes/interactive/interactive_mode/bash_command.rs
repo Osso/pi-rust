@@ -1,11 +1,12 @@
 use super::*;
+use crate::core::bash_executor::BashResult;
 
 impl InteractiveMode {
     pub(super) async fn handle_bash_command(&self, command: JsString, exclude_from_context: bool) {
         use crate::core::extensions::types::UserBashEvent;
         let session = self.session();
         let cwd = session.session_manager().get_cwd().clone();
-        let interception = match session
+        let Ok(interception) = session
             .extension_runner()
             .emit_user_bash(&UserBashEvent {
                 command: command.clone(),
@@ -13,17 +14,29 @@ impl InteractiveMode {
                 cwd,
             })
             .await
-        {
-            Ok(interception) => interception,
-            Err(_) => return,
+        else {
+            return;
         };
         let complete = interception
             .as_ref()
             .and_then(|event| event.result.as_ref())
             .map(|value| {
-                pi_js_compat::js_json::from_value::<crate::core::bash_executor::BashResult>(value)
+                pi_js_compat::js_json::from_value::<BashResult>(value)
                     .unwrap_or_else(|error| throw_uncaught(ERROR, format!("Invalid user_bash result: {error}")))
             });
+        let bash = self.mount_bash_view(&command, exclude_from_context, complete.is_some());
+        match complete {
+            Some(result) => self.finish_extension_bash_result(&command, &bash, &result, exclude_from_context),
+            None => {
+                let operations = interception.and_then(|event| event.operations);
+                self.run_user_bash(&command, &bash, exclude_from_context, operations)
+                    .await;
+            }
+        }
+    }
+
+    /// Adds the command's output view below the transcript, or to the pending area while a turn streams.
+    fn mount_bash_view(&self, command: &JsString, exclude_from_context: bool, already_complete: bool) -> ComponentRef {
         let render: Rc<dyn Fn()> = Rc::new({
             let ui = Rc::clone(&self.ui);
             move || ui.request_render()
@@ -33,29 +46,46 @@ impl InteractiveMode {
             render,
             exclude_from_context,
             BashExecutionOptions {
-                show_elapsed: complete.as_ref().map(|_| false),
+                show_elapsed: already_complete.then_some(false),
             },
         );
         bash_component.set_expanded(self.tool_output_expanded.get());
         let bash = component(bash_component);
-        if session.is_streaming() {
+        if self.session().is_streaming() {
             self.pending_messages_container.borrow_mut().add_child(Rc::clone(&bash));
             self.pending_bash_components.borrow_mut().push(Rc::clone(&bash));
         } else {
             self.chat_container.borrow_mut().add_child(Rc::clone(&bash));
         }
         self.active_bash_components.borrow_mut().push(Rc::clone(&bash));
-        if let Some(result) = complete {
-            self.append_bash_output(&result.output);
-            Self::complete_bash_view(&bash, &result);
-            session.record_bash_result(&command, &result, Some(exclude_from_context));
-            self.invalidate_footer_after_bash_result(exclude_from_context);
-            self.active_bash_components
-                .borrow_mut()
-                .retain(|active| !Rc::ptr_eq(active, &bash));
-            self.ui.request_render();
-            return;
-        }
+        bash
+    }
+
+    /// An extension's `user_bash` handler already produced the result: show and record it.
+    fn finish_extension_bash_result(
+        &self,
+        command: &JsString,
+        bash: &ComponentRef,
+        result: &BashResult,
+        exclude_from_context: bool,
+    ) {
+        self.append_bash_output(&result.output);
+        Self::complete_bash_view(bash, result);
+        self.session()
+            .record_bash_result(command, result, Some(exclude_from_context));
+        self.invalidate_footer_after_bash_result(exclude_from_context);
+        self.release_bash_view(bash);
+        self.ui.request_render();
+    }
+
+    /// Runs the command, streaming chunks into the view through the UI request queue.
+    async fn run_user_bash(
+        &self,
+        command: &JsString,
+        bash: &ComponentRef,
+        exclude_from_context: bool,
+        operations: Option<Arc<dyn crate::core::tools::bash::BashOperations>>,
+    ) {
         self.set_prompt_activity(PromptActivitySource::Bash, true);
         self.ui.request_render();
         let sender = self.ui_sender.clone();
@@ -64,13 +94,14 @@ impl InteractiveMode {
                 .send(UiRequest::BashOutput(chunk.clone()))
                 .map_err(|_| CallbackError::new("Interactive UI is not available"))
         });
-        let result = session
+        let result = self
+            .session()
             .execute_bash(
-                &command,
+                command,
                 Some(on_chunk),
                 crate::core::agent_session::ExecuteBashOptions {
                     exclude_from_context: Some(exclude_from_context),
-                    operations: interception.and_then(|event| event.operations),
+                    operations,
                 },
             )
             .await;
@@ -81,7 +112,7 @@ impl InteractiveMode {
         match result {
             Ok(result) => {
                 self.invalidate_footer_after_bash_result(exclude_from_context);
-                Self::complete_bash_view(&bash, &result);
+                Self::complete_bash_view(bash, &result);
             }
             Err(error) => {
                 if let Some(view) = bash
@@ -94,11 +125,15 @@ impl InteractiveMode {
                 self.show_error(&js_format!("Bash command failed: {}", error.message()));
             }
         }
-        self.active_bash_components
-            .borrow_mut()
-            .retain(|active| !Rc::ptr_eq(active, &bash));
+        self.release_bash_view(bash);
         self.set_prompt_activity(PromptActivitySource::Bash, false);
         self.ui.request_render();
+    }
+
+    fn release_bash_view(&self, bash: &ComponentRef) {
+        self.active_bash_components
+            .borrow_mut()
+            .retain(|active| !Rc::ptr_eq(active, bash));
     }
 
     pub(super) fn invalidate_footer_after_bash_result(&self, excluded: bool) {
@@ -107,7 +142,7 @@ impl InteractiveMode {
         }
     }
 
-    pub(super) fn complete_bash_view(component: &ComponentRef, result: &crate::core::bash_executor::BashResult) {
+    pub(super) fn complete_bash_view(component: &ComponentRef, result: &BashResult) {
         if let Some(view) = component
             .borrow_mut()
             .as_any_mut()
